@@ -8,7 +8,6 @@ import {
   useRef,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { useMailboxAICapabilities } from "../../hooks/use-mailbox-ai-capabilities";
 import {
   X,
   KeyRound,
@@ -74,11 +73,6 @@ const RemoteImagesSection = lazy(() =>
     default: module.RemoteImagesSection,
   })),
 );
-const AiSettingsSection = lazy(() =>
-  import("./ai-settings-section").then((module) => ({
-    default: module.AiSettingsSection,
-  })),
-);
 const SnippetsSection = lazy(() =>
   import("./snippets-section").then((module) => ({
     default: module.SnippetsSection,
@@ -108,7 +102,6 @@ export type SettingsTab =
   | "forwarding"
   | "privacy"
   | "import"
-  | "ai"
   | "appearance"
   | (string & {});
 
@@ -163,7 +156,6 @@ export function WebmailSettingsDrawer({
   onMailPaperLightChange,
 }: WebmailSettingsDrawerProps) {
   const { t } = useTranslation();
-  const aiCaps = useMailboxAICapabilities(isOpen);
   const [localPaperLight, setLocalPaperLight] = useState<boolean>(() => {
     if (typeof mailPaperLight === "boolean") return mailPaperLight;
     try {
@@ -241,12 +233,6 @@ export function WebmailSettingsDrawer({
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
-
-  useEffect(() => {
-    if (!aiCaps.loading && !aiCaps.pluginEnabled && activeTab === "ai") {
-      setActiveTab("account");
-    }
-  }, [aiCaps.loading, aiCaps.pluginEnabled, activeTab]);
 
   const openerRef = useRef<HTMLElement | null>(null);
   const openerRecordedRef = useRef(false);
@@ -344,15 +330,6 @@ export function WebmailSettingsDrawer({
         label: t("settings.nav.import", "Import & Export"),
         icon: Upload,
       },
-      ...(aiCaps.pluginEnabled
-        ? [
-            {
-              key: "ai" as const,
-              label: t("settings.nav.ai", "AI Control"),
-              icon: Sparkles,
-            },
-          ]
-        : []),
       {
         key: "appearance",
         label: t("settings.nav.appearance", "Appearance"),
@@ -479,9 +456,6 @@ export function WebmailSettingsDrawer({
               )}
               {activeTab === "forwarding" && <ForwardingSection />}
               {activeTab === "import" && <ImportMigrationSection />}
-              {activeTab === "ai" && aiCaps.pluginEnabled && (
-                <AiSettingsSection />
-              )}
               {activeTab === "appearance" && (
                 <section
                   data-testid="settings-appearance-section"
@@ -542,13 +516,8 @@ export function WebmailSettingsDrawer({
                           selectedThemeId ??
                           userChoice.selected_theme_id ??
                           null;
-                        const skinThemes = (
-                          userChoice.allowed_themes ?? []
-                        ).filter(
-                          (item) =>
-                            !item.theme_type || item.theme_type === "skin",
-                        );
-                        if (skinThemes.length === 0) return null;
+                        const allowedThemes = userChoice.allowed_themes ?? [];
+                        if (allowedThemes.length === 0) return null;
                         return (
                           <div
                             data-testid="webmail-theme-selector"
@@ -581,7 +550,7 @@ export function WebmailSettingsDrawer({
                                   )}
                                 </span>
                               </Button>
-                              {skinThemes.map((themeItem) => {
+                              {allowedThemes.map((themeItem) => {
                                 const isActive =
                                   effectiveThemeId === themeItem.id;
                                 return (

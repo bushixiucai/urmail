@@ -403,12 +403,16 @@ type EnablePluginOptions struct {
 	ApprovedHooks            []HookManifest
 }
 
+// LifecycleHook is an optional best-effort callback invoked for plugin lifecycle events (e.g. on_uninstall).
+type LifecycleHook func(ctx context.Context, pluginID, event string, purgeData bool) error
+
 // Service manages operator plugin lifecycle and tenant enablement/configuration.
 type Service struct {
-	store        Store
-	binder       ClientBinder
-	coreVersion  string
-	configPepper string
+	store         Store
+	binder        ClientBinder
+	coreVersion   string
+	configPepper  string
+	lifecycleHook LifecycleHook
 }
 
 // NewService constructs a plugin Service.
@@ -440,6 +444,14 @@ func (s *Service) SetConfigPepper(pepper string) {
 		return
 	}
 	s.configPepper = strings.TrimSpace(pepper)
+}
+
+// SetLifecycleHook registers an optional best-effort host lifecycle hook (e.g. to invoke on_uninstall).
+func (s *Service) SetLifecycleHook(hook LifecycleHook) {
+	if s == nil {
+		return
+	}
+	s.lifecycleHook = hook
 }
 
 // CoreContracts returns the core contract registry for the configured core version (defaulting to "1.0.0").
@@ -514,6 +526,11 @@ func (s *Service) UninstallPlugin(ctx context.Context, pluginID string) error {
 func (s *Service) UninstallPluginWithOptions(ctx context.Context, pluginID string, opts UninstallOptions) error {
 	if !pluginIDPattern.MatchString(pluginID) {
 		return fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
+	}
+	if s.lifecycleHook != nil {
+		hookCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		_ = s.lifecycleHook(hookCtx, pluginID, "on_uninstall", opts.PurgeData)
+		cancel()
 	}
 	if ps, ok := s.store.(PreservedUninstallStore); ok {
 		return ps.DeletePluginWithOptions(ctx, pluginID, opts)

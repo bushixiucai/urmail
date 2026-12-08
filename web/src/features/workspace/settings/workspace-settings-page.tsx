@@ -9,14 +9,12 @@ import {
   Forward,
   HardDrive,
   KeyRound,
-  MailPlus,
   Palette,
   Palmtree,
   PenTool,
   Plug,
   Settings as SettingsIcon,
   Shield,
-  Sparkles,
   Upload,
 } from "lucide-react";
 import { AppearanceControls } from "@/components/appearance-controls";
@@ -114,16 +112,6 @@ const ImportMigrationSection = lazy(() =>
     (m) => ({ default: m.ImportMigrationSection }),
   ),
 );
-const AiSettingsSection = lazy(() =>
-  import("@/features/webmail-next/components/settings/ai-settings-section").then(
-    (m) => ({ default: m.AiSettingsSection }),
-  ),
-);
-const MailSourceAccountsSection = lazy(() =>
-  import("@/features/webmail-next/extensions/mail-source/settings-section").then(
-    (m) => ({ default: m.MailSourceAccountsSection }),
-  ),
-);
 
 const SETTINGS_NAV_SLOT = "workspace.settings.nav@1";
 
@@ -146,17 +134,6 @@ interface NavItemDef {
   id: string;
   label: string;
   icon: typeof KeyRound;
-}
-
-function hasPluginCapability(
-  app: { plugin_id: string; provides?: string[] } | undefined,
-  capability: string,
-  capabilitiesMap?: Record<string, string[]>,
-): boolean {
-  if (!app) return false;
-  if (app.provides?.includes(capability)) return true;
-  const providers = capabilitiesMap?.[capability];
-  return Array.isArray(providers) && providers.includes(app.plugin_id);
 }
 
 export function WorkspaceSettingsPage() {
@@ -289,15 +266,10 @@ export function WorkspaceSettingsPage() {
     },
   ];
 
-  const capabilitiesMap = workspaceTheme?.capabilities;
   const pluginGroup: NavItemDef[] = pluginSettingsApps.map((app) => ({
     id: `plugin:${app.plugin_id}`,
     label: getLocalizedAppName(app, t),
-    icon: hasPluginCapability(app, "ai.assistant@1", capabilitiesMap)
-      ? Sparkles
-      : hasPluginCapability(app, "mail.source@1", capabilitiesMap)
-        ? MailPlus
-        : Blocks,
+    icon: Blocks,
   }));
 
   const activePluginId = activeTab.startsWith("plugin:")
@@ -604,13 +576,8 @@ export function WorkspaceSettingsPage() {
                     (() => {
                       const effectiveThemeId =
                         selectedThemeId ?? userChoice.selected_theme_id ?? null;
-                      const skinThemes = (
-                        userChoice.allowed_themes ?? []
-                      ).filter(
-                        (item) =>
-                          !item.theme_type || item.theme_type === "skin",
-                      );
-                      if (skinThemes.length === 0) return null;
+                      const selectableThemes = userChoice.allowed_themes ?? [];
+                      if (selectableThemes.length === 0) return null;
                       return (
                         <div
                           data-testid="webmail-theme-selector"
@@ -641,7 +608,7 @@ export function WorkspaceSettingsPage() {
                                 )}
                               </span>
                             </button>
-                            {skinThemes.map((themeItem) => {
+                            {selectableThemes.map((themeItem) => {
                               const isActive =
                                 effectiveThemeId === themeItem.id;
                               return (
@@ -731,19 +698,7 @@ export function WorkspaceSettingsPage() {
             {activeTab === "privacy" && <RemoteImagesSection />}
             {activeTab === "import" && <ImportMigrationSection />}
 
-            {hasPluginCapability(
-              activePluginApp,
-              "mail.source@1",
-              capabilitiesMap,
-            ) ? (
-              <MailSourceAccountsSection />
-            ) : hasPluginCapability(
-                activePluginApp,
-                "ai.assistant@1",
-                capabilitiesMap,
-              ) ? (
-              <AiSettingsSection />
-            ) : activePluginId ? (
+            {activePluginId ? (
               activePluginApp?.user_settings_schema &&
               typeof activePluginApp.user_settings_schema === "object" &&
               Object.keys(activePluginApp.user_settings_schema).length > 0 ? (

@@ -9,12 +9,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
-	"path"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -27,20 +26,9 @@ import (
 	domainSettings "github.com/bushixiucai/urmail/internal/domain/settings"
 	"github.com/bushixiucai/urmail/internal/mail/validation"
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
-	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 	"github.com/bushixiucai/urmail/internal/store"
 )
-
-const defaultPluginUICSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
-
-// ThemePluginStore abstracts plugin and capability queries needed by ThemeBootstrapHandler.
-type ThemePluginStore interface {
-	ListPlugins(ctx context.Context) ([]plugin.PluginRecord, error)
-	GetPlugin(ctx context.Context, pluginID string) (plugin.PluginRecord, error)
-	IsPluginAllowedForDomain(ctx context.Context, pluginID string, domainID int64) (bool, error)
-	ListCapabilityProviders(ctx context.Context, capability string, domainID int64) ([]plugin.CapabilityProviderRecord, error)
-}
 
 // ThemeDomainResolver abstracts mailbox and public host domain lookups.
 type ThemeDomainResolver interface {
@@ -53,22 +41,10 @@ type ThemeBrandResolver interface {
 	ResolvePublicBrand(ctx context.Context, host string) (PublicBrand, error)
 }
 
-// ThemeBootstrapUISlot represents a declarative plugin UI slot filtered for the active mailbox domain.
-type ThemeBootstrapUISlot struct {
-	PluginID        string          `json:"plugin_id"`
-	ID              string          `json:"id,omitempty"`
-	Slot            string          `json:"slot"`
-	Kind            string          `json:"kind,omitempty"`
-	LabelKey        string          `json:"label_key,omitempty"`
-	TitleKey        string          `json:"title_key,omitempty"`
-	Icon            string          `json:"icon,omitempty"`
-	IframeURL       string          `json:"iframe_url,omitempty"`
-	Path            string          `json:"path,omitempty"`
-	Sandbox         []string        `json:"sandbox,omitempty"`
-	Action          json.RawMessage `json:"action,omitempty"`
-	VisibleWhen     json.RawMessage `json:"visible_when,omitempty"`
-	Granted         bool            `json:"granted"`
-	ConsentRequired bool            `json:"consent_required"`
+// BootstrapThemePayload extends theme.ResolvedTheme with resolved package stylesheet URLs.
+type BootstrapThemePayload struct {
+	theme.ResolvedTheme
+	Stylesheets []string `json:"stylesheets"`
 }
 
 // PublicLoginSkin represents the sanitized theme tokens and metadata returned on public login routes.
@@ -88,37 +64,20 @@ type UserChoiceThemeItem struct {
 	ThemeType string `json:"theme_type"`
 }
 
-// ThemeBootstrapHandler serves theme bootstrap metadata, public login skin tokens,
-// and the /_plugin-ui/ proxy to urmail-plugin-host.
+// ThemeBootstrapHandler serves pure theme bootstrap metadata, public login skin tokens,
+// and theme package static assets.
 type ThemeBootstrapHandler struct {
-	PlatformPool      *db.Pool
-	Themes            *theme.Service
-	ThemeStore        theme.Store
-	AppearanceStore   theme.AppearanceStore
-	SettingsStore     MailboxSelfSettingsStore
-	PluginStore       ThemePluginStore
-	AccessStore       plugin.WorkspaceAccessStore
-	DomainResolver    ThemeDomainResolver
-	BrandResolver     ThemeBrandResolver
-	PluginHostBaseURL string
-	HTTPClient        *http.Client
-	AppName           string
-	PrimaryHost       string
-	CoreVersion       string
-	SigningKey        []byte
-}
-
-func (h *ThemeBootstrapHandler) accessStore() plugin.WorkspaceAccessStore {
-	if h == nil {
-		return nil
-	}
-	if h.AccessStore != nil {
-		return h.AccessStore
-	}
-	if h.PlatformPool != nil && h.PlatformPool.Pool != nil {
-		return plugin.NewPGWorkspaceAccessStore(h.PlatformPool.Pool)
-	}
-	return nil
+	PlatformPool    *db.Pool
+	Themes          *theme.Service
+	ThemeStore      theme.Store
+	AppearanceStore theme.AppearanceStore
+	SettingsStore   MailboxSelfSettingsStore
+	DomainResolver  ThemeDomainResolver
+	BrandResolver   ThemeBrandResolver
+	AppName         string
+	PrimaryHost     string
+	CoreVersion     string
+	SigningKey      []byte
 }
 
 func (h *ThemeBootstrapHandler) settingsStore() MailboxSelfSettingsStore {
@@ -234,22 +193,6 @@ func (h *ThemeBootstrapHandler) themeServiceAndStore() (*theme.Service, theme.St
 	return tSvc, tStore
 }
 
-func (h *ThemeBootstrapHandler) pluginStore() ThemePluginStore {
-	if h == nil {
-		return nil
-	}
-	if h.PluginStore != nil {
-		return h.PluginStore
-	}
-	if h.PlatformPool != nil && h.PlatformPool.Pool != nil {
-		return &pgPluginResolver{
-			pool:  h.PlatformPool,
-			store: plugin.NewPGStore(h.PlatformPool.Pool),
-		}
-	}
-	return nil
-}
-
 func (h *ThemeBootstrapHandler) domainResolver() ThemeDomainResolver {
 	if h != nil && h.DomainResolver != nil {
 		return h.DomainResolver
@@ -279,23 +222,9 @@ func (h *ThemeBootstrapHandler) brandResolver() ThemeBrandResolver {
 	}
 }
 
-func (h *ThemeBootstrapHandler) pluginHostBaseURL() string {
-	if h != nil && strings.TrimSpace(h.PluginHostBaseURL) != "" {
-		return strings.TrimRight(strings.TrimSpace(h.PluginHostBaseURL), "/")
-	}
-	return defaultBridgePluginHostURL
-}
-
-func (h *ThemeBootstrapHandler) httpClient() *http.Client {
-	if h != nil && h.HTTPClient != nil {
-		return h.HTTPClient
-	}
-	return &http.Client{Timeout: 30 * time.Second}
-}
-
 // GetMailboxBootstrap handles GET /api/v1/mailbox/theme/bootstrap.
 // It resolves the mailbox's domain theme (with ?fallback_theme=1 and ?preview_theme=<id>
-// support) and returns enabled, compatible, domain-scoped plugin UI slots and capabilities.
+// support) and returns pure theme metadata (tokens, stylesheets, layout, options, identity, user_choice).
 func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 	sess, ok := middleware.GetMailboxSession(c)
 	if !ok || sess.TenantID <= 0 || sess.MailboxID <= 0 {
@@ -304,7 +233,7 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 	}
 
 	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
-	domainID, deptIDs, groupIDs, _ := resolveMailboxOrgContextFromResolver(ctx, h.domainResolver(), sess.TenantID, sess.MailboxID, sess.Address)
+	domainID, _, _ := h.domainResolver().ResolveMailboxDomain(ctx, sess.MailboxID, sess.Address)
 
 	forceFallback := c.Query("fallback_theme") == "1" || strings.EqualFold(c.Query("fallback_theme"), "true")
 	previewThemeID := strings.TrimSpace(c.Query("preview_theme"))
@@ -319,117 +248,6 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 
 	resolved := h.resolveMailboxTheme(ctx, domainID, forceFallback, previewThemeID)
 
-	uiSlots := make([]ThemeBootstrapUISlot, 0)
-	homeWidgets := make([]gin.H, 0)
-	commandActions := make([]gin.H, 0)
-	capabilities := make(map[string][]string)
-
-	if pStore := h.pluginStore(); pStore != nil {
-		if records, err := pStore.ListPlugins(ctx); err == nil {
-			access := h.accessStore()
-			grantByPlugin := make(map[string]plugin.MailboxPluginGrant)
-			if access != nil {
-				if grants, grantErr := access.ListMailboxGrants(ctx, sess.TenantID, sess.MailboxID); grantErr == nil {
-					for _, g := range grants {
-						grantByPlugin[g.PluginID] = g
-					}
-				}
-			}
-			allowedIDs := make(map[string]bool, len(records))
-			for _, rec := range records {
-				if !rec.Enabled || rec.Status == plugin.StatusDisabledIncompatible {
-					continue
-				}
-				allowed, allowErr := pStore.IsPluginAllowedForDomain(ctx, rec.ID, domainID)
-				if allowErr != nil || !allowed {
-					continue
-				}
-				if access != nil {
-					policy, polErr := access.GetVisibilityPolicy(ctx, rec.ID)
-					if polErr != nil || !plugin.IsPluginVisibleToMailbox(policy, domainID, deptIDs, groupIDs) {
-						continue
-					}
-				}
-				allowedIDs[rec.ID] = true
-
-				granted := len(rec.Manifest.DelegatedScopes) == 0
-				consentRequired := len(rec.Manifest.DelegatedScopes) > 0
-				if access != nil {
-					if grant, hasGrant := grantByPlugin[rec.ID]; hasGrant {
-						activeGrant := grant.RevokedAt == nil && grant.AddedToWorkspace
-						if len(rec.Manifest.DelegatedScopes) > 0 {
-							granted = activeGrant
-							consentRequired = !activeGrant
-						} else if grant.RevokedAt != nil {
-							granted = false
-						}
-					}
-				}
-
-				for _, slot := range rec.Manifest.UISlots {
-					if strings.HasPrefix(slot.Slot, "console.") {
-						continue
-					}
-					uiSlots = append(uiSlots, ThemeBootstrapUISlot{
-						PluginID:        rec.ID,
-						ID:              slot.ID,
-						Slot:            slot.Slot,
-						Kind:            slot.Kind,
-						LabelKey:        slot.LabelKey,
-						TitleKey:        slot.TitleKey,
-						Icon:            slot.Icon,
-						IframeURL:       slot.IframeURL,
-						Path:            slot.Path,
-						Sandbox:         slices.Clone(slot.Sandbox),
-						Action:          slot.Action,
-						VisibleWhen:     slot.VisibleWhen,
-						Granted:         granted,
-						ConsentRequired: consentRequired,
-					})
-				}
-				for _, hw := range rec.Manifest.HomeWidgets {
-					homeWidgets = append(homeWidgets, gin.H{
-						"plugin_id":        rec.ID,
-						"id":               hw.ID,
-						"title_key":        hw.TitleKey,
-						"icon":             hw.Icon,
-						"size":             hw.Size,
-						"kind":             hw.Kind,
-						"rpc_path":         hw.RPCPath,
-						"iframe_url":       hw.IframeURL,
-						"path":             hw.Path,
-						"granted":          granted,
-						"consent_required": consentRequired,
-					})
-				}
-				for _, ca := range rec.Manifest.CommandActions {
-					commandActions = append(commandActions, gin.H{
-						"plugin_id":        rec.ID,
-						"id":               ca.ID,
-						"label_key":        ca.LabelKey,
-						"keywords":         ca.Keywords,
-						"icon":             ca.Icon,
-						"shortcut":         ca.Shortcut,
-						"action":           ca.Action,
-						"route":            ca.Route,
-						"rpc_method":       ca.RPCMethod,
-						"rpc_path":         ca.RPCPath,
-						"granted":          granted,
-						"consent_required": consentRequired,
-					})
-				}
-			}
-			if providers, provErr := pStore.ListCapabilityProviders(ctx, "", domainID); provErr == nil {
-				for _, prov := range providers {
-					if !prov.Enabled || !allowedIDs[prov.PluginID] {
-						continue
-					}
-					capabilities[prov.Capability] = append(capabilities[prov.Capability], prov.PluginID)
-				}
-			}
-		}
-	}
-
 	var userPrefs theme.UserAppearancePrefs
 	if sStore := h.settingsStore(); sStore != nil {
 		if settings, err := sStore.Settings(ctx, sess.TenantID, sess.MailboxID); err == nil {
@@ -443,7 +261,7 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 
 	selectedThemeID := ""
 	if !forceFallback && previewThemeID == "" && ucEnabled && userPrefs.ThemeID != "" && slices.Contains(ucThemeIDs, userPrefs.ThemeID) {
-		if rec, ok := resolveCompatibleThemeRecord(ctx, tSvc, userPrefs.ThemeID); ok && effectiveThemeType(rec) == theme.ThemeTypeSkin {
+		if rec, ok := resolveCompatibleThemeRecord(ctx, tSvc, userPrefs.ThemeID); ok {
 			resolved = buildResolvedThemeFromRecord(ctx, tStore, rec)
 			selectedThemeID = userPrefs.ThemeID
 		}
@@ -460,7 +278,9 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 	mergedTokens, activeVariation := theme.MergeAndResolveTokens(resolved.Tokens, resolvedManifest, options, identity)
 	resolved.Tokens = mergedTokens
 
-	allowedThemes := resolveAllowedSkinThemes(ctx, tSvc, ucThemeIDs)
+	stylesheets := resolveThemeStylesheetURLs(ctx, tStore, resolved.ID, resolved.Version)
+
+	allowedThemes := resolveAllowedUserChoiceThemes(ctx, tSvc, ucThemeIDs)
 	userChoice := gin.H{
 		"enabled":           ucEnabled,
 		"theme_ids":         ucThemeIDs,
@@ -469,19 +289,23 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 		"selected_theme_id": selectedThemeID,
 	}
 
+	themePayload := BootstrapThemePayload{
+		ResolvedTheme: resolved,
+		Stylesheets:   stylesheets,
+	}
+
 	c.JSON(http.StatusOK, gin.H{
-		"theme":                  resolved,
+		"theme":                  themePayload,
 		"identity":               identity,
 		"options":                options,
+		"layout":                 options.Layout,
+		"login_skin":             gin.H{"login_background": options.LoginBackground, "login_tagline": options.LoginTagline},
 		"style_variations":       resolvedManifest.StyleVariations,
 		"token_bindings":         resolvedManifest.TokenBindings,
 		"active_style_variation": activeVariation,
 		"user_choice":            userChoice,
 		"user_preferences":       userPrefs,
-		"ui_slots":               uiSlots,
-		"home_widgets":           homeWidgets,
-		"command_actions":        commandActions,
-		"capabilities":           capabilities,
+		"preview":                gin.H{"active": previewThemeID != "", "theme_id": previewThemeID},
 	})
 }
 
@@ -643,11 +467,11 @@ func resolveThemeManifest(ctx context.Context, tStore theme.Store, themeID strin
 	return theme.BuiltinVellumManifest()
 }
 
-func resolveAllowedSkinThemes(ctx context.Context, tSvc *theme.Service, ucThemeIDs []string) []UserChoiceThemeItem {
+func resolveAllowedUserChoiceThemes(ctx context.Context, tSvc *theme.Service, ucThemeIDs []string) []UserChoiceThemeItem {
 	items := make([]UserChoiceThemeItem, 0, len(ucThemeIDs))
 	for _, id := range ucThemeIDs {
 		rec, ok := resolveCompatibleThemeRecord(ctx, tSvc, id)
-		if !ok || effectiveThemeType(rec) != theme.ThemeTypeSkin {
+		if !ok {
 			continue
 		}
 		name := strings.TrimSpace(rec.Manifest.Name)
@@ -657,10 +481,86 @@ func resolveAllowedSkinThemes(ctx context.Context, tSvc *theme.Service, ucThemeI
 		items = append(items, UserChoiceThemeItem{
 			ID:        rec.ID,
 			Name:      name,
-			ThemeType: theme.ThemeTypeSkin,
+			ThemeType: effectiveThemeType(rec),
 		})
 	}
 	return items
+}
+
+func resolveThemeStylesheetURLs(ctx context.Context, tStore theme.Store, themeID, version string) []string {
+	urls := make([]string, 0)
+	if tStore == nil || themeID == "" || theme.IsBuiltinThemeID(themeID) {
+		return urls
+	}
+	if version == "" {
+		rec, err := tStore.GetTheme(ctx, themeID)
+		if err != nil {
+			return urls
+		}
+		version = rec.ActiveVersion
+	}
+	if version == "" {
+		return urls
+	}
+	pkg, err := tStore.GetThemePackage(ctx, themeID, version)
+	if err != nil || len(pkg.PackageBytes) == 0 {
+		return urls
+	}
+	unpacked, err := theme.UnpackThemeArchive(pkg.PackageBytes)
+	if err != nil {
+		return urls
+	}
+	cssPaths := make([]string, 0)
+	for rel := range unpacked.DistFiles {
+		if strings.HasSuffix(strings.ToLower(rel), ".css") {
+			cssPaths = append(cssPaths, rel)
+		}
+	}
+	sort.Strings(cssPaths)
+	escapedID := url.PathEscape(themeID)
+	for _, rel := range cssPaths {
+		urls = append(urls, "/api/v1/themes/"+escapedID+"/assets/"+strings.TrimPrefix(rel, "/"))
+	}
+	return urls
+}
+
+// GetThemeAsset handles GET /api/v1/themes/:id/assets/*filepath.
+// It serves static assets (CSS, fonts, images) from an installed .urtheme package.
+func (h *ThemeBootstrapHandler) GetThemeAsset(c *gin.Context) {
+	themeID := strings.TrimSpace(c.Param("id"))
+	assetPath := c.Param("filepath")
+
+	tSvc, _ := h.themeServiceAndStore()
+	if tSvc == nil {
+		authError(c, http.StatusServiceUnavailable, "THEME_STORE_UNAVAILABLE")
+		return
+	}
+
+	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	content, contentType, etag, err := tSvc.LoadThemeAsset(ctx, themeID, "", assetPath)
+	if err != nil {
+		switch {
+		case errors.Is(err, theme.ErrInvalidAssetPath):
+			authError(c, http.StatusBadRequest, "INVALID_PATH")
+		case errors.Is(err, theme.ErrThemeNotFound), errors.Is(err, theme.ErrAssetNotFound), errors.Is(err, theme.ErrPackageNotFound):
+			authError(c, http.StatusNotFound, "THEME_ASSET_NOT_FOUND")
+		default:
+			authError(c, http.StatusServiceUnavailable, "THEME_STORE_UNAVAILABLE")
+		}
+		return
+	}
+
+	if etag != "" {
+		c.Header("ETag", etag)
+		if match := strings.TrimSpace(c.GetHeader("If-None-Match")); match == etag {
+			c.Status(http.StatusNotModified)
+			return
+		}
+	}
+	c.Header("Cache-Control", "public, max-age=3600")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Cross-Origin-Resource-Policy", "same-origin")
+	c.Data(http.StatusOK, contentType, content)
 }
 
 // GetPublicLoginSkin handles GET /api/v1/themes/public/login-skin.
@@ -690,9 +590,9 @@ func (h *ThemeBootstrapHandler) GetPublicLoginSkin(c *gin.Context) {
 		resolved = builtinFallbackResolvedTheme(true)
 	}
 
-	// Login skin only applies skin tokens; app themes do not inject unverified scripts
-	// onto the public login route and fall back to builtin-vellum skin tokens.
-	if resolved.ThemeType != theme.ThemeTypeSkin {
+	// Login skin only applies skin/theme tokens; legacy app themes do not inject unverified
+	// scripts onto the public login route and fall back to builtin-vellum tokens.
+	if resolved.ThemeType == theme.ThemeTypeApp {
 		resolved = builtinFallbackResolvedTheme(true)
 	}
 
@@ -742,141 +642,6 @@ func (h *ThemeBootstrapHandler) GetPublicLoginSkin(c *gin.Context) {
 	})
 }
 
-// ProxyPluginUI handles GET /_plugin-ui/:plugin_id and GET /_plugin-ui/:plugin_id/*path.
-// It checks that the target plugin is enabled and not disabled_incompatible before proxying
-// to <PluginHostBaseURL>/_plugin-ui/:plugin_id/*path and preserving strict UI security headers.
-func (h *ThemeBootstrapHandler) ProxyPluginUI(c *gin.Context) {
-	pluginID := strings.TrimSpace(c.Param("plugin_id"))
-	if !pluginSlugPattern.MatchString(pluginID) {
-		authError(c, http.StatusBadRequest, "INVALID_PLUGIN_ID")
-		return
-	}
-
-	subPath := c.Param("path")
-	if hasPluginUIPathTraversal(subPath) || hasPluginUIPathTraversal(c.Request.URL.RawPath) || hasPluginUIPathTraversal(c.Request.RequestURI) {
-		authError(c, http.StatusBadRequest, "INVALID_PATH")
-		return
-	}
-
-	pStore := h.pluginStore()
-	if pStore == nil {
-		authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
-		return
-	}
-
-	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
-	rec, err := pStore.GetPlugin(ctx, pluginID)
-	if err != nil {
-		if errors.Is(err, plugin.ErrPluginNotFound) {
-			authError(c, http.StatusNotFound, "PLUGIN_NOT_FOUND")
-			return
-		}
-		authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
-		return
-	}
-	if !rec.Enabled || rec.Status == plugin.StatusDisabledIncompatible {
-		authError(c, http.StatusForbidden, "PLUGIN_DISABLED")
-		return
-	}
-
-	targetURL := h.pluginHostBaseURL() + "/_plugin-ui/" + url.PathEscape(pluginID)
-	if subPath != "" {
-		if !strings.HasPrefix(subPath, "/") {
-			targetURL += "/" + subPath
-		} else {
-			targetURL += subPath
-		}
-	}
-	if c.Request.URL.RawQuery != "" {
-		targetURL += "?" + c.Request.URL.RawQuery
-	}
-
-	req, err := http.NewRequestWithContext(c.Request.Context(), c.Request.Method, targetURL, nil)
-	if err != nil {
-		authError(c, http.StatusBadRequest, "INVALID_PATH")
-		return
-	}
-	for _, hdr := range []string{"Accept", "If-None-Match", "If-Modified-Since"} {
-		if val := strings.TrimSpace(c.Request.Header.Get(hdr)); val != "" {
-			req.Header.Set(hdr, val)
-		}
-	}
-
-	resp, err := h.httpClient().Do(req)
-	if err != nil {
-		authError(c, http.StatusBadGateway, "PLUGIN_HOST_UNAVAILABLE")
-		return
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	for _, hdr := range []string{
-		"Content-Security-Policy",
-		"Cross-Origin-Resource-Policy",
-		"X-Content-Type-Options",
-		"Referrer-Policy",
-		"ETag",
-		"Cache-Control",
-		"Last-Modified",
-	} {
-		if val := resp.Header.Get(hdr); val != "" {
-			c.Header(hdr, val)
-		}
-	}
-
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNotModified {
-		c.Header("Content-Security-Policy", buildPluginUICSP(c, pluginID))
-		if isPluginUIStaticSubresource(resp.Header.Get("Content-Type"), subPath) {
-			c.Header("Cross-Origin-Resource-Policy", "cross-origin")
-		} else if c.Writer.Header().Get("Cross-Origin-Resource-Policy") == "" {
-			c.Header("Cross-Origin-Resource-Policy", "same-origin")
-		}
-		if c.Writer.Header().Get("X-Content-Type-Options") == "" {
-			c.Header("X-Content-Type-Options", "nosniff")
-		}
-		if c.Writer.Header().Get("Referrer-Policy") == "" {
-			c.Header("Referrer-Policy", "no-referrer")
-		}
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBridgeResponseBodyBytes))
-	if err != nil {
-		authError(c, http.StatusBadGateway, "PLUGIN_HOST_UNAVAILABLE")
-		return
-	}
-
-	if resp.StatusCode == http.StatusNotModified || resp.StatusCode == http.StatusNoContent {
-		c.Status(resp.StatusCode)
-		return
-	}
-
-	contentType := resp.Header.Get("Content-Type")
-	if contentType == "" {
-		contentType = "application/octet-stream"
-	}
-	c.Data(resp.StatusCode, contentType, body)
-}
-
-func buildPluginUICSP(c *gin.Context, pluginID string) string {
-	if c == nil || c.Request == nil {
-		return defaultPluginUICSP
-	}
-	scheme := strings.ToLower(strings.TrimSpace(c.Request.Header.Get("X-Forwarded-Proto")))
-	if scheme != "http" && scheme != "https" {
-		if c.Request.TLS != nil {
-			scheme = "https"
-		} else {
-			scheme = "http"
-		}
-	}
-	host := strings.TrimSpace(c.Request.Host)
-	if host == "" || strings.ContainsAny(host, " \t\r\n\v\f;,\"'") {
-		return defaultPluginUICSP
-	}
-	origin := scheme + "://" + host
-	escapedID := url.PathEscape(pluginID)
-	return "default-src 'none'; script-src " + origin + "/_plugin-ui/" + escapedID + "/ 'unsafe-inline'; style-src " + origin + "/_plugin-ui/" + escapedID + "/ " + origin + "/_plugin-sdk/ 'unsafe-inline'; img-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; font-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
-}
-
 func (h *ThemeBootstrapHandler) verifyPreviewCookie(raw string) (string, bool) {
 	if h == nil || len(h.SigningKey) == 0 {
 		return "", false
@@ -906,42 +671,6 @@ func (h *ThemeBootstrapHandler) verifyPreviewCookie(raw string) (string, bool) {
 		return "", false
 	}
 	return payload.ThemeID, true
-}
-
-func isPluginUIStaticSubresource(respContentType, subPath string) bool {
-	ct := strings.ToLower(strings.TrimSpace(respContentType))
-	if ct != "" && !strings.HasPrefix(ct, "text/html") {
-		return true
-	}
-	switch strings.ToLower(path.Ext(subPath)) {
-	case ".js", ".mjs", ".css", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".woff", ".woff2", ".json", ".map":
-		return true
-	default:
-		return false
-	}
-}
-
-func hasPluginUIPathTraversal(raw string) bool {
-	if raw == "" {
-		return false
-	}
-	if q := strings.IndexByte(raw, '?'); q >= 0 {
-		raw = raw[:q]
-	}
-	if strings.ContainsRune(raw, '\\') || strings.ContainsRune(raw, '\x00') {
-		return true
-	}
-	for _, seg := range strings.Split(raw, "/") {
-		if seg == ".." {
-			return true
-		}
-		if decoded, err := url.PathUnescape(seg); err == nil {
-			if decoded == ".." || strings.ContainsRune(decoded, '\\') || strings.ContainsRune(decoded, '\x00') {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func builtinFallbackResolvedTheme(fallback bool) theme.ResolvedTheme {

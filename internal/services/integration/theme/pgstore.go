@@ -98,6 +98,15 @@ func (s *PGStore) checkPool() error {
 	return nil
 }
 
+func normalizeStoredThemeType(raw string) string {
+	switch strings.TrimSpace(raw) {
+	case "", ThemeTypeSkin, ThemeTypeApp, ThemeTypeTheme:
+		return ThemeTypeTheme
+	default:
+		return ThemeTypeTheme
+	}
+}
+
 // EnsureBuiltinTheme upserts the built-in theme record into integration.themes.
 func (s *PGStore) EnsureBuiltinTheme(ctx context.Context, rec ThemeRecord) error {
 	if err := s.checkPool(); err != nil {
@@ -122,7 +131,7 @@ func (s *PGStore) EnsureBuiltinTheme(ctx context.Context, rec ThemeRecord) error
 		   incompatible_reason = NULL,
 		   was_active_before_incompat = false,
 		   updated_at = now()`,
-		rec.ID, rec.ThemeType, rec.ActiveVersion, rec.Publisher, manifestBytes,
+		rec.ID, normalizeStoredThemeType(rec.ThemeType), rec.ActiveVersion, rec.Publisher, manifestBytes,
 	)
 	return err
 }
@@ -200,7 +209,7 @@ func (s *PGStore) SaveThemePackage(ctx context.Context, pkg ThemePackageRecord, 
 		     ELSE integration.themes.status
 		   END,
 		   updated_at = EXCLUDED.updated_at`,
-		pkg.ThemeID, pkg.Manifest.ThemeType, pkg.Version, pkg.Publisher, manifestBytes, autoUpdateDefault, installSource, checkedCoreVersion, installedAt,
+		pkg.ThemeID, normalizeStoredThemeType(pkg.Manifest.ThemeType), pkg.Version, pkg.Publisher, manifestBytes, autoUpdateDefault, installSource, checkedCoreVersion, installedAt,
 	); err != nil {
 		return ThemePackageRecord{}, err
 	}
@@ -487,7 +496,7 @@ func (s *PGStore) RollbackTheme(ctx context.Context, themeID, targetVersion stri
 		     updated_at = now()
 		 WHERE id = $1
 		 RETURNING `+themeSelectColumns,
-		themeID, targetVersion, publisher, manifestBytes, manifest.ThemeType,
+		themeID, targetVersion, publisher, manifestBytes, normalizeStoredThemeType(manifest.ThemeType),
 	))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ThemeRecord{}, ErrThemeNotFound

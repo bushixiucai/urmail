@@ -19,23 +19,26 @@ func TestPackUnpackAndVerifyThemeSignature(t *testing.T) {
 	manifestRaw := []byte(`{
 		"schema_version": 1,
 		"kind": "theme",
-		"theme_type": "app",
+		"theme_type": "theme",
 		"id": "nordic-clean",
 		"name": "Nordic Clean",
 		"version": "1.0.0",
 		"publisher": "urmail-official",
 		"compatibility": {
-			"webmail_api": "^1.0.0",
-			"theme_sdk": "^1.0.0"
+			"webmail_api": "^1.0.0"
 		},
-		"entry": "dist/index.html"
+		"stylesheets": ["assets/theme.css"]
 	}`)
 
 	archiveBytes, digest, sigB64, err := PackThemeArchive(ThemeArchive{
 		ManifestRaw: manifestRaw,
+		AssetFiles: map[string][]byte{
+			"theme.css":         []byte("body { background: #fff; }"),
+			"fonts/inter.woff2": []byte("woff2data"),
+			"images/bg.png":     []byte("\x89PNG\r\n\x1a\n"),
+		},
 		DistFiles: map[string][]byte{
-			"index.html":    []byte("<!doctype html><html><script src='/assets/app.js'></script></html>"),
-			"assets/app.js": []byte("console.log('app theme');"),
+			"legacy.css": []byte(":root { --legacy: 1; }"),
 		},
 		TokensJSON: []byte(`{"primary":"#2563eb"}`),
 		PreviewPNG: []byte("\x89PNG\r\n\x1a\n"),
@@ -54,8 +57,14 @@ func TestPackUnpackAndVerifyThemeSignature(t *testing.T) {
 	if unpacked.Digest != digest {
 		t.Fatalf("digest mismatch: got %s, want %s", unpacked.Digest, digest)
 	}
-	if unpacked.Manifest.ID != "nordic-clean" || unpacked.Manifest.ThemeType != ThemeTypeApp {
+	if unpacked.Manifest.ID != "nordic-clean" || unpacked.Manifest.ThemeType != ThemeTypeTheme {
 		t.Fatalf("unexpected manifest: %+v", unpacked.Manifest)
+	}
+	if string(unpacked.AssetFiles["theme.css"]) != "body { background: #fff; }" {
+		t.Fatalf("unexpected asset theme.css: %q", unpacked.AssetFiles["theme.css"])
+	}
+	if string(unpacked.DistFiles["legacy.css"]) != ":root { --legacy: 1; }" {
+		t.Fatalf("unexpected dist legacy.css: %q", unpacked.DistFiles["legacy.css"])
 	}
 	if string(unpacked.TokensJSON) != `{"primary":"#2563eb"}` {
 		t.Fatalf("unexpected tokens.json: %q", unpacked.TokensJSON)
@@ -191,6 +200,39 @@ func TestVerifyThemeSignatureUnsignedAndOfficialKey(t *testing.T) {
 	}
 }
 
+func TestCompleteThemeRejectsScriptsAndWasm(t *testing.T) {
+	manifestRaw := []byte(`{
+		"schema_version": 1,
+		"kind": "theme",
+		"theme_type": "theme",
+		"id": "no-scripts",
+		"version": "1.0.0",
+		"compatibility": {"webmail_api": "^1.0.0"}
+	}`)
+
+	for _, tc := range []struct {
+		name string
+		path string
+		data []byte
+	}{
+		{name: "js", path: "assets/evil.js", data: []byte("alert(1)")},
+		{name: "mjs", path: "assets/evil.mjs", data: []byte("export default 1")},
+		{name: "cjs", path: "dist/evil.cjs", data: []byte("module.exports = 1")},
+		{name: "wasm", path: "assets/evil.wasm", data: []byte("\x00asm")},
+		{name: "script tag in css", path: "assets/evil.css", data: []byte("/* <script>alert(1)</script> */")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := buildRawThemeTarGz(t, map[string][]byte{
+				"manifest.json": manifestRaw,
+				tc.path:         tc.data,
+			}, nil)
+			if _, err := UnpackThemeArchive(raw); !errors.Is(err, ErrSkinScriptForbidden) {
+				t.Fatalf("expected ErrSkinScriptForbidden for %s, got %v", tc.name, err)
+			}
+		})
+	}
+}
+
 func buildRawThemeTarGz(t *testing.T, rootEntries, distEntries map[string][]byte) []byte {
 	t.Helper()
 	var buf bytes.Buffer
@@ -222,4 +264,50 @@ func buildRawThemeTarGz(t *testing.T, rootEntries, distEntries map[string][]byte
 		t.Fatalf("close gzip: %v", err)
 	}
 	return buf.Bytes()
+}
+
+func TestPackUnpackThemeI18nFiles(t *testing.T) {
+	manifestRaw := []byte(`{
+		"schema_version": 1,
+		"kind": "theme",
+		"theme_type": "skin",
+		"id": "frost",
+		"name": "Frost",
+		"version": "1.0.0",
+		"compatibility": { "webmail_api": "^1.0.0" }
+	}`)
+
+	archiveBytes, _, _, err := PackThemeArchive(ThemeArchive{
+		ManifestRaw: manifestRaw,
+		DistFiles: map[string][]byte{
+			"theme.css": []byte(":root { --bg: #f8fafc; }"),
+		},
+		I18nFiles: map[string][]byte{
+			"en.json":    []byte(`{"theme.frost.name":"Frost"}`),
+			"zh-CN.json": []byte(`{"theme.frost.name":"极简霜白"}`),
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("PackThemeArchive with i18n: %v", err)
+	}
+
+	unpacked, err := UnpackThemeArchive(archiveBytes)
+	if err != nil {
+		t.Fatalf("UnpackThemeArchive: %v", err)
+	}
+	if string(unpacked.I18nFiles["en.json"]) != `{"theme.frost.name":"Frost"}` {
+		t.Fatalf("unexpected en.json: %q", unpacked.I18nFiles["en.json"])
+	}
+	if string(unpacked.I18nFiles["zh-CN.json"]) != `{"theme.frost.name":"极简霜白"}` {
+		t.Fatalf("unexpected zh-CN.json: %q", unpacked.I18nFiles["zh-CN.json"])
+	}
+
+	if _, _, _, err := PackThemeArchive(ThemeArchive{
+		ManifestRaw: manifestRaw,
+		I18nFiles: map[string][]byte{
+			"en.txt": []byte("invalid"),
+		},
+	}, nil); !errors.Is(err, ErrInvalidPackage) {
+		t.Fatalf("expected ErrInvalidPackage for non-json i18n file, got %v", err)
+	}
 }

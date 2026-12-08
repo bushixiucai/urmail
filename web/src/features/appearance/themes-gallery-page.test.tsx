@@ -87,7 +87,7 @@ describe("ThemesGalleryPage", () => {
   const sampleThemes: AppearanceThemeSummary[] = [
     {
       id: "builtin-vellum",
-      theme_type: "skin",
+      theme_type: "theme",
       active_version: "1.0.0",
       publisher: "urmail-official",
       is_builtin: true,
@@ -103,7 +103,7 @@ describe("ThemesGalleryPage", () => {
     },
     {
       id: "ocean-skin",
-      theme_type: "skin",
+      theme_type: "theme",
       active_version: "1.2.0",
       publisher: "acme-design",
       is_builtin: false,
@@ -120,7 +120,7 @@ describe("ThemesGalleryPage", () => {
     },
     {
       id: "custom-spa",
-      theme_type: "app",
+      theme_type: "theme",
       active_version: "2.0.0",
       publisher: "third-party",
       is_builtin: false,
@@ -193,7 +193,7 @@ describe("ThemesGalleryPage", () => {
     expect(screen.getByTestId("theme-delete-btn-custom-spa")).toBeTruthy();
   });
 
-  it("opens ThemeDetailDrawer with metadata, slots, capabilities, and sandbox button for app themes", async () => {
+  it("opens ThemeDetailDrawer with metadata, slots, capabilities, and without dual-mode badges", async () => {
     render(
       <MemoryRouter>
         <ThemesGalleryPage />
@@ -217,8 +217,10 @@ describe("ThemesGalleryPage", () => {
       screen.getByTestId("theme-detail-auto-update-custom-spa"),
     ).toBeTruthy();
     expect(
-      screen.getByTestId("theme-detail-sandbox-btn-custom-spa"),
-    ).toBeTruthy();
+      screen.queryByTestId("theme-detail-sandbox-btn-custom-spa"),
+    ).toBeNull();
+    expect(screen.queryByText("App SPA")).toBeNull();
+    expect(screen.queryByText("CSS Skin")).toBeNull();
   });
 
   it("uploads a .urtheme package after step-up verification", async () => {

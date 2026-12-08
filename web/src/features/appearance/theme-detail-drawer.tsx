@@ -5,10 +5,7 @@ import {
   CheckCircle2,
   History,
   Palette,
-  Play,
   RotateCcw,
-  ShieldAlert,
-  ShieldCheck,
 } from "lucide-react";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
@@ -40,8 +37,12 @@ interface ThemeDetailDrawerProps {
   assignedDomains?: string[];
 }
 
-function getThemeName(theme: AppearanceThemeSummary): string {
-  return theme.manifest?.name?.trim() || theme.id;
+function getThemeName(
+  theme: AppearanceThemeSummary,
+  t: (key: string, options?: { defaultValue?: string }) => string,
+): string {
+  const fallback = theme.manifest?.name?.trim() || theme.id;
+  return t(`theme.${theme.id}.name`, { defaultValue: fallback });
 }
 
 function getSwatchPalette(themeId: string): {
@@ -91,7 +92,6 @@ export function ThemeDetailDrawer({
 
   const [imageError, setImageError] = useState(false);
   const [togglingAutoUpdate, setTogglingAutoUpdate] = useState(false);
-  const [startingSandbox, setStartingSandbox] = useState(false);
   const [packages, setPackages] = useState<ThemePackageVersion[]>([]);
   const [packagesLoading, setPackagesLoading] = useState(false);
   const [rollbackTargetVersion, setRollbackTargetVersion] = useState<
@@ -115,7 +115,6 @@ export function ThemeDetailDrawer({
 
   useEffect(() => {
     setImageError(false);
-    setStartingSandbox(false);
     setRollbackTargetVersion(null);
     if (open && theme?.id) {
       void loadPackages(theme.id);
@@ -129,10 +128,12 @@ export function ThemeDetailDrawer({
   }
 
   const isBuiltin = Boolean(theme.is_builtin) || theme.id === "builtin-vellum";
-  const isApp = theme.theme_type === "app";
   const publisher = theme.publisher;
   const license = theme.manifest?.license;
-  const description = theme.manifest?.description;
+  const rawDescription = theme.manifest?.description?.trim() ?? "";
+  const description = t(`theme.${theme.id}.description`, {
+    defaultValue: rawDescription,
+  });
   const supportedSlots = theme.manifest?.supported_ui_slots ?? [];
   const supportedCapabilities = theme.manifest?.supported_capabilities ?? [];
   const compat = theme.manifest?.compatibility;
@@ -167,25 +168,6 @@ export function ThemeDetailDrawer({
     }
   };
 
-  const handleTrySandbox = async () => {
-    setStartingSandbox(true);
-    try {
-      await request(
-        `/api/v1/console/themes/${encodeURIComponent(theme.id)}/preview-session`,
-        { method: "POST" },
-      );
-      window.open(
-        `/workspace/?preview_theme=${encodeURIComponent(theme.id)}`,
-        "_blank",
-        "noopener",
-      );
-    } catch (err: unknown) {
-      toast.error(errorMessage(err));
-    } finally {
-      setStartingSandbox(false);
-    }
-  };
-
   const handleRollbackVerified = async (stepUpToken: string) => {
     if (!rollbackTargetVersion) return;
     const targetVersion = rollbackTargetVersion;
@@ -216,7 +198,7 @@ export function ThemeDetailDrawer({
       title={
         <span className="flex items-center gap-2">
           <Palette className="h-4 w-4 text-primary" />
-          <span>{getThemeName(theme)}</span>
+          <span>{getThemeName(theme, t)}</span>
           {isBuiltin && (
             <Badge variant="outline" className="text-[10px]">
               {t("appearance.badge.builtin", { defaultValue: "Built-in" })}
@@ -250,7 +232,7 @@ export function ThemeDetailDrawer({
               src={`/api/v1/console/themes/${encodeURIComponent(theme.id)}/preview.png`}
               alt={t("appearance.detail.preview_alt", {
                 defaultValue: "{{name}} preview",
-                name: getThemeName(theme),
+                name: getThemeName(theme, t),
               })}
               onError={() => setImageError(true)}
               data-testid={`theme-detail-preview-img-${theme.id}`}
@@ -281,7 +263,7 @@ export function ThemeDetailDrawer({
               <div className="flex-1 rounded-md bg-card/90 border border-border/50 p-3 flex flex-col gap-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold">
-                    {getThemeName(theme)}
+                    {getThemeName(theme, t)}
                   </span>
                   <span
                     style={{ backgroundColor: swatch.accent }}
@@ -296,23 +278,8 @@ export function ThemeDetailDrawer({
           )}
         </div>
 
-        {/* Status & Risk Badges */}
+        {/* Status Badges */}
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={isApp ? "outline" : "secondary"}>
-            {isApp
-              ? t("appearance.badge.type_app", { defaultValue: "App SPA" })
-              : t("appearance.badge.type_skin", { defaultValue: "CSS Skin" })}
-          </Badge>
-          <Badge variant={isApp ? "destructive" : "success"}>
-            {isApp ? (
-              <ShieldAlert className="h-3 w-3" />
-            ) : (
-              <ShieldCheck className="h-3 w-3" />
-            )}
-            {isApp
-              ? t("appearance.badge.risk_high", { defaultValue: "High Risk" })
-              : t("appearance.badge.risk_low", { defaultValue: "Low Risk" })}
-          </Badge>
           {isActivePlatform && (
             <Badge variant="default">
               <CheckCircle2 className="h-3 w-3" />
@@ -608,40 +575,6 @@ export function ThemeDetailDrawer({
             />
           </div>
         )}
-
-        {/* Sandbox Preview Session for App Themes */}
-        {isApp && (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3.5 space-y-2.5">
-            <div className="text-xs font-medium">
-              {t("appearance.detail.sandbox_title", {
-                defaultValue: "Sandbox Preview Session",
-              })}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {t("appearance.detail.sandbox_desc", {
-                defaultValue:
-                  "Test this App SPA theme in an isolated preview session on Webmail before activating it for users.",
-              })}
-            </p>
-            <Button
-              type="button"
-              size="sm"
-              className="gap-1.5"
-              disabled={startingSandbox}
-              onClick={() => void handleTrySandbox()}
-              data-testid={`theme-detail-sandbox-btn-${theme.id}`}
-            >
-              <Play className="h-3.5 w-3.5" />
-              {startingSandbox
-                ? t("appearance.detail.sandbox_starting", {
-                    defaultValue: "Starting Sandbox...",
-                  })
-                : t("appearance.detail.sandbox_button", {
-                    defaultValue: "Try in Sandbox Session",
-                  })}
-            </Button>
-          </div>
-        )}
       </div>
       <StepUpDialog
         open={Boolean(rollbackTargetVersion)}
@@ -654,7 +587,7 @@ export function ThemeDetailDrawer({
         description={t("appearance.detail.rollback_step_up_desc", {
           defaultValue:
             "即将将主题 {{name}} 回滚至版本 v{{version}}。请验证您的身份以继续。",
-          name: getThemeName(theme),
+          name: getThemeName(theme, t),
           version: rollbackTargetVersion ?? "",
         })}
         onVerified={(tok) => void handleRollbackVerified(tok)}

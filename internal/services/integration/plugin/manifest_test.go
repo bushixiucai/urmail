@@ -300,7 +300,7 @@ func TestParseManifestWorkspaceExtensions(t *testing.T) {
 			{"id": "ext-cmd", "label_key": "plugin.ext.cmd", "keywords": ["ext", "run"], "shortcut": "mod+k", "action": "navigate", "route": "/workspace/ext"}
 		],
 		"home_widgets": [
-			{"id": "ext-widget", "title_key": "plugin.ext.widget", "size": "2x1", "kind": "rpc", "rpc_path": "/summary"}
+			{"id": "ext-widget", "title_key": "plugin.ext.widget", "size": "2x1", "kind": "declarative", "rpc_path": "/summary", "default_enabled": true, "config_schema": {"type": "object"}}
 		],
 		"config_schema": {}
 	}`)
@@ -331,5 +331,38 @@ func TestParseManifestWorkspaceExtensions(t *testing.T) {
 	badSchema := `{"id":"bad-schema","version":"1.0.0","scopes":[],"events":[],"user_settings_schema":"not-an-object","config_schema":{}}`
 	if _, err := ParseManifest([]byte(badSchema)); !errors.Is(err, ErrInvalidManifest) {
 		t.Fatalf("expected ErrInvalidManifest for invalid user_settings_schema, got %v", err)
+	}
+}
+
+func TestParseManifestHomeWidgetValidation(t *testing.T) {
+	validCases := []string{
+		`{"id":"hw-ok1","version":"1.0.0","scopes":[],"events":[],"home_widgets":[{"id":"w1","title_key":"t1","kind":"declarative","size":"1x1","default_enabled":false,"config_schema":{"type":"object"}}],"config_schema":{}}`,
+		`{"id":"hw-ok2","version":"1.0.0","scopes":[],"events":[],"home_widgets":[{"id":"w2","title_key":"t2","kind":"iframe","size":"2x1","iframe_url":"/_plugin-ui/hw-ok2/widget.html"}],"config_schema":{}}`,
+		`{"id":"hw-ok3","version":"1.0.0","scopes":[],"events":[],"home_widgets":[{"id":"w3","title_key":"t3"}],"config_schema":{}}`,
+	}
+	for _, raw := range validCases {
+		m, err := ParseManifest([]byte(raw))
+		if err != nil {
+			t.Fatalf("expected valid manifest, got error %v for %s", err, raw)
+		}
+		if len(m.HomeWidgets) != 1 {
+			t.Fatalf("expected 1 home widget, got %d", len(m.HomeWidgets))
+		}
+	}
+
+	invalidCases := []struct {
+		name string
+		raw  string
+	}{
+		{"invalid kind", `{"id":"hw-bad1","version":"1.0.0","scopes":[],"events":[],"home_widgets":[{"id":"w1","title_key":"t1","kind":"rpc"}],"config_schema":{}}`},
+		{"invalid size", `{"id":"hw-bad2","version":"1.0.0","scopes":[],"events":[],"home_widgets":[{"id":"w1","title_key":"t1","size":"3x3"}],"config_schema":{}}`},
+		{"array config_schema", `{"id":"hw-bad3","version":"1.0.0","scopes":[],"events":[],"home_widgets":[{"id":"w1","title_key":"t1","config_schema":[]}],"config_schema":{}}`},
+		{"null config_schema", `{"id":"hw-bad4","version":"1.0.0","scopes":[],"events":[],"home_widgets":[{"id":"w1","title_key":"t1","config_schema":null}],"config_schema":{}}`},
+		{"string config_schema", `{"id":"hw-bad5","version":"1.0.0","scopes":[],"events":[],"home_widgets":[{"id":"w1","title_key":"t1","config_schema":"bad"}],"config_schema":{}}`},
+	}
+	for _, tc := range invalidCases {
+		if _, err := ParseManifest([]byte(tc.raw)); !errors.Is(err, ErrInvalidManifest) {
+			t.Fatalf("%s: expected ErrInvalidManifest, got %v", tc.name, err)
+		}
 	}
 }

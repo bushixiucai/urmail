@@ -62,7 +62,9 @@ var allowedSkinAssetExts = map[string]struct{}{
 type ThemeArchive struct { //nolint:revive // public API type name specified by theme contract
 	Manifest    ThemeManifest
 	ManifestRaw []byte
-	DistFiles   map[string][]byte // relative paths under dist/ (e.g. "index.html", "theme.css")
+	AssetFiles  map[string][]byte // relative paths under assets/ (e.g. "theme.css", "fonts/inter.woff2")
+	DistFiles   map[string][]byte // legacy relative paths under dist/ (e.g. "theme.css")
+	I18nFiles   map[string][]byte // relative paths under i18n/ (e.g. "en.json", "zh-CN.json")
 	TokensJSON  []byte
 	PreviewPNG  []byte
 	Signature   string // base64-encoded Ed25519 signature over Digest
@@ -88,12 +90,11 @@ func PackThemeArchive(pkg ThemeArchive, privKey ed25519.PrivateKey) (archiveByte
 			return nil, "", "", fmt.Errorf("%w: marshal manifest: %w", ErrInvalidPackage, err)
 		}
 	}
-	manifest, err := ParseThemeManifest(manifestRaw)
-	if err != nil {
+	if _, err = ParseThemeManifest(manifestRaw); err != nil {
 		return nil, "", "", fmt.Errorf("%w: %w", ErrInvalidPackage, err)
 	}
 
-	entries := make(map[string][]byte, 3+len(pkg.DistFiles))
+	entries := make(map[string][]byte, 3+len(pkg.AssetFiles)+len(pkg.DistFiles)+len(pkg.I18nFiles))
 	entries["manifest.json"] = manifestRaw
 
 	if len(bytes.TrimSpace(pkg.TokensJSON)) > 0 {
@@ -106,17 +107,37 @@ func PackThemeArchive(pkg ThemeArchive, privKey ed25519.PrivateKey) (archiveByte
 		entries["preview.png"] = pkg.PreviewPNG
 	}
 
+	for rel, data := range pkg.AssetFiles {
+		cleanRel, err := sanitizeArchiveRelPath(rel)
+		if err != nil {
+			return nil, "", "", fmt.Errorf("%w: assets path %q: %w", ErrInvalidPackage, rel, err)
+		}
+		if err := validateThemeAssetFile("assets/"+cleanRel, data); err != nil {
+			return nil, "", "", err
+		}
+		entries["assets/"+cleanRel] = data
+	}
+
 	for rel, data := range pkg.DistFiles {
 		cleanRel, err := sanitizeArchiveRelPath(rel)
 		if err != nil {
 			return nil, "", "", fmt.Errorf("%w: dist path %q: %w", ErrInvalidPackage, rel, err)
 		}
-		if manifest.ThemeType == ThemeTypeSkin {
-			if err := validateSkinDistFile(cleanRel, data); err != nil {
-				return nil, "", "", err
-			}
+		if err := validateThemeAssetFile("dist/"+cleanRel, data); err != nil {
+			return nil, "", "", err
 		}
 		entries["dist/"+cleanRel] = data
+	}
+
+	for rel, data := range pkg.I18nFiles {
+		cleanRel, err := sanitizeArchiveRelPath(rel)
+		if err != nil {
+			return nil, "", "", fmt.Errorf("%w: i18n path %q: %w", ErrInvalidPackage, rel, err)
+		}
+		if !strings.HasSuffix(cleanRel, ".json") {
+			return nil, "", "", fmt.Errorf("%w: i18n file %q must end with .json", ErrInvalidPackage, rel)
+		}
+		entries["i18n/"+cleanRel] = data
 	}
 
 	digest = computeCanonicalDigest(entries)
@@ -222,7 +243,9 @@ func UnpackThemeArchive(raw []byte) (ThemeArchive, error) {
 
 		switch {
 		case cleanName == "manifest.json", cleanName == "tokens.json", cleanName == "preview.png", cleanName == "signature":
+		case strings.HasPrefix(cleanName, "assets/") && len(cleanName) > len("assets/"):
 		case strings.HasPrefix(cleanName, "dist/") && len(cleanName) > len("dist/"):
+		case strings.HasPrefix(cleanName, "i18n/") && strings.HasSuffix(cleanName, ".json") && len(cleanName) > len("i18n/.json"):
 		default:
 			return ThemeArchive{}, fmt.Errorf("%w: unexpected entry %q", ErrInvalidPackage, cleanName)
 		}
@@ -251,25 +274,35 @@ func UnpackThemeArchive(raw []byte) (ThemeArchive, error) {
 		delete(entries, "signature")
 	}
 
+	assetFiles := make(map[string][]byte)
 	distFiles := make(map[string][]byte)
+	i18nFiles := make(map[string][]byte)
 	for k, v := range entries {
-		if !strings.HasPrefix(k, "dist/") {
-			continue
-		}
-		rel := strings.TrimPrefix(k, "dist/")
-		if manifest.ThemeType == ThemeTypeSkin {
-			if err := validateSkinDistFile(rel, v); err != nil {
+		switch {
+		case strings.HasPrefix(k, "assets/"):
+			rel := strings.TrimPrefix(k, "assets/")
+			if err := validateThemeAssetFile(k, v); err != nil {
 				return ThemeArchive{}, err
 			}
+			assetFiles[rel] = v
+		case strings.HasPrefix(k, "dist/"):
+			rel := strings.TrimPrefix(k, "dist/")
+			if err := validateThemeAssetFile(k, v); err != nil {
+				return ThemeArchive{}, err
+			}
+			distFiles[rel] = v
+		case strings.HasPrefix(k, "i18n/"):
+			i18nFiles[strings.TrimPrefix(k, "i18n/")] = v
 		}
-		distFiles[rel] = v
 	}
 
 	digest := computeCanonicalDigest(entries)
 	return ThemeArchive{
 		Manifest:    manifest,
 		ManifestRaw: manifestRaw,
+		AssetFiles:  assetFiles,
 		DistFiles:   distFiles,
+		I18nFiles:   i18nFiles,
 		TokensJSON:  entries["tokens.json"],
 		PreviewPNG:  entries["preview.png"],
 		Signature:   sig,
@@ -305,19 +338,23 @@ func validateTokensJSON(raw []byte) error {
 var forbiddenSVGPattern = regexp.MustCompile(`(?i)(on[a-z]+\s*=|<foreignobject|javascript:|<iframe|<embed|<object|<animate)`)
 
 func validateSkinDistFile(rel string, data []byte) error {
-	ext := strings.ToLower(path.Ext(rel))
+	return validateThemeAssetFile(rel, data)
+}
+
+func validateThemeAssetFile(archivePath string, data []byte) error {
+	ext := strings.ToLower(path.Ext(archivePath))
 	switch ext {
 	case ".js", ".mjs", ".cjs", ".wasm":
-		return fmt.Errorf("%w: %q is not allowed in skin dist/", ErrSkinScriptForbidden, rel)
+		return fmt.Errorf("%w: %q is not allowed in theme assets", ErrSkinScriptForbidden, archivePath)
 	}
 	if bytes.Contains(bytes.ToLower(data), []byte("<script")) {
-		return fmt.Errorf("%w: <script> tag found in %q", ErrSkinScriptForbidden, rel)
+		return fmt.Errorf("%w: <script> tag found in %q", ErrSkinScriptForbidden, archivePath)
 	}
 	if ext == ".svg" && forbiddenSVGPattern.Match(data) {
-		return fmt.Errorf("%w: forbidden active content in SVG %q", ErrSkinScriptForbidden, rel)
+		return fmt.Errorf("%w: forbidden active content in SVG %q", ErrSkinScriptForbidden, archivePath)
 	}
 	if _, ok := allowedSkinAssetExts[ext]; !ok {
-		return fmt.Errorf("%w: skin dist/ file %q has disallowed extension %q (only CSS/image/font assets allowed)", ErrInvalidPackage, rel, ext)
+		return fmt.Errorf("%w: theme asset %q has disallowed extension %q (only CSS/image/font assets allowed)", ErrInvalidPackage, archivePath, ext)
 	}
 	return nil
 }

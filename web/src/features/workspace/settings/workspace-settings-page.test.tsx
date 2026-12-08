@@ -69,24 +69,6 @@ vi.mock(
   }),
 );
 
-vi.mock(
-  "@/features/webmail-next/components/settings/ai-settings-section",
-  () => ({
-    AiSettingsSection: () => (
-      <div data-testid="mock-ai-section">AI Settings</div>
-    ),
-  }),
-);
-
-vi.mock(
-  "@/features/webmail-next/extensions/mail-source/settings-section",
-  () => ({
-    MailSourceAccountsSection: () => (
-      <div data-testid="mock-external-mail-section">External Mail</div>
-    ),
-  }),
-);
-
 function renderSettings(initialEntry = "/workspace/settings") {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -157,13 +139,15 @@ describe("WorkspaceSettingsPage", () => {
       screen.getByTestId("workspace-settings-nav-plugin:external-mail"),
     );
     expect(
-      await screen.findByTestId("mock-external-mail-section"),
+      await screen.findByTestId("workspace-app-iframe-external-mail"),
     ).toBeTruthy();
 
     fireEvent.click(
       screen.getByTestId("workspace-settings-nav-plugin:urmail-ai"),
     );
-    expect(await screen.findByTestId("mock-ai-section")).toBeTruthy();
+    expect(
+      await screen.findByTestId("workspace-app-iframe-urmail-ai"),
+    ).toBeTruthy();
   });
 
   it("passes rule_from query parameter to SieveRulesSection", async () => {

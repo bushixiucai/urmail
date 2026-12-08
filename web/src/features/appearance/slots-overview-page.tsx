@@ -106,14 +106,19 @@ const SLOT_AREAS: SlotAreaMeta[] = [
 
 function resolveSlotArea(slotName: string): SlotAreaId {
   const lower = slotName.toLowerCase();
-  if (lower.startsWith("home.")) return "home";
-  if (lower.startsWith("mail.") || lower.startsWith("webmail.")) return "mail";
-  if (lower.startsWith("calendar.")) return "calendar";
-  if (lower.startsWith("tasks.")) return "tasks";
-  if (lower.startsWith("notes.")) return "notes";
-  if (lower.startsWith("contacts.")) return "contacts";
-  if (lower.startsWith("settings.")) return "settings";
-  if (lower.startsWith("console.")) return "console";
+  const normalized = lower.startsWith("workspace.")
+    ? lower.slice("workspace.".length)
+    : lower;
+  if (normalized.startsWith("home.")) return "home";
+  if (normalized.startsWith("mail.") || normalized.startsWith("webmail.")) {
+    return "mail";
+  }
+  if (normalized.startsWith("calendar.")) return "calendar";
+  if (normalized.startsWith("tasks.")) return "tasks";
+  if (normalized.startsWith("notes.")) return "notes";
+  if (normalized.startsWith("contacts.")) return "contacts";
+  if (normalized.startsWith("settings.")) return "settings";
+  if (normalized.startsWith("console.")) return "console";
   return "workspace";
 }
 

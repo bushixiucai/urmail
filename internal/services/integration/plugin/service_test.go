@@ -2310,3 +2310,51 @@ func TestUninstallPluginWithOptionsPreservedAndPurge(t *testing.T) {
 		t.Fatalf("expected empty config after purge, got %q", enc)
 	}
 }
+
+func TestUninstallPluginCallsLifecycleHookBestEffort(t *testing.T) {
+	ctx := context.Background()
+	store := newMemoryStore()
+	binder := &fakeBinder{}
+	svc, err := NewService(store, binder)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+
+	var calledPlugin, calledEvent string
+	var calledPurge bool
+	svc.SetLifecycleHook(func(_ context.Context, pluginID, event string, purgeData bool) error {
+		calledPlugin = pluginID
+		calledEvent = event
+		calledPurge = purgeData
+		return errors.New("simulated host unreachable")
+	})
+
+	_, priv, err := GeneratePublisherKeypair()
+	if err != nil {
+		t.Fatalf("GeneratePublisherKeypair: %v", err)
+	}
+	archive, _, _, err := PackArchive(PackageArchive{
+		Manifest: Manifest{
+			SchemaVersion: 2,
+			ID:            "hook-plug",
+			Version:       "1.0.0",
+			Name:          "Hook Plug",
+			Publisher:     "acme",
+			ConfigSchema:  json.RawMessage(`{"type":"object"}`),
+		},
+		WasmBytes: []byte("\x00asm\x01\x00\x00\x00"),
+	}, priv)
+	if err != nil {
+		t.Fatalf("PackArchive: %v", err)
+	}
+	if _, err := svc.InstallPackageWithOptions(ctx, archive, InstallPackageOptions{AllowUnsigned: true}); err != nil {
+		t.Fatalf("InstallPackageWithOptions: %v", err)
+	}
+
+	if err := svc.UninstallPluginWithOptions(ctx, "hook-plug", UninstallOptions{PurgeData: true}); err != nil {
+		t.Fatalf("expected uninstall to succeed even when lifecycle hook fails, got: %v", err)
+	}
+	if calledPlugin != "hook-plug" || calledEvent != "on_uninstall" || !calledPurge {
+		t.Fatalf("unexpected hook args: plugin=%q event=%q purge=%v", calledPlugin, calledEvent, calledPurge)
+	}
+}

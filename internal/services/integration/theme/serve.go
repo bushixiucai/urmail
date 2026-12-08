@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"mime"
 	"net/http"
 	"net/url"
 	"path"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -30,8 +32,10 @@ type themeAssetCacheKey struct {
 
 type cachedThemeArchive struct {
 	manifest   ThemeManifest
-	entryRel   string
+	assetFiles map[string][]byte
 	distFiles  map[string][]byte
+	i18nFiles  map[string][]byte
+	tokensJSON []byte
 	previewPNG []byte
 }
 
@@ -58,10 +62,9 @@ func BuildAppThemeCSP(m ThemeManifest) string {
 	return base
 }
 
-// LoadThemeAsset loads a static or SPA route asset from the unpacked .urtheme
-// archive for (themeID, version), caching dist/ and preview.png in memory by
-// (themeID, version, digest). Empty or extensionless paths resolve to the
-// manifest entry (defaulting to dist/index.html).
+// LoadThemeAsset loads a static asset (CSS, font, image) from the unpacked
+// .urtheme archive for (themeID, version), caching assets, tokens, and
+// preview.png in memory by (themeID, version, digest).
 func (s *Service) LoadThemeAsset(ctx context.Context, themeID, version, assetPath string) (content []byte, contentType string, etag string, err error) {
 	if s == nil || s.store == nil {
 		return nil, "", "", ErrNilStore
@@ -75,23 +78,80 @@ func (s *Service) LoadThemeAsset(ctx context.Context, themeID, version, assetPat
 	if err != nil {
 		return nil, "", "", err
 	}
+	if cleaned == "" || cleaned == "." {
+		return nil, "", "", ErrInvalidAssetPath
+	}
 
 	cached, err := s.loadCachedArchive(ctx, themeID, version)
 	if err != nil {
 		return nil, "", "", err
 	}
 
-	targetRel := resolveThemeDistPath(cached, cleaned)
+	targetRel, data := resolveThemeAssetData(cached, cleaned)
 	if targetRel == "" {
 		return nil, "", "", ErrAssetNotFound
 	}
 
-	data, ok := cached.distFiles[targetRel]
-	if !ok {
-		return nil, "", "", ErrAssetNotFound
+	return slices.Clone(data), detectThemeAssetContentType(targetRel, data), computeThemeAssetETag(data), nil
+}
+
+// ListThemeStylesheets returns the ordered list of CSS stylesheet asset paths
+// declared by the theme manifest (or discovered in assets/ and dist/ if none
+// are explicitly declared), backed by themeArchiveCache.
+func (s *Service) ListThemeStylesheets(ctx context.Context, themeID, version string) ([]string, error) {
+	if s == nil || s.store == nil {
+		return nil, ErrNilStore
+	}
+	themeID = strings.TrimSpace(themeID)
+	if themeID == "" {
+		return nil, ErrThemeNotFound
+	}
+	if IsBuiltinThemeID(themeID) {
+		return nil, nil
 	}
 
-	return slices.Clone(data), detectThemeAssetContentType(targetRel, data), computeThemeAssetETag(data), nil
+	cached, err := s.loadCachedArchive(ctx, themeID, version)
+	if err != nil {
+		return nil, err
+	}
+	if len(cached.manifest.Stylesheets) > 0 {
+		return slices.Clone(cached.manifest.Stylesheets), nil
+	}
+
+	var out []string
+	for rel := range cached.assetFiles {
+		if strings.EqualFold(path.Ext(rel), ".css") {
+			out = append(out, "assets/"+rel)
+		}
+	}
+	for rel := range cached.distFiles {
+		if strings.EqualFold(path.Ext(rel), ".css") {
+			out = append(out, "dist/"+rel)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// LoadThemeTokensJSON returns the raw tokens.json bytes from the .urtheme
+// archive for (themeID, version), using themeArchiveCache.
+func (s *Service) LoadThemeTokensJSON(ctx context.Context, themeID, version string) ([]byte, error) {
+	if s == nil || s.store == nil {
+		return nil, ErrNilStore
+	}
+	themeID = strings.TrimSpace(themeID)
+	if themeID == "" {
+		return nil, ErrThemeNotFound
+	}
+	if b, ok := GetBuiltinTheme(themeID); ok {
+		return slices.Clone(b.TokensJSON), nil
+	}
+
+	cached, err := s.loadCachedArchive(ctx, themeID, version)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(cached.tokensJSON), nil
 }
 
 // LoadThemePreviewPNG returns preview.png bytes from the .urtheme archive for
@@ -119,6 +179,62 @@ func (s *Service) LoadThemePreviewPNG(ctx context.Context, themeID, version stri
 		return nil, ErrAssetNotFound
 	}
 	return slices.Clone(cached.previewPNG), nil
+}
+
+// LoadThemeI18n returns the filtered i18n locale dictionaries (filename -> key -> value)
+// from the active .urtheme archive for themeID, using themeArchiveCache.
+// Only keys prefixed with "theme." are included so themes cannot overwrite core keys.
+func (s *Service) LoadThemeI18n(ctx context.Context, themeID string) (map[string]map[string]string, error) {
+	if s == nil || s.store == nil {
+		return nil, ErrNilStore
+	}
+	themeID = strings.TrimSpace(themeID)
+	if themeID == "" {
+		return nil, ErrThemeNotFound
+	}
+	if IsBuiltinThemeID(themeID) {
+		return map[string]map[string]string{}, nil
+	}
+
+	cached, err := s.loadCachedArchive(ctx, themeID, "")
+	if err != nil {
+		return nil, err
+	}
+	return extractThemeI18nDicts(cached.i18nFiles), nil
+}
+
+// ExtractThemeI18nFromArchive unpacks a .urtheme archive and returns its
+// i18n/<locale>.json dictionaries filtered to keys prefixed with "theme.".
+func ExtractThemeI18nFromArchive(pkgBytes []byte) map[string]map[string]string {
+	out := make(map[string]map[string]string)
+	if len(pkgBytes) == 0 {
+		return out
+	}
+	arc, err := UnpackThemeArchive(pkgBytes)
+	if err != nil {
+		return out
+	}
+	return extractThemeI18nDicts(arc.I18nFiles)
+}
+
+func extractThemeI18nDicts(i18nFiles map[string][]byte) map[string]map[string]string {
+	out := make(map[string]map[string]string)
+	for filename, data := range i18nFiles {
+		var dict map[string]string
+		if err := json.Unmarshal(data, &dict); err != nil || len(dict) == 0 {
+			continue
+		}
+		filtered := make(map[string]string)
+		for k, v := range dict {
+			if strings.HasPrefix(k, "theme.") {
+				filtered[k] = v
+			}
+		}
+		if len(filtered) > 0 {
+			out[filename] = filtered
+		}
+	}
+	return out
 }
 
 func (s *Service) loadCachedArchive(ctx context.Context, themeID, version string) (*cachedThemeArchive, error) {
@@ -165,19 +281,24 @@ func (s *Service) loadCachedArchive(ctx context.Context, themeID, version string
 		return nil, err
 	}
 
-	entryRel := strings.TrimPrefix(strings.TrimSpace(unpacked.Manifest.Entry), "dist/")
-	if entryRel == "" {
-		entryRel = "index.html"
+	assetCopy := make(map[string][]byte, len(unpacked.AssetFiles))
+	for k, v := range unpacked.AssetFiles {
+		assetCopy[k] = slices.Clone(v)
 	}
-
 	distCopy := make(map[string][]byte, len(unpacked.DistFiles))
 	for k, v := range unpacked.DistFiles {
 		distCopy[k] = slices.Clone(v)
 	}
+	i18nCopy := make(map[string][]byte, len(unpacked.I18nFiles))
+	for k, v := range unpacked.I18nFiles {
+		i18nCopy[k] = slices.Clone(v)
+	}
 	entry := &cachedThemeArchive{
 		manifest:   unpacked.Manifest,
-		entryRel:   entryRel,
+		assetFiles: assetCopy,
 		distFiles:  distCopy,
+		i18nFiles:  i18nCopy,
+		tokensJSON: slices.Clone(unpacked.TokensJSON),
 		previewPNG: slices.Clone(unpacked.PreviewPNG),
 	}
 
@@ -220,30 +341,31 @@ func sanitizeAssetRequestPath(raw string) (string, error) {
 	return cleaned, nil
 }
 
-func resolveThemeDistPath(cached *cachedThemeArchive, cleaned string) string {
-	if cached == nil {
-		return ""
+func resolveThemeAssetData(cached *cachedThemeArchive, cleaned string) (string, []byte) {
+	if cached == nil || cleaned == "" || cleaned == "." {
+		return "", nil
 	}
-	if cleaned == "" || cleaned == "." || cleaned == "dist" {
-		return cached.entryRel
-	}
-	if _, ok := cached.distFiles[cleaned]; ok {
-		return cleaned
+	if strings.HasPrefix(cleaned, "assets/") {
+		rel := strings.TrimPrefix(cleaned, "assets/")
+		if data, ok := cached.assetFiles[rel]; ok {
+			return rel, data
+		}
+		return "", nil
 	}
 	if strings.HasPrefix(cleaned, "dist/") {
-		stripped := strings.TrimPrefix(cleaned, "dist/")
-		if stripped == "" {
-			return cached.entryRel
+		rel := strings.TrimPrefix(cleaned, "dist/")
+		if data, ok := cached.distFiles[rel]; ok {
+			return rel, data
 		}
-		if _, ok := cached.distFiles[stripped]; ok {
-			return stripped
-		}
-		cleaned = stripped
+		return "", nil
 	}
-	if path.Ext(cleaned) == "" {
-		return cached.entryRel
+	if data, ok := cached.assetFiles[cleaned]; ok {
+		return cleaned, data
 	}
-	return ""
+	if data, ok := cached.distFiles[cleaned]; ok {
+		return cleaned, data
+	}
+	return "", nil
 }
 
 func detectThemeAssetContentType(rel string, data []byte) string {

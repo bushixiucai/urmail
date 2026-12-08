@@ -71,6 +71,7 @@ func NewServer(manager *HostManager, cfg ServerConfig) *Server {
 	mux.HandleFunc("POST /_internal/actions/{plugin_id}/{action_id}", s.handleAction)
 	mux.HandleFunc("POST /_internal/call/{plugin_id}", s.handleInternalCall)
 	mux.HandleFunc("POST /_internal/hooks/{stage}", s.handleInternalHook)
+	mux.HandleFunc("POST /_internal/lifecycle/{plugin_id}/{event}", s.handleInternalLifecycle)
 	mux.HandleFunc("GET /_plugin-ui/{plugin_id}", s.handlePluginUI)
 	mux.HandleFunc("GET /_plugin-ui/{plugin_id}/{path...}", s.handlePluginUI)
 	mux.HandleFunc("/", s.handlePluginRoute)
@@ -269,6 +270,60 @@ func (s *Server) handleInternalHook(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := s.manager.ExecuteHookPipeline(r.Context(), stage, req)
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleInternalLifecycle(w http.ResponseWriter, r *http.Request) {
+	if !s.verifyInternalSecret(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	pluginID := r.PathValue("plugin_id")
+	rawEvent := r.PathValue("event")
+	if pluginID == "" || rawEvent == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing plugin_id or event"})
+		return
+	}
+	var exportName string
+	switch rawEvent {
+	case "on_activate", "activate":
+		exportName = "on_activate"
+	case "on_deactivate", "deactivate":
+		exportName = "on_deactivate"
+	case "on_uninstall", "uninstall":
+		exportName = "on_uninstall"
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported lifecycle event"})
+		return
+	}
+
+	body, err := readCapped(r.Body, s.maxBodyBytes)
+	if err != nil {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
+		return
+	}
+	var req plugingo.LifecycleEventRequest
+	if len(strings.TrimSpace(string(body))) > 0 {
+		if err := json.Unmarshal(body, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid lifecycle request JSON"})
+			return
+		}
+	}
+	if req.Event == "" {
+		req.Event = exportName
+	}
+	if req.Timestamp == 0 {
+		req.Timestamp = time.Now().Unix()
+	}
+
+	if err := s.manager.CallLifecycle(r.Context(), pluginID, exportName, req); err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, ErrPluginNotFound) {
+			status = http.StatusNotFound
+		}
+		writeJSON(w, status, plugingo.LifecycleEventResponse{OK: false, Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, plugingo.LifecycleEventResponse{OK: true})
 }
 
 func (s *Server) verifyInternalSecret(r *http.Request) bool {

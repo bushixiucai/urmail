@@ -17,7 +17,6 @@ import {
   FileText,
   PenLine,
 } from "lucide-react";
-import { MailboxAIPanel } from "./mailbox-ai-panel";
 import { MailboxEditor } from "./mailbox-editor";
 import type { MailboxAISource } from "./mailbox-api";
 import type { Editor } from "@tiptap/react";
@@ -1531,34 +1530,6 @@ function MailboxComposeEditor({
                 {t("page.webmail.compose_quote_original")}
               </label>
             )}
-
-            <MailboxAIPanel
-              mode="compose"
-              source={draft.aiSource}
-              subject={subject}
-              body={text || html}
-              disabled={fieldsLocked}
-              onApply={async (proposal) => {
-                setSubject(proposal.subject);
-                bodyRevision.current++;
-                const marker = insertedSignature.current.text;
-                const adopted =
-                  marker && !proposal.body.includes(marker.trim())
-                    ? proposal.body + marker
-                    : proposal.body;
-                setText(adopted);
-
-                if (draft.quoteText)
-                  setQuoteOriginal(adopted.includes(draft.quoteText));
-                setHtml("");
-                const saved = await onSaveDraft({
-                  subject: proposal.subject,
-                  text: adopted,
-                  html: "",
-                });
-                if (!saved) throw new Error("AI_DRAFT_SAVE_FAILED");
-              }}
-            />
 
             {/* From */}
             <div className="space-y-1">

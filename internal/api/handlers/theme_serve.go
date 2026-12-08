@@ -103,13 +103,82 @@ func (h *ThemeServeHandler) previewHMACKey() []byte {
 	return h.ephemeralKey
 }
 
-// WrapWebmail wraps the built-in Vellum SPA handler on /webmail and /webmail/*filepath
-// so compatible active (or admin-previewed) app themes replace /webmail/* while
-// /console, /login, /api/*, and /.well-known/* are never intercepted.
+// WrapWebmail passes through to the built-in Vellum SPA handler on /workspace/*
+// without replacing the SPA shell.
 func (h *ThemeServeHandler) WrapWebmail(next gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		h.ServeWebmailAppTheme(c, next)
+		if next != nil {
+			next(c)
+			return
+		}
+		web.ServeIndex(c)
 	}
+}
+
+// ServeThemeAsset handles GET /api/v1/themes/:id/assets/*filepath, serving
+// CSS, font, and image assets from themeArchiveCache.
+func (h *ThemeServeHandler) ServeThemeAsset(c *gin.Context) {
+	themeID := strings.TrimSpace(c.Param("id"))
+	if themeID == "" || hasPluginUIPathTraversal(themeID) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_ID", "message": "error.INVALID_PARAMS"}})
+		return
+	}
+
+	assetPath := c.Param("filepath")
+	if strings.Trim(assetPath, "/") == "" ||
+		hasPluginUIPathTraversal(assetPath) ||
+		hasPluginUIPathTraversal(c.Request.URL.RawPath) ||
+		hasPluginUIPathTraversal(c.Request.RequestURI) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PATH", "message": "error.INVALID_PATH"}})
+		return
+	}
+
+	tSvc, _ := h.themeServiceAndStore()
+	if tSvc == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "THEME_UNAVAILABLE", "message": "error.SERVICE_UNAVAILABLE"}})
+		return
+	}
+
+	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	rec, err := tSvc.GetTheme(ctx, themeID)
+	if err != nil {
+		if errors.Is(err, theme.ErrThemeNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "THEME_NOT_FOUND", "message": "error.NOT_FOUND"}})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "INTERNAL_ERROR", "message": "error.INTERNAL_ERROR"}})
+		return
+	}
+
+	content, contentType, etag, err := tSvc.LoadThemeAsset(ctx, rec.ID, rec.ActiveVersion, assetPath)
+	if errors.Is(err, theme.ErrInvalidAssetPath) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PATH", "message": "error.INVALID_PATH"}})
+		return
+	}
+	if err != nil {
+		if errors.Is(err, theme.ErrThemeNotFound) || errors.Is(err, theme.ErrPackageNotFound) || errors.Is(err, theme.ErrAssetNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "ASSET_NOT_FOUND", "message": "error.NOT_FOUND"}})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "INTERNAL_ERROR", "message": "error.INTERNAL_ERROR"}})
+		return
+	}
+
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Cache-Control", "public, max-age=3600")
+	if etag != "" {
+		c.Header("ETag", etag)
+		if themeETagMatches(c.Request.Header.Get("If-None-Match"), etag) {
+			c.AbortWithStatus(http.StatusNotModified)
+			return
+		}
+	}
+	if c.Request.Method == http.MethodHead {
+		c.Header("Content-Type", contentType)
+		c.Status(http.StatusOK)
+		return
+	}
+	c.Data(http.StatusOK, contentType, content)
 }
 
 // ServeWebmailAppTheme handles /webmail/* requests according to D-E05 and D-E16.
@@ -302,7 +371,7 @@ func (h *ThemeServeHandler) CreatePreviewSession(c *gin.Context) {
 	}
 
 	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
-	themeType := theme.ThemeTypeSkin
+	themeType := theme.ThemeTypeTheme
 	if b, ok := theme.GetBuiltinTheme(themeID); ok {
 		if b.Manifest.ThemeType != "" {
 			themeType = b.Manifest.ThemeType
@@ -322,7 +391,9 @@ func (h *ThemeServeHandler) CreatePreviewSession(c *gin.Context) {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": gin.H{"code": "THEME_INCOMPATIBLE", "message": "error.THEME_INCOMPATIBLE"}})
 			return
 		}
-		themeType = rec.ThemeType
+		if rec.ThemeType != "" && rec.ThemeType != theme.ThemeTypeSkin {
+			themeType = rec.ThemeType
+		}
 	}
 
 	userID, _ := middleware.GetUserID(c)
@@ -332,11 +403,11 @@ func (h *ThemeServeHandler) CreatePreviewSession(c *gin.Context) {
 		return
 	}
 
-	//nolint:gosec // G124: Secure tracks request TLS; cookie is HttpOnly, SameSite=Lax, and scoped to /workspace.
+	//nolint:gosec // G124: Secure tracks request TLS; cookie is HttpOnly, SameSite=Lax, and scoped to /.
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     ThemePreviewCookieName,
 		Value:    cookieVal,
-		Path:     "/workspace",
+		Path:     "/",
 		MaxAge:   int(themePreviewTTL.Seconds()),
 		Secure:   middleware.IsHTTPSRequest(c),
 		HttpOnly: true,

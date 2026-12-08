@@ -321,11 +321,6 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    {entry.theme_type && (
-                      <Badge variant="secondary" className="text-[11px]">
-                        {entry.theme_type === "app" ? "App SPA" : "Skin"}
-                      </Badge>
-                    )}
                     {isCompatible ? (
                       entry.warning_untested ? (
                         <Badge variant="warning" className="text-[11px] gap-1">

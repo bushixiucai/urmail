@@ -304,3 +304,16 @@ type UpgradeResponse struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error,omitempty"`
 }
+
+// LifecycleEventRequest is passed as JSON to the plugin's on_activate, on_deactivate, and on_uninstall exports.
+type LifecycleEventRequest struct {
+	Event     string `json:"event"`
+	PurgeData bool   `json:"purge_data,omitempty"`
+	Timestamp int64  `json:"timestamp"`
+}
+
+// LifecycleEventResponse is returned as JSON from the plugin's lifecycle exports.
+type LifecycleEventResponse struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}

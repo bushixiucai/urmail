@@ -67,6 +67,7 @@ export interface PluginIframeHostProps {
   pluginId: string;
   entry?: string;
   context?: Record<string, unknown>;
+  widgetConfig?: Record<string, unknown>;
   onAction?: (type: string, payload?: unknown) => void | Promise<void>;
   rpcBasePath?: string;
   authMode?: "mailbox" | "console";
@@ -166,6 +167,7 @@ export function PluginIframeHost({
   pluginId,
   entry = "index.html",
   context,
+  widgetConfig,
   onAction,
   rpcBasePath,
   authMode = "mailbox",
@@ -183,6 +185,9 @@ export function PluginIframeHost({
 
   const contextRef = useRef(context);
   contextRef.current = context;
+
+  const widgetConfigRef = useRef(widgetConfig);
+  widgetConfigRef.current = widgetConfig;
 
   const onActionRef = useRef(onAction);
   onActionRef.current = onAction;
@@ -246,6 +251,7 @@ export function PluginIframeHost({
   }, []);
 
   useEffect(() => {
+    pushThemeChanged();
     if (
       typeof document === "undefined" ||
       typeof MutationObserver === "undefined"
@@ -351,6 +357,7 @@ export function PluginIframeHost({
         (data as { event?: unknown }).event === "ready"
       ) {
         markIframeReady();
+        pushThemeChanged();
         if (typeof data.id === "string" && data.id.length > 0) {
           postReply(event.source, { id: data.id, result: { ok: true } });
         }
@@ -429,7 +436,13 @@ export function PluginIframeHost({
           }
 
           case "getContext": {
-            postReply(event.source, { id, result: contextRef.current ?? {} });
+            const baseContext = contextRef.current ?? {};
+            const result =
+              widgetConfigRef.current !== undefined &&
+              !("widgetConfig" in baseContext)
+                ? { ...baseContext, widgetConfig: widgetConfigRef.current }
+                : baseContext;
+            postReply(event.source, { id, result });
             return;
           }
 

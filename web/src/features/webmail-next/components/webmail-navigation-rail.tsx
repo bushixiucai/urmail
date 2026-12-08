@@ -17,26 +17,8 @@ import {
   Plus,
   X,
   Pencil,
-  Layers,
-  ChevronRight,
-  ChevronDown,
-  MailPlus,
-  Star,
-  Bookmark,
-  ShieldAlert,
-  RefreshCw,
   type LucideIcon,
 } from "lucide-react";
-import {
-  organizeMailSourceFolders,
-  type MailSourceFolderIcon,
-} from "../lib/mail-source-display";
-import {
-  UNIFIED_INBOX_VIEW,
-  sourceFolderKey,
-  type MailSourceAccount,
-  type MailSourceFolder,
-} from "../extensions/types";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -129,15 +111,6 @@ interface WebmailNavigationRailProps {
     patch: { name?: string; color_idx?: number },
   ) => Promise<void> | void;
   onDeleteLabel?: (id: number) => Promise<void> | void;
-  mailSourcesEnabled?: boolean;
-  mailSourceCanAdd?: boolean;
-  mailSourceAccounts?: MailSourceAccount[];
-  mailSourceFoldersByAccount?: Record<string, MailSourceFolder[]>;
-  mailSourceSectionLabel?: string;
-  onLoadMailSourceFolders?: (sourceId: string, accountId: string) => void;
-  onSyncMailSourceAccount?: (sourceId: string, accountId: string) => void;
-  syncingMailSourceKeys?: Record<string, boolean>;
-  onOpenMailSourceSettings?: () => void;
 }
 
 const SYSTEM: Array<{
@@ -224,23 +197,8 @@ export function WebmailNavigationRail({
   onCreateLabel,
   onUpdateLabel,
   onDeleteLabel,
-  mailSourcesEnabled = false,
-  mailSourceCanAdd = false,
-  mailSourceAccounts = [],
-  mailSourceFoldersByAccount = {},
-  mailSourceSectionLabel,
-  onLoadMailSourceFolders,
-  onSyncMailSourceAccount,
-  syncingMailSourceKeys = {},
-  onOpenMailSourceSettings,
 }: WebmailNavigationRailProps) {
   const { t } = useTranslation();
-  const [expandedExternal, setExpandedExternal] = useState<
-    Record<string, boolean>
-  >({});
-  const [expandedCategories, setExpandedCategories] = useState<
-    Record<string, boolean>
-  >({});
   const [labelFormOpen, setLabelFormOpen] = useState(false);
   const [newLabelName, setNewLabelName] = useState("");
   const [newLabelColor, setNewLabelColor] = useState(0);
@@ -465,26 +423,6 @@ export function WebmailNavigationRail({
 
       <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-3 w-full">
         <nav className="mt-4 space-y-0.5 w-full">
-          {mailSourcesEnabled && mailSourceAccounts.length > 0 && (
-            <Button
-              data-testid="nav-folder-unified-inbox"
-              type="button"
-              variant="ghost"
-              onClick={() => onSelectFolder(UNIFIED_INBOX_VIEW)}
-              aria-current={
-                activeFolder === UNIFIED_INBOX_VIEW ? "page" : undefined
-              }
-              className={itemClass(activeFolder === UNIFIED_INBOX_VIEW)}
-              title={t("webmail_next.unified_inbox", "All Inboxes")}
-            >
-              <Layers className="w-4 h-4 shrink-0" />
-              {!isCollapsed && (
-                <span className="truncate">
-                  {t("webmail_next.unified_inbox", "All Inboxes")}
-                </span>
-              )}
-            </Button>
-          )}
           {resolved.map((item) => {
             const folder = item.folder;
             if (!folder) return null;
@@ -885,282 +823,6 @@ export function WebmailNavigationRail({
             </div>
           )}
 
-        {!isCollapsed &&
-          mailSourcesEnabled &&
-          (mailSourceAccounts.length > 0 ? (
-            <div
-              data-testid="nav-mail-sources-section"
-              className="mt-4 pt-3 border-t border-[var(--vellum-border)] space-y-1"
-            >
-              <div className="px-2 flex items-center justify-between text-xs font-medium text-[var(--vellum-ink-secondary)]">
-                <span>
-                  {mailSourceSectionLabel ||
-                    t("webmail_next.mail_sources_title", "Connected Mailboxes")}
-                </span>
-                {mailSourceCanAdd && onOpenMailSourceSettings && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    data-testid="btn-nav-add-mail-source"
-                    onClick={onOpenMailSourceSettings}
-                    className="h-5 w-5 p-0.5 rounded hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
-                    title={t("webmail_next.mail_source_add", "Add Mailbox")}
-                    aria-label={t(
-                      "webmail_next.mail_source_add",
-                      "Add Mailbox",
-                    )}
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </Button>
-                )}
-              </div>
-
-              <div className="space-y-0.5">
-                {mailSourceAccounts.map((acct) => {
-                  const accountComposite = `${acct.sourceId}:${acct.id}`;
-                  const isOpen = Boolean(expandedExternal[accountComposite]);
-                  const isSyncing = Boolean(
-                    syncingMailSourceKeys[accountComposite],
-                  );
-                  const authStatus = acct.authStatus;
-                  const foldersForAcct =
-                    mailSourceFoldersByAccount[accountComposite];
-                  const rawFolderItems: MailSourceFolder[] =
-                    foldersForAcct && foldersForAcct.length > 0
-                      ? foldersForAcct
-                      : [
-                          {
-                            id: "INBOX",
-                            name: "INBOX",
-                            specialUse: "\\Inbox",
-                            unreadCount: 0,
-                            totalCount: 0,
-                          },
-                        ];
-                  const organized = organizeMailSourceFolders(
-                    rawFolderItems,
-                    (key, fallback) => t(key, fallback),
-                  );
-                  const inboxFolder = organized.system.find(
-                    (f) => f.icon === "inbox",
-                  );
-                  const collapsedUnread = inboxFolder?.folder.unreadCount ?? 0;
-                  const healthTooltip =
-                    authStatus === "reauth_required"
-                      ? t(
-                          "webmail_next.external_mail.status_reauth",
-                          "Authorization expired — reconnect required",
-                        )
-                      : authStatus === "error"
-                        ? acct.lastError ||
-                          t(
-                            "webmail_next.external_mail.status_error",
-                            "Sync error",
-                          )
-                        : acct.email;
-                  const renderFolderIcon = (icon: MailSourceFolderIcon) => {
-                    switch (icon) {
-                      case "inbox":
-                        return <Inbox className="w-3.5 h-3.5 shrink-0" />;
-                      case "star":
-                        return <Star className="w-3.5 h-3.5 shrink-0" />;
-                      case "important":
-                        return <Bookmark className="w-3.5 h-3.5 shrink-0" />;
-                      case "drafts":
-                        return <FileText className="w-3.5 h-3.5 shrink-0" />;
-                      case "sent":
-                        return <Send className="w-3.5 h-3.5 shrink-0" />;
-                      case "archive":
-                        return <Archive className="w-3.5 h-3.5 shrink-0" />;
-                      case "spam":
-                        return <ShieldAlert className="w-3.5 h-3.5 shrink-0" />;
-                      case "trash":
-                        return <Trash2 className="w-3.5 h-3.5 shrink-0" />;
-                      case "category":
-                        return <Layers className="w-3.5 h-3.5 shrink-0" />;
-                      default:
-                        return <Folder className="w-3.5 h-3.5 shrink-0" />;
-                    }
-                  };
-                  const renderFolderButton = (
-                    item: (typeof organized.system)[number],
-                  ) => {
-                    const key = sourceFolderKey(
-                      acct.sourceId,
-                      acct.id,
-                      item.folder.id,
-                    );
-                    const isActive = activeFolder === key;
-                    return (
-                      <Button
-                        key={key}
-                        type="button"
-                        variant="ghost"
-                        data-testid={`nav-mail-source-folder-${acct.id}-${item.folder.id}`}
-                        onClick={() => onSelectFolder(key)}
-                        aria-current={isActive ? "page" : undefined}
-                        className={itemClass(isActive)}
-                        title={item.displayName}
-                      >
-                        {renderFolderIcon(item.icon)}
-                        <span className="flex-1 truncate text-left">
-                          {item.displayName}
-                        </span>
-                        {item.folder.unreadCount > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] font-bold tabular-nums leading-none">
-                            {item.folder.unreadCount}
-                          </span>
-                        )}
-                      </Button>
-                    );
-                  };
-                  const catsOpen = Boolean(
-                    expandedCategories[accountComposite],
-                  );
-
-                  return (
-                    <div key={accountComposite} className="space-y-0.5">
-                      <div className="group flex items-center gap-0.5 rounded-md hover:bg-[var(--vellum-row-hover)] transition-colors">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          data-testid={`nav-mail-source-account-${acct.id}`}
-                          onClick={() => {
-                            const nextOpen = !isOpen;
-                            setExpandedExternal((prev) => ({
-                              ...prev,
-                              [accountComposite]: nextOpen,
-                            }));
-                            if (nextOpen && !foldersForAcct) {
-                              onLoadMailSourceFolders?.(acct.sourceId, acct.id);
-                            }
-                          }}
-                          className="flex-1 h-auto justify-start min-w-0 flex items-center gap-1.5 px-2 py-1.5 text-xs font-normal hover:bg-transparent text-[var(--vellum-ink-secondary)] group-hover:text-[var(--vellum-ink)]"
-                          title={healthTooltip}
-                        >
-                          {isOpen ? (
-                            <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-                          ) : (
-                            <ChevronRight className="w-3.5 h-3.5 shrink-0" />
-                          )}
-                          <span
-                            data-testid={`nav-mail-source-health-${acct.id}`}
-                            className={`w-2 h-2 rounded-full shrink-0 ${
-                              authStatus === "reauth_required"
-                                ? "bg-amber-500"
-                                : authStatus === "error"
-                                  ? "bg-red-500"
-                                  : "bg-emerald-500"
-                            }`}
-                            title={healthTooltip}
-                          />
-                          <span className="truncate font-medium flex-1 text-left">
-                            {acct.displayName || acct.email}
-                          </span>
-                          {!isOpen && collapsedUnread > 0 && (
-                            <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-[var(--vellum-ink)]/80 text-[var(--vellum-cta-foreground)] font-bold tabular-nums leading-none">
-                              {collapsedUnread}
-                            </span>
-                          )}
-                        </Button>
-                        {onSyncMailSourceAccount && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            data-testid={`btn-nav-sync-mail-source-${acct.id}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onSyncMailSourceAccount(acct.sourceId, acct.id);
-                            }}
-                            disabled={isSyncing}
-                            className={`h-5 w-5 p-1 mr-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] transition-opacity ${
-                              isSyncing
-                                ? "opacity-100"
-                                : "opacity-0 group-hover:opacity-100 focus:opacity-100"
-                            }`}
-                            title={t(
-                              "webmail_next.external_mail.sync_now",
-                              "Sync now",
-                            )}
-                            aria-label={t(
-                              "webmail_next.external_mail.sync_now",
-                              "Sync now",
-                            )}
-                          >
-                            <RefreshCw
-                              className={`w-3 h-3 ${isSyncing ? "animate-spin" : ""}`}
-                            />
-                          </Button>
-                        )}
-                      </div>
-
-                      {isOpen && (
-                        <div className="pl-5 space-y-0.5">
-                          {organized.system.map(renderFolderButton)}
-                          {organized.user.length > 0 && (
-                            <div className="pt-1 mt-1 border-t border-[var(--vellum-border-subtle)] space-y-0.5">
-                              {organized.user.map(renderFolderButton)}
-                            </div>
-                          )}
-                          {organized.categories.length > 0 && (
-                            <div className="pt-1 mt-1 border-t border-[var(--vellum-border-subtle)] space-y-0.5">
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                data-testid={`btn-nav-mail-source-categories-${acct.id}`}
-                                onClick={() =>
-                                  setExpandedCategories((prev) => ({
-                                    ...prev,
-                                    [accountComposite]: !catsOpen,
-                                  }))
-                                }
-                                className="w-full h-auto justify-start flex items-center gap-1.5 px-2 py-1 rounded text-[11px] font-medium text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
-                              >
-                                {catsOpen ? (
-                                  <ChevronDown className="w-3 h-3 shrink-0" />
-                                ) : (
-                                  <ChevronRight className="w-3 h-3 shrink-0" />
-                                )}
-                                <Layers className="w-3 h-3 shrink-0" />
-                                <span className="truncate">
-                                  {t(
-                                    "webmail_next.external_mail.categories",
-                                    "Categories",
-                                  )}
-                                </span>
-                              </Button>
-                              {catsOpen && (
-                                <div className="pl-2 space-y-0.5">
-                                  {organized.categories.map(renderFolderButton)}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ) : mailSourceCanAdd && onOpenMailSourceSettings ? (
-            <div className="mt-4 pt-3 border-t border-[var(--vellum-border)]">
-              <Button
-                type="button"
-                variant="ghost"
-                data-testid="btn-nav-add-mail-source"
-                onClick={onOpenMailSourceSettings}
-                className="w-full h-auto justify-start flex items-center gap-2 px-3 py-2 rounded-md text-xs font-normal text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] transition-colors"
-              >
-                <MailPlus className="w-4 h-4 shrink-0" />
-                <span className="truncate">
-                  {t("webmail_next.mail_source_add", "Add Mailbox")}
-                </span>
-              </Button>
-            </div>
-          ) : null)}
       </div>
 
       {showQuota && !isCollapsed && (

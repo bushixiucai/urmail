@@ -167,9 +167,11 @@ export interface ThemeOptionsPayload {
   custom?: Record<string, unknown>;
 }
 
+export type ThemeType = "theme" | string;
+
 export interface AppearanceThemeSummary {
   id: string;
-  theme_type: "skin" | "app" | string;
+  theme_type: ThemeType;
   active_version: string;
   publisher?: string;
   is_builtin: boolean;
@@ -183,6 +185,7 @@ export interface AppearanceThemeSummary {
     license?: string;
     supported_ui_slots?: string[];
     supported_capabilities?: string[];
+    stylesheets?: string[];
     config_schema?: Record<string, unknown>;
     default_options?: Record<string, unknown>;
     style_variations?: ThemeStyleVariation[];
@@ -239,6 +242,7 @@ export interface AppearanceSettingsResponse {
     style_variations?: ThemeStyleVariation[];
     token_bindings?: Record<string, ThemeTokenBinding>;
     active_style_variation?: string;
+    stylesheets?: string[];
   };
   tokens?: Record<string, unknown>;
   theme_tokens?: Record<string, unknown>;
@@ -305,7 +309,7 @@ export interface CatalogEntryRecord {
   id: string;
   name: string;
   kind: "theme" | "plugin" | string;
-  theme_type?: "skin" | "app" | string;
+  theme_type?: ThemeType;
   publisher?: string;
   description?: string;
   source_id?: number | string;

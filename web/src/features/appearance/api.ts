@@ -1,8 +1,4 @@
 import { request } from "@/lib/api/client";
-import {
-  syncAllCatalogSources,
-  type CatalogSyncAllResult,
-} from "@/features/plugins/api";
 import type {
   AppearanceAssetUploadResult,
   AppearanceMigrationReport,
@@ -142,7 +138,18 @@ export async function dismissAppearanceMigrationReport(
   await request(path, { method: "DELETE" });
 }
 
-export { syncAllCatalogSources, type CatalogSyncAllResult };
+export interface CatalogSyncAllResult {
+  synced: number;
+  failed: number;
+  last_synced_at?: string;
+}
+
+export async function syncAllCatalogSources(): Promise<CatalogSyncAllResult> {
+  return request<CatalogSyncAllResult>("/api/open/v1/catalog/sync-all", {
+    method: "POST",
+    body: {},
+  });
+}
 
 export async function listCatalogThemes(): Promise<
   | CatalogEntryRecord[]

@@ -64,7 +64,6 @@ interface WebmailInlineReplyProps {
   onDiscard: () => void;
   onTrashSaved?: (ref: MessageRef) => Promise<boolean>;
   onPopOutDock: (draft: InlineReplyDraftTransfer) => void;
-  onOpenAISettings?: () => void;
 }
 
 export function WebmailInlineReply({
@@ -80,7 +79,6 @@ export function WebmailInlineReply({
   onDiscard,
   onTrashSaved,
   onPopOutDock,
-  onOpenAISettings,
 }: WebmailInlineReplyProps) {
   const { t } = useTranslation();
   const [to, setTo] = useState<string[]>(initialTo);
@@ -554,7 +552,6 @@ export function WebmailInlineReply({
             setText(nextText);
           }}
           onTogglePlainText={() => setIsPlainText((p) => !p)}
-          onOpenAISettings={onOpenAISettings}
           snippets={snippets}
           editorApiRef={editorApiRef}
         />

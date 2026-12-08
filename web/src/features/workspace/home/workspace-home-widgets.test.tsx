@@ -17,13 +17,16 @@ vi.mock("@/features/workspace/apps/workspace-app-frame", () => ({
   WorkspaceAppFrame: ({
     pluginId,
     borderless,
+    entry,
   }: {
     pluginId: string;
     borderless?: boolean;
+    entry?: string;
   }) => (
     <div
       data-testid={`mock-app-frame-${pluginId}`}
       data-borderless={borderless ? "true" : "false"}
+      data-entry={entry ?? ""}
     />
   ),
 }));
@@ -91,8 +94,8 @@ describe("WorkspaceHomeWidgets", () => {
           return {
             preferences: {
               home_widgets: [
-                { id: "digest", enabled: true, order: 1 },
-                { id: "mini-panel", enabled: true, order: 2 },
+                { id: "plugin:ai-assistant:digest", enabled: true, order: 1 },
+                { id: "plugin:ai-assistant:mini-panel", enabled: true, order: 2 },
               ],
             },
           };
@@ -131,7 +134,9 @@ describe("WorkspaceHomeWidgets", () => {
     fireEvent.click(screen.getByTestId("customize-home-widgets-btn"));
     expect(screen.getByTestId("customize-home-widgets-popover")).toBeTruthy();
 
-    fireEvent.click(screen.getByTestId("widget-toggle-mini-panel"));
+    fireEvent.click(
+      screen.getByTestId("widget-toggle-plugin:ai-assistant:mini-panel"),
+    );
 
     await waitFor(() => {
       expect(mockMailboxRequest).toHaveBeenCalledWith(
@@ -140,8 +145,18 @@ describe("WorkspaceHomeWidgets", () => {
           method: "PATCH",
           body: {
             home_widgets: [
-              { id: "digest", enabled: true, order: 1 },
-              { id: "mini-panel", enabled: false, order: 2 },
+              {
+                id: "plugin:ai-assistant:digest",
+                enabled: true,
+                order: 1,
+                size: "2x1",
+              },
+              {
+                id: "plugin:ai-assistant:mini-panel",
+                enabled: false,
+                order: 2,
+                size: "1x1",
+              },
             ],
           },
         }),
@@ -187,6 +202,172 @@ describe("WorkspaceHomeWidgets", () => {
       expect(
         screen.getByTestId("widget-authorize-ai-assistant-digest"),
       ).toBeTruthy();
+    });
+  });
+
+  it("hides declarative widget when RPC returns visible: false and respects default_enabled: false", async () => {
+    mockMailboxRequest.mockImplementation(async (url: string) => {
+      if (url === "/api/v1/mailbox/preferences/appearance") {
+        return { preferences: {} };
+      }
+      if (
+        url === "/api/v1/mailbox/plugins/ai-assistant/rpc/widgets/digest"
+      ) {
+        return { visible: false, title: "Hidden Digest" };
+      }
+      return {};
+    });
+
+    renderWithProviders(
+      <WorkspaceHomeWidgets
+        apps={[
+          {
+            ...SAMPLE_APPS[0],
+            home_widgets: [
+              SAMPLE_APPS[0].home_widgets![0],
+              {
+                ...SAMPLE_APPS[0].home_widgets![1],
+                default_enabled: false,
+              },
+            ],
+          },
+        ]}
+        mailboxScope="alice@example.com"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(mockMailboxRequest).toHaveBeenCalledWith(
+        "/api/v1/mailbox/plugins/ai-assistant/rpc/widgets/digest",
+      );
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("home-widget-ai-assistant-digest"),
+      ).toBeNull();
+    });
+    expect(
+      screen.queryByTestId("home-widget-ai-assistant-mini-panel"),
+    ).toBeNull();
+  });
+
+  it("merges core + plugin widgets, supports size toggle, config_schema form, and reset layout", async () => {
+    mockMailboxRequest.mockImplementation(
+      async (url: string, init?: { method?: string; body?: unknown }) => {
+        if (url === "/api/v1/mailbox/preferences/appearance") {
+          if (init?.method === "PATCH") {
+            return { preferences: init.body };
+          }
+          return { preferences: {} };
+        }
+        if (url.startsWith("/api/v1/mailbox/plugins/ai-assistant/rpc/widgets/digest")) {
+          return { title: "Morning Digest", value: 7 };
+        }
+        return {};
+      },
+    );
+
+    renderWithProviders(
+      <WorkspaceHomeWidgets
+        coreWidgets={[
+          {
+            id: "core:unread-mail",
+            titleKey: "Recent Mail",
+            defaultSize: "2x1",
+            defaultConfig: { limit: 5 },
+            configSchema: {
+              type: "object",
+              properties: {
+                limit: { type: "number", title: "Limit", default: 5 },
+              },
+            },
+            render: ({ config }) => (
+              <div data-testid="core-mail-card">
+                limit:{String(config.limit)}
+              </div>
+            ),
+          },
+        ]}
+        apps={[
+          {
+            ...SAMPLE_APPS[0],
+            home_widgets: [
+              {
+                ...SAMPLE_APPS[0].home_widgets![0],
+                config_schema: {
+                  type: "object",
+                  properties: {
+                    mode: { type: "string", title: "Mode", default: "brief" },
+                  },
+                },
+              },
+            ],
+          },
+        ]}
+        mailboxScope="alice@example.com"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("core-mail-card").textContent).toBe("limit:5");
+      expect(screen.getByText("Morning Digest")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("customize-home-widgets-btn"));
+
+    // Toggle core widget size from 2x1 to 1x1
+    fireEvent.click(screen.getByTestId("widget-size-toggle-core:unread-mail"));
+    await waitFor(() => {
+      expect(mockMailboxRequest).toHaveBeenCalledWith(
+        "/api/v1/mailbox/preferences/appearance",
+        expect.objectContaining({
+          method: "PATCH",
+          body: expect.objectContaining({
+            home_widgets: expect.arrayContaining([
+              expect.objectContaining({
+                id: "core:unread-mail",
+                size: "1x1",
+              }),
+            ]),
+          }),
+        }),
+      );
+    });
+
+    // Open plugin widget config form and save config
+    fireEvent.click(
+      screen.getByTestId("widget-configure-plugin:ai-assistant:digest"),
+    );
+    expect(
+      screen.getByTestId("widget-config-form-plugin:ai-assistant:digest"),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByTestId("widget-config-save-plugin:ai-assistant:digest"),
+    );
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "reset-home-widgets-btn",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+      expect(
+        screen.queryByTestId("widget-config-form-plugin:ai-assistant:digest"),
+      ).toBeNull();
+    });
+
+    // Reset layout
+    fireEvent.click(screen.getByTestId("reset-home-widgets-btn"));
+    await waitFor(() => {
+      expect(mockMailboxRequest).toHaveBeenCalledWith(
+        "/api/v1/mailbox/preferences/appearance",
+        expect.objectContaining({
+          method: "PATCH",
+          body: { home_widgets: [] },
+        }),
+      );
     });
   });
 });

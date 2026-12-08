@@ -20,8 +20,6 @@ import {
   Trash2,
   Star,
   ShieldAlert,
-  ShieldCheck,
-  Loader2,
   ArrowLeft,
   Calendar,
   CheckSquare,
@@ -39,20 +37,8 @@ import {
   FolderInput,
   OctagonAlert,
   Printer,
-  MailOpen,
-  Paperclip,
-  Download,
-  Image as ImageIcon,
   PanelRight,
 } from "lucide-react";
-import {
-  decodeHtmlEntities,
-  getAccountAccent,
-} from "../lib/mail-source-display";
-import type {
-  MailSourceAccount,
-  MailSourceMessageDetail,
-} from "../extensions/types";
 import { useDismissable } from "../hooks/use-dismissable";
 import { useDelayedFlag } from "../hooks/use-delayed-flag";
 import { avatarInitial } from "../lib/avatar-initial";
@@ -64,8 +50,6 @@ import {
 import { WebmailAttachmentCard } from "./webmail-attachment-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { WebmailAICueStrip } from "./ai/webmail-ai-cue-strip";
-import { WebmailStructuredSummary } from "./ai/webmail-structured-summary";
 import { MailboxInvitationPanel } from "@/features/webmail/mailbox-invitation-panel";
 import { MailboxMessageTools } from "@/features/webmail/mailbox-message-tools";
 import {
@@ -81,19 +65,13 @@ import {
 const EMPTY_INLINE_IMAGES: Record<string, string> = {};
 import {
   fetchAttachmentBlob,
-  fetchMailboxAITarget,
-  grantMailboxAIConsent,
   mailboxRequest,
-  runMailboxAI,
   unsubscribeMessage,
-  type MailboxAIAssistResponse,
-  type MailboxAIIndicator,
   type MailboxLabel,
   type MailboxFolder,
   type MessageDetail,
   type MessageSummary,
 } from "@/features/webmail/mailbox-api";
-import { useMailboxAICapabilities } from "../hooks/use-mailbox-ai-capabilities";
 import {
   peopleContacts,
   savePeopleContact,
@@ -218,7 +196,6 @@ interface WebmailReadingPaneProps {
   onMarkThreadRead?: () => void;
   onArchiveThread?: () => void;
   onDeleteThread?: () => void;
-  onOpenAISettings?: () => void;
   mailPaperLight?: boolean;
   onToggleMailPaperLight?: () => void;
   labels?: MailboxLabel[];
@@ -243,22 +220,6 @@ interface WebmailReadingPaneProps {
   inlineReplySlot?: React.ReactNode;
   messageToolbarSlot?: React.ReactNode;
   messageBannerSlot?: React.ReactNode;
-  sourceMessage?: MailSourceMessageDetail | null;
-  sourceAccount?: MailSourceAccount | null;
-  isSourceMessageLoading?: boolean;
-  sourceMessageError?: Error | null;
-  onRetrySourceMessage?: () => void;
-  getSourceAttachmentUrl?: (
-    accountId: string,
-    msgId: string,
-    partId: string,
-  ) => string;
-  onSourceToggleRead?: (msg: MailSourceMessageDetail) => void;
-  onSourceToggleStar?: (msg: MailSourceMessageDetail) => void;
-  onSourceDelete?: (msg: MailSourceMessageDetail) => void;
-  onSourceReply?: (msg: MailSourceMessageDetail) => void;
-  onSourceReplyAll?: (msg: MailSourceMessageDetail) => void;
-  onSourceForward?: (msg: MailSourceMessageDetail) => void;
 }
 
 const FRAME_MIN_HEIGHT = 420;
@@ -516,7 +477,6 @@ export function WebmailReadingPane({
   onMarkThreadRead,
   onArchiveThread,
   onDeleteThread,
-  onOpenAISettings,
   mailPaperLight = true,
   onToggleMailPaperLight,
   labels = [],
@@ -532,22 +492,9 @@ export function WebmailReadingPane({
   inlineReplySlot,
   messageToolbarSlot,
   messageBannerSlot,
-  sourceMessage = null,
-  sourceAccount = null,
-  isSourceMessageLoading = false,
-  sourceMessageError = null,
-  onRetrySourceMessage,
-  getSourceAttachmentUrl,
-  onSourceToggleRead,
-  onSourceToggleStar,
-  onSourceDelete,
-  onSourceReply,
-  onSourceReplyAll,
-  onSourceForward,
 }: WebmailReadingPaneProps) {
   const { t } = useTranslation();
   const workspaceTheme = useWorkspaceTheme();
-  const aiCaps = useMailboxAICapabilities();
   const contactApiError = useApiErrorMessage("contacts.err_create");
   const queryClient = useContext(QueryClientContext) ?? null;
   const navContext = useContext(UNSAFE_NavigationContext);
@@ -566,9 +513,6 @@ export function WebmailReadingPane({
         (s) => s.slot === "mail.message.render_meta@1",
       ),
   );
-  const [allowRemoteForSourceId, setAllowRemoteForSourceId] = useState<
-    string | null
-  >(null);
   const onFrameReady = useCallback(() => setBodyReady(true), []);
   const onTextMounted = useCallback(
     (node: HTMLPreElement | null) => setBodyReady(Boolean(node)),
@@ -702,143 +646,6 @@ export function WebmailReadingPane({
     },
     [onOpenContacts, navContext],
   );
-
-  // AI Summary & Security State
-  const [summaryResponse, setSummaryResponse] =
-    useState<MailboxAIAssistResponse | null>(null);
-  const [summaryOp, setSummaryOp] = useState<
-    "standard" | "shorter" | "todos" | "translate"
-  >("standard");
-  const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
-  const [summaryError, setSummaryError] = useState<string | null>(null);
-  const [isSummaryDismissed, setIsSummaryDismissed] = useState(false);
-  const [showUnconfiguredModal, setShowUnconfiguredModal] = useState(false);
-  const summaryAbortControllerRef = useRef<AbortController | null>(null);
-
-  // On-demand phishing/safety check (assist op=phishing, two-step contract).
-  const [phishingCheck, setPhishingCheck] = useState<{
-    score?: number;
-    risk_level?: "low" | "medium" | "high" | "critical";
-    reasons?: string[];
-    indicators?: MailboxAIIndicator[];
-  } | null>(null);
-  const [isRunningSecurityCheck, setIsRunningSecurityCheck] = useState(false);
-  const [securityCheckNote, setSecurityCheckNote] = useState<string | null>(
-    null,
-  );
-  const securityCheckAbortControllerRef = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    summaryAbortControllerRef.current?.abort();
-    securityCheckAbortControllerRef.current?.abort();
-    setSummaryResponse(null);
-    setSummaryOp("standard");
-    setIsGeneratingSummary(false);
-    setSummaryError(null);
-    setIsSummaryDismissed(false);
-    setShowUnconfiguredModal(false);
-    // Un-analyzed mail stays completely silent: drop any on-demand result.
-    setPhishingCheck(null);
-    setSecurityCheckNote(null);
-    setIsRunningSecurityCheck(false);
-  }, [message?.uid]);
-
-  const handleGenerateSummary = async (options?: {
-    lengthLimit?: number;
-    operation?: "summarize" | "todos" | "translate";
-    targetLang?: string;
-  }) => {
-    if (!message || !message.uid) return;
-    summaryAbortControllerRef.current?.abort();
-    const controller = new AbortController();
-    summaryAbortControllerRef.current = controller;
-
-    setIsGeneratingSummary(true);
-    setSummaryError(null);
-
-    const op = options?.operation || "summarize";
-    const currentSummaryOp =
-      options?.operation === "todos"
-        ? "todos"
-        : options?.operation === "translate"
-          ? "translate"
-          : options?.lengthLimit
-            ? "shorter"
-            : "standard";
-    setSummaryOp(currentSummaryOp);
-    const plainText =
-      message.text ||
-      (message.html ? message.html.replace(/<[^>]+>/g, " ").trim() : "");
-
-    try {
-      const target = await fetchMailboxAITarget(controller.signal);
-      if (
-        !target.enabled ||
-        !target.allowed ||
-        target.plugin_enabled === false
-      ) {
-        setShowUnconfiguredModal(true);
-        return;
-      }
-      if (target.consent_required) {
-        await grantMailboxAIConsent(true, controller.signal);
-      }
-      // selection means "the text the user actually selected": the server
-      // requires it to be a literal substring of its own plain-text rendering
-      // of the message, otherwise it rejects the call with AI_SOURCE_CHANGED.
-      // Reading-pane operations act on the whole message, so selection stays
-      // unset and the server derives the body from the live message itself.
-      const resp = await runMailboxAI(
-        {
-          operation: op,
-          folder_enc: folderEnc,
-          uid: message.uid,
-          uid_validity: message.uid_validity,
-          body: plainText,
-          subject: message.subject || "",
-          length_limit: options?.lengthLimit,
-          target_language: options?.targetLang || "zh-CN",
-        },
-        controller.signal,
-      );
-
-      if (!controller.signal.aborted) {
-        if (op === "translate" && summaryResponse) {
-          setSummaryResponse({
-            ...summaryResponse,
-            result: {
-              ...summaryResponse.result,
-              translated_text:
-                resp.result.translated_text ||
-                resp.result.text ||
-                resp.result.summary,
-            },
-          });
-        } else {
-          setSummaryResponse(resp);
-        }
-      }
-    } catch (err: unknown) {
-      if (controller.signal.aborted) return;
-      const apiErr = err as { code?: string; message?: string };
-      if (
-        apiErr?.code === "AI_UNCONFIGURED" ||
-        apiErr?.code === "AI_DISABLED"
-      ) {
-        setShowUnconfiguredModal(true);
-      } else {
-        setSummaryError(
-          t(`error.${apiErr?.code}`, {
-            defaultValue: t("page.webmail.ai_failed"),
-          }),
-        );
-      }
-    } finally {
-      if (!controller.signal.aborted) {
-        setIsGeneratingSummary(false);
-      }
-    }
-  };
 
   const isImageAllowed = Boolean(
     isGlobalRemoteImagesAllowed ||
@@ -1101,365 +908,6 @@ export function WebmailReadingPane({
     );
   }
 
-  if (!message && !sourceMessage && isSourceMessageLoading) {
-    return (
-      <div
-        key="source-loading"
-        data-testid="webmail-reading-pane"
-        className="flex-1 h-full flex flex-col bg-[var(--vellum-surface)] p-6 space-y-4 animate-pulse"
-      >
-        <div className="h-6 w-2/3 rounded bg-[var(--vellum-ground)]" />
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-full bg-[var(--vellum-ground)]" />
-          <div className="space-y-1.5 flex-1">
-            <div className="h-3.5 w-48 rounded bg-[var(--vellum-ground)]" />
-            <div className="h-3 w-32 rounded bg-[var(--vellum-ground)]" />
-          </div>
-        </div>
-        <div className="pt-4 border-t border-[var(--vellum-border)] space-y-2.5">
-          <div className="h-3.5 w-full rounded bg-[var(--vellum-ground)]" />
-          <div className="h-3.5 w-11/12 rounded bg-[var(--vellum-ground)]" />
-          <div className="h-3.5 w-4/5 rounded bg-[var(--vellum-ground)]" />
-        </div>
-      </div>
-    );
-  }
-
-  if (!message && !sourceMessage && sourceMessageError) {
-    return (
-      <div
-        key="source-error"
-        data-testid="webmail-reading-pane"
-        className="flex-1 h-full flex flex-col items-center justify-center bg-[var(--vellum-ground)] p-6 text-center space-y-3"
-      >
-        <p className="text-xs text-[var(--vellum-danger-text)] max-w-md">
-          {sourceMessageError.message}
-        </p>
-        {onRetrySourceMessage && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            data-testid="btn-ext-reading-retry"
-            onClick={onRetrySourceMessage}
-            className="h-auto px-3 py-1.5 rounded-md border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
-          >
-            {t("webmail_next.retry", "Retry")}
-          </Button>
-        )}
-      </div>
-    );
-  }
-
-  if (!message && sourceMessage) {
-    const extSender = sourceMessage.from?.[0];
-    const extSenderName = extSender?.name || extSender?.email || "—";
-    const extSenderInitial = (extSenderName.trim()[0] || "?").toUpperCase();
-    const extSenderLabel = extSender?.name
-      ? `${extSender.name} <${extSender.email}>`
-      : extSender?.email || "—";
-    const extAcctId = sourceAccount?.id || sourceMessage.accountId || "";
-    const extSourceEmail =
-      sourceAccount?.email || sourceMessage.accountEmail || "";
-    const extAccent = getAccountAccent(extSourceEmail || extAcctId);
-    const extHasRemoteImages = Boolean(
-      sourceMessage.htmlBody &&
-      /<img\b[^>]*\bsrc=["']https?:/i.test(sourceMessage.htmlBody),
-    );
-    const extAllowRemote =
-      isGlobalRemoteImagesAllowed ||
-      allowRemoteForSourceId === sourceMessage.id;
-    const sanitizedExtHtml = sourceMessage.htmlBody
-      ? sanitizeHtmlMail(sourceMessage.htmlBody, {
-          allowRemoteImages: extAllowRemote,
-        })
-      : "";
-    const formatBytes = (bytes: number) => {
-      if (!bytes || bytes <= 0) return "";
-      if (bytes < 1024) return `${bytes} B`;
-      if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-      return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-    };
-
-    return (
-      <div
-        key={`src-${sourceMessage.id}`}
-        data-testid="webmail-reading-pane"
-        data-source-message-id={sourceMessage.id}
-        className="flex-1 h-full flex flex-col bg-[var(--vellum-surface)] overflow-y-auto"
-      >
-        <div className="px-4 py-2 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-1">
-            {onBack && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                onClick={onBack}
-                className="h-7 w-7 p-1.5 rounded hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink-secondary)] md:hidden"
-                aria-label={t("webmail_next.back", "Back")}
-              >
-                <ArrowLeft className="w-4 h-4" />
-              </Button>
-            )}
-            {onSourceReply && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                data-testid="btn-ext-reply"
-                onClick={() => onSourceReply(sourceMessage)}
-                className="h-auto inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
-              >
-                <Reply className="w-3.5 h-3.5" />
-                <span>{t("webmail_next.reply", "Reply")}</span>
-              </Button>
-            )}
-            {onSourceReplyAll && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                data-testid="btn-ext-reply-all"
-                onClick={() => onSourceReplyAll(sourceMessage)}
-                className="h-auto inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
-              >
-                <ReplyAll className="w-3.5 h-3.5" />
-                <span>{t("webmail_next.reply_all", "Reply All")}</span>
-              </Button>
-            )}
-            {onSourceForward && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                data-testid="btn-ext-forward"
-                onClick={() => onSourceForward(sourceMessage)}
-                className="h-auto inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
-              >
-                <Forward className="w-3.5 h-3.5" />
-                <span>{t("webmail_next.forward", "Forward")}</span>
-              </Button>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            {onSourceToggleRead && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                data-testid="btn-ext-reading-read"
-                onClick={() => onSourceToggleRead(sourceMessage)}
-                className="h-7 w-7 p-1.5 rounded-md text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
-                title={
-                  sourceMessage.read
-                    ? t("webmail_next.mark_unread")
-                    : t("webmail_next.mark_read")
-                }
-              >
-                {sourceMessage.read ? (
-                  <Mail className="w-4 h-4" />
-                ) : (
-                  <MailOpen className="w-4 h-4" />
-                )}
-              </Button>
-            )}
-            {onSourceToggleStar && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                data-testid="btn-ext-reading-star"
-                onClick={() => onSourceToggleStar(sourceMessage)}
-                className="h-7 w-7 p-1.5 rounded-md text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
-                title={
-                  sourceMessage.starred
-                    ? t("webmail_next.starred")
-                    : t("webmail_next.not_starred")
-                }
-              >
-                <Star
-                  className={`w-4 h-4 ${
-                    sourceMessage.starred ? "fill-amber-400 text-amber-400" : ""
-                  }`}
-                />
-              </Button>
-            )}
-            {onSourceDelete && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                data-testid="btn-ext-reading-delete"
-                onClick={() => onSourceDelete(sourceMessage)}
-                className="h-7 w-7 p-1.5 rounded-md text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill)]"
-                title={t("webmail_next.delete")}
-              >
-                <Trash2 className="w-4 h-4" />
-              </Button>
-            )}
-          </div>
-        </div>
-
-        <div className="px-6 py-4 border-b border-[var(--vellum-border-subtle)] space-y-3 shrink-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-lg font-semibold tracking-tight text-[var(--vellum-ink)] break-words">
-              {sourceMessage.subject ||
-                t("webmail_next.no_subject", "(No subject)")}
-            </h1>
-            {extSourceEmail && (
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium border shrink-0 ${extAccent.pillClass}`}
-              >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${extAccent.dotClass}`}
-                />
-                <span>{extSourceEmail}</span>
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-start gap-3">
-            <div className="w-9 h-9 rounded-full bg-[var(--vellum-ground)] border border-[var(--vellum-border)] flex items-center justify-center text-xs font-semibold text-[var(--vellum-ink)] shrink-0">
-              {extSenderInitial}
-            </div>
-            <div className="min-w-0 flex-1 text-xs text-[var(--vellum-ink-secondary)] space-y-1">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-semibold text-[var(--vellum-ink)]">
-                  {extSenderLabel}
-                </span>
-                {sourceMessage.date && (
-                  <span className="tabular-nums">
-                    {formatFullDate(sourceMessage.date, i18n.language)}
-                  </span>
-                )}
-              </div>
-              {sourceMessage.to && sourceMessage.to.length > 0 && (
-                <div className="truncate">
-                  <span className="font-medium">
-                    {t("webmail_next.to", "To")}:{" "}
-                  </span>
-                  {sourceMessage.to
-                    .map((a) => (a.name ? `${a.name} <${a.email}>` : a.email))
-                    .join(", ")}
-                </div>
-              )}
-              {sourceMessage.cc && sourceMessage.cc.length > 0 && (
-                <div className="truncate">
-                  <span className="font-medium">
-                    {t("webmail_next.reading.cc_label")}{" "}
-                  </span>
-                  {sourceMessage.cc
-                    .map((a) => (a.name ? `${a.name} <${a.email}>` : a.email))
-                    .join(", ")}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {extHasRemoteImages && !extAllowRemote && (
-          <div
-            data-testid="ext-remote-images-banner"
-            className="mx-6 mt-4 px-3 py-2 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-ground)] flex items-center justify-between gap-2 text-xs text-[var(--vellum-ink-secondary)]"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <ImageIcon className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">
-                {t(
-                  "webmail_next.remote_images_blocked",
-                  "Remote images are hidden for your privacy.",
-                )}
-              </span>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              data-testid="btn-ext-load-remote-images"
-              onClick={() => setAllowRemoteForSourceId(sourceMessage.id)}
-              className="h-auto px-2.5 py-1 rounded border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs text-[var(--vellum-ink)] font-medium hover:bg-[var(--vellum-row-hover)] shrink-0"
-            >
-              {t("webmail_next.load_remote_images", "Load images")}
-            </Button>
-          </div>
-        )}
-
-        <div className="flex-1 p-6 space-y-4">
-          {sanitizedExtHtml ? (
-            <div data-testid="source-message-html-body">
-              <SanitizedHtmlFrame
-                title={sourceMessage.subject || "Email Content"}
-                paperLight={mailPaperLight}
-                html={sanitizedExtHtml}
-              />
-            </div>
-          ) : (
-            <pre
-              data-testid="source-message-text-body"
-              className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-[var(--vellum-ink)]"
-            >
-              {sourceMessage.textBody ||
-                decodeHtmlEntities(sourceMessage.snippet) ||
-                ""}
-            </pre>
-          )}
-
-          {sourceMessage.attachments &&
-            sourceMessage.attachments.length > 0 && (
-              <div
-                data-testid="source-attachments-container"
-                className="pt-4 border-t border-[var(--vellum-border)] space-y-2"
-              >
-                <div className="text-xs font-semibold text-[var(--vellum-ink-secondary)] flex items-center gap-1.5">
-                  <Paperclip className="w-3.5 h-3.5" />
-                  <span>
-                    {t("webmail_next.attachments_count", {
-                      count: sourceMessage.attachments.length,
-                    })}
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {sourceMessage.attachments.map((att) => {
-                    const sizeText = formatBytes(att.sizeBytes);
-                    return (
-                      <a
-                        key={att.partId}
-                        href={
-                          getSourceAttachmentUrl
-                            ? getSourceAttachmentUrl(
-                                extAcctId,
-                                sourceMessage.id,
-                                att.partId,
-                              )
-                            : "#"
-                        }
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        download={att.filename}
-                        className="inline-flex items-center gap-2 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-3 py-2 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
-                      >
-                        <Download className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
-                        <span className="font-medium truncate max-w-[180px]">
-                          {att.filename}
-                        </span>
-                        {sizeText && (
-                          <span className="text-[11px] text-[var(--vellum-ink-secondary)] tabular-nums">
-                            {sizeText}
-                          </span>
-                        )}
-                      </a>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-        </div>
-      </div>
-    );
-  }
-
   if (!message) {
     return (
       <div
@@ -1545,96 +993,10 @@ export function WebmailReadingPane({
     }
   };
 
-  // On-demand phishing/safety check for mails the server has not analysed.
-  // Same two-step contract as every other assist call: preview_only first to
-  // obtain content_digest, then one confirmed run with the same request_key;
-  // a 409 consent-stale silently re-runs the pair once before surfacing.
-  const handleRunSecurityCheck = async () => {
-    if (!message || !message.uid || isRunningSecurityCheck) return;
-    securityCheckAbortControllerRef.current?.abort();
-    const controller = new AbortController();
-    securityCheckAbortControllerRef.current = controller;
-
-    setIsRunningSecurityCheck(true);
-    setSecurityCheckNote(null);
-
-    const plainText =
-      message.text ||
-      (message.html ? message.html.replace(/<[^>]+>/g, " ").trim() : "");
-
-    try {
-      const target = await fetchMailboxAITarget(controller.signal);
-      if (
-        !target.enabled ||
-        !target.allowed ||
-        target.plugin_enabled === false
-      ) {
-        setShowUnconfiguredModal(true);
-        return;
-      }
-      if (target.consent_required) {
-        await grantMailboxAIConsent(true, controller.signal);
-      }
-
-      const resp: MailboxAIAssistResponse = await runMailboxAI(
-        {
-          operation: "phishing",
-          folder_enc: folderEnc,
-          uid: message.uid,
-          uid_validity: message.uid_validity,
-          body: plainText,
-          subject: message.subject || "",
-        },
-        controller.signal,
-      );
-
-      if (controller.signal.aborted) return;
-      const checkScore = resp.result.score;
-      const checkLevel = resp.result.risk_level;
-      const checkHigh =
-        checkScore !== undefined
-          ? checkScore >= 0.6
-          : checkLevel === "high" || checkLevel === "critical";
-      setPhishingCheck({
-        score: checkScore,
-        risk_level: checkLevel,
-        reasons: resp.result.reasons,
-        indicators: resp.result.indicators,
-      });
-      // score < 0.6 stays silent (no red banner); leave a quiet one-line
-      // acknowledgement next to the trigger so the click is not a no-op.
-      // High-risk results speak through the red banner instead.
-      setSecurityCheckNote(
-        checkHigh ? null : t("webmail_next.security_check_clear"),
-      );
-    } catch (err: unknown) {
-      if (controller.signal.aborted) return;
-      const apiErr = err as {
-        code?: string;
-        error?: { code?: string };
-      };
-      const code = apiErr?.code || apiErr?.error?.code || "";
-      if (code === "AI_UNCONFIGURED" || code === "AI_DISABLED") {
-        setShowUnconfiguredModal(true);
-      } else {
-        setSecurityCheckNote(
-          t(`error.${code}`, {
-            defaultValue: t("page.webmail.ai_failed"),
-          }),
-        );
-      }
-    } finally {
-      if (!controller.signal.aborted) {
-        setIsRunningSecurityCheck(false);
-      }
-    }
-  };
-
   // Red banner rule: score >= 0.6 renders, anything below stays silent.
-  // On-demand check results take precedence over the persisted verdict in
-  // message.phishing (Backend #87); when the score is absent the coarse
-  // risk_level decides, and mail without a phishing key renders nothing.
-  const activePhishing = phishingCheck ?? message.phishing;
+  // Uses the persisted verdict in message.phishing; when the score is absent
+  // the coarse risk_level decides, and mail without a phishing key renders nothing.
+  const activePhishing = message.phishing;
   const activeRiskScore = activePhishing?.score;
   const activeRiskLevel = activePhishing?.risk_level ?? message.risk_level;
   const activeIndicators = activePhishing?.indicators ?? message.indicators;
@@ -1698,96 +1060,47 @@ export function WebmailReadingPane({
     />
   );
 
-  const messageTextLength =
-    (message.text?.length ?? 0) ||
-    (message.html ? message.html.replace(/<[^>]+>/g, " ").length : 0);
-  const isLongMail = messageTextLength > 1500;
-  const shouldShowCueStrip =
-    aiCaps.canReadAssist &&
-    !isSummaryDismissed &&
-    !summaryResponse &&
-    !isGeneratingSummary &&
-    (isLongMail ||
-      Boolean(message.security_notes?.includes("foreign_language")));
-
-  const aiSlot = (
-    <>
-      {aiCaps.canPhishingCheck && isHighRisk && (
-        // Decision ①b: v1 is light-only, so the banner has no dark variants —
-        // it must read var(--vellum-danger-fill)/var(--vellum-danger-border)/var(--vellum-danger-text) in every state.
-        <div
-          data-testid="phishing-warning-banner"
-          className="mb-4 p-3 bg-[var(--vellum-danger-fill)] border border-[var(--vellum-danger-border)] rounded-lg text-xs text-[var(--vellum-danger-text)] flex items-start gap-2.5"
-        >
-          <ShieldAlert className="w-4 h-4 text-[var(--vellum-danger-strong)] shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <div className="font-semibold">
-              {t("webmail_next.ai_phishing_high_risk")}
-            </div>
-            {activeRiskScore !== undefined && (
-              <div className="opacity-80" data-testid="phishing-risk-score">
-                {t("webmail_next.ai_phishing_score", {
-                  score: activeRiskScore.toFixed(2),
-                })}
-              </div>
-            )}
-            {activeIndicators && activeIndicators.length > 0 && (
-              <ul className="list-disc list-inside space-y-0.5 opacity-90">
-                {activeIndicators.map((ind, i) => (
-                  <li key={i}>
-                    <span className="font-medium">{ind.type}</span>
-                    {ind.evidence ? `: ${ind.evidence}` : ""}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {(!activeIndicators || activeIndicators.length === 0) &&
-              activeReasons &&
-              activeReasons.length > 0 && (
-                <ul className="list-disc list-inside space-y-0.5 opacity-90">
-                  {activeReasons.map((reason, i) => (
-                    <li key={i}>{reason}</li>
-                  ))}
-                </ul>
-              )}
-          </div>
+  const aiSlot = isHighRisk ? (
+    // Decision ①b: v1 is light-only, so the banner has no dark variants —
+    // it must read var(--vellum-danger-fill)/var(--vellum-danger-border)/var(--vellum-danger-text) in every state.
+    <div
+      data-testid="phishing-warning-banner"
+      className="mb-4 p-3 bg-[var(--vellum-danger-fill)] border border-[var(--vellum-danger-border)] rounded-lg text-xs text-[var(--vellum-danger-text)] flex items-start gap-2.5"
+    >
+      <ShieldAlert className="w-4 h-4 text-[var(--vellum-danger-strong)] shrink-0 mt-0.5" />
+      <div className="space-y-1">
+        <div className="font-semibold">
+          {t("webmail_next.ai_phishing_high_risk")}
         </div>
-      )}
-      {shouldShowCueStrip && (
-        <WebmailAICueStrip
-          longMessage={isLongMail}
-          onTriggerSummary={() => handleGenerateSummary()}
-          isLoading={isGeneratingSummary}
-        />
-      )}
-      {aiCaps.canReadAssist &&
-        (summaryResponse || isGeneratingSummary || summaryError) &&
-        !isSummaryDismissed && (
-          <WebmailStructuredSummary
-            response={summaryResponse}
-            isLoading={isGeneratingSummary}
-            error={summaryError}
-            messageUid={message.uid}
-            activeOperation={summaryOp}
-            onDismiss={() => {
-              summaryAbortControllerRef.current?.abort();
-              setIsSummaryDismissed(true);
-            }}
-            onRetry={() => handleGenerateSummary()}
-            onCancel={() => {
-              summaryAbortControllerRef.current?.abort();
-              setIsGeneratingSummary(false);
-            }}
-            onRefineStandard={() => handleGenerateSummary()}
-            onRefineShorter={() => handleGenerateSummary({ lengthLimit: 100 })}
-            onRefineTodos={() => handleGenerateSummary({ operation: "todos" })}
-            onRefineTranslate={() =>
-              handleGenerateSummary({ operation: "translate" })
-            }
-          />
+        {activeRiskScore !== undefined && (
+          <div className="opacity-80" data-testid="phishing-risk-score">
+            {t("webmail_next.ai_phishing_score", {
+              score: activeRiskScore.toFixed(2),
+            })}
+          </div>
         )}
-    </>
-  );
+        {activeIndicators && activeIndicators.length > 0 && (
+          <ul className="list-disc list-inside space-y-0.5 opacity-90">
+            {activeIndicators.map((ind, i) => (
+              <li key={i}>
+                <span className="font-medium">{ind.type}</span>
+                {ind.evidence ? `: ${ind.evidence}` : ""}
+              </li>
+            ))}
+          </ul>
+        )}
+        {(!activeIndicators || activeIndicators.length === 0) &&
+          activeReasons &&
+          activeReasons.length > 0 && (
+            <ul className="list-disc list-inside space-y-0.5 opacity-90">
+              {activeReasons.map((reason, i) => (
+                <li key={i}>{reason}</li>
+              ))}
+            </ul>
+          )}
+      </div>
+    </div>
+  ) : null;
 
   const hasCalendarAttachment = Boolean(
     message.attachments?.some(
@@ -2692,38 +2005,6 @@ export function WebmailReadingPane({
                 )}
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   {securityDetails}
-                  {/* On-demand phishing/safety check entry: shown when AI assistant capability phishing check is enabled */}
-                  {aiCaps.canPhishingCheck && (
-                    <Button
-                      data-testid="btn-security-check"
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void handleRunSecurityCheck()}
-                      disabled={isRunningSecurityCheck}
-                      className="h-auto flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-border)] transition-colors disabled:opacity-50 select-none"
-                      title={t("page.webmail.ai_quick_security")}
-                      aria-label={t("page.webmail.ai_quick_security")}
-                    >
-                      {isRunningSecurityCheck ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                      )}
-                      <span className="hidden sm:inline">
-                        {t("page.webmail.ai_quick_security")}
-                      </span>
-                    </Button>
-                  )}
-                  {securityCheckNote && (
-                    <span
-                      role="status"
-                      data-testid="security-check-note"
-                      className="text-xs text-[var(--vellum-ink-secondary)]"
-                    >
-                      {securityCheckNote}
-                    </span>
-                  )}
                   {contactAdded ? (
                     <Button
                       data-testid="btn-contact-saved-pill"
@@ -2816,44 +2097,6 @@ export function WebmailReadingPane({
           >
             <X className="w-3.5 h-3.5" />
           </Button>
-        </div>
-      )}
-
-      {showUnconfiguredModal && (
-        <div
-          data-testid="ai-unconfigured-modal"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-        >
-          <div className="bg-[var(--vellum-surface)] rounded-xl shadow-xl max-w-sm w-full p-5 space-y-4 border border-[var(--vellum-border)]">
-            <div className="text-sm font-semibold text-[var(--vellum-ink)]">
-              {t("page.webmail.ai_settings_title")}
-            </div>
-            <p className="text-xs text-[var(--vellum-ink-secondary)] leading-relaxed">
-              {t("webmail_next.ai_unconfigured_prompt")}
-            </p>
-            <div className="flex justify-end gap-2 pt-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setShowUnconfiguredModal(false)}
-                className="h-auto px-3 py-1.5 text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] rounded-md font-medium"
-              >
-                {t("page.webmail.ai_cancel")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => {
-                  setShowUnconfiguredModal(false);
-                  onOpenAISettings?.();
-                }}
-                className="h-auto px-3 py-1.5 text-xs bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] rounded-md font-semibold"
-              >
-                {t("webmail_next.ai_go_to_settings")}
-              </Button>
-            </div>
-          </div>
         </div>
       )}
     </div>

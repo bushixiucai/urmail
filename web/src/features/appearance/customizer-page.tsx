@@ -46,7 +46,6 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { JsonSchemaForm } from "@/features/openplatform/json-schema-form";
-import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import {
@@ -345,7 +344,6 @@ export function CustomizerPage() {
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [uploadingField, setUploadingField] = useState<string | null>(null);
-  const [stepUpOpen, setStepUpOpen] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [openSections, setOpenSections] = useState<Record<SectionId, boolean>>({
@@ -538,11 +536,6 @@ export function CustomizerPage() {
       });
     }
   };
-
-  const skinThemes = useMemo(
-    () => themes.filter((item) => item.theme_type === "skin"),
-    [themes],
-  );
 
   const effectiveIdentity = useMemo(() => {
     if (scope === "domain") {
@@ -814,11 +807,6 @@ export function CustomizerPage() {
         return;
       }
       nextRevision = savedRevision;
-    }
-
-    if (selectedTheme?.theme_type === "app") {
-      setStepUpOpen(true);
-      return;
     }
 
     await executePublish(undefined, nextRevision);
@@ -1533,7 +1521,9 @@ export function CustomizerPage() {
                   <SelectContent>
                     {themes.map((theme) => (
                       <SelectItem key={theme.id} value={theme.id}>
-                        {theme.manifest?.name || theme.id} ({theme.theme_type})
+                        {t(`theme.${theme.id}.name`, {
+                          defaultValue: theme.manifest?.name || theme.id,
+                        })}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -1598,7 +1588,14 @@ export function CustomizerPage() {
                             ))}
                           </div>
                           <span className="text-xs font-medium truncate w-full">
-                            {variation.name}
+                            {selectedTheme
+                              ? t(
+                                  `theme.${selectedTheme.id}.style.${variation.id}`,
+                                  {
+                                    defaultValue: variation.name,
+                                  },
+                                )
+                              : variation.name}
                           </span>
                         </button>
                       );
@@ -2387,14 +2384,14 @@ export function CustomizerPage() {
                 <div className="space-y-2">
                   <div className="text-xs font-medium text-muted-foreground">
                     {t("appearance.customizer.user_choice_allowlist", {
-                      defaultValue: "Allowed Skin Themes",
+                      defaultValue: "Allowed Themes",
                     })}
                   </div>
-                  {skinThemes.map((skin) => {
-                    const checked = userChoiceThemeIds.includes(skin.id);
+                  {themes.map((themeItem) => {
+                    const checked = userChoiceThemeIds.includes(themeItem.id);
                     return (
                       <label
-                        key={skin.id}
+                        key={themeItem.id}
                         className="flex items-center gap-2 text-xs cursor-pointer"
                       >
                         <Checkbox
@@ -2403,13 +2400,18 @@ export function CustomizerPage() {
                             const enabled = Boolean(next);
                             setUserChoiceThemeIds((prev) =>
                               enabled
-                                ? Array.from(new Set([...prev, skin.id]))
-                                : prev.filter((id) => id !== skin.id),
+                                ? Array.from(new Set([...prev, themeItem.id]))
+                                : prev.filter((id) => id !== themeItem.id),
                             );
                             setIsDirty(true);
                           }}
                         />
-                        <span>{skin.manifest?.name || skin.id}</span>
+                        <span>
+                          {t(`theme.${themeItem.id}.name`, {
+                            defaultValue:
+                              themeItem.manifest?.name || themeItem.id,
+                          })}
+                        </span>
                       </label>
                     );
                   })}
@@ -2545,22 +2547,6 @@ export function CustomizerPage() {
             />
           </div>
         </div>
-
-      <StepUpDialog
-        open={stepUpOpen}
-        onOpenChange={setStepUpOpen}
-        title={t("appearance.customizer.step_up_title", {
-          defaultValue: "Confirm App Theme Publish",
-        })}
-        description={t("appearance.customizer.step_up_description", {
-          defaultValue:
-            "Publishing an app theme requires step-up verification.",
-        })}
-        onVerified={(token) => {
-          setStepUpOpen(false);
-          void executePublish(token);
-        }}
-      />
     </div>
   );
 }

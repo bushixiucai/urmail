@@ -12,10 +12,44 @@ import {
 } from "./theme-tokens";
 
 interface ThemeBootstrapRecord {
-  theme_type?: string;
   tokens?: unknown;
+  stylesheets?: string[];
   options?: ThemeBootstrapOptions;
   identity?: ThemeBootstrapIdentity;
+}
+
+const THEME_STYLESHEET_ATTR = "data-urmail-calendar-theme-stylesheet";
+
+function applyThemeStylesheets(stylesheets: unknown): () => void {
+  if (typeof document === "undefined" || !document.head) {
+    return () => {};
+  }
+  document
+    .querySelectorAll(`link[${THEME_STYLESHEET_ATTR}="1"]`)
+    .forEach((el) => el.remove());
+
+  if (!Array.isArray(stylesheets) || stylesheets.length === 0) {
+    return () => {};
+  }
+
+  const created: HTMLLinkElement[] = [];
+  for (const rawHref of stylesheets) {
+    if (typeof rawHref !== "string") continue;
+    const href = rawHref.trim();
+    if (!href || href.toLowerCase().startsWith("javascript:")) continue;
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = href;
+    link.setAttribute(THEME_STYLESHEET_ATTR, "1");
+    document.head.appendChild(link);
+    created.push(link);
+  }
+
+  return () => {
+    for (const link of created) {
+      link.remove();
+    }
+  };
 }
 
 interface ThemeBootstrapResponse extends ThemeBootstrapRecord {
@@ -51,6 +85,9 @@ export function CalendarEntry() {
       if (typeof document !== "undefined") {
         document.getElementById("urmail-theme-tokens")?.remove();
         document.documentElement.removeAttribute("data-urmail-skin");
+        document
+          .querySelectorAll(`link[${THEME_STYLESHEET_ATTR}="1"]`)
+          .forEach((el) => el.remove());
       }
     };
   }, [workspaceTheme]);
@@ -88,8 +125,10 @@ export function CalendarEntry() {
         const theme =
           data.theme && typeof data.theme === "object" ? data.theme : data;
         const nextIdentity = data.identity ?? theme.identity;
-        const skinTokens = theme.theme_type === "skin" ? theme.tokens : {};
-        applyThemeBootstrapTokens(skinTokens, nextIdentity);
+        const themeTokens = theme.tokens;
+        const nextStylesheets = theme.stylesheets ?? data.stylesheets;
+        applyThemeBootstrapTokens(themeTokens, nextIdentity);
+        applyThemeStylesheets(nextStylesheets);
       })
       .catch(() => {
         // Ignore 404 / network / abort errors gracefully so tests & fallback stay intact.

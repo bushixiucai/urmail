@@ -85,13 +85,12 @@ func EvaluatePlugin(core CoreContracts, in PluginCompatInput) CompatibilityRepor
 }
 
 // EvaluateTheme checks whether a theme's declared requirements are satisfied by core.
-// For "skin" themes, theme_sdk is optional; for "app" (and any non-skin) themes,
-// theme_sdk is required.
+// theme_sdk is optional and checked only when declared.
 func EvaluateTheme(core CoreContracts, in ThemeCompatInput) CompatibilityReport {
 	var failed []FailedContract
 
 	checkVersionConstraint(&failed, "webmail_api", "webmail_api", in.WebmailAPI, core.WebmailAPI)
-	if in.ThemeType != "skin" || in.ThemeSDK != "" {
+	if strings.TrimSpace(in.ThemeSDK) != "" {
 		checkVersionConstraint(&failed, "theme_sdk", "theme_sdk", in.ThemeSDK, core.ThemeSDK)
 	}
 	checkVersionConstraint(&failed, "urmail_version", "urmail_version", in.UrmailVersion, core.UrmailVersion)

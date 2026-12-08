@@ -47,7 +47,10 @@ import {
   normalizeWorkspaceApps,
   type WorkspaceAppsResponse,
 } from "@/features/workspace/apps/workspace-apps-page";
-import { WorkspaceHomeWidgets } from "@/features/workspace/home/workspace-home-widgets";
+import {
+  WorkspaceHomeWidgets,
+  type CoreHomeWidgetDefinition,
+} from "@/features/workspace/home/workspace-home-widgets";
 import { listRecentNotes } from "@/features/workspace/notes/api";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import {
@@ -295,11 +298,6 @@ export function WorkspaceHomePage() {
   const inboxFolderEnc = inboxFolder?.name_enc || "INBOX";
   const unreadMailCount = inboxFolder?.unseen ?? 0;
 
-  const recentMessages = useMemo(
-    () => (messagesQuery.data?.messages ?? []).slice(0, 5),
-    [messagesQuery.data],
-  );
-
   const sortedEvents = useMemo(() => {
     const raw = eventsQuery.data?.events ?? [];
     return [...raw].sort(
@@ -316,11 +314,6 @@ export function WorkspaceHomePage() {
       );
     }).length;
   }, [sortedEvents, startOfToday, startOfTomorrow]);
-
-  const upcomingEvents = useMemo(
-    () => sortedEvents.slice(0, 6),
-    [sortedEvents],
-  );
 
   const { openTasksCount, overdueTasksCount, topTasks } = useMemo(() => {
     const allTasks = tasksQuery.data ?? [];
@@ -423,6 +416,556 @@ export function WorkspaceHomePage() {
       },
     ],
     [t],
+  );
+
+  const coreWidgets = useMemo<CoreHomeWidgetDefinition[]>(
+    () => [
+      {
+        id: "core:unread-mail",
+        titleKey: "workspace.home.section_recent_mail",
+        icon: <Mail className="h-3.5 w-3.5" />,
+        defaultSize: "2x1",
+        defaultEnabled: true,
+        defaultConfig: { limit: 5, unread_only: false },
+        configSchema: {
+          type: "object",
+          properties: {
+            limit: {
+              type: "number",
+              title_key: "workspace.home.widget_opt_limit",
+              minimum: 1,
+              maximum: 20,
+              default: 5,
+            },
+            unread_only: {
+              type: "boolean",
+              title_key: "workspace.home.widget_opt_unread_only",
+              default: false,
+            },
+          },
+        },
+        render: ({ config }) => {
+          const limit =
+            typeof config.limit === "number" && config.limit > 0
+              ? Math.min(20, config.limit)
+              : 5;
+          const unreadOnly = Boolean(config.unread_only);
+          const allMsgs = messagesQuery.data?.messages ?? [];
+          const filteredMsgs = (
+            unreadOnly
+              ? allMsgs.filter((m) => !hasFlag(m.flags, "\\Seen"))
+              : allMsgs
+          ).slice(0, limit);
+
+          return (
+            <Card data-testid="section-recent-mail" className="h-full">
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+                <CardTitle className="text-base font-semibold">
+                  {t("workspace.home.section_recent_mail")}
+                </CardTitle>
+                <Link
+                  to="/workspace/mail"
+                  className="text-xs font-medium text-primary hover:underline"
+                >
+                  {t("workspace.home.view_all")}
+                </Link>
+              </CardHeader>
+              <CardContent>
+                {messagesQuery.isLoading ? (
+                  <ListSkeleton rows={4} />
+                ) : messagesQuery.isError ? (
+                  <SectionError
+                    testId="recent-mail-error"
+                    onRetry={() => void messagesQuery.refetch()}
+                  />
+                ) : filteredMsgs.length === 0 ? (
+                  <EmptyState
+                    icon={<Mail className="h-5 w-5" />}
+                    title={t("workspace.home.empty_mail")}
+                  />
+                ) : (
+                  <ul className="divide-y divide-border">
+                    {filteredMsgs.map((msg) => {
+                      const isUnread = !hasFlag(msg.flags, "\\Seen");
+                      const sender = formatFrom(msg.from) || "—";
+                      const subject =
+                        msg.subject?.trim() || t("workspace.home.no_subject");
+                      const folderEnc = msg.folder_enc || inboxFolderEnc;
+                      const readUrl = `/workspace/mail/read?folder=${encodeURIComponent(folderEnc)}&uid=${msg.uid}`;
+                      return (
+                        <li key={`${folderEnc}-${msg.uid}`}>
+                          <Link
+                            to={readUrl}
+                            data-testid={`recent-mail-item-${msg.uid}`}
+                            className="flex items-start justify-between gap-3 rounded-md px-2 py-2.5 transition-colors hover:bg-accent/50"
+                          >
+                            <div className="flex min-w-0 items-start gap-2.5">
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  "mt-1.5 h-2 w-2 shrink-0 rounded-full",
+                                  isUnread ? "bg-primary" : "bg-transparent",
+                                )}
+                              />
+                              <div className="min-w-0">
+                                <p
+                                  className={cn(
+                                    "truncate text-sm text-foreground",
+                                    isUnread ? "font-semibold" : "font-medium",
+                                  )}
+                                >
+                                  {subject}
+                                </p>
+                                <p className="truncate text-xs text-muted-foreground">
+                                  {sender}
+                                </p>
+                              </div>
+                            </div>
+                            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                              {formatMessageTime(
+                                msg.date ||
+                                  msg.received_date ||
+                                  msg.internal_date,
+                              )}
+                            </span>
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </CardContent>
+            </Card>
+          );
+        },
+      },
+      {
+        id: "core:upcoming-events",
+        titleKey: "workspace.home.section_schedule",
+        icon: <Calendar className="h-3.5 w-3.5" />,
+        defaultSize: "2x1",
+        defaultEnabled: true,
+        defaultConfig: { limit: 6, days_ahead: 3 },
+        configSchema: {
+          type: "object",
+          properties: {
+            limit: {
+              type: "number",
+              title_key: "workspace.home.widget_opt_limit",
+              minimum: 1,
+              maximum: 20,
+              default: 6,
+            },
+            days_ahead: {
+              type: "number",
+              title_key: "workspace.home.widget_opt_days_ahead",
+              minimum: 1,
+              maximum: 14,
+              default: 3,
+            },
+          },
+        },
+        render: ({ config }) => {
+          const limit =
+            typeof config.limit === "number" && config.limit > 0
+              ? Math.min(20, config.limit)
+              : 6;
+          const daysAhead =
+            typeof config.days_ahead === "number" && config.days_ahead > 0
+              ? config.days_ahead
+              : 3;
+          const cutoffMs =
+            startOfToday.getTime() + (daysAhead + 1) * 24 * 60 * 60 * 1000;
+          const items = sortedEvents
+            .filter((ev) => {
+              const ms = new Date(ev.starts_at).getTime();
+              return Number.isNaN(ms) || ms < cutoffMs;
+            })
+            .slice(0, limit);
+
+          return (
+            <Card data-testid="section-schedule" className="h-full">
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+                <CardTitle className="text-base font-semibold">
+                  {t("workspace.home.section_schedule")}
+                </CardTitle>
+                <Link
+                  to="/workspace/calendar"
+                  className="text-xs font-medium text-primary hover:underline"
+                >
+                  {t("workspace.home.view_all")}
+                </Link>
+              </CardHeader>
+              <CardContent>
+                {eventsQuery.isLoading ? (
+                  <ListSkeleton rows={3} />
+                ) : eventsQuery.isError ? (
+                  <SectionError
+                    testId="schedule-error"
+                    onRetry={() => void eventsQuery.refetch()}
+                  />
+                ) : items.length === 0 ? (
+                  <EmptyState
+                    icon={<Calendar className="h-5 w-5" />}
+                    title={t("workspace.home.empty_schedule")}
+                  />
+                ) : (
+                  <ul className="divide-y divide-border">
+                    {items.map((ev) => (
+                      <li key={ev.id}>
+                        <Link
+                          to={`/workspace/calendar?event=${ev.id}&date=${ev.starts_at.slice(0, 10)}`}
+                          data-testid={`schedule-event-item-${ev.id}`}
+                          className="block rounded-md px-2 py-2.5 transition-colors hover:bg-accent/50"
+                        >
+                          <p className="truncate text-sm font-medium text-foreground">
+                            {ev.summary}
+                          </p>
+                          <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
+                            {formatEventDayLabel(ev.starts_at)} ·{" "}
+                            {formatH23TimeShort(ev.starts_at)} –{" "}
+                            {formatH23TimeShort(ev.ends_at)}
+                          </p>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </CardContent>
+            </Card>
+          );
+        },
+      },
+      {
+        id: "core:my-tasks",
+        titleKey: "workspace.home.section_my_tasks",
+        icon: <CheckSquare className="h-3.5 w-3.5" />,
+        defaultSize: "2x1",
+        defaultEnabled: true,
+        defaultConfig: { limit: 6 },
+        configSchema: {
+          type: "object",
+          properties: {
+            limit: {
+              type: "number",
+              title_key: "workspace.home.widget_opt_limit",
+              minimum: 1,
+              maximum: 20,
+              default: 6,
+            },
+          },
+        },
+        render: ({ config }) => {
+          const limit =
+            typeof config.limit === "number" && config.limit > 0
+              ? Math.min(20, config.limit)
+              : 6;
+          const items = topTasks.slice(0, limit);
+
+          return (
+            <Card data-testid="section-my-tasks" className="h-full">
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+                <CardTitle className="text-base font-semibold">
+                  {t("workspace.home.section_my_tasks")}
+                </CardTitle>
+                <Link
+                  to="/workspace/tasks"
+                  className="text-xs font-medium text-primary hover:underline"
+                >
+                  {t("workspace.home.view_all")}
+                </Link>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <form
+                  onSubmit={handleQuickTaskSubmit}
+                  className="flex items-center gap-2"
+                >
+                  <Input
+                    value={quickTaskTitle}
+                    onChange={(e) => setQuickTaskTitle(e.target.value)}
+                    placeholder={t("workspace.home.quick_task_placeholder")}
+                    data-testid="quick-task-input"
+                    aria-label={t("workspace.home.quick_task_placeholder")}
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={
+                      !quickTaskTitle.trim() || createTaskMutation.isPending
+                    }
+                    data-testid="quick-task-add-btn"
+                  >
+                    <Plus className="mr-1 h-4 w-4" />
+                    {t("workspace.home.quick_task_add")}
+                  </Button>
+                </form>
+
+                {tasksQuery.isLoading ? (
+                  <ListSkeleton rows={4} />
+                ) : tasksQuery.isError ? (
+                  <SectionError
+                    testId="my-tasks-error"
+                    onRetry={() => void tasksQuery.refetch()}
+                  />
+                ) : items.length === 0 ? (
+                  <EmptyState
+                    icon={<CheckSquare className="h-5 w-5" />}
+                    title={t("workspace.home.empty_tasks")}
+                  />
+                ) : (
+                  <ul className="divide-y divide-border">
+                    {items.map((task) => {
+                      const dueMs = task.due_at
+                        ? new Date(task.due_at).getTime()
+                        : NaN;
+                      const isOverdue =
+                        !Number.isNaN(dueMs) && dueMs < startOfToday.getTime();
+                      const isDueToday =
+                        !Number.isNaN(dueMs) &&
+                        dueMs >= startOfToday.getTime() &&
+                        dueMs < startOfTomorrow.getTime();
+
+                      return (
+                        <li
+                          key={task.id}
+                          data-testid={`home-task-item-${task.id}`}
+                          className="flex items-center justify-between gap-3 py-2.5"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <Checkbox
+                              aria-label={task.title}
+                              data-testid={`home-task-checkbox-${task.id}`}
+                              checked={completingTaskId === task.id}
+                              disabled={completingTaskId === task.id}
+                              onCheckedChange={() =>
+                                completeTaskMutation.mutate(task.id)
+                              }
+                            />
+                            <Link
+                              to={`/workspace/tasks?task=${task.id}`}
+                              className="truncate text-sm font-medium text-foreground hover:underline"
+                            >
+                              {task.title}
+                            </Link>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {isOverdue && (
+                              <Badge variant="destructive">
+                                {t("workspace.home.task_due_overdue")}
+                              </Badge>
+                            )}
+                            {isDueToday && (
+                              <Badge variant="warning">
+                                {t("workspace.home.task_due_today")}
+                              </Badge>
+                            )}
+                            <Badge variant="outline">
+                              {t(`workspace.tasks.priority.${task.priority}`, {
+                                defaultValue: task.priority,
+                              })}
+                            </Badge>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </CardContent>
+            </Card>
+          );
+        },
+      },
+      {
+        id: "core:recent-notes",
+        titleKey: "workspace.home.section_recent_notes",
+        icon: <StickyNote className="h-3.5 w-3.5" />,
+        defaultSize: "2x1",
+        defaultEnabled: true,
+        defaultConfig: { limit: 5 },
+        configSchema: {
+          type: "object",
+          properties: {
+            limit: {
+              type: "number",
+              title_key: "workspace.home.widget_opt_limit",
+              minimum: 1,
+              maximum: 20,
+              default: 5,
+            },
+          },
+        },
+        render: ({ config }) => {
+          const limit =
+            typeof config.limit === "number" && config.limit > 0
+              ? Math.min(20, config.limit)
+              : 5;
+          const items = (notesQuery.data ?? []).slice(0, limit);
+
+          return (
+            <Card data-testid="section-recent-notes" className="h-full">
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+                <CardTitle className="text-base font-semibold">
+                  {t("workspace.home.section_recent_notes")}
+                </CardTitle>
+                <Link
+                  to="/workspace/notes"
+                  className="text-xs font-medium text-primary hover:underline"
+                >
+                  {t("workspace.home.view_all")}
+                </Link>
+              </CardHeader>
+              <CardContent>
+                {notesQuery.isLoading ? (
+                  <ListSkeleton rows={3} />
+                ) : notesQuery.isError ? (
+                  <SectionError
+                    testId="recent-notes-error"
+                    onRetry={() => void notesQuery.refetch()}
+                  />
+                ) : items.length === 0 ? (
+                  <EmptyState
+                    icon={<StickyNote className="h-5 w-5" />}
+                    title={t("workspace.home.empty_notes")}
+                  />
+                ) : (
+                  <ul className="divide-y divide-border">
+                    {items.map((note) => (
+                      <li key={note.id}>
+                        <Link
+                          to={`/workspace/notes?space=${note.space_id}&note=${note.id}`}
+                          data-testid={`recent-note-item-${note.id}`}
+                          className="flex items-center justify-between gap-3 rounded-md px-2 py-2.5 transition-colors hover:bg-accent/50"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <StickyNote className="h-4 w-4 shrink-0 text-muted-foreground" />
+                            <span className="truncate text-sm font-medium text-foreground">
+                              {note.title?.trim() ||
+                                t("workspace.home.untitled_note")}
+                            </span>
+                            {note.space_name && (
+                              <Badge variant="secondary">
+                                {note.space_name}
+                              </Badge>
+                            )}
+                          </div>
+                          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                            {formatH23Date(note.updated_at)}
+                          </span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </CardContent>
+            </Card>
+          );
+        },
+      },
+      {
+        id: "core:storage-quota",
+        titleKey: "workspace.home.widget_storage_title",
+        icon: <HardDrive className="h-3.5 w-3.5" />,
+        defaultSize: "1x1",
+        defaultEnabled: true,
+        render: () => (
+          <Card data-testid="section-storage-quota" className="h-full">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+              <CardTitle className="text-base font-semibold">
+                {t("workspace.home.widget_storage_title")}
+              </CardTitle>
+              <Link
+                to="/workspace/settings?tab=quota"
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                {t("workspace.home.view_all")}
+              </Link>
+            </CardHeader>
+            <CardContent>
+              {quotaQuery.isLoading ? (
+                <Skeleton className="h-10 w-full" />
+              ) : quotaQuery.isError ? (
+                <SectionError
+                  testId="storage-quota-error"
+                  onRetry={() => void quotaQuery.refetch()}
+                />
+              ) : quotaQuery.data && quotaQuery.data.quota_bytes > 0 ? (
+                <div className="space-y-2">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-2xl font-semibold tabular-nums text-foreground">
+                      {Math.min(
+                        100,
+                        Math.round(
+                          (quotaQuery.data.used_bytes /
+                            quotaQuery.data.quota_bytes) *
+                            100,
+                        ),
+                      )}
+                      %
+                    </span>
+                    <span className="text-xs tabular-nums text-muted-foreground">
+                      {formatBytes(quotaQuery.data.used_bytes)} /{" "}
+                      {formatBytes(quotaQuery.data.quota_bytes)}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full rounded-full bg-primary transition-all"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            (quotaQuery.data.used_bytes /
+                              quotaQuery.data.quota_bytes) *
+                              100,
+                          ),
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <p className="text-lg font-semibold text-foreground">
+                    {t("workspace.home.widget_storage_unlimited")}
+                  </p>
+                  {quotaQuery.data && (
+                    <p className="text-xs tabular-nums text-muted-foreground">
+                      {t("workspace.home.widget_storage_used")}:{" "}
+                      {formatBytes(quotaQuery.data.used_bytes)}
+                    </p>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        ),
+      },
+    ],
+    [
+      messagesQuery.data,
+      messagesQuery.isLoading,
+      messagesQuery.isError,
+      inboxFolderEnc,
+      eventsQuery.isLoading,
+      eventsQuery.isError,
+      sortedEvents,
+      startOfToday,
+      startOfTomorrow,
+      tasksQuery.isLoading,
+      tasksQuery.isError,
+      topTasks,
+      quickTaskTitle,
+      createTaskMutation.isPending,
+      completingTaskId,
+      notesQuery.data,
+      notesQuery.isLoading,
+      notesQuery.isError,
+      quotaQuery.data,
+      quotaQuery.isLoading,
+      quotaQuery.isError,
+      t,
+    ],
   );
 
   return (
@@ -644,318 +1187,16 @@ export function WorkspaceHomePage() {
         </Link>
       </section>
 
-      {/* Plugin Home Widgets */}
+      {/* Unified Sortable Home Widgets (Core + Plugins) */}
       <WorkspaceHomeWidgets
+        coreWidgets={coreWidgets}
         apps={appsQuery.data}
         mailboxScope={mailboxScope}
       />
 
-      {/* Main 3-column grid */}
+      {/* Apps & Admin Console */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* Left column (2 cols) */}
-        <div className="space-y-6 lg:col-span-2">
-          {/* Recent mail */}
-          <Card data-testid="section-recent-mail">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-              <CardTitle className="text-base font-semibold">
-                {t("workspace.home.section_recent_mail")}
-              </CardTitle>
-              <Link
-                to="/workspace/mail"
-                className="text-xs font-medium text-primary hover:underline"
-              >
-                {t("workspace.home.view_all")}
-              </Link>
-            </CardHeader>
-            <CardContent>
-              {messagesQuery.isLoading ? (
-                <ListSkeleton rows={4} />
-              ) : messagesQuery.isError ? (
-                <SectionError
-                  testId="recent-mail-error"
-                  onRetry={() => void messagesQuery.refetch()}
-                />
-              ) : recentMessages.length === 0 ? (
-                <EmptyState
-                  icon={<Mail className="h-5 w-5" />}
-                  title={t("workspace.home.empty_mail")}
-                />
-              ) : (
-                <ul className="divide-y divide-border">
-                  {recentMessages.map((msg) => {
-                    const isUnread = !hasFlag(msg.flags, "\\Seen");
-                    const sender = formatFrom(msg.from) || "—";
-                    const subject =
-                      msg.subject?.trim() || t("workspace.home.no_subject");
-                    const folderEnc = msg.folder_enc || inboxFolderEnc;
-                    const readUrl = `/workspace/mail/read?folder=${encodeURIComponent(folderEnc)}&uid=${msg.uid}`;
-                    return (
-                      <li key={`${folderEnc}-${msg.uid}`}>
-                        <Link
-                          to={readUrl}
-                          data-testid={`recent-mail-item-${msg.uid}`}
-                          className="flex items-start justify-between gap-3 rounded-md px-2 py-2.5 transition-colors hover:bg-accent/50"
-                        >
-                          <div className="flex min-w-0 items-start gap-2.5">
-                            <span
-                              aria-hidden="true"
-                              className={cn(
-                                "mt-1.5 h-2 w-2 shrink-0 rounded-full",
-                                isUnread ? "bg-primary" : "bg-transparent",
-                              )}
-                            />
-                            <div className="min-w-0">
-                              <p
-                                className={cn(
-                                  "truncate text-sm text-foreground",
-                                  isUnread ? "font-semibold" : "font-medium",
-                                )}
-                              >
-                                {subject}
-                              </p>
-                              <p className="truncate text-xs text-muted-foreground">
-                                {sender}
-                              </p>
-                            </div>
-                          </div>
-                          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                            {formatMessageTime(
-                              msg.date ||
-                                msg.received_date ||
-                                msg.internal_date,
-                            )}
-                          </span>
-                        </Link>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* My tasks */}
-          <Card data-testid="section-my-tasks">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-              <CardTitle className="text-base font-semibold">
-                {t("workspace.home.section_my_tasks")}
-              </CardTitle>
-              <Link
-                to="/workspace/tasks"
-                className="text-xs font-medium text-primary hover:underline"
-              >
-                {t("workspace.home.view_all")}
-              </Link>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <form
-                onSubmit={handleQuickTaskSubmit}
-                className="flex items-center gap-2"
-              >
-                <Input
-                  value={quickTaskTitle}
-                  onChange={(e) => setQuickTaskTitle(e.target.value)}
-                  placeholder={t("workspace.home.quick_task_placeholder")}
-                  data-testid="quick-task-input"
-                  aria-label={t("workspace.home.quick_task_placeholder")}
-                />
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={
-                    !quickTaskTitle.trim() || createTaskMutation.isPending
-                  }
-                  data-testid="quick-task-add-btn"
-                >
-                  <Plus className="mr-1 h-4 w-4" />
-                  {t("workspace.home.quick_task_add")}
-                </Button>
-              </form>
-
-              {tasksQuery.isLoading ? (
-                <ListSkeleton rows={4} />
-              ) : tasksQuery.isError ? (
-                <SectionError
-                  testId="my-tasks-error"
-                  onRetry={() => void tasksQuery.refetch()}
-                />
-              ) : topTasks.length === 0 ? (
-                <EmptyState
-                  icon={<CheckSquare className="h-5 w-5" />}
-                  title={t("workspace.home.empty_tasks")}
-                />
-              ) : (
-                <ul className="divide-y divide-border">
-                  {topTasks.map((task) => {
-                    const dueMs = task.due_at
-                      ? new Date(task.due_at).getTime()
-                      : NaN;
-                    const isOverdue =
-                      !Number.isNaN(dueMs) && dueMs < startOfToday.getTime();
-                    const isDueToday =
-                      !Number.isNaN(dueMs) &&
-                      dueMs >= startOfToday.getTime() &&
-                      dueMs < startOfTomorrow.getTime();
-
-                    return (
-                      <li
-                        key={task.id}
-                        data-testid={`home-task-item-${task.id}`}
-                        className="flex items-center justify-between gap-3 py-2.5"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <Checkbox
-                            aria-label={task.title}
-                            data-testid={`home-task-checkbox-${task.id}`}
-                            checked={completingTaskId === task.id}
-                            disabled={completingTaskId === task.id}
-                            onCheckedChange={() =>
-                              completeTaskMutation.mutate(task.id)
-                            }
-                          />
-                          <Link
-                            to={`/workspace/tasks?task=${task.id}`}
-                            className="truncate text-sm font-medium text-foreground hover:underline"
-                          >
-                            {task.title}
-                          </Link>
-                        </div>
-
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          {isOverdue && (
-                            <Badge variant="destructive">
-                              {t("workspace.home.task_due_overdue")}
-                            </Badge>
-                          )}
-                          {isDueToday && (
-                            <Badge variant="warning">
-                              {t("workspace.home.task_due_today")}
-                            </Badge>
-                          )}
-                          <Badge variant="outline">
-                            {t(`workspace.tasks.priority.${task.priority}`, {
-                              defaultValue: task.priority,
-                            })}
-                          </Badge>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Recent notes */}
-          <Card data-testid="section-recent-notes">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-              <CardTitle className="text-base font-semibold">
-                {t("workspace.home.section_recent_notes")}
-              </CardTitle>
-              <Link
-                to="/workspace/notes"
-                className="text-xs font-medium text-primary hover:underline"
-              >
-                {t("workspace.home.view_all")}
-              </Link>
-            </CardHeader>
-            <CardContent>
-              {notesQuery.isLoading ? (
-                <ListSkeleton rows={3} />
-              ) : notesQuery.isError ? (
-                <SectionError
-                  testId="recent-notes-error"
-                  onRetry={() => void notesQuery.refetch()}
-                />
-              ) : !notesQuery.data || notesQuery.data.length === 0 ? (
-                <EmptyState
-                  icon={<StickyNote className="h-5 w-5" />}
-                  title={t("workspace.home.empty_notes")}
-                />
-              ) : (
-                <ul className="divide-y divide-border">
-                  {notesQuery.data.map((note) => (
-                    <li key={note.id}>
-                      <Link
-                        to={`/workspace/notes?space=${note.space_id}&note=${note.id}`}
-                        data-testid={`recent-note-item-${note.id}`}
-                        className="flex items-center justify-between gap-3 rounded-md px-2 py-2.5 transition-colors hover:bg-accent/50"
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <StickyNote className="h-4 w-4 shrink-0 text-muted-foreground" />
-                          <span className="truncate text-sm font-medium text-foreground">
-                            {note.title?.trim() ||
-                              t("workspace.home.untitled_note")}
-                          </span>
-                          {note.space_name && (
-                            <Badge variant="secondary">{note.space_name}</Badge>
-                          )}
-                        </div>
-                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                          {formatH23Date(note.updated_at)}
-                        </span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* Right column (1 col) */}
-        <div className="space-y-6">
-          {/* Upcoming schedule */}
-          <Card data-testid="section-schedule">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-              <CardTitle className="text-base font-semibold">
-                {t("workspace.home.section_schedule")}
-              </CardTitle>
-              <Link
-                to="/workspace/calendar"
-                className="text-xs font-medium text-primary hover:underline"
-              >
-                {t("workspace.home.view_all")}
-              </Link>
-            </CardHeader>
-            <CardContent>
-              {eventsQuery.isLoading ? (
-                <ListSkeleton rows={3} />
-              ) : eventsQuery.isError ? (
-                <SectionError
-                  testId="schedule-error"
-                  onRetry={() => void eventsQuery.refetch()}
-                />
-              ) : upcomingEvents.length === 0 ? (
-                <EmptyState
-                  icon={<Calendar className="h-5 w-5" />}
-                  title={t("workspace.home.empty_schedule")}
-                />
-              ) : (
-                <ul className="divide-y divide-border">
-                  {upcomingEvents.map((ev) => (
-                    <li key={ev.id}>
-                      <Link
-                        to={`/workspace/calendar?event=${ev.id}&date=${ev.starts_at.slice(0, 10)}`}
-                        data-testid={`schedule-event-item-${ev.id}`}
-                        className="block rounded-md px-2 py-2.5 transition-colors hover:bg-accent/50"
-                      >
-                        <p className="truncate text-sm font-medium text-foreground">
-                          {ev.summary}
-                        </p>
-                        <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
-                          {formatEventDayLabel(ev.starts_at)} ·{" "}
-                          {formatH23TimeShort(ev.starts_at)} –{" "}
-                          {formatH23TimeShort(ev.ends_at)}
-                        </p>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
-
+        <div className={isAdminUser ? "lg:col-span-2" : "lg:col-span-3"}>
           {/* Workspace apps */}
           <Card data-testid="section-apps">
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
@@ -1034,10 +1275,12 @@ export function WorkspaceHomePage() {
               </div>
             </CardContent>
           </Card>
+        </div>
 
-          {/* Admin Console card */}
-          {isAdminUser && (
-            <Card data-testid="section-admin-console">
+        {/* Admin Console card */}
+        {isAdminUser && (
+          <div>
+            <Card data-testid="section-admin-console" className="h-full">
               <CardHeader className="pb-2">
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="h-4 w-4 text-primary" />
@@ -1057,8 +1300,8 @@ export function WorkspaceHomePage() {
                 </Button>
               </CardContent>
             </Card>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

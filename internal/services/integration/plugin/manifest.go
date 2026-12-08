@@ -169,14 +169,16 @@ type CommandActionManifest struct {
 
 // HomeWidgetManifest declares a workspace home widget contributed by a plugin.
 type HomeWidgetManifest struct {
-	ID        string `json:"id"`
-	TitleKey  string `json:"title_key"`
-	Icon      string `json:"icon,omitempty"`
-	Size      string `json:"size,omitempty"`
-	Kind      string `json:"kind,omitempty"`
-	RPCPath   string `json:"rpc_path,omitempty"`
-	IframeURL string `json:"iframe_url,omitempty"`
-	Path      string `json:"path,omitempty"`
+	ID             string          `json:"id"`
+	TitleKey       string          `json:"title_key"`
+	Icon           string          `json:"icon,omitempty"`
+	Size           string          `json:"size,omitempty"`
+	Kind           string          `json:"kind,omitempty"`
+	RPCPath        string          `json:"rpc_path,omitempty"`
+	IframeURL      string          `json:"iframe_url,omitempty"`
+	Path           string          `json:"path,omitempty"`
+	DefaultEnabled *bool           `json:"default_enabled,omitempty"`
+	ConfigSchema   json.RawMessage `json:"config_schema,omitempty"`
 }
 
 // Manifest describes a urMail.cn plugin (Manifest v2 or v3).
@@ -346,6 +348,24 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		}
 		if strings.TrimSpace(hw.TitleKey) == "" {
 			return Manifest{}, fmt.Errorf("%w: home_widgets[%d] title_key is required", ErrInvalidManifest, i)
+		}
+		switch hw.Kind {
+		case "", "declarative", "iframe":
+		default:
+			return Manifest{}, fmt.Errorf("%w: home_widgets[%d] invalid kind %q", ErrInvalidManifest, i, hw.Kind)
+		}
+		switch hw.Size {
+		case "", "1x1", "2x1":
+		default:
+			return Manifest{}, fmt.Errorf("%w: home_widgets[%d] invalid size %q", ErrInvalidManifest, i, hw.Size)
+		}
+		if len(bytes.TrimSpace(hw.ConfigSchema)) > 0 {
+			trimmedSchema := bytes.TrimSpace(hw.ConfigSchema)
+			var schemaObj map[string]any
+			if err := json.Unmarshal(trimmedSchema, &schemaObj); err != nil || schemaObj == nil {
+				return Manifest{}, fmt.Errorf("%w: home_widgets[%d] config_schema must be a valid JSON object", ErrInvalidManifest, i)
+			}
+			m.HomeWidgets[i].ConfigSchema = trimmedSchema
 		}
 	}
 

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -130,7 +131,7 @@ func (h *AppearanceHandler) lookupTheme(ctx context.Context, tSvc *theme.Service
 	if b, ok := theme.GetBuiltinTheme(themeID); ok {
 		return theme.ThemeRecord{
 			ID:            b.ID,
-			ThemeType:     theme.ThemeTypeSkin,
+			ThemeType:     theme.ThemeTypeTheme,
 			ActiveVersion: b.Manifest.Version,
 			Publisher:     b.Manifest.Publisher,
 			Manifest:      b.Manifest,
@@ -308,18 +309,12 @@ func resolveThemeTokensJSON(ctx context.Context, tSvc *theme.Service, tStore the
 	if b, ok := theme.GetBuiltinTheme(themeID); ok {
 		return theme.NormalizeThemeTokensJSON(b.TokensJSON)
 	}
-	if tSvc != nil {
-		if resolved, err := tSvc.ResolveThemeForDomain(ctx, 0, false); err == nil && resolved.ID == themeID && len(resolved.Tokens) > 0 {
-			return theme.NormalizeThemeTokensJSON(resolved.Tokens)
-		}
+	if tSvc == nil && tStore != nil {
+		tSvc = theme.NewService(tStore)
 	}
-	if tStore != nil {
-		if rec, err := tStore.GetTheme(ctx, themeID); err == nil && !rec.IsBuiltin && rec.ActiveVersion != "" {
-			if pkg, pkgErr := tStore.GetThemePackage(ctx, rec.ID, rec.ActiveVersion); pkgErr == nil && len(pkg.PackageBytes) > 0 {
-				if unpacked, unpackErr := theme.UnpackThemeArchive(pkg.PackageBytes); unpackErr == nil && len(unpacked.TokensJSON) > 0 {
-					return theme.NormalizeThemeTokensJSON(unpacked.TokensJSON)
-				}
-			}
+	if tSvc != nil {
+		if tokens, err := tSvc.LoadThemeTokensJSON(ctx, themeID, ""); err == nil && len(bytes.TrimSpace(tokens)) > 0 {
+			return theme.NormalizeThemeTokensJSON(tokens)
 		}
 	}
 	return theme.NormalizeThemeTokensJSON(nil)
@@ -405,13 +400,15 @@ func (h *AppearanceHandler) SaveDraft(c *gin.Context) {
 				authError(c, http.StatusBadRequest, "INVALID_USER_CHOICE_THEME")
 				return
 			}
-			tType := rec.ThemeType
-			if tType == "" {
-				tType = theme.ThemeTypeSkin
-			}
-			if tType != theme.ThemeTypeSkin {
+			if rec.Status == theme.StatusDisabledIncompatible {
 				authError(c, http.StatusBadRequest, "INVALID_USER_CHOICE_THEME")
 				return
+			}
+			if !rec.IsBuiltin && tSvc != nil && rec.Manifest.Compatibility != nil {
+				if !contracts.EvaluateTheme(tSvc.CoreContracts(), rec.Manifest.EffectiveCompatibility()).Compatible {
+					authError(c, http.StatusBadRequest, "INVALID_USER_CHOICE_THEME")
+					return
+				}
 			}
 			cleaned = append(cleaned, tid)
 		}
@@ -495,40 +492,9 @@ func (h *AppearanceHandler) Publish(c *gin.Context) {
 	}
 
 	ctx := h.platformCtx(c)
-	cur, err := aStore.GetAppearanceSettings(ctx, scope, domainID)
-	if err != nil && !errors.Is(err, theme.ErrThemeNotFound) {
+	if _, err := aStore.GetAppearanceSettings(ctx, scope, domainID); err != nil && !errors.Is(err, theme.ErrThemeNotFound) {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
-	}
-
-	targetThemeID := effectiveSettingsThemeID(cur, theme.BuiltinVellumID)
-	tSvc, tStore := h.themeServiceAndStore()
-	if targetThemeID != "" {
-		rec, themeErr := h.lookupTheme(ctx, tSvc, tStore, targetThemeID)
-		if themeErr == nil && rec.ThemeType == theme.ThemeTypeApp {
-			tok := strings.TrimSpace(c.GetHeader("X-Step-Up-Token"))
-			if tok == "" {
-				tok = strings.TrimSpace(c.GetHeader("X-UrMail-Step-Up"))
-			}
-			if tok == "" {
-				tok = strings.TrimSpace(req.StepUpToken)
-			}
-			if tok == "" {
-				authError(c, http.StatusForbidden, "STEP_UP_REQUIRED")
-				return
-			}
-			userID, _ := middleware.GetUserID(c)
-			if h.StepUpVerifier != nil {
-				verifyCtx := WithStepUpUserID(ctx, userID)
-				if _, vErr := h.StepUpVerifier(verifyCtx, c.Request, tok); vErr != nil {
-					authError(c, http.StatusForbidden, "STEP_UP_REQUIRED")
-					return
-				}
-			} else if _, valid := ValidateStepUpToken(userID, tok); !valid {
-				authError(c, http.StatusForbidden, "STEP_UP_REQUIRED")
-				return
-			}
-		}
 	}
 
 	actorID, _ := middleware.GetUserID(c)

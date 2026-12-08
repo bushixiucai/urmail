@@ -20,8 +20,9 @@ import (
 const (
 	BuiltinVellumID = "builtin-vellum"
 
-	ThemeTypeSkin = "skin"
-	ThemeTypeApp  = "app"
+	ThemeTypeTheme = "theme"
+	ThemeTypeSkin  = "skin"
+	ThemeTypeApp   = "app"
 
 	ScopePlatform = "platform"
 	ScopeDomain   = "domain"
@@ -81,6 +82,7 @@ type ThemeManifest struct { //nolint:revive // public API type name specified by
 	License               string                       `json:"license,omitempty"`
 	Compatibility         *ThemeCompatibilityManifest  `json:"compatibility,omitempty"`
 	Entry                 string                       `json:"entry,omitempty"`
+	Stylesheets           []string                     `json:"stylesheets,omitempty"`
 	SupportedUISlots      []string                     `json:"supported_ui_slots,omitempty"`
 	SupportedCapabilities []string                     `json:"supported_capabilities,omitempty"`
 	CSPConnectSrc         []string                     `json:"csp_connect_src,omitempty"`
@@ -112,8 +114,14 @@ func ParseThemeManifest(raw []byte) (ThemeManifest, error) {
 	if m.Kind != "theme" {
 		return ThemeManifest{}, fmt.Errorf("%w: kind must be \"theme\", got %q", ErrInvalidManifest, m.Kind)
 	}
-	if m.ThemeType != ThemeTypeSkin && m.ThemeType != ThemeTypeApp {
-		return ThemeManifest{}, fmt.Errorf("%w: theme_type must be \"skin\" or \"app\", got %q", ErrInvalidManifest, m.ThemeType)
+	switch m.ThemeType {
+	case ThemeTypeTheme:
+	case ThemeTypeSkin:
+		m.ThemeType = ThemeTypeTheme
+	case ThemeTypeApp:
+		return ThemeManifest{}, fmt.Errorf("%w: theme_type %q (SPA replacement) is no longer supported; use %q", ErrInvalidManifest, m.ThemeType, ThemeTypeTheme)
+	default:
+		return ThemeManifest{}, fmt.Errorf("%w: theme_type must be %q, got %q", ErrInvalidManifest, ThemeTypeTheme, m.ThemeType)
 	}
 	if !themeIDPattern.MatchString(m.ID) {
 		return ThemeManifest{}, fmt.Errorf("%w: id %q must be a lowercase slug (2-49 chars, [a-z0-9-])", ErrInvalidManifest, m.ID)
@@ -132,6 +140,9 @@ func ParseThemeManifest(raw []byte) (ThemeManifest, error) {
 		return ThemeManifest{}, err
 	}
 	if err := validateThemeEntry(&m); err != nil {
+		return ThemeManifest{}, err
+	}
+	if err := validateThemeStylesheets(&m); err != nil {
 		return ThemeManifest{}, err
 	}
 
@@ -183,7 +194,7 @@ func validateThemeCompatibility(m *ThemeManifest) error {
 	if err := contracts.ValidateRange(m.Compatibility.WebmailAPI); err != nil {
 		return fmt.Errorf("%w: compatibility.webmail_api %q: %w", ErrInvalidManifest, m.Compatibility.WebmailAPI, err)
 	}
-	if m.ThemeType == ThemeTypeApp || strings.TrimSpace(m.Compatibility.ThemeSDK) != "" {
+	if strings.TrimSpace(m.Compatibility.ThemeSDK) != "" {
 		if err := contracts.ValidateRange(m.Compatibility.ThemeSDK); err != nil {
 			return fmt.Errorf("%w: compatibility.theme_sdk %q: %w", ErrInvalidManifest, m.Compatibility.ThemeSDK, err)
 		}
@@ -203,9 +214,6 @@ func validateThemeCompatibility(m *ThemeManifest) error {
 
 func validateThemeEntry(m *ThemeManifest) error {
 	entry := strings.TrimSpace(m.Entry)
-	if m.ThemeType == ThemeTypeApp && entry == "" {
-		return fmt.Errorf("%w: entry is required when theme_type is %q", ErrInvalidManifest, ThemeTypeApp)
-	}
 	if entry == "" {
 		return nil
 	}
@@ -214,6 +222,21 @@ func validateThemeEntry(m *ThemeManifest) error {
 		return fmt.Errorf("%w: invalid entry %q: %w", ErrInvalidManifest, m.Entry, err)
 	}
 	m.Entry = cleaned
+	return nil
+}
+
+func validateThemeStylesheets(m *ThemeManifest) error {
+	for i, raw := range m.Stylesheets {
+		trimmed := strings.TrimSpace(raw)
+		cleaned, err := sanitizeArchiveRelPath(trimmed)
+		if err != nil {
+			return fmt.Errorf("%w: stylesheets[%d] invalid %q: %w", ErrInvalidManifest, i, raw, err)
+		}
+		if strings.ToLower(path.Ext(cleaned)) != ".css" {
+			return fmt.Errorf("%w: stylesheets[%d] %q must be a .css file", ErrInvalidManifest, i, raw)
+		}
+		m.Stylesheets[i] = cleaned
+	}
 	return nil
 }
 

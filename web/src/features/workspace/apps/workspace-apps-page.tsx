@@ -35,7 +35,6 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
-import { useWorkspaceTheme } from "@/features/workspace/workspace-shell";
 import {
   getMailboxAddress,
   mailboxRequest,
@@ -57,6 +56,8 @@ export interface WorkspaceHomeWidgetManifest {
   rpc_path?: string;
   iframe_url?: string;
   path?: string;
+  default_enabled?: boolean;
+  config_schema?: Record<string, unknown>;
 }
 
 export interface WorkspaceCommandActionManifest {
@@ -87,6 +88,7 @@ export interface WorkspaceAppItem {
   needs_consent?: boolean;
   entry?: string;
   slot?: string;
+  nav_placement?: string;
   ui_role?: string;
   ui_slots?: WorkspaceAppSlotInfo[];
   slots?: WorkspaceAppSlotInfo[];
@@ -201,33 +203,22 @@ export function isSettingsOnlyWorkspaceApp(
   app:
     | (Pick<
         WorkspaceAppItem,
-        "plugin_id" | "provides" | "ui_slots" | "slots" | "ui_role"
+        "plugin_id" | "provides" | "ui_slots" | "slots" | "ui_role" | "nav_placement"
       >)
     | undefined,
-  capabilitiesMap?: Record<string, string[]>,
+  _capabilitiesMap?: Record<string, string[]>,
 ): boolean {
   if (!app) return false;
+  if (app.nav_placement === "settings_only") return true;
   if (app.ui_role === "settings_only") return true;
   const slots = [...(app.ui_slots ?? []), ...(app.slots ?? [])];
-  if (slots.some((s) => s.ui_role === "settings_only")) return true;
-  if (app.provides?.includes("mail.source@1")) return true;
-  const pluginId = app.plugin_id ?? "";
-  if (
-    pluginId &&
-    Array.isArray(capabilitiesMap?.["mail.source@1"]) &&
-    capabilitiesMap["mail.source@1"].includes(pluginId)
-  ) {
-    return true;
-  }
-  return pluginId === "telegram-bot" || pluginId === "external-mail";
+  return slots.some((s) => s.ui_role === "settings_only");
 }
 
 export function WorkspaceAppsPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const workspaceTheme = useWorkspaceTheme();
-  const capabilitiesMap = workspaceTheme?.capabilities;
   const { pluginId: activePluginId } = useParams<{ pluginId?: string }>();
 
   const [consentTarget, setConsentTarget] =
@@ -276,7 +267,7 @@ export function WorkspaceAppsPage() {
         }),
       );
       setConsentTarget(null);
-      const target = isSettingsOnlyWorkspaceApp(app, capabilitiesMap)
+      const target = isSettingsOnlyWorkspaceApp(app)
         ? `/workspace/settings?tab=${encodeURIComponent(`plugin:${app.plugin_id}`)}`
         : `/workspace/apps/${encodeURIComponent(app.plugin_id)}`;
       navigate(target);
@@ -333,7 +324,7 @@ export function WorkspaceAppsPage() {
       activeApp &&
       activeApp.connected &&
       !needsConsent &&
-      isSettingsOnlyWorkspaceApp(activeApp, capabilitiesMap)
+      isSettingsOnlyWorkspaceApp(activeApp)
     ) {
       return (
         <Navigate
@@ -633,7 +624,7 @@ export function WorkspaceAppsPage() {
                       <ShieldCheck className="mr-1.5 h-4 w-4" />
                       {t("workspace.apps.add_open")}
                     </Button>
-                  ) : isSettingsOnlyWorkspaceApp(app, capabilitiesMap) ? (
+                  ) : isSettingsOnlyWorkspaceApp(app) ? (
                     <>
                       <Button
                         type="button"

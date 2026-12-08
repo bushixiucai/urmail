@@ -99,9 +99,17 @@ func runThemePackCmd(args []string, out io.Writer) error {
 		return fmt.Errorf("read preview.png: %w", err)
 	}
 
+	assetFiles, err := collectSubdirFiles(filepath.Join(srcDir, "assets"), false)
+	if err != nil {
+		return fmt.Errorf("collect assets/: %w", err)
+	}
 	distFiles, err := collectSubdirFiles(filepath.Join(srcDir, "dist"), false)
 	if err != nil {
 		return fmt.Errorf("collect dist/: %w", err)
+	}
+	i18nFiles, err := collectSubdirFiles(filepath.Join(srcDir, "i18n"), true)
+	if err != nil {
+		return fmt.Errorf("collect i18n/: %w", err)
 	}
 	if manifest.ThemeType == theme.ThemeTypeApp {
 		entryRel := strings.TrimPrefix(manifest.Entry, "dist/")
@@ -120,7 +128,9 @@ func runThemePackCmd(args []string, out io.Writer) error {
 
 	archiveBytes, digest, sigB64, err := theme.PackThemeArchive(theme.ThemeArchive{
 		ManifestRaw: manifestRaw,
+		AssetFiles:  assetFiles,
 		DistFiles:   distFiles,
+		I18nFiles:   i18nFiles,
 		TokensJSON:  tokensRaw,
 		PreviewPNG:  previewRaw,
 	}, privKey)

@@ -108,4 +108,56 @@ describe("SlotsOverviewPage", () => {
     const tgLink = screen.getByRole("link", { name: /Telegram Bot/ });
     expect(tgLink.getAttribute("href")).toBe("/console/plugins/telegram-bot");
   });
+
+  it("strips workspace. prefix when grouping feature area slots", async () => {
+    vi.mocked(appearanceApi.getAppearanceSlots).mockResolvedValue({
+      theme_id: "builtin-vellum",
+      supported_ui_slots: [
+        "workspace.shell.nav@1",
+        "workspace.home.widgets@1",
+        "workspace.mail.compose.toolbar@1",
+        "workspace.calendar.event.sidebar@1",
+        "workspace.tasks.detail.panel@1",
+        "workspace.notes.editor.toolbar@1",
+        "workspace.contacts.card.actions@1",
+        "workspace.settings.account.panel@1",
+      ],
+      slots: {},
+    });
+
+    render(
+      <MemoryRouter>
+        <SlotsOverviewPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("slots-overview-grid")).toBeTruthy();
+    });
+
+    expect(screen.getByTestId("slot-area-workspace").textContent).toContain(
+      "workspace.shell.nav@1",
+    );
+    expect(screen.getByTestId("slot-area-home").textContent).toContain(
+      "workspace.home.widgets@1",
+    );
+    expect(screen.getByTestId("slot-area-mail").textContent).toContain(
+      "workspace.mail.compose.toolbar@1",
+    );
+    expect(screen.getByTestId("slot-area-calendar").textContent).toContain(
+      "workspace.calendar.event.sidebar@1",
+    );
+    expect(screen.getByTestId("slot-area-tasks").textContent).toContain(
+      "workspace.tasks.detail.panel@1",
+    );
+    expect(screen.getByTestId("slot-area-notes").textContent).toContain(
+      "workspace.notes.editor.toolbar@1",
+    );
+    expect(screen.getByTestId("slot-area-contacts").textContent).toContain(
+      "workspace.contacts.card.actions@1",
+    );
+    expect(screen.getByTestId("slot-area-settings").textContent).toContain(
+      "workspace.settings.account.panel@1",
+    );
+  });
 });

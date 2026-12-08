@@ -81,35 +81,36 @@ func TestEvaluatePlugin(t *testing.T) {
 func TestEvaluateTheme(t *testing.T) {
 	core := CurrentCoreContracts("1.1.0")
 
-	t.Run("skin theme without theme_sdk is compatible", func(t *testing.T) {
+	t.Run("complete theme without theme_sdk is compatible", func(t *testing.T) {
 		rep := EvaluateTheme(core, ThemeCompatInput{
-			ThemeType:        "skin",
+			ThemeType:        "theme",
 			WebmailAPI:       "^1.0.0",
 			UrmailVersion:    ">=1.0.0 <2.0.0",
 			SupportedUISlots: []string{"webmail.sidebar.nav@1"},
 		})
 		if !rep.Compatible {
-			t.Fatalf("expected skin theme compatible, failed: %+v", rep.FailedContracts)
+			t.Fatalf("expected complete theme compatible, failed: %+v", rep.FailedContracts)
 		}
 	})
 
-	t.Run("app theme without theme_sdk fails", func(t *testing.T) {
+	t.Run("complete theme with incompatible theme_sdk fails", func(t *testing.T) {
 		rep := EvaluateTheme(core, ThemeCompatInput{
-			ThemeType:     "app",
+			ThemeType:     "theme",
 			WebmailAPI:    "^1.0.0",
+			ThemeSDK:      "^99.0.0",
 			UrmailVersion: ">=1.0.0 <2.0.0",
 		})
 		if rep.Compatible {
-			t.Fatal("expected app theme without theme_sdk to fail")
+			t.Fatal("expected theme with incompatible theme_sdk to fail")
 		}
 		if len(rep.FailedContracts) != 1 || rep.FailedContracts[0].Kind != "theme_sdk" {
 			t.Fatalf("expected theme_sdk failure, got %+v", rep.FailedContracts)
 		}
 	})
 
-	t.Run("app theme with valid theme_sdk and capabilities", func(t *testing.T) {
+	t.Run("complete theme with valid theme_sdk and capabilities", func(t *testing.T) {
 		rep := EvaluateTheme(core, ThemeCompatInput{
-			ThemeType:             "app",
+			ThemeType:             "theme",
 			WebmailAPI:            "^1.0.0",
 			ThemeSDK:              "^1.0.0",
 			UrmailVersion:         "^1.0.0",
@@ -118,7 +119,7 @@ func TestEvaluateTheme(t *testing.T) {
 			SupportedCapabilities: []string{"ai.assistant@1"},
 		})
 		if !rep.Compatible {
-			t.Fatalf("expected app theme compatible, failed: %+v", rep.FailedContracts)
+			t.Fatalf("expected complete theme compatible, failed: %+v", rep.FailedContracts)
 		}
 		if !rep.WarningUntested {
 			t.Fatal("expected WarningUntested=true")

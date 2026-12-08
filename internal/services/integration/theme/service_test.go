@@ -382,9 +382,9 @@ func buildSignedAppTheme(t *testing.T, id, version, publisher, webmailRange, sdk
 	m := ThemeManifest{
 		SchemaVersion: 1,
 		Kind:          "theme",
-		ThemeType:     ThemeTypeApp,
+		ThemeType:     ThemeTypeTheme,
 		ID:            id,
-		Name:          "Test App " + id,
+		Name:          "Test Theme " + id,
 		Version:       version,
 		Publisher:     publisher,
 		Compatibility: &ThemeCompatibilityManifest{
@@ -392,7 +392,7 @@ func buildSignedAppTheme(t *testing.T, id, version, publisher, webmailRange, sdk
 			ThemeSDK:      sdkRange,
 			UrmailVersion: urmailRange,
 		},
-		Entry:         "dist/index.html",
+		Stylesheets:   []string{"assets/theme.css"},
 		CSPConnectSrc: []string{"https://api.theme.example"},
 	}
 	manifestRaw, err := json.Marshal(m)
@@ -402,9 +402,8 @@ func buildSignedAppTheme(t *testing.T, id, version, publisher, webmailRange, sdk
 	archiveBytes, _, _, err := PackThemeArchive(ThemeArchive{
 		ManifestRaw: manifestRaw,
 		TokensJSON:  []byte(`{"--bg":"#111"}`),
-		DistFiles: map[string][]byte{
-			"index.html":    []byte("<!doctype html><html></html>"),
-			"assets/app.js": []byte("console.log('ok');"),
+		AssetFiles: map[string][]byte{
+			"theme.css": []byte(":root { --bg: #111; }"),
 		},
 	}, priv)
 	if err != nil {
@@ -546,7 +545,7 @@ func TestThemeService_AssignResolveAndBuiltinProtection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveThemeForDomain(42): %v", err)
 	}
-	if res42.ID != "dom-app" || res42.ThemeType != ThemeTypeApp || res42.Fallback {
+	if res42.ID != "dom-app" || res42.ThemeType != ThemeTypeTheme || res42.Fallback {
 		t.Fatalf("unexpected res42: %+v", res42)
 	}
 	if !strings.Contains(res42.CSPHeader, "https://api.theme.example") || strings.Contains(res42.CSPHeader, "unsafe-eval") {

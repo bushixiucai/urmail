@@ -728,6 +728,44 @@ func (r *PluginRuntime) Call(ctx context.Context, fnName string, input []byte, t
 	return out, nil
 }
 
+// CallLifecycle invokes an optional lifecycle export (on_activate, on_deactivate, on_uninstall).
+// If the WASM module does not export exportName, CallLifecycle returns nil (no-op).
+func (r *PluginRuntime) CallLifecycle(ctx context.Context, exportName string, req plugingo.LifecycleEventRequest) error {
+	switch exportName {
+	case "on_activate", "on_deactivate", "on_uninstall":
+	default:
+		return fmt.Errorf("pluginhost: unsupported lifecycle export %q", exportName)
+	}
+	if req.Event == "" {
+		req.Event = exportName
+	}
+	if req.Timestamp == 0 {
+		req.Timestamp = time.Now().Unix()
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	out, err := r.Call(ctx, exportName, raw, r.callTimeout)
+	if err != nil {
+		if errors.Is(err, ErrFunctionNotExport) {
+			return nil
+		}
+		return err
+	}
+	if strings.TrimSpace(string(out)) == "" {
+		return nil
+	}
+	var resp plugingo.LifecycleEventResponse
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return fmt.Errorf("pluginhost: decode %s response: %w", exportName, err)
+	}
+	if !resp.OK {
+		return fmt.Errorf("pluginhost: %s rejected: %s", exportName, resp.Error)
+	}
+	return nil
+}
+
 func (r *PluginRuntime) acquireInstance(ctx context.Context) (*extism.Plugin, error) {
 	if r.closed.Load() {
 		return nil, ErrPoolClosed
@@ -917,6 +955,16 @@ func (m *HostManager) LoadOrUpdate(ctx context.Context, spec PluginSpec) error {
 	if old != nil {
 		_ = old.Close(ctx)
 	}
+	if existing == nil {
+		actCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		if actErr := rt.CallLifecycle(actCtx, "on_activate", plugingo.LifecycleEventRequest{
+			Event:     "on_activate",
+			Timestamp: time.Now().Unix(),
+		}); actErr != nil {
+			m.logger.Warn("on_activate failed", "plugin_id", spec.PluginID, "error", actErr)
+		}
+		cancel()
+	}
 	if m.onStatusChange != nil {
 		m.onStatusChange(spec.PluginID, StatusRunning, "")
 	}
@@ -934,6 +982,18 @@ func (m *HostManager) Unload(ctx context.Context, pluginID string) {
 	m.mu.Unlock()
 
 	if ok && old != nil {
+		deactBase := ctx
+		if deactBase == nil || deactBase.Err() != nil {
+			deactBase = context.Background()
+		}
+		deactCtx, cancel := context.WithTimeout(deactBase, 2*time.Second)
+		if deactErr := old.CallLifecycle(deactCtx, "on_deactivate", plugingo.LifecycleEventRequest{
+			Event:     "on_deactivate",
+			Timestamp: time.Now().Unix(),
+		}); deactErr != nil {
+			m.logger.Warn("on_deactivate failed", "plugin_id", pluginID, "error", deactErr)
+		}
+		cancel()
 		_ = old.Close(ctx)
 		if m.onStatusChange != nil {
 			m.onStatusChange(pluginID, StatusStopped, "")
@@ -1076,6 +1136,15 @@ func (m *HostManager) CallAction(ctx context.Context, pluginID string, req plugi
 		return plugingo.ActionResponse{}, fmt.Errorf("pluginhost: decode on_action response: %w", err)
 	}
 	return resp, nil
+}
+
+// CallLifecycle invokes an optional lifecycle export on the specified plugin.
+func (m *HostManager) CallLifecycle(ctx context.Context, pluginID, exportName string, req plugingo.LifecycleEventRequest) error {
+	rt, ok := m.Get(pluginID)
+	if !ok {
+		return ErrPluginNotFound
+	}
+	return rt.CallLifecycle(ctx, exportName, req)
 }
 
 // RouteMatch represents a matched plugin route.

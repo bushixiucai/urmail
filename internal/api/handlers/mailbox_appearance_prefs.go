@@ -17,7 +17,10 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
-const mailboxAppearancePrefsKey = "appearance"
+const (
+	mailboxAppearancePrefsKey = "appearance"
+	maxHomeWidgetConfigBytes  = 8 * 1024
+)
 
 var structuralAppearanceKeys = map[string]bool{
 	"sidebar":             true,
@@ -55,9 +58,11 @@ var allowedAppearancePrefKeys = map[string]bool{
 
 // WorkspaceHomeWidgetPref configures a single workspace home widget for a mailbox.
 type WorkspaceHomeWidgetPref struct {
-	ID      string `json:"id"`
-	Enabled bool   `json:"enabled"`
-	Order   int    `json:"order"`
+	ID      string         `json:"id"`
+	Enabled bool           `json:"enabled"`
+	Order   int            `json:"order"`
+	Size    string         `json:"size,omitempty"`
+	Config  map[string]any `json:"config,omitempty"`
 }
 
 // MailboxAppearancePrefs extends theme.UserAppearancePrefs with workspace shell preferences.
@@ -226,8 +231,8 @@ func (h *MailboxAppearancePrefsHandler) savePreferences(c *gin.Context, mergeExi
 			authError(c, http.StatusForbidden, "APPEARANCE_USER_CHOICE_FORBIDDEN")
 			return
 		}
-		rec, valid := resolveCompatibleThemeRecord(ctx, tSvc, prefs.ThemeID)
-		if !valid || effectiveThemeType(rec) != theme.ThemeTypeSkin {
+		_, valid := resolveCompatibleThemeRecord(ctx, tSvc, prefs.ThemeID)
+		if !valid {
 			authError(c, http.StatusForbidden, "APPEARANCE_USER_CHOICE_FORBIDDEN")
 			return
 		}
@@ -443,11 +448,23 @@ func parseMailboxAppearancePrefs(rawBody map[string]json.RawMessage, base Mailbo
 				if _, dup := seen[id]; dup {
 					return MailboxAppearancePrefs{}, false
 				}
+				size := strings.TrimSpace(w.Size)
+				if size != "" && size != "1x1" && size != "2x1" {
+					return MailboxAppearancePrefs{}, false
+				}
+				if w.Config != nil {
+					cfgBytes, err := json.Marshal(w.Config)
+					if err != nil || len(cfgBytes) > maxHomeWidgetConfigBytes {
+						return MailboxAppearancePrefs{}, false
+					}
+				}
 				seen[id] = struct{}{}
 				cleaned = append(cleaned, WorkspaceHomeWidgetPref{
 					ID:      id,
 					Enabled: w.Enabled,
 					Order:   w.Order,
+					Size:    size,
+					Config:  w.Config,
 				})
 			}
 			prefs.HomeWidgets = cleaned

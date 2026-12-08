@@ -24,11 +24,6 @@ vi.mock("@/features/webmail/mailbox-api", async () => {
   >("@/features/webmail/mailbox-api");
   return {
     ...actual,
-    fetchMailboxAITarget: vi.fn().mockResolvedValue({
-      enabled: true,
-      plugin_enabled: true,
-      allowed: true,
-    }),
     saveDraft: vi
       .fn()
       .mockResolvedValue({ saved: true, uid: 999, uid_validity: 1 }),
@@ -263,55 +258,6 @@ describe("WebmailComposeDock", () => {
     expect(document.body.textContent).toContain("Hello original email");
   });
 
-  it("toggles AI companion panel and expands dock width from 580px to 880px", async () => {
-    render(
-      <WebmailComposeDock
-        isOpen={true}
-        onClose={vi.fn()}
-        initialTo={["partner@example.com"]}
-        initialSubject="Partnership Agreement"
-      />,
-    );
-
-    const dock = screen.getByTestId("webmail-compose-dock");
-    expect(dock.className).toContain("w-[580px]");
-
-    const aiBtn = await screen.findByTestId("compose-ai-button");
-    fireEvent.click(aiBtn);
-
-    expect(dock.className).toContain("w-[880px]");
-    expect(screen.getByTestId("compose-ai-companion")).toBeTruthy();
-
-    // Toggle off
-    fireEvent.click(aiBtn);
-    expect(dock.className).toContain("w-[580px]");
-    expect(screen.queryByTestId("compose-ai-companion")).toBeNull();
-  });
-
-  it("applies draft from companion and updates subject input and draft", async () => {
-    render(
-      <WebmailComposeDock
-        isOpen={true}
-        onClose={vi.fn()}
-        initialTo={["partner@example.com"]}
-        initialSubject="Original Subject"
-        initialText="Original Text"
-      />,
-    );
-
-    // Open companion
-    fireEvent.click(await screen.findByTestId("compose-ai-button"));
-    expect(screen.getByTestId("compose-ai-companion")).toBeTruthy();
-
-    // Apply draft from companion
-    const applyBtn = screen.getByTestId("btn-apply-draft");
-    fireEvent.click(applyBtn);
-
-    const subjectInput = screen.getByTestId(
-      "compose-subject-input",
-    ) as HTMLInputElement;
-    expect(subjectInput.value).toBe("Original Subject");
-  });
 });
 
 describe("draft autosave failure visibility", () => {

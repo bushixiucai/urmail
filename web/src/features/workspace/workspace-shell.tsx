@@ -143,8 +143,14 @@ export interface WorkspaceThemeUISlot {
 interface ThemeBootstrapRecord {
   theme_type?: string;
   tokens?: unknown;
+  stylesheets?: string[];
   options?: ThemeBootstrapOptions;
   identity?: ThemeBootstrapIdentity;
+}
+
+export interface ThemeBootstrapPreview {
+  active?: boolean;
+  theme_id?: string;
 }
 
 export interface WorkspaceHomeWidgetBootstrapItem
@@ -163,8 +169,13 @@ export interface WorkspaceCommandActionBootstrapItem
 
 interface ThemeBootstrapResponse extends ThemeBootstrapRecord {
   theme?: ThemeBootstrapRecord;
+  layout?: ThemeBootstrapOptions["layout"];
   user_choice?: ThemeUserChoice;
   user_preferences?: UserAppearanceSyncPayload;
+  preview?: ThemeBootstrapPreview;
+}
+
+interface PluginRuntimeResponse {
   ui_slots?: WorkspaceThemeUISlot[];
   home_widgets?: WorkspaceHomeWidgetBootstrapItem[];
   command_actions?: WorkspaceCommandActionBootstrapItem[];
@@ -174,6 +185,8 @@ interface ThemeBootstrapResponse extends ThemeBootstrapRecord {
 export interface WorkspaceThemeContextValue {
   themeOptions?: ThemeBootstrapOptions;
   themeIdentity?: ThemeBootstrapIdentity;
+  themeStylesheets?: string[];
+  themePreview?: ThemeBootstrapPreview;
   userChoice?: ThemeUserChoice;
   userPreferences?: UserAppearanceSyncPayload;
   uiSlots?: WorkspaceThemeUISlot[];
@@ -378,6 +391,10 @@ export function WorkspaceShell() {
   const [themeIdentity, setThemeIdentity] = useState<
     ThemeBootstrapIdentity | undefined
   >(undefined);
+  const [themeStylesheets, setThemeStylesheets] = useState<string[]>([]);
+  const [themePreview, setThemePreview] = useState<
+    ThemeBootstrapPreview | undefined
+  >(undefined);
   const [userChoice, setUserChoice] = useState<ThemeUserChoice | undefined>(
     undefined,
   );
@@ -469,9 +486,35 @@ export function WorkspaceShell() {
       if (typeof document !== "undefined") {
         document.getElementById("urmail-theme-tokens")?.remove();
         document.documentElement.removeAttribute("data-urmail-skin");
+        document
+          .querySelectorAll('link[data-urmail-theme-css="1"]')
+          .forEach((el) => el.remove());
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const mountedLinks: HTMLLinkElement[] = [];
+    document
+      .querySelectorAll('link[data-urmail-theme-css="1"]')
+      .forEach((el) => el.remove());
+
+    for (const url of themeStylesheets) {
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.setAttribute("data-urmail-theme-css", "1");
+      link.href = url;
+      document.head.appendChild(link);
+      mountedLinks.push(link);
+    }
+
+    return () => {
+      for (const link of mountedLinks) {
+        link.remove();
+      }
+    };
+  }, [themeStylesheets]);
 
   useEffect(() => {
     if (typeof fetch !== "function" || typeof document === "undefined") {
@@ -501,8 +544,25 @@ export function WorkspaceShell() {
         if (cancelled || !data || typeof data !== "object") return;
         const theme =
           data.theme && typeof data.theme === "object" ? data.theme : data;
-        const nextOptions = data.options ?? theme.options;
+        const rawOptions = data.options ?? theme.options;
+        const nextOptions =
+          rawOptions || data.layout
+            ? {
+                ...rawOptions,
+                layout: rawOptions?.layout ?? data.layout,
+              }
+            : undefined;
         const nextIdentity = data.identity ?? theme.identity;
+        const rawStylesheets = Array.isArray(theme.stylesheets)
+          ? theme.stylesheets
+          : Array.isArray(data.stylesheets)
+            ? data.stylesheets
+            : [];
+        const nextStylesheets = rawStylesheets.filter(
+          (url): url is string =>
+            typeof url === "string" && url.trim().length > 0,
+        );
+        setThemeStylesheets(nextStylesheets);
         setThemeOptions(
           nextOptions && typeof nextOptions === "object"
             ? nextOptions
@@ -511,6 +571,11 @@ export function WorkspaceShell() {
         setThemeIdentity(
           nextIdentity && typeof nextIdentity === "object"
             ? nextIdentity
+            : undefined,
+        );
+        setThemePreview(
+          data.preview && typeof data.preview === "object"
+            ? data.preview
             : undefined,
         );
         setUserChoice(
@@ -547,6 +612,44 @@ export function WorkspaceShell() {
             JSON.stringify(serverPinned),
           );
         }
+        applyThemeBootstrapTokens(theme.tokens ?? {}, nextIdentity);
+      })
+      .catch(() => {
+        // Ignore network/abort errors gracefully so tests & fallback stay intact.
+      });
+
+    return () => {
+      cancelled = true;
+      controller?.abort();
+    };
+  }, [themeBootstrapUrl, bootstrapReloadNonce]);
+
+  useEffect(() => {
+    if (typeof fetch !== "function" || typeof document === "undefined") {
+      return;
+    }
+    let cancelled = false;
+    const controller =
+      typeof AbortController === "function" ? new AbortController() : null;
+
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+    };
+    const token = getMailboxToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    void fetch("/api/v1/mailbox/plugins/runtime", {
+      method: "GET",
+      credentials: "include",
+      headers,
+      signal: controller?.signal,
+    })
+      .then(async (res) => {
+        if (!res || !res.ok || cancelled) return;
+        const data = (await res.json()) as PluginRuntimeResponse | null;
+        if (cancelled || !data || typeof data !== "object") return;
         setUiSlots(Array.isArray(data.ui_slots) ? data.ui_slots : undefined);
         setHomeWidgets(
           Array.isArray(data.home_widgets) ? data.home_widgets : undefined,
@@ -559,8 +662,6 @@ export function WorkspaceShell() {
             ? data.capabilities
             : undefined,
         );
-        const skinTokens = theme.theme_type === "skin" ? theme.tokens : {};
-        applyThemeBootstrapTokens(skinTokens, nextIdentity);
       })
       .catch(() => {
         // Ignore network/abort errors gracefully so tests & fallback stay intact.
@@ -570,7 +671,7 @@ export function WorkspaceShell() {
       cancelled = true;
       controller?.abort();
     };
-  }, [themeBootstrapUrl, bootstrapReloadNonce]);
+  }, [bootstrapReloadNonce]);
 
   useEffect(() => {
     if (!themeCtx) return;
@@ -913,6 +1014,8 @@ export function WorkspaceShell() {
     () => ({
       themeOptions,
       themeIdentity,
+      themeStylesheets,
+      themePreview,
       userChoice,
       userPreferences,
       uiSlots,
@@ -924,6 +1027,8 @@ export function WorkspaceShell() {
     [
       themeOptions,
       themeIdentity,
+      themeStylesheets,
+      themePreview,
       userChoice,
       userPreferences,
       uiSlots,
@@ -1349,7 +1454,6 @@ export function WorkspaceShell() {
                 slot="workspace.sidebar.nav@1"
                 slots={dedupedSidebarSlots}
                 layout={sidebarMode}
-                excludeCapabilities={["ai.assistant@1", "mail.source@1"]}
               />
             </div>
 
@@ -1767,7 +1871,6 @@ export function WorkspaceShell() {
                     <PluginSlotHost
                       slot="workspace.sidebar.nav@1"
                       slots={dedupedSidebarSlots}
-                      excludeCapabilities={["ai.assistant@1", "mail.source@1"]}
                       layout="expanded"
                       onItemClick={() => setMobileMenuOpen(false)}
                     />

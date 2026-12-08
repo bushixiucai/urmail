@@ -23,37 +23,22 @@ import { useTranslation } from "react-i18next";
 import i18n from "i18next";
 import { Palmtree, Pencil } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { toast } from "@/components/ui/toast";
 import { WebmailHeader } from "./components/webmail-header";
 import {
   BrandAppearance,
   usePublicBrand,
 } from "@/components/brand/public-brand";
 import { formatFullDate } from "./lib/format-list-date";
-import { classifyMailSourceFolder } from "./lib/mail-source-display";
 import { WebmailNavigationRail } from "./components/webmail-navigation-rail";
 import {
   useMailboxBulkActions,
   type BatchTarget,
   type BulkAction,
 } from "./hooks/use-mailbox-bulk-actions";
-import {
-  WebmailMessageList,
-  ExternalMailListView,
-  type UnifiedOrExternalItem,
-  type UnifiedFilterChip,
-} from "./components/webmail-message-list";
+import { WebmailMessageList } from "./components/webmail-message-list";
 import { useActiveWebmailExtensions } from "./extensions/registry";
 import { PluginSlotHost } from "./extensions/plugin-slot-host";
-import {
-  PluginConsentDialog,
-  extractPluginConsentRequired,
-  type PluginConsentRequest,
-} from "@/features/workspace/apps/plugin-consent-dialog";
-import { useWorkspaceTheme } from "@/features/workspace/workspace-shell";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
-import { useWebmailMailSources } from "./extensions/use-mail-sources";
-import { UNIFIED_INBOX_VIEW, parseSourceFolderKey } from "./extensions/types";
 import { WebmailReadingPane } from "./components/webmail-reading-pane";
 const WebmailComposeDock = lazy(() =>
   import("./components/webmail-compose-dock").then((m) => ({
@@ -442,14 +427,6 @@ export function WebmailNextWorkbench({
   const [dismissedSession, setDismissedSession] =
     useState<typeof expiredSession>(null);
   const isReauthOpen = !!expiredSession && expiredSession !== dismissedSession;
-  const workspaceTheme = useWorkspaceTheme();
-  const aiPluginId =
-    workspaceTheme?.capabilities?.["ai.assistant@1"]?.[0] || "";
-  const [consentPrompt, setConsentPrompt] =
-    useState<PluginConsentRequest | null>(null);
-  const [consentRetry, setConsentRetry] = useState<
-    (() => void | Promise<void>) | undefined
-  >(undefined);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [inlineReply, setInlineReply] =
     useState<InlineReplyDraftTransfer | null>(null);
@@ -771,119 +748,7 @@ export function WebmailNextWorkbench({
 
   const { extensions: activeExtensions } =
     useActiveWebmailExtensions(hasMailboxSession());
-  const mailSourcesState = useWebmailMailSources(activeExtensions);
-  const {
-    mailSources,
-    accounts: mailSourceAccounts,
-    canAddAccount: mailSourceCanAdd,
-    firstSettingsTabId: mailSourceSettingsTabId,
-    foldersByAccount: mailSourceFoldersByAccount,
-    refreshAccounts: refreshMailSourceAccounts,
-    loadFolders: handleLoadMailSourceFolders,
-  } = mailSourcesState;
-  const mailSourcePluginId =
-    workspaceTheme?.capabilities?.["mail.source@1"]?.[0] ||
-    mailSources[0]?.id ||
-    "";
-
-  const userNavigatedFolderRef = useRef(false);
-  const [unifiedFilter, setUnifiedFilter] = useState<string>("all");
-  const [extUnreadOnly, setExtUnreadOnly] = useState(false);
-  const [extStarredOnly, setExtStarredOnly] = useState(false);
-  const [syncingMailSourceKeys, setSyncingMailSourceKeys] = useState<
-    Record<string, boolean>
-  >({});
-  const [selectedSourceMsg, setSelectedSourceMsg] = useState<{
-    sourceId: string;
-    accountId: string;
-    msgId: string;
-  } | null>(null);
-  const [composeMailSourceKey, setComposeMailSourceKey] = useState<
-    string | undefined
-  >(undefined);
-
-  const isUnifiedInboxView =
-    mailSources.length > 0 &&
-    mailSourceAccounts.length > 0 &&
-    activeFolder === UNIFIED_INBOX_VIEW;
-  const activeSourceFolder =
-    mailSources.length > 0 ? parseSourceFolderKey(activeFolder) : null;
-  const activeMailSource = activeSourceFolder
-    ? (mailSources.find((s) => s.id === activeSourceFolder.sourceId) ?? null)
-    : null;
-
-  useEffect(() => {
-    if (
-      activeModule === "mail" &&
-      mailSources.length > 0 &&
-      mailSourceAccounts.length > 0 &&
-      !routeParams.has("folder") &&
-      !userNavigatedFolderRef.current &&
-      activeFolder === initialFolder
-    ) {
-      setRouteParams(
-        (current) => {
-          const next = new URLSearchParams(current);
-          next.set("folder", UNIFIED_INBOX_VIEW);
-          return next;
-        },
-        { replace: true },
-      );
-    }
-  }, [
-    activeModule,
-    mailSources.length,
-    mailSourceAccounts.length,
-    routeParams,
-    activeFolder,
-    initialFolder,
-    setRouteParams,
-  ]);
-
-  useEffect(() => {
-    const isViewingSource =
-      activeFolder === UNIFIED_INBOX_VIEW ||
-      parseSourceFolderKey(activeFolder) !== null;
-    if (!isViewingSource) return;
-    if (
-      mailSources.length === 0 ||
-      (activeFolder === UNIFIED_INBOX_VIEW && mailSourceAccounts.length === 0)
-    ) {
-      setSelectedSourceMsg(null);
-      setActiveFolder(inboxEnc);
-    }
-  }, [
-    activeFolder,
-    mailSources.length,
-    mailSourceAccounts.length,
-    inboxEnc,
-    setActiveFolder,
-  ]);
-
-  const folderDisplayName = isUnifiedInboxView
-    ? t("webmail_next.unified_inbox", "All Inboxes")
-    : activeSourceFolder
-      ? (() => {
-          const acctComposite = `${activeSourceFolder.sourceId}:${activeSourceFolder.accountId}`;
-          const acct = mailSourceAccounts.find(
-            (a) =>
-              a.sourceId === activeSourceFolder.sourceId &&
-              a.id === activeSourceFolder.accountId,
-          );
-          const folderObj = (
-            mailSourceFoldersByAccount[acctComposite] ?? []
-          ).find((f) => f.id === activeSourceFolder.folderId) ?? {
-            id: activeSourceFolder.folderId,
-            name: activeSourceFolder.folderId,
-            unreadCount: 0,
-            totalCount: 0,
-          };
-          const localized = classifyMailSourceFolder(folderObj, (k, fallback) =>
-            t(k, fallback),
-          ).displayName;
-          return acct?.email ? `${acct.email} · ${localized}` : localized;
-        })()
-      : getFolderDisplayName(activeFolder, folders, t);
+  const folderDisplayName = getFolderDisplayName(activeFolder, folders, t);
 
   const { data: quotaData } = useQuery({
     queryKey: ["webmail", "quota", mailboxScope],
@@ -948,381 +813,6 @@ export function WebmailNextWorkbench({
     enabled: isScheduledView,
     staleTime: 10_000,
   });
-
-  const unifiedExternalQuery = useQuery({
-    queryKey: [
-      "webmail",
-      "mail-sources",
-      "unified-inbox",
-      mailboxScope,
-      mailSources.map((s) => s.id),
-      debouncedText,
-      extUnreadOnly,
-      extStarredOnly,
-    ],
-    queryFn: async () => {
-      const results = await Promise.all(
-        mailSources.map((src) =>
-          src.getUnifiedMessages
-            ? src
-                .getUnifiedMessages({
-                  q: debouncedText || undefined,
-                  unreadOnly: extUnreadOnly || undefined,
-                  starredOnly: extStarredOnly || undefined,
-                  limit: 50,
-                })
-                .then((r) => r.messages)
-            : Promise.resolve([]),
-        ),
-      );
-      return results.flat();
-    },
-    enabled: hasMailboxSession() && isUnifiedInboxView,
-    staleTime: 15_000,
-  });
-
-  const unifiedNativeInboxQuery = useQuery({
-    queryKey: [
-      "webmail",
-      "mail-sources",
-      "native-inbox",
-      mailboxScope,
-      inboxEnc,
-      debouncedText,
-    ],
-    queryFn: ({ signal }) =>
-      listMessages(
-        inboxEnc,
-        {
-          q: debouncedText || undefined,
-          limit: 50,
-          sort: "date",
-          order: "desc",
-          conversations: false,
-        },
-        signal,
-      ),
-    enabled: hasMailboxSession() && isUnifiedInboxView,
-    staleTime: 15_000,
-  });
-
-  const externalFolderMessagesQuery = useInfiniteQuery({
-    queryKey: [
-      "webmail",
-      "mail-sources",
-      "messages",
-      mailboxScope,
-      activeSourceFolder?.sourceId ?? "",
-      activeSourceFolder?.accountId ?? "",
-      activeSourceFolder?.folderId ?? "",
-      debouncedText,
-    ],
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) =>
-      activeMailSource!.listMessages(activeSourceFolder!.accountId, {
-        folder: activeSourceFolder!.folderId,
-        q: debouncedText || undefined,
-        cursor: pageParam,
-        limit: 50,
-      }),
-    getNextPageParam: (lastPage) =>
-      lastPage.nextCursor ? lastPage.nextCursor : undefined,
-    enabled:
-      hasMailboxSession() &&
-      activeSourceFolder !== null &&
-      activeMailSource !== null,
-    staleTime: 15_000,
-  });
-
-  const selectedDetailSource = selectedSourceMsg
-    ? (mailSources.find((s) => s.id === selectedSourceMsg.sourceId) ?? null)
-    : null;
-
-  const externalMessageDetailQuery = useQuery({
-    queryKey: [
-      "webmail",
-      "mail-sources",
-      "detail",
-      selectedSourceMsg?.sourceId ?? "",
-      selectedSourceMsg?.accountId ?? "",
-      selectedSourceMsg?.msgId ?? "",
-    ],
-    queryFn: () =>
-      selectedDetailSource!.getMessage(
-        selectedSourceMsg!.accountId,
-        selectedSourceMsg!.msgId,
-      ),
-    enabled:
-      hasMailboxSession() &&
-      selectedSourceMsg !== null &&
-      selectedDetailSource !== null,
-    staleTime: 30_000,
-  });
-
-  useEffect(() => {
-    const err =
-      externalMessageDetailQuery.error ??
-      externalFolderMessagesQuery.error ??
-      unifiedExternalQuery.error;
-    if (!err) return;
-    const consent = extractPluginConsentRequired(err, {
-      pluginId: mailSourcePluginId || undefined,
-    });
-    if (consent) {
-      setConsentPrompt(consent);
-      setConsentRetry(() => async () => {
-        await queryClient.invalidateQueries();
-      });
-    }
-  }, [
-    externalMessageDetailQuery.error,
-    externalFolderMessagesQuery.error,
-    unifiedExternalQuery.error,
-    mailSourcePluginId,
-    queryClient,
-  ]);
-
-  const unifiedFilterChips = useMemo<UnifiedFilterChip[]>(() => {
-    if (!isUnifiedInboxView) return [];
-    return [
-      {
-        id: "all",
-        label: t("webmail_next.unified_filter_all", "All"),
-        active: unifiedFilter === "all",
-        onClick: () => setUnifiedFilter("all"),
-      },
-      {
-        id: "native",
-        label: t("webmail_next.unified_filter_native", "Local Mailbox"),
-        active: unifiedFilter === "native",
-        onClick: () => setUnifiedFilter("native"),
-      },
-      ...mailSourceAccounts.map((acct) => {
-        const chipId = `${acct.sourceId}:${acct.id}`;
-        return {
-          id: chipId,
-          label: acct.displayName || acct.email,
-          active: unifiedFilter === chipId,
-          onClick: () => setUnifiedFilter(chipId),
-        };
-      }),
-    ];
-  }, [isUnifiedInboxView, unifiedFilter, mailSourceAccounts, t]);
-
-  const authWarningAccounts = useMemo(
-    () => mailSourceAccounts.filter((a) => a.authStatus !== "ok"),
-    [mailSourceAccounts],
-  );
-
-  const prefetchExternalItem = useCallback(
-    (item: UnifiedOrExternalItem) => {
-      if (
-        item.kind !== "external" ||
-        !item.sourceId ||
-        !item.accountId ||
-        !item.providerNativeId
-      ) {
-        return;
-      }
-      const src = mailSources.find((s) => s.id === item.sourceId);
-      if (!src) return;
-      const acctId = item.accountId;
-      const msgId = item.providerNativeId;
-      void queryClient.prefetchQuery({
-        queryKey: [
-          "webmail",
-          "mail-sources",
-          "detail",
-          item.sourceId,
-          acctId,
-          msgId,
-        ],
-        queryFn: () => src.getMessage(acctId, msgId),
-        staleTime: 60_000,
-      });
-    },
-    [mailSources, queryClient],
-  );
-
-  const handleSyncMailSourceAccount = useCallback(
-    async (sourceId: string, accountId: string) => {
-      const src = mailSources.find((s) => s.id === sourceId);
-      if (!src?.syncAccount) return;
-      const key = `${sourceId}:${accountId}`;
-      setSyncingMailSourceKeys((prev) => ({ ...prev, [key]: true }));
-      try {
-        const res = await src.syncAccount(accountId);
-        await Promise.all([
-          refreshMailSourceAccounts(),
-          handleLoadMailSourceFolders(sourceId, accountId),
-          queryClient.invalidateQueries({
-            queryKey: ["webmail", "mail-sources"],
-          }),
-        ]);
-        if (res.ok) {
-          toast.success(
-            t("webmail_next.external_mail.sync_done", {
-              count: res.synced ?? 0,
-              defaultValue: `Synced ${res.synced ?? 0} messages`,
-            }),
-          );
-        } else if (res.error) {
-          toast.error(res.error);
-        }
-      } catch (err) {
-        toast.error(
-          err instanceof Error
-            ? err.message
-            : t("webmail_next.external_mail.sync_failed", "Sync failed"),
-        );
-      } finally {
-        setSyncingMailSourceKeys((prev) => ({ ...prev, [key]: false }));
-      }
-    },
-    [
-      mailSources,
-      refreshMailSourceAccounts,
-      handleLoadMailSourceFolders,
-      queryClient,
-      t,
-    ],
-  );
-
-  const unifiedOrExternalItems = useMemo<UnifiedOrExternalItem[]>(() => {
-    if (activeSourceFolder) {
-      const acct = mailSourceAccounts.find(
-        (a) =>
-          a.sourceId === activeSourceFolder.sourceId &&
-          a.id === activeSourceFolder.accountId,
-      );
-      const flatMessages = (
-        externalFolderMessagesQuery.data?.pages ?? []
-      ).flatMap((p) => p.messages);
-      const mapped = flatMessages.map((m) => {
-        const sender = m.from?.[0];
-        return {
-          key: `ext:${m.sourceId}:${activeSourceFolder.accountId}:${m.id}`,
-          kind: "external" as const,
-          sourceId: m.sourceId,
-          accountId: activeSourceFolder.accountId,
-          providerNativeId: m.id,
-          sourceLabel: acct?.displayName || acct?.email,
-          senderName: sender?.name || sender?.email || "",
-          senderEmail: sender?.email || "",
-          subject: m.subject,
-          snippet: m.snippet,
-          date: m.date,
-          sortUnix: m.sortUnix ?? 0,
-          isUnread: !m.read,
-          isStarred: Boolean(m.starred),
-          hasAttachments: Boolean(m.hasAttachments),
-        };
-      });
-      return mapped.filter((item) => {
-        if (extUnreadOnly && !item.isUnread) return false;
-        if (extStarredOnly && !item.isStarred) return false;
-        return true;
-      });
-    }
-
-    if (!isUnifiedInboxView) return [];
-
-    const items: UnifiedOrExternalItem[] = [];
-    if (unifiedFilter === "all" || unifiedFilter === "native") {
-      const nativeLabel = t(
-        "webmail_next.unified_filter_native",
-        "Local Mailbox",
-      );
-      for (const m of unifiedNativeInboxQuery.data?.messages ?? []) {
-        const isUnread = !m.flags?.includes("\\Seen");
-        const isStarred = Boolean(m.flags?.includes("\\Flagged"));
-        if (extUnreadOnly && !isUnread) continue;
-        if (extStarredOnly && !isStarred) continue;
-        const sender = m.from?.[0];
-        const dateStr = m.date || m.internal_date;
-        const parsed = dateStr ? Date.parse(dateStr) : 0;
-        items.push({
-          key: `native:${inboxEnc}:${m.uid}`,
-          kind: "native",
-          uid: m.uid,
-          folderEnc: m.folder_enc ?? inboxEnc,
-          sourceLabel: nativeLabel,
-          senderName: sender?.name || sender?.email || "",
-          senderEmail: sender?.email || "",
-          subject: m.subject,
-          snippet: m.preview,
-          date: dateStr,
-          sortUnix: Number.isFinite(parsed) ? parsed : 0,
-          isUnread,
-          isStarred,
-          hasAttachments: Boolean(m.has_attachments),
-        });
-      }
-    }
-
-    if (unifiedFilter === "all" || unifiedFilter !== "native") {
-      for (const m of unifiedExternalQuery.data ?? []) {
-        const chipId = `${m.sourceId}:${m.accountId}`;
-        if (unifiedFilter !== "all" && chipId !== unifiedFilter) {
-          continue;
-        }
-        const isUnread = !m.read;
-        const isStarred = Boolean(m.starred);
-        if (extUnreadOnly && !isUnread) continue;
-        if (extStarredOnly && !isStarred) continue;
-        const sender = m.from?.[0];
-        items.push({
-          key: `ext:${m.sourceId}:${m.accountId}:${m.id}`,
-          kind: "external",
-          sourceId: m.sourceId,
-          accountId: m.accountId,
-          providerNativeId: m.id,
-          sourceLabel: m.accountEmail,
-          senderName: sender?.name || sender?.email || "",
-          senderEmail: sender?.email || "",
-          subject: m.subject,
-          snippet: m.snippet,
-          date: m.date,
-          sortUnix: m.sortUnix ?? 0,
-          isUnread,
-          isStarred,
-          hasAttachments: Boolean(m.hasAttachments),
-        });
-      }
-    }
-
-    items.sort((a, b) => b.sortUnix - a.sortUnix);
-    return items;
-  }, [
-    activeSourceFolder,
-    mailSourceAccounts,
-    externalFolderMessagesQuery.data,
-    isUnifiedInboxView,
-    unifiedFilter,
-    extUnreadOnly,
-    extStarredOnly,
-    unifiedNativeInboxQuery.data,
-    unifiedExternalQuery.data,
-    inboxEnc,
-    t,
-  ]);
-
-  useEffect(() => {
-    if (!isUnifiedInboxView && !activeSourceFolder) return;
-    let count = 0;
-    for (const item of unifiedOrExternalItems) {
-      if (item.kind === "external") {
-        prefetchExternalItem(item);
-        count++;
-        if (count >= 2) break;
-      }
-    }
-  }, [
-    isUnifiedInboxView,
-    activeSourceFolder,
-    unifiedOrExternalItems,
-    prefetchExternalItem,
-  ]);
 
   const labelsQuery = useQuery({
     queryKey: ["webmail", "labels", mailboxScope],
@@ -1505,9 +995,7 @@ export function WebmailNextWorkbench({
     enabled:
       activeModule === "mail" &&
       !isScheduledView &&
-      !isSnoozedView &&
-      !isUnifiedInboxView &&
-      !activeSourceFolder,
+      !isSnoozedView,
     staleTime: 10_000,
     queryFn: async ({ pageParam, signal }): Promise<MailboxListResponse> => {
       if (isCrossFolder) {
@@ -2070,7 +1558,6 @@ export function WebmailNextWorkbench({
     // then carries it as in_reply_to so the reply threads into the original
     // conversation (backend validates and writes In-Reply-To/References).
     setComposeInReplyTo(inReplyTo);
-    setComposeMailSourceKey(undefined);
     setComposeKey((key) => key + 1);
     setIsComposeOpen(true);
   };
@@ -3747,14 +3234,13 @@ export function WebmailNextWorkbench({
       conversation?.uid ?? selectedRow?.thread_id ?? selectedRow?.uid ?? null,
     anchorUid: conversation?.uid ?? selectedRow?.uid ?? null,
     enabled: Boolean(
-      !activeSourceFolder &&
-      (conversation ||
+      conversation ||
         (!messageListData?.conversation_mode &&
           !opened?.conversationAnchor &&
           !derivedUnknown &&
           selectedRow &&
           (selectedRow.thread_id != null ||
-            (selectedRowAnchoredByOrigin && stackOrigin?.fromStack)))),
+            (selectedRowAnchoredByOrigin && stackOrigin?.fromStack))),
     ),
   });
   const useApiMembers = threadApi.members.length > 0;
@@ -4049,43 +3535,13 @@ export function WebmailNextWorkbench({
                 isCollapsed={!isCompactRailViewport && isRailCollapsed}
                 activeFolder={activeFolder}
                 onSelectFolder={(f) => {
-                  userNavigatedFolderRef.current = true;
                   setMobileFoldersOpen(false);
                   // REVIEW-UIUX-004: navigating folders abandons any search —
                   // a failed search must never hijack the list area.
                   exitSearch();
                   setActiveFolder(f);
                   clearReading();
-                  setSelectedSourceMsg(null);
                   setCursorUid(null);
-                }}
-                mailSourcesEnabled={mailSources.length > 0}
-                mailSourceCanAdd={mailSourceCanAdd}
-                mailSourceAccounts={mailSourceAccounts}
-                mailSourceFoldersByAccount={mailSourceFoldersByAccount}
-                mailSourceSectionLabel={
-                  mailSources[0]
-                    ? t(
-                        mailSources[0].labelKey,
-                        mailSources[0].fallbackLabel ?? "",
-                      )
-                    : undefined
-                }
-                onLoadMailSourceFolders={(sourceId, acctId) =>
-                  void handleLoadMailSourceFolders(sourceId, acctId)
-                }
-                onSyncMailSourceAccount={(sourceId, acctId) =>
-                  void handleSyncMailSourceAccount(sourceId, acctId)
-                }
-                syncingMailSourceKeys={syncingMailSourceKeys}
-                onOpenMailSourceSettings={() => {
-                  openSettingsTab(
-                    embeddedInWorkspace
-                      ? mailSourcePluginId
-                        ? `plugin:${mailSourcePluginId}`
-                        : "account"
-                      : mailSourceSettingsTabId || "account",
-                  );
                 }}
                 folders={folders}
                 inboxUnread={inboxUnseen}
@@ -4427,408 +3883,6 @@ export function WebmailNextWorkbench({
                       </div>
                     ))}
                   </div>
-                ) : isUnifiedInboxView || activeSourceFolder ? (
-                  <ExternalMailListView
-                    title={folderDisplayName}
-                    filterChips={unifiedFilterChips}
-                    items={unifiedOrExternalItems}
-                    density={effectiveDensity}
-                    showSourceBadge={isUnifiedInboxView}
-                    unreadOnly={extUnreadOnly}
-                    onToggleUnreadOnly={() => setExtUnreadOnly((v) => !v)}
-                    starredOnly={extStarredOnly}
-                    onToggleStarredOnly={() => setExtStarredOnly((v) => !v)}
-                    hasMore={
-                      activeSourceFolder
-                        ? Boolean(externalFolderMessagesQuery.hasNextPage)
-                        : false
-                    }
-                    isLoadingMore={
-                      activeSourceFolder
-                        ? externalFolderMessagesQuery.isFetchingNextPage
-                        : false
-                    }
-                    onLoadMore={
-                      activeSourceFolder
-                        ? () => void externalFolderMessagesQuery.fetchNextPage()
-                        : undefined
-                    }
-                    authWarningAccounts={authWarningAccounts}
-                    onOpenMailSourceSettings={() => {
-                      openSettingsTab(
-                        embeddedInWorkspace
-                          ? mailSourcePluginId
-                            ? `plugin:${mailSourcePluginId}`
-                            : "account"
-                          : mailSourceSettingsTabId || "account",
-                      );
-                    }}
-                    searchQuery={debouncedText}
-                    activeItemKey={
-                      selectedSourceMsg
-                        ? `ext:${selectedSourceMsg.sourceId}:${selectedSourceMsg.accountId}:${selectedSourceMsg.msgId}`
-                        : selectedUid != null
-                          ? `native:${readingFolder}:${selectedUid}`
-                          : null
-                    }
-                    isLoading={
-                      isUnifiedInboxView
-                        ? unifiedExternalQuery.isLoading &&
-                          unifiedNativeInboxQuery.isLoading
-                        : externalFolderMessagesQuery.isLoading
-                    }
-                    isRefreshing={
-                      isUnifiedInboxView
-                        ? unifiedExternalQuery.isFetching ||
-                          unifiedNativeInboxQuery.isFetching
-                        : externalFolderMessagesQuery.isFetching
-                    }
-                    loadError={
-                      activeSourceFolder &&
-                      externalFolderMessagesQuery.error instanceof Error
-                        ? externalFolderMessagesQuery.error
-                        : null
-                    }
-                    onRefresh={() => {
-                      if (isUnifiedInboxView) {
-                        void unifiedExternalQuery.refetch();
-                        void unifiedNativeInboxQuery.refetch();
-                      } else if (activeSourceFolder && activeMailSource) {
-                        void activeMailSource
-                          .listMessages(activeSourceFolder.accountId, {
-                            folder: activeSourceFolder.folderId,
-                            q: debouncedText || undefined,
-                            limit: 50,
-                            refresh: true,
-                          })
-                          .then((firstPage) => {
-                            queryClient.setQueryData(
-                              [
-                                "webmail",
-                                "mail-sources",
-                                "messages",
-                                activeSourceFolder.sourceId,
-                                activeSourceFolder.accountId,
-                                activeSourceFolder.folderId,
-                                debouncedText,
-                              ],
-                              {
-                                pages: [firstPage],
-                                pageParams: [undefined],
-                              },
-                            );
-                          })
-                          .catch(() => {
-                            void externalFolderMessagesQuery.refetch();
-                          });
-                      } else {
-                        void externalFolderMessagesQuery.refetch();
-                      }
-                    }}
-                    totalCount={
-                      activeSourceFolder
-                        ? (externalFolderMessagesQuery.data?.pages[0]?.total ??
-                          (
-                            mailSourceFoldersByAccount[
-                              `${activeSourceFolder.sourceId}:${activeSourceFolder.accountId}`
-                            ] ?? []
-                          ).find((f) => f.id === activeSourceFolder.folderId)
-                            ?.totalCount)
-                        : undefined
-                    }
-                    isSyncing={
-                      activeSourceFolder
-                        ? Boolean(
-                            syncingMailSourceKeys[
-                              `${activeSourceFolder.sourceId}:${activeSourceFolder.accountId}`
-                            ],
-                          )
-                        : false
-                    }
-                    lastSyncUnix={
-                      activeSourceFolder
-                        ? mailSourceAccounts.find(
-                            (a) =>
-                              a.sourceId === activeSourceFolder.sourceId &&
-                              a.id === activeSourceFolder.accountId,
-                          )?.lastSyncUnix
-                        : undefined
-                    }
-                    onSync={
-                      activeSourceFolder
-                        ? () =>
-                            void handleSyncMailSourceAccount(
-                              activeSourceFolder.sourceId,
-                              activeSourceFolder.accountId,
-                            )
-                        : undefined
-                    }
-                    onPrefetchItem={prefetchExternalItem}
-                    onBatchRead={(selected, read) => {
-                      const nativeUids = selected
-                        .filter((i) => i.kind === "native" && i.uid != null)
-                        .map((i) => i.uid!);
-                      if (nativeUids.length > 0) {
-                        const nativeValidity =
-                          unifiedNativeInboxQuery.data?.uid_validity ?? 0;
-                        void bulk.execute(read ? "read" : "unread", {
-                          refs: nativeUids.map((uid) => ({
-                            folder_enc: inboxEnc,
-                            uid,
-                            uid_validity: nativeValidity,
-                          })),
-                          label: t("webmail_next.folder_inbox", "Inbox"),
-                        });
-                      }
-                      const byAccount = new Map<
-                        string,
-                        { sourceId: string; accountId: string; ids: string[] }
-                      >();
-                      for (const i of selected) {
-                        if (
-                          i.kind === "external" &&
-                          i.sourceId &&
-                          i.accountId &&
-                          i.providerNativeId
-                        ) {
-                          const k = `${i.sourceId}:${i.accountId}`;
-                          const entry = byAccount.get(k) ?? {
-                            sourceId: i.sourceId,
-                            accountId: i.accountId,
-                            ids: [],
-                          };
-                          entry.ids.push(i.providerNativeId);
-                          byAccount.set(k, entry);
-                        }
-                      }
-                      for (const group of byAccount.values()) {
-                        const src = mailSources.find(
-                          (s) => s.id === group.sourceId,
-                        );
-                        if (src) {
-                          void src
-                            .markRead(group.accountId, group.ids, read)
-                            .then(() => {
-                              void unifiedExternalQuery.refetch();
-                              void externalFolderMessagesQuery.refetch();
-                            });
-                        }
-                      }
-                    }}
-                    onBatchStar={(selected, starred) => {
-                      for (const i of selected) {
-                        if (i.kind === "native" && i.uid != null) {
-                          void handleToggleStar(i.uid, i.folderEnc);
-                        }
-                      }
-                      const byAccount = new Map<
-                        string,
-                        { sourceId: string; accountId: string; ids: string[] }
-                      >();
-                      for (const i of selected) {
-                        if (
-                          i.kind === "external" &&
-                          i.sourceId &&
-                          i.accountId &&
-                          i.providerNativeId
-                        ) {
-                          const k = `${i.sourceId}:${i.accountId}`;
-                          const entry = byAccount.get(k) ?? {
-                            sourceId: i.sourceId,
-                            accountId: i.accountId,
-                            ids: [],
-                          };
-                          entry.ids.push(i.providerNativeId);
-                          byAccount.set(k, entry);
-                        }
-                      }
-                      for (const group of byAccount.values()) {
-                        const src = mailSources.find(
-                          (s) => s.id === group.sourceId,
-                        );
-                        if (src) {
-                          void src
-                            .markStarred(group.accountId, group.ids, starred)
-                            .then(() => {
-                              void unifiedExternalQuery.refetch();
-                              void externalFolderMessagesQuery.refetch();
-                            });
-                        }
-                      }
-                    }}
-                    onBatchDelete={(selected) => {
-                      const nativeUids = selected
-                        .filter((i) => i.kind === "native" && i.uid != null)
-                        .map((i) => i.uid!);
-                      if (nativeUids.length > 0) {
-                        const nativeValidity =
-                          unifiedNativeInboxQuery.data?.uid_validity ?? 0;
-                        void bulk.execute("trash", {
-                          refs: nativeUids.map((uid) => ({
-                            folder_enc: inboxEnc,
-                            uid,
-                            uid_validity: nativeValidity,
-                          })),
-                          label: t("webmail_next.folder_inbox", "Inbox"),
-                        });
-                      }
-                      const byAccount = new Map<
-                        string,
-                        { sourceId: string; accountId: string; ids: string[] }
-                      >();
-                      for (const i of selected) {
-                        if (
-                          i.kind === "external" &&
-                          i.sourceId &&
-                          i.accountId &&
-                          i.providerNativeId
-                        ) {
-                          const k = `${i.sourceId}:${i.accountId}`;
-                          const entry = byAccount.get(k) ?? {
-                            sourceId: i.sourceId,
-                            accountId: i.accountId,
-                            ids: [],
-                          };
-                          entry.ids.push(i.providerNativeId);
-                          byAccount.set(k, entry);
-                        }
-                      }
-                      for (const group of byAccount.values()) {
-                        const src = mailSources.find(
-                          (s) => s.id === group.sourceId,
-                        );
-                        if (src) {
-                          void src
-                            .deleteMessages(group.accountId, group.ids)
-                            .then(() => {
-                              void unifiedExternalQuery.refetch();
-                              void externalFolderMessagesQuery.refetch();
-                            });
-                        }
-                      }
-                    }}
-                    onSelectItem={(item) => {
-                      if (item.kind === "native" && item.uid != null) {
-                        setSelectedSourceMsg(null);
-                        openMessage(
-                          item.uid,
-                          item.folderEnc ?? inboxEnc,
-                          false,
-                          false,
-                          true,
-                        );
-                      } else if (
-                        item.kind === "external" &&
-                        item.sourceId &&
-                        item.accountId &&
-                        item.providerNativeId
-                      ) {
-                        clearReading();
-                        setSelectedSourceMsg({
-                          sourceId: item.sourceId,
-                          accountId: item.accountId,
-                          msgId: item.providerNativeId,
-                        });
-                        const src = mailSources.find(
-                          (s) => s.id === item.sourceId,
-                        );
-                        if (item.isUnread && src) {
-                          void src
-                            .markRead(
-                              item.accountId,
-                              [item.providerNativeId],
-                              true,
-                            )
-                            .then(() => {
-                              void unifiedExternalQuery.refetch();
-                              void externalFolderMessagesQuery.refetch();
-                            });
-                        }
-                      }
-                    }}
-                    onToggleRead={(item) => {
-                      if (item.kind === "native" && item.uid != null) {
-                        void handleToggleRead(item.uid);
-                      } else if (
-                        item.kind === "external" &&
-                        item.sourceId &&
-                        item.accountId &&
-                        item.providerNativeId
-                      ) {
-                        const src = mailSources.find(
-                          (s) => s.id === item.sourceId,
-                        );
-                        if (!src) return;
-                        void src
-                          .markRead(
-                            item.accountId,
-                            [item.providerNativeId],
-                            item.isUnread,
-                          )
-                          .then(() => {
-                            void unifiedExternalQuery.refetch();
-                            void externalFolderMessagesQuery.refetch();
-                            void externalMessageDetailQuery.refetch();
-                          });
-                      }
-                    }}
-                    onToggleStar={(item) => {
-                      if (item.kind === "native" && item.uid != null) {
-                        void handleToggleStar(item.uid, item.folderEnc);
-                      } else if (
-                        item.kind === "external" &&
-                        item.sourceId &&
-                        item.accountId &&
-                        item.providerNativeId
-                      ) {
-                        const src = mailSources.find(
-                          (s) => s.id === item.sourceId,
-                        );
-                        if (!src) return;
-                        void src
-                          .markStarred(
-                            item.accountId,
-                            [item.providerNativeId],
-                            !item.isStarred,
-                          )
-                          .then(() => {
-                            void unifiedExternalQuery.refetch();
-                            void externalFolderMessagesQuery.refetch();
-                            void externalMessageDetailQuery.refetch();
-                          });
-                      }
-                    }}
-                    onDeleteItem={(item) => {
-                      if (item.kind === "native" && item.uid != null) {
-                        void handleDeleteMessage(item.uid, item.folderEnc);
-                      } else if (
-                        item.kind === "external" &&
-                        item.sourceId &&
-                        item.accountId &&
-                        item.providerNativeId
-                      ) {
-                        const src = mailSources.find(
-                          (s) => s.id === item.sourceId,
-                        );
-                        if (!src) return;
-                        void src
-                          .deleteMessages(item.accountId, [
-                            item.providerNativeId,
-                          ])
-                          .then(() => {
-                            if (
-                              selectedSourceMsg?.sourceId === item.sourceId &&
-                              selectedSourceMsg?.accountId === item.accountId &&
-                              selectedSourceMsg?.msgId === item.providerNativeId
-                            ) {
-                              setSelectedSourceMsg(null);
-                            }
-                            void unifiedExternalQuery.refetch();
-                            void externalFolderMessagesQuery.refetch();
-                          });
-                      }
-                    }}
-                  />
                 ) : (
                   <WebmailMessageList
                     key={JSON.stringify([
@@ -4977,7 +4031,7 @@ export function WebmailNextWorkbench({
             <div
               data-testid="webmail-reading-pane-wrapper"
               className={`vellum-reading-pane flex-1 min-w-0 h-full bg-[var(--vellum-ground)] flex flex-col overflow-y-auto ${
-                selectedUid || selectedSourceMsg
+                selectedUid
                   ? "flex"
                   : desktopLayout === "list"
                     ? "hidden"
@@ -4989,166 +4043,14 @@ export function WebmailNextWorkbench({
                   readingFolder,
                   selectedUid,
                   opened?.validity,
-                  selectedSourceMsg?.sourceId,
-                  selectedSourceMsg?.accountId,
-                  selectedSourceMsg?.msgId,
                 ])}
                 onReset={() => {
                   if (selectedUid != null) void refetchDetail();
-                  if (selectedSourceMsg != null) {
-                    void externalMessageDetailQuery.refetch();
-                  }
                 }}
               >
                 <WebmailReadingPane
                   message={messageDetail || null}
                   folderEnc={readingFolder}
-                  sourceMessage={
-                    selectedSourceMsg
-                      ? (externalMessageDetailQuery.data ?? null)
-                      : null
-                  }
-                  isSourceMessageLoading={
-                    selectedSourceMsg !== null &&
-                    externalMessageDetailQuery.isLoading
-                  }
-                  sourceMessageError={
-                    selectedSourceMsg !== null &&
-                    externalMessageDetailQuery.error instanceof Error
-                      ? externalMessageDetailQuery.error
-                      : null
-                  }
-                  onRetrySourceMessage={() => {
-                    void externalMessageDetailQuery.refetch();
-                  }}
-                  sourceAccount={
-                    selectedSourceMsg
-                      ? (mailSourceAccounts.find(
-                          (a) =>
-                            a.sourceId === selectedSourceMsg.sourceId &&
-                            a.id === selectedSourceMsg.accountId,
-                        ) ?? null)
-                      : null
-                  }
-                  getSourceAttachmentUrl={
-                    selectedDetailSource
-                      ? selectedDetailSource.getAttachmentUrl
-                      : undefined
-                  }
-                  onSourceToggleRead={(extMsg) => {
-                    const src = mailSources.find(
-                      (s) => s.id === extMsg.sourceId,
-                    );
-                    if (!src) return;
-                    void src
-                      .markRead(extMsg.accountId, [extMsg.id], !extMsg.read)
-                      .then(() => {
-                        void externalMessageDetailQuery.refetch();
-                        void unifiedExternalQuery.refetch();
-                        void externalFolderMessagesQuery.refetch();
-                      });
-                  }}
-                  onSourceToggleStar={(extMsg) => {
-                    const src = mailSources.find(
-                      (s) => s.id === extMsg.sourceId,
-                    );
-                    if (!src) return;
-                    void src
-                      .markStarred(
-                        extMsg.accountId,
-                        [extMsg.id],
-                        !extMsg.starred,
-                      )
-                      .then(() => {
-                        void externalMessageDetailQuery.refetch();
-                        void unifiedExternalQuery.refetch();
-                        void externalFolderMessagesQuery.refetch();
-                      });
-                  }}
-                  onSourceDelete={(extMsg) => {
-                    const src = mailSources.find(
-                      (s) => s.id === extMsg.sourceId,
-                    );
-                    if (!src) return;
-                    void src
-                      .deleteMessages(extMsg.accountId, [extMsg.id])
-                      .then(() => {
-                        setSelectedSourceMsg(null);
-                        void unifiedExternalQuery.refetch();
-                        void externalFolderMessagesQuery.refetch();
-                      });
-                  }}
-                  onSourceReply={(extMsg) => {
-                    const senderEmail = extMsg.from?.[0]?.email;
-                    openCompose(
-                      senderEmail ? [senderEmail] : [],
-                      extMsg.subject?.toLowerCase().startsWith("re:")
-                        ? extMsg.subject
-                        : `Re: ${extMsg.subject || ""}`,
-                      [],
-                      "",
-                      extMsg.textBody
-                        ? `\n\n> ${extMsg.textBody.split("\n").join("\n> ")}`
-                        : "",
-                      extMsg.messageId,
-                    );
-                    setComposeMailSourceKey(
-                      `${extMsg.sourceId}:${extMsg.accountId}`,
-                    );
-                  }}
-                  onSourceReplyAll={(extMsg) => {
-                    const ownEmail = (
-                      mailSourceAccounts.find(
-                        (a) =>
-                          a.sourceId === extMsg.sourceId &&
-                          a.id === extMsg.accountId,
-                      )?.email ?? ""
-                    ).toLowerCase();
-                    const toList = Array.from(
-                      new Set(
-                        [
-                          ...(extMsg.from ?? []).map((a) => a.email),
-                          ...(extMsg.to ?? []).map((a) => a.email),
-                        ].filter((e) => e && e.toLowerCase() !== ownEmail),
-                      ),
-                    );
-                    const ccList = Array.from(
-                      new Set(
-                        (extMsg.cc ?? [])
-                          .map((a) => a.email)
-                          .filter((e) => e && e.toLowerCase() !== ownEmail),
-                      ),
-                    );
-                    openCompose(
-                      toList,
-                      extMsg.subject?.toLowerCase().startsWith("re:")
-                        ? extMsg.subject
-                        : `Re: ${extMsg.subject || ""}`,
-                      ccList,
-                      "",
-                      extMsg.textBody
-                        ? `\n\n> ${extMsg.textBody.split("\n").join("\n> ")}`
-                        : "",
-                      extMsg.messageId,
-                    );
-                    setComposeMailSourceKey(
-                      `${extMsg.sourceId}:${extMsg.accountId}`,
-                    );
-                  }}
-                  onSourceForward={(extMsg) => {
-                    openCompose(
-                      [],
-                      extMsg.subject?.toLowerCase().startsWith("fwd:")
-                        ? extMsg.subject
-                        : `Fwd: ${extMsg.subject || ""}`,
-                      [],
-                      extMsg.htmlBody || "",
-                      extMsg.textBody || "",
-                    );
-                    setComposeMailSourceKey(
-                      `${extMsg.sourceId}:${extMsg.accountId}`,
-                    );
-                  }}
                   readMarkDelay={
                     isSettingsOpen ||
                     isHelpOpen ||
@@ -5311,15 +4213,6 @@ export function WebmailNextWorkbench({
                               transferred.bcc,
                             );
                           }}
-                          onOpenAISettings={() =>
-                            openSettingsTab(
-                              embeddedInWorkspace
-                                ? aiPluginId
-                                  ? `plugin:${aiPluginId}`
-                                  : "ai"
-                                : "ai",
-                            )
-                          }
                         />
                       </Suspense>
                     ) : null
@@ -5328,7 +4221,6 @@ export function WebmailNextWorkbench({
                     messageDetail ? (
                       <PluginSlotHost
                         slot="workspace.mail.message.toolbar@1"
-                        excludeCapabilities={["ai.assistant@1", "mail.source@1"]}
                         context={{
                           folder: readingFolder,
                           uid: messageDetail.uid,
@@ -5341,7 +4233,6 @@ export function WebmailNextWorkbench({
                     messageDetail ? (
                       <PluginSlotHost
                         slot="workspace.mail.message.banner@1"
-                        excludeCapabilities={["ai.assistant@1", "mail.source@1"]}
                         context={{
                           folder: readingFolder,
                           uid: messageDetail.uid,
@@ -5357,15 +4248,6 @@ export function WebmailNextWorkbench({
                   }
                   onExpandThreadUid={(uid, folderEnc) =>
                     openMessage(uid, folderEnc, true)
-                  }
-                  onOpenAISettings={() =>
-                    openSettingsTab(
-                      embeddedInWorkspace
-                        ? aiPluginId
-                          ? `plugin:${aiPluginId}`
-                          : "ai"
-                        : "ai",
-                    )
                   }
                   onMarkThreadRead={() => runThreadAction("read")}
                   onArchiveThread={() => runThreadAction("archive")}
@@ -5435,14 +4317,6 @@ export function WebmailNextWorkbench({
             isOpen={isComposeOpen}
             onClose={() => {
               setIsComposeOpen(false);
-              setComposeMailSourceKey(undefined);
-            }}
-            mailSourceAccounts={mailSourceAccounts}
-            initialMailSourceKey={composeMailSourceKey}
-            onSendMailSource={async (sourceId, accountId, payload) => {
-              const src = mailSources.find((s) => s.id === sourceId);
-              if (!src) throw new Error("Mail source unavailable");
-              await src.sendMessage(accountId, payload);
             }}
             initialFrom={composeFrom}
             initialTo={composeTo}
@@ -5481,33 +4355,15 @@ export function WebmailNextWorkbench({
             composeToolbarSlot={
               <PluginSlotHost
                 slot="workspace.mail.compose.toolbar@1"
-                excludeCapabilities={["ai.assistant@1", "mail.source@1"]}
                 context={{
                   to: composeTo,
                   subject: composeSubject,
                 }}
               />
             }
-            onOpenAISettings={() =>
-              openSettingsTab(
-                embeddedInWorkspace
-                  ? aiPluginId
-                    ? `plugin:${aiPluginId}`
-                    : "ai"
-                  : "ai",
-              )
-            }
           />
         </Suspense>
       )}
-      <PluginConsentDialog
-        request={consentPrompt}
-        onClose={() => {
-          setConsentPrompt(null);
-          setConsentRetry(undefined);
-        }}
-        onGranted={consentRetry}
-      />
       <WebmailCommandPalette
         open={isCommandPaletteOpen}
         onClose={() => setIsCommandPaletteOpen(false)}

@@ -43,9 +43,6 @@ vi.mock("@/features/webmail/mailbox-api", async (importOriginal) => {
     saveMailboxRules: vi.fn(),
     applyExistingMailboxRules: vi.fn(),
     listFolders: vi.fn(),
-    fetchMailboxAITarget: vi.fn(),
-    fetchMailboxAISettings: vi.fn(),
-    fetchMailboxAIModels: vi.fn(),
   };
 });
 
@@ -60,29 +57,6 @@ describe("WebmailSettingsDrawer", () => {
       used_bytes: 250 * 1024 * 1024,
       quota_bytes: 1024 * 1024 * 1024,
       max_message_bytes: 10 * 1024 * 1024,
-    });
-    vi.mocked(mailboxApi.fetchMailboxAITarget).mockResolvedValue({
-      enabled: true,
-      plugin_enabled: true,
-      allowed: true,
-    });
-    vi.mocked(mailboxApi.fetchMailboxAISettings).mockResolvedValue({
-      ai: {
-        use_custom: false,
-        provider: "openai",
-        endpoint: "",
-        model: "",
-        key_configured: false,
-      },
-      personal_byok_mode: "public",
-      approved_endpoints: [],
-      cloud_consented: false,
-      quota: {
-        daily_call_limit: 0,
-        used_calls: 0,
-        daily_token_limit: 0,
-        used_tokens: 0,
-      },
     });
 
     vi.mocked(mailboxApi.listMailboxIdentities).mockResolvedValue({
@@ -251,36 +225,6 @@ describe("WebmailSettingsDrawer", () => {
     await waitFor(() => {
       expect(screen.getByTestId("forwarding-section")).toBeTruthy();
     });
-
-    // Click AI tab
-    await waitFor(() => {
-      expect(screen.getByTestId("settings-nav-ai")).toBeTruthy();
-    });
-    fireEvent.click(screen.getByTestId("settings-nav-ai"));
-    await waitFor(() => {
-      expect(screen.getByTestId("ai-settings-section")).toBeTruthy();
-    });
-  });
-
-  it("hides AI settings tab when urmail-ai plugin is disabled", async () => {
-    vi.mocked(mailboxApi.fetchMailboxAITarget).mockResolvedValueOnce({
-      enabled: false,
-      plugin_enabled: false,
-      allowed: false,
-    });
-
-    render(
-      <WebmailSettingsDrawer
-        isOpen={true}
-        onClose={vi.fn()}
-        initialTab="account"
-      />,
-    );
-
-    await waitFor(() => {
-      expect(mailboxApi.fetchMailboxAITarget).toHaveBeenCalled();
-    });
-    expect(screen.queryByTestId("settings-nav-ai")).toBeNull();
   });
 
   it("validates password strength and changes password in security section", async () => {

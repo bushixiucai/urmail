@@ -18,8 +18,6 @@ import {
   Palette,
   Paintbrush,
   RefreshCw,
-  ShieldAlert,
-  ShieldCheck,
   Smartphone,
   Sun,
   Trash2,
@@ -89,7 +87,6 @@ interface FailedContract {
 
 type GalleryStepUpTarget =
   | { kind: "upload"; file: File; packageB64?: string }
-  | { kind: "activate"; theme: AppearanceThemeSummary }
   | { kind: "delete"; theme: AppearanceThemeSummary; purgeData: boolean };
 
 function encodeArrayBufferToBase64(buffer: ArrayBuffer): string {
@@ -107,8 +104,12 @@ function isBuiltinTheme(theme: AppearanceThemeSummary): boolean {
   return Boolean(theme.is_builtin) || theme.id === BUILTIN_VELLUM_ID;
 }
 
-function getThemeName(theme: AppearanceThemeSummary): string {
-  return theme.manifest?.name?.trim() || theme.id;
+function getThemeName(
+  theme: AppearanceThemeSummary,
+  t: (key: string, options?: { defaultValue?: string }) => string,
+): string {
+  const fallback = theme.manifest?.name?.trim() || theme.id;
+  return t(`theme.${theme.id}.name`, { defaultValue: fallback });
 }
 
 function getCardSwatch(themeId: string): {
@@ -348,7 +349,7 @@ export function ThemesGalleryPage() {
       toast.success(
         t("appearance.gallery.activate_succeeded", {
           defaultValue: "Theme {{name}} activated",
-          name: getThemeName(theme),
+          name: getThemeName(theme, t),
         }),
       );
       await loadGallery();
@@ -360,10 +361,6 @@ export function ThemesGalleryPage() {
   };
 
   const handleActivateClick = (theme: AppearanceThemeSummary) => {
-    if (theme.theme_type === "app") {
-      setStepUpAction({ kind: "activate", theme });
-      return;
-    }
     void activatePlatformTheme(theme);
   };
 
@@ -458,11 +455,6 @@ export function ThemesGalleryPage() {
       } finally {
         setUploading(false);
       }
-      return;
-    }
-
-    if (action.kind === "activate") {
-      await activatePlatformTheme(action.theme, stepUpToken);
       return;
     }
 
@@ -693,7 +685,6 @@ export function ThemesGalleryPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {themes.map((theme) => {
             const builtin = isBuiltinTheme(theme);
-            const isApp = theme.theme_type === "app";
             const isActivePlatform = activePlatformThemeId === theme.id;
             const domainBadges = domainAssignmentsByThemeId.get(theme.id) ?? [];
             const publisher = theme.publisher;
@@ -723,7 +714,7 @@ export function ThemesGalleryPage() {
                     {!imgFailed ? (
                       <img
                         src={`/api/v1/console/themes/${encodeURIComponent(theme.id)}/preview.png`}
-                        alt={getThemeName(theme)}
+                        alt={getThemeName(theme, t)}
                         onError={() =>
                           setImageErrors((prev) => ({
                             ...prev,
@@ -788,7 +779,7 @@ export function ThemesGalleryPage() {
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <CardTitle className="text-base truncate">
-                          {getThemeName(theme)}
+                          {getThemeName(theme, t)}
                         </CardTitle>
                         <CardDescription className="text-xs font-mono truncate mt-0.5">
                           {publisher ? `${publisher} · ` : ""}v
@@ -810,35 +801,6 @@ export function ThemesGalleryPage() {
 
                   <CardContent className="pb-3">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge
-                        variant={isApp ? "outline" : "secondary"}
-                        className="text-[11px]"
-                      >
-                        {isApp
-                          ? t("appearance.badge.type_app", {
-                              defaultValue: "App",
-                            })
-                          : t("appearance.badge.type_skin", {
-                              defaultValue: "Skin",
-                            })}
-                      </Badge>
-                      <Badge
-                        variant={isApp ? "destructive" : "success"}
-                        className="text-[11px]"
-                      >
-                        {isApp ? (
-                          <ShieldAlert className="h-3 w-3" />
-                        ) : (
-                          <ShieldCheck className="h-3 w-3" />
-                        )}
-                        {isApp
-                          ? t("appearance.badge.risk_high", {
-                              defaultValue: "High Risk",
-                            })
-                          : t("appearance.badge.risk_low", {
-                              defaultValue: "Low Risk",
-                            })}
-                      </Badge>
                       {incompatible && (
                         <Badge variant="destructive" className="text-[11px]">
                           {t("appearance.badge.incompatible", {
@@ -1196,7 +1158,7 @@ export function ThemesGalleryPage() {
               {t("appearance.gallery.delete_dialog_desc", {
                 defaultValue:
                   "确定要删除主题 {{name}} 吗？此操作无法撤销。",
-                name: deleteTarget ? getThemeName(deleteTarget) : "",
+                name: deleteTarget ? getThemeName(deleteTarget, t) : "",
               })}
             </DialogDescription>
           </DialogHeader>
@@ -1266,7 +1228,7 @@ export function ThemesGalleryPage() {
           <DialogHeader className="px-4 py-3 border-b flex-row items-center justify-between space-y-0">
             <div className="min-w-0">
               <DialogTitle className="text-sm font-semibold truncate">
-                {previewTheme ? getThemeName(previewTheme) : ""}{" "}
+                {previewTheme ? getThemeName(previewTheme, t) : ""}{" "}
                 <span className="text-xs font-normal text-muted-foreground">
                   {t("appearance.gallery.live_preview", {
                     defaultValue: "实时预览",
@@ -1364,26 +1326,9 @@ export function ThemesGalleryPage() {
         onOpenChange={(open) => {
           if (!open) setStepUpAction(null);
         }}
-        title={
-          stepUpAction?.kind === "activate" &&
-          stepUpAction.theme.theme_type === "app"
-            ? t("appearance.gallery.step_up_app_activate_title", {
-                defaultValue: "Confirm App Theme Activation",
-              })
-            : undefined
-        }
-        description={
-          stepUpAction?.kind === "activate" &&
-          stepUpAction.theme.theme_type === "app"
-            ? t("appearance.gallery.step_up_app_activate_desc", {
-                defaultValue:
-                  "Activating App SPA theme {{name}} runs custom frontend code in webmail. Verify your identity to continue.",
-                name: getThemeName(stepUpAction.theme),
-              })
-            : t("appearance.gallery.step_up_desc", {
-                defaultValue: "Verify your identity to complete this action.",
-              })
-        }
+        description={t("appearance.gallery.step_up_desc", {
+          defaultValue: "Verify your identity to complete this action.",
+        })}
         onVerified={(tok) => void handleStepUpVerified(tok)}
       />
     </div>

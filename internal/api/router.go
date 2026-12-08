@@ -36,6 +36,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/identity/org"
 	"github.com/bushixiucai/urmail/internal/services/integration/approval"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/web"
 	"github.com/bushixiucai/urmail/internal/webmail"
@@ -219,18 +220,6 @@ func New(opts Options) *gin.Engine {
 		workspaceAccess = plugin.NewPGWorkspaceAccessStore(opts.PlatformPool.Pool)
 	}
 
-	themeBootstrapHandler := &handlers.ThemeBootstrapHandler{
-		PlatformPool:      opts.PlatformPool,
-		AccessStore:       workspaceAccess,
-		PluginHostBaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"),
-		AppName:           opts.AppName,
-		PrimaryHost:       opts.MyHostname,
-		CoreVersion:       opts.Version,
-	}
-	engine.GET("/_plugin-ui/:plugin_id", themeBootstrapHandler.ProxyPluginUI)
-	engine.GET("/_plugin-ui/:plugin_id/*path", themeBootstrapHandler.ProxyPluginUI)
-	engine.GET("/_plugin-sdk/ui-base.css", handlers.GetPluginSDKUIBaseCSS)
-
 	themePreviewKey := []byte(firstNonEmptyEnv("URMAIL_PLUGIN_INTERNAL_SECRET"))
 	if len(themePreviewKey) == 0 {
 		themePreviewKey = []byte(strings.TrimSpace(opts.PluginInternalSecret))
@@ -241,6 +230,24 @@ func New(opts Options) *gin.Engine {
 	if len(themePreviewKey) == 0 {
 		themePreviewKey = []byte(strings.TrimSpace(opts.QuoteHMACKey))
 	}
+
+	themeBootstrapHandler := &handlers.ThemeBootstrapHandler{
+		PlatformPool: opts.PlatformPool,
+		AppName:      opts.AppName,
+		PrimaryHost:  opts.MyHostname,
+		CoreVersion:  opts.Version,
+		SigningKey:   themePreviewKey,
+	}
+	pluginRuntimeBootstrapHandler := &handlers.PluginRuntimeBootstrapHandler{
+		PlatformPool:      opts.PlatformPool,
+		AccessStore:       workspaceAccess,
+		PluginHostBaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"),
+	}
+	engine.GET("/_plugin-ui/:plugin_id", pluginRuntimeBootstrapHandler.ProxyPluginUI)
+	engine.GET("/_plugin-ui/:plugin_id/*path", pluginRuntimeBootstrapHandler.ProxyPluginUI)
+	engine.GET("/_plugin-sdk/ui-base.css", handlers.GetPluginSDKUIBaseCSS)
+	engine.GET("/_plugin-sdk/plugin-ui-sdk.js", handlers.GetPluginSDKUIJS)
+
 	themeServeHandler := &handlers.ThemeServeHandler{
 		PlatformPool: opts.PlatformPool,
 		SigningKey:   themePreviewKey,
@@ -650,6 +657,7 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/plugins/active", mailboxPluginsHandler.ListActive)
 			mailboxAuthed.GET("/plugins/:plugin_id/i18n/:locale", mailboxPluginsHandler.GetPluginI18n)
 			mailboxAuthed.GET("/theme/bootstrap", themeBootstrapHandler.GetMailboxBootstrap)
+			mailboxAuthed.GET("/plugins/runtime", pluginRuntimeBootstrapHandler.GetMailboxRuntime)
 			mailboxAppearancePrefsHandler := &handlers.MailboxAppearancePrefsHandler{
 				PlatformPool: opts.PlatformPool,
 				CoreVersion:  opts.Version,
@@ -695,6 +703,7 @@ func New(opts Options) *gin.Engine {
 		v1.POST("/mailbox/sieve/logout", sieveBridge.Logout)
 		v1.GET("/branding", brandingHandler.Public)
 		v1.GET("/themes/public/login-skin", themeBootstrapHandler.GetPublicLoginSkin)
+		v1.GET("/themes/:id/assets/*filepath", themeBootstrapHandler.GetThemeAsset)
 		v1.GET("/appearance/assets/:sha256", appearanceHandler.GetAsset)
 		v1.GET("/i18n/:locale", i18nCatalog(opts))
 		v1.GET("/oauth/plugin/:plugin_id/callback", handlers.HandleGenericPluginOAuthCallback)
@@ -923,8 +932,8 @@ func New(opts Options) *gin.Engine {
 		platformOps.Use(middleware.AttachAdminAccess(adminAccessStore))
 		platformOps.Use(middleware.RequireConsoleMFA(enforceConsoleMFA, nil))
 		platformOps.Use(middleware.RequireCSRF())
-		platformOps.GET("/console/themes/:id/preview.png", middleware.RequirePermission(rbac.PermAppearanceRead, rbac.PermPluginsRead), themeServeHandler.GetThemePreviewPNG)
-		platformOps.POST("/console/themes/:id/preview-session", middleware.RequirePermission(rbac.PermAppearanceWrite, rbac.PermPluginsWrite), themeServeHandler.CreatePreviewSession)
+		platformOps.GET("/console/themes/:id/preview.png", middleware.RequirePermission(rbac.PermAppearanceRead), themeServeHandler.GetThemePreviewPNG)
+		platformOps.POST("/console/themes/:id/preview-session", middleware.RequirePermission(rbac.PermAppearanceWrite), themeServeHandler.CreatePreviewSession)
 
 		platformOps.GET("/console/appearance/themes", middleware.RequirePermission(rbac.PermAppearanceRead), appearanceHandler.ListThemes)
 		platformOps.GET("/console/appearance/settings", middleware.RequirePermission(rbac.PermAppearanceRead), appearanceHandler.GetSettings)
@@ -937,7 +946,7 @@ func New(opts Options) *gin.Engine {
 		platformOps.DELETE("/console/appearance/migration-reports", middleware.RequirePermission(rbac.PermAppearanceWrite), appearanceHandler.DismissMigrationReport)
 		platformOps.DELETE("/console/appearance/migration-reports/:id", middleware.RequirePermission(rbac.PermAppearanceWrite), appearanceHandler.DismissMigrationReport)
 		appearanceSlotsHandler := &handlers.AppearanceSlotsHandler{PlatformPool: opts.PlatformPool}
-		platformOps.GET("/console/appearance/slots", middleware.RequirePermission(rbac.PermAppearanceRead, rbac.PermPluginsRead), appearanceSlotsHandler.GetSlots)
+		platformOps.GET("/console/appearance/slots", middleware.RequirePermission(rbac.PermAppearanceRead), appearanceSlotsHandler.GetSlots)
 		consolePluginsHandler := &handlers.MailboxPluginsHandler{PlatformPool: opts.PlatformPool}
 		platformOps.GET("/console/plugins/:plugin_id/i18n/:locale", middleware.RequirePermission(rbac.PermPluginsRead), consolePluginsHandler.GetPluginI18n)
 
@@ -1181,18 +1190,20 @@ func ping(ctx context.Context, pool *db.Pool) error {
 	return pool.Ping(ctx)
 }
 
-type pluginI18nCache struct {
+type archiveI18nCache struct {
 	mu      sync.RWMutex
 	entries map[string]map[string]map[string]string
+	extract func([]byte) map[string]map[string]string
 }
 
-func newPluginI18nCache() *pluginI18nCache {
-	return &pluginI18nCache{
+func newArchiveI18nCache(extract func([]byte) map[string]map[string]string) *archiveI18nCache {
+	return &archiveI18nCache{
 		entries: make(map[string]map[string]map[string]string),
+		extract: extract,
 	}
 }
 
-func (c *pluginI18nCache) getOrLoad(cacheKey string, pkgBytes []byte) map[string]map[string]string {
+func (c *archiveI18nCache) getOrLoad(cacheKey string, pkgBytes []byte) map[string]map[string]string {
 	c.mu.RLock()
 	if hit, ok := c.entries[cacheKey]; ok {
 		c.mu.RUnlock()
@@ -1200,7 +1211,7 @@ func (c *pluginI18nCache) getOrLoad(cacheKey string, pkgBytes []byte) map[string
 	}
 	c.mu.RUnlock()
 
-	parsed := extractPluginI18nFromArchive(pkgBytes)
+	parsed := c.extract(pkgBytes)
 	c.mu.Lock()
 	c.entries[cacheKey] = parsed
 	c.mu.Unlock()
@@ -1234,8 +1245,12 @@ func extractPluginI18nFromArchive(pkgBytes []byte) map[string]map[string]string 
 	return out
 }
 
-func mergePluginI18nDicts(base map[string]string, pluginLocalesList []map[string]map[string]string, locale string) map[string]string {
-	if len(pluginLocalesList) == 0 {
+func extractThemeI18nFromArchive(pkgBytes []byte) map[string]map[string]string {
+	return theme.ExtractThemeI18nFromArchive(pkgBytes)
+}
+
+func mergePrefixedI18nDicts(base map[string]string, localesList []map[string]map[string]string, locale, prefix string) map[string]string {
+	if len(localesList) == 0 {
 		return base
 	}
 	merged := make(map[string]string, len(base))
@@ -1243,7 +1258,7 @@ func mergePluginI18nDicts(base map[string]string, pluginLocalesList []map[string
 		merged[k] = v
 	}
 	primaryFile := locale + ".json"
-	for _, locales := range pluginLocalesList {
+	for _, locales := range localesList {
 		if len(locales) == 0 {
 			continue
 		}
@@ -1255,7 +1270,7 @@ func mergePluginI18nDicts(base map[string]string, pluginLocalesList []map[string
 			continue
 		}
 		for k, v := range dict {
-			if strings.HasPrefix(k, "plugin.") {
+			if strings.HasPrefix(k, prefix) {
 				merged[k] = v
 			}
 		}
@@ -1263,8 +1278,17 @@ func mergePluginI18nDicts(base map[string]string, pluginLocalesList []map[string
 	return merged
 }
 
+func mergePluginI18nDicts(base map[string]string, pluginLocalesList []map[string]map[string]string, locale string) map[string]string {
+	return mergePrefixedI18nDicts(base, pluginLocalesList, locale, "plugin.")
+}
+
+func mergeThemeI18nDicts(base map[string]string, themeLocalesList []map[string]map[string]string, locale string) map[string]string {
+	return mergePrefixedI18nDicts(base, themeLocalesList, locale, "theme.")
+}
+
 func i18nCatalog(opts Options) gin.HandlerFunc {
-	cache := newPluginI18nCache()
+	pluginCache := newArchiveI18nCache(extractPluginI18nFromArchive)
+	themeCache := newArchiveI18nCache(extractThemeI18nFromArchive)
 	return func(c *gin.Context) {
 		locale := c.Param("locale")
 		if locale == "" {
@@ -1288,11 +1312,34 @@ func i18nCatalog(opts Options) gin.HandlerFunc {
 					var pkgBytes []byte
 					if scanErr := rows.Scan(&id, &ver, &digest, &pkgBytes); scanErr == nil {
 						key := id + "|" + ver + "|" + digest
-						pluginLocalesList = append(pluginLocalesList, cache.getOrLoad(key, pkgBytes))
+						pluginLocalesList = append(pluginLocalesList, pluginCache.getOrLoad(key, pkgBytes))
 					}
 				}
 				rows.Close()
 				raw = mergePluginI18nDicts(raw, pluginLocalesList, locale)
+			}
+
+			themeRows, themeErr := opts.PlatformPool.Pool.Query(ctx,
+				`SELECT t.id, t.active_version, pkg.digest, pkg.package_bytes
+				 FROM integration.themes t
+				 JOIN integration.theme_packages pkg
+				   ON pkg.theme_id = t.id
+				  AND pkg.version = t.active_version
+				 WHERE NOT t.is_builtin
+				 ORDER BY t.id ASC`,
+			)
+			if themeErr == nil {
+				var themeLocalesList []map[string]map[string]string
+				for themeRows.Next() {
+					var id, ver, digest string
+					var pkgBytes []byte
+					if scanErr := themeRows.Scan(&id, &ver, &digest, &pkgBytes); scanErr == nil {
+						key := id + "|" + ver + "|" + digest
+						themeLocalesList = append(themeLocalesList, themeCache.getOrLoad(key, pkgBytes))
+					}
+				}
+				themeRows.Close()
+				raw = mergeThemeI18nDicts(raw, themeLocalesList, locale)
 			}
 		}
 		// REVIEW-FE-002: the 214KB locale catalog was re-downloaded on

@@ -86,12 +86,11 @@ func buildTestAppThemeArchive(t *testing.T, id, publisher string, priv ed25519.P
 	manifest := theme.ThemeManifest{
 		SchemaVersion: 1,
 		Kind:          "theme",
-		ThemeType:     theme.ThemeTypeApp,
+		ThemeType:     theme.ThemeTypeTheme,
 		ID:            id,
 		Name:          "App " + id,
 		Version:       "1.0.0",
 		Publisher:     publisher,
-		Entry:         "index.html",
 		Compatibility: &theme.ThemeCompatibilityManifest{
 			WebmailAPI:    "^1.0.0",
 			UrmailVersion: "^1.0.0",
@@ -102,7 +101,7 @@ func buildTestAppThemeArchive(t *testing.T, id, publisher string, priv ed25519.P
 		Manifest:   manifest,
 		TokensJSON: []byte(`{"light":{"--vellum-ground":"#123456"},"dark":{}}`),
 		DistFiles: map[string][]byte{
-			"index.html": []byte(`<!doctype html><html><body>app</body></html>`),
+			"theme.css": []byte(`:root { --vellum-ground: #123456; }`),
 		},
 	}, priv)
 	if err != nil {
@@ -340,7 +339,16 @@ func TestMailboxAppearancePrefs_UserChoiceValidation(t *testing.T) {
 		t.Fatalf("PublishAppearance: %v", err)
 	}
 
-	for _, forbiddenID := range []string{"sunset-skin", "custom-app", "broken-skin", "nonexistent-skin"} {
+	// Compatible app theme in allowlist should now be accepted.
+	reqApp := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/v1/mailbox/preferences/appearance", strings.NewReader(`{"theme_id":"custom-app"}`))
+	reqApp.Header.Set("Content-Type", "application/json")
+	recApp := httptest.NewRecorder()
+	r.ServeHTTP(recApp, reqApp)
+	if recApp.Code != http.StatusOK {
+		t.Fatalf("expected 200 for compatible custom-app, got %d %s", recApp.Code, recApp.Body.String())
+	}
+
+	for _, forbiddenID := range []string{"sunset-skin", "broken-skin", "nonexistent-skin"} {
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/v1/mailbox/preferences/appearance", strings.NewReader(`{"theme_id":"`+forbiddenID+`"}`))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
@@ -442,8 +450,8 @@ func TestGetMailboxBootstrap_AppliesUserSelectedSkin(t *testing.T) {
 	if !body.UserChoice.Enabled || body.UserChoice.SelectedThemeID != "sunset-skin" {
 		t.Fatalf("unexpected user_choice: %+v", body.UserChoice)
 	}
-	if len(body.UserChoice.AllowedThemes) != 2 {
-		t.Fatalf("expected 2 allowed skin themes (excluding app theme), got %+v", body.UserChoice.AllowedThemes)
+	if len(body.UserChoice.AllowedThemes) != 3 {
+		t.Fatalf("expected 3 allowed compatible themes, got %+v", body.UserChoice.AllowedThemes)
 	}
 	if body.UserPreferences.ThemeID != "sunset-skin" || body.UserPreferences.Density != "comfortable" {
 		t.Fatalf("unexpected user_preferences: %+v", body.UserPreferences)
@@ -465,5 +473,59 @@ func TestGetMailboxBootstrap_AppliesUserSelectedSkin(t *testing.T) {
 	}
 	if noneResp.Preferences.SplitMode != "none" {
 		t.Fatalf("expected split_mode=none, got %q", noneResp.Preferences.SplitMode)
+	}
+}
+
+func TestAppearancePrefs_HomeWidgetsSizeAndConfig(t *testing.T) {
+	prefsH, _, _, _, _, _ := setupAppearancePrefsTestEnv(t)
+	r := newMailboxAppearanceRouter(prefsH, nil)
+
+	payload := `{
+		"home_widgets": [
+			{"id": "core:inbox_summary", "enabled": true, "order": 1, "size": "2x1", "config": {"limit": 5, "folder": "INBOX"}},
+			{"id": "plugin:urmail-ai:digest", "enabled": false, "order": 2, "size": "1x1", "config": {"tone": "concise"}}
+		]
+	}`
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/v1/mailbox/preferences/appearance", strings.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	var resp struct {
+		Preferences MailboxAppearancePrefs `json:"preferences"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(resp.Preferences.HomeWidgets) != 2 {
+		t.Fatalf("expected 2 widgets, got %+v", resp.Preferences.HomeWidgets)
+	}
+	if resp.Preferences.HomeWidgets[0].Size != "2x1" || resp.Preferences.HomeWidgets[0].Config["folder"] != "INBOX" {
+		t.Fatalf("unexpected first widget: %+v", resp.Preferences.HomeWidgets[0])
+	}
+	if resp.Preferences.HomeWidgets[1].ID != "plugin:urmail-ai:digest" || resp.Preferences.HomeWidgets[1].Size != "1x1" {
+		t.Fatalf("unexpected second widget: %+v", resp.Preferences.HomeWidgets[1])
+	}
+
+	// Invalid size is rejected.
+	badSizeReq := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/v1/mailbox/preferences/appearance", strings.NewReader(`{"home_widgets":[{"id":"core:inbox","enabled":true,"order":1,"size":"3x1"}]}`))
+	badSizeReq.Header.Set("Content-Type", "application/json")
+	badSizeRec := httptest.NewRecorder()
+	r.ServeHTTP(badSizeRec, badSizeReq)
+	if badSizeRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid size, got %d", badSizeRec.Code)
+	}
+
+	// Config > 8 KiB is rejected.
+	oversize := strings.Repeat("a", 9*1024)
+	badCfgReq := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/v1/mailbox/preferences/appearance", strings.NewReader(`{"home_widgets":[{"id":"core:inbox","enabled":true,"order":1,"config":{"blob":"`+oversize+`"}}]}`))
+	badCfgReq.Header.Set("Content-Type", "application/json")
+	badCfgRec := httptest.NewRecorder()
+	r.ServeHTTP(badCfgRec, badCfgReq)
+	if badCfgRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for oversized config, got %d", badCfgRec.Code)
 	}
 }

@@ -90,7 +90,7 @@ vi.mock("./api", () => ({
 const MOCK_THEMES: AppearanceThemeSummary[] = [
   {
     id: "builtin-vellum",
-    theme_type: "skin",
+    theme_type: "theme",
     active_version: "1.0.0",
     is_builtin: true,
     auto_update: false,
@@ -99,7 +99,7 @@ const MOCK_THEMES: AppearanceThemeSummary[] = [
   },
   {
     id: "frost",
-    theme_type: "skin",
+    theme_type: "theme",
     active_version: "1.0.0",
     is_builtin: false,
     auto_update: false,
@@ -108,7 +108,7 @@ const MOCK_THEMES: AppearanceThemeSummary[] = [
   },
   {
     id: "custom-app",
-    theme_type: "app",
+    theme_type: "theme",
     active_version: "2.0.0",
     is_builtin: false,
     auto_update: false,
@@ -271,17 +271,10 @@ describe("CustomizerPage", () => {
     expect(screen.queryByTestId("step-up-dialog")).toBeNull();
   });
 
-  it("requires step-up verification when publishing an app theme", async () => {
+  it("publishes any theme directly without step-up verification", async () => {
     vi.mocked(appearanceApi.getAppearanceSettings).mockResolvedValue(
       makeSettingsResponse("custom-app"),
     );
-    vi.mocked(appearanceApi.saveAppearanceDraft).mockResolvedValue({
-      settings: {
-        ...makeSettingsResponse("custom-app").settings,
-        revision: 4,
-      },
-      theme_options: makeSettingsResponse("custom-app").theme_options,
-    });
 
     render(
       <MemoryRouter>
@@ -297,20 +290,15 @@ describe("CustomizerPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Publish" }));
 
-    const dialog = await screen.findByTestId("step-up-dialog");
-    expect(dialog).toBeTruthy();
-    expect(appearanceApi.publishAppearance).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Verify Step-Up" }));
-
     await waitFor(() => {
       expect(appearanceApi.publishAppearance).toHaveBeenCalledWith({
         scope: "platform",
         domain_id: null,
         expected_revision: 3,
-        step_up_token: "stepup-tok-123",
+        step_up_token: undefined,
       });
     });
+    expect(screen.queryByTestId("step-up-dialog")).toBeNull();
   });
 
   it("selects theme from ?theme= query param and passes fetched skin tokens to preview", async () => {

@@ -315,13 +315,13 @@ func newAppearanceTestHandler(t *testing.T) (*AppearanceHandler, *mockAppearance
 		IsBuiltin:     true,
 		Manifest:      theme.ThemeManifest{ID: "nordic-skin", ThemeType: theme.ThemeTypeSkin, Version: "1.0.0"},
 	}
-	tStore.themes["custom-app"] = theme.ThemeRecord{
-		ID:            "custom-app",
-		ThemeType:     theme.ThemeTypeApp,
+	tStore.themes["complete-theme"] = theme.ThemeRecord{
+		ID:            "complete-theme",
+		ThemeType:     theme.ThemeTypeTheme,
 		ActiveVersion: "1.0.0",
 		Status:        theme.StatusRunning,
 		IsBuiltin:     true,
-		Manifest:      theme.ThemeManifest{ID: "custom-app", ThemeType: theme.ThemeTypeApp, Version: "1.0.0"},
+		Manifest:      theme.ThemeManifest{ID: "complete-theme", ThemeType: theme.ThemeTypeTheme, Version: "1.0.0"},
 	}
 
 	h := &AppearanceHandler{
@@ -399,7 +399,7 @@ func TestAppearanceSettingsDraftPublishAndConflict(t *testing.T) {
 	}
 }
 
-func TestAppearanceAppThemeRequiresStepUp(t *testing.T) {
+func TestAppearanceCompleteThemeUserChoiceAndPublish(t *testing.T) {
 	h, _, _ := newAppearanceTestHandler(t)
 	r := newAppearanceTestRouter(h, &middleware.AdminAccess{
 		IsSuperAdmin: true,
@@ -407,32 +407,22 @@ func TestAppearanceAppThemeRequiresStepUp(t *testing.T) {
 		Permissions:  []string{rbac.PermAppearanceRead, rbac.PermAppearanceWrite},
 	})
 
-	// Save draft selecting an app theme.
+	// Save draft selecting a complete theme and including it in user_choice_theme_ids.
 	w := httptest.NewRecorder()
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/v1/console/appearance/draft", strings.NewReader(`{"scope":"platform","theme_id":"custom-app"}`))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/v1/console/appearance/draft", strings.NewReader(`{"scope":"platform","theme_id":"complete-theme","user_choice_theme_ids":["builtin-vellum","complete-theme"]}`))
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("PUT draft = %d: %s", w.Code, w.Body.String())
 	}
 
-	// Publish without step-up -> 403 STEP_UP_REQUIRED.
+	// Publish succeeds without app-specific step-up.
 	w = httptest.NewRecorder()
 	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/console/appearance/publish", strings.NewReader(`{"scope":"platform","expected_revision":1}`))
 	req.Header.Set("Content-Type", "application/json")
-	r.ServeHTTP(w, req)
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 without step-up, got %d: %s", w.Code, w.Body.String())
-	}
-
-	// Publish with valid X-Step-Up-Token -> 200 OK.
-	w = httptest.NewRecorder()
-	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/console/appearance/publish", strings.NewReader(`{"scope":"platform","expected_revision":1}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Step-Up-Token", "valid-step-up")
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200 with valid step-up, got %d: %s", w.Code, w.Body.String())
+		t.Fatalf("expected 200 without step-up, got %d: %s", w.Code, w.Body.String())
 	}
 }
 

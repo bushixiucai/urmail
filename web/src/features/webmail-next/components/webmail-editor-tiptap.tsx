@@ -21,8 +21,6 @@ import {
 import { FontColorMark } from "@/features/webmail/font-color-mark";
 import type { MailboxSnippet } from "@/features/webmail/mailbox-api";
 import { useDismissable } from "../hooks/use-dismissable";
-import { WebmailSelectionPolish } from "./ai/webmail-selection-polish";
-import { useMailboxAICapabilities } from "../hooks/use-mailbox-ai-capabilities";
 
 export interface WebmailEditorApi {
   insertContent: (text: string) => void;
@@ -67,7 +65,6 @@ interface WebmailEditorTiptapProps {
   isPlainText: boolean;
   onChange: (html: string, text: string) => void;
   onTogglePlainText: () => void;
-  onOpenAISettings?: () => void;
   snippets?: MailboxSnippet[];
   editorApiRef?: React.MutableRefObject<WebmailEditorApi | null>;
 }
@@ -77,12 +74,10 @@ export function WebmailEditorTiptap({
   isPlainText,
   onChange,
   onTogglePlainText,
-  onOpenAISettings,
   snippets = [],
   editorApiRef,
 }: WebmailEditorTiptapProps) {
   const { t } = useTranslation();
-  const aiCaps = useMailboxAICapabilities();
   const containerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const snippetsRef = useRef(snippets);
@@ -108,11 +103,6 @@ export function WebmailEditorTiptap({
     () => setColorPopoverOpen(false),
     colorButtonRef,
   );
-
-  const [polishSelection, setPolishSelection] = useState<{
-    text: string;
-    position: { top: number; left: number };
-  } | null>(null);
 
   const editor = useEditor({
     extensions: [
@@ -206,69 +196,6 @@ export function WebmailEditorTiptap({
     }
   }, [content, editor]);
 
-  // Track text selection for in-situ polish micro-capsule (selection >= 5 characters)
-  useEffect(() => {
-    const handleSelectionChange = () => {
-      const sel = window.getSelection();
-      if (!sel || sel.isCollapsed) {
-        setPolishSelection(null);
-        return;
-      }
-      const text = sel.toString().trim();
-      if (text.length < 5) {
-        setPolishSelection(null);
-        return;
-      }
-      const container = containerRef.current;
-      if (
-        !container ||
-        !sel.anchorNode ||
-        !container.contains(sel.anchorNode)
-      ) {
-        setPolishSelection(null);
-        return;
-      }
-
-      try {
-        const range = sel.getRangeAt(0);
-        const rect = range.getBoundingClientRect();
-        if (rect.width === 0 && rect.height === 0) return;
-        const top = Math.max(10, rect.top - 36);
-        const left = rect.left + rect.width / 2;
-        setPolishSelection({ text, position: { top, left } });
-      } catch {
-        // Selection range out of scope
-      }
-    };
-
-    document.addEventListener("selectionchange", handleSelectionChange);
-    return () => {
-      document.removeEventListener("selectionchange", handleSelectionChange);
-    };
-  }, []);
-
-  const handleReplaceSelection = (revisedText: string) => {
-    if (!isPlainText && editor && !editor.isDestroyed) {
-      editor.chain().focus().insertContent(revisedText).run();
-      setPolishSelection(null);
-      return;
-    }
-
-    const textarea = textareaRef.current;
-    if (textarea) {
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
-      const updated =
-        content.slice(0, start) + revisedText + content.slice(end);
-      onChange(updated, updated);
-      setPolishSelection(null);
-    }
-  };
-
-  // Plain-text snapshot of the draft: the polish request needs the whole draft
-  // body as context, and the assist endpoint rejects an empty body.
-  const draftPlainText = isPlainText ? content : editor?.getText() || content;
-
   if (isPlainText) {
     return (
       <div
@@ -318,17 +245,6 @@ export function WebmailEditorTiptap({
             {t("webmail_next.editor_switch_richtext", "Switch to Rich Text")}
           </button>
         </div>
-
-        {aiCaps.canWriteAssist && polishSelection && (
-          <WebmailSelectionPolish
-            selectedText={polishSelection.text}
-            draftBody={draftPlainText}
-            position={polishSelection.position}
-            onReplace={handleReplaceSelection}
-            onClose={() => setPolishSelection(null)}
-            onOpenAISettings={onOpenAISettings}
-          />
-        )}
       </div>
     );
   }
@@ -623,17 +539,6 @@ export function WebmailEditorTiptap({
           </button>
         </div>
       </div>
-
-      {aiCaps.canWriteAssist && polishSelection && (
-        <WebmailSelectionPolish
-          selectedText={polishSelection.text}
-          draftBody={draftPlainText}
-          position={polishSelection.position}
-          onReplace={handleReplaceSelection}
-          onClose={() => setPolishSelection(null)}
-          onOpenAISettings={onOpenAISettings}
-        />
-      )}
     </div>
   );
 }

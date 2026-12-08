@@ -10,7 +10,6 @@ import {
   Trash2,
   AlertCircle,
   RotateCcw,
-  Sparkles,
   Clock,
   FileText,
   ExternalLink,
@@ -22,8 +21,6 @@ import {
   type WebmailEditorApi,
 } from "./webmail-editor-tiptap";
 import { useDismissable } from "../hooks/use-dismissable";
-import { WebmailComposeAICompanion } from "./ai/webmail-compose-ai-companion";
-import { useMailboxAICapabilities } from "../hooks/use-mailbox-ai-capabilities";
 import {
   useScheduledDraft,
   useDirectDraftSend,
@@ -83,7 +80,6 @@ interface WebmailComposeDockProps {
     uidValidity?: number;
     inReplyTo?: string;
   }) => void;
-  onOpenAISettings?: () => void;
   onTrashDraft?: (uid: number, validity: number) => Promise<boolean>;
   mailSourceAccounts?: MailSourceAccount[];
   initialMailSourceKey?: string;
@@ -116,7 +112,6 @@ export function WebmailComposeDock({
   undoDelaySeconds = 10,
   serverManagedUndo = false,
   onMinimizeToTray,
-  onOpenAISettings,
   onTrashDraft,
   mailSourceAccounts = [],
   initialMailSourceKey,
@@ -124,14 +119,12 @@ export function WebmailComposeDock({
   onSendMailSource,
 }: WebmailComposeDockProps) {
   const { t } = useTranslation();
-  const aiCaps = useMailboxAICapabilities();
   const [isMinimized, setIsMinimized] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const [showCc, setShowCc] = useState(initialCc.length > 0);
   const [showBcc, setShowBcc] = useState(initialBcc.length > 0);
   const [isPlainText, setIsPlainText] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
-  const [isAICompanionOpen, setIsAICompanionOpen] = useState(false);
   const [defaultFrom, setDefaultFrom] = useState(
     initialMailSourceKey ? `source:${initialMailSourceKey}` : initialFrom,
   );
@@ -762,7 +755,7 @@ export function WebmailComposeDock({
             ? "inset-4 rounded-xl"
             : isMinimized
               ? "bottom-0 right-8 w-72 h-10 rounded-t-lg overflow-hidden"
-              : `bottom-0 right-8 ${isAICompanionOpen ? "w-[880px]" : "w-[580px]"} h-[640px] rounded-t-xl`
+              : "bottom-0 right-8 w-[580px] h-[640px] rounded-t-xl"
         }`}
       >
         {/* Dock Header */}
@@ -1015,7 +1008,6 @@ export function WebmailComposeDock({
                 isPlainText={isPlainText}
                 onChange={(html, text) => updateDraft({ html, text })}
                 onTogglePlainText={() => setIsPlainText((p) => !p)}
-                onOpenAISettings={onOpenAISettings}
                 snippets={snippets}
                 editorApiRef={editorApiRef}
               />
@@ -1188,25 +1180,6 @@ export function WebmailComposeDock({
                     />
                   </label>
 
-                  {/* AI Writing Assistant Toggle Button */}
-                  {aiCaps.canWriteAssist && (
-                    <Button
-                      data-testid="compose-ai-button"
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setIsAICompanionOpen((p) => !p)}
-                      className={`h-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                        isAICompanionOpen
-                          ? "bg-[var(--vellum-ai-accent-soft)] text-[var(--vellum-ai-accent-strong)]"
-                          : "text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-border)]"
-                      }`}
-                      title={t("webmail_next.ai_companion_toggle")}
-                    >
-                      <Sparkles className="w-3.5 h-3.5 text-[var(--vellum-ai-accent)]" />
-                      <span>{t("webmail_next.ai_companion_btn")}</span>
-                    </Button>
-                  )}
                   {composeToolbarSlot}
                 </div>
 
@@ -1277,31 +1250,6 @@ export function WebmailComposeDock({
                 </div>
               </div>
             </div>
-
-            {/* Right Column: Side-by-Side AI Companion Panel */}
-            {aiCaps.canWriteAssist && isAICompanionOpen && (
-              <WebmailComposeAICompanion
-                currentSubject={draft.subject}
-                currentBody={draft.text || draft.html || ""}
-                isReply={draft.subject.startsWith("Re:")}
-                onRollback={(ver) => {
-                  updateDraft({
-                    subject: ver.subject,
-                    text: ver.body,
-                    html: ver.body,
-                  });
-                }}
-                onApply={(ver) => {
-                  updateDraft({
-                    subject: ver.subject,
-                    text: ver.body,
-                    html: ver.body,
-                  });
-                }}
-                onClose={() => setIsAICompanionOpen(false)}
-                onOpenAISettings={onOpenAISettings}
-              />
-            )}
           </div>
         )}
       </div>

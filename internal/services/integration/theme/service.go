@@ -98,6 +98,7 @@ type ResolvedTheme struct {
 	ThemeType       string          `json:"theme_type"`
 	Version         string          `json:"version"`
 	Tokens          json.RawMessage `json:"tokens,omitempty"`
+	Stylesheets     []string        `json:"stylesheets,omitempty"`
 	Config          json.RawMessage `json:"config,omitempty"`
 	DefaultOptions  json.RawMessage `json:"default_options,omitempty"`
 	Fallback        bool            `json:"fallback"`
@@ -200,7 +201,7 @@ func BuiltinVellumManifest() ThemeManifest {
 	return ThemeManifest{
 		SchemaVersion: 1,
 		Kind:          "theme",
-		ThemeType:     ThemeTypeSkin,
+		ThemeType:     ThemeTypeTheme,
 		ID:            BuiltinVellumID,
 		Name:          "Vellum",
 		Version:       "1.0.0",
@@ -339,8 +340,8 @@ func (s *Service) EnsureBuiltinThemes(ctx context.Context) error {
 	}
 	for _, b := range BuiltinThemes() {
 		themeType := b.Manifest.ThemeType
-		if themeType == "" {
-			themeType = ThemeTypeSkin
+		if themeType == "" || themeType == ThemeTypeSkin {
+			themeType = ThemeTypeTheme
 		}
 		if err := s.store.EnsureBuiltinTheme(ctx, ThemeRecord{
 			ID:            b.ID,
@@ -368,9 +369,6 @@ func (s *Service) EnsureBuiltinThemes(ctx context.Context) error {
 	var staleIDs []string
 	fallbackID := BuiltinVellumID
 	for _, rec := range themes {
-		if rec.ID == "frost" && rec.Status == StatusRunning {
-			fallbackID = "frost"
-		}
 		if rec.IsBuiltin && !IsBuiltinThemeID(rec.ID) {
 			staleSet[rec.ID] = true
 			staleIDs = append(staleIDs, rec.ID)
@@ -763,7 +761,7 @@ func (s *Service) resolveBuiltinFallback(ctx context.Context, fallback bool) (Re
 	manifest := BuiltinVellumManifest()
 	return ResolvedTheme{
 		ID:        BuiltinVellumID,
-		ThemeType: ThemeTypeSkin,
+		ThemeType: ThemeTypeTheme,
 		Version:   manifest.Version,
 		Tokens:    NormalizeThemeTokensJSON(nil),
 		Config:    json.RawMessage(`{}`),
@@ -773,9 +771,9 @@ func (s *Service) resolveBuiltinFallback(ctx context.Context, fallback bool) (Re
 }
 
 func (s *Service) buildResolvedTheme(ctx context.Context, rec ThemeRecord, fallback bool) ResolvedTheme {
-	themeType := rec.ThemeType
-	if themeType == "" {
-		themeType = ThemeTypeSkin
+	themeType := strings.TrimSpace(rec.ThemeType)
+	if themeType == "" || themeType == ThemeTypeSkin || themeType == ThemeTypeApp {
+		themeType = ThemeTypeTheme
 	}
 	version := rec.ActiveVersion
 	if version == "" {
@@ -787,6 +785,7 @@ func (s *Service) buildResolvedTheme(ctx context.Context, rec ThemeRecord, fallb
 
 	var (
 		tokens         json.RawMessage
+		stylesheets    []string
 		defaultOptions json.RawMessage
 	)
 	if b, ok := GetBuiltinTheme(rec.ID); ok {
@@ -799,10 +798,11 @@ func (s *Service) buildResolvedTheme(ctx context.Context, rec ThemeRecord, fallb
 	} else {
 		tokens = NormalizeThemeTokensJSON(nil)
 		if rec.ActiveVersion != "" {
-			if pkg, err := s.store.GetThemePackage(ctx, rec.ID, rec.ActiveVersion); err == nil && len(pkg.PackageBytes) > 0 {
-				if unpacked, unpackErr := UnpackThemeArchive(pkg.PackageBytes); unpackErr == nil && len(bytes.TrimSpace(unpacked.TokensJSON)) > 0 {
-					tokens = NormalizeThemeTokensJSON(unpacked.TokensJSON)
-				}
+			if rawTokens, tokErr := s.LoadThemeTokensJSON(ctx, rec.ID, rec.ActiveVersion); tokErr == nil && len(bytes.TrimSpace(rawTokens)) > 0 {
+				tokens = NormalizeThemeTokensJSON(rawTokens)
+			}
+			if sheets, ssErr := s.ListThemeStylesheets(ctx, rec.ID, rec.ActiveVersion); ssErr == nil && len(sheets) > 0 {
+				stylesheets = sheets
 			}
 		}
 	}
@@ -830,6 +830,7 @@ func (s *Service) buildResolvedTheme(ctx context.Context, rec ThemeRecord, fallb
 		ThemeType:       themeType,
 		Version:         version,
 		Tokens:          tokens,
+		Stylesheets:     stylesheets,
 		Config:          cfg,
 		DefaultOptions:  defaultOptions,
 		Fallback:        fallback,

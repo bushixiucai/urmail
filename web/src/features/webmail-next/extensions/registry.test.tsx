@@ -33,11 +33,6 @@ vi.mock("@/features/webmail/mailbox-api", async (importOriginal) => {
     ...actual,
     hasMailboxSession: vi.fn(() => true),
     mailboxRequest: vi.fn(),
-    fetchMailboxAITarget: vi.fn().mockResolvedValue({
-      enabled: false,
-      plugin_enabled: false,
-      allowed: false,
-    }),
   };
 });
 
@@ -133,8 +128,6 @@ describe("Webmail IoC Extension Registry", () => {
         onSelectFolder={vi.fn()}
         folders={[{ name: "Inbox", name_enc: "INBOX", delimiter: "/" }]}
         onCompose={vi.fn()}
-        mailSourcesEnabled={false}
-        mailSourceAccounts={[]}
       />,
     );
     expect(screen.queryByTestId("nav-folder-unified-inbox")).toBeNull();

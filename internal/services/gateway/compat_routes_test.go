@@ -1355,7 +1355,7 @@ func TestThemeOpenAPIRoutesAndBootCompat(t *testing.T) {
 					Role:         "platform_admin",
 					IsSuperAdmin: true,
 					AuthType:     principal.AuthTypeSession,
-					Scopes:       []string{"plugins:read", "plugins:write"},
+					Scopes:       []string{"plugins:read", "appearance:read", "appearance:write"},
 				}, nil
 			},
 			StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
@@ -1575,6 +1575,100 @@ func TestThemeOpenAPIRoutesAndBootCompat(t *testing.T) {
 			t.Fatalf("expected domain 9 fallback to builtin-vellum, got %+v", tStore.assignments[themeAssignKey(theme.ScopeDomain, &dom9)])
 		}
 	})
+}
+
+func TestThemeOpenAPIRBACAndDomainScope(t *testing.T) {
+	tStore := newMemThemeCompatStore()
+	themeSvc := theme.NewService(tStore)
+	if err := themeSvc.EnsureBuiltinVellum(context.Background()); err != nil {
+		t.Fatalf("EnsureBuiltinVellum: %v", err)
+	}
+
+	var activePrincipal *principal.Principal
+	svc, err := New(Options{
+		CoreVersion: "1.0.0",
+		OpenAPI: &OpenAPIDeps{
+			Themes:     themeSvc,
+			ThemeStore: tStore,
+			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
+				return activePrincipal, nil
+			},
+			StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
+				if tok == "valid-step-up" {
+					return "totp", nil
+				}
+				return "", errors.New("invalid step-up")
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+
+	// 1. Principal with only plugins:read/write is rejected on appearance-scoped theme routes.
+	activePrincipal = &principal.Principal{
+		UserID:       1,
+		TenantID:     1,
+		Role:         "platform_admin",
+		IsSuperAdmin: true,
+		AuthType:     principal.AuthTypeSession,
+		Scopes:       []string{"plugins:read", "plugins:write"},
+	}
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/api/open/v1/themes", `{"package_b64":"e30="}`},
+		{http.MethodDelete, "/api/open/v1/themes/builtin-vellum", ""},
+		{http.MethodGet, "/api/open/v1/themes/assignments", ""},
+		{http.MethodPost, "/api/open/v1/themes/builtin-vellum/assign", `{"scope":"platform"}`},
+		{http.MethodPost, "/api/open/v1/themes/builtin-vellum/auto-update", `{"auto_update":true}`},
+	} {
+		req := httptest.NewRequestWithContext(context.Background(), tc.method, tc.path, bytes.NewBufferString(tc.body))
+		req.Header.Set("Authorization", "Bearer tok")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
+		w := httptest.NewRecorder()
+		svc.Router().ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("%s %s with plugins:* expected 403, got %d: %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	// 2. Selected-domain admin with appearance:write can assign only to allowed domains.
+	activePrincipal = &principal.Principal{
+		UserID:           2,
+		TenantID:         1,
+		Role:             "platform_admin",
+		IsSuperAdmin:     false,
+		DomainScope:      "selected",
+		AllowedDomainIDs: []int64{10},
+		AuthType:         principal.AuthTypeSession,
+		Scopes:           []string{"appearance:read", "appearance:write"},
+	}
+
+	for _, tc := range []struct {
+		name     string
+		body     string
+		wantCode int
+	}{
+		{"platform scope forbidden", `{"scope":"platform"}`, http.StatusForbidden},
+		{"unowned domain forbidden", `{"scope":"domain","domain_id":99}`, http.StatusForbidden},
+		{"allowed domain succeeds", `{"scope":"domain","domain_id":10}`, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/themes/builtin-vellum/assign", bytes.NewBufferString(tc.body))
+			req.Header.Set("Authorization", "Bearer tok")
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
+			w := httptest.NewRecorder()
+			svc.Router().ServeHTTP(w, req)
+			if w.Code != tc.wantCode {
+				t.Fatalf("%s: expected %d, got %d: %s", tc.name, tc.wantCode, w.Code, w.Body.String())
+			}
+		})
+	}
 }
 
 func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {

@@ -653,7 +653,13 @@ describe("isSettingsOnlyWorkspaceApp & role separation", () => {
     cleanup();
   });
 
-  it("detects settings-only apps via ui_role, mail.source@1, or plugin_id", () => {
+  it("detects settings-only apps via nav_placement or ui_role without hardcoded plugin IDs", () => {
+    expect(
+      isSettingsOnlyWorkspaceApp({
+        plugin_id: "custom-sync",
+        nav_placement: "settings_only",
+      }),
+    ).toBe(true);
     expect(
       isSettingsOnlyWorkspaceApp({
         plugin_id: "custom-sync",
@@ -665,15 +671,15 @@ describe("isSettingsOnlyWorkspaceApp & role separation", () => {
         plugin_id: "imap-pull",
         provides: ["mail.source@1"],
       }),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       isSettingsOnlyWorkspaceApp(
         { plugin_id: "imap-pull" },
         { "mail.source@1": ["imap-pull"] },
       ),
-    ).toBe(true);
-    expect(isSettingsOnlyWorkspaceApp({ plugin_id: "telegram-bot" })).toBe(true);
-    expect(isSettingsOnlyWorkspaceApp({ plugin_id: "external-mail" })).toBe(true);
+    ).toBe(false);
+    expect(isSettingsOnlyWorkspaceApp({ plugin_id: "telegram-bot" })).toBe(false);
+    expect(isSettingsOnlyWorkspaceApp({ plugin_id: "external-mail" })).toBe(false);
     expect(isSettingsOnlyWorkspaceApp({ plugin_id: "urmail-ai" })).toBe(false);
   });
 

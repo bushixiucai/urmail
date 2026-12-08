@@ -2983,7 +2983,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/themes", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !isSuperAdmin(p) || !p.HasScope("plugins:write") {
+			if !isAdminRole(p) || !isSuperAdmin(p) || !p.HasScope("appearance:write") {
 				writeForbidden(c)
 				return
 			}
@@ -3036,7 +3036,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.DELETE("/themes/:id", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+			if !isAdminRole(p) || !p.HasScope("appearance:write") {
 				writeForbidden(c)
 				return
 			}
@@ -3133,7 +3133,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.GET("/themes/assignments", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:read") {
+			if !isAdminRole(p) || !p.HasScope("appearance:read") {
 				writeForbidden(c)
 				return
 			}
@@ -3164,7 +3164,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/themes/:id/assign", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+			if !isAdminRole(p) || !p.HasScope("appearance:write") {
 				writeForbidden(c)
 				return
 			}
@@ -3190,6 +3190,21 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			scope := strings.TrimSpace(req.Scope)
+			if isSelectedDomainAdmin(p) {
+				allowed := false
+				if scope == theme.ScopeDomain && req.DomainID != nil {
+					for _, id := range p.AllowedDomainIDs {
+						if id == *req.DomainID {
+							allowed = true
+							break
+						}
+					}
+				}
+				if !allowed {
+					writeForbidden(c)
+					return
+				}
+			}
 			if err := deps.Themes.AssignTheme(c.Request.Context(), scope, req.DomainID, themeID); err != nil {
 				writeDomainError(c, err)
 				return
@@ -3210,7 +3225,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/themes/:id/auto-update", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+			if !isAdminRole(p) || !p.HasScope("appearance:write") {
 				writeForbidden(c)
 				return
 			}

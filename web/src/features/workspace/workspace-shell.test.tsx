@@ -232,6 +232,70 @@ describe("WorkspaceShell", () => {
     }
   });
 
+  it("mounts theme stylesheets for complete themes and cleans them up on unmount", async () => {
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/v1/mailbox/theme/bootstrap")) {
+        return new Response(
+          JSON.stringify({
+            theme: {
+              theme_type: "complete",
+              stylesheets: ["/themes/obsidian/main.css", "/themes/obsidian/tokens.css"],
+              tokens: {
+                light: { "--vellum-surface": "#f4f4f5" },
+              },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/v1/mailbox/plugins/runtime") {
+        return new Response(
+          JSON.stringify({
+            ui_slots: [],
+            home_widgets: [],
+            command_actions: [],
+            capabilities: {},
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const { unmount } = renderWithQuery(
+        <MemoryRouter initialEntries={["/workspace"]}>
+          <Routes>
+            <Route path="/workspace" element={<WorkspaceShell />}>
+              <Route index element={<div data-testid="home-slot" />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      await waitFor(() => {
+        const links = Array.from(
+          document.querySelectorAll('link[data-urmail-theme-css="1"]'),
+        ) as HTMLLinkElement[];
+        expect(links.length).toBe(2);
+        expect(links[0].getAttribute("href")).toBe("/themes/obsidian/main.css");
+        expect(links[1].getAttribute("href")).toBe("/themes/obsidian/tokens.css");
+        expect(document.documentElement.getAttribute("data-urmail-skin")).toBe(
+          "active",
+        );
+      });
+
+      unmount();
+      expect(
+        document.querySelectorAll('link[data-urmail-theme-css="1"]').length,
+      ).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("purges mailbox session, auth session, and client caches on sign-out", async () => {
     const fetchMock = vi
       .fn()
@@ -527,28 +591,36 @@ describe("WorkspaceShell", () => {
         },
       ],
     });
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/v1/mailbox/plugins/runtime") {
+        return new Response(
+          JSON.stringify({
+            ui_slots: [
+              {
+                plugin_id: "app-1",
+                slot: "workspace.sidebar.nav@1",
+                label: "App One Slot",
+                icon: "sparkles",
+              },
+              {
+                plugin_id: "extra-slot",
+                slot: "workspace.sidebar.nav@1",
+                label: "Extra Slot",
+                icon: "bot",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
         JSON.stringify({
           options: { layout: { sidebar: "full" } },
-          ui_slots: [
-            {
-              plugin_id: "app-1",
-              slot: "workspace.sidebar.nav@1",
-              label: "App One Slot",
-              icon: "sparkles",
-            },
-            {
-              plugin_id: "extra-slot",
-              slot: "workspace.sidebar.nav@1",
-              label: "Extra Slot",
-              icon: "bot",
-            },
-          ],
         }),
         { status: 200 },
-      ),
-    );
+      );
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     try {

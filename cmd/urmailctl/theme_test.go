@@ -312,14 +312,14 @@ func TestThemeCLI_PackInstallListAssignRemove(t *testing.T) {
 		t.Fatalf("unexpected install output: %q", out.String())
 	}
 
-	// 2. Pack signed app theme with key file and install without --allow-unsigned.
+	// 2. Pack signed complete theme with key file and install without --allow-unsigned.
 	t.Setenv("URMAIL_EXTENSION_DEV_MODE", "")
 	keyFile := filepath.Join(tmp, "acme.key")
 	if err := os.WriteFile(keyFile, []byte(privB64), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	appDir := filepath.Join(tmp, "app-src")
-	writeTestThemeDir(t, appDir, "nordic-app", theme.ThemeTypeApp, "1.1.0", "^1.0.0")
+	writeTestThemeDir(t, appDir, "nordic-app", theme.ThemeTypeTheme, "1.1.0", "^1.0.0")
 	appPkg := filepath.Join(tmp, "nordic-app-1.1.0.urtheme")
 
 	out.Reset()
@@ -354,7 +354,7 @@ func TestThemeCLI_PackInstallListAssignRemove(t *testing.T) {
 
 	// 4. Incompatible theme rejected by Check 1 compatibility evaluation.
 	incompatDir := filepath.Join(tmp, "incompat-src")
-	writeTestThemeDir(t, incompatDir, "future-app", theme.ThemeTypeApp, "2.0.0", "^99.0.0")
+	writeTestThemeDir(t, incompatDir, "future-app", theme.ThemeTypeTheme, "2.0.0", "^99.0.0")
 	incompatPkg := filepath.Join(tmp, "future-app-2.0.0.urtheme")
 	if err := runThemeWithStore(ctx, []string{"pack", "--dir", incompatDir, "--out", incompatPkg, "--key", privB64}, &out, store); err != nil {
 		t.Fatalf("pack incompat: %v", err)
@@ -430,8 +430,8 @@ func TestThemeCLI_PackRejectsMissingAppEntryAndSkinJS(t *testing.T) {
 	}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := runThemeWithStore(ctx, []string{"pack", "--dir", missingEntryDir}, &out, nil); err == nil || !strings.Contains(err.Error(), "entry") {
-		t.Fatalf("expected missing app entry error, got %v", err)
+	if err := runThemeWithStore(ctx, []string{"pack", "--dir", missingEntryDir}, &out, nil); err == nil || !strings.Contains(err.Error(), "no longer supported") {
+		t.Fatalf("expected app theme rejection error, got %v", err)
 	}
 
 	// Skin theme with JS in dist/
@@ -493,5 +493,60 @@ func TestThemeCLI_InstallAllowUnsignedEmitsAudit(t *testing.T) {
 	}
 	if len(store.auditEvents) != 1 || !strings.HasPrefix(store.auditEvents[0], "theme_install_unsigned:unsigned-skin:") {
 		t.Fatalf("expected theme_install_unsigned audit event, got %v", store.auditEvents)
+	}
+}
+
+func TestThemeCLI_PackIncludesI18nFiles(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+
+	srcDir := filepath.Join(tmp, "frost")
+	if err := os.MkdirAll(filepath.Join(srcDir, "dist"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(srcDir, "i18n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "manifest.json"), []byte(`{
+		"schema_version": 1,
+		"kind": "theme",
+		"theme_type": "skin",
+		"id": "frost",
+		"name": "Frost",
+		"version": "1.0.0",
+		"publisher": "urmail-official",
+		"compatibility": {"webmail_api":"^1.0.0"}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "dist", "theme.css"), []byte(":root{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "i18n", "en.json"), []byte(`{"theme.frost.name":"Frost"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "i18n", "zh-CN.json"), []byte(`{"theme.frost.name":"极简霜白"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	pkgPath := filepath.Join(tmp, "frost-1.0.0.urtheme")
+	var out bytes.Buffer
+	if err := runThemeWithStore(ctx, []string{"pack", "--dir", srcDir, "--out", pkgPath}, &out, nil); err != nil {
+		t.Fatalf("pack theme with i18n: %v", err)
+	}
+
+	raw, err := os.ReadFile(pkgPath)
+	if err != nil {
+		t.Fatalf("read packed .urtheme: %v", err)
+	}
+	arc, err := theme.UnpackThemeArchive(raw)
+	if err != nil {
+		t.Fatalf("UnpackThemeArchive: %v", err)
+	}
+	if string(arc.I18nFiles["en.json"]) != `{"theme.frost.name":"Frost"}` {
+		t.Fatalf("unexpected packed en.json: %q", arc.I18nFiles["en.json"])
+	}
+	if string(arc.I18nFiles["zh-CN.json"]) != `{"theme.frost.name":"极简霜白"}` {
+		t.Fatalf("unexpected packed zh-CN.json: %q", arc.I18nFiles["zh-CN.json"])
 	}
 }

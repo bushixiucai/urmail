@@ -109,7 +109,7 @@ func TestServiceEnsureBuiltinThemesPrunesStaleBuiltin(t *testing.T) {
 		}
 	})
 
-	t.Run("falls back to running frost when installed", func(t *testing.T) {
+	t.Run("always falls back to builtin-vellum even when frost is installed", func(t *testing.T) {
 		store := newMemoryThemeStore()
 		svc := NewService(store)
 		ctx := context.Background()
@@ -117,7 +117,7 @@ func TestServiceEnsureBuiltinThemesPrunesStaleBuiltin(t *testing.T) {
 		store.mu.Lock()
 		store.themes["frost"] = ThemeRecord{
 			ID:            "frost",
-			ThemeType:     ThemeTypeSkin,
+			ThemeType:     ThemeTypeTheme,
 			ActiveVersion: "1.0.0",
 			Publisher:     OfficialPublisher,
 			Status:        StatusRunning,
@@ -125,7 +125,7 @@ func TestServiceEnsureBuiltinThemesPrunesStaleBuiltin(t *testing.T) {
 		store.mu.Unlock()
 		if err := store.EnsureBuiltinTheme(ctx, ThemeRecord{
 			ID:            "builtin-frost",
-			ThemeType:     ThemeTypeSkin,
+			ThemeType:     ThemeTypeTheme,
 			ActiveVersion: "1.0.0",
 			Publisher:     OfficialPublisher,
 			IsBuiltin:     true,
@@ -145,8 +145,8 @@ func TestServiceEnsureBuiltinThemesPrunesStaleBuiltin(t *testing.T) {
 			t.Fatalf("expected builtin-frost to be pruned, got err=%v", err)
 		}
 		platAssign, err := store.GetThemeAssignment(ctx, ScopePlatform, nil)
-		if err != nil || platAssign.ThemeID != "frost" {
-			t.Fatalf("expected platform assignment fallback to frost, got %+v err=%v", platAssign, err)
+		if err != nil || platAssign.ThemeID != BuiltinVellumID {
+			t.Fatalf("expected platform assignment fallback to %s, got %+v err=%v", BuiltinVellumID, platAssign, err)
 		}
 	})
 }
