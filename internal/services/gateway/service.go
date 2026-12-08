@@ -412,6 +412,9 @@ func (s *Service) mountRoutes(r *gin.Engine, includeProxyAndNoRoute bool) {
 		if s.openAPI.PluginHost != nil {
 			RegisterPluginHostRoutes(r.Group("/api/plugin/v1"), *s.openAPI.PluginHost)
 		}
+		if s.openAPI.PluginHostControl != nil {
+			RegisterPluginHostControlRoutes(r.Group("/api/plugin/v1/_host"), *s.openAPI.PluginHostControl)
+		}
 	}
 
 	if includeProxyAndNoRoute {

@@ -469,15 +469,26 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 	}
 
 	tokenProvider := spec.TokenProvider
-	if tokenProvider == nil && spec.OAuthClientID != "" && spec.OAuthClientSecret != "" {
+	if spec.OAuthClientID != "" && spec.OAuthClientSecret != "" {
 		tokenURL := spec.TokenURL
+		tokenHTTPClient := spec.GatewayClient
 		if tokenURL == "" && spec.GatewayURL != "" {
-			tokenURL = strings.TrimRight(spec.GatewayURL, "/") + "/oauth/token"
+			if strings.HasPrefix(spec.GatewayURL, "unix://") {
+				tokenURL = "http://unix/api/open/v1/oauth/token" //nolint:gosec // Unix socket OAuth token endpoint URL, not a credential
+				if tokenHTTPClient == nil {
+					tokenHTTPClient = newGatewayHTTPClient(spec.GatewayURL, defaultGatewayTimeout)
+				}
+			} else {
+				tokenURL = strings.TrimRight(spec.GatewayURL, "/") + "/api/open/v1/oauth/token"
+			}
+		} else if tokenHTTPClient == nil && strings.HasPrefix(spec.GatewayURL, "unix://") {
+			tokenHTTPClient = newGatewayHTTPClient(spec.GatewayURL, defaultGatewayTimeout)
 		}
 		tokenProvider = &OAuthTokenManager{
 			TokenURL:     tokenURL,
 			ClientID:     spec.OAuthClientID,
 			ClientSecret: spec.OAuthClientSecret,
+			HTTPClient:   tokenHTTPClient,
 		}
 	}
 

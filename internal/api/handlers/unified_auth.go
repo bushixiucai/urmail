@@ -34,6 +34,7 @@ type UnifiedAuthHandler struct {
 	Auth         *AuthHandler
 	Mailbox      *MailboxNativeHandler
 	AdminStore   middleware.AdminAccessStore
+	AuthPolicy   *AuthPolicyHookHandler
 	Secrets      SecretsBox
 	Issuer       string
 }
@@ -111,17 +112,22 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 				authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
 				return
 			}
-			h.revokeInboundSessions(authCtx, c)
-			mboxToken, csrfToken, issued := h.issueWorkspaceSession(c, tenantID, mailboxID, canonical, hash, password)
-			if !issued {
-				return
-			}
 
 			access, adminErr := h.resolveAdminForMailbox(authCtx, mailboxID, canonical)
 			if adminErr != nil {
 				authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 				return
 			}
+			if !h.evaluateBeforeLoginPolicy(ctx, c, tenantID, mailboxID, canonical, access) {
+				return
+			}
+
+			h.revokeInboundSessions(authCtx, c)
+			mboxToken, csrfToken, issued := h.issueWorkspaceSession(c, tenantID, mailboxID, canonical, hash, password)
+			if !issued {
+				return
+			}
+
 			if access == nil {
 				middleware.ClearAdminSessionCookie(c)
 				clearSieveCookie(c)
@@ -199,11 +205,57 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 		authError(c, http.StatusForbidden, "ADMIN_ACCESS_REQUIRED")
 		return
 	}
+	if !h.evaluateBeforeLoginPolicy(ctx, c, 1, 0, user.Email, access) {
+		return
+	}
 
 	h.revokeInboundSessions(authCtx, c)
 	middleware.ClearMailboxSessionCookie(c)
 	clearSieveCookie(c)
 	h.completeAdminEvaluation(authCtx, c, access, req.TOTPCode, "", "", user.Email, true)
+}
+
+func (h *UnifiedAuthHandler) evaluateBeforeLoginPolicy(
+	ctx context.Context,
+	c *gin.Context,
+	tenantID, mailboxID int64,
+	email string,
+	access *middleware.AdminAccess,
+) bool {
+	if h == nil || h.AuthPolicy == nil {
+		return true
+	}
+	// Super-Admin Anti-Lockout Redline (D-E06): never block super_admin accounts.
+	if access != nil && access.IsSuperAdmin {
+		return true
+	}
+	verdict := h.AuthPolicy.EvaluateBeforeLogin(ctx, AuthBeforeLoginInput{
+		Login:       email,
+		SourceIP:    c.ClientIP(),
+		Service:     "workspace",
+		Protocol:    "http",
+		BypassToken: c.GetHeader("X-Urmail-Admin-Bypass"),
+	})
+	switch verdict.Action {
+	case "deny":
+		detail := gin.H{"outcome": "failed", "reason": "AUTH_POLICY_DENIED"}
+		if mailboxID > 0 {
+			detail["mailbox_id"] = mailboxID
+		}
+		recordPlatformAudit(ctx, h.PlatformPool, c, tenantID, 0, "unified_login", "auth", email, detail)
+		authError(c, http.StatusForbidden, "AUTH_POLICY_DENIED")
+		return false
+	case "require_challenge":
+		detail := gin.H{"outcome": "failed", "reason": "AUTH_CHALLENGE_REQUIRED"}
+		if mailboxID > 0 {
+			detail["mailbox_id"] = mailboxID
+		}
+		recordPlatformAudit(ctx, h.PlatformPool, c, tenantID, 0, "unified_login", "auth", email, detail)
+		authError(c, http.StatusForbidden, "AUTH_CHALLENGE_REQUIRED")
+		return false
+	default:
+		return true
+	}
 }
 
 func (h *UnifiedAuthHandler) effectiveAdminStore() middleware.AdminAccessStore {

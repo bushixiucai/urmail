@@ -5,8 +5,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/pquerna/otp/totp"
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
@@ -409,6 +413,146 @@ func TestUnifiedLogin(t *testing.T) {
 		}
 		if sessions.created != 1 {
 			t.Fatalf("expected mailbox session created, got %d", sessions.created)
+		}
+	})
+
+	t.Run("auth.before_login@1 policy allow, deny, challenge, fail-open, and super_admin anti-lockout", func(t *testing.T) {
+		var policyAction string
+		var policyErr error
+		var hookCalls int
+		var lastHookReq plugingo.HookRequest
+
+		policyHandler := &AuthPolicyHookHandler{
+			PluginHostBaseURL: "http://plugin-host.invalid",
+			InternalSecret:    "sec-unified",
+			AdminBypassToken:  "bypass-unified",
+			HTTPClient: &http.Client{
+				Transport: proxyRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					hookCalls++
+					raw, _ := io.ReadAll(r.Body)
+					_ = json.Unmarshal(raw, &lastHookReq)
+					if policyErr != nil {
+						return nil, policyErr
+					}
+					respBytes, _ := json.Marshal(plugingo.HookPipelineResponse{
+						Action: policyAction,
+						Reason: "policy blocked",
+					})
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body:       io.NopCloser(bytes.NewReader(respBytes)),
+						Header:     make(http.Header),
+					}, nil
+				}),
+			},
+		}
+
+		sessions := &stubUnifiedMailboxSessions{}
+		authStore := &stubUnifiedAuthStore{
+			usersByID: map[int64]store.GetUserByIDRow{
+				5: {
+					ID:           5,
+					Email:        "admin@example.com",
+					PasswordHash: panelHash,
+					Status:       "active",
+					MfaEnabled:   false,
+				},
+			},
+		}
+		adminStore := &stubUnifiedAdminStore{
+			byMailbox: map[int64]*middleware.AdminAccess{
+				20: {UserID: 5, MailboxID: 20, RolePreset: rbac.PresetSuperAdmin, IsSuperAdmin: true, Permissions: rbac.AllPermissions(), DomainScope: rbac.DomainScopeAll},
+			},
+		}
+		h := &UnifiedAuthHandler{
+			Auth: &AuthHandler{Store: authStore, AdminStore: adminStore},
+			Mailbox: &MailboxNativeHandler{
+				Auth:     &stubUnifiedMailboxAuth{tenantID: 1, mailboxID: 10, address: "member@example.com", hash: mboxHash},
+				Sessions: sessions,
+				Vault:    webmail.NewMemoryVault(),
+			},
+			AdminStore: adminStore,
+			AuthPolicy: policyHandler,
+		}
+		r := gin.New()
+		h.RegisterRoutes(r)
+
+		doLogin := func(emailAddr, bypass string) *httptest.ResponseRecorder {
+			body, _ := json.Marshal(map[string]string{
+				"email":    emailAddr,
+				"password": "correct-horse-battery",
+			})
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/unified-login", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			if bypass != "" {
+				req.Header.Set("X-Urmail-Admin-Bypass", bypass)
+			}
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			return w
+		}
+
+		// 1. Allow -> 200 and metadata carries service=workspace, protocol=http.
+		policyAction = "allow"
+		policyErr = nil
+		wAllow := doLogin("member@example.com", "")
+		if wAllow.Code != http.StatusOK {
+			t.Fatalf("expected 200 on allow, got %d: %s", wAllow.Code, wAllow.Body.String())
+		}
+		if lastHookReq.Metadata["service"] != "workspace" || lastHookReq.Metadata["protocol"] != "http" {
+			t.Fatalf("expected workspace/http metadata, got %+v", lastHookReq.Metadata)
+		}
+
+		// 2. Deny -> 403 AUTH_POLICY_DENIED, no new session.
+		beforeSessions := sessions.created
+		policyAction = "deny"
+		wDeny := doLogin("member@example.com", "")
+		if wDeny.Code != http.StatusForbidden || !strings.Contains(wDeny.Body.String(), "AUTH_POLICY_DENIED") {
+			t.Fatalf("expected 403 AUTH_POLICY_DENIED, got %d: %s", wDeny.Code, wDeny.Body.String())
+		}
+		if sessions.created != beforeSessions {
+			t.Fatalf("denied login must not create mailbox session")
+		}
+
+		// 3. Require challenge -> 403 AUTH_CHALLENGE_REQUIRED, no new session.
+		policyAction = "require_challenge"
+		wChall := doLogin("member@example.com", "")
+		if wChall.Code != http.StatusForbidden || !strings.Contains(wChall.Body.String(), "AUTH_CHALLENGE_REQUIRED") {
+			t.Fatalf("expected 403 AUTH_CHALLENGE_REQUIRED, got %d: %s", wChall.Code, wChall.Body.String())
+		}
+		if sessions.created != beforeSessions {
+			t.Fatalf("challenged login must not create mailbox session")
+		}
+
+		// 4. Bypass header -> 200 even when plugin host would deny.
+		policyAction = "deny"
+		callsBeforeBypass := hookCalls
+		wBypass := doLogin("member@example.com", "bypass-unified")
+		if wBypass.Code != http.StatusOK {
+			t.Fatalf("expected 200 with bypass token, got %d: %s", wBypass.Code, wBypass.Body.String())
+		}
+		if hookCalls != callsBeforeBypass {
+			t.Fatalf("bypass token must skip plugin host call")
+		}
+
+		// 5. Fail-open -> 200 on plugin host transport error.
+		policyErr = errors.New("plugin host down")
+		wFailOpen := doLogin("member@example.com", "")
+		if wFailOpen.Code != http.StatusOK {
+			t.Fatalf("expected 200 fail-open, got %d: %s", wFailOpen.Code, wFailOpen.Body.String())
+		}
+
+		// 6. Super-admin anti-lockout -> never calls plugin host and succeeds even when policyAction=deny.
+		policyErr = nil
+		policyAction = "deny"
+		h.Mailbox.Auth = &stubUnifiedMailboxAuth{tenantID: 1, mailboxID: 20, address: "admin@example.com", hash: mboxHash}
+		callsBeforeAdmin := hookCalls
+		wAdmin := doLogin("admin@example.com", "")
+		if wAdmin.Code != http.StatusOK {
+			t.Fatalf("expected 200 for super_admin anti-lockout, got %d: %s", wAdmin.Code, wAdmin.Body.String())
+		}
+		if hookCalls != callsBeforeAdmin {
+			t.Fatalf("super_admin login must never call plugin host")
 		}
 	})
 }

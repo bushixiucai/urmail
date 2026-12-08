@@ -123,3 +123,44 @@ func TestHealthcheckBinaryProbe(t *testing.T) {
 		t.Fatalf("binary healthcheck vs dead port rc=%d, want 1", rc)
 	}
 }
+
+func TestInboundListenAddrAndHealthcheck(t *testing.T) {
+	t.Setenv("URMAIL_MILTER_LISTEN", "")
+	if got := inboundListenAddr(); got != "0.0.0.0:12302" {
+		t.Fatalf("default inboundListenAddr() = %q, want 0.0.0.0:12302", got)
+	}
+	t.Setenv("URMAIL_MILTER_LISTEN", "127.0.0.1:19999")
+	if got := inboundListenAddr(); got != "127.0.0.1:19999" {
+		t.Fatalf("override inboundListenAddr() = %q, want 127.0.0.1:19999", got)
+	}
+
+	reserve, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := reserve.Addr().String()
+	_ = reserve.Close()
+
+	srv := newInboundServer(addr, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = srv.ListenAndServe(ctx) }()
+
+	dialer := &net.Dialer{Timeout: time.Second}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		conn, dialErr := dialer.DialContext(t.Context(), "tcp", addr)
+		if dialErr == nil {
+			_ = conn.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("inbound server never became dialable on %s: %v", addr, dialErr)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	if err := runHealthcheck(addr); err != nil {
+		t.Fatalf("healthcheck against inbound milter failed: %v", err)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"sort"
 	"strconv"
@@ -42,6 +43,12 @@ type IncompatibleStatusReporter interface {
 	ReportIncompatible(ctx context.Context, pluginID string, report contracts.CompatibilityReport) error
 }
 
+// PluginChangeWatcher is an optional PluginSource extension that pushes
+// hot-reload notifications (e.g. via SSE) without direct PostgreSQL access.
+type PluginChangeWatcher interface {
+	WatchChanges(ctx context.Context, notifyCh chan<- struct{})
+}
+
 // SecretDecryptor decrypts encrypted plugin config or OAuth client secrets.
 type SecretDecryptor interface {
 	Decrypt(ciphertext []byte) ([]byte, error)
@@ -71,6 +78,7 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 			p.active_version,
 			pkg.digest,
 			pkg.package_bytes,
+			COALESCE((p.manifest->>'schema_version')::int, 0),
 			COALESCE(p.approved_hosts, '{}'),
 			COALESCE(p.approved_host_capabilities, '{}'),
 			COALESCE(p.domain_scope, 'all'),
@@ -113,6 +121,7 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 			version          string
 			digest           string
 			pkgBytes         []byte
+			schemaVersion    int
 			approvedHosts    []string
 			approvedHostCaps []string
 			domainScope      string
@@ -126,6 +135,7 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 			&version,
 			&digest,
 			&pkgBytes,
+			&schemaVersion,
 			&approvedHosts,
 			&approvedHostCaps,
 			&domainScope,
@@ -136,8 +146,10 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 		); err != nil {
 			return nil, err
 		}
-		if len(approvedHostCaps) == 0 {
+		if schemaVersion < 3 && len(approvedHostCaps) == 0 {
 			approvedHostCaps = nil
+		} else if schemaVersion >= 3 && approvedHostCaps == nil {
+			approvedHostCaps = []string{}
 		}
 
 		var approvedHooks []ApprovedHookSpec
@@ -216,12 +228,33 @@ func extractExplicitAllowedOrigins(configJSON []byte) []string {
 	}
 	allowPrivate, _ := cfg["allow_private_endpoint"].(bool)
 	if !allowPrivate {
+		allowPrivate, _ = cfg["allow_private_endpoints"].(bool)
+	}
+	if !allowPrivate {
 		return nil
 	}
 	seen := make(map[string]struct{})
 	addOrigin := func(raw string) {
 		if origin, ok := normalizeOrigin(raw); ok {
 			seen[origin] = struct{}{}
+			return
+		}
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		lower := strings.ToLower(trimmed)
+		if strings.HasPrefix(lower, "imap://") || strings.HasPrefix(lower, "imaps://") ||
+			strings.HasPrefix(lower, "smtp://") || strings.HasPrefix(lower, "smtps://") {
+			seen[strings.TrimRight(lower, "/")] = struct{}{}
+			return
+		}
+		if host, port, err := net.SplitHostPort(trimmed); err == nil && host != "" && port != "" {
+			seen[net.JoinHostPort(strings.ToLower(strings.Trim(host, "[]")), port)] = struct{}{}
+			return
+		}
+		if !strings.ContainsAny(trimmed, " /:@") {
+			seen[strings.ToLower(strings.Trim(trimmed, "[]"))] = struct{}{}
 		}
 	}
 	if ep, ok := cfg["endpoint"].(string); ok {
@@ -236,6 +269,22 @@ func extractExplicitAllowedOrigins(configJSON []byte) []string {
 			}
 		}
 	}
+	if accts, ok := cfg["accounts"].([]any); ok {
+		for _, item := range accts {
+			switch v := item.(type) {
+			case string:
+				addOrigin(v)
+			case map[string]any:
+				for _, k := range []string{"endpoint", "url", "host"} {
+					if s, ok := v[k].(string); ok {
+						addOrigin(s)
+					}
+				}
+				addHostWithPort(addOrigin, v, "imap_host", "imap_port")
+				addHostWithPort(addOrigin, v, "smtp_host", "smtp_port")
+			}
+		}
+	}
 	if len(seen) == 0 {
 		return nil
 	}
@@ -245,6 +294,19 @@ func extractExplicitAllowedOrigins(configJSON []byte) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func addHostWithPort(add func(string), obj map[string]any, hostKey, portKey string) {
+	host, _ := obj[hostKey].(string)
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return
+	}
+	if portNum, ok := obj[portKey].(float64); ok && portNum > 0 && portNum <= 65535 {
+		add(net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(int(portNum))))
+		return
+	}
+	add(host)
 }
 
 func normalizeOrigin(raw string) (string, bool) {
@@ -423,7 +485,9 @@ func (w *Watcher) Run(ctx context.Context) {
 	}
 
 	notifyCh := make(chan struct{}, 1)
-	if w.pool != nil {
+	if cw, ok := w.source.(PluginChangeWatcher); ok {
+		go cw.WatchChanges(ctx, notifyCh)
+	} else if w.pool != nil {
 		go w.listenLoop(ctx, notifyCh)
 	}
 

@@ -251,17 +251,24 @@ func runSign() error {
 	return nil
 }
 
-// runInbound runs the inbound plugin/before-store milter until SIGTERM/SIGINT.
-func runInbound() error {
-	listen := os.Getenv("URMAIL_INBOUND_MILTER_LISTEN")
-	if listen == "" {
-		listen = "127.0.0.1:12303"
+func inboundListenAddr() string {
+	if listen := strings.TrimSpace(os.Getenv("URMAIL_MILTER_LISTEN")); listen != "" {
+		return listen
 	}
-	server := &mailspam.Server{
+	return "0.0.0.0:12302"
+}
+
+func newInboundServer(listen string, hooks PluginHookInvoker) *mailspam.Server {
+	return &mailspam.Server{
 		Addr:    listen,
-		Handler: &inboundHandler{hooks: newPluginHookClientFromEnv()},
+		Handler: &inboundHandler{hooks: hooks},
 		Config:  mailspam.MilterConfig{DenyActions: true},
 	}
+}
+
+// runInbound runs the inbound plugin/before-store milter until SIGTERM/SIGINT.
+func runInbound() error {
+	server := newInboundServer(inboundListenAddr(), newPluginHookClientFromEnv())
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := server.ListenAndServe(ctx); err != nil && ctx.Err() == nil {

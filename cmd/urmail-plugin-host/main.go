@@ -50,10 +50,25 @@ func run() int {
 	defer stop()
 
 	var (
-		pool     *pgxpool.Pool
-		pgSource *pluginhost.PGPluginSource
+		pool            *pgxpool.Pool
+		source          pluginhost.PluginSource
+		statusReporter  pluginhost.StatusReporter
+		safeModeChecker pluginhost.SafeModeChecker
 	)
-	if *databaseURL != "" {
+	if gw := strings.TrimSpace(*gatewayURL); gw != "" {
+		httpSource := &pluginhost.HTTPPluginSource{
+			GatewayURL:      gw,
+			InternalSecret:  *internalSecret,
+			ProxyURL:        *proxyURL,
+			CoreVersion:     version,
+			DefaultEventSec: []byte(*internalSecret),
+			Logger:          logger,
+		}
+		source = httpSource
+		statusReporter = httpSource
+		safeModeChecker = httpSource
+		logger.Info("using HTTPPluginSource", "gateway_url", gw)
+	} else if *databaseURL != "" {
 		pool, err = pgxpool.New(ctx, *databaseURL)
 		if err != nil {
 			logger.Error("failed to connect to PostgreSQL", "error", err)
@@ -72,7 +87,7 @@ func run() int {
 			decryptor = pepperConfigDecryptor{pepper: configPepper}
 		}
 
-		pgSource = &pluginhost.PGPluginSource{
+		pgSource := &pluginhost.PGPluginSource{
 			Pool:            pool,
 			GatewayURL:      *gatewayURL,
 			ProxyURL:        *proxyURL,
@@ -81,14 +96,18 @@ func run() int {
 			CoreVersion:     version,
 			Logger:          logger,
 		}
+		source = pgSource
+		statusReporter = pgSource
+		safeModeChecker = pgSource
+		logger.Info("using PGPluginSource")
 	}
 
 	var statusCB pluginhost.StatusChangeCallback
-	if pgSource != nil {
+	if statusReporter != nil {
 		statusCB = func(pluginID, status, lastError string) {
 			repCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if repErr := pgSource.ReportStatus(repCtx, pluginID, status, lastError); repErr != nil {
+			if repErr := statusReporter.ReportStatus(repCtx, pluginID, status, lastError); repErr != nil {
 				logger.Warn("failed to persist plugin status", "plugin_id", pluginID, "status", status, "error", repErr)
 			}
 		}
@@ -96,19 +115,19 @@ func run() int {
 
 	manager := pluginhost.NewHostManager(logger, statusCB)
 	defer manager.Close(context.Background())
-	if pgSource != nil {
-		manager.SetSafeModeChecker(pgSource)
+	if safeModeChecker != nil {
+		manager.SetSafeModeChecker(safeModeChecker)
 	}
 
 	scheduler := pluginhost.NewScheduler(manager, logger)
 	scheduler.Start(ctx)
 	defer scheduler.Stop()
 
-	if pgSource != nil {
-		watcher := pluginhost.NewWatcher(pgSource, pool, manager, scheduler, reconcileInterval, logger)
+	if source != nil {
+		watcher := pluginhost.NewWatcher(source, pool, manager, scheduler, reconcileInterval, logger)
 		go watcher.Run(ctx)
 	} else {
-		logger.Warn("URMAIL_DATABASE_URL not set; running without PostgreSQL plugin watcher")
+		logger.Warn("neither URMAIL_GATEWAY_URL nor URMAIL_DATABASE_URL is set; running without plugin watcher")
 	}
 
 	srv := pluginhost.NewServer(manager, pluginhost.ServerConfig{

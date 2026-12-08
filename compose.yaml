@@ -82,6 +82,7 @@ services:
       URMAIL_GATEWAY_PLUGIN_SOCKET: /run/urmail/gateway-plugin.sock
       URMAIL_PLUGIN_HOST_URL: ${URMAIL_PLUGIN_HOST_URL:-http://127.0.0.1:18082}
       URMAIL_PLUGIN_INTERNAL_SECRET: ${URMAIL_PLUGIN_INTERNAL_SECRET:-}
+      URMAIL_INBOUND_PLUGIN_MILTER_ADDR: ${URMAIL_INBOUND_PLUGIN_MILTER_ADDR:-}
       URMAIL_API_KEY_PEPPER: ${URMAIL_API_KEY_PEPPER:-}
       URMAIL_PRINCIPAL_SECRET: ${URMAIL_PRINCIPAL_SECRET:-}
       URMAIL_APP_NAME: ${URMAIL_APP_NAME:-urMail}
@@ -181,14 +182,11 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
-      pg:
+      urmaild:
         condition: service_healthy
     environment:
       URMAIL_PLUGIN_HOST_LISTEN: ${URMAIL_PLUGIN_HOST_LISTEN:-:18082}
       URMAIL_GATEWAY_URL: ${URMAIL_GATEWAY_URL:-unix:///run/urmail/gateway-plugin.sock}
-      URMAIL_DATABASE_URL: postgres://urmail_app:${URMAIL_PG_APP_PASSWORD}@pg:5432/${URMAIL_PG_DB:-urmail}?sslmode=disable
-      URMAIL_PRINCIPAL_SECRET: ${URMAIL_PRINCIPAL_SECRET:-}
-      URMAIL_API_KEY_PEPPER: ${URMAIL_API_KEY_PEPPER:-}
       URMAIL_PLUGIN_HOST_URL: http://127.0.0.1:${URMAIL_PLUGIN_HOST_PORT:-18082}
       URMAIL_PLUGIN_INTERNAL_SECRET: ${URMAIL_PLUGIN_INTERNAL_SECRET:-}
       URMAIL_OUTBOUND_PROXY_URL: ${URMAIL_OUTBOUND_PROXY_URL:-}
@@ -213,6 +211,8 @@ services:
     # loopback binding; no public exposure.
     ports:
       - "127.0.0.1:${URMAIL_SIGNER_PORT:-12301}:12301"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     healthcheck:
       test: ["CMD", "urmail-milter", "healthcheck"]
       interval: 30s
@@ -223,11 +223,34 @@ services:
       URMAIL_DKIM_KEY_DIR: /srv/urmail/dkim/keys
       URMAIL_DKIM_SELECTOR: mail
       URMAIL_SENDER_LOGIN_MAP: /srv/urmail/config/postfix/urmail/sender_login.map
+      URMAIL_PLUGIN_HOST_URL: ${URMAIL_PLUGIN_HOST_URL:-http://host.docker.internal:${URMAIL_PLUGIN_HOST_PORT:-18082}}
+      URMAIL_PLUGIN_INTERNAL_SECRET: ${URMAIL_PLUGIN_INTERNAL_SECRET:-}
     volumes:
       # DKIM keys are operator-provisioned on the host (OpenDKIM-compatible
       # layout), read-only: the signer never mutates key material.
       - ${URMAIL_DKIM_KEY_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/dkim/keys}:/srv/urmail/dkim/keys:ro
       - ${URMAIL_DATA_ROOT:-./data}/config/postfix:/srv/urmail/config/postfix:ro
+
+  # 入站插件 milter（plugins profile）：仅监听宿主回环 127.0.0.1:12302。
+  urmail-milter-inbound:
+    image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
+    logging: *default-logging
+    profiles: ["plugins"]
+    command: ["urmail-milter", "inbound"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${URMAIL_INBOUND_MILTER_PORT:-12302}:12302"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "urmail-milter", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    environment:
+      URMAIL_MILTER_LISTEN: 0.0.0.0:12302
+      URMAIL_PLUGIN_HOST_URL: ${URMAIL_PLUGIN_HOST_URL:-http://host.docker.internal:${URMAIL_PLUGIN_HOST_PORT:-18082}}
+      URMAIL_PLUGIN_INTERNAL_SECRET: ${URMAIL_PLUGIN_INTERNAL_SECRET:-}
 
   # 垃圾判定 milter（§1.1）：需要 urmail-milter spam 二进制；当前 urmaild 进程
   # 内嵌 loopback 版本（main.go spamMilter），独立服务待二进制拆出后启用。

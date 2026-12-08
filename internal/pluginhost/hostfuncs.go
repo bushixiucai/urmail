@@ -194,10 +194,14 @@ func (e *HostEnv) gatewayClient() *http.Client {
 	if e.GatewayClient != nil {
 		return e.GatewayClient
 	}
-	if strings.HasPrefix(e.GatewayURL, "unix://") {
-		sockPath := strings.TrimPrefix(e.GatewayURL, "unix://")
+	return newGatewayHTTPClient(e.GatewayURL, defaultGatewayTimeout)
+}
+
+func newGatewayHTTPClient(gatewayURL string, timeout time.Duration) *http.Client {
+	if strings.HasPrefix(gatewayURL, "unix://") {
+		sockPath := strings.TrimPrefix(gatewayURL, "unix://")
 		return &http.Client{
-			Timeout: defaultGatewayTimeout,
+			Timeout: timeout,
 			Transport: &http.Transport{
 				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 					return (&net.Dialer{}).DialContext(ctx, "unix", sockPath)
@@ -205,7 +209,7 @@ func (e *HostEnv) gatewayClient() *http.Client {
 			},
 		}
 	}
-	return &http.Client{Timeout: defaultGatewayTimeout}
+	return &http.Client{Timeout: timeout}
 }
 
 func (e *HostEnv) outboundClient(timeout time.Duration) (*http.Client, error) {

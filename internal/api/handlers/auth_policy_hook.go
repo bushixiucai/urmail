@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"io"
@@ -24,6 +25,23 @@ type AuthPolicyHookHandler struct {
 	InternalSecret    string
 	AdminBypassToken  string
 	HTTPClient        *http.Client
+}
+
+// AuthBeforeLoginInput is the normalized login context evaluated against
+// auth.before_login@1 plugins.
+type AuthBeforeLoginInput struct {
+	Login       string
+	SourceIP    string
+	Service     string
+	Protocol    string
+	BypassToken string
+}
+
+// AuthBeforeLoginVerdict is the normalized policy outcome returned by
+// EvaluateBeforeLogin.
+type AuthBeforeLoginVerdict struct {
+	Action string // "allow", "deny", "require_challenge"
+	Reason string
 }
 
 type dovecotAuthPolicyRequest struct {
@@ -65,6 +83,91 @@ func (h *AuthPolicyHookHandler) pluginHostBaseURL() string {
 	return defaultBridgePluginHostURL
 }
 
+// EvaluateBeforeLogin evaluates a login attempt against auth.before_login@1
+// plugins, enforcing console/bypass anti-lockout rules and fail-open transport.
+func (h *AuthPolicyHookHandler) EvaluateBeforeLogin(ctx context.Context, input AuthBeforeLoginInput) AuthBeforeLoginVerdict {
+	if h == nil {
+		return AuthBeforeLoginVerdict{Action: "allow"}
+	}
+
+	// Super-Admin Anti-Lockout Redline (D-E06): never block /console admin /login
+	// or requests presenting a valid URMAIL_ADMIN_BYPASS_TOKEN.
+	if strings.EqualFold(strings.TrimSpace(input.Service), "console") {
+		return AuthBeforeLoginVerdict{Action: "allow"}
+	}
+	if bypass := h.adminBypassToken(); bypass != "" {
+		gotBypass := strings.TrimSpace(input.BypassToken)
+		if gotBypass != "" && subtle.ConstantTimeCompare([]byte(gotBypass), []byte(bypass)) == 1 {
+			return AuthBeforeLoginVerdict{Action: "allow"}
+		}
+	}
+
+	hookReq := plugingo.HookRequest{
+		Stage:      authBeforeLoginStage,
+		Domain:     domainFromEmail(input.Login),
+		ClientAddr: strings.TrimSpace(input.SourceIP),
+		SASLUser:   strings.TrimSpace(input.Login),
+		Metadata: map[string]any{
+			"service":  strings.TrimSpace(input.Service),
+			"protocol": strings.TrimSpace(input.Protocol),
+		},
+	}
+	payload, err := json.Marshal(hookReq)
+	if err != nil {
+		return AuthBeforeLoginVerdict{Action: "allow"}
+	}
+
+	targetURL := h.pluginHostBaseURL() + "/_internal/hooks/" + authBeforeLoginStage
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
+	if err != nil {
+		return AuthBeforeLoginVerdict{Action: "allow"}
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if h.InternalSecret != "" {
+		httpReq.Header.Set("X-Internal-Secret", h.InternalSecret)
+		httpReq.Header.Set("X-Urmail-Internal-Secret", h.InternalSecret)
+	}
+
+	resp, err := h.httpClient().Do(httpReq) //nolint:gosec // G704: targetURL is operator-configured PluginHostBaseURL.
+	if err != nil {
+		// Fail-open default on transport/host error.
+		return AuthBeforeLoginVerdict{Action: "allow"}
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return AuthBeforeLoginVerdict{Action: "allow"}
+	}
+
+	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return AuthBeforeLoginVerdict{Action: "allow"}
+	}
+
+	var hookResp plugingo.HookPipelineResponse
+	if err := json.Unmarshal(rawResp, &hookResp); err != nil {
+		return AuthBeforeLoginVerdict{Action: "allow"}
+	}
+
+	switch strings.ToLower(strings.TrimSpace(hookResp.Action)) {
+	case "deny":
+		reason := strings.TrimSpace(hookResp.Reason)
+		if reason == "" {
+			reason = "authentication denied"
+		}
+		return AuthBeforeLoginVerdict{Action: "deny", Reason: reason}
+	case "require_challenge":
+		reason := strings.TrimSpace(hookResp.Reason)
+		if reason == "" {
+			reason = "approval challenge required"
+		}
+		return AuthBeforeLoginVerdict{Action: "require_challenge", Reason: reason}
+	default:
+		// allow, continue, or safe-mode fallback -> allow
+		return AuthBeforeLoginVerdict{Action: "allow"}
+	}
+}
+
 // Handle evaluates Dovecot auth-policy requests against auth.before_login@1 plugins.
 func (h *AuthPolicyHookHandler) Handle(c *gin.Context) {
 	if !h.verifyInternalSecret(c) {
@@ -87,84 +190,18 @@ func (h *AuthPolicyHookHandler) Handle(c *gin.Context) {
 		}
 	}
 
-	// Super-Admin Anti-Lockout Redline (D-E06): never block /console admin /login
-	// or requests presenting a valid URMAIL_ADMIN_BYPASS_TOKEN.
-	if strings.EqualFold(strings.TrimSpace(req.Service), "console") {
-		c.JSON(http.StatusOK, gin.H{"status": 0})
-		return
-	}
-	if bypass := h.adminBypassToken(); bypass != "" {
-		gotBypass := strings.TrimSpace(c.GetHeader("X-Urmail-Admin-Bypass"))
-		if gotBypass != "" && subtle.ConstantTimeCompare([]byte(gotBypass), []byte(bypass)) == 1 {
-			c.JSON(http.StatusOK, gin.H{"status": 0})
-			return
-		}
-	}
+	verdict := h.EvaluateBeforeLogin(c.Request.Context(), AuthBeforeLoginInput{
+		Login:       req.Login,
+		SourceIP:    req.SourceIP,
+		Service:     req.Service,
+		Protocol:    req.Protocol,
+		BypassToken: c.GetHeader("X-Urmail-Admin-Bypass"),
+	})
 
-	hookReq := plugingo.HookRequest{
-		Stage:      authBeforeLoginStage,
-		Domain:     domainFromEmail(req.Login),
-		ClientAddr: strings.TrimSpace(req.SourceIP),
-		SASLUser:   strings.TrimSpace(req.Login),
-		Metadata: map[string]any{
-			"service":  strings.TrimSpace(req.Service),
-			"protocol": strings.TrimSpace(req.Protocol),
-		},
-	}
-	payload, err := json.Marshal(hookReq)
-	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"status": 0})
-		return
-	}
-
-	targetURL := h.pluginHostBaseURL() + "/_internal/hooks/" + authBeforeLoginStage
-	httpReq, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, targetURL, bytes.NewReader(payload))
-	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"status": 0})
-		return
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	if h.InternalSecret != "" {
-		httpReq.Header.Set("X-Internal-Secret", h.InternalSecret)
-		httpReq.Header.Set("X-Urmail-Internal-Secret", h.InternalSecret)
-	}
-
-	resp, err := h.httpClient().Do(httpReq)
-	if err != nil {
-		// Fail-open default on transport/host error.
-		c.JSON(http.StatusOK, gin.H{"status": 0})
-		return
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		c.JSON(http.StatusOK, gin.H{"status": 0})
-		return
-	}
-
-	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"status": 0})
-		return
-	}
-
-	var hookResp plugingo.HookPipelineResponse
-	if err := json.Unmarshal(rawResp, &hookResp); err != nil {
-		c.JSON(http.StatusOK, gin.H{"status": 0})
-		return
-	}
-
-	switch strings.ToLower(strings.TrimSpace(hookResp.Action)) {
-	case "deny":
-		reason := strings.TrimSpace(hookResp.Reason)
-		if reason == "" {
-			reason = "authentication denied"
-		}
-		c.JSON(http.StatusOK, gin.H{"status": -1, "msg": reason})
-	case "require_challenge":
-		c.JSON(http.StatusOK, gin.H{"status": -1, "msg": "approval challenge required"})
+	switch verdict.Action {
+	case "deny", "require_challenge":
+		c.JSON(http.StatusOK, gin.H{"status": -1, "msg": verdict.Reason})
 	default:
-		// allow, continue, or safe-mode fallback -> allow
 		c.JSON(http.StatusOK, gin.H{"status": 0})
 	}
 }

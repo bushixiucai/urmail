@@ -159,3 +159,57 @@ func TestAuthPolicyHookSafeModeFallbackAndAntiLockout(t *testing.T) {
 		t.Fatalf("expected plugin host to be called on normal imap request")
 	}
 }
+
+func TestEvaluateBeforeLoginDirect(t *testing.T) {
+	var action string
+	h := &AuthPolicyHookHandler{
+		PluginHostBaseURL: "http://plugin-host.invalid",
+		InternalSecret:    "sec-auth",
+		AdminBypassToken:  "bypass-direct",
+		HTTPClient: &http.Client{
+			Transport: proxyRoundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				if action == "error" {
+					return nil, errors.New("boom")
+				}
+				respBytes, _ := json.Marshal(plugingo.HookPipelineResponse{Action: action, Reason: "blocked by policy"})
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(bytes.NewReader(respBytes)),
+					Header:     make(http.Header),
+				}, nil
+			}),
+		},
+	}
+
+	action = "allow"
+	if v := h.EvaluateBeforeLogin(context.Background(), AuthBeforeLoginInput{Login: "alice@example.com", Service: "workspace", Protocol: "http"}); v.Action != "allow" {
+		t.Fatalf("expected allow, got %+v", v)
+	}
+
+	action = "deny"
+	if v := h.EvaluateBeforeLogin(context.Background(), AuthBeforeLoginInput{Login: "alice@example.com", Service: "workspace", Protocol: "http"}); v.Action != "deny" || v.Reason != "blocked by policy" {
+		t.Fatalf("expected deny, got %+v", v)
+	}
+
+	action = "require_challenge"
+	if v := h.EvaluateBeforeLogin(context.Background(), AuthBeforeLoginInput{Login: "alice@example.com", Service: "workspace", Protocol: "http"}); v.Action != "require_challenge" {
+		t.Fatalf("expected require_challenge, got %+v", v)
+	}
+
+	// Console bypasses even when plugin host would deny.
+	action = "deny"
+	if v := h.EvaluateBeforeLogin(context.Background(), AuthBeforeLoginInput{Login: "admin@example.com", Service: "console", Protocol: "http"}); v.Action != "allow" {
+		t.Fatalf("expected console bypass allow, got %+v", v)
+	}
+
+	// Valid bypass token bypasses even when plugin host would deny.
+	if v := h.EvaluateBeforeLogin(context.Background(), AuthBeforeLoginInput{Login: "alice@example.com", Service: "workspace", Protocol: "http", BypassToken: "bypass-direct"}); v.Action != "allow" {
+		t.Fatalf("expected token bypass allow, got %+v", v)
+	}
+
+	// Fail-open on transport error.
+	action = "error"
+	if v := h.EvaluateBeforeLogin(context.Background(), AuthBeforeLoginInput{Login: "alice@example.com", Service: "workspace", Protocol: "http"}); v.Action != "allow" {
+		t.Fatalf("expected fail-open allow, got %+v", v)
+	}
+}
