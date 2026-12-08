@@ -20,9 +20,25 @@ const authMock = vi.hoisted(() => ({
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string, opts?: { defaultValue?: string; name?: string }) => {
+    t: (
+      key: string,
+      opts?: {
+        defaultValue?: string;
+        name?: string;
+        version?: string;
+        time?: string;
+        synced?: number;
+        failed?: number;
+      },
+    ) => {
       let text = opts?.defaultValue ?? key;
       if (opts?.name) text = text.replace("{{name}}", opts.name);
+      if (opts?.version) text = text.replace("{{version}}", opts.version);
+      if (opts?.time) text = text.replace("{{time}}", opts.time);
+      if (opts?.synced !== undefined)
+        text = text.replace("{{synced}}", String(opts.synced));
+      if (opts?.failed !== undefined)
+        text = text.replace("{{failed}}", String(opts.failed));
       return text;
     },
   }),
@@ -102,6 +118,16 @@ describe("AppearancePage & ThemesCatalogTab", () => {
         status: "running",
         manifest: { name: "Nord Skin" },
       },
+      {
+        id: "frost",
+        theme_type: "skin",
+        active_version: "1.3.0",
+        publisher: "urmail-official",
+        is_builtin: false,
+        auto_update: false,
+        status: "running",
+        manifest: { name: "Frost" },
+      },
     ];
 
     mockedRequest.mockImplementation(
@@ -117,6 +143,7 @@ describe("AppearancePage & ThemesCatalogTab", () => {
         }
         if (url === "/api/open/v1/catalog/entries?kind=theme") {
           return {
+            last_synced_at: "2026-12-08T08:00:00Z",
             entries: [
               {
                 id: "tokyo-night",
@@ -136,6 +163,16 @@ describe("AppearancePage & ThemesCatalogTab", () => {
                 publisher: "urmail-official",
                 version: "1.3.0",
                 description: "Arctic theme",
+                compatible: true,
+              },
+              {
+                id: "frost",
+                name: "Frost",
+                kind: "theme",
+                theme_type: "skin",
+                publisher: "urmail-official",
+                version: "1.1.1",
+                description: "Crisp light theme",
                 compatible: true,
               },
               {
@@ -170,11 +207,15 @@ describe("AppearancePage & ThemesCatalogTab", () => {
           ];
           return { ok: true };
         }
-        if (url === "/api/open/v1/plugins/catalog-sources") {
-          return [{ id: 1, enabled: true }];
-        }
-        if (url === "/api/open/v1/plugins/catalog-sources/1/sync") {
-          return { ok: true };
+        if (
+          url === "/api/open/v1/catalog/sync-all" &&
+          init?.method === "POST"
+        ) {
+          return {
+            synced: 1,
+            failed: 0,
+            last_synced_at: "2026-12-08T08:30:00Z",
+          };
         }
         return {};
       },
@@ -204,6 +245,14 @@ describe("AppearancePage & ThemesCatalogTab", () => {
     // Nord Skin is installed at 1.0.0 while catalog has 1.3.0 -> shows 升级
     expect(screen.getByRole("button", { name: "升级" })).toBeTruthy();
 
+    // Frost is installed at 1.3.0 while catalog has 1.1.1 -> shows 已安装更高版本 (v1.3.0)
+    expect(
+      screen.getByRole("button", { name: "已安装更高版本 (v1.3.0)" }),
+    ).toBeTruthy();
+
+    // Last synced timestamp is rendered
+    expect(screen.getByText(/上次同步：/)).toBeTruthy();
+
     // Install Tokyo Night (triggers StepUpDialog)
     const installBtns = screen.getAllByRole("button", { name: "安装主题" });
     fireEvent.click(installBtns[0]);
@@ -231,7 +280,7 @@ describe("AppearancePage & ThemesCatalogTab", () => {
     fireEvent.click(screen.getByRole("button", { name: "同步目录" }));
     await waitFor(() => {
       expect(mockedRequest).toHaveBeenCalledWith(
-        "/api/open/v1/plugins/catalog-sources/1/sync",
+        "/api/open/v1/catalog/sync-all",
         expect.objectContaining({ method: "POST" }),
       );
     });

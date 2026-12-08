@@ -49,16 +49,44 @@ export async function ackSafeMode(
   );
 }
 
-export async function listCatalogEntries(
-  kind = "plugin",
-): Promise<CatalogPluginEntry[]> {
+export interface CatalogSyncAllResult {
+  synced: number;
+  failed: number;
+  last_synced_at?: string;
+}
+
+export async function listCatalogEntriesWithMeta(kind = "plugin"): Promise<{
+  entries: CatalogPluginEntry[];
+  last_synced_at?: string;
+}> {
   const res = await request<
     | CatalogPluginEntry[]
-    | { entries?: CatalogPluginEntry[]; items?: CatalogPluginEntry[] }
+    | {
+        entries?: CatalogPluginEntry[];
+        items?: CatalogPluginEntry[];
+        last_synced_at?: string;
+      }
   >(`/api/open/v1/catalog/entries?kind=${encodeURIComponent(kind)}`, {
     cache: "no-store",
   });
-  return extractCatalogPluginEntries(res);
+  return {
+    entries: extractCatalogPluginEntries(res),
+    last_synced_at: Array.isArray(res) ? undefined : res?.last_synced_at,
+  };
+}
+
+export async function listCatalogEntries(
+  kind = "plugin",
+): Promise<CatalogPluginEntry[]> {
+  const { entries } = await listCatalogEntriesWithMeta(kind);
+  return entries;
+}
+
+export async function syncAllCatalogSources(): Promise<CatalogSyncAllResult> {
+  return request<CatalogSyncAllResult>("/api/open/v1/catalog/sync-all", {
+    method: "POST",
+    body: {},
+  });
 }
 
 export async function listCatalogUpdates(): Promise<CatalogUpdateRecord[]> {

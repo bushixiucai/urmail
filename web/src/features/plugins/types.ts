@@ -45,6 +45,7 @@ export interface ExtendedPluginManifest extends PluginManifest {
 
 export interface ExtendedPluginRecord extends Omit<PluginRecord, "manifest"> {
   manifest?: ExtendedPluginManifest;
+  install_source?: string;
 }
 
 export interface UpgradePreflightReport {
@@ -190,4 +191,21 @@ export function encodeArrayBufferToBase64(buffer: ArrayBuffer): string {
     binary += String.fromCharCode(...chunk);
   }
   return btoa(binary);
+}
+
+const KNOWN_INSTALL_SOURCES = new Set([
+  "catalog",
+  "upload",
+  "cli",
+  "bundled",
+  "builtin",
+]);
+
+export function getInstallSourceI18nKey(source?: string): string | null {
+  if (!source) return null;
+  const normalized = source.trim().toLowerCase();
+  if (!normalized) return null;
+  return KNOWN_INSTALL_SOURCES.has(normalized)
+    ? `page.plugins.source.${normalized}`
+    : "page.plugins.source.unknown";
 }

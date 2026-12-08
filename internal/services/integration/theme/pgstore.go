@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -35,6 +36,7 @@ const themeSelectColumns = `id,
 		manifest,
 		is_builtin,
 		auto_update,
+		COALESCE(NULLIF(install_source, ''), CASE WHEN is_builtin THEN 'builtin' ELSE 'unknown' END),
 		status,
 		incompatible_reason,
 		checked_core_version,
@@ -59,6 +61,7 @@ func scanThemeRecord(row rowScanner) (ThemeRecord, error) {
 		&manifestBytes,
 		&rec.IsBuiltin,
 		&rec.AutoUpdate,
+		&rec.InstallSource,
 		&rec.Status,
 		&incompatBytes,
 		&rec.CheckedCoreVersion,
@@ -102,14 +105,15 @@ func (s *PGStore) EnsureBuiltinTheme(ctx context.Context, rec ThemeRecord) error
 	}
 	_, err = s.pool.Exec(ctx,
 		`INSERT INTO integration.themes
-		 (id, theme_type, active_version, publisher, manifest, is_builtin, auto_update, status, incompatible_reason, checked_core_version, was_active_before_incompat, installed_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, true, false, 'running', NULL, '', false, now(), now())
+		 (id, theme_type, active_version, publisher, manifest, is_builtin, auto_update, install_source, status, incompatible_reason, checked_core_version, was_active_before_incompat, installed_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, true, false, 'builtin', 'running', NULL, '', false, now(), now())
 		 ON CONFLICT (id) DO UPDATE SET
 		   theme_type = EXCLUDED.theme_type,
 		   active_version = EXCLUDED.active_version,
 		   publisher = EXCLUDED.publisher,
 		   manifest = EXCLUDED.manifest,
 		   is_builtin = true,
+		   install_source = 'builtin',
 		   status = 'running',
 		   incompatible_reason = NULL,
 		   was_active_before_incompat = false,
@@ -166,15 +170,20 @@ func (s *PGStore) SaveThemePackage(ctx context.Context, pkg ThemePackageRecord, 
 	}
 
 	autoUpdateDefault := pkg.Publisher == OfficialPublisher
+	installSource := strings.TrimSpace(pkg.InstallSource)
+	if installSource == "" {
+		installSource = "unknown"
+	}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO integration.themes
-		 (id, theme_type, active_version, publisher, manifest, is_builtin, auto_update, status, incompatible_reason, checked_core_version, was_active_before_incompat, installed_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, false, $6, 'stopped', NULL, $7, false, $8, $8)
+		 (id, theme_type, active_version, publisher, manifest, is_builtin, auto_update, install_source, status, incompatible_reason, checked_core_version, was_active_before_incompat, installed_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, false, $6, $7, 'stopped', NULL, $8, false, $9, $9)
 		 ON CONFLICT (id) DO UPDATE SET
 		   theme_type = EXCLUDED.theme_type,
 		   active_version = EXCLUDED.active_version,
 		   publisher = EXCLUDED.publisher,
 		   manifest = EXCLUDED.manifest,
+		   install_source = EXCLUDED.install_source,
 		   incompatible_reason = NULL,
 		   checked_core_version = EXCLUDED.checked_core_version,
 		   status = CASE
@@ -182,7 +191,7 @@ func (s *PGStore) SaveThemePackage(ctx context.Context, pkg ThemePackageRecord, 
 		     ELSE integration.themes.status
 		   END,
 		   updated_at = EXCLUDED.updated_at`,
-		pkg.ThemeID, pkg.Manifest.ThemeType, pkg.Version, pkg.Publisher, manifestBytes, autoUpdateDefault, checkedCoreVersion, installedAt,
+		pkg.ThemeID, pkg.Manifest.ThemeType, pkg.Version, pkg.Publisher, manifestBytes, autoUpdateDefault, installSource, checkedCoreVersion, installedAt,
 	); err != nil {
 		return ThemePackageRecord{}, err
 	}

@@ -165,7 +165,10 @@ func runThemeInstallCmd(ctx context.Context, args []string, out io.Writer, store
 	}
 
 	svc := newThemeCLIService(store)
-	pkg, err := svc.InstallPackage(ctx, raw, *allowUnsigned)
+	pkg, err := svc.InstallPackageWithOptions(ctx, raw, theme.InstallPackageOptions{
+		AllowUnsigned: *allowUnsigned,
+		InstallSource: "cli",
+	})
 	if err != nil {
 		return err
 	}

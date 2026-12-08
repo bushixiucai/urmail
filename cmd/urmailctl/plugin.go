@@ -754,8 +754,8 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 			return mErr
 		}
 		err = tx.QueryRow(ctx, `
-			INSERT INTO integration.plugins (id, version, active_version, image_digest, manifest, publisher, approved_scopes, approved_hosts, approved_host_capabilities, approved_by_operator, enabled, status, incompatible_reason, checked_core_version, was_enabled_before_incompat, updated_at)
-			VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, TRUE, FALSE, 'disabled_incompatible', $9, $10, FALSE, NOW())
+			INSERT INTO integration.plugins (id, version, active_version, image_digest, manifest, publisher, approved_scopes, approved_hosts, approved_host_capabilities, approved_by_operator, enabled, status, install_source, incompatible_reason, checked_core_version, was_enabled_before_incompat, updated_at)
+			VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, TRUE, FALSE, 'disabled_incompatible', 'cli', $9, $10, FALSE, NOW())
 			ON CONFLICT (id) DO UPDATE
 			SET version = EXCLUDED.version,
 			    active_version = EXCLUDED.active_version,
@@ -768,6 +768,7 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 			    approved_by_operator = TRUE,
 			    enabled = FALSE,
 			    status = 'disabled_incompatible',
+			    install_source = 'cli',
 			    incompatible_reason = EXCLUDED.incompatible_reason,
 			    checked_core_version = EXCLUDED.checked_core_version,
 			    was_enabled_before_incompat = integration.plugins.enabled OR integration.plugins.was_enabled_before_incompat,
@@ -776,8 +777,8 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 		`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts, hostCaps, reasonJSON, pkg.CompatReport.CheckedCoreVer).Scan(&isEnabled)
 	} else {
 		err = tx.QueryRow(ctx, `
-			INSERT INTO integration.plugins (id, version, active_version, image_digest, manifest, publisher, approved_scopes, approved_hosts, approved_host_capabilities, approved_by_operator, enabled, status, updated_at)
-			VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, TRUE, FALSE, 'stopped', NOW())
+			INSERT INTO integration.plugins (id, version, active_version, image_digest, manifest, publisher, approved_scopes, approved_hosts, approved_host_capabilities, approved_by_operator, enabled, status, install_source, updated_at)
+			VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, TRUE, FALSE, 'stopped', 'cli', NOW())
 			ON CONFLICT (id) DO UPDATE
 			SET version = EXCLUDED.version,
 			    active_version = EXCLUDED.active_version,
@@ -788,6 +789,7 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 			    approved_hosts = EXCLUDED.approved_hosts,
 			    approved_host_capabilities = EXCLUDED.approved_host_capabilities,
 			    approved_by_operator = TRUE,
+			    install_source = 'cli',
 			    updated_at = NOW()
 			RETURNING enabled
 		`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts, hostCaps).Scan(&isEnabled)

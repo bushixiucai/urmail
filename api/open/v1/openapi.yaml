@@ -1418,6 +1418,17 @@ paths:
         "200":
           description: Enriched catalog entries
 
+  /catalog/sync-all:
+    post:
+      operationId: syncAllCatalogSources
+      summary: Sync all enabled catalog sources (platform admin)
+      tags: [Plugins]
+      responses:
+        "200":
+          description: Summary of synced and failed catalog sources
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
   /plugins/install-from-catalog:
     post:
       operationId: installPluginFromCatalog

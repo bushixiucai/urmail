@@ -51,6 +51,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
+import { getInstallSourceI18nKey } from "@/features/plugins/types";
 import {
   dismissAppearanceMigrationReport,
   getAppearanceSettings,
@@ -657,6 +658,14 @@ export function ThemesGalleryPage() {
             const swatch = getCardSwatch(theme.id);
             const imgFailed = Boolean(imageErrors[theme.id]);
             const incompatible = theme.status === "disabled_incompatible";
+            const sourceKey = getInstallSourceI18nKey(theme.install_source);
+            const showSourceBadge =
+              Boolean(sourceKey) &&
+              !(
+                builtin &&
+                (theme.install_source === "builtin" ||
+                  theme.install_source === "bundled")
+              );
 
             return (
               <Card
@@ -793,6 +802,14 @@ export function ThemesGalleryPage() {
                           {t("appearance.badge.incompatible", {
                             defaultValue: "Incompatible",
                           })}
+                        </Badge>
+                      )}
+                      {showSourceBadge && sourceKey && (
+                        <Badge
+                          variant="outline"
+                          className="text-[11px] font-normal text-muted-foreground"
+                        >
+                          {t(sourceKey)}
                         </Badge>
                       )}
                     </div>

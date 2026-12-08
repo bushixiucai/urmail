@@ -21,6 +21,7 @@ var (
 	ErrThemeIncompatible     = errors.New("theme: incompatible with core contracts")
 	ErrBuiltinThemeImmutable = errors.New("theme: built-in theme cannot be deleted")
 	ErrInvalidScope          = errors.New("theme: invalid assignment scope")
+	ErrDowngradeNotAllowed   = errors.New("theme: target version is older than or equal to installed version")
 )
 
 // ThemeCompatibilityError is returned when a theme package or assignment is
@@ -50,6 +51,7 @@ type ThemeRecord struct { //nolint:revive // public API type name specified by t
 	Manifest                ThemeManifest                  `json:"manifest"`
 	IsBuiltin               bool                           `json:"is_builtin"`
 	AutoUpdate              bool                           `json:"auto_update"`
+	InstallSource           string                         `json:"install_source,omitempty"`
 	Status                  string                         `json:"status"`
 	IncompatibleReason      *contracts.CompatibilityReport `json:"incompatible_reason,omitempty"`
 	CheckedCoreVersion      string                         `json:"checked_core_version,omitempty"`
@@ -63,15 +65,23 @@ type ThemeRecord struct { //nolint:revive // public API type name specified by t
 
 // ThemePackageRecord represents a row in integration.theme_packages.
 type ThemePackageRecord struct { //nolint:revive // public API type name specified by theme contract
-	ID           int64         `json:"id"`
-	ThemeID      string        `json:"theme_id"`
-	Version      string        `json:"version"`
-	Digest       string        `json:"digest"`
-	PackageBytes []byte        `json:"-"`
-	Signature    string        `json:"signature"`
-	Publisher    string        `json:"publisher"`
-	Manifest     ThemeManifest `json:"manifest"`
-	InstalledAt  time.Time     `json:"installed_at"`
+	ID            int64         `json:"id"`
+	ThemeID       string        `json:"theme_id"`
+	Version       string        `json:"version"`
+	Digest        string        `json:"digest"`
+	PackageBytes  []byte        `json:"-"`
+	Signature     string        `json:"signature"`
+	Publisher     string        `json:"publisher"`
+	Manifest      ThemeManifest `json:"manifest"`
+	InstalledAt   time.Time     `json:"installed_at"`
+	InstallSource string        `json:"install_source,omitempty"`
+}
+
+// InstallPackageOptions controls compatibility and provenance during theme package installation.
+type InstallPackageOptions struct {
+	AllowUnsigned   bool
+	InstallSource   string
+	RejectDowngrade bool
 }
 
 // ThemeAssignmentRecord represents a row in integration.theme_assignments.
@@ -388,20 +398,28 @@ func (s *Service) EnsureBuiltinVellum(ctx context.Context) error {
 // (unless allowUnsigned is true), evaluates Check 1 compatibility against core
 // contracts, and persists the theme and versioned package.
 func (s *Service) InstallPackage(ctx context.Context, archiveBytes []byte, allowUnsigned bool) (ThemePackageRecord, error) {
+	return s.InstallPackageWithOptions(ctx, archiveBytes, InstallPackageOptions{
+		AllowUnsigned: allowUnsigned,
+	})
+}
+
+// InstallPackageWithOptions unpacks a .urtheme archive, verifies its Ed25519 signature,
+// evaluates Check 1 compatibility against core contracts, and persists the theme and versioned package.
+func (s *Service) InstallPackageWithOptions(ctx context.Context, archiveBytes []byte, opts InstallPackageOptions) (ThemePackageRecord, error) {
 	if s == nil || s.store == nil {
 		return ThemePackageRecord{}, ErrNilStore
 	}
-	return s.installPackageWithCore(ctx, archiveBytes, allowUnsigned, s.CoreContracts())
+	return s.installPackageWithCore(ctx, archiveBytes, opts, s.CoreContracts())
 }
 
-func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byte, allowUnsigned bool, core contracts.CoreContracts) (ThemePackageRecord, error) {
+func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byte, opts InstallPackageOptions, core contracts.CoreContracts) (ThemePackageRecord, error) {
 	pkg, err := UnpackThemeArchive(archiveBytes)
 	if err != nil {
 		return ThemePackageRecord{}, err
 	}
 
 	publisher := strings.TrimSpace(pkg.Manifest.Publisher)
-	if !allowUnsigned {
+	if !opts.AllowUnsigned {
 		if strings.TrimSpace(pkg.Signature) == "" {
 			return ThemePackageRecord{}, ErrPackageUnsigned
 		}
@@ -425,15 +443,30 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 		}
 	}
 
+	if opts.RejectDowngrade {
+		prev, prevErr := s.store.GetTheme(ctx, pkg.Manifest.ID)
+		if prevErr != nil && !errors.Is(prevErr, ErrThemeNotFound) {
+			return ThemePackageRecord{}, prevErr
+		}
+		if prevErr == nil && strings.TrimSpace(prev.ActiveVersion) != "" {
+			incomingSV, errIn := contracts.ParseSemVer(pkg.Manifest.Version)
+			existingSV, errEx := contracts.ParseSemVer(prev.ActiveVersion)
+			if errIn == nil && errEx == nil && contracts.CompareSemVer(incomingSV, existingSV) <= 0 {
+				return ThemePackageRecord{}, ErrDowngradeNotAllowed
+			}
+		}
+	}
+
 	return s.store.SaveThemePackage(ctx, ThemePackageRecord{
-		ThemeID:      pkg.Manifest.ID,
-		Version:      pkg.Manifest.Version,
-		Digest:       pkg.Digest,
-		PackageBytes: archiveBytes,
-		Signature:    pkg.Signature,
-		Publisher:    publisher,
-		Manifest:     pkg.Manifest,
-		InstalledAt:  time.Now().UTC(),
+		ThemeID:       pkg.Manifest.ID,
+		Version:       pkg.Manifest.Version,
+		Digest:        pkg.Digest,
+		PackageBytes:  archiveBytes,
+		Signature:     pkg.Signature,
+		Publisher:     publisher,
+		Manifest:      pkg.Manifest,
+		InstalledAt:   time.Now().UTC(),
+		InstallSource: opts.InstallSource,
 	}, core.UrmailVersion)
 }
 
@@ -751,7 +784,11 @@ func (s *Service) ReconcileThemes(ctx context.Context, core contracts.CoreContra
 					if fetchErr == nil && found && len(archiveBytes) > 0 {
 						if unpacked, unpackErr := UnpackThemeArchive(archiveBytes); unpackErr == nil &&
 							!themeHasCapabilityOrPermissionExpansion(t.Manifest, unpacked.Manifest) {
-							if _, instErr := s.installPackageWithCore(ctx, archiveBytes, false, core); instErr == nil {
+							if _, instErr := s.installPackageWithCore(ctx, archiveBytes, InstallPackageOptions{
+								AllowUnsigned:   false,
+								InstallSource:   "catalog",
+								RejectDowngrade: true,
+							}, core); instErr == nil {
 								if _, stateErr := s.store.SetThemeCompatState(
 									ctx, t.ID, StatusRunning, nil, core.UrmailVersion, false,
 								); stateErr == nil {

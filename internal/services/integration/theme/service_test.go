@@ -48,6 +48,7 @@ func (m *memoryThemeStore) EnsureBuiltinTheme(_ context.Context, rec ThemeRecord
 	defer m.mu.Unlock()
 	now := time.Now().UTC()
 	rec.IsBuiltin = true
+	rec.InstallSource = "builtin"
 	rec.Status = StatusRunning
 	if rec.InstalledAt.IsZero() {
 		rec.InstalledAt = now
@@ -100,6 +101,11 @@ func (m *memoryThemeStore) SaveThemePackage(_ context.Context, pkg ThemePackageR
 		wasActive = existing.WasActiveBeforeIncompat
 	}
 
+	installSource := strings.TrimSpace(pkg.InstallSource)
+	if installSource == "" {
+		installSource = "unknown"
+	}
+
 	m.themes[pkg.ThemeID] = ThemeRecord{
 		ID:                      pkg.ThemeID,
 		ThemeType:               pkg.Manifest.ThemeType,
@@ -108,6 +114,7 @@ func (m *memoryThemeStore) SaveThemePackage(_ context.Context, pkg ThemePackageR
 		Manifest:                pkg.Manifest,
 		IsBuiltin:               false,
 		AutoUpdate:              autoUpdate,
+		InstallSource:           installSource,
 		Status:                  status,
 		CheckedCoreVersion:      checkedCoreVersion,
 		WasActiveBeforeIncompat: wasActive,
@@ -595,5 +602,63 @@ func TestThemeService_ReconcileBootCompatibilityUpgradeAndDowngrade(t *testing.T
 	}
 	if restored.Status != StatusRunning || restored.WasActiveBeforeIncompat || restored.IncompatibleReason != nil {
 		t.Fatalf("unexpected theme state after downgrade restore: %+v", restored)
+	}
+}
+
+func TestInstallThemePackageInstallSourceAndRejectDowngrade(t *testing.T) {
+	ctx := context.Background()
+	store := newMemoryThemeStore()
+	svc := NewService(store)
+
+	pubB64, priv, err := GeneratePublisherKeypair()
+	if err != nil {
+		t.Fatalf("GeneratePublisherKeypair: %v", err)
+	}
+	store.trustedPublishers["acme"] = TrustedPublisherRecord{
+		Publisher:    "acme",
+		PublicKeyB64: pubB64,
+		AddedAt:      time.Now().UTC(),
+	}
+
+	v2 := buildSignedSkinTheme(t, "downgrade-theme", "2.0.0", "acme", "^1.0.0", "1.0.0", priv)
+	v1 := buildSignedSkinTheme(t, "downgrade-theme", "1.0.0", "acme", "^1.0.0", "1.0.0", priv)
+
+	if _, err := svc.InstallPackageWithOptions(ctx, v2, InstallPackageOptions{
+		InstallSource:   "catalog",
+		RejectDowngrade: true,
+	}); err != nil {
+		t.Fatalf("install v2: %v", err)
+	}
+
+	rec, err := svc.GetTheme(ctx, "downgrade-theme")
+	if err != nil {
+		t.Fatalf("GetTheme: %v", err)
+	}
+	if rec.InstallSource != "catalog" {
+		t.Fatalf("InstallSource = %q, want catalog", rec.InstallSource)
+	}
+
+	if _, err := svc.InstallPackageWithOptions(ctx, v2, InstallPackageOptions{
+		InstallSource:   "catalog",
+		RejectDowngrade: true,
+	}); !errors.Is(err, ErrDowngradeNotAllowed) {
+		t.Fatalf("expected ErrDowngradeNotAllowed for equal version, got %v", err)
+	}
+
+	if _, err := svc.InstallPackageWithOptions(ctx, v1, InstallPackageOptions{
+		InstallSource:   "catalog",
+		RejectDowngrade: true,
+	}); !errors.Is(err, ErrDowngradeNotAllowed) {
+		t.Fatalf("expected ErrDowngradeNotAllowed for older version, got %v", err)
+	}
+
+	if _, err := svc.InstallPackageWithOptions(ctx, v1, InstallPackageOptions{
+		InstallSource: "upload",
+	}); err != nil {
+		t.Fatalf("expected v1 install without RejectDowngrade to succeed, got %v", err)
+	}
+	rec, _ = svc.GetTheme(ctx, "downgrade-theme")
+	if rec.InstallSource != "upload" {
+		t.Fatalf("InstallSource = %q, want upload", rec.InstallSource)
 	}
 }

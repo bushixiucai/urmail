@@ -60,6 +60,7 @@ import {
   encodeArrayBufferToBase64,
   getActionButtonVariant,
   getHighRiskScopes,
+  getInstallSourceI18nKey,
   getPluginId,
   getPluginName,
   getPluginVersion,
@@ -705,6 +706,7 @@ export function PluginsInstalledPage() {
                 const version = getPluginVersion(plugin);
                 const publisher =
                   plugin.publisher ?? plugin.manifest?.publisher;
+                const sourceKey = getInstallSourceI18nKey(plugin.install_source);
                 const updateInfo = updateMap.get(pid);
                 const primaryAction = plugin.manifest?.actions?.[0];
                 const isUpgrading = upgradingPluginId === pid;
@@ -730,6 +732,14 @@ export function PluginsInstalledPage() {
                           <span className="text-xs text-muted-foreground">
                             · {publisher}
                           </span>
+                        )}
+                        {sourceKey && (
+                          <Badge
+                            variant="outline"
+                            className="text-[11px] font-normal text-muted-foreground"
+                          >
+                            {t(sourceKey)}
+                          </Badge>
                         )}
                         {plugin.warning_untested && (
                           <Badge variant="warning" className="text-[11px]">

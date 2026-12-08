@@ -173,6 +173,7 @@ export interface AppearanceThemeSummary {
   active_version: string;
   publisher?: string;
   is_builtin: boolean;
+  install_source?: string;
   auto_update: boolean;
   status: string;
   warning_untested?: boolean;

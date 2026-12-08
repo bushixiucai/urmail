@@ -1996,3 +1996,202 @@ func TestPluginAndThemeSuperAdminOnlyAndRestoreDelegatedScopes(t *testing.T) {
 		t.Fatalf("expected deduplicated [mail:read mail:send], got %v", got)
 	}
 }
+
+func TestCatalogSyncAllAndDowngradeGuard(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	pubB64 := base64.StdEncoding.EncodeToString(pub)
+
+	pStore := &compatMemPluginStore{
+		memPluginStore: &memPluginStore{
+			tenants: make(map[string]plugin.TenantPluginRecord),
+			plugins: make(map[string]plugin.PluginRecord),
+		},
+		packages: make(map[string][]plugin.PackageRecord),
+		publishers: map[string]plugin.TrustedPublisherRecord{
+			"partner-pub": {Publisher: "partner-pub", PublicKeyB64: pubB64},
+		},
+		safeModeStages: make(map[string]plugin.HookStageSafeModeRecord),
+	}
+	pluginSvc, err := plugin.NewService(pStore, memPluginBinder{})
+	if err != nil {
+		t.Fatalf("plugin.NewService: %v", err)
+	}
+
+	tStore := newMemThemeCompatStore()
+	tStore.publishers["partner-pub"] = theme.TrustedPublisherRecord{
+		Publisher:    "partner-pub",
+		PublicKeyB64: pubB64,
+	}
+	themeSvc := theme.NewService(tStore)
+
+	plugBytesV1 := buildCompatTestArchive(t, plugin.Manifest{
+		SchemaVersion: 3, ID: "cat-plug", Name: "Cat Plug", Version: "1.0.0", Publisher: "partner-pub",
+		Compatibility: &plugin.CompatibilityManifest{HostABI: ">=2.0.0 <3.0.0", HostAPI: ">=1.0.0 <2.0.0", UrmailVersion: ">=1.0.0"},
+		ConfigSchema:  json.RawMessage(`{"type":"object"}`),
+	}, []byte("\x00asm\x01\x00\x00\x00"), priv)
+	plugSumV1 := sha256.Sum256(plugBytesV1)
+	plugDigestV1 := "sha256:" + hex.EncodeToString(plugSumV1[:])
+
+	plugBytesV2 := buildCompatTestArchive(t, plugin.Manifest{
+		SchemaVersion: 3, ID: "cat-plug", Name: "Cat Plug", Version: "2.0.0", Publisher: "partner-pub",
+		Compatibility: &plugin.CompatibilityManifest{HostABI: ">=2.0.0 <3.0.0", HostAPI: ">=1.0.0 <2.0.0", UrmailVersion: ">=1.0.0"},
+		ConfigSchema:  json.RawMessage(`{"type":"object"}`),
+	}, []byte("\x00asm\x01\x00\x00\x00"), priv)
+	plugSumV2 := sha256.Sum256(plugBytesV2)
+	plugDigestV2 := "sha256:" + hex.EncodeToString(plugSumV2[:])
+
+	themeBytesV1 := buildCompatThemeArchive(t, theme.ThemeManifest{
+		SchemaVersion: 1, Kind: "theme", ThemeType: theme.ThemeTypeSkin, ID: "cat-theme", Name: "Cat Theme", Version: "1.0.0", Publisher: "partner-pub",
+		Compatibility: &theme.ThemeCompatibilityManifest{WebmailAPI: ">=1.0.0 <2.0.0", ThemeSDK: ">=1.0.0 <2.0.0", UrmailVersion: ">=1.0.0"},
+	}, priv)
+	themeSumV1 := sha256.Sum256(themeBytesV1)
+	themeDigestV1 := "sha256:" + hex.EncodeToString(themeSumV1[:])
+
+	srvURL := "https://catalog-sync-test.example"
+	idx := catalog.Index{
+		SchemaVersion: 1,
+		GeneratedAt:   time.Now().UTC(),
+		Publisher:     "partner-pub",
+		Plugins: []catalog.CatalogItem{{
+			ID: "cat-plug", Name: "Cat Plug", Kind: catalog.KindPlugin, Publisher: "partner-pub",
+			Releases: []catalog.ReleaseEntry{
+				{Version: "1.0.0", Digest: plugDigestV1, DownloadURL: srvURL + "/cat-plug-1.0.0.urplug", Compatibility: &catalog.CatalogCompatibility{HostABI: ">=2.0.0 <3.0.0", UrmailVersion: ">=1.0.0"}},
+				{Version: "2.0.0", Digest: plugDigestV2, DownloadURL: srvURL + "/cat-plug-2.0.0.urplug", Compatibility: &catalog.CatalogCompatibility{HostABI: ">=2.0.0 <3.0.0", UrmailVersion: ">=1.0.0"}},
+			},
+		}},
+		Themes: []catalog.CatalogItem{{
+			ID: "cat-theme", Name: "Cat Theme", Kind: catalog.KindTheme, ThemeType: theme.ThemeTypeSkin, Publisher: "partner-pub",
+			Releases: []catalog.ReleaseEntry{
+				{Version: "1.0.0", Digest: themeDigestV1, DownloadURL: srvURL + "/cat-theme-1.0.0.urtheme", Compatibility: &catalog.CatalogCompatibility{ThemeSDK: ">=1.0.0 <2.0.0", UrmailVersion: ">=1.0.0"}},
+			},
+		}},
+	}
+	idxBytes, _ := json.Marshal(idx)
+	idxSig, _ := catalog.SignIndex(idxBytes, priv)
+
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			switch req.URL.Path {
+			case "/index.json":
+				_, _ = rec.Write(idxBytes)
+			case "/index.json.sig":
+				_, _ = rec.WriteString(idxSig)
+			case "/cat-plug-1.0.0.urplug":
+				_, _ = rec.Write(plugBytesV1)
+			case "/cat-plug-2.0.0.urplug":
+				_, _ = rec.Write(plugBytesV2)
+			case "/cat-theme-1.0.0.urtheme":
+				_, _ = rec.Write(themeBytesV1)
+			default:
+				rec.WriteHeader(http.StatusNotFound)
+			}
+			return rec.Result(), nil
+		}),
+	}
+
+	catStore := newMemCatalogStore()
+	catalogSvc := catalog.NewService(catStore, httpClient)
+	srcOK, err := catalogSvc.AddSource(context.Background(), catalog.SourceRecord{
+		Name: "ok-source", IndexURL: srvURL + "/index.json", Publisher: "partner-pub", PublicKeyB64: pubB64, Enabled: true,
+	})
+	if err != nil {
+		t.Fatalf("AddSource ok: %v", err)
+	}
+	if _, err := catalogSvc.AddSource(context.Background(), catalog.SourceRecord{
+		Name: "broken-source", IndexURL: srvURL + "/missing/index.json", Publisher: "partner-pub", PublicKeyB64: pubB64, Enabled: true,
+	}); err != nil {
+		t.Fatalf("AddSource broken: %v", err)
+	}
+	if _, err := catalogSvc.AddSource(context.Background(), catalog.SourceRecord{
+		Name: "disabled-source", IndexURL: srvURL + "/disabled/index.json", Publisher: "partner-pub", PublicKeyB64: pubB64, Enabled: false,
+	}); err != nil {
+		t.Fatalf("AddSource disabled: %v", err)
+	}
+
+	svc, err := New(Options{
+		CoreVersion: "1.0.0",
+		OpenAPI: &OpenAPIDeps{
+			Plugins: pluginSvc,
+			Themes:  themeSvc,
+			Catalog: catalogSvc,
+			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
+				return &principal.Principal{
+					UserID: 1, TenantID: 1, Role: "platform_admin", IsSuperAdmin: true, AuthType: principal.AuthTypeSession,
+					Scopes: []string{"plugins:read", "plugins:write", "appearance:read", "appearance:write"},
+				}, nil
+			},
+			StepUpVerifier: func(_ context.Context, _ *http.Request, _ string) (string, error) {
+				return "totp", nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+
+	// 1. POST /catalog/sync-all syncs enabled sources (1 ok, 1 failed, disabled skipped).
+	syncReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/catalog/sync-all", nil)
+	syncReq.Header.Set("Authorization", "Bearer tok")
+	wSync := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wSync, syncReq)
+	if wSync.Code != http.StatusOK {
+		t.Fatalf("POST /catalog/sync-all = %d: %s", wSync.Code, wSync.Body.String())
+	}
+	var syncResp struct {
+		Synced       int    `json:"synced"`
+		Failed       int    `json:"failed"`
+		Errors       []any  `json:"errors"`
+		LastSyncedAt string `json:"last_synced_at"`
+	}
+	if err := json.Unmarshal(wSync.Body.Bytes(), &syncResp); err != nil {
+		t.Fatalf("unmarshal syncResp: %v", err)
+	}
+	if syncResp.Synced != 1 || syncResp.Failed != 1 || len(syncResp.Errors) != 1 || syncResp.LastSyncedAt == "" {
+		t.Fatalf("unexpected syncResp: %+v", syncResp)
+	}
+
+	// 2. GET /catalog/entries includes last_synced_at.
+	entriesReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/catalog/entries?kind=all", nil)
+	entriesReq.Header.Set("Authorization", "Bearer tok")
+	wEntries := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wEntries, entriesReq)
+	if wEntries.Code != http.StatusOK {
+		t.Fatalf("GET /catalog/entries = %d: %s", wEntries.Code, wEntries.Body.String())
+	}
+	var entriesResp struct {
+		LastSyncedAt string `json:"last_synced_at"`
+	}
+	if err := json.Unmarshal(wEntries.Body.Bytes(), &entriesResp); err != nil || entriesResp.LastSyncedAt == "" {
+		t.Fatalf("expected non-empty last_synced_at in GET /catalog/entries, got %s (err=%v)", wEntries.Body.String(), err)
+	}
+
+	// 3. Install 2.0.0 then try installing 1.0.0 from catalog -> 409 DOWNGRADE_NOT_ALLOWED.
+	bodyV2, _ := json.Marshal(map[string]any{"source_id": srcOK.ID, "id": "cat-plug", "version": "2.0.0"})
+	reqV2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/install-from-catalog", bytes.NewReader(bodyV2))
+	reqV2.Header.Set("Authorization", "Bearer tok")
+	reqV2.Header.Set("Content-Type", "application/json")
+	reqV2.Header.Set("X-UrMail-Step-Up", "valid")
+	wV2 := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wV2, reqV2)
+	if wV2.Code != http.StatusCreated {
+		t.Fatalf("install v2 = %d: %s", wV2.Code, wV2.Body.String())
+	}
+
+	bodyV1, _ := json.Marshal(map[string]any{"source_id": srcOK.ID, "id": "cat-plug", "version": "1.0.0"})
+	reqV1 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/install-from-catalog", bytes.NewReader(bodyV1))
+	reqV1.Header.Set("Authorization", "Bearer tok")
+	reqV1.Header.Set("Content-Type", "application/json")
+	reqV1.Header.Set("X-UrMail-Step-Up", "valid")
+	wV1 := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wV1, reqV1)
+	if wV1.Code != http.StatusConflict {
+		t.Fatalf("downgrade install v1 = %d, want 409: %s", wV1.Code, wV1.Body.String())
+	}
+	if !bytes.Contains(wV1.Body.Bytes(), []byte("DOWNGRADE_NOT_ALLOWED")) {
+		t.Fatalf("expected DOWNGRADE_NOT_ALLOWED in body, got %s", wV1.Body.String())
+	}
+}

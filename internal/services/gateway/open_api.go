@@ -1603,6 +1603,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			pkg, err := deps.Plugins.InstallPackageWithOptions(c.Request.Context(), archiveBytes, plugin.InstallPackageOptions{
 				AllowUnsigned:        req.AllowUnsigned,
 				ForceInstallDisabled: req.ForceInstallDisabled,
+				InstallSource:        "upload",
 			})
 			if err != nil {
 				writeDomainError(c, err)
@@ -2219,7 +2220,58 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					}
 				}
 			}
-			c.JSON(http.StatusOK, gin.H{"entries": entries})
+			c.JSON(http.StatusOK, gin.H{
+				"entries":        entries,
+				"last_synced_at": latestCatalogSyncedAt(sources),
+			})
+		})
+
+		authed.POST("/catalog/sync-all", func(c *gin.Context) {
+			p, _ := principal.FromContext(c.Request.Context())
+			if !isAdminRole(p) || (!p.HasScope("plugins:write") && !p.HasScope("appearance:write")) {
+				writeForbidden(c)
+				return
+			}
+			if deps.Catalog == nil {
+				problem.Write(c, problem.New(http.StatusServiceUnavailable, "CATALOG_UNAVAILABLE", "Service Unavailable", "catalog service is not configured"))
+				return
+			}
+			sources, err := deps.Catalog.ListSources(c.Request.Context())
+			if err != nil {
+				writeDomainError(c, err)
+				return
+			}
+			synced := 0
+			failed := 0
+			syncErrors := make([]gin.H, 0)
+			for _, src := range sources {
+				if !src.Enabled {
+					continue
+				}
+				if _, syncErr := deps.Catalog.SyncSource(c.Request.Context(), src.ID); syncErr != nil {
+					failed++
+					syncErrors = append(syncErrors, gin.H{
+						"source_id": src.ID,
+						"name":      src.Name,
+						"error":     syncErr.Error(),
+					})
+					continue
+				}
+				synced++
+			}
+			updatedSources, listErr := deps.Catalog.ListSources(c.Request.Context())
+			lastSynced := ""
+			if listErr == nil {
+				lastSynced = latestCatalogSyncedAt(updatedSources)
+			} else {
+				lastSynced = latestCatalogSyncedAt(sources)
+			}
+			c.JSON(http.StatusOK, gin.H{
+				"synced":         synced,
+				"failed":         failed,
+				"errors":         syncErrors,
+				"last_synced_at": lastSynced,
+			})
 		})
 
 		authed.POST("/plugins/install-from-catalog", func(c *gin.Context) {
@@ -2255,7 +2307,9 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			pkg, err := deps.Plugins.InstallPackageWithOptions(c.Request.Context(), archiveBytes, plugin.InstallPackageOptions{
-				AllowUnsigned: false,
+				AllowUnsigned:   false,
+				InstallSource:   "catalog",
+				RejectDowngrade: true,
 			})
 			if err != nil {
 				writeDomainError(c, err)
@@ -2304,7 +2358,11 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeDomainError(c, err)
 				return
 			}
-			pkg, err := deps.Themes.InstallPackage(c.Request.Context(), archiveBytes, false)
+			pkg, err := deps.Themes.InstallPackageWithOptions(c.Request.Context(), archiveBytes, theme.InstallPackageOptions{
+				AllowUnsigned:   false,
+				InstallSource:   "catalog",
+				RejectDowngrade: true,
+			})
 			if err != nil {
 				writeDomainError(c, err)
 				return
@@ -2574,7 +2632,9 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			pkg, err := deps.Plugins.InstallPackageWithOptions(c.Request.Context(), archiveBytes, plugin.InstallPackageOptions{
-				AllowUnsigned: false,
+				AllowUnsigned:   false,
+				InstallSource:   "catalog",
+				RejectDowngrade: true,
 			})
 			if err != nil {
 				writeDomainError(c, err)
@@ -2639,7 +2699,11 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeDomainError(c, err)
 				return
 			}
-			pkg, err := deps.Themes.InstallPackage(c.Request.Context(), archiveBytes, false)
+			pkg, err := deps.Themes.InstallPackageWithOptions(c.Request.Context(), archiveBytes, theme.InstallPackageOptions{
+				AllowUnsigned:   false,
+				InstallSource:   "catalog",
+				RejectDowngrade: true,
+			})
 			if err != nil {
 				writeDomainError(c, err)
 				return
@@ -2801,7 +2865,10 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				problem.Write(c, problem.BadRequest("INVALID_PACKAGE", "Bad Request", "invalid base64 package_b64"))
 				return
 			}
-			pkg, err := deps.Themes.InstallPackage(c.Request.Context(), archiveBytes, false)
+			pkg, err := deps.Themes.InstallPackageWithOptions(c.Request.Context(), archiveBytes, theme.InstallPackageOptions{
+				AllowUnsigned: false,
+				InstallSource: "upload",
+			})
 			if err != nil {
 				writeDomainError(c, err)
 				return
@@ -3448,6 +3515,22 @@ type catalogInstallRequest struct {
 	Version  string `json:"version" binding:"required"`
 }
 
+func latestCatalogSyncedAt(sources []catalog.SourceRecord) string {
+	var latest time.Time
+	for _, src := range sources {
+		if !src.Enabled || src.LastSyncedAt == nil || src.LastSyncedAt.IsZero() {
+			continue
+		}
+		if latest.IsZero() || src.LastSyncedAt.After(latest) {
+			latest = *src.LastSyncedAt
+		}
+	}
+	if latest.IsZero() {
+		return ""
+	}
+	return latest.UTC().Format(time.RFC3339)
+}
+
 func loadVerifiedCatalogIndex(ctx context.Context, cat *catalog.Service, src catalog.SourceRecord) (*catalog.Index, error) {
 	if len(bytes.TrimSpace(src.CachedIndex)) == 0 {
 		return cat.SyncSource(ctx, src.ID)
@@ -3605,6 +3688,9 @@ func writeDomainError(c *gin.Context, err error) {
 		errors.Is(err, webhook.ErrEndpointNotFound),
 		errors.Is(err, webhook.ErrDeliveryNotFound):
 		problem.Write(c, problem.NotFound("NOT_FOUND", "Not Found", err.Error()))
+	case errors.Is(err, plugin.ErrDowngradeNotAllowed),
+		errors.Is(err, theme.ErrDowngradeNotAllowed):
+		problem.Write(c, problem.New(http.StatusConflict, "DOWNGRADE_NOT_ALLOWED", "Conflict", err.Error()))
 	case errors.Is(err, admin.ErrETagMismatch),
 		errors.Is(err, admin.ErrConflict),
 		errors.Is(err, opsopenapi.ErrConflict),

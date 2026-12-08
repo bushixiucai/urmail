@@ -1,4 +1,8 @@
 import { request } from "@/lib/api/client";
+import {
+  syncAllCatalogSources,
+  type CatalogSyncAllResult,
+} from "@/features/plugins/api";
 import type {
   AppearanceAssetUploadResult,
   AppearanceMigrationReport,
@@ -136,13 +140,37 @@ export async function dismissAppearanceMigrationReport(
   await request(path, { method: "DELETE" });
 }
 
+export { syncAllCatalogSources, type CatalogSyncAllResult };
+
 export async function listCatalogThemes(): Promise<
   | CatalogEntryRecord[]
-  | { entries?: CatalogEntryRecord[]; items?: CatalogEntryRecord[] }
+  | {
+      entries?: CatalogEntryRecord[];
+      items?: CatalogEntryRecord[];
+      last_synced_at?: string;
+    }
 > {
   return request("/api/open/v1/catalog/entries?kind=theme", {
     cache: "no-store",
   });
+}
+
+export async function listThemeCatalogEntriesWithMeta(): Promise<{
+  entries: CatalogEntryRecord[];
+  last_synced_at?: string;
+}> {
+  const res = await listCatalogThemes();
+  if (Array.isArray(res)) {
+    return { entries: res };
+  }
+  return {
+    entries: Array.isArray(res?.entries)
+      ? res.entries
+      : Array.isArray(res?.items)
+        ? res.items
+        : [],
+    last_synced_at: res?.last_synced_at,
+  };
 }
 
 export async function installThemeFromCatalog(

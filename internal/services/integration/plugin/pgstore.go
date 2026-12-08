@@ -56,6 +56,7 @@ const pluginSelectColumns = `id,
 		        COALESCE(was_enabled_before_incompat, false),
 		        COALESCE(NULLIF(domain_scope, ''), 'all'),
 		        COALESCE(auto_update, false),
+		        COALESCE(NULLIF(install_source, ''), 'unknown'),
 		        safe_mode_ack_at,
 		        installed_at,
 		        COALESCE(updated_at, installed_at)`
@@ -91,6 +92,7 @@ func scanPluginRecord(row rowScanner) (PluginRecord, error) {
 		&rec.WasEnabledBeforeIncompat,
 		&rec.DomainScope,
 		&rec.AutoUpdate,
+		&rec.InstallSource,
 		&rec.SafeModeAckAt,
 		&rec.InstalledAt,
 		&rec.UpdatedAt,
@@ -462,29 +464,35 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 	}
 
 	autoUpdateDefault := pkg.Publisher == OfficialPublisher
+	installSource := strings.TrimSpace(pkg.InstallSource)
+	if installSource == "" {
+		installSource = "unknown"
+	}
 	if pkg.StagedOnly {
 		if _, err := tx.Exec(ctx,
 			`UPDATE integration.plugins
 			 SET version = $2,
-			     updated_at = $3
+			     install_source = $3,
+			     updated_at = $4
 			 WHERE id = $1`,
-			pkg.PluginID, pkg.Version, installedAt,
+			pkg.PluginID, pkg.Version, installSource, installedAt,
 		); err != nil {
 			return PackageRecord{}, err
 		}
 	} else {
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO integration.plugins
-			 (id, version, active_version, image_digest, manifest, publisher, approved_by_operator, enabled, status, auto_update, installed_at, updated_at)
-			 VALUES ($1, $2, $2, $3, $4, $5, false, false, 'stopped', $6, $7, $7)
+			 (id, version, active_version, image_digest, manifest, publisher, approved_by_operator, enabled, status, auto_update, install_source, installed_at, updated_at)
+			 VALUES ($1, $2, $2, $3, $4, $5, false, false, 'stopped', $6, $7, $8, $8)
 			 ON CONFLICT (id) DO UPDATE SET
 			   version = EXCLUDED.version,
 			   active_version = EXCLUDED.active_version,
 			   image_digest = EXCLUDED.image_digest,
 			   manifest = EXCLUDED.manifest,
 			   publisher = EXCLUDED.publisher,
+			   install_source = EXCLUDED.install_source,
 			   updated_at = EXCLUDED.updated_at`,
-			pkg.PluginID, pkg.Version, pkg.Digest, manifestBytes, pkg.Publisher, autoUpdateDefault, installedAt,
+			pkg.PluginID, pkg.Version, pkg.Digest, manifestBytes, pkg.Publisher, autoUpdateDefault, installSource, installedAt,
 		); err != nil {
 			return PackageRecord{}, err
 		}

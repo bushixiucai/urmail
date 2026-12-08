@@ -158,7 +158,7 @@ func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts
 		}
 
 		if p.Status == StatusDisabledIncompatible && p.WasEnabledBeforeIncompat && report.Compatible {
-			diff := contracts.ComputePermissionDiff(approvedPermissionSnapshot(p), p.Manifest.PermissionSnapshot())
+			diff := contracts.ComputePermissionDiff(ApprovedPermissionSnapshot(p), p.Manifest.PermissionSnapshot())
 			if !diff.HasExpansion() {
 				if _, err := cs.SetPluginCompatState(ctx, p.ID, CompatStateUpdate{
 					Status:                    StatusRunning,
@@ -263,7 +263,7 @@ func (s *Service) restorePluginWithCore(ctx context.Context, pluginID string, ap
 		}
 	}
 
-	diff := contracts.ComputePermissionDiff(approvedPermissionSnapshot(p), targetManifest.PermissionSnapshot())
+	diff := contracts.ComputePermissionDiff(ApprovedPermissionSnapshot(p), targetManifest.PermissionSnapshot())
 	if (p.Status == StatusPendingReapproval || diff.HasExpansion()) && !approveExpanded {
 		return PluginRecord{}, fmt.Errorf("%w: permission expansion requires approveExpanded=true", ErrPluginNotApproved)
 	}
@@ -407,7 +407,8 @@ func (s *Service) UpgradePreflightCheck(ctx context.Context, targetCore contract
 	return out, nil
 }
 
-func approvedPermissionSnapshot(p PluginRecord) contracts.PermissionSnapshot {
+// ApprovedPermissionSnapshot returns the currently approved permission snapshot for p.
+func ApprovedPermissionSnapshot(p PluginRecord) contracts.PermissionSnapshot {
 	hostCaps := p.ApprovedHostCapabilities
 	if len(hostCaps) == 0 && p.ApprovedByOperator {
 		hostCaps = p.Manifest.EffectiveHostCapabilities()

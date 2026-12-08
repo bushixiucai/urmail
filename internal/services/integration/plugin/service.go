@@ -50,6 +50,7 @@ var (
 	ErrPluginIncompatible        = errors.New("plugin: incompatible with core contracts")
 	ErrSafeModeStageNotFound     = errors.New("plugin: hook safe mode stage not found")
 	ErrInvalidDomainScope        = errors.New("plugin: domain scope must be all or selected")
+	ErrDowngradeNotAllowed       = errors.New("plugin: target version is older than or equal to installed version")
 
 	digestPattern = regexp.MustCompile(`^(?:[A-Za-z0-9._:/-]+@)?sha256:[0-9a-f]{64}$`)
 )
@@ -95,6 +96,7 @@ type PluginRecord struct { //nolint:revive // public API type name kept for comp
 	DomainScope                string                         `json:"domain_scope,omitempty"`
 	DomainIDs                  []int64                        `json:"domain_ids,omitempty"`
 	AutoUpdate                 bool                           `json:"auto_update,omitempty"`
+	InstallSource              string                         `json:"install_source,omitempty"`
 	SafeModeAckAt              *time.Time                     `json:"safe_mode_ack_at,omitempty"`
 	WarningUntested            bool                           `json:"warning_untested,omitempty"`
 	PendingPermissionDiff      *contracts.PermissionDiff      `json:"permission_diff,omitempty"`
@@ -148,6 +150,8 @@ type UpgradePreflightReport struct {
 type InstallPackageOptions struct {
 	AllowUnsigned        bool
 	ForceInstallDisabled bool
+	InstallSource        string
+	RejectDowngrade      bool
 }
 
 // CompatStateUpdate holds v3 compatibility state fields persisted on integration.plugins.
@@ -186,16 +190,17 @@ type CompatStore interface {
 
 // PackageRecord represents a row in integration.plugin_packages.
 type PackageRecord struct {
-	ID           int64     `json:"id"`
-	PluginID     string    `json:"plugin_id"`
-	Version      string    `json:"version"`
-	Digest       string    `json:"digest"`
-	PackageBytes []byte    `json:"-"`
-	Signature    string    `json:"signature"`
-	Publisher    string    `json:"publisher"`
-	Manifest     Manifest  `json:"manifest"`
-	InstalledAt  time.Time `json:"installed_at"`
-	StagedOnly   bool      `json:"-"`
+	ID            int64     `json:"id"`
+	PluginID      string    `json:"plugin_id"`
+	Version       string    `json:"version"`
+	Digest        string    `json:"digest"`
+	PackageBytes  []byte    `json:"-"`
+	Signature     string    `json:"signature"`
+	Publisher     string    `json:"publisher"`
+	Manifest      Manifest  `json:"manifest"`
+	InstalledAt   time.Time `json:"installed_at"`
+	InstallSource string    `json:"install_source,omitempty"`
+	StagedOnly    bool      `json:"-"`
 }
 
 // TrustedPublisherRecord represents a row in integration.plugin_trusted_publishers.
@@ -595,6 +600,19 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 	if prevErr != nil && !errors.Is(prevErr, ErrPluginNotFound) {
 		return PackageRecord{}, prevErr
 	}
+	if opts.RejectDowngrade && hasPrev {
+		existingVer := strings.TrimSpace(prev.ActiveVersion)
+		if existingVer == "" {
+			existingVer = strings.TrimSpace(prev.Version)
+		}
+		if existingVer != "" {
+			incomingSV, errIn := contracts.ParseSemVer(pkg.Manifest.Version)
+			existingSV, errEx := contracts.ParseSemVer(existingVer)
+			if errIn == nil && errEx == nil && contracts.CompareSemVer(incomingSV, existingSV) <= 0 {
+				return PackageRecord{}, ErrDowngradeNotAllowed
+			}
+		}
+	}
 
 	var liveUpgradeDiff contracts.PermissionDiff
 	liveUpgradeNeedsReapproval := false
@@ -604,15 +622,16 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 	}
 
 	savedPkg, err := vs.SavePackage(ctx, PackageRecord{
-		PluginID:     pkg.Manifest.ID,
-		Version:      pkg.Manifest.Version,
-		Digest:       pkg.Digest,
-		PackageBytes: archiveBytes,
-		Signature:    pkg.Signature,
-		Publisher:    publisher,
-		Manifest:     pkg.Manifest,
-		InstalledAt:  time.Now().UTC(),
-		StagedOnly:   liveUpgradeNeedsReapproval,
+		PluginID:      pkg.Manifest.ID,
+		Version:       pkg.Manifest.Version,
+		Digest:        pkg.Digest,
+		PackageBytes:  archiveBytes,
+		Signature:     pkg.Signature,
+		Publisher:     publisher,
+		Manifest:      pkg.Manifest,
+		InstalledAt:   time.Now().UTC(),
+		InstallSource: opts.InstallSource,
+		StagedOnly:    liveUpgradeNeedsReapproval,
 	})
 	if err != nil {
 		return PackageRecord{}, err

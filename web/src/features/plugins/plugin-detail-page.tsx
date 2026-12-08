@@ -69,6 +69,7 @@ import {
 import {
   getActionButtonVariant,
   getHighRiskScopes,
+  getInstallSourceI18nKey,
   getPluginId,
   getPluginName,
   getPluginVersion,
@@ -579,6 +580,19 @@ export function PluginDetailPage() {
               <span className="font-mono text-xs text-muted-foreground">
                 v{version}
               </span>
+              {(() => {
+                const sourceKey = getInstallSourceI18nKey(
+                  plugin.install_source,
+                );
+                return sourceKey ? (
+                  <Badge
+                    variant="outline"
+                    className="text-[11px] font-normal text-muted-foreground"
+                  >
+                    {t(sourceKey)}
+                  </Badge>
+                ) : null;
+              })()}
             </div>
           }
         />

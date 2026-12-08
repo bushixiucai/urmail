@@ -261,6 +261,11 @@ func (m *memoryStore) SavePackage(_ context.Context, pkg PackageRecord) (Package
 		}
 	}
 	existing.Version = pkg.Version
+	installSource := strings.TrimSpace(pkg.InstallSource)
+	if installSource == "" {
+		installSource = "unknown"
+	}
+	existing.InstallSource = installSource
 	if !pkg.StagedOnly {
 		existing.ActiveVersion = pkg.Version
 		existing.ImageDigest = pkg.Digest
@@ -2039,5 +2044,90 @@ func TestEnablePluginWithOptionsChecksCompatAndPersistsExplicitHostCaps(t *testi
 	}
 	if _, err := svc.RollbackPlugin(ctx, "incompat-plug", "1.0.0"); err == nil {
 		t.Fatal("expected CompatibilityError on RollbackPlugin for incompatible version")
+	}
+}
+
+func TestInstallPackageInstallSourceAndRejectDowngrade(t *testing.T) {
+	ctx := context.Background()
+	store := newMemoryStore()
+	svc, err := NewService(store, &fakeBinder{})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	svc.SetCoreVersion("1.2.0")
+
+	pubB64, priv, err := GeneratePublisherKeypair()
+	if err != nil {
+		t.Fatalf("GeneratePublisherKeypair: %v", err)
+	}
+	if _, err := store.UpsertTrustedPublisher(ctx, TrustedPublisherRecord{
+		Publisher:    "acme",
+		PublicKeyB64: pubB64,
+	}); err != nil {
+		t.Fatalf("UpsertTrustedPublisher: %v", err)
+	}
+
+	packVer := func(ver string) []byte {
+		manifestJSON, _ := json.Marshal(Manifest{
+			SchemaVersion: 3,
+			ID:            "downgrade-plug",
+			Version:       ver,
+			Publisher:     "acme",
+			Compatibility: &CompatibilityManifest{HostABI: ">=2.0.0 <3.0.0", HostAPI: "^1.0.0", UrmailVersion: "^1.0.0"},
+			ConfigSchema:  json.RawMessage(`{"type":"object"}`),
+		})
+		raw, _, _, err := PackArchive(PackageArchive{
+			ManifestRaw: manifestJSON,
+			WasmBytes:   []byte("\x00asm\x01\x00\x00\x00"),
+		}, priv)
+		if err != nil {
+			t.Fatalf("PackArchive %s: %v", ver, err)
+		}
+		return raw
+	}
+
+	v2 := packVer("2.0.0")
+	v1 := packVer("1.0.0")
+
+	if _, err := svc.InstallPackageWithOptions(ctx, v2, InstallPackageOptions{
+		InstallSource:   "catalog",
+		RejectDowngrade: true,
+	}); err != nil {
+		t.Fatalf("install v2: %v", err)
+	}
+
+	rec, err := svc.GetPlugin(ctx, "downgrade-plug")
+	if err != nil {
+		t.Fatalf("GetPlugin: %v", err)
+	}
+	if rec.InstallSource != "catalog" {
+		t.Fatalf("InstallSource = %q, want catalog", rec.InstallSource)
+	}
+
+	// Equal version rejected when RejectDowngrade is true.
+	if _, err := svc.InstallPackageWithOptions(ctx, v2, InstallPackageOptions{
+		InstallSource:   "catalog",
+		RejectDowngrade: true,
+	}); !errors.Is(err, ErrDowngradeNotAllowed) {
+		t.Fatalf("expected ErrDowngradeNotAllowed for equal version, got %v", err)
+	}
+
+	// Older version rejected when RejectDowngrade is true.
+	if _, err := svc.InstallPackageWithOptions(ctx, v1, InstallPackageOptions{
+		InstallSource:   "catalog",
+		RejectDowngrade: true,
+	}); !errors.Is(err, ErrDowngradeNotAllowed) {
+		t.Fatalf("expected ErrDowngradeNotAllowed for older version, got %v", err)
+	}
+
+	// Allowed when RejectDowngrade is false (e.g. upload).
+	if _, err := svc.InstallPackageWithOptions(ctx, v1, InstallPackageOptions{
+		InstallSource: "upload",
+	}); err != nil {
+		t.Fatalf("expected v1 install without RejectDowngrade to succeed, got %v", err)
+	}
+	rec, _ = svc.GetPlugin(ctx, "downgrade-plug")
+	if rec.InstallSource != "upload" {
+		t.Fatalf("InstallSource = %q, want upload", rec.InstallSource)
 	}
 }

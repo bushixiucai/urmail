@@ -13,8 +13,9 @@ import {
   Store,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
-import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { compareSemver } from "@/lib/semver";
+import { formatH23DateTime } from "@/lib/format-h23";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,31 +33,14 @@ import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
 import {
   installThemeFromCatalog,
   listAppearanceThemes,
-  listCatalogThemes,
+  listThemeCatalogEntriesWithMeta,
+  syncAllCatalogSources,
   upgradeThemeFromCatalog,
 } from "./api";
 import type { AppearanceThemeSummary, CatalogEntryRecord } from "./types";
 
 interface ThemesCatalogTabProps {
   onInstalled?: () => void;
-}
-
-interface CatalogSourceItem {
-  id: number | string;
-  enabled?: boolean;
-}
-
-function extractEntries(
-  res:
-    | CatalogEntryRecord[]
-    | { entries?: CatalogEntryRecord[]; items?: CatalogEntryRecord[] }
-    | null
-    | undefined,
-): CatalogEntryRecord[] {
-  if (Array.isArray(res)) return res;
-  if (Array.isArray(res?.entries)) return res.entries;
-  if (Array.isArray(res?.items)) return res.items;
-  return [];
 }
 
 function getCatalogVersion(entry: CatalogEntryRecord): string {
@@ -82,6 +66,9 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
     : true;
 
   const [entries, setEntries] = useState<CatalogEntryRecord[]>([]);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | undefined>(
+    undefined,
+  );
   const [installedThemes, setInstalledThemes] = useState<
     AppearanceThemeSummary[]
   >([]);
@@ -99,10 +86,11 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
     setLoadError(null);
     try {
       const [catalogRes, installedRes] = await Promise.all([
-        listCatalogThemes(),
+        listThemeCatalogEntriesWithMeta(),
         listAppearanceThemes().catch(() => ({ themes: [], assignments: [] })),
       ]);
-      setEntries(extractEntries(catalogRes));
+      setEntries(catalogRes.entries);
+      setLastSyncedAt(catalogRes.last_synced_at);
       setInstalledThemes(
         Array.isArray(installedRes?.themes) ? installedRes.themes : [],
       );
@@ -128,31 +116,15 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
   const handleSyncCatalog = async () => {
     setSyncing(true);
     try {
-      const sourcesRes = await request<
-        | CatalogSourceItem[]
-        | { items?: CatalogSourceItem[]; sources?: CatalogSourceItem[] }
-      >("/api/open/v1/plugins/catalog-sources", { cache: "no-store" }).catch(
-        () => [],
-      );
-      const sourcesList = Array.isArray(sourcesRes)
-        ? sourcesRes
-        : Array.isArray(sourcesRes?.sources)
-          ? sourcesRes.sources
-          : Array.isArray(sourcesRes?.items)
-            ? sourcesRes.items
-            : [];
-      const enabledSources = sourcesList.filter((s) => s.enabled !== false);
-      await Promise.all(
-        enabledSources.map((src) =>
-          request(
-            `/api/open/v1/plugins/catalog-sources/${encodeURIComponent(String(src.id))}/sync`,
-            { method: "POST", body: {} },
-          ),
-        ),
-      );
+      const res = await syncAllCatalogSources();
+      if (res.last_synced_at) {
+        setLastSyncedAt(res.last_synced_at);
+      }
       toast.success(
-        t("appearance.catalog.sync_succeeded", {
-          defaultValue: "主题目录已同步",
+        t("page.plugins.sync_catalog_succeeded", {
+          defaultValue: "目录已同步（成功 {{synced}}，失败 {{failed}}）",
+          synced: res.synced,
+          failed: res.failed,
         }),
       );
       await loadCatalog();
@@ -165,12 +137,15 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
 
   const handleInstallOrUpgradeClick = (entry: CatalogEntryRecord) => {
     const targetVersion = getCatalogVersion(entry);
+    const installedVersion =
+      installedById.get(entry.id)?.active_version ?? entry.installed_version;
     const isUpgrade =
       Boolean(entry.upgrade_available) ||
       Boolean(
         installedById.get(entry.id) &&
-        targetVersion !== "-" &&
-        installedById.get(entry.id)?.active_version !== targetVersion,
+          targetVersion !== "-" &&
+          installedVersion &&
+          compareSemver(targetVersion, installedVersion) > 0,
       );
     setStepUpAction({ entry, isUpgrade });
   };
@@ -232,6 +207,14 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {lastSyncedAt && (
+            <span className="text-xs text-muted-foreground">
+              {t("page.plugins.last_synced_at", {
+                defaultValue: "上次同步：{{time}}",
+                time: formatH23DateTime(lastSyncedAt),
+              })}
+            </span>
+          )}
           <Button
             type="button"
             variant="outline"
@@ -242,7 +225,9 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
             <RefreshCw
               className={`h-4 w-4 mr-1.5 ${syncing ? "animate-spin" : ""}`}
             />
-            {t("appearance.catalog.sync", { defaultValue: "同步目录" })}
+            {t("appearance.catalog.sync_catalog", {
+              defaultValue: "同步目录",
+            })}
           </Button>
           <Button variant="ghost" size="sm" asChild>
             <Link to="/console/plugins/sources">
@@ -297,7 +282,14 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
               (isInstalled &&
                 Boolean(installedVersion) &&
                 catalogVersion !== "-" &&
-                installedVersion !== catalogVersion);
+                compareSemver(catalogVersion, installedVersion!) > 0);
+            const isNewerInstalled = Boolean(
+              isInstalled &&
+                !hasUpgrade &&
+                installedVersion &&
+                catalogVersion !== "-" &&
+                compareSemver(installedVersion, catalogVersion) > 0,
+            );
             const isCompatible = entry.compatible !== false;
             const isBusy = installingId === entry.id;
 
@@ -420,6 +412,20 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
                           : t("appearance.catalog.upgrade", {
                               defaultValue: "升级",
                             })}
+                      </Button>
+                    ) : isNewerInstalled && installedVersion ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="w-full"
+                        disabled
+                      >
+                        <CheckCircle2 className="h-4 w-4 mr-1.5" />
+                        {t("appearance.catalog.newer_version_installed", {
+                          defaultValue: "已安装更高版本 (v{{version}})",
+                          version: installedVersion.replace(/^v/i, ""),
+                        })}
                       </Button>
                     ) : isInstalled ? (
                       <Button

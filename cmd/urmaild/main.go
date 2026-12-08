@@ -519,6 +519,9 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 	}
 	gw.MountRoutes(engine)
 	gw.StartBackground(ctx)
+	if cfg.BackgroundWorkersAllowed() {
+		gw.StartCatalogScheduler(ctx)
+	}
 	closers = append(closers, gw.Close)
 
 	if sockPath := strings.TrimSpace(os.Getenv("URMAIL_GATEWAY_PLUGIN_SOCKET")); sockPath != "" {

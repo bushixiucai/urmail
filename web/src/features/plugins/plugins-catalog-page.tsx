@@ -24,10 +24,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
 import { cn } from "@/lib/utils";
+import { compareSemver } from "@/lib/semver";
+import { formatH23DateTime } from "@/lib/format-h23";
 import {
   installFromCatalog,
-  listCatalogEntries,
+  listCatalogEntriesWithMeta,
   listPlugins,
+  syncAllCatalogSources,
 } from "./api";
 import {
   getCatalogPluginVersion,
@@ -36,55 +39,6 @@ import {
   type CatalogPluginEntry,
   type ExtendedPluginRecord,
 } from "./types";
-
-export function compareSemver(a: string, b: string): number {
-  const parse = (raw: string) => {
-    const cleaned = raw.trim().replace(/^v/i, "").split("+")[0] ?? "";
-    const dashIdx = cleaned.indexOf("-");
-    const coreStr = dashIdx >= 0 ? cleaned.slice(0, dashIdx) : cleaned;
-    const preStr = dashIdx >= 0 ? cleaned.slice(dashIdx + 1) : "";
-    const parts = coreStr.split(".").map((n) => {
-      const parsed = Number.parseInt(n, 10);
-      return Number.isNaN(parsed) ? 0 : parsed;
-    });
-    return {
-      major: parts[0] ?? 0,
-      minor: parts[1] ?? 0,
-      patch: parts[2] ?? 0,
-      pre: preStr ? preStr.split(".") : [],
-    };
-  };
-
-  const pa = parse(a);
-  const pb = parse(b);
-  if (pa.major !== pb.major) return pa.major > pb.major ? 1 : -1;
-  if (pa.minor !== pb.minor) return pa.minor > pb.minor ? 1 : -1;
-  if (pa.patch !== pb.patch) return pa.patch > pb.patch ? 1 : -1;
-
-  if (pa.pre.length === 0 && pb.pre.length === 0) return 0;
-  if (pa.pre.length === 0) return 1;
-  if (pb.pre.length === 0) return -1;
-
-  const len = Math.max(pa.pre.length, pb.pre.length);
-  for (let i = 0; i < len; i++) {
-    const ia = pa.pre[i];
-    const ib = pb.pre[i];
-    if (ia === undefined) return -1;
-    if (ib === undefined) return 1;
-    const na = /^\d+$/.test(ia) ? Number(ia) : null;
-    const nb = /^\d+$/.test(ib) ? Number(ib) : null;
-    if (na !== null && nb !== null) {
-      if (na !== nb) return na > nb ? 1 : -1;
-    } else if (na !== null) {
-      return -1;
-    } else if (nb !== null) {
-      return 1;
-    } else if (ia !== ib) {
-      return ia > ib ? 1 : -1;
-    }
-  }
-  return 0;
-}
 
 export function PluginsCatalogPage() {
   const { t } = useTranslation();
@@ -96,10 +50,14 @@ export function PluginsCatalogPage() {
   const canWritePlugins = auth ? auth.hasPermission("plugins:write") : true;
 
   const [entries, setEntries] = useState<CatalogPluginEntry[]>([]);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | undefined>(
+    undefined,
+  );
   const [installedPlugins, setInstalledPlugins] = useState<
     ExtendedPluginRecord[]
   >([]);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [search, setSearch] = useState("");
@@ -116,13 +74,14 @@ export function PluginsCatalogPage() {
     setLoadError(null);
     try {
       const [catRes, pluginRes] = await Promise.all([
-        listCatalogEntries("plugin"),
+        listCatalogEntriesWithMeta("plugin"),
         listPlugins().catch(() => ({
           plugins: [] as ExtendedPluginRecord[],
           devMode: false,
         })),
       ]);
-      setEntries(catRes);
+      setEntries(catRes.entries);
+      setLastSyncedAt(catRes.last_synced_at);
       setInstalledPlugins(pluginRes.plugins);
     } catch (err: unknown) {
       setLoadError(errorMessageRef.current(err));
@@ -130,6 +89,28 @@ export function PluginsCatalogPage() {
       setLoading(false);
     }
   }, []);
+
+  const handleSyncCatalog = async () => {
+    setSyncing(true);
+    try {
+      const res = await syncAllCatalogSources();
+      if (res.last_synced_at) {
+        setLastSyncedAt(res.last_synced_at);
+      }
+      toast.success(
+        t("page.plugins.sync_catalog_succeeded", {
+          defaultValue: "目录已同步（成功 {{synced}}，失败 {{failed}}）",
+          synced: res.synced,
+          failed: res.failed,
+        }),
+      );
+      await loadAll();
+    } catch (err: unknown) {
+      toast.error(errorMessage(err));
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   useEffect(() => {
     void loadAll();
@@ -255,14 +236,38 @@ export function PluginsCatalogPage() {
             "Discover and install signed plugins from trusted catalog sources.",
         })}
         actions={
-          <Button variant="outline" size="sm" asChild>
-            <Link to="/console/plugins/sources">
-              <Settings2 className="h-4 w-4 mr-1.5" />
-              {t("page.plugins.manage_sources", {
-                defaultValue: "Manage Sources",
+          <div className="flex flex-wrap items-center gap-2">
+            {lastSyncedAt && (
+              <span className="text-xs text-muted-foreground">
+                {t("page.plugins.last_synced_at", {
+                  defaultValue: "上次同步：{{time}}",
+                  time: formatH23DateTime(lastSyncedAt),
+                })}
+              </span>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={syncing || loading}
+              onClick={() => void handleSyncCatalog()}
+            >
+              <RefreshCw
+                className={cn("h-4 w-4 mr-1.5", syncing && "animate-spin")}
+              />
+              {t("page.plugins.sync_catalog", {
+                defaultValue: "同步目录",
               })}
-            </Link>
-          </Button>
+            </Button>
+            <Button variant="outline" size="sm" asChild>
+              <Link to="/console/plugins/sources">
+                <Settings2 className="h-4 w-4 mr-1.5" />
+                {t("page.plugins.manage_sources", {
+                  defaultValue: "Manage Sources",
+                })}
+              </Link>
+            </Button>
+          </div>
         }
       />
 

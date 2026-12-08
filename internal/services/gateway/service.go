@@ -275,6 +275,23 @@ func (s *Service) StartBackground(ctx context.Context) {
 	}
 }
 
+// StartCatalogScheduler starts the periodic catalog sync and safe auto-update scheduler.
+func (s *Service) StartCatalogScheduler(ctx context.Context) {
+	if s == nil || s.openAPI == nil || s.openAPI.Catalog == nil {
+		return
+	}
+	sched := catalog.NewScheduler(catalog.SchedulerConfig{
+		Catalog:     s.openAPI.Catalog,
+		Plugins:     s.openAPI.Plugins,
+		Themes:      s.openAPI.Themes,
+		Auditor:     s.openAPI.PluginAuditor,
+		CoreVersion: s.coreVersion,
+		BundledDir:  s.openAPI.BundledPluginsDir,
+		Logger:      s.logger.Named("catalog-scheduler"),
+	})
+	go sched.Run(ctx)
+}
+
 // Close releases database connection pools held by the gateway service.
 func (s *Service) Close() {
 	if s.pool != nil {
