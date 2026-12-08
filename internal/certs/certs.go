@@ -299,7 +299,7 @@ func GenerateSelfSignedCert(key *rsa.PrivateKey, primaryDomain string, sans []st
 	template := x509.Certificate{
 		SerialNumber: serialNumber,
 		Subject: pkix.Name{
-			Organization: []string{"urMail.cn Self-Signed Fallback"},
+			Organization: []string{"urMail Self-Signed Fallback"},
 			CommonName:   primaryDomain,
 		},
 		NotBefore:             notBefore,

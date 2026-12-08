@@ -256,7 +256,7 @@ describe("LoginPage", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
 
-    expect(await screen.findByText("/workspace")).toBeTruthy();
+    expect(await screen.findByText("/console")).toBeTruthy();
     expect(mockLogin).toHaveBeenCalledTimes(1);
   });
 
@@ -373,7 +373,7 @@ describe("Dashboard login return", () => {
     ["two-step", target, target],
     ["password", "https://outside.test/", "/dashboard/"],
     ["two-step", "/dashboard/../login", "/dashboard/"],
-    ["password", null, "/workspace"],
+    ["password", null, "/console"],
   ])("%s login with %j lands on %s", async (mode, returnTo, destination) => {
     const payload = {
       token: "fixture",

@@ -53,6 +53,7 @@ func runSetup(ctx context.Context, args []string) error {
 	email := fs.String("email", "", "initial administrator email")
 	password := fs.String("password", os.Getenv("URMAIL_SETUP_PASSWORD"), "initial administrator password (or URMAIL_SETUP_PASSWORD)")
 	brandSlug := fs.String("brand", "default", "brand slug")
+	brandName := fs.String("brand-name", "", "brand display name (defaults to --tenant-name)")
 	tenantSlug := fs.String("tenant", "default", "tenant slug")
 	tenantName := fs.String("tenant-name", "Default", "tenant display name")
 	domainName := fs.String("domain", "", "create the first domain (with the product DKIM key) for an existing administrator")
@@ -143,12 +144,16 @@ func runSetup(ctx context.Context, args []string) error {
 	ph := func(n int) string {
 		return "$" + strconv.Itoa(n)
 	}
+	effectiveBrandName := strings.TrimSpace(*brandName)
+	if effectiveBrandName == "" {
+		effectiveBrandName = strings.TrimSpace(*tenantName)
+	}
 	var brandID int64
 	if err := tx.QueryRow(ctx, fmt.Sprintf(`
 		INSERT INTO brands (slug, name)
 		VALUES (%s, %s)
 		ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name
-		RETURNING id`, ph(1), ph(2)), *brandSlug, *brandSlug).Scan(&brandID); err != nil {
+		RETURNING id`, ph(1), ph(2)), *brandSlug, effectiveBrandName).Scan(&brandID); err != nil {
 		return fmt.Errorf("upsert brand: %w", err)
 	}
 
@@ -208,6 +213,12 @@ func runSetup(ctx context.Context, args []string) error {
 		INSERT INTO platform_admins (user_id) VALUES (%s)
 		ON CONFLICT (user_id) DO NOTHING`, ph(1)), userID); err != nil {
 		return fmt.Errorf("grant platform administrator: %w", err)
+	}
+	if _, err := tx.Exec(ctx, fmt.Sprintf(`
+		INSERT INTO identity.admin_profiles (user_id, role_preset, is_super_admin, permissions, domain_scope)
+		VALUES (%s, 'super_admin', true, '{}', 'all')
+		ON CONFLICT (user_id) DO NOTHING`, ph(1)), userID); err != nil {
+		return fmt.Errorf("grant admin profile: %w", err)
 	}
 	if err = q.PlatformDemotePreviousOwners(ctx, store.PlatformDemotePreviousOwnersParams{TenantID: tenantID, UserID: userID}); err != nil {
 		return err

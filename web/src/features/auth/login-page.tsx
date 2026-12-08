@@ -28,6 +28,7 @@ import { useI18nLocale } from "@/app/providers";
 import { ApiRequestError, clearAuth, request } from "@/lib/api/client";
 import {
   clearMailboxSession,
+  hasMailboxSession,
   setMailboxSession,
 } from "@/features/webmail/mailbox-api";
 import { purgeClientSessionCaches } from "@/lib/query-client";
@@ -284,6 +285,11 @@ export function LoginPage() {
         navigate(nextParam, { replace: true });
         return;
       }
+    }
+
+    if (!hasMailboxSession() && isAdminUser) {
+      navigate("/console", { replace: true });
+      return;
     }
 
     navigate("/workspace", { replace: true });

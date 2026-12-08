@@ -4995,7 +4995,7 @@
   "tg_app.no_subject": "(No subject)",
   "tg_app.notify_toggle": "New mail push notifications",
   "tg_app.notify_toggle_hint": "Receive interactive cards from the Bot when new mail arrives",
-  "tg_app.open_in_telegram_desc": "This is the urMail.cn Telegram Mini App. Please open it from the Telegram Bot menu button or a mail notification card for verified authentication.",
+  "tg_app.open_in_telegram_desc": "This is the urMail Telegram Mini App. Please open it from the Telegram Bot menu button or a mail notification card for verified authentication.",
   "tg_app.open_in_telegram_title": "Open in Telegram",
   "tg_app.ops_backup_duration": "Duration {{seconds}}s",
   "tg_app.ops_backup_failed": "Failed",

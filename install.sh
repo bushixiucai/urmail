@@ -404,6 +404,9 @@ else
     ensure_env_secret .env URMAIL_PG_DOVECOT_PASSWORD 24
     ensure_env_secret .env URMAIL_METRICS_TOKEN 24
     ensure_env_secret .env URMAIL_QUOTE_HMAC_KEY 32
+    ensure_env_secret .env URMAIL_PRINCIPAL_SECRET 32
+    ensure_env_secret .env URMAIL_API_KEY_PEPPER 32
+    ensure_env_secret .env URMAIL_PLUGIN_INTERNAL_SECRET 32
     if [ "$OBSERVABILITY_MODE" = "on" ]; then
         set_env_var .env COMPOSE_PROFILES "observability"
         ensure_env_secret .env URMAIL_GRAFANA_ADMIN_PASSWORD 16
@@ -529,6 +532,7 @@ setup_status=0
 setup_out=$(docker compose exec -T -e URMAIL_SETUP_PASSWORD="$ADMIN_PASSWORD" urmaild urmailctl setup \
     --email "$ADMIN_EMAIL" \
     --brand default \
+    --brand-name "$APP_NAME" \
     --tenant default \
     --tenant-name "$APP_NAME" 2>&1) || setup_status=$?
 

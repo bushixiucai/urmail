@@ -422,10 +422,10 @@ function WorkspaceGuard() {
       </div>
     );
   }
-  if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+  if (isAuthenticated) {
+    return <Navigate to="/console" replace />;
   }
-  return <WorkspaceShell />;
+  return <Navigate to="/login" replace />;
 }
 
 function WebmailFolderRedirect() {

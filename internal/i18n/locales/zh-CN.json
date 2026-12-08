@@ -4995,7 +4995,7 @@
   "tg_app.no_subject": "(无主题)",
   "tg_app.notify_toggle": "接收新邮件推送",
   "tg_app.notify_toggle_hint": "新邮件到达时通过 Bot 推送交互卡片",
-  "tg_app.open_in_telegram_desc": "此页面为 urMail.cn Telegram Mini App，需要从 Telegram Bot 的菜单按钮或邮件卡片内打开以完成安全签名校验。",
+  "tg_app.open_in_telegram_desc": "此页面为 urMail Telegram Mini App，需要从 Telegram Bot 的菜单按钮或邮件卡片内打开以完成安全签名校验。",
   "tg_app.open_in_telegram_title": "请在 Telegram 中打开",
   "tg_app.ops_backup_duration": "耗时 {{seconds}}s",
   "tg_app.ops_backup_failed": "失败",

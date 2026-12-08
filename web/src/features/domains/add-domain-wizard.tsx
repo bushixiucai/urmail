@@ -818,7 +818,7 @@ export function AddDomainWizard({
               auto_verify: true,
             };
       const bindRes = await bindDomainDNSCredential(domain.id, payload);
-      if (bindRes.domain) {
+      if (bindRes?.domain) {
         setCreatedDomain(bindRes.domain);
       }
       setStep(3);
