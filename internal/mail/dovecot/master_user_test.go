@@ -159,3 +159,37 @@ func TestMasterUserValidationErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestMasterUserGlobalACLs(t *testing.T) {
+	disabled := defaultNodeConfig()
+	disabled.MasterUserEnabled = false
+	outDisabled, err := dovecot.Generate(disabled)
+	if err != nil {
+		t.Fatalf("Generate(disabled): %v", err)
+	}
+	if strings.Contains(outDisabled[dovecot.FileGlobalACL], "user=") {
+		t.Fatalf("expected no master-user ACL when disabled, got:\n%s", outDisabled[dovecot.FileGlobalACL])
+	}
+
+	enabledDefault := defaultNodeConfig()
+	enabledDefault.MasterUserEnabled = true
+	enabledDefault.MasterUserName = ""
+	outDefault, err := dovecot.Generate(enabledDefault)
+	if err != nil {
+		t.Fatalf("Generate(enabledDefault): %v", err)
+	}
+	if !strings.Contains(outDefault[dovecot.FileGlobalACL], "* user=urmail-master lrwstipekxa\n") {
+		t.Fatalf("expected default master-user ACL, got:\n%s", outDefault[dovecot.FileGlobalACL])
+	}
+
+	enabledCustom := defaultNodeConfig()
+	enabledCustom.MasterUserEnabled = true
+	enabledCustom.MasterUserName = "custom-master"
+	outCustom, err := dovecot.Generate(enabledCustom)
+	if err != nil {
+		t.Fatalf("Generate(enabledCustom): %v", err)
+	}
+	if !strings.Contains(outCustom[dovecot.FileGlobalACL], "* user=custom-master lrwstipekxa\n") {
+		t.Fatalf("expected custom master-user ACL, got:\n%s", outCustom[dovecot.FileGlobalACL])
+	}
+}
