@@ -5,6 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import * as mailboxApi from "@/features/webmail/mailbox-api";
@@ -80,6 +81,19 @@ const SAMPLE_NOTES: WorkspaceNote[] = [
   },
 ];
 
+function renderNotes(initialEntries = ["/workspace/notes"]) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={initialEntries}>
+        <NotesPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
 });
@@ -95,11 +109,7 @@ describe("NotesPage", () => {
       .mockResolvedValueOnce({ spaces: SAMPLE_SPACES })
       .mockResolvedValueOnce({ notes: SAMPLE_NOTES });
 
-    render(
-      <MemoryRouter>
-        <NotesPage />
-      </MemoryRouter>,
-    );
+    renderNotes();
 
     await waitFor(() => {
       expect(screen.getByTestId("note-space-item-1")).toBeTruthy();
@@ -119,11 +129,15 @@ describe("NotesPage", () => {
     expect(preview.textContent).toContain("Verify migrations");
 
     // Linked task and linked email chips
-    expect(screen.getByTestId("note-linked-task-42").textContent).toContain(
-      "#42",
+    const taskChip = screen.getByTestId("note-linked-task-42");
+    expect(taskChip.textContent).toContain("#42");
+    expect(taskChip.querySelector("a")?.getAttribute("href")).toBe(
+      "/workspace/tasks?task=42",
     );
-    expect(screen.getByTestId("note-linked-email-0").textContent).toContain(
-      "Release Signoff",
+    const emailChip = screen.getByTestId("note-linked-email-0");
+    expect(emailChip.textContent).toContain("Release Signoff");
+    expect(emailChip.querySelector("a")?.getAttribute("href")).toBe(
+      "/workspace/mail/read?folder=INBOX&uid=7",
     );
   });
 
@@ -156,13 +170,42 @@ describe("NotesPage", () => {
       version: 2,
     };
 
-    vi.mocked(mailboxApi.mailboxRequest)
-      .mockResolvedValueOnce({ spaces: SAMPLE_SPACES }) // initial spaces
-      .mockResolvedValueOnce({ notes: SAMPLE_NOTES }) // notes for space 1
-      .mockResolvedValueOnce({ space: newSpace }) // POST /note-spaces
-      .mockResolvedValueOnce({ notes: [] }) // notes for space 3
-      .mockResolvedValueOnce({ note: newNote }) // POST /notes
-      .mockResolvedValueOnce({ note: savedNote }); // PATCH /notes/20
+    let spacesList = [...SAMPLE_SPACES];
+    let notesBySpace: Record<number, WorkspaceNote[]> = { 1: SAMPLE_NOTES };
+
+    vi.mocked(mailboxApi.mailboxRequest).mockImplementation(
+      async (path, opts) => {
+        if (path === "/api/v1/mailbox/workspace/note-spaces") {
+          if (opts?.method === "POST") {
+            spacesList = [...spacesList, newSpace];
+            notesBySpace = { ...notesBySpace, 3: [] };
+            return { space: newSpace };
+          }
+          return { spaces: spacesList };
+        }
+        if (path.startsWith("/api/v1/mailbox/workspace/notes?space_id=")) {
+          const sid = Number(
+            new URLSearchParams(path.split("?")[1]).get("space_id"),
+          );
+          return { notes: notesBySpace[sid] ?? [] };
+        }
+        if (
+          path === "/api/v1/mailbox/workspace/notes" &&
+          opts?.method === "POST"
+        ) {
+          notesBySpace = { ...notesBySpace, 3: [newNote] };
+          return { note: newNote };
+        }
+        if (
+          path === "/api/v1/mailbox/workspace/notes/20" &&
+          opts?.method === "PATCH"
+        ) {
+          notesBySpace = { ...notesBySpace, 3: [savedNote] };
+          return { note: savedNote };
+        }
+        return {};
+      },
+    );
 
     const fetchMock = vi.fn().mockResolvedValueOnce({
       ok: true,
@@ -182,11 +225,7 @@ describe("NotesPage", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    render(
-      <MemoryRouter>
-        <NotesPage />
-      </MemoryRouter>,
-    );
+    renderNotes();
 
     await waitFor(() => {
       expect(screen.getByTestId("notes-new-space-btn")).toBeTruthy();
@@ -283,21 +322,40 @@ describe("NotesPage", () => {
       updated_at: "2026-12-01T12:00:00Z",
     };
 
-    vi.mocked(mailboxApi.mailboxRequest)
-      .mockResolvedValueOnce({ spaces: SAMPLE_SPACES })
-      .mockResolvedValueOnce({ notes: SAMPLE_NOTES })
-      .mockResolvedValueOnce({ revisions }) // GET revisions
-      .mockResolvedValueOnce({ note: restoredNote }) // POST restore
-      .mockResolvedValueOnce({ revisions }) // reload revisions after restore
-      .mockResolvedValueOnce({ comments }) // GET comments
-      .mockResolvedValueOnce({ comment: addedComment }) // POST comment
-      .mockResolvedValueOnce(undefined); // DELETE comment
-
-    render(
-      <MemoryRouter>
-        <NotesPage />
-      </MemoryRouter>,
+    let currentNotes = [...SAMPLE_NOTES];
+    vi.mocked(mailboxApi.mailboxRequest).mockImplementation(
+      async (path, opts) => {
+        if (path === "/api/v1/mailbox/workspace/note-spaces") {
+          return { spaces: SAMPLE_SPACES };
+        }
+        if (path.startsWith("/api/v1/mailbox/workspace/notes?space_id=")) {
+          return { notes: currentNotes };
+        }
+        if (path === "/api/v1/mailbox/workspace/notes/10/revisions") {
+          return { revisions };
+        }
+        if (
+          path === "/api/v1/mailbox/workspace/notes/10/revisions/50/restore" &&
+          opts?.method === "POST"
+        ) {
+          currentNotes = [restoredNote];
+          return { note: restoredNote };
+        }
+        if (path === "/api/v1/mailbox/workspace/notes/10/comments") {
+          if (opts?.method === "POST") return { comment: addedComment };
+          return { comments };
+        }
+        if (
+          path === "/api/v1/mailbox/workspace/notes/10/comments/70" &&
+          opts?.method === "DELETE"
+        ) {
+          return undefined;
+        }
+        return {};
+      },
     );
+
+    renderNotes();
 
     await waitFor(() => {
       expect(screen.getByTestId("note-revisions-btn")).toBeTruthy();

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -447,7 +448,12 @@ type updateNoteRequest struct {
 	LinkedMessageRefs []workspace.MessageRef `json:"linked_message_refs"`
 }
 
-// ListNotes handles GET /workspace/notes?space_id=...
+type recentNoteItem struct {
+	workspace.Note
+	SpaceName string `json:"space_name"`
+}
+
+// ListNotes handles GET /workspace/notes?space_id=... or GET /workspace/notes?recent=<limit>.
 func (h *WorkspaceAppsHandler) ListNotes(c *gin.Context) {
 	sess, ok := requireWorkspaceMailboxSession(c)
 	if !ok {
@@ -456,6 +462,43 @@ func (h *WorkspaceAppsHandler) ListNotes(c *gin.Context) {
 	svc := h.service()
 	if svc == nil {
 		authError(c, http.StatusServiceUnavailable, "WORKSPACE_UNAVAILABLE")
+		return
+	}
+	if recentRaw, hasRecent := c.GetQuery("recent"); hasRecent {
+		limit, err := strconv.Atoi(strings.TrimSpace(recentRaw))
+		if err != nil || limit <= 0 {
+			authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+			return
+		}
+		if limit > 20 {
+			limit = 20
+		}
+		spaces, err := svc.ListNoteSpaces(c.Request.Context(), sess.TenantID, sess.MailboxID)
+		if err != nil {
+			writeWorkspaceError(c, err)
+			return
+		}
+		all := make([]recentNoteItem, 0)
+		for _, sp := range spaces {
+			spaceNotes, err := svc.ListNotes(c.Request.Context(), sess.TenantID, sess.MailboxID, sp.ID)
+			if err != nil {
+				writeWorkspaceError(c, err)
+				return
+			}
+			for _, n := range spaceNotes {
+				all = append(all, recentNoteItem{Note: n, SpaceName: sp.Name})
+			}
+		}
+		sort.Slice(all, func(i, j int) bool {
+			if !all[i].UpdatedAt.Equal(all[j].UpdatedAt) {
+				return all[i].UpdatedAt.After(all[j].UpdatedAt)
+			}
+			return all[i].ID > all[j].ID
+		})
+		if len(all) > limit {
+			all = all[:limit]
+		}
+		c.JSON(http.StatusOK, gin.H{"notes": all})
 		return
 	}
 	spaceID, valid := parseWorkspaceID(c.Query("space_id"))

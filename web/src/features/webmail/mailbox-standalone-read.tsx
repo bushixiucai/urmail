@@ -1,7 +1,10 @@
 import { formatH23DateTime } from "@/lib/format-h23";
 import { useEffect, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
+  ArrowLeft,
+  CheckSquare,
   Printer,
   Reply,
   ReplyAll,
@@ -14,6 +17,7 @@ import {
   Image as ImageIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { MailboxInvitationPanel } from "./mailbox-invitation-panel";
 import {
   getMessage,
   downloadAttachment,
@@ -124,6 +128,8 @@ export function openStandaloneRead(folderEnc: string, uid: number) {
 
 export function MailboxStandaloneRead() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { sessionReady, handoverTimedOut } = useStandaloneSessionHandover();
 
   const [message, setMessage] = useState<MessageDetail | null>(null);
@@ -135,11 +141,13 @@ export function MailboxStandaloneRead() {
   const [composeDraft, setComposeDraft] = useState<ComposeDraft | null>(null);
 
   // Parse folder and uid from URL query parameters (no sensitive credentials)
-  const searchParams = new URLSearchParams(
-    typeof window !== "undefined" ? window.location.search : "",
-  );
-  const folderEnc = searchParams.get("folder") || "INBOX";
-  const uidStr = searchParams.get("uid");
+  const windowParams =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search)
+      : null;
+  const folderEnc =
+    searchParams.get("folder") || windowParams?.get("folder") || "INBOX";
+  const uidStr = searchParams.get("uid") || windowParams?.get("uid");
   const uid = uidStr ? parseInt(uidStr, 10) : 0;
 
   useEffect(() => {
@@ -189,7 +197,31 @@ export function MailboxStandaloneRead() {
   };
 
   const handleClose = () => {
-    window.close();
+    if (window.opener) {
+      window.close();
+    } else {
+      navigate("/workspace/mail");
+    }
+  };
+
+  const handleBack = () => {
+    if (window.history.length > 1) {
+      navigate(-1);
+    } else {
+      navigate("/workspace/mail");
+    }
+  };
+
+  const handleCreateTask = () => {
+    if (!message) return;
+    const params = new URLSearchParams();
+    params.set(
+      "from_subject",
+      message.subject || t("page.webmail.no_subject", "(No Subject)"),
+    );
+    params.set("from_folder", folderEnc);
+    params.set("from_uid", String(message.uid));
+    navigate(`/workspace/tasks?${params.toString()}`);
   };
 
   if (!sessionReady) {
@@ -250,11 +282,29 @@ export function MailboxStandaloneRead() {
     ? sanitizeHtmlMail(message.html, { allowRemoteImages: loadImages })
     : "";
 
+  const hasCalendarAttachment = Boolean(
+    message.attachments?.some(
+      (att) =>
+        att.content_type?.toLowerCase().includes("calendar") ||
+        att.filename?.toLowerCase().endsWith(".ics"),
+    ),
+  );
+
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
       {/* Top Header Toolbar */}
       <header className="border-b bg-card/60 px-4 py-3 flex items-center justify-between gap-3 sticky top-0 z-10 backdrop-blur-xs">
         <div className="flex items-center gap-2 min-w-0">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-8 gap-1 px-2 text-xs cursor-pointer shrink-0"
+            data-testid="standalone-read-back"
+            onClick={handleBack}
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{t("action.back", "Back")}</span>
+          </Button>
           <span className="font-semibold text-sm truncate max-w-md">
             {message.subject || t("page.webmail.no_subject", "(No Subject)")}
           </span>
@@ -264,6 +314,19 @@ export function MailboxStandaloneRead() {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-8 gap-1 text-xs cursor-pointer"
+            data-testid="standalone-read-create-task"
+            onClick={handleCreateTask}
+          >
+            <CheckSquare className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">
+              {t("workspace.tasks.action.create_from_mail", "转为任务")}
+            </span>
+          </Button>
+
           <Button
             size="sm"
             variant="outline"
@@ -437,7 +500,14 @@ export function MailboxStandaloneRead() {
       </div>
 
       {/* Message Body Content */}
-      <main className="flex-1 p-6 overflow-y-auto max-w-4xl w-full mx-auto">
+      <main className="flex-1 p-6 overflow-y-auto max-w-4xl w-full mx-auto space-y-4">
+        {hasCalendarAttachment && message.uid_validity ? (
+          <MailboxInvitationPanel
+            folderEnc={folderEnc}
+            uid={message.uid}
+            uidValidity={message.uid_validity}
+          />
+        ) : null}
         {sanitizedHtml ? (
           <iframe
             title={message.subject || "Email content"}

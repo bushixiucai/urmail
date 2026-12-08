@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { AlertCircle, User, Users, X } from "lucide-react";
 import { avatarInitial } from "../lib/avatar-initial";
 import {
+  mailboxRequest,
   searchCorporateContacts,
   type CorporateContact,
 } from "@/features/webmail/mailbox-api";
@@ -98,6 +99,9 @@ export const WebmailRecipientChips = forwardRef<
   const containerRef = useRef<HTMLDivElement>(null);
   const recentCacheRef = useRef<RecentRecipient[] | null>(null);
   const groupsCacheRef = useRef<PeopleGroup[] | null>(null);
+  const orgGroupsCacheRef = useRef<
+    { id: number; name: string; alias_email?: string | null }[] | null
+  >(null);
 
   useEffect(() => {
     const trimmed = inputValue.trim();
@@ -116,37 +120,75 @@ export const WebmailRecipientChips = forwardRef<
       try {
         const needle = trimmed.toLowerCase();
 
-        const [personalRes, corpRes, recentList, groupList] = await Promise.all(
-          [
-            Promise.resolve(
-              peopleContacts(0, abort.signal, { q: trimmed }),
-            ).catch(() => ({
-              contacts: [] as PeopleContact[],
-              next_cursor: 0,
-            })),
-            Promise.resolve(
-              searchCorporateContacts(trimmed, abort.signal),
-            ).catch(() => ({ contacts: [] as CorporateContact[] })),
-            recentCacheRef.current !== null
-              ? Promise.resolve(recentCacheRef.current)
-              : Promise.resolve(recentRecipients(50, abort.signal))
-                  .then((res) => {
-                    const list = res?.recipients ?? [];
-                    recentCacheRef.current = list;
-                    return list;
-                  })
-                  .catch(() => [] as RecentRecipient[]),
-            groupsCacheRef.current !== null
-              ? Promise.resolve(groupsCacheRef.current)
-              : Promise.resolve(peopleGroups())
-                  .then((res) => {
-                    const list = res?.groups ?? [];
-                    groupsCacheRef.current = list;
-                    return list;
-                  })
-                  .catch(() => [] as PeopleGroup[]),
-          ],
-        );
+        const [
+          personalRes,
+          corpRes,
+          recentList,
+          groupList,
+          orgMembersRes,
+          orgGroupsList,
+        ] = await Promise.all([
+          Promise.resolve(
+            peopleContacts(0, abort.signal, { q: trimmed }),
+          ).catch(() => ({
+            contacts: [] as PeopleContact[],
+            next_cursor: 0,
+          })),
+          Promise.resolve(searchCorporateContacts(trimmed, abort.signal)).catch(
+            () => ({ contacts: [] as CorporateContact[] }),
+          ),
+          recentCacheRef.current !== null
+            ? Promise.resolve(recentCacheRef.current)
+            : Promise.resolve(recentRecipients(50, abort.signal))
+                .then((res) => {
+                  const list = res?.recipients ?? [];
+                  recentCacheRef.current = list;
+                  return list;
+                })
+                .catch(() => [] as RecentRecipient[]),
+          groupsCacheRef.current !== null
+            ? Promise.resolve(groupsCacheRef.current)
+            : Promise.resolve(peopleGroups())
+                .then((res) => {
+                  const list = res?.groups ?? [];
+                  groupsCacheRef.current = list;
+                  return list;
+                })
+                .catch(() => [] as PeopleGroup[]),
+          Promise.resolve(
+            mailboxRequest<{
+              members?: {
+                email?: string;
+                address?: string;
+                display_name?: string;
+                title?: string;
+                department_name?: string;
+              }[];
+            }>(
+              `/api/v1/mailbox/directory/members?q=${encodeURIComponent(trimmed)}`,
+              { signal: abort.signal },
+            ),
+          ).catch(() => ({ members: [] })),
+          orgGroupsCacheRef.current !== null
+            ? Promise.resolve(orgGroupsCacheRef.current)
+            : Promise.resolve(
+                mailboxRequest<{
+                  groups?: {
+                    id: number;
+                    name: string;
+                    alias_email?: string | null;
+                  }[];
+                }>("/api/v1/mailbox/directory/groups", {
+                  signal: abort.signal,
+                }),
+              )
+                .then((res) => {
+                  const list = res?.groups ?? [];
+                  orgGroupsCacheRef.current = list;
+                  return list;
+                })
+                .catch(() => []),
+        ]);
 
         if (abort.signal.aborted) return;
 
@@ -218,6 +260,37 @@ export const WebmailRecipientChips = forwardRef<
               emailLabel: multi && em.type ? em.type : undefined,
             });
           }
+        }
+
+        // 2b. W3 Org Directory colleagues & group aliases
+        for (const m of orgMembersRes?.members || []) {
+          const email = (m.email || m.address || "").trim();
+          if (!email) continue;
+          const subtitle = [m.department_name, m.title]
+            .filter(Boolean)
+            .join(" · ");
+          pushEmailItem({
+            kind: "email",
+            source: "corporate",
+            email,
+            displayName: m.display_name || email,
+            subtitle: subtitle || undefined,
+          });
+        }
+        for (const og of orgGroupsList || []) {
+          const alias = og.alias_email?.trim();
+          if (!alias) continue;
+          const matches =
+            og.name.toLowerCase().includes(needle) ||
+            alias.toLowerCase().includes(needle);
+          if (!matches) continue;
+          pushEmailItem({
+            kind: "email",
+            source: "corporate",
+            email: alias,
+            displayName: og.name,
+            subtitle: alias,
+          });
         }
 
         // 3. Recent recipients

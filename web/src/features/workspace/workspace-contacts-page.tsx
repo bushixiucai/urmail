@@ -1,9 +1,13 @@
-import { useMemo } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Building2, Users } from "lucide-react";
 import { OrgDirectoryView } from "./org-directory-view";
-import { WebmailContactsWorkspace } from "@/features/webmail-next/components/contacts/webmail-contacts-workspace";
+const WebmailContactsWorkspace = lazy(() =>
+  import("@/features/webmail-next/components/contacts/webmail-contacts-workspace").then(
+    (m) => ({ default: m.WebmailContactsWorkspace }),
+  ),
+);
 import { cn } from "@/lib/utils";
 
 export type ContactsPageTab = "org" | "personal";
@@ -92,20 +96,25 @@ export function WorkspaceContactsPage({
         {activeTab === "org" ? (
           <OrgDirectoryView />
         ) : (
-          <WebmailContactsWorkspace
-            hideBackToMail
-            onBackToMail={() => navigate("/workspace/mail")}
-            onComposeTo={(address) =>
-              navigate(
-                `/workspace/mail/compose?to=${encodeURIComponent(address)}`,
-              )
-            }
-            onComposeMany={(addresses) =>
-              navigate(
-                `/workspace/mail/compose?to=${encodeURIComponent(addresses.join(","))}`,
-              )
-            }
-          />
+          <Suspense fallback={null}>
+            <WebmailContactsWorkspace
+              hideBackToMail
+              onBackToMail={() => navigate("/workspace/mail")}
+              onComposeTo={(address) =>
+                navigate(
+                  `/workspace/mail/compose?to=${encodeURIComponent(address)}`,
+                )
+              }
+              onComposeMany={(addresses) =>
+                navigate(
+                  `/workspace/mail/compose?to=${encodeURIComponent(addresses.join(","))}`,
+                )
+              }
+              onViewCorrespondence={(email) =>
+                navigate(`/workspace/mail?q=${encodeURIComponent(email)}`)
+              }
+            />
+          </Suspense>
         )}
       </div>
     </div>

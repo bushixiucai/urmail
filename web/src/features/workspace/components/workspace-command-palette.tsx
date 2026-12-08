@@ -1,0 +1,442 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentType,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
+import { useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import {
+  ArrowRight,
+  Blocks,
+  BookUser,
+  Building2,
+  Calendar,
+  CalendarPlus,
+  CheckSquare,
+  FilePlus2,
+  FileText,
+  Home,
+  Mail,
+  PenSquare,
+  Plus,
+  Search,
+  Settings,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import type { NormalizedWorkspaceAppItem } from "@/features/workspace/apps/workspace-apps-page";
+import { cn } from "@/lib/utils";
+
+export interface WorkspaceCommandPaletteProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  apps?: NormalizedWorkspaceAppItem[];
+  isAdmin?: boolean;
+}
+
+type CommandGroupId = "modules" | "actions" | "apps" | "admin";
+
+interface CommandItem {
+  id: string;
+  label: string;
+  to: string;
+  group: CommandGroupId;
+  groupLabel: string;
+  icon: ComponentType<{ className?: string }>;
+  keywords?: string;
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!target || typeof target !== "object") return false;
+  const el = target as HTMLElement;
+  const tag = el.tagName?.toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+    return true;
+  }
+  if (el.isContentEditable) return true;
+  const attr = el.getAttribute?.("contenteditable");
+  return attr === "" || attr === "true" || attr === "plaintext-only";
+}
+
+export function WorkspaceCommandPalette({
+  open,
+  onOpenChange,
+  apps = [],
+  isAdmin = false,
+}: WorkspaceCommandPaletteProps) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  useEffect(() => {
+    if (!open) {
+      setQuery("");
+      setActiveIndex(0);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (open) {
+          onOpenChange(false);
+        }
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        if (isEditableElement(event.target)) {
+          return;
+        }
+        event.preventDefault();
+        onOpenChange(!open);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onOpenChange]);
+
+  const items = useMemo<CommandItem[]>(() => {
+    const modulesGroupLabel = t("workspace.command.group_modules", {
+      defaultValue: "Modules",
+    });
+    const actionsGroupLabel = t("workspace.command.group_actions", {
+      defaultValue: "Quick actions",
+    });
+    const appsGroupLabel = t("workspace.home.plugin_apps_label", {
+      defaultValue: "Connected plugins",
+    });
+    const adminGroupLabel = t("workspace.nav.console", {
+      defaultValue: "Admin Console",
+    });
+
+    const list: CommandItem[] = [
+      {
+        id: "mod-home",
+        label: t("workspace.nav.home", { defaultValue: "Home" }),
+        to: "/workspace",
+        group: "modules",
+        groupLabel: modulesGroupLabel,
+        icon: Home,
+        keywords: "home workspace dashboard overview",
+      },
+      {
+        id: "mod-mail",
+        label: t("workspace.nav.mail", { defaultValue: "Mail" }),
+        to: "/workspace/mail",
+        group: "modules",
+        groupLabel: modulesGroupLabel,
+        icon: Mail,
+        keywords: "mail inbox email webmail",
+      },
+      {
+        id: "mod-calendar",
+        label: t("workspace.nav.calendar", { defaultValue: "Calendar" }),
+        to: "/workspace/calendar",
+        group: "modules",
+        groupLabel: modulesGroupLabel,
+        icon: Calendar,
+        keywords: "calendar events schedule",
+      },
+      {
+        id: "mod-contacts",
+        label: t("workspace.nav.contacts", { defaultValue: "Contacts" }),
+        to: "/workspace/contacts",
+        group: "modules",
+        groupLabel: modulesGroupLabel,
+        icon: BookUser,
+        keywords: "contacts directory people colleagues",
+      },
+      {
+        id: "mod-tasks",
+        label: t("workspace.nav.tasks", { defaultValue: "Tasks" }),
+        to: "/workspace/tasks",
+        group: "modules",
+        groupLabel: modulesGroupLabel,
+        icon: CheckSquare,
+        keywords: "tasks todo",
+      },
+      {
+        id: "mod-notes",
+        label: t("workspace.nav.notes", { defaultValue: "Notes" }),
+        to: "/workspace/notes",
+        group: "modules",
+        groupLabel: modulesGroupLabel,
+        icon: FileText,
+        keywords: "notes docs",
+      },
+      {
+        id: "mod-apps",
+        label: t("workspace.nav.apps", { defaultValue: "Apps" }),
+        to: "/workspace/apps",
+        group: "modules",
+        groupLabel: modulesGroupLabel,
+        icon: Blocks,
+        keywords: "apps plugins integrations",
+      },
+      {
+        id: "mod-settings",
+        label: t("workspace.nav.settings", { defaultValue: "Settings" }),
+        to: "/workspace/settings",
+        group: "modules",
+        groupLabel: modulesGroupLabel,
+        icon: Settings,
+        keywords: "settings preferences account",
+      },
+      {
+        id: "act-compose",
+        label: t("workspace.home.quick_compose", { defaultValue: "Compose" }),
+        to: "/workspace/mail/compose",
+        group: "actions",
+        groupLabel: actionsGroupLabel,
+        icon: PenSquare,
+        keywords: "compose write send email",
+      },
+      {
+        id: "act-new-task",
+        label: t("workspace.home.quick_new_task", { defaultValue: "New task" }),
+        to: "/workspace/tasks?new=1",
+        group: "actions",
+        groupLabel: actionsGroupLabel,
+        icon: Plus,
+        keywords: "create add task",
+      },
+      {
+        id: "act-new-note",
+        label: t("workspace.home.quick_new_note", { defaultValue: "New note" }),
+        to: "/workspace/notes?new=1",
+        group: "actions",
+        groupLabel: actionsGroupLabel,
+        icon: FilePlus2,
+        keywords: "create add note",
+      },
+      {
+        id: "act-new-event",
+        label: t("workspace.home.quick_new_event", {
+          defaultValue: "New event",
+        }),
+        to: "/workspace/calendar?new=1",
+        group: "actions",
+        groupLabel: actionsGroupLabel,
+        icon: CalendarPlus,
+        keywords: "create add calendar event meeting",
+      },
+    ];
+
+    for (const app of apps) {
+      if (!app.connected) continue;
+      const appName = app.name?.trim() || app.plugin_id;
+      list.push({
+        id: `app-${app.plugin_id}`,
+        label: appName,
+        to: `/workspace/apps/${encodeURIComponent(app.plugin_id)}`,
+        group: "apps",
+        groupLabel: appsGroupLabel,
+        icon: Blocks,
+        keywords: [app.plugin_id, app.publisher, app.description]
+          .filter(Boolean)
+          .join(" "),
+      });
+    }
+
+    if (isAdmin) {
+      list.push({
+        id: "admin-console",
+        label: t("workspace.nav.console", { defaultValue: "Admin Console" }),
+        to: "/console",
+        group: "admin",
+        groupLabel: adminGroupLabel,
+        icon: Building2,
+        keywords: "admin console management",
+      });
+    }
+
+    return list;
+  }, [apps, isAdmin, t]);
+
+  const filteredItems = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) ||
+        item.to.toLowerCase().includes(q) ||
+        item.groupLabel.toLowerCase().includes(q) ||
+        (item.keywords && item.keywords.toLowerCase().includes(q)),
+    );
+  }, [items, query]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [query]);
+
+  const safeActiveIndex =
+    filteredItems.length === 0
+      ? -1
+      : Math.min(activeIndex, filteredItems.length - 1);
+
+  const groupedSections = useMemo(() => {
+    const order: CommandGroupId[] = ["modules", "actions", "apps", "admin"];
+    const sections: Array<{
+      group: CommandGroupId;
+      groupLabel: string;
+      items: Array<{ item: CommandItem; flatIndex: number }>;
+    }> = [];
+    const indexById = new Map<string, number>();
+    filteredItems.forEach((item, idx) => indexById.set(item.id, idx));
+
+    for (const group of order) {
+      const groupItems = filteredItems.filter((item) => item.group === group);
+      if (groupItems.length === 0) continue;
+      sections.push({
+        group,
+        groupLabel: groupItems[0].groupLabel,
+        items: groupItems.map((item) => ({
+          item,
+          flatIndex: indexById.get(item.id) ?? 0,
+        })),
+      });
+    }
+    return sections;
+  }, [filteredItems]);
+
+  const go = useCallback(
+    (to: string) => {
+      onOpenChange(false);
+      navigate(to);
+    },
+    [navigate, onOpenChange],
+  );
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (filteredItems.length === 0) return;
+      setActiveIndex((prev) => (prev + 1) % filteredItems.length);
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (filteredItems.length === 0) return;
+      setActiveIndex(
+        (prev) => (prev - 1 + filteredItems.length) % filteredItems.length,
+      );
+      return;
+    }
+    if (event.key === "Enter") {
+      const selected =
+        safeActiveIndex >= 0 ? filteredItems[safeActiveIndex] : undefined;
+      if (selected) {
+        event.preventDefault();
+        go(selected.to);
+      }
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        data-testid="workspace-command-palette"
+        className="p-0 gap-0 max-w-lg overflow-hidden"
+        onKeyDown={handleKeyDown}
+      >
+        <DialogHeader className="sr-only">
+          <DialogTitle>
+            {t("workspace.command.title", {
+              defaultValue: "Workspace Command Palette",
+            })}
+          </DialogTitle>
+          <DialogDescription>
+            {t("workspace.command.desc", {
+              defaultValue:
+                "Jump to workspace modules, quick actions, or connected apps.",
+            })}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex items-center border-b border-border px-3.5 py-2.5 gap-2">
+          <Search className="h-4 w-4 text-muted-foreground shrink-0" />
+          <Input
+            data-testid="workspace-command-input"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("workspace.command.placeholder", {
+              defaultValue: "Search modules, quick actions, or apps...",
+            })}
+            className="border-0 shadow-none focus-visible:ring-0 px-0 h-8 text-sm"
+            autoFocus
+          />
+          <kbd className="hidden sm:inline-flex items-center rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
+            ESC
+          </kbd>
+        </div>
+
+        <div
+          role="listbox"
+          aria-label={t("workspace.command.results", {
+            defaultValue: "Command results",
+          })}
+          className="max-h-80 overflow-y-auto p-2 space-y-3"
+        >
+          {groupedSections.length > 0 ? (
+            groupedSections.map((section) => (
+              <div key={section.group} className="space-y-1">
+                <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                  {section.groupLabel}
+                </div>
+                {section.items.map(({ item, flatIndex }) => {
+                  const Icon = item.icon;
+                  const isActive = flatIndex === safeActiveIndex;
+                  return (
+                    <Button
+                      key={item.id}
+                      type="button"
+                      variant="ghost"
+                      role="option"
+                      aria-selected={isActive}
+                      data-testid={`workspace-command-item-${item.id}`}
+                      data-active={isActive ? "true" : undefined}
+                      onMouseEnter={() => setActiveIndex(flatIndex)}
+                      onClick={() => go(item.to)}
+                      className={cn(
+                        "w-full justify-between gap-2 h-auto px-2.5 py-2 text-sm font-normal",
+                        isActive && "bg-accent text-accent-foreground",
+                      )}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Icon className="h-4 w-4 text-muted-foreground shrink-0" />
+                        <span className="truncate font-medium">
+                          {item.label}
+                        </span>
+                      </span>
+                      <ArrowRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                    </Button>
+                  );
+                })}
+              </div>
+            ))
+          ) : (
+            <div
+              data-testid="workspace-command-empty"
+              className="py-8 text-center text-sm text-muted-foreground"
+            >
+              {t("workspace.command.empty", {
+                defaultValue: "No matching commands",
+              })}
+            </div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

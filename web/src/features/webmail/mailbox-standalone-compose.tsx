@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { AlertCircle } from "lucide-react";
+import { AlertCircle, ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   hasMailboxSession,
@@ -66,6 +66,7 @@ export function openStandaloneCompose(options?: {
 
 export function MailboxStandaloneCompose() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { sessionReady, handoverTimedOut } = useStandaloneSessionHandover();
 
@@ -144,17 +145,27 @@ export function MailboxStandaloneCompose() {
     };
   }, [sessionReady, searchParams]);
 
+  const closeOrNavigateBack = () => {
+    if (window.opener) {
+      window.close();
+    } else if (window.history.length > 1) {
+      navigate(-1);
+    } else {
+      navigate("/workspace/mail");
+    }
+  };
+
   const handleSent = () => {
     setIsDirty(false);
     setOpen(false);
-    window.close();
+    closeOrNavigateBack();
   };
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
       setIsDirty(false);
       setOpen(false);
-      window.close();
+      closeOrNavigateBack();
     }
   };
 
@@ -197,7 +208,20 @@ export function MailboxStandaloneCompose() {
 
   return (
     <div className="min-h-screen bg-muted/20 flex flex-col p-2 sm:p-4 md:p-6">
-      <div className="max-w-4xl w-full mx-auto flex-1 flex flex-col">
+      <div className="max-w-4xl w-full mx-auto flex-1 flex flex-col gap-3">
+        <div className="flex items-center justify-between">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="standalone-compose-back"
+            onClick={closeOrNavigateBack}
+            className="h-8 gap-1.5 px-2 text-xs"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            {t("action.back", "Back")}
+          </Button>
+        </div>
         <MailboxComposeDialog
           ref={controllerRef}
           inline={true}

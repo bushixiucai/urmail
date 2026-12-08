@@ -63,6 +63,7 @@ export interface EventModalInitialTarget {
   initialStart?: Date;
   initialEnd?: Date;
   initialAllDay?: boolean;
+  initialSummary?: string;
   defaultCalendarId?: number;
 }
 
@@ -169,7 +170,7 @@ export function CalendarEventModal({
         target.initialEnd ?? new Date(baseStart.getTime() + 3600000);
       const isAllDay = Boolean(target.initialAllDay);
       setCalendarId(target.defaultCalendarId ?? availableCalendars[0]?.id ?? 0);
-      setSummary("");
+      setSummary(target.initialSummary ?? "");
       setAllDay(isAllDay);
       setTimezone(tz);
       setStartInput(formatZonedInput(baseStart.toISOString(), tz, isAllDay));

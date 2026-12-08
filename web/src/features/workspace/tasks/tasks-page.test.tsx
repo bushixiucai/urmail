@@ -5,6 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import * as mailboxApi from "@/features/webmail/mailbox-api";
@@ -80,6 +81,19 @@ const SAMPLE_TASKS: WorkspaceTask[] = [
   },
 ];
 
+function renderTasks(initialEntries = ["/workspace/tasks"]) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={initialEntries}>
+        <TasksPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
 });
@@ -94,11 +108,7 @@ describe("TasksPage", () => {
       tasks: SAMPLE_TASKS,
     });
 
-    render(
-      <MemoryRouter initialEntries={["/workspace/tasks"]}>
-        <TasksPage />
-      </MemoryRouter>,
-    );
+    renderTasks(["/workspace/tasks"]);
 
     await waitFor(() => {
       expect(screen.getByTestId("tasks-list-view")).toBeTruthy();
@@ -107,6 +117,9 @@ describe("TasksPage", () => {
     expect(screen.getByText("Prepare Q4 budget")).toBeTruthy();
     expect(screen.getByTestId("task-source-badge-1").textContent).toContain(
       "Fwd: Q4 Budget Review",
+    );
+    expect(screen.getByTestId("task-source-badge-1").getAttribute("href")).toBe(
+      "/workspace/mail/read?folder=INBOX&uid=101",
     );
     expect(screen.queryByTestId("task-source-badge-2")).toBeNull();
 
@@ -139,17 +152,28 @@ describe("TasksPage", () => {
       title: "Ship W4 frontend v2",
     };
 
-    vi.mocked(mailboxApi.mailboxRequest)
-      .mockResolvedValueOnce({ tasks: [] }) // initial GET
-      .mockResolvedValueOnce({ task: createdTask }) // POST
-      .mockResolvedValueOnce({ task: updatedTask }) // PATCH
-      .mockResolvedValueOnce(undefined); // DELETE
-
-    render(
-      <MemoryRouter initialEntries={["/workspace/tasks"]}>
-        <TasksPage />
-      </MemoryRouter>,
+    let currentTasks: WorkspaceTask[] = [];
+    vi.mocked(mailboxApi.mailboxRequest).mockImplementation(
+      async (_path, opts) => {
+        if (opts?.method === "POST") {
+          currentTasks = [createdTask, ...currentTasks];
+          return { task: createdTask };
+        }
+        if (opts?.method === "PATCH") {
+          currentTasks = currentTasks.map((t) =>
+            t.id === updatedTask.id ? updatedTask : t,
+          );
+          return { task: updatedTask };
+        }
+        if (opts?.method === "DELETE") {
+          currentTasks = currentTasks.filter((t) => t.id !== 10);
+          return undefined;
+        }
+        return { tasks: currentTasks };
+      },
     );
+
+    renderTasks(["/workspace/tasks"]);
 
     await waitFor(() => {
       expect(screen.getByTestId("tasks-new-btn")).toBeTruthy();
@@ -199,8 +223,12 @@ describe("TasksPage", () => {
       }),
     );
 
-    // Delete task
+    // Delete task via confirmation dialog
     fireEvent.click(screen.getByTestId("task-delete-10"));
+    const confirmButtons = screen.getAllByRole("button", {
+      name: "action.delete",
+    });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
     await waitFor(() => {
       expect(screen.queryByTestId("task-row-10")).toBeNull();
     });
@@ -226,19 +254,20 @@ describe("TasksPage", () => {
       updated_at: "2026-12-07T12:00:00Z",
     };
 
-    vi.mocked(mailboxApi.mailboxRequest)
-      .mockResolvedValueOnce({ tasks: [] })
-      .mockResolvedValueOnce({ task: emailTask });
-
-    render(
-      <MemoryRouter
-        initialEntries={[
-          "/workspace/tasks?from_subject=Contract%20Renewal&assignee=legal%40acme.test&from_folder=INBOX&from_uid=42",
-        ]}
-      >
-        <TasksPage />
-      </MemoryRouter>,
+    let currentTasks: WorkspaceTask[] = [];
+    vi.mocked(mailboxApi.mailboxRequest).mockImplementation(
+      async (_path, opts) => {
+        if (opts?.method === "POST") {
+          currentTasks = [emailTask, ...currentTasks];
+          return { task: emailTask };
+        }
+        return { tasks: currentTasks };
+      },
     );
+
+    renderTasks([
+      "/workspace/tasks?from_subject=Contract%20Renewal&assignee=legal%40acme.test&from_folder=INBOX&from_uid=42",
+    ]);
 
     await waitFor(() => {
       expect(screen.getByTestId("task-dialog")).toBeTruthy();
@@ -279,13 +308,7 @@ describe("TasksPage", () => {
       tasks: SAMPLE_TASKS,
     });
 
-    render(
-      <MemoryRouter
-        initialEntries={["/workspace/tasks?assignee=alice%40acme.test"]}
-      >
-        <TasksPage />
-      </MemoryRouter>,
-    );
+    renderTasks(["/workspace/tasks?assignee=alice%40acme.test"]);
 
     await waitFor(() => {
       expect(screen.getByTestId("tasks-list-view")).toBeTruthy();
@@ -296,5 +319,31 @@ describe("TasksPage", () => {
     ).toContain("alice@acme.test");
     expect(screen.getByTestId("task-row-1")).toBeTruthy();
     expect(screen.queryByTestId("task-row-2")).toBeNull();
+  });
+
+  it("opens create dialog on ?new=1&assignee= and opens edit dialog on ?task=", async () => {
+    vi.mocked(mailboxApi.mailboxRequest).mockResolvedValue({
+      tasks: SAMPLE_TASKS,
+    });
+
+    const { unmount } = renderTasks([
+      "/workspace/tasks?new=1&assignee=bob%40acme.test",
+    ]);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("task-dialog")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("task-assignee-input") as HTMLInputElement).value,
+    ).toBe("bob@acme.test");
+    unmount();
+
+    renderTasks(["/workspace/tasks?task=1"]);
+    await waitFor(() => {
+      expect(screen.getByTestId("task-dialog")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("task-title-input") as HTMLInputElement).value,
+    ).toBe("Prepare Q4 budget");
   });
 });

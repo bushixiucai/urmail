@@ -659,6 +659,7 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.POST("/calendars/events", calendarHandler.CreateEvent)
 			mailboxAuthed.POST("/calendars/events/:id/invitations", calendarHandler.SendInvitations)
 			mailboxAuthed.POST("/calendars/events/:id/reply", calendarHandler.IngestReply)
+			mailboxAuthed.POST("/calendars/events/:id/rsvp", calendarHandler.RSVPEvent)
 			mailboxAuthed.PUT("/calendars/events/:id", calendarHandler.UpdateEvent)
 			mailboxAuthed.DELETE("/calendars/events/:id", calendarHandler.DeleteEvent)
 			mailboxAuthed.GET("/calendars/events/:id/ics", calendarHandler.ExportEvent)

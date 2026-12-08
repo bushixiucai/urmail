@@ -389,7 +389,7 @@ export function OrgDirectoryView() {
                 const email = (member.email || member.address || "").trim();
                 const displayName = member.display_name || email;
                 const composeHref = `/workspace/mail/compose?to=${encodeURIComponent(email)}`;
-                const taskHref = `/workspace/tasks?assignee=${encodeURIComponent(email)}`;
+                const taskHref = `/workspace/tasks?new=1&assignee=${encodeURIComponent(email)}`;
                 return (
                   <Card
                     key={member.mailbox_id || email}

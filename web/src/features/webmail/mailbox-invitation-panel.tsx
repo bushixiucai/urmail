@@ -16,7 +16,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { ApiRequestError } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
-import { getMailboxToken, mailboxRequest } from "./mailbox-api";
+import {
+  getMailboxAddress,
+  getMailboxToken,
+  mailboxRequest,
+} from "./mailbox-api";
+import { workspaceKeys } from "@/lib/query/workspace-keys";
 
 export type CalendarInvitationAction =
   | "accept"
@@ -137,8 +142,12 @@ function InvitationPanelBody(props: Props) {
       if (!result.applied) throw new Error("REQUEST_FAILED");
       setCompleted(sourceKey);
       setLastAction(action);
+      const mailboxScope = (getMailboxAddress() || "").toLowerCase();
       await Promise.all([
         cache.invalidateQueries({ queryKey: ["people-events"] }),
+        cache.invalidateQueries({
+          queryKey: workspaceKeys.events(mailboxScope),
+        }),
         cache.invalidateQueries({ queryKey: key }),
       ]);
       props.onCalendarChanged?.();
@@ -230,7 +239,11 @@ function InvitationPanelBody(props: Props) {
         </div>
         <Link
           className="inline-flex items-center gap-1 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] px-2.5 py-1 text-xs font-medium text-[var(--vellum-ink)] transition-colors hover:bg-[var(--vellum-row-hover)]"
-          to="/webmail/calendar"
+          to={
+            data.linked_event?.id && data.event?.starts_at
+              ? `/workspace/calendar?event=${data.linked_event.id}&date=${encodeURIComponent(data.event.starts_at.slice(0, 10))}`
+              : "/workspace/calendar"
+          }
         >
           <span>{t("webmail_next.app_calendar")}</span>
           <ExternalLink className="h-3 w-3 text-[var(--vellum-ink-secondary)]" />

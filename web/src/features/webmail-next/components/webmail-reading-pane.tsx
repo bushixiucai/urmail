@@ -23,6 +23,8 @@ import {
   ShieldCheck,
   Loader2,
   ArrowLeft,
+  Calendar,
+  CheckSquare,
   UserPlus,
   Check,
   Mail,
@@ -1953,6 +1955,53 @@ export function WebmailReadingPane({
               <span>{t("webmail_next.create_rule", "Create rule")}</span>
             </Button>
           )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="reading-create-task-button"
+            onClick={() => {
+              const params = new URLSearchParams();
+              params.set(
+                "from_subject",
+                message.subject || t("page.webmail.no_subject", "(No Subject)"),
+              );
+              params.set("from_folder", folderEnc);
+              params.set("from_uid", String(message.uid));
+              const url = `/workspace/tasks?${params.toString()}`;
+              if (navContext?.navigator) {
+                navContext.navigator.push(url);
+              } else {
+                window.location.assign(url);
+              }
+            }}
+            className="h-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+          >
+            <CheckSquare className="w-3.5 h-3.5" />
+            <span>{t("workspace.tasks.action.create_from_mail")}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="reading-create-event-button"
+            onClick={() => {
+              const params = new URLSearchParams({ new: "1" });
+              if (message.subject) {
+                params.set("title", message.subject);
+              }
+              const url = `/workspace/calendar?${params.toString()}`;
+              if (navContext?.navigator) {
+                navContext.navigator.push(url);
+              } else {
+                window.location.assign(url);
+              }
+            }}
+            className="h-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+          >
+            <Calendar className="w-3.5 h-3.5" />
+            <span>{t("webmail_next.create_event_from_mail")}</span>
+          </Button>
         </div>
 
         <div className="flex items-center gap-1.5 relative">

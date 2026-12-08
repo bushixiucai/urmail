@@ -60,6 +60,17 @@ export async function listNotes(spaceId: number): Promise<WorkspaceNote[]> {
   return Array.isArray(res) ? res : (res.notes ?? []);
 }
 
+export type RecentWorkspaceNote = WorkspaceNote & { space_name?: string };
+
+export async function listRecentNotes(
+  limit = 5,
+): Promise<RecentWorkspaceNote[]> {
+  const res = await mailboxRequest<
+    RecentWorkspaceNote[] | { notes?: RecentWorkspaceNote[] }
+  >(`${NOTES_PATH}?recent=${encodeURIComponent(String(limit))}`);
+  return Array.isArray(res) ? res : (res.notes ?? []);
+}
+
 export async function createNote(
   input: CreateNoteInput,
 ): Promise<WorkspaceNote> {

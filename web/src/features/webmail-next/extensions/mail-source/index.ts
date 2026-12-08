@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { createElement, lazy, Suspense } from "react";
 import {
   registerWebmailExtension,
   WEBMAIL_EXTENSIONS_REFRESH_EVENT,
@@ -27,7 +27,11 @@ import {
   type MailSourceApiAccount,
   type MailSourceApiMessageSummary,
 } from "./api";
-import { MailSourceAccountsSection } from "./settings-section";
+const LazyMailSourceAccountsSection = lazy(() =>
+  import("./settings-section").then((m) => ({
+    default: m.MailSourceAccountsSection,
+  })),
+);
 
 const EXTENSION_ID = "mail-source";
 const SOURCE_ID = "mail-source";
@@ -125,7 +129,12 @@ export function registerMailSourceExtension(): void {
           }));
           return Boolean(st.enabled && st.allow_user_binding);
         },
-        render: () => createElement(MailSourceAccountsSection),
+        render: () =>
+          createElement(
+            Suspense,
+            { fallback: null },
+            createElement(LazyMailSourceAccountsSection),
+          ),
       },
     ],
     mailSources: [

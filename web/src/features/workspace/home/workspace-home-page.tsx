@@ -47,7 +47,8 @@ import {
   normalizeWorkspaceApps,
   type WorkspaceAppsResponse,
 } from "@/features/workspace/apps/workspace-apps-page";
-import { listNoteSpaces, listNotes } from "@/features/workspace/notes/api";
+import { listRecentNotes } from "@/features/workspace/notes/api";
+import { workspaceKeys } from "@/lib/query/workspace-keys";
 import {
   createTask,
   listTasks,
@@ -188,14 +189,14 @@ export function WorkspaceHomePage() {
   }, [i18n.language, now]);
 
   const foldersQuery = useQuery({
-    queryKey: ["workspace", "home", "folders", mailboxScope],
+    queryKey: workspaceKeys.folders(mailboxScope),
     queryFn: () => listFolders({ withCounts: true }),
     staleTime: QUERY_STALE_TIME,
     retry: 1,
   });
 
   const messagesQuery = useQuery({
-    queryKey: ["workspace", "home", "recent-mail", mailboxScope],
+    queryKey: workspaceKeys.recentMail(mailboxScope),
     queryFn: () =>
       listMessages("INBOX", { limit: 5, sort: "date", order: "desc" }),
     staleTime: QUERY_STALE_TIME,
@@ -203,73 +204,39 @@ export function WorkspaceHomePage() {
   });
 
   const eventsQuery = useQuery({
-    queryKey: [
-      "workspace",
-      "home",
-      "schedule",
+    queryKey: workspaceKeys.events(
       mailboxScope,
       startOfTodayISO,
       endOfPlus3DaysISO,
-    ],
+    ),
     queryFn: () => listEvents(startOfTodayISO, endOfPlus3DaysISO),
     staleTime: QUERY_STALE_TIME,
     retry: 1,
   });
 
   const tasksQuery = useQuery({
-    queryKey: ["workspace", "home", "tasks", mailboxScope],
+    queryKey: workspaceKeys.tasks(mailboxScope),
     queryFn: () => listTasks(),
     staleTime: QUERY_STALE_TIME,
     retry: 1,
   });
 
   const notesQuery = useQuery({
-    queryKey: ["workspace", "home", "notes", mailboxScope],
-    queryFn: async () => {
-      const spaces = await listNoteSpaces();
-      const targetSpaces = spaces.slice(0, 5);
-      if (targetSpaces.length === 0) return [];
-      const spaceNameById = new Map(targetSpaces.map((s) => [s.id, s.name]));
-      const results = await Promise.allSettled(
-        targetSpaces.map((space) => listNotes(space.id)),
-      );
-      const fulfilled = results.filter(
-        (
-          r,
-        ): r is PromiseFulfilledResult<Awaited<ReturnType<typeof listNotes>>> =>
-          r.status === "fulfilled",
-      );
-      if (fulfilled.length === 0) {
-        const firstRejected = results.find(
-          (r): r is PromiseRejectedResult => r.status === "rejected",
-        );
-        throw firstRejected?.reason ?? new Error("Failed to load notes");
-      }
-      return fulfilled
-        .flatMap((r) => r.value)
-        .map((note) => ({
-          ...note,
-          spaceName: spaceNameById.get(note.space_id) ?? "",
-        }))
-        .sort(
-          (a, b) =>
-            new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
-        )
-        .slice(0, 5);
-    },
+    queryKey: workspaceKeys.recentNotes(mailboxScope, 5),
+    queryFn: async () => (await listRecentNotes(5)).slice(0, 5),
     staleTime: QUERY_STALE_TIME,
     retry: 1,
   });
 
   const quotaQuery = useQuery({
-    queryKey: ["workspace", "home", "quota", mailboxScope],
+    queryKey: workspaceKeys.quota(mailboxScope),
     queryFn: () => getMailboxQuota(),
     staleTime: QUERY_STALE_TIME,
     retry: 1,
   });
 
   const appsQuery = useQuery({
-    queryKey: ["workspace", "home", "apps", mailboxScope],
+    queryKey: workspaceKeys.apps(mailboxScope),
     queryFn: async () => {
       const res = await mailboxRequest<WorkspaceAppsResponse>(
         "/api/v1/mailbox/workspace/apps",
@@ -291,7 +258,7 @@ export function WorkspaceHomePage() {
     onSuccess: () => {
       setQuickTaskTitle("");
       void queryClient.invalidateQueries({
-        queryKey: ["workspace", "home", "tasks"],
+        queryKey: workspaceKeys.tasks(mailboxScope),
       });
       toast.success(t("workspace.home.task_created"));
     },
@@ -307,7 +274,7 @@ export function WorkspaceHomePage() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({
-        queryKey: ["workspace", "home", "tasks"],
+        queryKey: workspaceKeys.tasks(mailboxScope),
       });
       toast.success(t("workspace.home.task_completed"));
     },
@@ -487,7 +454,7 @@ export function WorkspaceHomePage() {
             size="sm"
             data-testid="quick-action-task"
           >
-            <Link to="/workspace/tasks">
+            <Link to="/workspace/tasks?new=1">
               <CheckSquare className="mr-1.5 h-4 w-4" />
               {t("workspace.home.quick_new_task")}
             </Link>
@@ -498,7 +465,7 @@ export function WorkspaceHomePage() {
             size="sm"
             data-testid="quick-action-note"
           >
-            <Link to="/workspace/notes">
+            <Link to="/workspace/notes?new=1">
               <FileText className="mr-1.5 h-4 w-4" />
               {t("workspace.home.quick_new_note")}
             </Link>
@@ -509,7 +476,7 @@ export function WorkspaceHomePage() {
             size="sm"
             data-testid="quick-action-event"
           >
-            <Link to="/workspace/calendar">
+            <Link to="/workspace/calendar?new=1">
               <Calendar className="mr-1.5 h-4 w-4" />
               {t("workspace.home.quick_new_event")}
             </Link>
@@ -623,7 +590,7 @@ export function WorkspaceHomePage() {
 
         {/* Storage */}
         <Link
-          to="/workspace/settings"
+          to="/workspace/settings?tab=quota"
           data-testid="kpi-storage"
           className="group block focus:outline-none"
         >
@@ -840,7 +807,7 @@ export function WorkspaceHomePage() {
                             }
                           />
                           <Link
-                            to="/workspace/tasks"
+                            to={`/workspace/tasks?task=${task.id}`}
                             className="truncate text-sm font-medium text-foreground hover:underline"
                           >
                             {task.title}
@@ -903,7 +870,7 @@ export function WorkspaceHomePage() {
                   {notesQuery.data.map((note) => (
                     <li key={note.id}>
                       <Link
-                        to="/workspace/notes"
+                        to={`/workspace/notes?space=${note.space_id}&note=${note.id}`}
                         data-testid={`recent-note-item-${note.id}`}
                         className="flex items-center justify-between gap-3 rounded-md px-2 py-2.5 transition-colors hover:bg-accent/50"
                       >
@@ -913,8 +880,8 @@ export function WorkspaceHomePage() {
                             {note.title?.trim() ||
                               t("workspace.home.untitled_note")}
                           </span>
-                          {note.spaceName && (
-                            <Badge variant="secondary">{note.spaceName}</Badge>
+                          {note.space_name && (
+                            <Badge variant="secondary">{note.space_name}</Badge>
                           )}
                         </div>
                         <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
@@ -962,7 +929,7 @@ export function WorkspaceHomePage() {
                   {upcomingEvents.map((ev) => (
                     <li key={ev.id}>
                       <Link
-                        to="/workspace/calendar"
+                        to={`/workspace/calendar?event=${ev.id}&date=${ev.starts_at.slice(0, 10)}`}
                         data-testid={`schedule-event-item-${ev.id}`}
                         className="block rounded-md px-2 py-2.5 transition-colors hover:bg-accent/50"
                       >

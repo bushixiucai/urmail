@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -405,6 +406,7 @@ func setupCalendarTestEnv(t *testing.T) (*gin.Engine, *fakeCalendarStore, string
 	auth.DELETE("/calendars/:id", h.DeleteCalendar)
 	auth.GET("/calendars/events", h.ListEvents)
 	auth.POST("/calendars/events", h.CreateEvent)
+	auth.POST("/calendars/events/:id/rsvp", h.RSVPEvent)
 	auth.PUT("/calendars/events/:id", h.UpdateEvent)
 	auth.DELETE("/calendars/events/:id", h.DeleteEvent)
 	auth.GET("/calendars/export.ics", h.ExportCalendarICS)
@@ -808,5 +810,83 @@ func TestCalendarRemindersSerializationAndAck(t *testing.T) {
 	wAfter := doCalendarReq(t, r, token, http.MethodGet, "/calendars/reminders", "")
 	if wAfter.Code != http.StatusOK || !strings.Contains(wAfter.Body.String(), `"reminders":[]`) {
 		t.Fatalf("after ack=%d body=%s", wAfter.Code, wAfter.Body.String())
+	}
+}
+
+func TestCalendarRSVPEvent(t *testing.T) {
+	r, calStore, token := setupCalendarTestEnv(t)
+
+	createBody := `{
+		"summary": "Design Review",
+		"starts_at": "2026-03-05T14:00:00Z",
+		"ends_at": "2026-03-05T15:00:00Z",
+		"timezone": "UTC",
+		"attendees": ["alice@example.test", "bob@example.test"]
+	}`
+	wCreate := doCalendarReq(t, r, token, http.MethodPost, "/calendars/events", createBody)
+	if wCreate.Code != http.StatusCreated {
+		t.Fatalf("create status=%d body=%s", wCreate.Code, wCreate.Body.String())
+	}
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(wCreate.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+
+	// Case-insensitive ACCEPTED
+	wRSVP := doCalendarReq(t, r, token, http.MethodPost, fmt.Sprintf("/calendars/events/%d/rsvp", created.ID), `{"partstat":"ACCEPTED"}`)
+	if wRSVP.Code != http.StatusOK {
+		t.Fatalf("rsvp accepted status=%d body=%s", wRSVP.Code, wRSVP.Body.String())
+	}
+	var rsvpResp struct {
+		OK       bool   `json:"ok"`
+		PartStat string `json:"partstat"`
+	}
+	if err := json.Unmarshal(wRSVP.Body.Bytes(), &rsvpResp); err != nil {
+		t.Fatal(err)
+	}
+	if !rsvpResp.OK || rsvpResp.PartStat != collab.PartStatAccepted {
+		t.Fatalf("unexpected rsvp response: %+v", rsvpResp)
+	}
+
+	// Verify stored attendee status updated for alice@example.test while bob@example.test kept needs-action
+	row, err := calStore.PlatformGetEvent(context.Background(), store.PlatformGetEventParams{TenantID: 7, MailboxID: 9, ID: created.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, _, err := appcollab.EventFromRow(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev.AttendeeStatus["alice@example.test"] != collab.PartStatAccepted {
+		t.Fatalf("expected alice accepted, got %+v", ev.AttendeeStatus)
+	}
+	if ev.AttendeeStatus["bob@example.test"] != collab.PartStatNeedsAction {
+		t.Fatalf("expected bob needs-action, got %+v", ev.AttendeeStatus)
+	}
+
+	// Update to tentative
+	wTent := doCalendarReq(t, r, token, http.MethodPost, fmt.Sprintf("/calendars/events/%d/rsvp", created.ID), `{"partstat":"tentative"}`)
+	if wTent.Code != http.StatusOK || !strings.Contains(wTent.Body.String(), `"partstat":"tentative"`) {
+		t.Fatalf("rsvp tentative status=%d body=%s", wTent.Code, wTent.Body.String())
+	}
+
+	// Update to declined
+	wDecl := doCalendarReq(t, r, token, http.MethodPost, fmt.Sprintf("/calendars/events/%d/rsvp", created.ID), `{"partstat":"declined"}`)
+	if wDecl.Code != http.StatusOK || !strings.Contains(wDecl.Body.String(), `"partstat":"declined"`) {
+		t.Fatalf("rsvp declined status=%d body=%s", wDecl.Code, wDecl.Body.String())
+	}
+
+	// Invalid partstat
+	wBad := doCalendarReq(t, r, token, http.MethodPost, fmt.Sprintf("/calendars/events/%d/rsvp", created.ID), `{"partstat":"maybe"}`)
+	if wBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid partstat, got %d", wBad.Code)
+	}
+
+	// Non-existent event
+	wMissing := doCalendarReq(t, r, token, http.MethodPost, "/calendars/events/999999/rsvp", `{"partstat":"accepted"}`)
+	if wMissing.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for missing event, got %d", wMissing.Code)
 	}
 }

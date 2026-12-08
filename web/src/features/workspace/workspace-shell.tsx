@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   Link,
   NavLink,
@@ -31,6 +32,7 @@ import {
   Monitor,
   Moon,
   MoreHorizontal,
+  Search,
   Settings,
   Sun,
 } from "lucide-react";
@@ -64,8 +66,17 @@ import {
   getMailboxAddress,
   getMailboxToken,
   hasMailboxSession,
+  listFolders,
+  mailboxRequest,
 } from "@/features/webmail/mailbox-api";
 import { purgeClientSessionCaches } from "@/lib/query-client";
+import { workspaceKeys } from "@/lib/query/workspace-keys";
+import {
+  normalizeWorkspaceApps,
+  type WorkspaceAppsResponse,
+} from "@/features/workspace/apps/workspace-apps-page";
+import { WorkspaceCommandPalette } from "@/features/workspace/components/workspace-command-palette";
+import { listTasks } from "@/features/workspace/tasks/api";
 import {
   applyThemeBootstrapTokens,
   type ThemeBootstrapIdentity,
@@ -168,6 +179,10 @@ function isNavItemActive(item: NavItem, pathname: string): boolean {
   );
 }
 
+function formatBadgeCount(count: number): string {
+  return count > 99 ? "99+" : String(count);
+}
+
 function userInitials(email: string, displayName?: string): string {
   const source = (displayName || email || "U").trim();
   const parts = source.split(/[\s@.]+/).filter(Boolean);
@@ -203,6 +218,7 @@ export function WorkspaceShell() {
   const [bootstrapReloadNonce, setBootstrapReloadNonce] = useState(0);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
 
   const mainRef = useRef<HTMLElement>(null);
   const mobileMenuRef = useRef<HTMLDivElement>(null);
@@ -370,6 +386,65 @@ export function WorkspaceShell() {
     t("workspace.context.brand_default");
   const logoUrl = safeBrandURL(effectiveBrand?.logo_url);
   const userEmail = auth?.user?.email || getMailboxAddress() || "";
+  const mailboxScope = userEmail.toLowerCase();
+  const queriesEnabled = Boolean(hasMailboxSession() || auth?.isAuthenticated);
+
+  const foldersQuery = useQuery({
+    queryKey: workspaceKeys.folders(mailboxScope),
+    queryFn: () => listFolders({ withCounts: true }),
+    staleTime: 30_000,
+    retry: 1,
+    enabled: queriesEnabled,
+  });
+
+  const tasksQuery = useQuery({
+    queryKey: workspaceKeys.tasks(mailboxScope),
+    queryFn: () => listTasks(),
+    staleTime: 30_000,
+    retry: 1,
+    enabled: queriesEnabled,
+  });
+
+  const appsQuery = useQuery({
+    queryKey: workspaceKeys.apps(mailboxScope),
+    queryFn: async () => {
+      const res = await mailboxRequest<WorkspaceAppsResponse>(
+        "/api/v1/mailbox/workspace/apps",
+      );
+      return normalizeWorkspaceApps(res);
+    },
+    staleTime: 30_000,
+    retry: 1,
+    enabled: queriesEnabled,
+  });
+
+  const unreadMailCount = useMemo(() => {
+    const folders = foldersQuery.data?.folders ?? [];
+    const inbox = folders.find((f) => f.name.toUpperCase() === "INBOX");
+    return inbox?.unseen ?? 0;
+  }, [foldersQuery.data]);
+
+  const { openTasksCount, hasOverdueTasks } = useMemo(() => {
+    const tasks = tasksQuery.data ?? [];
+    const nowMs = Date.now();
+    let open = 0;
+    let overdue = false;
+    for (const task of tasks) {
+      if (task.status !== "done" && task.status !== "archived") {
+        open += 1;
+        if (task.due_at && new Date(task.due_at).getTime() < nowMs) {
+          overdue = true;
+        }
+      }
+    }
+    return { openTasksCount: open, hasOverdueTasks: overdue };
+  }, [tasksQuery.data]);
+
+  const connectedApps = useMemo(
+    () => (appsQuery.data ?? []).filter((app) => app.connected),
+    [appsQuery.data],
+  );
+  const pinnedApps = useMemo(() => connectedApps.slice(0, 4), [connectedApps]);
 
   const activeNav = WORKSPACE_NAV_ITEMS.find((item) =>
     isNavItemActive(item, location.pathname),
@@ -509,10 +584,28 @@ export function WorkspaceShell() {
               )}
             </Link>
 
+            <button
+              type="button"
+              data-testid="workspace-command-trigger"
+              onClick={() => setCommandOpen(true)}
+              aria-label={t("workspace.command.trigger_label", {
+                defaultValue: "Search workspace (⌘K)",
+              })}
+              title={t("workspace.command.trigger_label", {
+                defaultValue: "Search workspace (⌘K)",
+              })}
+              className="mb-1 flex h-7 w-full items-center justify-center gap-1 rounded-md border border-border/70 bg-background/80 px-1 text-[10px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+            >
+              <Search className="h-3 w-3 shrink-0" />
+              <span className="font-mono">⌘K</span>
+            </button>
+
             {WORKSPACE_NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const label = t(item.labelKey);
               const isItemActive = isNavItemActive(item, location.pathname);
+              const showMailBadge = item.id === "mail" && unreadMailCount > 0;
+              const showTasksBadge = item.id === "tasks" && openTasksCount > 0;
               return (
                 <NavLink
                   key={item.id}
@@ -522,7 +615,7 @@ export function WorkspaceShell() {
                   title={label}
                   className={() =>
                     [
-                      "flex w-full flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-[11px] leading-tight font-medium transition-colors",
+                      "relative flex w-full flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-[11px] leading-tight font-medium transition-colors",
                       isItemActive
                         ? "bg-accent text-accent-foreground shadow-sm"
                         : "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -531,9 +624,67 @@ export function WorkspaceShell() {
                 >
                   <Icon className="h-4 w-4 shrink-0" />
                   <span className="whitespace-nowrap text-center">{label}</span>
+                  {showMailBadge && (
+                    <span
+                      data-testid="workspace-nav-mail-badge"
+                      className="absolute right-1 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-none text-primary-foreground"
+                    >
+                      {formatBadgeCount(unreadMailCount)}
+                    </span>
+                  )}
+                  {showTasksBadge && (
+                    <span
+                      data-testid="workspace-nav-tasks-badge"
+                      className={[
+                        "absolute right-1 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none",
+                        hasOverdueTasks
+                          ? "bg-destructive text-destructive-foreground"
+                          : "bg-muted-foreground/20 text-foreground",
+                      ].join(" ")}
+                    >
+                      {formatBadgeCount(openTasksCount)}
+                    </span>
+                  )}
                 </NavLink>
               );
             })}
+
+            {pinnedApps.length > 0 && (
+              <>
+                <div className="my-1 h-px w-8 bg-border" aria-hidden="true" />
+                {pinnedApps.map((app) => {
+                  const appLabel = app.name?.trim() || app.plugin_id;
+                  const appTo = `/workspace/apps/${encodeURIComponent(app.plugin_id)}`;
+                  const isAppActive =
+                    location.pathname === appTo ||
+                    location.pathname.startsWith(`${appTo}/`);
+                  return (
+                    <NavLink
+                      key={app.plugin_id}
+                      to={appTo}
+                      data-testid={`workspace-pinned-app-${app.plugin_id}`}
+                      aria-label={appLabel}
+                      title={appLabel}
+                      className={() =>
+                        [
+                          "flex w-full flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-[10px] leading-tight font-medium transition-colors",
+                          isAppActive
+                            ? "bg-accent text-accent-foreground shadow-sm"
+                            : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                        ].join(" ")
+                      }
+                    >
+                      <span className="flex h-5 w-5 items-center justify-center rounded bg-primary/10 text-[10px] font-semibold text-primary">
+                        {appLabel.charAt(0).toUpperCase()}
+                      </span>
+                      <span className="max-w-full truncate text-center">
+                        {appLabel}
+                      </span>
+                    </NavLink>
+                  );
+                })}
+              </>
+            )}
           </div>
 
           <div className="flex flex-col items-center gap-1.5 w-full px-1.5">
@@ -770,6 +921,28 @@ export function WorkspaceShell() {
                     </div>
                   </div>
                 )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="workspace-mobile-command-trigger"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setCommandOpen(true);
+                  }}
+                  className="flex w-full items-center justify-between gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
+                >
+                  <span className="flex items-center gap-2">
+                    <Search className="h-3.5 w-3.5 text-muted-foreground" />
+                    <span>
+                      {t("workspace.command.open", {
+                        defaultValue: "Quick search",
+                      })}
+                    </span>
+                  </span>
+                  <kbd className="rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-mono text-muted-foreground">
+                    ⌘K
+                  </kbd>
+                </button>
                 {WORKSPACE_NAV_ITEMS.slice(5).map((item) => {
                   const Icon = item.icon;
                   return (
@@ -902,6 +1075,13 @@ export function WorkspaceShell() {
           </div>
         </nav>
       </div>
+
+      <WorkspaceCommandPalette
+        open={commandOpen}
+        onOpenChange={setCommandOpen}
+        apps={connectedApps}
+        isAdmin={isAdmin}
+      />
     </WorkspaceThemeContext.Provider>
   );
 }

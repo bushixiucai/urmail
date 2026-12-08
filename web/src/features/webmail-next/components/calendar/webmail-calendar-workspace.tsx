@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { UNSAFE_LocationContext } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   useInfiniteQuery,
@@ -36,6 +44,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { workspaceKeys } from "@/lib/query/workspace-keys";
+import { getMailboxAddress } from "@/features/webmail/mailbox-api";
 import {
   createPeopleCalendar,
   deletePeopleCalendar,
@@ -43,6 +53,7 @@ import {
   downloadPeopleFile,
   peopleCalendars,
   peopleEvents,
+  rsvpPeopleEvent,
   savePeopleEvent,
   updatePeopleCalendar,
   type CalendarDraft,
@@ -115,9 +126,26 @@ export function WebmailCalendarWorkspace({
   const { t, i18n } = useTranslation();
   const cache = useQueryClient();
   const apiError = useApiErrorMessage();
+  const locationCtx = useContext(UNSAFE_LocationContext);
+  const mailboxScope = (getMailboxAddress() || "").toLowerCase();
+
+  const initialSearchParams = useMemo(() => {
+    const search =
+      locationCtx?.location.search ??
+      (typeof window !== "undefined" ? window.location.search : "");
+    return new URLSearchParams(search);
+  }, [locationCtx?.location.search]);
 
   const [view, setView] = useState<CalendarViewMode>(initialView);
-  const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
+  const [anchorDate, setAnchorDate] = useState<Date>(() => {
+    const dateParam = initialSearchParams.get("date")?.trim();
+    if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+      const [y, m, d] = dateParam.split("-").map(Number);
+      const parsed = new Date(y, m - 1, d);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
+    }
+    return new Date();
+  });
   const [weekStartsOn, setWeekStartsOn] = useState<WeekStartDay>(
     loadWeekStartPreference,
   );
@@ -283,8 +311,11 @@ export function WebmailCalendarWorkspace({
   }, [occurrences]);
 
   const refreshEvents = useCallback(async () => {
-    await cache.invalidateQueries({ queryKey: ["people-events"] });
-  }, [cache]);
+    await Promise.all([
+      cache.invalidateQueries({ queryKey: ["people-events"] }),
+      cache.invalidateQueries({ queryKey: workspaceKeys.events(mailboxScope) }),
+    ]);
+  }, [cache, mailboxScope]);
 
   const navigateStep = useCallback(
     (direction: -1 | 1) => {
@@ -546,33 +577,21 @@ export function WebmailCalendarWorkspace({
   const handleQuickRsvp = useCallback(
     async (
       occ: CalendarOccurrence,
-      nextStatus: "confirmed" | "tentative" | "cancelled",
+      partstat: "accepted" | "tentative" | "declined",
     ) => {
       if (busy) return;
       setBusy(true);
       setError("");
       try {
-        const ev = occ.event;
-        await savePeopleEvent(
-          {
-            ...(ev.calendar_id ? { calendar_id: ev.calendar_id } : {}),
-            summary: ev.summary,
-            description: ev.description ?? "",
-            location: ev.location ?? "",
-            starts_at: ev.starts_at,
-            ends_at: ev.ends_at,
-            all_day: ev.all_day,
-            timezone: ev.timezone || "UTC",
-            status: nextStatus,
-            rrule: ev.rrule ?? "",
-            attendees: (ev.attendees ?? []).map((a) => a.email),
-            ...(ev.reminders ? { reminders: ev.reminders } : {}),
-          },
-          ev,
-        );
+        const updatedEvent = await rsvpPeopleEvent(occ.event.id, partstat);
         await refreshEvents();
         setPreviewOccurrence((prev) =>
-          prev && prev.key === occ.key ? { ...prev, status: nextStatus } : prev,
+          prev && prev.key === occ.key
+            ? {
+                ...prev,
+                event: updatedEvent ?? prev.event,
+              }
+            : prev,
         );
         setNotice(t("webmail_next.calendar_rescheduled"));
       } catch (err) {
@@ -583,6 +602,36 @@ export function WebmailCalendarWorkspace({
     },
     [apiError, busy, refreshEvents, t],
   );
+
+  const newParamConsumedRef = useRef(false);
+  useEffect(() => {
+    if (newParamConsumedRef.current) return;
+    if (initialSearchParams.get("new") !== "1") return;
+    newParamConsumedRef.current = true;
+    const title = initialSearchParams.get("title")?.trim() || undefined;
+    const start = new Date(Math.ceil(Date.now() / 3600000) * 3600000);
+    const end = new Date(start.getTime() + 3600000);
+    setModalTarget({
+      mode: "create",
+      initialStart: start,
+      initialEnd: end,
+      initialSummary: title,
+      defaultCalendarId,
+    });
+  }, [initialSearchParams, defaultCalendarId]);
+
+  const eventParamConsumedRef = useRef(false);
+  useEffect(() => {
+    if (eventParamConsumedRef.current || eventsQuery.isLoading) return;
+    const eventIdRaw = initialSearchParams.get("event")?.trim() || "";
+    if (!eventIdRaw || !/^\d+$/.test(eventIdRaw)) return;
+    const targetId = Number(eventIdRaw);
+    const matched = occurrences.find((occ) => occ.event.id === targetId);
+    if (matched) {
+      eventParamConsumedRef.current = true;
+      setPreviewOccurrence(matched);
+    }
+  }, [initialSearchParams, occurrences, eventsQuery.isLoading]);
 
   const handleRescheduleOccurrence = useCallback(
     (occ: CalendarOccurrence, newStartMs: number, newEndMs: number) => {

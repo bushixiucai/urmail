@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   cleanup,
   fireEvent,
@@ -5,8 +6,11 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import * as mailboxApi from "@/features/webmail/mailbox-api";
+import * as tasksApi from "@/features/workspace/tasks/api";
 import { WorkspaceShell } from "./workspace-shell";
 import {
   WorkspaceAppsPlaceholder,
@@ -62,6 +66,13 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string) => k }),
 }));
 
+function renderWithQuery(ui: ReactElement) {
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+}
+
 beforeEach(() => {
   themeState.mode = "light";
   themeState.resolvedTheme = "light";
@@ -69,10 +80,14 @@ beforeEach(() => {
   authState.logout.mockReset();
   localeState.locale = "en";
   localeState.setLocale.mockClear();
+  vi.spyOn(mailboxApi, "listFolders").mockResolvedValue({ folders: [] });
+  vi.spyOn(mailboxApi, "mailboxRequest").mockResolvedValue({ apps: [] });
+  vi.spyOn(tasksApi, "listTasks").mockResolvedValue([]);
 });
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   authState.isAdmin = false;
   authState.admin = null;
   document.getElementById("urmail-theme-tokens")?.remove();
@@ -80,7 +95,7 @@ afterEach(() => {
 
 describe("WorkspaceShell", () => {
   it("renders single-shell rail without outer top bar and hides Admin Console for regular members", async () => {
-    render(
+    renderWithQuery(
       <MemoryRouter initialEntries={["/workspace/mail"]}>
         <Routes>
           <Route path="/workspace" element={<WorkspaceShell />}>
@@ -144,7 +159,7 @@ describe("WorkspaceShell", () => {
   it("shows Admin Console link when user is an admin and toggles theme", () => {
     authState.isAdmin = true;
 
-    render(
+    renderWithQuery(
       <MemoryRouter initialEntries={["/workspace/tasks"]}>
         <Routes>
           <Route path="/workspace" element={<WorkspaceShell />}>
@@ -179,7 +194,7 @@ describe("WorkspaceShell", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     try {
-      const { unmount } = render(
+      const { unmount } = renderWithQuery(
         <MemoryRouter initialEntries={["/workspace/apps/urmail-ai"]}>
           <Routes>
             <Route path="/workspace" element={<WorkspaceShell />}>
@@ -222,7 +237,7 @@ describe("WorkspaceShell", () => {
     window.sessionStorage.setItem("urmail.webmail.list-scroll:INBOX", "120");
 
     try {
-      render(
+      renderWithQuery(
         <MemoryRouter initialEntries={["/workspace/mail"]}>
           <Routes>
             <Route path="/workspace" element={<WorkspaceShell />}>
@@ -255,7 +270,7 @@ describe("WorkspaceShell", () => {
   });
 
   it("highlights workspace-nav-home only on /workspace and workspace-nav-mail on /workspace/mail", () => {
-    const { unmount } = render(
+    const { unmount } = renderWithQuery(
       <MemoryRouter initialEntries={["/workspace"]}>
         <Routes>
           <Route path="/workspace" element={<WorkspaceShell />}>
@@ -275,7 +290,7 @@ describe("WorkspaceShell", () => {
 
     unmount();
 
-    render(
+    renderWithQuery(
       <MemoryRouter initialEntries={["/workspace/mail"]}>
         <Routes>
           <Route path="/workspace" element={<WorkspaceShell />}>
@@ -295,7 +310,7 @@ describe("WorkspaceShell", () => {
   });
 
   it("applies vellum-shell class, radius/font-stack attributes, and highlights mobile More button on secondary routes", () => {
-    const { container } = render(
+    const { container } = renderWithQuery(
       <MemoryRouter initialEntries={["/workspace/settings"]}>
         <Routes>
           <Route path="/workspace" element={<WorkspaceShell />}>
@@ -314,5 +329,117 @@ describe("WorkspaceShell", () => {
     expect(screen.getByTestId("workspace-mobile-more-btn").className).toContain(
       "text-primary",
     );
+  });
+
+  it("renders mail unread badge (capped at 99+), open tasks badge, and up to 4 pinned connected apps", async () => {
+    vi.mocked(mailboxApi.listFolders).mockResolvedValue({
+      folders: [
+        {
+          name: "INBOX",
+          name_enc: "INBOX",
+          delimiter: "/",
+          unseen: 128,
+          messages: 200,
+        },
+      ],
+    });
+    vi.mocked(tasksApi.listTasks).mockResolvedValue([
+      {
+        id: 1,
+        title: "Overdue task",
+        description: "",
+        status: "todo",
+        priority: "high",
+        due_at: "2020-01-01T00:00:00Z",
+        scope_type: "personal",
+        created_at: "2020-01-01T00:00:00Z",
+        updated_at: "2020-01-01T00:00:00Z",
+      },
+      {
+        id: 2,
+        title: "Done task",
+        description: "",
+        status: "done",
+        priority: "low",
+        scope_type: "personal",
+        created_at: "2020-01-01T00:00:00Z",
+        updated_at: "2020-01-01T00:00:00Z",
+      },
+    ]);
+    vi.mocked(mailboxApi.mailboxRequest).mockResolvedValue({
+      apps: [
+        { plugin_id: "app-1", name: "App One", connected: true },
+        { plugin_id: "app-2", name: "App Two", connected: true },
+        { plugin_id: "app-3", name: "App Three", connected: true },
+        { plugin_id: "app-4", name: "App Four", connected: true },
+        { plugin_id: "app-5", name: "App Five", connected: true },
+        { plugin_id: "app-off", name: "Disconnected", connected: false },
+      ],
+    });
+
+    renderWithQuery(
+      <MemoryRouter initialEntries={["/workspace/apps/app-2"]}>
+        <Routes>
+          <Route path="/workspace" element={<WorkspaceShell />}>
+            <Route
+              path="apps/:pluginId"
+              element={<WorkspaceAppsPlaceholder />}
+            />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("workspace-nav-mail-badge").textContent).toBe(
+        "99+",
+      );
+      expect(screen.getByTestId("workspace-nav-tasks-badge").textContent).toBe(
+        "1",
+      );
+    });
+    expect(screen.getByTestId("workspace-nav-tasks-badge").className).toContain(
+      "bg-destructive",
+    );
+
+    expect(screen.getByTestId("workspace-pinned-app-app-1")).toBeTruthy();
+    expect(
+      screen.getByTestId("workspace-pinned-app-app-2").className,
+    ).toContain("bg-accent");
+    expect(screen.getByTestId("workspace-pinned-app-app-3")).toBeTruthy();
+    expect(screen.getByTestId("workspace-pinned-app-app-4")).toBeTruthy();
+    expect(screen.queryByTestId("workspace-pinned-app-app-5")).toBeNull();
+    expect(screen.queryByTestId("workspace-pinned-app-app-off")).toBeNull();
+  });
+
+  it("opens WorkspaceCommandPalette from desktop trigger and mobile More menu, and tolerates query errors", async () => {
+    vi.mocked(mailboxApi.listFolders).mockRejectedValue(new Error("401"));
+    vi.mocked(tasksApi.listTasks).mockRejectedValue(new Error("401"));
+    vi.mocked(mailboxApi.mailboxRequest).mockRejectedValue(new Error("401"));
+
+    renderWithQuery(
+      <MemoryRouter initialEntries={["/workspace"]}>
+        <Routes>
+          <Route path="/workspace" element={<WorkspaceShell />}>
+            <Route index element={<div>Home View</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText("Home View")).toBeTruthy();
+    expect(screen.queryByTestId("workspace-command-palette")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("workspace-command-trigger"));
+    expect(screen.getByTestId("workspace-command-palette")).toBeTruthy();
+
+    fireEvent.keyDown(screen.getByTestId("workspace-command-input"), {
+      key: "Escape",
+    });
+    expect(screen.queryByTestId("workspace-command-palette")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("workspace-mobile-more-btn"));
+    fireEvent.click(screen.getByTestId("workspace-mobile-command-trigger"));
+    expect(screen.getByTestId("workspace-command-palette")).toBeTruthy();
   });
 });

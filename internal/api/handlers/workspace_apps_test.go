@@ -589,3 +589,121 @@ func TestWorkspaceAppsHandlerNotesAndAttachmentsFlow(t *testing.T) {
 		t.Fatalf("GetAttachment status=%d len=%d", w.Code, w.Body.Len())
 	}
 }
+
+func TestWorkspaceAppsHandlerRecentNotes(t *testing.T) {
+	st := newStubWorkspaceStore()
+	h := &WorkspaceAppsHandler{Service: workspace.NewService(st)}
+	r10 := newWorkspaceTestRouter(h, 10)
+	r20 := newWorkspaceTestRouter(h, 20)
+
+	createSpace := func(r http.Handler, body string) int64 {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/mailbox/workspace/note-spaces", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("CreateNoteSpace status=%d body=%s", w.Code, w.Body.String())
+		}
+		var resp struct {
+			Space workspace.NoteSpace `json:"space"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &resp)
+		return resp.Space.ID
+	}
+
+	createNote := func(r http.Handler, spaceID int64, title string) int64 {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/mailbox/workspace/notes", bytes.NewBufferString(fmt.Sprintf(`{"space_id":%d,"title":%q,"content_md":"body"}`, spaceID, title)))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("CreateNote status=%d body=%s", w.Code, w.Body.String())
+		}
+		var resp struct {
+			Note workspace.Note `json:"note"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &resp)
+		return resp.Note.ID
+	}
+
+	personal10 := createSpace(r10, `{"name":"My Private","visibility":"personal"}`)
+	teamSpace := createSpace(r10, `{"name":"Engineering","visibility":"team"}`)
+	personal20 := createSpace(r20, `{"name":"Other Private","visibility":"personal"}`)
+
+	_ = createNote(r20, personal20, "Secret Note")
+	n1 := createNote(r10, personal10, "Personal Note 1")
+	n2 := createNote(r10, teamSpace, "Team Note 1")
+	n3 := createNote(r10, personal10, "Personal Note 2")
+
+	// Set deterministic UpdatedAt ordering: n2 newest, then n3, then n1
+	now := time.Now().UTC()
+	st.mu.Lock()
+	for id, note := range st.notes {
+		switch id {
+		case n1:
+			note.UpdatedAt = now.Add(-3 * time.Minute)
+		case n3:
+			note.UpdatedAt = now.Add(-2 * time.Minute)
+		case n2:
+			note.UpdatedAt = now.Add(-1 * time.Minute)
+		}
+		st.notes[id] = note
+	}
+	st.mu.Unlock()
+
+	// Invalid recent parameter
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/mailbox/workspace/notes?recent=0", nil)
+	w := httptest.NewRecorder()
+	r10.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for recent=0, got %d", w.Code)
+	}
+
+	// Recent=5 across visible spaces (excludes mailbox 20's personal space)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/mailbox/workspace/notes?recent=5", nil)
+	w = httptest.NewRecorder()
+	r10.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("ListNotes recent=5 status=%d body=%s", w.Code, w.Body.String())
+	}
+	var recentResp struct {
+		Notes []struct {
+			workspace.Note
+			SpaceName string `json:"space_name"`
+		} `json:"notes"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &recentResp); err != nil {
+		t.Fatalf("unmarshal recent notes: %v", err)
+	}
+	if len(recentResp.Notes) != 3 {
+		t.Fatalf("expected 3 visible notes, got %d", len(recentResp.Notes))
+	}
+	if recentResp.Notes[0].ID != n2 || recentResp.Notes[0].SpaceName != "Engineering" {
+		t.Fatalf("expected newest note %d in Engineering, got id=%d space=%q", n2, recentResp.Notes[0].ID, recentResp.Notes[0].SpaceName)
+	}
+	if recentResp.Notes[1].ID != n3 || recentResp.Notes[1].SpaceName != "My Private" {
+		t.Fatalf("expected second note %d in My Private, got id=%d space=%q", n3, recentResp.Notes[1].ID, recentResp.Notes[1].SpaceName)
+	}
+	if recentResp.Notes[2].ID != n1 || recentResp.Notes[2].SpaceName != "My Private" {
+		t.Fatalf("expected third note %d in My Private, got id=%d space=%q", n1, recentResp.Notes[2].ID, recentResp.Notes[2].SpaceName)
+	}
+	for _, note := range recentResp.Notes {
+		if note.Title == "Secret Note" {
+			t.Fatalf("visibility isolation violated: saw other user's personal note")
+		}
+	}
+
+	// Limit clamping / truncation: recent=2 returns only top 2
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/mailbox/workspace/notes?recent=2", nil)
+	w = httptest.NewRecorder()
+	r10.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("ListNotes recent=2 status=%d", w.Code)
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &recentResp)
+	if len(recentResp.Notes) != 2 {
+		t.Fatalf("expected 2 notes for recent=2, got %d", len(recentResp.Notes))
+	}
+}

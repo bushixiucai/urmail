@@ -111,7 +111,7 @@ export function AccountMenu({
     } finally {
       clearMailboxSession();
       purgeClientSessionCaches();
-      navigate(auth ? "/console/login" : "/login", { replace: true });
+      navigate("/login", { replace: true });
     }
   };
 
@@ -190,14 +190,16 @@ export function AccountMenu({
               <DropdownMenuItem
                 onSelect={() => {
                   if (currentSurface === "webmail") {
-                    navigate("/webmail/inbox");
+                    navigate("/workspace");
                   } else {
-                    window.location.assign("/webmail/inbox");
+                    window.location.assign("/workspace");
                   }
                 }}
               >
                 <Inbox className="h-3.5 w-3.5 text-muted-foreground" />
-                <span className="flex-1">{t("nav.webmail")}</span>
+                <span className="flex-1">
+                  {t("workspace.nav.home", { defaultValue: "Workspace" })}
+                </span>
                 {currentSurface === "webmail" && (
                   <Check className="h-3.5 w-3.5 text-primary" />
                 )}

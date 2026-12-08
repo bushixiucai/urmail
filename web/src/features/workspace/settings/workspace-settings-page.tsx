@@ -40,7 +40,11 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
-import { mailboxRequest } from "@/features/webmail/mailbox-api";
+import {
+  getMailboxAddress,
+  mailboxRequest,
+} from "@/features/webmail/mailbox-api";
+import { workspaceKeys } from "@/lib/query/workspace-keys";
 import {
   useWebmailPreferences,
   type ReadMarkDelay,
@@ -183,8 +187,9 @@ export function WorkspaceSettingsPage() {
     [setSelectedThemeId, workspaceTheme],
   );
 
+  const mailboxScope = (getMailboxAddress() || "").toLowerCase();
   const appsQuery = useQuery({
-    queryKey: ["workspace", "apps"],
+    queryKey: workspaceKeys.apps(mailboxScope),
     queryFn: async () => {
       const res = await mailboxRequest<WorkspaceAppsResponse>(
         "/api/v1/mailbox/workspace/apps",

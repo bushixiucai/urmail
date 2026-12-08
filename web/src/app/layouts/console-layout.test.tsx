@@ -180,7 +180,7 @@ describe("ConsoleLayout", () => {
     expect(screen.getByText("审计日志")).toBeTruthy();
 
     const workspaceLink = screen.getByRole("link", { name: "工作台" });
-    expect(workspaceLink.getAttribute("href")).toBe("/workspace/mail");
+    expect(workspaceLink.getAttribute("href")).toBe("/workspace");
   });
 
   it("renders system health indicator and global domain selector when domains load", async () => {

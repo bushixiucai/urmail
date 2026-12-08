@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useState,
   useEffect,
   useMemo,
@@ -45,7 +47,11 @@ import { useActiveWebmailExtensions } from "./extensions/registry";
 import { useWebmailMailSources } from "./extensions/use-mail-sources";
 import { UNIFIED_INBOX_VIEW, parseSourceFolderKey } from "./extensions/types";
 import { WebmailReadingPane } from "./components/webmail-reading-pane";
-import { WebmailComposeDock } from "./components/webmail-compose-dock";
+const WebmailComposeDock = lazy(() =>
+  import("./components/webmail-compose-dock").then((m) => ({
+    default: m.WebmailComposeDock,
+  })),
+);
 import { WebmailShortcutHelp } from "./components/webmail-shortcut-help";
 import { WebmailMoveNotice } from "./components/webmail-move-notice";
 import { useMailboxShortcuts } from "./hooks/use-mailbox-shortcuts";
@@ -75,25 +81,33 @@ import {
   sameMailbox,
 } from "./lib/folder-names";
 import type { ShortcutAction } from "./lib/mailbox-shortcuts";
-import {
-  WebmailSettingsDrawer,
-  type SettingsTab,
-} from "./components/settings/webmail-settings-drawer";
+import type { SettingsTab } from "./components/settings/webmail-settings-drawer";
+const WebmailSettingsDrawer = lazy(() =>
+  import("./components/settings/webmail-settings-drawer").then((m) => ({
+    default: m.WebmailSettingsDrawer,
+  })),
+);
 import { REMOTE_IMAGES_PREFERENCE_CHANGED_EVENT } from "./components/settings/remote-images-section";
 import type { AdvancedSearchParams } from "./components/search/webmail-advanced-search-popover";
 import { WebmailSearchFilterChips } from "./components/search/webmail-search-filter-chips";
 import { WebmailCalendarWorkspace } from "./components/calendar/webmail-calendar-workspace";
-import { WebmailContactsWorkspace } from "./components/contacts/webmail-contacts-workspace";
+const WebmailContactsWorkspace = lazy(() =>
+  import("./components/contacts/webmail-contacts-workspace").then((m) => ({
+    default: m.WebmailContactsWorkspace,
+  })),
+);
 import { WebmailErrorBoundary } from "./components/webmail-error-boundary";
 import {
   WebmailAppRail,
   type AppSuiteModule,
 } from "./components/webmail-app-rail";
 import { WebmailReauthModal } from "./components/webmail-reauth-modal";
-import {
-  WebmailInlineReply,
-  type InlineReplyDraftTransfer,
-} from "./components/webmail-inline-reply";
+import type { InlineReplyDraftTransfer } from "./components/webmail-inline-reply";
+const WebmailInlineReply = lazy(() =>
+  import("./components/webmail-inline-reply").then((m) => ({
+    default: m.WebmailInlineReply,
+  })),
+);
 import { WebmailCommandPalette } from "./components/search/webmail-command-palette";
 import {
   useWebmailPreferences,
@@ -277,14 +291,15 @@ export function WebmailNextWorkbench({
     },
     [activeFolder, setRouteParams],
   );
-  const [searchDraft, setSearchDraft] = useState("");
-  const [searchText, setSearchText] = useState("");
-  const [debouncedText, setDebouncedText] = useState("");
+  const initialSearchQuery = routeParams.get("q")?.trim() ?? "";
+  const [searchDraft, setSearchDraft] = useState(initialSearchQuery);
+  const [searchText, setSearchText] = useState(initialSearchQuery);
+  const [debouncedText, setDebouncedText] = useState(initialSearchQuery);
   const [debouncedParams, setDebouncedParams] = useState<AdvancedSearchParams>(
     {},
   );
   const [searchPhase, setSearchPhase] = useState<"idle" | "pending" | "slow">(
-    "idle",
+    initialSearchQuery ? "pending" : "idle",
   );
   const [opened, setOpened] = useState<{
     scope: string;
@@ -3926,47 +3941,49 @@ export function WebmailNextWorkbench({
             hideBackToMail={embeddedInWorkspace}
           />
         ) : activeModule === "contacts" ? (
-          <WebmailContactsWorkspace
-            onBackToMail={() => setActiveModule("mail")}
-            onComposeTo={(addr) => {
-              setActiveModule("mail");
-              setComposeTo([addr]);
-              setComposeCc([]);
-              setComposeSubject("");
-              setComposeInReplyTo(undefined);
-              setComposeHtml("");
-              setComposeText("");
-              setComposeAttachments([]);
-              setComposeUid(undefined);
-              setComposeUidValidity(undefined);
-              setComposeKey((k) => k + 1);
-              setIsComposeOpen(true);
-            }}
-            onComposeMany={(addrs) => {
-              setActiveModule("mail");
-              setComposeTo(addrs);
-              setComposeCc([]);
-              setComposeSubject("");
-              setComposeInReplyTo(undefined);
-              setComposeHtml("");
-              setComposeText("");
-              setComposeAttachments([]);
-              setComposeUid(undefined);
-              setComposeUidValidity(undefined);
-              setComposeKey((k) => k + 1);
-              setIsComposeOpen(true);
-            }}
-            onViewCorrespondence={(email) => {
-              setActiveModule("mail");
-              clearReading();
-              setSearchParams({});
-              setSearchDraft(email);
-              setSearchText(email);
-              setDebouncedText(email);
-              setDebouncedParams({});
-              setSearchPhase("pending");
-            }}
-          />
+          <Suspense fallback={null}>
+            <WebmailContactsWorkspace
+              onBackToMail={() => setActiveModule("mail")}
+              onComposeTo={(addr) => {
+                setActiveModule("mail");
+                setComposeTo([addr]);
+                setComposeCc([]);
+                setComposeSubject("");
+                setComposeInReplyTo(undefined);
+                setComposeHtml("");
+                setComposeText("");
+                setComposeAttachments([]);
+                setComposeUid(undefined);
+                setComposeUidValidity(undefined);
+                setComposeKey((k) => k + 1);
+                setIsComposeOpen(true);
+              }}
+              onComposeMany={(addrs) => {
+                setActiveModule("mail");
+                setComposeTo(addrs);
+                setComposeCc([]);
+                setComposeSubject("");
+                setComposeInReplyTo(undefined);
+                setComposeHtml("");
+                setComposeText("");
+                setComposeAttachments([]);
+                setComposeUid(undefined);
+                setComposeUidValidity(undefined);
+                setComposeKey((k) => k + 1);
+                setIsComposeOpen(true);
+              }}
+              onViewCorrespondence={(email) => {
+                setActiveModule("mail");
+                clearReading();
+                setSearchParams({});
+                setSearchDraft(email);
+                setSearchText(email);
+                setDebouncedText(email);
+                setDebouncedParams({});
+                setSearchPhase("pending");
+              }}
+            />
+          </Suspense>
         ) : (
           <>
             {mobileFoldersOpen && isCompactRailViewport && (
@@ -5207,51 +5224,53 @@ export function WebmailNextWorkbench({
                   }}
                   inlineReplySlot={
                     inlineReply ? (
-                      <WebmailInlineReply
-                        key={inlineReply.inReplyTo ?? inlineReply.subject}
-                        initialFrom={inlineReply.from}
-                        initialTo={inlineReply.to}
-                        initialCc={inlineReply.cc}
-                        initialSubject={inlineReply.subject}
-                        initialHtml={inlineReply.html}
-                        initialText={inlineReply.text}
-                        inReplyTo={inlineReply.inReplyTo}
-                        undoDelaySeconds={undoSendDelay}
-                        onSent={() => {
-                          setInlineReply(null);
-                          invalidateMailAfterMutation();
-                        }}
-                        onTrashSaved={(source) =>
-                          transfer(
-                            source.folder_enc,
-                            [source.uid],
-                            source.uid_validity,
-                            "trash",
-                          )
-                        }
-                        onDiscard={() => setInlineReply(null)}
-                        onPopOutDock={(transferred) => {
-                          setInlineReply(null);
-                          openCompose(
-                            transferred.to,
-                            transferred.subject,
-                            transferred.cc,
-                            transferred.html,
-                            transferred.text,
-                            transferred.inReplyTo,
-                            [],
-                            transferred.draftSource?.uid,
-                            transferred.draftSource?.uid_validity,
-                            transferred.from,
-                            transferred.bcc,
-                          );
-                        }}
-                        onOpenAISettings={() =>
-                          openSettingsTab(
-                            embeddedInWorkspace ? "plugin:urmail-ai" : "ai",
-                          )
-                        }
-                      />
+                      <Suspense fallback={null}>
+                        <WebmailInlineReply
+                          key={inlineReply.inReplyTo ?? inlineReply.subject}
+                          initialFrom={inlineReply.from}
+                          initialTo={inlineReply.to}
+                          initialCc={inlineReply.cc}
+                          initialSubject={inlineReply.subject}
+                          initialHtml={inlineReply.html}
+                          initialText={inlineReply.text}
+                          inReplyTo={inlineReply.inReplyTo}
+                          undoDelaySeconds={undoSendDelay}
+                          onSent={() => {
+                            setInlineReply(null);
+                            invalidateMailAfterMutation();
+                          }}
+                          onTrashSaved={(source) =>
+                            transfer(
+                              source.folder_enc,
+                              [source.uid],
+                              source.uid_validity,
+                              "trash",
+                            )
+                          }
+                          onDiscard={() => setInlineReply(null)}
+                          onPopOutDock={(transferred) => {
+                            setInlineReply(null);
+                            openCompose(
+                              transferred.to,
+                              transferred.subject,
+                              transferred.cc,
+                              transferred.html,
+                              transferred.text,
+                              transferred.inReplyTo,
+                              [],
+                              transferred.draftSource?.uid,
+                              transferred.draftSource?.uid_validity,
+                              transferred.from,
+                              transferred.bcc,
+                            );
+                          }}
+                          onOpenAISettings={() =>
+                            openSettingsTab(
+                              embeddedInWorkspace ? "plugin:urmail-ai" : "ai",
+                            )
+                          }
+                        />
+                      </Suspense>
                     ) : null
                   }
                   onDelete={handleDeleteMessage}
@@ -5328,58 +5347,62 @@ export function WebmailNextWorkbench({
       )}
 
       {/* 3. Floating Compose Dock */}
-      <WebmailComposeDock
-        key={composeKey}
-        isOpen={isComposeOpen}
-        onClose={() => {
-          setIsComposeOpen(false);
-          setComposeMailSourceKey(undefined);
-        }}
-        mailSourceAccounts={mailSourceAccounts}
-        initialMailSourceKey={composeMailSourceKey}
-        onSendMailSource={async (sourceId, accountId, payload) => {
-          const src = mailSources.find((s) => s.id === sourceId);
-          if (!src) throw new Error("Mail source unavailable");
-          await src.sendMessage(accountId, payload);
-        }}
-        initialFrom={composeFrom}
-        initialTo={composeTo}
-        initialCc={composeCc}
-        initialBcc={composeBcc}
-        initialSubject={composeSubject}
-        initialHtml={composeHtml}
-        initialText={composeText}
-        initialAttachments={composeAttachments}
-        initialUid={composeUid}
-        initialUidValidity={composeUidValidity}
-        draftFolderEnc={draftsEnc}
-        onMailChanged={invalidateMailAfterMutation}
-        inReplyTo={composeInReplyTo}
-        sendNonce={sendNonce}
-        undoDelaySeconds={undoSendDelay}
-        serverManagedUndo={hasMailboxSession()}
-        onMinimizeToTray={(draftState) => {
-          setMinimizedDrafts((prev) => [
-            ...prev,
-            { id: crypto.randomUUID(), ...draftState },
-          ]);
-          setIsComposeOpen(false);
-        }}
-        onTrashDraft={async (uid, validity) => {
-          const source =
-            draftsEnc ??
-            resolveSpecialFolder(
-              (await refetchFolders()).data?.folders ?? [],
-              "\\Drafts",
-              "Drafts",
-            )?.name_enc;
-          if (!source) throw new Error("Draft folder unavailable");
-          return transfer(source, [uid], validity, "trash");
-        }}
-        onOpenAISettings={() =>
-          openSettingsTab(embeddedInWorkspace ? "plugin:urmail-ai" : "ai")
-        }
-      />
+      {isComposeOpen && (
+        <Suspense fallback={null}>
+          <WebmailComposeDock
+            key={composeKey}
+            isOpen={isComposeOpen}
+            onClose={() => {
+              setIsComposeOpen(false);
+              setComposeMailSourceKey(undefined);
+            }}
+            mailSourceAccounts={mailSourceAccounts}
+            initialMailSourceKey={composeMailSourceKey}
+            onSendMailSource={async (sourceId, accountId, payload) => {
+              const src = mailSources.find((s) => s.id === sourceId);
+              if (!src) throw new Error("Mail source unavailable");
+              await src.sendMessage(accountId, payload);
+            }}
+            initialFrom={composeFrom}
+            initialTo={composeTo}
+            initialCc={composeCc}
+            initialBcc={composeBcc}
+            initialSubject={composeSubject}
+            initialHtml={composeHtml}
+            initialText={composeText}
+            initialAttachments={composeAttachments}
+            initialUid={composeUid}
+            initialUidValidity={composeUidValidity}
+            draftFolderEnc={draftsEnc}
+            onMailChanged={invalidateMailAfterMutation}
+            inReplyTo={composeInReplyTo}
+            sendNonce={sendNonce}
+            undoDelaySeconds={undoSendDelay}
+            serverManagedUndo={hasMailboxSession()}
+            onMinimizeToTray={(draftState) => {
+              setMinimizedDrafts((prev) => [
+                ...prev,
+                { id: crypto.randomUUID(), ...draftState },
+              ]);
+              setIsComposeOpen(false);
+            }}
+            onTrashDraft={async (uid, validity) => {
+              const source =
+                draftsEnc ??
+                resolveSpecialFolder(
+                  (await refetchFolders()).data?.folders ?? [],
+                  "\\Drafts",
+                  "Drafts",
+                )?.name_enc;
+              if (!source) throw new Error("Draft folder unavailable");
+              return transfer(source, [uid], validity, "trash");
+            }}
+            onOpenAISettings={() =>
+              openSettingsTab(embeddedInWorkspace ? "plugin:urmail-ai" : "ai")
+            }
+          />
+        </Suspense>
+      )}
       <WebmailCommandPalette
         open={isCommandPaletteOpen}
         onClose={() => setIsCommandPaletteOpen(false)}
@@ -5481,28 +5504,32 @@ export function WebmailNextWorkbench({
       )}
 
       {/* 4. Immersive Settings Drawer (Layer 30, z-500) */}
-      <WebmailErrorBoundary>
-        <WebmailSettingsDrawer
-          isOpen={isSettingsOpen}
-          onClose={() => {
-            setIsSettingsOpen(false);
-            setInitialRuleDraft(undefined);
-          }}
-          readMarkDelay={readMarkDelay}
-          onReadMarkDelayChange={setReadMarkDelay}
-          initialTab={settingsTab}
-          initialRuleDraft={initialRuleDraft}
-          onVacationUpdated={refetchRules}
-          activeExtensions={activeExtensions}
-          colorModeLocked={themeOptions?.color_mode_locked}
-          colorModeDefault={themeOptions?.color_mode_default}
-          userChoice={userChoice}
-          selectedThemeId={
-            selectedThemeId ?? userChoice?.selected_theme_id ?? null
-          }
-          onSelectTheme={handleSelectTheme}
-        />
-      </WebmailErrorBoundary>
+      {isSettingsOpen && (
+        <WebmailErrorBoundary>
+          <Suspense fallback={null}>
+            <WebmailSettingsDrawer
+              isOpen={isSettingsOpen}
+              onClose={() => {
+                setIsSettingsOpen(false);
+                setInitialRuleDraft(undefined);
+              }}
+              readMarkDelay={readMarkDelay}
+              onReadMarkDelayChange={setReadMarkDelay}
+              initialTab={settingsTab}
+              initialRuleDraft={initialRuleDraft}
+              onVacationUpdated={refetchRules}
+              activeExtensions={activeExtensions}
+              colorModeLocked={themeOptions?.color_mode_locked}
+              colorModeDefault={themeOptions?.color_mode_default}
+              userChoice={userChoice}
+              selectedThemeId={
+                selectedThemeId ?? userChoice?.selected_theme_id ?? null
+              }
+              onSelectTheme={handleSelectTheme}
+            />
+          </Suspense>
+        </WebmailErrorBoundary>
+      )}
     </div>
   );
 }

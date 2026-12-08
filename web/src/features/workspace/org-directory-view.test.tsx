@@ -126,7 +126,7 @@ describe("OrgDirectoryView", () => {
       'a[href="/workspace/mail/compose?to=alice%40acme.test"]',
     );
     const taskLink = aliceCard.querySelector(
-      'a[href="/workspace/tasks?assignee=alice%40acme.test"]',
+      'a[href="/workspace/tasks?new=1&assignee=alice%40acme.test"]',
     );
     expect(mailLink).toBeTruthy();
     expect(taskLink).toBeTruthy();
@@ -139,7 +139,7 @@ describe("OrgDirectoryView", () => {
     ).toBeTruthy();
     expect(
       bobCard.querySelector(
-        'a[href="/workspace/tasks?assignee=bob%40acme.test"]',
+        'a[href="/workspace/tasks?new=1&assignee=bob%40acme.test"]',
       ),
     ).toBeTruthy();
   });

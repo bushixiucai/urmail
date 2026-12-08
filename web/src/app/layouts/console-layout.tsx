@@ -406,7 +406,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
     }> = [
       {
         name: t("console.nav.workspace", { defaultValue: "工作台" }),
-        href: "/workspace/mail",
+        href: "/workspace",
         icon: MailCheck,
       },
     ];

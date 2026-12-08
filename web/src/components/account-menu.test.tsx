@@ -1,5 +1,11 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@/app/theme-provider";
 import { AccountMenu } from "./account-menu";
@@ -109,5 +115,72 @@ describe("AccountMenu", () => {
     const trigger = screen.getByRole("button", { name: "account_menu.label" });
     expect(trigger.textContent).toContain("Admin User");
     expect(trigger.textContent).toContain("admins.preset_super_admin");
+  });
+
+  it("navigates to /workspace from Workspace menu item and /login on sign out", async () => {
+    const logoutMock = vi.fn().mockResolvedValue(undefined);
+    mockAuth = {
+      isAuthenticated: true,
+      isAdmin: true,
+      admin: {
+        role_preset: "super_admin",
+        is_super_admin: true,
+        permissions: [],
+        domain_scope: "all",
+        allowed_domain_ids: [],
+      },
+      user: {
+        id: 1,
+        email: "admin@example.test",
+        display_name: "Admin User",
+        locale: "zh-CN",
+      },
+      hasAnyPermission: () => true,
+      logout: logoutMock,
+    };
+
+    function LocationSpy() {
+      const loc = useLocation();
+      return <div data-testid="loc">{loc.pathname}</div>;
+    }
+
+    render(
+      <MemoryRouter initialEntries={["/webmail/inbox"]}>
+        <ThemeProvider>
+          <LocationSpy />
+          <Routes>
+            <Route
+              path="*"
+              element={<AccountMenu compact currentSurface="webmail" />}
+            />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: "account_menu.label" }),
+      {
+        key: "Enter",
+      },
+    );
+    const wsItem = await screen.findByText("workspace.nav.home");
+    fireEvent.click(wsItem);
+    await waitFor(() => {
+      expect(screen.getByTestId("loc").textContent).toBe("/workspace");
+    });
+
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: "account_menu.label" }),
+      {
+        key: "Enter",
+      },
+    );
+    const signOutItem = await screen.findByText("account_menu.sign_out");
+    fireEvent.click(signOutItem);
+    await waitFor(() => {
+      expect(logoutMock).toHaveBeenCalled();
+      expect(screen.getByTestId("loc").textContent).toBe("/login");
+    });
   });
 });

@@ -89,7 +89,7 @@ it("submits 1-click invitation action directly with confirmed: true and original
     view
       .getByRole("link", { name: "webmail_next.app_calendar" })
       .getAttribute("href"),
-  ).toBe("/webmail/calendar");
+  ).toBe("/workspace/calendar");
   expect(view.queryByRole("checkbox")).toBeNull();
   const acceptBtn = view.getByRole("button", {
     name: "invitation.action.accept",

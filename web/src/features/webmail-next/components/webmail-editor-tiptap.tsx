@@ -18,7 +18,7 @@ import {
   Undo2,
   Redo2,
 } from "lucide-react";
-import { FontColorMark } from "@/features/webmail/mailbox-editor";
+import { FontColorMark } from "@/features/webmail/font-color-mark";
 import type { MailboxSnippet } from "@/features/webmail/mailbox-api";
 import { useDismissable } from "../hooks/use-dismissable";
 import { WebmailSelectionPolish } from "./ai/webmail-selection-polish";

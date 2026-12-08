@@ -37,6 +37,9 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import type { OutgoingAttachment } from "./mailbox-api";
+import { FontColorMark } from "./font-color-mark";
+
+export { FontColorMark };
 
 export function ensureTableTypes(schema: Schema) {
   if (schema.nodes.table) schema.nodes.table.spec.tableRole = "table";
@@ -173,28 +176,6 @@ export const CustomImage = Node.create({
           "max-w-full h-auto rounded my-1.5 inline-block align-middle shadow-xs border border-border/40",
       },
     ];
-  },
-});
-
-export const FontColorMark = Mark.create({
-  name: "textColor",
-  addAttributes() {
-    return {
-      color: {
-        default: null,
-        parseHTML: (el) => el.style.color || el.getAttribute("color") || null,
-        renderHTML: (attrs) => {
-          if (!attrs.color) return {};
-          return { style: `color: ${attrs.color}` };
-        },
-      },
-    };
-  },
-  parseHTML() {
-    return [{ tag: "span[style*=color]" }, { tag: "font[color]" }];
-  },
-  renderHTML({ HTMLAttributes }) {
-    return ["span", HTMLAttributes, 0];
   },
 });
 

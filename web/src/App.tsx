@@ -25,7 +25,7 @@ import {
   clearMailboxSession,
   getMailboxToken,
   hasMailboxSession,
-} from "@/features/webmail/mailbox-api";
+} from "@/features/webmail/mailbox-session";
 
 const ConsoleLayout = lazyWithRetry(() =>
   import("@/app/layouts/console-layout").then((m) => ({
@@ -208,6 +208,11 @@ const WorkspaceAppsPage = lazyWithRetry(() =>
 const WebmailNextEntry = lazyWithRetry(() =>
   import("@/features/webmail-next/webmail-next-entry").then((m) => ({
     default: m.WebmailNextEntry,
+  })),
+);
+const CalendarEntry = lazyWithRetry(() =>
+  import("@/features/webmail-next/calendar-entry").then((m) => ({
+    default: m.CalendarEntry,
   })),
 );
 const NotFoundPage = lazyWithRetry(() =>
@@ -586,7 +591,7 @@ export function App() {
                     path="calendar"
                     element={
                       <LazyPage>
-                        <WebmailNextEntry />
+                        <CalendarEntry />
                       </LazyPage>
                     }
                   />

@@ -291,6 +291,14 @@ export const sendPeopleEventInvitations = (id: number, version: number) =>
       body: { version },
     },
   );
+export const rsvpPeopleEvent = (
+  id: number,
+  partstat: "accepted" | "tentative" | "declined",
+) =>
+  mailboxRequest<PeopleEvent>(`${root}/calendars/events/${id}/rsvp`, {
+    method: "POST",
+    body: { partstat },
+  });
 export const deletePeopleEvent = (
   event: PeopleEvent,
   recurrence?: string,

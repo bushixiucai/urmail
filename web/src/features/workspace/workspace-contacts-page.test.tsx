@@ -34,7 +34,7 @@ afterEach(() => {
 });
 
 describe("WorkspaceContactsPage", () => {
-  it("defaults to org directory tab and switches to personal contacts", () => {
+  it("defaults to org directory tab and switches to personal contacts", async () => {
     render(
       <MemoryRouter initialEntries={["/workspace/contacts"]}>
         <Routes>
@@ -50,12 +50,12 @@ describe("WorkspaceContactsPage", () => {
     expect(screen.queryByTestId("mock-personal-contacts")).toBeNull();
 
     fireEvent.click(screen.getByTestId("contacts-tab-personal"));
-    const personal = screen.getByTestId("mock-personal-contacts");
+    const personal = await screen.findByTestId("mock-personal-contacts");
     expect(personal).toBeTruthy();
     expect(personal.getAttribute("data-hide-back")).toBe("true");
   });
 
-  it("respects ?tab=personal on initial load", () => {
+  it("respects ?tab=personal on initial load", async () => {
     render(
       <MemoryRouter initialEntries={["/workspace/contacts?tab=personal"]}>
         <Routes>
@@ -67,7 +67,7 @@ describe("WorkspaceContactsPage", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByTestId("mock-personal-contacts")).toBeTruthy();
+    expect(await screen.findByTestId("mock-personal-contacts")).toBeTruthy();
     expect(screen.queryByTestId("mock-org-directory")).toBeNull();
   });
 });

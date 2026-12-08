@@ -72,8 +72,7 @@ vi.mock("@/features/workspace/tasks/api", () => ({
 }));
 
 vi.mock("@/features/workspace/notes/api", () => ({
-  listNoteSpaces: vi.fn(),
-  listNotes: vi.fn(),
+  listRecentNotes: vi.fn(),
 }));
 
 function renderHome() {
@@ -205,20 +204,11 @@ function setupDefaultMocks() {
   ];
   vi.mocked(tasksApi.listTasks).mockResolvedValue(sampleTasks);
 
-  vi.mocked(notesApi.listNoteSpaces).mockResolvedValue([
-    {
-      id: 5,
-      name: "Engineering",
-      visibility: "team",
-      created_at: todayIso,
-      updated_at: todayIso,
-    },
-  ]);
-
-  vi.mocked(notesApi.listNotes).mockResolvedValue([
+  vi.mocked(notesApi.listRecentNotes).mockResolvedValue([
     {
       id: 21,
       space_id: 5,
+      space_name: "Engineering",
       title: "Architecture Notes",
       content_md: "# Overview",
       version: 1,
@@ -281,13 +271,13 @@ describe("WorkspaceHomePage", () => {
       screen.getByTestId("quick-action-compose").getAttribute("href"),
     ).toBe("/workspace/mail/compose");
     expect(screen.getByTestId("quick-action-task").getAttribute("href")).toBe(
-      "/workspace/tasks",
+      "/workspace/tasks?new=1",
     );
     expect(screen.getByTestId("quick-action-note").getAttribute("href")).toBe(
-      "/workspace/notes",
+      "/workspace/notes?new=1",
     );
     expect(screen.getByTestId("quick-action-event").getAttribute("href")).toBe(
-      "/workspace/calendar",
+      "/workspace/calendar?new=1",
     );
   });
 
@@ -306,6 +296,9 @@ describe("WorkspaceHomePage", () => {
     expect(screen.getByTestId("kpi-storage").textContent).toContain("50%");
     expect(screen.getByTestId("kpi-storage").textContent).toContain("512 MB");
     expect(screen.getByTestId("kpi-storage").textContent).toContain("1.0 GB");
+    expect(screen.getByTestId("kpi-storage").getAttribute("href")).toBe(
+      "/workspace/settings?tab=quota",
+    );
   });
 
   it("renders recent mail list and links to standalone read route", async () => {
@@ -388,11 +381,17 @@ describe("WorkspaceHomePage", () => {
     expect(screen.getByTestId("schedule-event-item-11").textContent).toContain(
       "Design Sync",
     );
+    expect(
+      screen.getByTestId("schedule-event-item-11").getAttribute("href"),
+    ).toMatch(/^\/workspace\/calendar\?event=11&date=\d{4}-\d{2}-\d{2}$/);
     expect(screen.getByTestId("recent-note-item-21").textContent).toContain(
       "Architecture Notes",
     );
     expect(screen.getByTestId("recent-note-item-21").textContent).toContain(
       "Engineering",
+    );
+    expect(screen.getByTestId("recent-note-item-21").getAttribute("href")).toBe(
+      "/workspace/notes?space=5&note=21",
     );
     expect(
       screen.getByTestId("workspace-app-item-urmail-ai").getAttribute("href"),

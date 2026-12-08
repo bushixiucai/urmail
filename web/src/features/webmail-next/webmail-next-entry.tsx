@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
-import { getMailboxToken } from "@/features/webmail/mailbox-api";
+import { getMailboxToken } from "@/features/webmail/mailbox-session";
 import { useWorkspaceTheme } from "@/features/workspace/workspace-shell";
 import "./extensions/mail-source";
 import { WebmailNextWorkbench } from "./webmail-next-workbench";

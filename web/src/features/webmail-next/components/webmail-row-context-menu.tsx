@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { UNSAFE_NavigationContext } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
+  Calendar,
+  CheckSquare,
   ChevronRight,
   FolderInput,
   MailOpen,
@@ -38,6 +41,7 @@ export interface RowContextMenuState {
   /** Owning folder of the right-clicked row — part of the menu identity
    * so same-numeric-uid rows in other boxes are never confused. */
   folder_enc?: string;
+  subject?: string;
   x: number;
   y: number;
   isUnread: boolean;
@@ -55,6 +59,8 @@ export interface RowContextMenuActionHandlers {
     folder: ContextMenuFolder,
     folderEnc?: string,
   ) => void;
+  onCreateTask?: (uid: number, folderEnc?: string, subject?: string) => void;
+  onCreateEvent?: (uid: number, folderEnc?: string, subject?: string) => void;
 }
 
 interface WebmailRowContextMenuProps {
@@ -88,6 +94,7 @@ export function WebmailRowContextMenu({
   onBatch,
 }: WebmailRowContextMenuProps) {
   const { t } = useTranslation();
+  const navContext = useContext(UNSAFE_NavigationContext);
   const [moveOpen, setMoveOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -248,6 +255,48 @@ export function WebmailRowContextMenu({
             <Forward className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />,
             () => handlers.onForward(state.uid, state.folder_enc),
             "ctx-forward",
+          )}
+          {item(
+            t("workspace.tasks.action.create_from_mail"),
+            <CheckSquare className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />,
+            () => {
+              if (handlers.onCreateTask) {
+                handlers.onCreateTask(
+                  state.uid,
+                  state.folder_enc,
+                  state.subject,
+                );
+                return;
+              }
+              const params = new URLSearchParams();
+              if (state.subject) params.set("from_subject", state.subject);
+              if (state.folder_enc) params.set("from_folder", state.folder_enc);
+              params.set("from_uid", String(state.uid));
+              const url = `/workspace/tasks?${params.toString()}`;
+              if (navContext?.navigator) navContext.navigator.push(url);
+              else window.location.assign(url);
+            },
+            "ctx-create-task",
+          )}
+          {item(
+            t("webmail_next.create_event_from_mail"),
+            <Calendar className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />,
+            () => {
+              if (handlers.onCreateEvent) {
+                handlers.onCreateEvent(
+                  state.uid,
+                  state.folder_enc,
+                  state.subject,
+                );
+                return;
+              }
+              const params = new URLSearchParams({ new: "1" });
+              if (state.subject) params.set("title", state.subject);
+              const url = `/workspace/calendar?${params.toString()}`;
+              if (navContext?.navigator) navContext.navigator.push(url);
+              else window.location.assign(url);
+            },
+            "ctx-create-event",
           )}
           <div
             className="my-1 border-t border-[var(--vellum-border-subtle)]"

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   CheckSquare,
@@ -42,7 +44,10 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
+import { getMailboxAddress } from "@/features/webmail/mailbox-api";
+import { listTasks } from "@/features/workspace/tasks/api";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { workspaceKeys } from "@/lib/query/workspace-keys";
 import {
   createNote,
   createNoteComment,
@@ -81,13 +86,54 @@ export function NotesPage() {
   const formatApiErrorRef = useRef(formatApiError);
   formatApiErrorRef.current = formatApiError;
 
-  const [spaces, setSpaces] = useState<NoteSpace[]>([]);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const queryClient = useQueryClient();
+  const mailboxScope = (getMailboxAddress() || "").toLowerCase();
+
   const [selectedSpaceId, setSelectedSpaceId] = useState<number | null>(null);
-  const [notes, setNotes] = useState<WorkspaceNote[]>([]);
   const [selectedNoteId, setSelectedNoteId] = useState<number | null>(null);
 
-  const [loadingSpaces, setLoadingSpaces] = useState(true);
-  const [loadingNotes, setLoadingNotes] = useState(false);
+  const spacesQueryKey = useMemo(
+    () => workspaceKeys.noteSpaces(mailboxScope),
+    [mailboxScope],
+  );
+  const spacesQuery = useQuery({
+    queryKey: spacesQueryKey,
+    queryFn: () => listNoteSpaces(),
+  });
+  const spaces = useMemo(() => spacesQuery.data ?? [], [spacesQuery.data]);
+  const loadingSpaces = spacesQuery.isLoading;
+
+  const notesQueryKey = useMemo(
+    () => workspaceKeys.notesBySpace(mailboxScope, selectedSpaceId ?? 0),
+    [mailboxScope, selectedSpaceId],
+  );
+  const notesQuery = useQuery({
+    queryKey: notesQueryKey,
+    queryFn: () => listNotes(selectedSpaceId!),
+    enabled: selectedSpaceId != null,
+  });
+  const notes = useMemo(() => notesQuery.data ?? [], [notesQuery.data]);
+  const loadingNotes = selectedSpaceId != null && notesQuery.isLoading;
+
+  useEffect(() => {
+    if (spacesQuery.isError && spacesQuery.error) {
+      toastRef.current({
+        variant: "destructive",
+        title: formatApiErrorRef.current(spacesQuery.error),
+      });
+    }
+  }, [spacesQuery.isError, spacesQuery.error]);
+
+  useEffect(() => {
+    if (notesQuery.isError && notesQuery.error) {
+      toastRef.current({
+        variant: "destructive",
+        title: formatApiErrorRef.current(notesQuery.error),
+      });
+    }
+  }, [notesQuery.isError, notesQuery.error]);
+
   const [creatingNote, setCreatingNote] = useState(false);
   const [savingNote, setSavingNote] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
@@ -132,14 +178,56 @@ export function NotesPage() {
   const [deleteSpaceTarget, setDeleteSpaceTarget] = useState<NoteSpace | null>(
     null,
   );
+  const [deleteNoteTarget, setDeleteNoteTarget] =
+    useState<WorkspaceNote | null>(null);
+  const [pendingSwitch, setPendingSwitch] = useState<
+    | { type: "note"; note: WorkspaceNote }
+    | { type: "space"; spaceId: number }
+    | null
+  >(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const deepLinkSpaceConsumedRef = useRef(false);
+  const deepLinkNoteConsumedRef = useRef(false);
+  const newNoteParamConsumedRef = useRef(false);
 
   const selectedNote = useMemo(
     () => notes.find((n) => n.id === selectedNoteId) ?? null,
     [notes, selectedNoteId],
   );
+
+  const isDirty = useMemo(() => {
+    if (!selectedNote) return false;
+    return (
+      draftTitle !== selectedNote.title ||
+      draftContent !== selectedNote.content_md ||
+      JSON.stringify(draftTaskIds) !==
+        JSON.stringify(selectedNote.linked_task_ids ?? []) ||
+      JSON.stringify(draftMessageRefs) !==
+        JSON.stringify(selectedNote.linked_message_refs ?? [])
+    );
+  }, [selectedNote, draftTitle, draftContent, draftTaskIds, draftMessageRefs]);
+
+  const tasksQuery = useQuery({
+    queryKey: workspaceKeys.tasks(mailboxScope),
+    queryFn: () => listTasks(),
+    enabled: showLinkTaskInput,
+  });
+
+  const filteredAvailableTasks = useMemo(() => {
+    const all = tasksQuery.data ?? [];
+    const q = linkTaskInput.trim().toLowerCase();
+    return all
+      .filter((task) => !draftTaskIds.includes(task.id))
+      .filter((task) => {
+        if (!q) return true;
+        return (
+          String(task.id).includes(q) || task.title.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 8);
+  }, [tasksQuery.data, draftTaskIds, linkTaskInput]);
 
   const syncDraftFromNote = useCallback((note: WorkspaceNote | null) => {
     if (!note) {
@@ -155,64 +243,97 @@ export function NotesPage() {
     setDraftMessageRefs(note.linked_message_refs ?? []);
   }, []);
 
-  const loadSpaces = useCallback(async () => {
-    setLoadingSpaces(true);
-    try {
-      const data = await listNoteSpaces();
-      setSpaces(data);
-      setSelectedSpaceId((prev) => {
-        if (prev && data.some((s) => s.id === prev)) return prev;
-        return data[0]?.id ?? null;
-      });
-    } catch (err) {
-      toastRef.current({
-        variant: "destructive",
-        title: formatApiErrorRef.current(err),
-      });
-    } finally {
-      setLoadingSpaces(false);
-    }
-  }, []);
-
   useEffect(() => {
-    void loadSpaces();
-  }, [loadSpaces]);
+    if (loadingSpaces) return;
+    const spaceParam = searchParams.get("space")?.trim() || "";
+    const targetSpaceId =
+      !deepLinkSpaceConsumedRef.current && /^\d+$/.test(spaceParam)
+        ? Number(spaceParam)
+        : null;
+    if (targetSpaceId && spaces.some((s) => s.id === targetSpaceId)) {
+      deepLinkSpaceConsumedRef.current = true;
+      setSelectedSpaceId(targetSpaceId);
+      return;
+    }
+    setSelectedSpaceId((prev) => {
+      if (prev && spaces.some((s) => s.id === prev)) return prev;
+      return spaces[0]?.id ?? null;
+    });
+  }, [spaces, loadingSpaces, searchParams]);
 
   useEffect(() => {
     if (selectedSpaceId == null) {
-      setNotes([]);
       setSelectedNoteId(null);
       syncDraftFromNote(null);
       return;
     }
-    let cancelled = false;
-    setLoadingNotes(true);
-    void listNotes(selectedSpaceId)
-      .then((data) => {
-        if (cancelled) return;
-        setNotes(data);
-        const first = data[0] ?? null;
-        setSelectedNoteId(first?.id ?? null);
-        syncDraftFromNote(first);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        toastRef.current({
-          variant: "destructive",
-          title: formatApiErrorRef.current(err),
-        });
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingNotes(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedSpaceId, syncDraftFromNote]);
+    if (notesQuery.isLoading) return;
+    const noteParam = searchParams.get("note")?.trim() || "";
+    const targetNoteId =
+      !deepLinkNoteConsumedRef.current && /^\d+$/.test(noteParam)
+        ? Number(noteParam)
+        : null;
+    if (targetNoteId) {
+      const matched = notes.find((n) => n.id === targetNoteId);
+      if (matched) {
+        deepLinkNoteConsumedRef.current = true;
+        setSelectedNoteId(matched.id);
+        syncDraftFromNote(matched);
+        return;
+      }
+    }
+    const existing = notes.find((n) => n.id === selectedNoteId);
+    if (existing) {
+      syncDraftFromNote(existing);
+      return;
+    }
+    const first = notes[0] ?? null;
+    setSelectedNoteId(first?.id ?? null);
+    syncDraftFromNote(first);
+  }, [
+    selectedSpaceId,
+    notes,
+    notesQuery.isLoading,
+    selectedNoteId,
+    searchParams,
+    syncDraftFromNote,
+  ]);
+
+  const applySelectNote = useCallback(
+    (note: WorkspaceNote) => {
+      setSelectedNoteId(note.id);
+      syncDraftFromNote(note);
+    },
+    [syncDraftFromNote],
+  );
 
   const handleSelectNote = (note: WorkspaceNote) => {
-    setSelectedNoteId(note.id);
-    syncDraftFromNote(note);
+    if (note.id === selectedNoteId) return;
+    if (isDirty) {
+      setPendingSwitch({ type: "note", note });
+      return;
+    }
+    applySelectNote(note);
+  };
+
+  const handleSelectSpace = (spaceId: number) => {
+    if (spaceId === selectedSpaceId) return;
+    if (isDirty) {
+      setPendingSwitch({ type: "space", spaceId });
+      return;
+    }
+    setSelectedSpaceId(spaceId);
+  };
+
+  const handleConfirmDiscardSwitch = () => {
+    const target = pendingSwitch;
+    setPendingSwitch(null);
+    if (!target) return;
+    if (target.type === "note") {
+      applySelectNote(target.note);
+    } else {
+      setSelectedSpaceId(target.spaceId);
+    }
   };
 
   const loadRevisions = useCallback(async (noteId: number) => {
@@ -267,7 +388,11 @@ export function NotesPage() {
         name,
         visibility: newSpaceVisibility,
       });
-      setSpaces((prev) => [...prev, created]);
+      queryClient.setQueryData<NoteSpace[]>(spacesQueryKey, (prev = []) => [
+        ...prev,
+        created,
+      ]);
+      void queryClient.invalidateQueries({ queryKey: spacesQueryKey });
       setSelectedSpaceId(created.id);
       setNewSpaceName("");
       setSpaceDialogOpen(false);
@@ -287,9 +412,13 @@ export function NotesPage() {
     if (!name) return;
     try {
       const updated = await updateNoteSpace(renameSpaceTarget.id, { name });
-      setSpaces((prev) =>
+      queryClient.setQueryData<NoteSpace[]>(spacesQueryKey, (prev = []) =>
         prev.map((sp) => (sp.id === updated.id ? updated : sp)),
       );
+      void queryClient.invalidateQueries({ queryKey: spacesQueryKey });
+      void queryClient.invalidateQueries({
+        queryKey: workspaceKeys.recentNotes(mailboxScope),
+      });
       setRenameSpaceTarget(null);
       setRenameSpaceName("");
       toast({
@@ -307,7 +436,11 @@ export function NotesPage() {
     try {
       await deleteNoteSpace(targetId);
       const remaining = spaces.filter((sp) => sp.id !== targetId);
-      setSpaces(remaining);
+      queryClient.setQueryData<NoteSpace[]>(spacesQueryKey, remaining);
+      void queryClient.invalidateQueries({ queryKey: spacesQueryKey });
+      void queryClient.invalidateQueries({
+        queryKey: workspaceKeys.recentNotes(mailboxScope),
+      });
       if (selectedSpaceId === targetId) {
         setSelectedSpaceId(remaining[0]?.id ?? null);
       }
@@ -321,7 +454,7 @@ export function NotesPage() {
     }
   };
 
-  const handleCreateNote = async () => {
+  const handleCreateNote = useCallback(async () => {
     if (!selectedSpaceId || creatingNote) return;
     setCreatingNote(true);
     try {
@@ -330,7 +463,16 @@ export function NotesPage() {
         title: t("workspace.notes.untitled"),
         content_md: "",
       });
-      setNotes((prev) => [created, ...prev]);
+      queryClient.setQueryData<WorkspaceNote[]>(
+        workspaceKeys.notesBySpace(mailboxScope, selectedSpaceId),
+        (prev = []) => [created, ...prev],
+      );
+      void queryClient.invalidateQueries({
+        queryKey: workspaceKeys.notesBySpace(mailboxScope, selectedSpaceId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: workspaceKeys.recentNotes(mailboxScope),
+      });
       setSelectedNoteId(created.id);
       syncDraftFromNote(created);
       toast({
@@ -342,7 +484,38 @@ export function NotesPage() {
     } finally {
       setCreatingNote(false);
     }
-  };
+  }, [
+    selectedSpaceId,
+    creatingNote,
+    t,
+    queryClient,
+    mailboxScope,
+    syncDraftFromNote,
+    toast,
+    formatApiError,
+  ]);
+
+  useEffect(() => {
+    if (
+      newNoteParamConsumedRef.current ||
+      loadingSpaces ||
+      selectedSpaceId == null ||
+      searchParams.get("new") !== "1"
+    ) {
+      return;
+    }
+    newNoteParamConsumedRef.current = true;
+    const next = new URLSearchParams(searchParams);
+    next.delete("new");
+    setSearchParams(next, { replace: true });
+    void handleCreateNote();
+  }, [
+    loadingSpaces,
+    selectedSpaceId,
+    searchParams,
+    setSearchParams,
+    handleCreateNote,
+  ]);
 
   const handleSaveNote = async () => {
     if (!selectedNote) return;
@@ -354,9 +527,13 @@ export function NotesPage() {
         linked_task_ids: draftTaskIds,
         linked_message_refs: draftMessageRefs,
       });
-      setNotes((prev) =>
+      queryClient.setQueryData<WorkspaceNote[]>(notesQueryKey, (prev = []) =>
         prev.map((item) => (item.id === updated.id ? updated : item)),
       );
+      void queryClient.invalidateQueries({ queryKey: notesQueryKey });
+      void queryClient.invalidateQueries({
+        queryKey: workspaceKeys.recentNotes(mailboxScope),
+      });
       syncDraftFromNote(updated);
       if (sidePanel === "revisions") {
         void loadRevisions(updated.id);
@@ -373,11 +550,17 @@ export function NotesPage() {
   };
 
   const handleDeleteNote = async () => {
-    if (!selectedNote) return;
+    const target = deleteNoteTarget;
+    if (!target) return;
     try {
-      await deleteNote(selectedNote.id);
-      const remaining = notes.filter((n) => n.id !== selectedNote.id);
-      setNotes(remaining);
+      await deleteNote(target.id);
+      const remaining = notes.filter((n) => n.id !== target.id);
+      queryClient.setQueryData<WorkspaceNote[]>(notesQueryKey, remaining);
+      void queryClient.invalidateQueries({ queryKey: notesQueryKey });
+      void queryClient.invalidateQueries({
+        queryKey: workspaceKeys.recentNotes(mailboxScope),
+      });
+      setDeleteNoteTarget(null);
       const next = remaining[0] ?? null;
       setSelectedNoteId(next?.id ?? null);
       syncDraftFromNote(next);
@@ -421,9 +604,13 @@ export function NotesPage() {
     if (!selectedNote) return;
     try {
       const restored = await restoreNoteRevision(selectedNote.id, revisionId);
-      setNotes((prev) =>
+      queryClient.setQueryData<WorkspaceNote[]>(notesQueryKey, (prev = []) =>
         prev.map((item) => (item.id === restored.id ? restored : item)),
       );
+      void queryClient.invalidateQueries({ queryKey: notesQueryKey });
+      void queryClient.invalidateQueries({
+        queryKey: workspaceKeys.recentNotes(mailboxScope),
+      });
       syncDraftFromNote(restored);
       void loadRevisions(selectedNote.id);
       toast({
@@ -459,8 +646,8 @@ export function NotesPage() {
     }
   };
 
-  const handleAddLinkedTask = () => {
-    const num = Number(linkTaskInput.trim());
+  const handleAddLinkedTask = (taskIdOverride?: number) => {
+    const num = taskIdOverride ?? Number(linkTaskInput.trim());
     if (!Number.isInteger(num) || num <= 0) return;
     if (!draftTaskIds.includes(num)) {
       setDraftTaskIds((prev) => [...prev, num]);
@@ -523,7 +710,7 @@ export function NotesPage() {
                 <button
                   type="button"
                   data-testid={`note-space-item-${space.id}`}
-                  onClick={() => setSelectedSpaceId(space.id)}
+                  onClick={() => handleSelectSpace(space.id)}
                   className="flex min-w-0 flex-1 items-center justify-between text-left"
                 >
                   <span className="truncate">{space.name}</span>
@@ -845,7 +1032,7 @@ export function NotesPage() {
                   variant="ghost"
                   data-testid="note-delete-btn"
                   aria-label={t("action.delete")}
-                  onClick={() => void handleDeleteNote()}
+                  onClick={() => setDeleteNoteTarget(selectedNote)}
                   className="h-8 w-8 text-muted-foreground hover:text-destructive"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -865,10 +1052,15 @@ export function NotesPage() {
                   data-testid={`note-linked-task-${taskId}`}
                   className="gap-1"
                 >
-                  <CheckSquare className="h-3 w-3" />
-                  <span>
-                    {t("workspace.notes.linked_task_prefix")}#{taskId}
-                  </span>
+                  <Link
+                    to={`/workspace/tasks?task=${taskId}`}
+                    className="inline-flex items-center gap-1 hover:underline"
+                  >
+                    <CheckSquare className="h-3 w-3" />
+                    <span>
+                      {t("workspace.notes.linked_task_prefix")}#{taskId}
+                    </span>
+                  </Link>
                   <button
                     type="button"
                     aria-label={t("action.remove")}
@@ -891,8 +1083,20 @@ export function NotesPage() {
                   data-testid={`note-linked-email-${idx}`}
                   className="gap-1 max-w-[260px]"
                 >
-                  <Mail className="h-3 w-3 shrink-0" />
-                  <span className="truncate">{ref.subject}</span>
+                  {ref.folder && ref.uid ? (
+                    <Link
+                      to={`/workspace/mail/read?folder=${encodeURIComponent(ref.folder)}&uid=${ref.uid}`}
+                      className="inline-flex min-w-0 items-center gap-1 hover:underline"
+                    >
+                      <Mail className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{ref.subject}</span>
+                    </Link>
+                  ) : (
+                    <>
+                      <Mail className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{ref.subject}</span>
+                    </>
+                  )}
                   <button
                     type="button"
                     aria-label={t("action.remove")}
@@ -909,22 +1113,62 @@ export function NotesPage() {
               ))}
 
               {showLinkTaskInput ? (
-                <div className="inline-flex items-center gap-1">
+                <div className="relative inline-flex items-center gap-1">
                   <Input
+                    data-testid="note-link-task-input"
                     value={linkTaskInput}
                     onChange={(e) => setLinkTaskInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddLinkedTask();
+                      } else if (e.key === "Escape") {
+                        setShowLinkTaskInput(false);
+                      }
+                    }}
                     placeholder={t("workspace.notes.link_task_placeholder")}
-                    className="h-6 w-24 text-xs"
+                    className="h-6 w-40 text-xs"
                   />
                   <Button
                     type="button"
                     size="sm"
                     variant="secondary"
-                    onClick={handleAddLinkedTask}
+                    onClick={() => handleAddLinkedTask()}
                     className="h-6 px-2 text-[11px]"
                   >
                     {t("action.add")}
                   </Button>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    aria-label={t("action.cancel")}
+                    onClick={() => setShowLinkTaskInput(false)}
+                    className="h-6 w-6"
+                  >
+                    <X className="h-3 w-3" />
+                  </Button>
+                  {filteredAvailableTasks.length > 0 && (
+                    <div
+                      data-testid="note-link-task-dropdown"
+                      className="absolute left-0 top-7 z-30 max-h-48 w-64 overflow-auto rounded-md border border-border bg-popover p-1 shadow-md"
+                    >
+                      {filteredAvailableTasks.map((task) => (
+                        <button
+                          key={task.id}
+                          type="button"
+                          data-testid={`note-link-task-option-${task.id}`}
+                          onClick={() => handleAddLinkedTask(task.id)}
+                          className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-accent"
+                        >
+                          <span className="shrink-0 font-mono text-muted-foreground">
+                            #{task.id}
+                          </span>
+                          <span className="truncate">{task.title}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <Button
@@ -1305,6 +1549,33 @@ export function NotesPage() {
         confirmLabel={t("action.delete")}
         destructive
         onConfirm={() => void handleDeleteSpace()}
+      />
+
+      {/* Delete Note Confirm */}
+      <ConfirmDialog
+        open={deleteNoteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteNoteTarget(null);
+        }}
+        title={t("action.delete")}
+        description={deleteNoteTarget?.title || t("workspace.notes.untitled")}
+        confirmLabel={t("action.delete")}
+        destructive
+        onConfirm={() => void handleDeleteNote()}
+      />
+
+      {/* Unsaved Changes Confirm */}
+      <ConfirmDialog
+        open={pendingSwitch !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingSwitch(null);
+        }}
+        title={t(
+          "page.webmail.close_window_warning",
+          "You have unsaved changes.",
+        )}
+        destructive
+        onConfirm={handleConfirmDiscardSwitch}
       />
     </div>
   );

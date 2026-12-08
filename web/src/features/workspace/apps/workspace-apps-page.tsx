@@ -40,6 +40,7 @@ import {
   mailboxRequest,
 } from "@/features/webmail/mailbox-api";
 import { clearApiEtagCache } from "@/lib/api/client";
+import { workspaceKeys } from "@/lib/query/workspace-keys";
 import {
   WorkspaceAppFrame,
   type WorkspaceAppSlotInfo,
@@ -76,7 +77,6 @@ export type WorkspaceAppsResponse =
       items?: WorkspaceAppItem[];
     };
 
-const WORKSPACE_APPS_QUERY_KEY = ["workspace", "apps"] as const;
 const SETTINGS_NAV_SLOT = "workspace.settings.nav@1";
 
 const SCOPE_I18N_KEYS: Record<string, string> = {
@@ -156,8 +156,9 @@ export function WorkspaceAppsPage() {
     useState<NormalizedWorkspaceAppItem | null>(null);
 
   const mailboxScope = (getMailboxAddress() || "").toLowerCase();
+  const appsQueryKey = workspaceKeys.apps(mailboxScope);
   const appsQuery = useQuery({
-    queryKey: [...WORKSPACE_APPS_QUERY_KEY, mailboxScope],
+    queryKey: appsQueryKey,
     queryFn: async () => {
       const res = await mailboxRequest<WorkspaceAppsResponse>(
         "/api/v1/mailbox/workspace/apps",
@@ -188,9 +189,9 @@ export function WorkspaceAppsPage() {
     onSuccess: async (_res, app) => {
       clearApiEtagCache();
       await queryClient.invalidateQueries({
-        queryKey: WORKSPACE_APPS_QUERY_KEY,
+        queryKey: appsQueryKey,
       });
-      await queryClient.refetchQueries({ queryKey: WORKSPACE_APPS_QUERY_KEY });
+      await queryClient.refetchQueries({ queryKey: appsQueryKey });
       toast.success(
         t("workspace.apps.grant_success", {
           name: getAppDisplayName(app),
@@ -216,9 +217,9 @@ export function WorkspaceAppsPage() {
     onSuccess: async (_res, app) => {
       clearApiEtagCache();
       await queryClient.invalidateQueries({
-        queryKey: WORKSPACE_APPS_QUERY_KEY,
+        queryKey: appsQueryKey,
       });
-      await queryClient.refetchQueries({ queryKey: WORKSPACE_APPS_QUERY_KEY });
+      await queryClient.refetchQueries({ queryKey: appsQueryKey });
       toast.success(
         t("workspace.apps.revoke_success", {
           name: getAppDisplayName(app),
@@ -239,6 +240,47 @@ export function WorkspaceAppsPage() {
       return;
     }
     navigate(`/workspace/apps/${encodeURIComponent(app.plugin_id)}`);
+  };
+
+  const handleFrameAction = (type: string, payload?: unknown) => {
+    const data =
+      payload && typeof payload === "object"
+        ? (payload as Record<string, unknown>)
+        : {};
+    if (type === "navigate") {
+      const target =
+        typeof data.to === "string"
+          ? data.to
+          : typeof data.path === "string"
+            ? data.path
+            : typeof payload === "string"
+              ? payload
+              : "";
+      if (target.startsWith("/")) {
+        navigate(target);
+      }
+      return;
+    }
+    if (type === "openCompose") {
+      const params = new URLSearchParams();
+      if (typeof data.to === "string" && data.to) params.set("to", data.to);
+      if (typeof data.subject === "string" && data.subject)
+        params.set("subject", data.subject);
+      if (typeof data.body === "string" && data.body)
+        params.set("body", data.body);
+      const qs = params.toString();
+      navigate(`/workspace/mail/compose${qs ? `?${qs}` : ""}`);
+      return;
+    }
+    if (type === "toast") {
+      const message =
+        typeof data.message === "string" ? data.message : undefined;
+      if (message) {
+        if (data.level === "error") toast.error(message);
+        else if (data.level === "warning") toast.warning(message);
+        else toast.success(message);
+      }
+    }
   };
 
   if (activePluginId) {
@@ -289,7 +331,15 @@ export function WorkspaceAppsPage() {
           )}
         </div>
 
-        {needsConsent && activeApp ? (
+        {appsQuery.isLoading ? (
+          <div
+            data-testid="workspace-app-detail-loading"
+            className="flex flex-1 flex-col gap-4 py-4"
+          >
+            <Skeleton className="h-8 w-64" />
+            <Skeleton className="min-h-[400px] flex-1" />
+          </div>
+        ) : needsConsent && activeApp ? (
           <Card className="mx-auto mt-8 w-full max-w-lg border-border">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
@@ -329,6 +379,7 @@ export function WorkspaceAppsPage() {
             grantedScopes={
               activeApp?.granted_scopes ?? activeApp?.delegated_scopes ?? []
             }
+            onAction={handleFrameAction}
             className="min-h-[600px] flex-1"
           />
         )}

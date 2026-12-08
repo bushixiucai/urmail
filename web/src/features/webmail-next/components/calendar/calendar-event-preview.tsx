@@ -22,6 +22,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { getMailboxAddress } from "@/features/webmail/mailbox-api";
 import type { MailboxCalendar } from "@/features/webmail/mailbox-people-api";
 import {
   type CalendarOccurrence,
@@ -38,7 +39,7 @@ interface CalendarEventPreviewProps {
   onDelete: (occ: CalendarOccurrence) => void;
   onQuickRsvp?: (
     occ: CalendarOccurrence,
-    status: "confirmed" | "tentative" | "cancelled",
+    partstat: "accepted" | "tentative" | "declined",
   ) => Promise<void> | void;
 }
 
@@ -69,6 +70,11 @@ export function CalendarEventPreview({
     occurrence.description,
   );
   const attendees = occurrence.event.attendees ?? [];
+  const currentEmail = (getMailboxAddress() || "").toLowerCase();
+  const currentAttendee = currentEmail
+    ? attendees.find((att) => att.email.toLowerCase() === currentEmail)
+    : undefined;
+  const currentPartstat = currentAttendee?.partstat;
 
   const formatTimeRange = () => {
     if (occurrence.allDay) {
@@ -240,10 +246,10 @@ export function CalendarEventPreview({
                     type="button"
                     size="sm"
                     variant={
-                      occurrence.status === "confirmed" ? "default" : "outline"
+                      currentPartstat === "accepted" ? "default" : "outline"
                     }
                     disabled={busy}
-                    onClick={() => void onQuickRsvp(occurrence, "confirmed")}
+                    onClick={() => void onQuickRsvp(occurrence, "accepted")}
                     className="h-7 px-2.5 text-[11px]"
                   >
                     {t("invitation.action.accept")}
@@ -252,7 +258,7 @@ export function CalendarEventPreview({
                     type="button"
                     size="sm"
                     variant={
-                      occurrence.status === "tentative" ? "default" : "outline"
+                      currentPartstat === "tentative" ? "default" : "outline"
                     }
                     disabled={busy}
                     onClick={() => void onQuickRsvp(occurrence, "tentative")}
@@ -264,10 +270,10 @@ export function CalendarEventPreview({
                     type="button"
                     size="sm"
                     variant={
-                      occurrence.status === "cancelled" ? "default" : "outline"
+                      currentPartstat === "declined" ? "default" : "outline"
                     }
                     disabled={busy}
-                    onClick={() => void onQuickRsvp(occurrence, "cancelled")}
+                    onClick={() => void onQuickRsvp(occurrence, "declined")}
                     className="h-7 px-2.5 text-[11px]"
                   >
                     {t("invitation.action.decline")}

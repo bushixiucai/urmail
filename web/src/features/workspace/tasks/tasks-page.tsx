@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   Calendar,
@@ -19,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import {
   Select,
   SelectContent,
@@ -27,8 +29,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/components/ui/toast";
+import { getMailboxAddress } from "@/features/webmail/mailbox-api";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { workspaceKeys } from "@/lib/query/workspace-keys";
 import {
   createTask,
   createTaskFromEmail,
@@ -68,9 +72,29 @@ export function TasksPage() {
   const formatApiErrorRef = useRef(formatApiError);
   formatApiErrorRef.current = formatApiError;
   const [searchParams, setSearchParams] = useSearchParams();
+  const queryClient = useQueryClient();
+  const mailboxScope = (getMailboxAddress() || "").toLowerCase();
+  const tasksQueryKey = useMemo(
+    () => workspaceKeys.tasks(mailboxScope),
+    [mailboxScope],
+  );
 
-  const [tasks, setTasks] = useState<WorkspaceTask[]>([]);
-  const [loading, setLoading] = useState(true);
+  const tasksQuery = useQuery({
+    queryKey: tasksQueryKey,
+    queryFn: () => listTasks(),
+  });
+  const tasks = useMemo(() => tasksQuery.data ?? [], [tasksQuery.data]);
+  const loading = tasksQuery.isLoading;
+
+  useEffect(() => {
+    if (tasksQuery.isError && tasksQuery.error) {
+      toastRef.current({
+        variant: "destructive",
+        title: formatApiErrorRef.current(tasksQuery.error),
+      });
+    }
+  }, [tasksQuery.isError, tasksQuery.error]);
+
   const [saving, setSaving] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [searchQuery, setSearchQuery] = useState("");
@@ -81,32 +105,16 @@ export function TasksPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<WorkspaceTask | null>(null);
   const [prefill, setPrefill] = useState<Partial<TaskFormValues> | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<WorkspaceTask | null>(null);
 
   const handoffConsumedRef = useRef(false);
-
-  const loadTasks = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await listTasks();
-      setTasks(data);
-    } catch (err) {
-      toastRef.current({
-        variant: "destructive",
-        title: formatApiErrorRef.current(err),
-      });
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadTasks();
-  }, [loadTasks]);
+  const taskDeepLinkConsumedRef = useRef(false);
 
   useEffect(() => {
     if (handoffConsumedRef.current) return;
     const fromSubject = searchParams.get("from_subject")?.trim() || "";
     const assignee = searchParams.get("assignee")?.trim() || "";
+    const isNew = searchParams.get("new") === "1";
     const fromFolder = searchParams.get("from_folder")?.trim() || "";
     const fromUidRaw = searchParams.get("from_uid")?.trim() || "";
     const fromUid =
@@ -123,22 +131,45 @@ export function TasksPage() {
         source_message_uid: fromUid,
       });
       setDialogOpen(true);
+    } else if (isNew) {
+      handoffConsumedRef.current = true;
+      setEditingTask(null);
+      setPrefill(assignee ? { assignee_email: assignee } : null);
+      setDialogOpen(true);
     } else if (assignee) {
       handoffConsumedRef.current = true;
       setAssigneeFilter(assignee);
     }
   }, [searchParams]);
 
+  useEffect(() => {
+    if (taskDeepLinkConsumedRef.current || tasksQuery.isLoading) return;
+    const taskIdRaw = searchParams.get("task")?.trim() || "";
+    if (!taskIdRaw || !/^\d+$/.test(taskIdRaw)) return;
+    const targetId = Number(taskIdRaw);
+    const matched = tasks.find((item) => item.id === targetId);
+    if (matched) {
+      taskDeepLinkConsumedRef.current = true;
+      setEditingTask(matched);
+      setPrefill(null);
+      setDialogOpen(true);
+    }
+  }, [searchParams, tasks, tasksQuery.isLoading]);
+
   const clearHandoffParams = useCallback(() => {
     if (
       searchParams.has("from_subject") ||
       searchParams.has("from_folder") ||
-      searchParams.has("from_uid")
+      searchParams.has("from_uid") ||
+      searchParams.has("new") ||
+      searchParams.has("task")
     ) {
       const next = new URLSearchParams(searchParams);
       next.delete("from_subject");
       next.delete("from_folder");
       next.delete("from_uid");
+      next.delete("new");
+      next.delete("task");
       setSearchParams(next, { replace: true });
     }
   }, [searchParams, setSearchParams]);
@@ -168,9 +199,10 @@ export function TasksPage() {
           assignee_email: values.assignee_email || null,
           scope_type: values.scope_type,
         });
-        setTasks((prev) =>
+        queryClient.setQueryData<WorkspaceTask[]>(tasksQueryKey, (prev = []) =>
           prev.map((item) => (item.id === updated.id ? updated : item)),
         );
+        void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
         toast({
           variant: "success",
           title: t("workspace.tasks.toast.updated"),
@@ -188,7 +220,11 @@ export function TasksPage() {
           source_message_uid: values.source_message_uid ?? null,
           source_subject: values.source_subject,
         });
-        setTasks((prev) => [created, ...prev]);
+        queryClient.setQueryData<WorkspaceTask[]>(
+          tasksQueryKey,
+          (prev = []) => [created, ...prev],
+        );
+        void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
         clearHandoffParams();
         toast({
           variant: "success",
@@ -204,7 +240,12 @@ export function TasksPage() {
           assignee_email: values.assignee_email || null,
           scope_type: values.scope_type,
         });
-        setTasks((prev) => [created, ...prev]);
+        queryClient.setQueryData<WorkspaceTask[]>(
+          tasksQueryKey,
+          (prev = []) => [created, ...prev],
+        );
+        void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
+        clearHandoffParams();
         toast({
           variant: "success",
           title: t("workspace.tasks.toast.created"),
@@ -227,18 +268,19 @@ export function TasksPage() {
   ) => {
     if (task.status === nextStatus) return;
     const previous = task.status;
-    setTasks((prev) =>
+    queryClient.setQueryData<WorkspaceTask[]>(tasksQueryKey, (prev = []) =>
       prev.map((item) =>
         item.id === task.id ? { ...item, status: nextStatus } : item,
       ),
     );
     try {
       const updated = await updateTask(task.id, { status: nextStatus });
-      setTasks((prev) =>
+      queryClient.setQueryData<WorkspaceTask[]>(tasksQueryKey, (prev = []) =>
         prev.map((item) => (item.id === updated.id ? updated : item)),
       );
+      void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
     } catch (err) {
-      setTasks((prev) =>
+      queryClient.setQueryData<WorkspaceTask[]>(tasksQueryKey, (prev = []) =>
         prev.map((item) =>
           item.id === task.id ? { ...item, status: previous } : item,
         ),
@@ -250,10 +292,16 @@ export function TasksPage() {
     }
   };
 
-  const handleDeleteTask = async (task: WorkspaceTask) => {
+  const handleConfirmDeleteTask = async () => {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
     try {
-      await deleteTask(task.id);
-      setTasks((prev) => prev.filter((item) => item.id !== task.id));
+      await deleteTask(target.id);
+      queryClient.setQueryData<WorkspaceTask[]>(tasksQueryKey, (prev = []) =>
+        prev.filter((item) => item.id !== target.id),
+      );
+      void queryClient.invalidateQueries({ queryKey: tasksQueryKey });
+      setDeleteTarget(null);
       toast({
         variant: "success",
         title: t("workspace.tasks.toast.deleted"),
@@ -444,7 +492,14 @@ export function TasksPage() {
               <span>{assigneeFilter}</span>
               <button
                 type="button"
-                onClick={() => setAssigneeFilter("")}
+                onClick={() => {
+                  setAssigneeFilter("");
+                  if (searchParams.has("assignee")) {
+                    const next = new URLSearchParams(searchParams);
+                    next.delete("assignee");
+                    setSearchParams(next, { replace: true });
+                  }
+                }}
                 aria-label={t("action.clear")}
                 className="ml-1 rounded-sm hover:text-foreground"
               >
@@ -523,18 +578,30 @@ export function TasksPage() {
                           {t(`workspace.tasks.scope.${task.scope_type}`)}
                         </Badge>
 
-                        {task.source_subject && (
-                          <Badge
-                            variant="secondary"
-                            data-testid={`task-source-badge-${task.id}`}
-                            className="gap-1 text-[11px] max-w-[260px] truncate"
-                          >
-                            <Mail className="h-3 w-3 shrink-0" />
-                            <span className="truncate">
-                              {task.source_subject}
-                            </span>
-                          </Badge>
-                        )}
+                        {task.source_subject &&
+                          (task.source_folder && task.source_message_uid ? (
+                            <Link
+                              to={`/workspace/mail/read?folder=${encodeURIComponent(task.source_folder)}&uid=${task.source_message_uid}`}
+                              data-testid={`task-source-badge-${task.id}`}
+                              className="inline-flex max-w-[260px] items-center gap-1 rounded-md border border-transparent bg-secondary px-2 py-0.5 text-[11px] font-semibold text-secondary-foreground transition-colors hover:bg-secondary/80"
+                            >
+                              <Mail className="h-3 w-3 shrink-0" />
+                              <span className="truncate">
+                                {task.source_subject}
+                              </span>
+                            </Link>
+                          ) : (
+                            <Badge
+                              variant="secondary"
+                              data-testid={`task-source-badge-${task.id}`}
+                              className="gap-1 text-[11px] max-w-[260px] truncate"
+                            >
+                              <Mail className="h-3 w-3 shrink-0" />
+                              <span className="truncate">
+                                {task.source_subject}
+                              </span>
+                            </Badge>
+                          ))}
                       </div>
 
                       {task.description && (
@@ -599,7 +666,7 @@ export function TasksPage() {
                       variant="ghost"
                       data-testid={`task-delete-${task.id}`}
                       aria-label={t("action.delete")}
-                      onClick={() => void handleDeleteTask(task)}
+                      onClick={() => setDeleteTarget(task)}
                       className="h-8 w-8 text-muted-foreground hover:text-destructive"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -669,7 +736,7 @@ export function TasksPage() {
                                   variant="ghost"
                                   data-testid={`task-card-delete-${task.id}`}
                                   aria-label={t("action.delete")}
-                                  onClick={() => void handleDeleteTask(task)}
+                                  onClick={() => setDeleteTarget(task)}
                                   className="h-6 w-6 text-muted-foreground hover:text-destructive"
                                 >
                                   <Trash2 className="h-3 w-3" />
@@ -692,18 +759,31 @@ export function TasksPage() {
                               <Badge variant="outline" className="text-[11px]">
                                 {t(`workspace.tasks.scope.${task.scope_type}`)}
                               </Badge>
-                              {task.source_subject && (
-                                <Badge
-                                  variant="secondary"
-                                  data-testid={`task-source-badge-${task.id}`}
-                                  className="gap-1 text-[11px] max-w-full truncate"
-                                >
-                                  <Mail className="h-3 w-3 shrink-0" />
-                                  <span className="truncate">
-                                    {task.source_subject}
-                                  </span>
-                                </Badge>
-                              )}
+                              {task.source_subject &&
+                                (task.source_folder &&
+                                task.source_message_uid ? (
+                                  <Link
+                                    to={`/workspace/mail/read?folder=${encodeURIComponent(task.source_folder)}&uid=${task.source_message_uid}`}
+                                    data-testid={`task-source-badge-${task.id}`}
+                                    className="inline-flex max-w-full items-center gap-1 rounded-md border border-transparent bg-secondary px-2 py-0.5 text-[11px] font-semibold text-secondary-foreground transition-colors hover:bg-secondary/80"
+                                  >
+                                    <Mail className="h-3 w-3 shrink-0" />
+                                    <span className="truncate">
+                                      {task.source_subject}
+                                    </span>
+                                  </Link>
+                                ) : (
+                                  <Badge
+                                    variant="secondary"
+                                    data-testid={`task-source-badge-${task.id}`}
+                                    className="gap-1 text-[11px] max-w-full truncate"
+                                  >
+                                    <Mail className="h-3 w-3 shrink-0" />
+                                    <span className="truncate">
+                                      {task.source_subject}
+                                    </span>
+                                  </Badge>
+                                ))}
                             </div>
 
                             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-muted-foreground">
@@ -762,6 +842,18 @@ export function TasksPage() {
         initialPrefill={prefill}
         saving={saving}
         onSubmit={handleSubmitDialog}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title={t("action.delete")}
+        description={deleteTarget?.title}
+        confirmLabel={t("action.delete")}
+        destructive
+        onConfirm={handleConfirmDeleteTask}
       />
     </div>
   );

@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Palette, Paintbrush, Store } from "lucide-react";
+import { useConsoleBreadcrumb } from "@/app/console-context";
 import {
   ConsoleTabs,
   PageHeader,
@@ -14,7 +15,16 @@ type AppearanceTab = "themes" | "catalog" | "customize";
 
 export function AppearancePage() {
   const { t } = useTranslation();
+  const location = useLocation();
   const navigate = useNavigate();
+  const isThemesSubRoute = location.pathname.startsWith(
+    "/console/appearance/themes",
+  );
+  useConsoleBreadcrumb(
+    isThemesSubRoute
+      ? t("appearance.themes_library", { defaultValue: "主题库" })
+      : null,
+  );
   const [activeTab, setActiveTab] = useState<"themes" | "catalog">("themes");
   const [galleryRefreshKey, setGalleryRefreshKey] = useState(0);
 

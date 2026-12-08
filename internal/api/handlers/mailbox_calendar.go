@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -1426,4 +1427,126 @@ func (h MailboxCalendarHandler) SendInvitations(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{"queued": len(event.Attendees), "sequence": sequence, "method": method})
+}
+
+type schedulingResponseBinder interface {
+	PlatformBindSchedulingEvent(ctx context.Context, arg store.PlatformBindSchedulingEventParams) (int64, error)
+}
+
+// RSVPEvent handles POST /calendars/events/:id/rsvp, updating the current
+// mailbox's attendee PARTSTAT (and invitation_response) on the stored event,
+// and optionally sending an iTIP REPLY to an external organizer when wired.
+func (h MailboxCalendarHandler) RSVPEvent(c *gin.Context) {
+	p, ok := h.principal(c)
+	if !ok {
+		return
+	}
+	session, _ := middleware.GetMailboxSession(c)
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	var req struct {
+		PartStat string `json:"partstat"`
+	}
+	if !bindMailboxMessage(c, &req) {
+		return
+	}
+	partstat := strings.ToLower(strings.TrimSpace(req.PartStat))
+	switch partstat {
+	case collab.PartStatAccepted, collab.PartStatTentative, collab.PartStatDeclined:
+	default:
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+
+	ctx := platformCtx(c)
+	row, err := h.Service.Q.PlatformGetEvent(ctx, store.PlatformGetEventParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		authError(c, http.StatusNotFound, "EVENT_NOT_FOUND")
+		return
+	}
+	if err != nil {
+		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
+		return
+	}
+	event, _, err := appcollab.EventFromRow(row)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "CALENDAR_UNAVAILABLE")
+		return
+	}
+
+	addr := strings.ToLower(strings.TrimSpace(session.Address))
+	if addr != "" {
+		found := false
+		for _, a := range event.Attendees {
+			if strings.EqualFold(a, addr) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			event.Attendees = append(event.Attendees, addr)
+		}
+		if event.AttendeeStatus == nil {
+			event.AttendeeStatus = map[string]string{}
+		}
+		event.AttendeeStatus[addr] = partstat
+	}
+
+	if _, upErr := h.Service.UpdateEvent(ctx, p, id, row.Version, event); upErr != nil {
+		h.writeUpdateEventError(c, upErr)
+		return
+	}
+
+	if row.Organizer != "" {
+		if binder, canBind := h.Service.Q.(schedulingResponseBinder); canBind {
+			_, _ = binder.PlatformBindSchedulingEvent(ctx, store.PlatformBindSchedulingEventParams{
+				TenantID:           p.TenantID,
+				MailboxID:          p.MailboxID,
+				ID:                 id,
+				Organizer:          row.Organizer,
+				InvitationSequence: row.InvitationSequence,
+				InvitationStamp:    row.InvitationStamp,
+				InvitationDigest:   row.InvitationDigest,
+				InvitationResponse: partstat,
+			})
+		}
+	}
+
+	// Best-effort iTIP REPLY to external organizer when Submitter is wired.
+	if h.Submitter != nil && row.Organizer != "" && addr != "" && !strings.EqualFold(row.Organizer, addr) {
+		allowed := true
+		if h.MaySend != nil {
+			allowed, _ = h.MaySend(c, p.TenantID, p.MailboxID)
+		}
+		if allowed {
+			password, hasPass := "", true
+			if h.Vault != nil {
+				password, hasPass = recoverSessionPassword(c, h.Vault, h.calendarSecrets())
+			}
+			if hasPass {
+				replyEvent := event
+				replyEvent.UID = row.Uid
+				if ics, icsErr := collab.ResponseICS(replyEvent, row.Organizer, addr, partstat, int(row.InvitationSequence), time.Now().UTC()); icsErr == nil {
+					sendCtx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+					defer cancel()
+					_, _ = h.Submitter.Send(sendCtx, session.Address, password, webmail.Outgoing{
+						From:    addr,
+						To:      []string{row.Organizer},
+						Subject: "Re: " + event.Summary,
+						Text:    fmt.Sprintf("%s: %s", partstat, event.Summary),
+						Attachments: []webmail.OutgoingAttachment{{
+							Filename:    "response.ics",
+							ContentType: "text/calendar; charset=utf-8; method=REPLY",
+							Content:     []byte(ics),
+						}},
+					})
+				}
+			}
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{"ok": true, "partstat": partstat})
 }
