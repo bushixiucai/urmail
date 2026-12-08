@@ -15,6 +15,10 @@ import {
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import { useI18nLocale } from "@/app/providers";
+import {
+  prefetchConsoleShell,
+  prefetchWorkspaceShell,
+} from "@/app/surface-prefetch";
 import { useThemeMode, type ThemeMode } from "@/app/theme-provider";
 import {
   clearMailboxSession,
@@ -188,13 +192,9 @@ export function AccountMenu({
             </DropdownMenuLabel>
             <DropdownMenuGroup>
               <DropdownMenuItem
-                onSelect={() => {
-                  if (currentSurface === "webmail") {
-                    navigate("/workspace");
-                  } else {
-                    window.location.assign("/workspace");
-                  }
-                }}
+                onSelect={() => navigate("/workspace")}
+                onMouseEnter={prefetchWorkspaceShell}
+                onFocus={prefetchWorkspaceShell}
               >
                 <Inbox className="h-3.5 w-3.5 text-muted-foreground" />
                 <span className="flex-1">
@@ -205,13 +205,9 @@ export function AccountMenu({
                 )}
               </DropdownMenuItem>
               <DropdownMenuItem
-                onSelect={() => {
-                  if (isConsoleSurface) {
-                    navigate("/console");
-                  } else {
-                    window.location.assign("/console/");
-                  }
-                }}
+                onSelect={() => navigate("/console")}
+                onMouseEnter={prefetchConsoleShell}
+                onFocus={prefetchConsoleShell}
               >
                 <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
                 <span className="flex-1">

@@ -176,4 +176,105 @@ describe("PluginSchemaSettings", () => {
       expect(screen.getByTestId("plugin-consent-dialog")).toBeTruthy();
     });
   });
+
+  it("renders x-status-endpoint card, unlinks accounts, invalidates queries, and dispatches state-changed event", async () => {
+    let statusCalls = 0;
+    let settingsCalls = 0;
+    mocks.mailboxRequest.mockImplementation(
+      async (url: string, init?: RequestInit) => {
+        if (
+          url === "/api/v1/mailbox/plugins/telegram-bot/rpc/user-settings" &&
+          init?.method === "GET"
+        ) {
+          settingsCalls += 1;
+          return { enabled: true, chat_id: "1001" };
+        }
+        if (
+          url === "/api/v1/mailbox/plugins/telegram-bot/rpc/status" &&
+          init?.method === "GET"
+        ) {
+          statusCalls += 1;
+          return {
+            configured: true,
+            bot_username: "urmail_test_bot",
+            links: [
+              { id: "link-1", username: "alice_tg", chat_id: "1001" },
+            ],
+          };
+        }
+        if (
+          url === "/api/v1/mailbox/plugins/telegram-bot/rpc/links/link-1" &&
+          init?.method === "DELETE"
+        ) {
+          return { ok: true };
+        }
+        if (
+          url === "/api/v1/mailbox/plugins/telegram-bot/rpc/user-settings" &&
+          init?.method === "PATCH"
+        ) {
+          return { enabled: false, chat_id: "1001" };
+        }
+        return {};
+      },
+    );
+
+    const events: string[] = [];
+    const onStateChanged = (ev: Event) => {
+      events.push((ev as CustomEvent<{ pluginId: string }>).detail.pluginId);
+    };
+    window.addEventListener("urmail:plugin-state-changed", onStateChanged);
+
+    try {
+      const qc = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      render(
+        <QueryClientProvider client={qc}>
+          <PluginSchemaSettings
+            pluginId="telegram-bot"
+            pluginName="Telegram Bot"
+            schema={{
+              ...SAMPLE_SCHEMA,
+              "x-status-endpoint": "/status",
+            }}
+          />
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("plugin-schema-status-telegram-bot"),
+        ).toBeTruthy();
+      });
+      expect(
+        screen.getByTestId("plugin-schema-status-badge-telegram-bot").textContent,
+      ).toBe("已配置运行中");
+      expect(screen.getByText("@urmail_test_bot")).toBeTruthy();
+      expect(screen.getByText("@alice_tg")).toBeTruthy();
+
+      const prevStatusCalls = statusCalls;
+      const prevSettingsCalls = settingsCalls;
+      fireEvent.click(screen.getByTestId("plugin-schema-unlink-link-1"));
+
+      await waitFor(() => {
+        expect(mocks.mailboxRequest).toHaveBeenCalledWith(
+          "/api/v1/mailbox/plugins/telegram-bot/rpc/links/link-1",
+          { method: "DELETE" },
+        );
+        expect(statusCalls).toBeGreaterThan(prevStatusCalls);
+        expect(settingsCalls).toBeGreaterThan(prevSettingsCalls);
+      });
+      expect(events).toContain("telegram-bot");
+
+      const switchEl = await screen.findByTestId("plugin-schema-field-enabled");
+      fireEvent.click(switchEl);
+      fireEvent.click(screen.getByTestId("plugin-schema-save-telegram-bot"));
+
+      await waitFor(() => {
+        expect(events.length).toBeGreaterThanOrEqual(2);
+      });
+    } finally {
+      window.removeEventListener("urmail:plugin-state-changed", onStateChanged);
+    }
+  });
 });

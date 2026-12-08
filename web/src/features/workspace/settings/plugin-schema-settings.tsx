@@ -8,6 +8,7 @@ import {
   Loader2,
   RefreshCw,
   ShieldAlert,
+  Unlink,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -96,6 +97,36 @@ interface ActionResultState {
   code?: string;
   url?: string;
   message?: string;
+}
+
+interface PluginStatusLinkItem {
+  id?: string | number;
+  chat_id?: string | number;
+  username?: string;
+  label?: string;
+  name?: string;
+}
+
+interface PluginStatusPayload {
+  configured?: boolean;
+  active?: boolean;
+  bot_username?: string;
+  links?: PluginStatusLinkItem[];
+  data?: {
+    configured?: boolean;
+    active?: boolean;
+    bot_username?: string;
+    links?: PluginStatusLinkItem[];
+  };
+}
+
+function dispatchPluginStateChanged(pluginId: string): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent("urmail:plugin-state-changed", {
+      detail: { pluginId },
+    }),
+  );
 }
 
 function normalizeRpcPath(rawPath: string | undefined, fallback: string): string {
@@ -307,6 +338,13 @@ export function PluginSchemaSettings({
   );
   const defaults = useMemo(() => extractSchemaDefaults(props), [props]);
   const endpointConfig = useMemo(() => resolveEndpointConfig(schema), [schema]);
+  const statusPath = useMemo(() => {
+    const raw =
+      typeof schema["x-status-endpoint"] === "string"
+        ? schema["x-status-endpoint"].trim()
+        : "";
+    return raw ? normalizeRpcPath(raw, "/status") : "";
+  }, [schema]);
 
   const [formValues, setFormValues] = useState<Record<string, unknown>>(() => ({
     ...defaults,
@@ -319,10 +357,15 @@ export function PluginSchemaSettings({
   );
   const [copiedCode, setCopiedCode] = useState(false);
   const [runningActionId, setRunningActionId] = useState<string | null>(null);
+  const [unlinkingId, setUnlinkingId] = useState<string | null>(null);
 
   const queryKey = useMemo(
     () => ["workspace", "plugin-schema-settings", pluginId, endpointConfig.getPath],
     [pluginId, endpointConfig.getPath],
+  );
+  const statusQueryKey = useMemo(
+    () => ["workspace", "plugin-schema-status", pluginId, statusPath],
+    [pluginId, statusPath],
   );
 
   const settingsQuery = useQuery({
@@ -345,6 +388,36 @@ export function PluginSchemaSettings({
     },
     retry: false,
   });
+
+  const statusQuery = useQuery({
+    queryKey: statusQueryKey,
+    enabled: Boolean(statusPath),
+    queryFn: async () => {
+      const rpcUrl = `/api/v1/mailbox/plugins/${encodeURIComponent(pluginId)}/rpc${statusPath}`;
+      const res = await mailboxRequest<PluginStatusPayload>(rpcUrl, {
+        method: "GET",
+      });
+      if (
+        res &&
+        typeof res === "object" &&
+        res.data &&
+        typeof res.data === "object" &&
+        res.configured === undefined &&
+        res.links === undefined
+      ) {
+        return res.data;
+      }
+      return res ?? {};
+    },
+    retry: false,
+  });
+
+  const invalidateSettingsAndStatus = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey });
+    if (statusPath) {
+      void queryClient.invalidateQueries({ queryKey: statusQueryKey });
+    }
+  }, [queryClient, queryKey, statusPath, statusQueryKey]);
 
   useEffect(() => {
     if (settingsQuery.data) {
@@ -373,7 +446,8 @@ export function PluginSchemaSettings({
         });
       }
       setDirty(false);
-      void queryClient.invalidateQueries({ queryKey });
+      invalidateSettingsAndStatus();
+      dispatchPluginStateChanged(pluginId);
       toast.success(
         t("workspace.settings.plugin_saved", {
           defaultValue: "Settings saved",
@@ -464,9 +538,8 @@ export function PluginSchemaSettings({
           );
         }
 
-        if (action.refresh || payload.refresh) {
-          void queryClient.invalidateQueries({ queryKey });
-        }
+        invalidateSettingsAndStatus();
+        dispatchPluginStateChanged(pluginId);
       } catch (err) {
         const consent = extractPluginConsentRequired(err, {
           pluginId,
@@ -485,7 +558,42 @@ export function PluginSchemaSettings({
         setRunningActionId(null);
       }
     },
-    [formValues, onAction, pluginId, pluginName, queryClient, queryKey, t],
+    [
+      formValues,
+      invalidateSettingsAndStatus,
+      onAction,
+      pluginId,
+      pluginName,
+      t,
+    ],
+  );
+
+  const handleUnlink = useCallback(
+    async (linkId: string) => {
+      setUnlinkingId(linkId);
+      try {
+        await mailboxRequest<unknown>(
+          `/api/v1/mailbox/plugins/${encodeURIComponent(pluginId)}/rpc/links/${encodeURIComponent(linkId)}`,
+          { method: "DELETE" },
+        );
+        invalidateSettingsAndStatus();
+        dispatchPluginStateChanged(pluginId);
+        toast.success(
+          t("workspace.settings.plugin_unlinked", {
+            defaultValue: "Account unlinked",
+          }),
+        );
+      } catch {
+        toast.error(
+          t("workspace.settings.plugin_unlink_error", {
+            defaultValue: "Failed to unlink account",
+          }),
+        );
+      } finally {
+        setUnlinkingId(null);
+      }
+    },
+    [invalidateSettingsAndStatus, pluginId, t],
   );
 
   const handleCopyCode = async (code: string) => {
@@ -766,11 +874,120 @@ export function PluginSchemaSettings({
     .map(([k]) => k)
     .filter((k) => !assignedKeys.has(k));
 
+  const statusData = statusQuery.data;
+  const isConfigured = Boolean(statusData?.configured ?? statusData?.active);
+  const botUsername =
+    typeof statusData?.bot_username === "string"
+      ? statusData.bot_username.trim().replace(/^@/, "")
+      : "";
+  const statusLinks = Array.isArray(statusData?.links) ? statusData.links : [];
+
   return (
     <div
       data-testid={`plugin-schema-settings-${pluginId}`}
       className="space-y-4"
     >
+      {statusPath && (
+        <Card
+          data-testid={`plugin-schema-status-${pluginId}`}
+          className="border-border"
+        >
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <CardTitle className="text-base">
+                  {t("workspace.settings.plugin_status_title", {
+                    defaultValue: "Connection & Linked Accounts",
+                  })}
+                </CardTitle>
+                {botUsername && (
+                  <CardDescription className="font-mono text-xs">
+                    @{botUsername}
+                  </CardDescription>
+                )}
+              </div>
+              {statusQuery.isLoading ? (
+                <Skeleton className="h-5 w-20" />
+              ) : (
+                <Badge
+                  variant={isConfigured ? "default" : "secondary"}
+                  data-testid={`plugin-schema-status-badge-${pluginId}`}
+                >
+                  {isConfigured
+                    ? t("workspace.settings.plugin_status_configured", {
+                        defaultValue: "已配置运行中",
+                      })
+                    : t("workspace.settings.plugin_status_unconfigured", {
+                        defaultValue: "未配置",
+                      })}
+                </Badge>
+              )}
+            </div>
+          </CardHeader>
+          {statusLinks.length > 0 && (
+            <CardContent className="space-y-2 pt-0">
+              <ul className="divide-y divide-border rounded-md border border-border">
+                {statusLinks.map((link, idx) => {
+                  const rawId = link.id ?? link.chat_id;
+                  const linkId =
+                    rawId !== undefined && rawId !== null ? String(rawId) : "";
+                  const username =
+                    typeof link.username === "string" && link.username.trim()
+                      ? `@${link.username.trim().replace(/^@/, "")}`
+                      : "";
+                  const chatId =
+                    link.chat_id !== undefined && link.chat_id !== null
+                      ? String(link.chat_id)
+                      : "";
+                  const displayLabel =
+                    username ||
+                    (typeof link.label === "string" && link.label.trim()) ||
+                    (typeof link.name === "string" && link.name.trim()) ||
+                    (chatId ? `Chat ID: ${chatId}` : linkId || `#${idx + 1}`);
+
+                  return (
+                    <li
+                      key={linkId || idx}
+                      className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-medium text-foreground">
+                          {displayLabel}
+                        </div>
+                        {username && chatId && (
+                          <div className="truncate font-mono text-xs text-muted-foreground">
+                            {chatId}
+                          </div>
+                        )}
+                      </div>
+                      {linkId && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={unlinkingId === linkId}
+                          onClick={() => void handleUnlink(linkId)}
+                          data-testid={`plugin-schema-unlink-${linkId}`}
+                        >
+                          {unlinkingId === linkId ? (
+                            <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Unlink className="mr-1.5 h-3.5 w-3.5" />
+                          )}
+                          {t("workspace.settings.plugin_unlink", {
+                            defaultValue: "Unlink",
+                          })}
+                        </Button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </CardContent>
+          )}
+        </Card>
+      )}
+
       {rootActions && rootActions.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           {renderActionButtons(rootActions)}

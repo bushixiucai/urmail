@@ -26,8 +26,6 @@ import {
   MailCheck,
   Menu,
   Palette,
-  PanelLeftClose,
-  PanelLeftOpen,
   Plug,
   ScrollText,
   Search,
@@ -38,7 +36,9 @@ import {
   Users,
 } from "lucide-react";
 import { useAuth } from "@/app/auth-context";
+import { prefetchWorkspaceShell } from "@/app/surface-prefetch";
 import { ConsoleProvider, useConsoleContext } from "@/app/console-context";
+import { SidebarBrandHeader } from "@/components/sidebar-brand-header";
 import { ApiRequestError, request } from "@/lib/api/client";
 import { consoleQueryKeys } from "@/lib/query/keys";
 import { cn } from "@/lib/utils";
@@ -516,11 +516,13 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
       name: string;
       href: string;
       icon: ComponentType<{ className?: string }>;
+      internal?: boolean;
     }> = [
       {
         name: t("console.nav.workspace", { defaultValue: "工作台" }),
         href: "/workspace",
         icon: MailCheck,
+        internal: true,
       },
     ];
     if (hasAnyPermission("monitoring:read")) {
@@ -528,6 +530,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
         name: t("nav.monitoring", { defaultValue: "系统监控" }),
         href: "/dashboard/?__urmail_enter=1",
         icon: Activity,
+        internal: false,
       });
     }
     return items;
@@ -844,15 +847,30 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
         )}
         {externalLinks.map((item) => {
           const Icon = item.icon;
-          const linkNode = (
+          const linkClassName = cn(
+            "flex h-8 items-center justify-between gap-2 rounded-md text-sm font-normal text-muted-foreground hover:bg-accent/60 hover:text-foreground transition-colors",
+            isCollapsed ? "justify-center px-2" : "px-2.5",
+          );
+          const linkNode = item.internal ? (
+            <Link
+              key={item.href}
+              to={item.href}
+              onClick={onNavigate}
+              onMouseEnter={prefetchWorkspaceShell}
+              onFocus={prefetchWorkspaceShell}
+              className={linkClassName}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Icon className="h-4 w-4 shrink-0" />
+                {!isCollapsed && <span className="truncate">{item.name}</span>}
+              </span>
+            </Link>
+          ) : (
             <a
               key={item.href}
               href={item.href}
               onClick={onNavigate}
-              className={cn(
-                "flex h-8 items-center justify-between gap-2 rounded-md text-sm font-normal text-muted-foreground hover:bg-accent/60 hover:text-foreground transition-colors",
-                isCollapsed ? "justify-center px-2" : "px-2.5",
-              )}
+              className={linkClassName}
             >
               <span className="flex items-center gap-2.5 min-w-0">
                 <Icon className="h-4 w-4 shrink-0" />
@@ -884,80 +902,36 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
     showCollapseButton = false,
   ) => (
     <>
-      <div
-        className={cn(
-          "h-12 border-b border-[var(--console-sidebar-border,var(--border))] flex items-center shrink-0",
-          isCollapsed ? "justify-center px-2" : "justify-between px-3.5",
-        )}
-      >
-        <Link
+      <div className="border-b border-[var(--console-sidebar-border,var(--border))] shrink-0">
+        <SidebarBrandHeader
           to="/console"
-          onClick={onNavigate}
-          className="flex items-center gap-2 min-w-0"
-        >
-          {brandLogo ? (
-            <img
-              src={brandLogo}
-              alt=""
-              className="h-6 max-w-[104px] object-contain shrink-0"
-            />
-          ) : (
-            <div
-              className="h-6 w-6 rounded-md flex items-center justify-center font-bold text-xs shrink-0"
-              style={{
-                backgroundColor: "var(--console-brand-accent, var(--primary))",
-                color:
-                  "var(--console-brand-accent-foreground, var(--primary-foreground))",
-              }}
-            >
-              {(publicBrand?.name ?? "U").slice(0, 1).toUpperCase()}
-            </div>
-          )}
-          {!isCollapsed && (
-            <div className="min-w-0">
-              <div className="text-sm font-semibold leading-tight truncate text-foreground">
-                {publicBrand?.name ?? "urMail"}
-              </div>
-              <div className="text-[11px] text-muted-foreground truncate">
-                {t("layout.admin_console", { defaultValue: "管理控制台" })}
-              </div>
-            </div>
-          )}
-        </Link>
-
-        {showCollapseButton && !isCollapsed && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7 text-muted-foreground"
-            aria-label={t("console.sidebar.collapse", {
-              defaultValue: "收起侧栏",
-            })}
-            onClick={toggleCollapsed}
-          >
-            <PanelLeftClose className="h-4 w-4" />
-          </Button>
-        )}
+          brandName={publicBrand?.name ?? "urMail"}
+          subtitle={t("layout.admin_console", { defaultValue: "管理控制台" })}
+          logoUrl={brandLogo}
+          brandBadgeContent={(publicBrand?.name ?? "U").slice(0, 1).toUpperCase()}
+          brandBadgeClassName="h-6 w-6"
+          brandBadgeStyle={{
+            backgroundColor: "var(--console-brand-accent, var(--primary))",
+            color:
+              "var(--console-brand-accent-foreground, var(--primary-foreground))",
+          }}
+          collapsed={isCollapsed}
+          showCollapseButton={showCollapseButton}
+          onToggleCollapse={toggleCollapsed}
+          collapseLabel={t("console.sidebar.collapse", {
+            defaultValue: "收起侧栏",
+          })}
+          expandLabel={t("console.sidebar.expand", {
+            defaultValue: "展开侧栏",
+          })}
+          toggleTestId="console-sidebar-toggle"
+          onNavigate={onNavigate}
+        />
       </div>
 
       {renderNavLinks(isCollapsed, onNavigate)}
 
       <div className="p-2 border-t border-[var(--console-sidebar-border,var(--border))] space-y-1 shrink-0">
-        {showCollapseButton && isCollapsed && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="w-full h-8 text-muted-foreground"
-            aria-label={t("console.sidebar.expand", {
-              defaultValue: "展开侧栏",
-            })}
-            onClick={toggleCollapsed}
-          >
-            <PanelLeftOpen className="h-4 w-4" />
-          </Button>
-        )}
         <AccountMenu
           compact={isCollapsed}
           currentSurface="console"
@@ -1137,7 +1111,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
         {fullBleed ? (
           <main
             ref={mainRef}
-            className="flex-1 min-h-0 flex flex-col overflow-hidden h-screen"
+            className="flex-1 min-h-0 flex flex-col overflow-hidden h-screen animate-in fade-in duration-150"
           >
             {(publicStatus.quarantined || mfaRequiredForConsole) && (
               <div className="shrink-0 px-5 sm:px-6 pt-4 space-y-3">
@@ -1163,7 +1137,10 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
             </div>
           </main>
         ) : (
-          <main ref={mainRef} className="flex-1 overflow-y-auto">
+          <main
+            ref={mainRef}
+            className="flex-1 overflow-y-auto animate-in fade-in duration-150"
+          >
             <div className="max-w-[1400px] w-full mx-auto px-5 sm:px-6 py-5">
               {publicStatus.quarantined && (
                 <InlineAlert

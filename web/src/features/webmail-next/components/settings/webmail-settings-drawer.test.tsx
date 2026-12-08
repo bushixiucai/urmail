@@ -10,6 +10,7 @@ import {
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { WebmailSettingsDrawer } from "./webmail-settings-drawer";
 import * as mailboxApi from "@/features/webmail/mailbox-api";
+import { workspaceKeys } from "@/lib/query/workspace-keys";
 
 vi.mock("react-i18next", () => ({
   initReactI18next: { type: "3rdParty", init: () => {} },
@@ -191,7 +192,7 @@ describe("WebmailSettingsDrawer", () => {
         queryKey: ["webmail", "messages"],
       });
       expect(invalidate).toHaveBeenCalledWith({
-        queryKey: ["webmail", "folders"],
+        queryKey: workspaceKeys.foldersAll,
       });
     } finally {
       confirm.mockRestore();

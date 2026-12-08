@@ -89,7 +89,8 @@ type StepUpAction =
       approvedHosts: string[];
     }
   | { kind: "enable" }
-  | { kind: "restore_reapproval" };
+  | { kind: "restore_reapproval" }
+  | { kind: "upgrade" };
 
 export function PluginDetailPage() {
   const { pluginId, id } = useParams<{ pluginId?: string; id?: string }>();
@@ -337,6 +338,17 @@ export function PluginDetailPage() {
       } finally {
         setRestoring(false);
       }
+    } else if (action.kind === "upgrade") {
+      setUpgrading(true);
+      try {
+        await upgradePluginFromCatalog(pid, stepUpToken);
+        toast.success(t("page.open_platform.plugins.upgrade_succeeded"));
+        await Promise.all([loadPlugin(), loadPackages()]);
+      } catch (err: unknown) {
+        toast.error(errorMessage(err));
+      } finally {
+        setUpgrading(false);
+      }
     }
   };
 
@@ -413,18 +425,9 @@ export function PluginDetailPage() {
     }
   };
 
-  const handleUpgrade = async () => {
+  const handleUpgrade = () => {
     if (!plugin) return;
-    setUpgrading(true);
-    try {
-      await upgradePluginFromCatalog(getPluginId(plugin));
-      toast.success(t("page.open_platform.plugins.upgrade_succeeded"));
-      await Promise.all([loadPlugin(), loadPackages()]);
-    } catch (err: unknown) {
-      toast.error(errorMessage(err));
-    } finally {
-      setUpgrading(false);
-    }
+    setStepUpAction({ kind: "upgrade" });
   };
 
   const handleRollback = async (version: string) => {

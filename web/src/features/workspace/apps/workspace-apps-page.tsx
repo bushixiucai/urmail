@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   Blocks,
@@ -35,6 +35,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
+import { useWorkspaceTheme } from "@/features/workspace/workspace-shell";
 import {
   getMailboxAddress,
   mailboxRequest,
@@ -86,6 +87,7 @@ export interface WorkspaceAppItem {
   needs_consent?: boolean;
   entry?: string;
   slot?: string;
+  ui_role?: string;
   ui_slots?: WorkspaceAppSlotInfo[];
   slots?: WorkspaceAppSlotInfo[];
   home_widgets?: WorkspaceHomeWidgetManifest[];
@@ -195,10 +197,37 @@ function isConsentRequired(app: NormalizedWorkspaceAppItem): boolean {
   return !app.connected;
 }
 
+export function isSettingsOnlyWorkspaceApp(
+  app:
+    | (Pick<
+        WorkspaceAppItem,
+        "plugin_id" | "provides" | "ui_slots" | "slots" | "ui_role"
+      >)
+    | undefined,
+  capabilitiesMap?: Record<string, string[]>,
+): boolean {
+  if (!app) return false;
+  if (app.ui_role === "settings_only") return true;
+  const slots = [...(app.ui_slots ?? []), ...(app.slots ?? [])];
+  if (slots.some((s) => s.ui_role === "settings_only")) return true;
+  if (app.provides?.includes("mail.source@1")) return true;
+  const pluginId = app.plugin_id ?? "";
+  if (
+    pluginId &&
+    Array.isArray(capabilitiesMap?.["mail.source@1"]) &&
+    capabilitiesMap["mail.source@1"].includes(pluginId)
+  ) {
+    return true;
+  }
+  return pluginId === "telegram-bot" || pluginId === "external-mail";
+}
+
 export function WorkspaceAppsPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const workspaceTheme = useWorkspaceTheme();
+  const capabilitiesMap = workspaceTheme?.capabilities;
   const { pluginId: activePluginId } = useParams<{ pluginId?: string }>();
 
   const [consentTarget, setConsentTarget] =
@@ -247,7 +276,10 @@ export function WorkspaceAppsPage() {
         }),
       );
       setConsentTarget(null);
-      navigate(`/workspace/apps/${encodeURIComponent(app.plugin_id)}`);
+      const target = isSettingsOnlyWorkspaceApp(app, capabilitiesMap)
+        ? `/workspace/settings?tab=${encodeURIComponent(`plugin:${app.plugin_id}`)}`
+        : `/workspace/apps/${encodeURIComponent(app.plugin_id)}`;
+      navigate(target);
     },
     onError: () => {
       toast.error(t("workspace.apps.grant_error"));
@@ -297,6 +329,19 @@ export function WorkspaceAppsPage() {
 
   if (activePluginId) {
     const needsConsent = activeApp ? isConsentRequired(activeApp) : false;
+    if (
+      activeApp &&
+      activeApp.connected &&
+      !needsConsent &&
+      isSettingsOnlyWorkspaceApp(activeApp, capabilitiesMap)
+    ) {
+      return (
+        <Navigate
+          to={`/workspace/settings?tab=${encodeURIComponent(`plugin:${activePluginId}`)}`}
+          replace
+        />
+      );
+    }
     const displayName = activeApp
       ? getLocalizedAppName(activeApp, t)
       : t(`plugin.${activePluginId}.name`, { defaultValue: activePluginId });
@@ -588,6 +633,34 @@ export function WorkspaceAppsPage() {
                       <ShieldCheck className="mr-1.5 h-4 w-4" />
                       {t("workspace.apps.add_open")}
                     </Button>
+                  ) : isSettingsOnlyWorkspaceApp(app, capabilitiesMap) ? (
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={revokeMutation.isPending}
+                        onClick={() => revokeMutation.mutate(app)}
+                        data-testid={`workspace-app-revoke-${app.plugin_id}`}
+                      >
+                        <Unlink className="mr-1.5 h-4 w-4" />
+                        {t("workspace.apps.revoke_access")}
+                      </Button>
+                      <Button
+                        asChild
+                        size="sm"
+                        data-testid={`workspace-app-settings-${app.plugin_id}`}
+                      >
+                        <Link
+                          to={`/workspace/settings?tab=${encodeURIComponent(`plugin:${app.plugin_id}`)}`}
+                        >
+                          <Settings className="mr-1.5 h-4 w-4" />
+                          {t("workspace.apps.manage_settings", {
+                            defaultValue: "管理设置",
+                          })}
+                        </Link>
+                      </Button>
+                    </>
                   ) : (
                     <>
                       {hasSettingsSlot(app) && (

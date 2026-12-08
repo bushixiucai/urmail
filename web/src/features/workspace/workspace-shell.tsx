@@ -34,8 +34,6 @@ import {
   Monitor,
   Moon,
   MoreHorizontal,
-  PanelLeftClose,
-  PanelLeftOpen,
   Pin,
   Search,
   Settings,
@@ -43,6 +41,8 @@ import {
   Sun,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
+import { prefetchConsoleShell } from "@/app/surface-prefetch";
+import { SidebarBrandHeader } from "@/components/sidebar-brand-header";
 import { useI18nLocale } from "@/app/providers";
 import { useOptionalThemeMode, type ThemeMode } from "@/app/theme-provider";
 import {
@@ -84,6 +84,7 @@ import {
 import { purgeClientSessionCaches } from "@/lib/query-client";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import {
+  isSettingsOnlyWorkspaceApp,
   normalizeWorkspaceApps,
   type NormalizedWorkspaceAppItem,
   type WorkspaceAppsResponse,
@@ -935,38 +936,22 @@ export function WorkspaceShell() {
                 isExpanded ? "items-stretch" : "items-center",
               ].join(" ")}
             >
-              <div
-                className={[
-                  "mb-1.5 flex items-center",
-                  isExpanded ? "justify-between px-1" : "justify-center",
-                ].join(" ")}
-              >
-                <Link
+              <div className="mb-1.5 w-full">
+                <SidebarBrandHeader
                   to="/workspace"
-                  className={[
-                    "flex items-center gap-2 rounded-lg font-bold text-sm transition-colors",
-                    isExpanded ? "min-w-0 flex-1 py-0.5" : "justify-center",
-                  ].join(" ")}
-                  title={brandName}
-                  aria-label={brandName}
-                >
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                    {logoUrl ? (
-                      <img
-                        src={logoUrl}
-                        alt={brandName}
-                        className="h-6 w-6 object-contain"
-                      />
-                    ) : (
-                      brandName.charAt(0)
-                    )}
-                  </span>
-                  {isExpanded && (
-                    <span className="truncate text-sm font-semibold text-foreground">
-                      {brandName}
-                    </span>
-                  )}
-                </Link>
+                  brandName={brandName}
+                  logoUrl={logoUrl}
+                  brandBadgeContent={brandName.charAt(0)}
+                  collapsed={!isExpanded}
+                  onToggleCollapse={handleToggleSidebarMode}
+                  collapseLabel={t("workspace.nav.collapse_sidebar", {
+                    defaultValue: "Collapse sidebar",
+                  })}
+                  expandLabel={t("workspace.nav.expand_sidebar", {
+                    defaultValue: "Expand sidebar",
+                  })}
+                  toggleTestId="workspace-sidebar-toggle"
+                />
               </div>
 
               {isExpanded ? (
@@ -1262,10 +1247,18 @@ export function WorkspaceShell() {
                   {pinnedApps.map((app) => {
                     const appLabel = getAppLabel(app, t, i18n);
                     const appIcon = getAppIconName(app);
-                    const appTo = `/workspace/apps/${encodeURIComponent(app.plugin_id)}`;
-                    const isAppActive =
-                      location.pathname === appTo ||
-                      location.pathname.startsWith(`${appTo}/`);
+                    const isSettingsOnly = isSettingsOnlyWorkspaceApp(
+                      app,
+                      capabilities,
+                    );
+                    const appTo = isSettingsOnly
+                      ? `/workspace/settings?tab=${encodeURIComponent(`plugin:${app.plugin_id}`)}`
+                      : `/workspace/apps/${encodeURIComponent(app.plugin_id)}`;
+                    const isAppActive = isSettingsOnly
+                      ? location.pathname === "/workspace/settings" &&
+                        searchParams.get("tab") === `plugin:${app.plugin_id}`
+                      : location.pathname === appTo ||
+                        location.pathname.startsWith(`${appTo}/`);
 
                     if (isExpanded) {
                       return (
@@ -1337,46 +1330,6 @@ export function WorkspaceShell() {
               ].join(" ")}
             >
               {isExpanded ? (
-                <button
-                  type="button"
-                  data-testid="workspace-sidebar-toggle"
-                  onClick={handleToggleSidebarMode}
-                  aria-label={t("workspace.nav.collapse_sidebar", {
-                    defaultValue: "Collapse sidebar",
-                  })}
-                  className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                >
-                  <PanelLeftClose className="h-4 w-4 shrink-0" />
-                  <span className="truncate">
-                    {t("workspace.nav.collapse_sidebar", {
-                      defaultValue: "Collapse sidebar",
-                    })}
-                  </span>
-                </button>
-              ) : (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      data-testid="workspace-sidebar-toggle"
-                      onClick={handleToggleSidebarMode}
-                      aria-label={t("workspace.nav.expand_sidebar", {
-                        defaultValue: "Expand sidebar",
-                      })}
-                      className="flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                    >
-                      <PanelLeftOpen className="h-4 w-4 shrink-0" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="right">
-                    {t("workspace.nav.expand_sidebar", {
-                      defaultValue: "Expand sidebar",
-                    })}
-                  </TooltipContent>
-                </Tooltip>
-              )}
-
-              {isExpanded ? (
                 <Link
                   to="/workspace/settings"
                   data-testid="workspace-nav-settings"
@@ -1420,6 +1373,8 @@ export function WorkspaceShell() {
                     to="/console"
                     data-testid="workspace-nav-console"
                     aria-label={t("workspace.nav.console")}
+                    onMouseEnter={prefetchConsoleShell}
+                    onFocus={prefetchConsoleShell}
                     className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
                   >
                     <Building2 className="h-4 w-4 shrink-0" />
@@ -1434,6 +1389,8 @@ export function WorkspaceShell() {
                         to="/console"
                         data-testid="workspace-nav-console"
                         aria-label={t("workspace.nav.console")}
+                        onMouseEnter={prefetchConsoleShell}
+                        onFocus={prefetchConsoleShell}
                         className="flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
                       >
                         <Building2 className="h-4 w-4 shrink-0" />
@@ -1582,7 +1539,7 @@ export function WorkspaceShell() {
 
         <main
           ref={mainRef}
-          className="flex min-w-0 min-h-0 flex-1 flex-col overflow-auto"
+          className="flex min-w-0 min-h-0 flex-1 flex-col overflow-auto animate-in fade-in duration-150"
         >
           <Outlet />
         </main>
@@ -1726,10 +1683,17 @@ export function WorkspaceShell() {
                     </div>
                     {pinnedApps.map((app) => {
                       const appLabel = getAppLabel(app, t, i18n);
+                      const isSettingsOnly = isSettingsOnlyWorkspaceApp(
+                        app,
+                        capabilities,
+                      );
+                      const appTo = isSettingsOnly
+                        ? `/workspace/settings?tab=${encodeURIComponent(`plugin:${app.plugin_id}`)}`
+                        : `/workspace/apps/${encodeURIComponent(app.plugin_id)}`;
                       return (
                         <Link
                           key={app.plugin_id}
-                          to={`/workspace/apps/${encodeURIComponent(app.plugin_id)}`}
+                          to={appTo}
                           role="menuitem"
                           data-testid={`workspace-mobile-pinned-app-${app.plugin_id}`}
                           onClick={() => setMobileMenuOpen(false)}
@@ -1766,6 +1730,8 @@ export function WorkspaceShell() {
                     to="/console"
                     role="menuitem"
                     onClick={() => setMobileMenuOpen(false)}
+                    onMouseEnter={prefetchConsoleShell}
+                    onFocus={prefetchConsoleShell}
                     className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
                   >
                     <Building2 className="h-3.5 w-3.5 text-muted-foreground" />

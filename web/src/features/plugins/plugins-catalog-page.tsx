@@ -37,6 +37,55 @@ import {
   type ExtendedPluginRecord,
 } from "./types";
 
+export function compareSemver(a: string, b: string): number {
+  const parse = (raw: string) => {
+    const cleaned = raw.trim().replace(/^v/i, "").split("+")[0] ?? "";
+    const dashIdx = cleaned.indexOf("-");
+    const coreStr = dashIdx >= 0 ? cleaned.slice(0, dashIdx) : cleaned;
+    const preStr = dashIdx >= 0 ? cleaned.slice(dashIdx + 1) : "";
+    const parts = coreStr.split(".").map((n) => {
+      const parsed = Number.parseInt(n, 10);
+      return Number.isNaN(parsed) ? 0 : parsed;
+    });
+    return {
+      major: parts[0] ?? 0,
+      minor: parts[1] ?? 0,
+      patch: parts[2] ?? 0,
+      pre: preStr ? preStr.split(".") : [],
+    };
+  };
+
+  const pa = parse(a);
+  const pb = parse(b);
+  if (pa.major !== pb.major) return pa.major > pb.major ? 1 : -1;
+  if (pa.minor !== pb.minor) return pa.minor > pb.minor ? 1 : -1;
+  if (pa.patch !== pb.patch) return pa.patch > pb.patch ? 1 : -1;
+
+  if (pa.pre.length === 0 && pb.pre.length === 0) return 0;
+  if (pa.pre.length === 0) return 1;
+  if (pb.pre.length === 0) return -1;
+
+  const len = Math.max(pa.pre.length, pb.pre.length);
+  for (let i = 0; i < len; i++) {
+    const ia = pa.pre[i];
+    const ib = pb.pre[i];
+    if (ia === undefined) return -1;
+    if (ib === undefined) return 1;
+    const na = /^\d+$/.test(ia) ? Number(ia) : null;
+    const nb = /^\d+$/.test(ib) ? Number(ib) : null;
+    if (na !== null && nb !== null) {
+      if (na !== nb) return na > nb ? 1 : -1;
+    } else if (na !== null) {
+      return -1;
+    } else if (nb !== null) {
+      return 1;
+    } else if (ia !== ib) {
+      return ia > ib ? 1 : -1;
+    }
+  }
+  return 0;
+}
+
 export function PluginsCatalogPage() {
   const { t } = useTranslation();
   const errorMessage = useApiErrorMessage();
@@ -145,9 +194,23 @@ export function PluginsCatalogPage() {
         isInstalled &&
           targetVersion !== "-" &&
           installedVer &&
-          installedVer !== targetVersion,
+          compareSemver(targetVersion, installedVer) > 0,
       );
-    return { installed, isInstalled, isUpgrade, targetVersion, installedVer };
+    const isNewerInstalled = Boolean(
+      isInstalled &&
+        !isUpgrade &&
+        installedVer &&
+        targetVersion !== "-" &&
+        compareSemver(installedVer, targetVersion) > 0,
+    );
+    return {
+      installed,
+      isInstalled,
+      isUpgrade,
+      isNewerInstalled,
+      targetVersion,
+      installedVer,
+    };
   };
 
   const handleConfirmInstall = async (stepUpToken: string) => {
@@ -294,8 +357,13 @@ export function PluginsCatalogPage() {
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {filteredEntries.map((entry) => {
-            const { isInstalled, isUpgrade, targetVersion, installedVer } =
-              getEntryStatus(entry);
+            const {
+              isInstalled,
+              isUpgrade,
+              isNewerInstalled,
+              targetVersion,
+              installedVer,
+            } = getEntryStatus(entry);
             const displayName = t(`plugin.${entry.id}.name`, {
               defaultValue: entry.name || entry.id,
             });
@@ -370,36 +438,44 @@ export function PluginsCatalogPage() {
                       defaultValue: "Details",
                     })}
                   </Button>
-                  {canWritePlugins && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={
-                        isInstalled && !isUpgrade ? "outline" : "default"
-                      }
-                      disabled={
-                        isInstalling ||
-                        entry.compatible === false ||
-                        (isInstalled && !isUpgrade)
-                      }
-                      onClick={() => setPendingInstall(entry)}
-                    >
-                      <Download className="h-3.5 w-3.5 mr-1.5" />
-                      {isInstalling
-                        ? t("page.plugins.installing", {
-                            defaultValue: "Installing…",
-                          })
-                        : isUpgrade
-                          ? t("page.plugins.upgrade", {
-                              defaultValue: "Upgrade",
+                  {canWritePlugins &&
+                    (isNewerInstalled && installedVer ? (
+                      <Badge variant="secondary" className="shrink-0">
+                        {t("page.plugins.newer_version_installed", {
+                          defaultValue: "Newer version installed (v{{version}})",
+                          version: installedVer.replace(/^v/i, ""),
+                        })}
+                      </Badge>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={
+                          isInstalled && !isUpgrade ? "outline" : "default"
+                        }
+                        disabled={
+                          isInstalling ||
+                          entry.compatible === false ||
+                          (isInstalled && !isUpgrade)
+                        }
+                        onClick={() => setPendingInstall(entry)}
+                      >
+                        <Download className="h-3.5 w-3.5 mr-1.5" />
+                        {isInstalling
+                          ? t("page.plugins.installing", {
+                              defaultValue: "Installing…",
                             })
-                          : isInstalled
-                            ? t("page.open_platform.plugins.already_installed")
-                            : t("page.plugins.install", {
-                                defaultValue: "Install",
-                              })}
-                    </Button>
-                  )}
+                          : isUpgrade
+                            ? t("page.plugins.upgrade", {
+                                defaultValue: "Upgrade",
+                              })
+                            : isInstalled
+                              ? t("page.open_platform.plugins.already_installed")
+                              : t("page.plugins.install", {
+                                  defaultValue: "Install",
+                                })}
+                      </Button>
+                    ))}
                 </div>
               </div>
             );
@@ -436,7 +512,22 @@ export function PluginsCatalogPage() {
                 {t("action.close", { defaultValue: "Close" })}
               </Button>
               {(() => {
-                const { isInstalled, isUpgrade } = getEntryStatus(previewEntry);
+                const {
+                  isInstalled,
+                  isUpgrade,
+                  isNewerInstalled,
+                  installedVer,
+                } = getEntryStatus(previewEntry);
+                if (isNewerInstalled && installedVer) {
+                  return (
+                    <Badge variant="secondary" className="shrink-0">
+                      {t("page.plugins.newer_version_installed", {
+                        defaultValue: "Newer version installed (v{{version}})",
+                        version: installedVer.replace(/^v/i, ""),
+                      })}
+                    </Badge>
+                  );
+                }
                 return (
                   <Button
                     type="button"

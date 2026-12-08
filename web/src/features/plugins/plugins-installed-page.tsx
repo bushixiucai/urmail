@@ -89,7 +89,8 @@ type StepUpAction =
   | { kind: "uninstall"; plugin: ExtendedPluginRecord }
   | { kind: "upload"; file: File }
   | { kind: "ack_safe_mode"; stage: string }
-  | { kind: "restore_reapproval"; plugin: ExtendedPluginRecord };
+  | { kind: "restore_reapproval"; plugin: ExtendedPluginRecord }
+  | { kind: "upgrade"; plugin: ExtendedPluginRecord };
 
 export function PluginsInstalledPage() {
   const { t } = useTranslation();
@@ -330,18 +331,8 @@ export function PluginsInstalledPage() {
     }
   };
 
-  const handleUpgrade = async (plugin: ExtendedPluginRecord) => {
-    const pid = getPluginId(plugin);
-    setUpgradingPluginId(pid);
-    try {
-      await upgradePluginFromCatalog(pid);
-      toast.success(t("page.open_platform.plugins.upgrade_succeeded"));
-      await loadAll();
-    } catch (err: unknown) {
-      toast.error(errorMessage(err));
-    } finally {
-      setUpgradingPluginId(null);
-    }
+  const handleUpgrade = (plugin: ExtendedPluginRecord) => {
+    setStepUpAction({ kind: "upgrade", plugin });
   };
 
   const handleRestore = async (plugin: ExtendedPluginRecord) => {
@@ -461,6 +452,18 @@ export function PluginsInstalledPage() {
         toast.error(errorMessage(err));
       } finally {
         setRestoringPluginId(null);
+      }
+    } else if (action.kind === "upgrade") {
+      const pid = getPluginId(action.plugin);
+      setUpgradingPluginId(pid);
+      try {
+        await upgradePluginFromCatalog(pid, stepUpToken);
+        toast.success(t("page.open_platform.plugins.upgrade_succeeded"));
+        await loadAll();
+      } catch (err: unknown) {
+        toast.error(errorMessage(err));
+      } finally {
+        setUpgradingPluginId(null);
       }
     }
   };

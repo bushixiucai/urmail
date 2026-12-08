@@ -4,6 +4,7 @@
  */
 export const workspaceKeys = {
   all: ["workspace"] as const,
+  foldersAll: ["workspace", "folders"] as const,
   folders: (scope: string) => ["workspace", "folders", scope] as const,
   recentMail: (scope: string) => ["workspace", "recent-mail", scope] as const,
   quota: (scope: string) => ["workspace", "quota", scope] as const,

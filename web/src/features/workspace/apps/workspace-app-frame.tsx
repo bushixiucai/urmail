@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useOptionalAuth } from "@/app/auth-context";
+import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import {
   getMailboxAddress,
@@ -144,6 +145,7 @@ export interface WorkspaceAppSlotInfo {
   title?: string;
   title_key?: string;
   icon?: string;
+  ui_role?: string;
   sandbox?: string | string[];
 }
 
@@ -319,9 +321,11 @@ export function WorkspaceAppFrame({
   const { t, i18n } = useTranslation();
   const auth = useOptionalAuth();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const loadTimerRef = useRef<number | null>(null);
   const [height, setHeight] = useState<number>(() =>
     clampHeight(initialHeight),
   );
+  const [iframeReady, setIframeReady] = useState(false);
 
   const resolvedEmail =
     mailboxEmail ?? auth?.user?.email ?? getMailboxAddress() ?? "";
@@ -350,6 +354,28 @@ export function WorkspaceAppFrame({
     const entryPath = resolveWorkspaceAppEntry(entry, slots, slot);
     return `/_plugin-ui/${encodeURIComponent(pluginId)}/${entryPath}`;
   }, [pluginId, entry, slots, slot]);
+
+  useEffect(() => {
+    setIframeReady(false);
+    if (loadTimerRef.current !== null) {
+      window.clearTimeout(loadTimerRef.current);
+      loadTimerRef.current = null;
+    }
+    return () => {
+      if (loadTimerRef.current !== null) {
+        window.clearTimeout(loadTimerRef.current);
+        loadTimerRef.current = null;
+      }
+    };
+  }, [src]);
+
+  const markIframeReady = useCallback(() => {
+    if (loadTimerRef.current !== null) {
+      window.clearTimeout(loadTimerRef.current);
+      loadTimerRef.current = null;
+    }
+    setIframeReady(true);
+  }, []);
 
   const sandboxAttr = useMemo(
     () => resolveWorkspaceAppSandbox(slots, slot),
@@ -450,6 +476,17 @@ export function WorkspaceAppFrame({
     };
   }, [pushThemeChanged]);
 
+  const handleIframeLoad = useCallback(() => {
+    pushThemeChanged();
+    if (loadTimerRef.current !== null) {
+      window.clearTimeout(loadTimerRef.current);
+    }
+    loadTimerRef.current = window.setTimeout(() => {
+      loadTimerRef.current = null;
+      setIframeReady(true);
+    }, 400);
+  }, [pushThemeChanged]);
+
   useEffect(() => {
     const handleMessage = async (event: MessageEvent<unknown>) => {
       const iframeWindow = iframeRef.current?.contentWindow;
@@ -462,6 +499,20 @@ export function WorkspaceAppFrame({
         return;
       }
       if (data.channel !== PLUGIN_UI_BRIDGE_CHANNEL) {
+        return;
+      }
+      if (
+        data.method === "ready" ||
+        (data as { event?: unknown }).event === "ready"
+      ) {
+        markIframeReady();
+        if (typeof data.id === "string" && data.id.length > 0) {
+          postBridgeReply(event.source, {
+            channel: PLUGIN_UI_BRIDGE_CHANNEL,
+            id: data.id,
+            result: { ok: true },
+          });
+        }
         return;
       }
       if (
@@ -558,6 +609,7 @@ export function WorkspaceAppFrame({
           case "resize": {
             const nextHeight = clampHeight(Number(params.height));
             setHeight(nextHeight);
+            markIframeReady();
             postBridgeReply(event.source, {
               channel: PLUGIN_UI_BRIDGE_CHANNEL,
               id,
@@ -646,25 +698,40 @@ export function WorkspaceAppFrame({
     return () => {
       window.removeEventListener("message", handleMessage);
     };
-  }, []);
+  }, [markIframeReady]);
 
   return (
-    <iframe
-      ref={iframeRef}
-      title={title ?? pluginId}
-      src={src}
-      sandbox={sandboxAttr}
-      referrerPolicy="no-referrer"
-      onLoad={pushThemeChanged}
+    <div
+      className={cn("relative w-full", className)}
       style={{ height: `${height}px` }}
-      className={cn(
-        "w-full",
-        borderless
-          ? "border-0 bg-transparent rounded-none"
-          : "rounded-lg border border-border bg-card",
-        className,
+    >
+      {!iframeReady && (
+        <Skeleton
+          aria-hidden="true"
+          data-testid={`workspace-app-iframe-skeleton-${pluginId}`}
+          className={cn(
+            "absolute inset-0 h-full w-full",
+            borderless ? "rounded-none" : "rounded-lg",
+          )}
+        />
       )}
-      data-testid={`workspace-app-iframe-${pluginId}`}
-    />
+      <iframe
+        ref={iframeRef}
+        title={title ?? pluginId}
+        src={src}
+        sandbox={sandboxAttr}
+        referrerPolicy="no-referrer"
+        onLoad={handleIframeLoad}
+        style={{ height: `${height}px` }}
+        className={cn(
+          "w-full transition-opacity duration-150",
+          iframeReady ? "opacity-100" : "opacity-0",
+          borderless
+            ? "border-0 bg-transparent rounded-none"
+            : "rounded-lg border border-border bg-card",
+        )}
+        data-testid={`workspace-app-iframe-${pluginId}`}
+      />
+    </div>
   );
 }

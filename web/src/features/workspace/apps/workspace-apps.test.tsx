@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -10,6 +11,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceAppFrame } from "./workspace-app-frame";
 import {
+  isSettingsOnlyWorkspaceApp,
   WorkspaceAppsPage,
   type WorkspaceAppItem,
 } from "./workspace-apps-page";
@@ -577,6 +579,174 @@ describe("WorkspaceAppFrame", () => {
         },
         "*",
       );
+    });
+  });
+
+  it("hides iframe with skeleton until ready/resize message or 400ms after onLoad", async () => {
+    render(<WorkspaceAppFrame pluginId="urmail-ai" />);
+    const iframe = screen.getByTestId(
+      "workspace-app-iframe-urmail-ai",
+    ) as HTMLIFrameElement;
+    expect(
+      screen.getByTestId("workspace-app-iframe-skeleton-urmail-ai"),
+    ).toBeTruthy();
+    expect(iframe.className).toContain("opacity-0");
+
+    const postMessageSpy = vi.fn();
+    const fakeContentWindow = {
+      postMessage: postMessageSpy,
+    } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", {
+      value: fakeContentWindow,
+      configurable: true,
+    });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: fakeContentWindow,
+          data: {
+            channel: "urmail:plugin-ui-bridge",
+            id: "req-ready",
+            method: "ready",
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(iframe.className).toContain("opacity-100");
+      expect(
+        screen.queryByTestId("workspace-app-iframe-skeleton-urmail-ai"),
+      ).toBeNull();
+    });
+  });
+
+  it("reveals legacy iframe 400ms after onLoad when no bridge ready arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      render(<WorkspaceAppFrame pluginId="legacy-app" />);
+      const iframe = screen.getByTestId(
+        "workspace-app-iframe-legacy-app",
+      ) as HTMLIFrameElement;
+      expect(iframe.className).toContain("opacity-0");
+
+      fireEvent.load(iframe);
+      expect(iframe.className).toContain("opacity-0");
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(410);
+      });
+      expect(iframe.className).toContain("opacity-100");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("isSettingsOnlyWorkspaceApp & role separation", () => {
+  beforeEach(() => {
+    mocks.mailboxRequest.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("detects settings-only apps via ui_role, mail.source@1, or plugin_id", () => {
+    expect(
+      isSettingsOnlyWorkspaceApp({
+        plugin_id: "custom-sync",
+        ui_slots: [{ slot: "workspace.settings.nav@1", ui_role: "settings_only" }],
+      }),
+    ).toBe(true);
+    expect(
+      isSettingsOnlyWorkspaceApp({
+        plugin_id: "imap-pull",
+        provides: ["mail.source@1"],
+      }),
+    ).toBe(true);
+    expect(
+      isSettingsOnlyWorkspaceApp(
+        { plugin_id: "imap-pull" },
+        { "mail.source@1": ["imap-pull"] },
+      ),
+    ).toBe(true);
+    expect(isSettingsOnlyWorkspaceApp({ plugin_id: "telegram-bot" })).toBe(true);
+    expect(isSettingsOnlyWorkspaceApp({ plugin_id: "external-mail" })).toBe(true);
+    expect(isSettingsOnlyWorkspaceApp({ plugin_id: "urmail-ai" })).toBe(false);
+  });
+
+  it("shows single Manage Settings button on card and redirects detail route for settings-only apps", async () => {
+    mocks.mailboxRequest.mockResolvedValue({
+      apps: [
+        {
+          plugin_id: "telegram-bot",
+          name: "Telegram Bot",
+          connected: true,
+          needs_consent: false,
+          delegated_scopes: ["mail:read"],
+          ui_slots: [{ slot: "workspace.settings.nav@1", ui_role: "settings_only" }],
+        },
+      ],
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/workspace/apps"]}>
+          <Routes>
+            <Route path="/workspace/apps" element={<WorkspaceAppsPage />} />
+            <Route
+              path="/workspace/apps/:pluginId"
+              element={<WorkspaceAppsPage />}
+            />
+            <Route
+              path="/workspace/settings"
+              element={<div data-testid="redirected-settings" />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("workspace-app-settings-telegram-bot"),
+      ).toBeTruthy();
+    });
+    expect(
+      screen.queryByTestId("workspace-app-open-telegram-bot"),
+    ).toBeNull();
+    expect(
+      screen.getByTestId("workspace-app-settings-telegram-bot").textContent,
+    ).toContain("管理设置");
+
+    cleanup();
+    const qc2 = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc2}>
+        <MemoryRouter initialEntries={["/workspace/apps/telegram-bot"]}>
+          <Routes>
+            <Route
+              path="/workspace/apps/:pluginId"
+              element={<WorkspaceAppsPage />}
+            />
+            <Route
+              path="/workspace/settings"
+              element={<div data-testid="redirected-settings" />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("redirected-settings")).toBeTruthy();
     });
   });
 });

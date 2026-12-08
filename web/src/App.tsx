@@ -26,9 +26,17 @@ import {
   getMailboxToken,
   hasMailboxSession,
 } from "@/features/webmail/mailbox-session";
+import {
+  loadConsoleLayout,
+  loadWorkspaceShell,
+} from "@/app/surface-prefetch";
+import {
+  RouteProgressBar,
+  RouteProgressFallback,
+} from "@/components/route-progress-bar";
 
 const ConsoleLayout = lazyWithRetry(() =>
-  import("@/app/layouts/console-layout").then((m) => ({
+  loadConsoleLayout().then((m) => ({
     default: m.ConsoleLayout,
   })),
 );
@@ -196,7 +204,7 @@ const SetupPage = lazyWithRetry(() =>
   import("@/features/setup/setup-page").then((m) => ({ default: m.SetupPage })),
 );
 const WorkspaceShell = lazyWithRetry(() =>
-  import("@/features/workspace/workspace-shell").then((m) => ({
+  loadWorkspaceShell().then((m) => ({
     default: m.WorkspaceShell,
   })),
 );
@@ -256,19 +264,10 @@ const HomePage = lazyWithRetry(() =>
   })),
 );
 
-function RouteFallback() {
-  const { t } = useTranslation();
-  return (
-    <div className="min-h-[40vh] flex items-center justify-center text-sm text-muted-foreground">
-      {t("state.loading")}
-    </div>
-  );
-}
-
 function LazyPage({ children }: { children: React.ReactNode }) {
   return (
     <RouteErrorBoundary>
-      <Suspense fallback={<RouteFallback />}>{children}</Suspense>
+      <Suspense fallback={<RouteProgressFallback />}>{children}</Suspense>
     </RouteErrorBoundary>
   );
 }
@@ -460,6 +459,7 @@ export function App() {
       <QueryClientProvider client={queryClient}>
         <I18nProvider>
           <BrowserRouter>
+            <RouteProgressBar />
             <RouteSession>
               <Routes>
                 <Route

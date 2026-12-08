@@ -27,6 +27,7 @@ import {
 } from "@/features/workspace/apps/plugin-consent-dialog";
 import {
   getLocalizedAppName,
+  isSettingsOnlyWorkspaceApp,
   type NormalizedWorkspaceAppItem,
   type WorkspaceCommandActionManifest,
 } from "@/features/workspace/apps/workspace-apps-page";
@@ -352,10 +353,16 @@ export function WorkspaceCommandPalette({
     for (const app of apps) {
       if (!app.connected) continue;
       const appName = getLocalizedAppName(app, t);
+      const settingsOnly = isSettingsOnlyWorkspaceApp(
+        app,
+        workspaceTheme?.capabilities,
+      );
       list.push({
         id: `app-${app.plugin_id}`,
         label: appName,
-        to: `/workspace/apps/${encodeURIComponent(app.plugin_id)}`,
+        to: settingsOnly
+          ? `/workspace/settings?tab=${encodeURIComponent(`plugin:${app.plugin_id}`)}`
+          : `/workspace/apps/${encodeURIComponent(app.plugin_id)}`,
         group: "apps",
         groupLabel: appsGroupLabel,
         iconName: app.icon,
@@ -384,6 +391,7 @@ export function WorkspaceCommandPalette({
     isAdmin,
     propCommandActions,
     t,
+    workspaceTheme?.capabilities,
     workspaceTheme?.commandActions,
     workspaceTheme?.uiSlots,
   ]);

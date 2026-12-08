@@ -34,6 +34,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
+import { workspaceKeys } from "@/lib/query/workspace-keys";
 
 interface SieveRulesSectionProps {
   initialRuleDraft?: {
@@ -297,7 +298,7 @@ export function SieveRulesSection({
       // Even a lost response can follow successful writes.
       for (const queryKey of [
         ["webmail", "messages"],
-        ["webmail", "folders"],
+        workspaceKeys.foldersAll,
         ["webmail", "detail"],
         ["thread-members"],
       ]) {

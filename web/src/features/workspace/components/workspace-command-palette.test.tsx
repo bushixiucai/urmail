@@ -256,4 +256,29 @@ describe("WorkspaceCommandPalette", () => {
       "/workspace/apps/urmail%2Fai-assistant?tab=triage",
     );
   });
+
+  it("navigates connected settings-only apps directly to workspace settings tab", () => {
+    const appsWithSettingsOnly: NormalizedWorkspaceAppItem[] = [
+      {
+        plugin_id: "telegram-bot",
+        name: "Telegram Bot",
+        connected: true,
+        ui_slots: [{ slot: "workspace.settings.nav@1", ui_role: "settings_only" }],
+      },
+    ];
+
+    render(
+      <MemoryRouter initialEntries={["/workspace"]}>
+        <PaletteHarness initialOpen apps={appsWithSettingsOnly} />
+      </MemoryRouter>,
+    );
+
+    const input = screen.getByTestId("workspace-command-input");
+    fireEvent.change(input, { target: { value: "Telegram Bot" } });
+    fireEvent.click(screen.getByTestId("workspace-command-item-app-telegram-bot"));
+
+    expect(screen.getByTestId("current-location").textContent).toBe(
+      "/workspace/settings?tab=plugin%3Atelegram-bot",
+    );
+  });
 });

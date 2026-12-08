@@ -51,6 +51,7 @@ import {
   type PluginConsentRequest,
 } from "@/features/workspace/apps/plugin-consent-dialog";
 import { useWorkspaceTheme } from "@/features/workspace/workspace-shell";
+import { workspaceKeys } from "@/lib/query/workspace-keys";
 import { useWebmailMailSources } from "./extensions/use-mail-sources";
 import { UNIFIED_INBOX_VIEW, parseSourceFolderKey } from "./extensions/types";
 import { WebmailReadingPane } from "./components/webmail-reading-pane";
@@ -748,7 +749,7 @@ export function WebmailNextWorkbench({
 
   // 1b. Fetch folders
   const { data: folderData, refetch: refetchFolders } = useQuery({
-    queryKey: ["webmail", "folders", mailboxScope],
+    queryKey: workspaceKeys.folders(mailboxScope),
     queryFn: () => listFolders({ withCounts: true }),
     retry: (count, error) => {
       if (error instanceof ApiRequestError && error.status === 401) {
@@ -1602,7 +1603,7 @@ export function WebmailNextWorkbench({
         (sameMailbox(queryKey[2], activeFolder) ||
           (queryKey[2] === "cross-folder" && containsFolder(state.data))),
     });
-    void queryClient.invalidateQueries({ queryKey: ["webmail", "folders"] });
+    void queryClient.invalidateQueries({ queryKey: workspaceKeys.foldersAll });
     if (messagePages?.pages.length) {
       // Discard cached pages of this active observer before retrying its first page.
       void queryClient.resetQueries({ queryKey: messageListKey, exact: true });
@@ -2091,7 +2092,7 @@ export function WebmailNextWorkbench({
 
   const invalidateMailAfterMutation = () => {
     void queryClient.invalidateQueries({ queryKey: ["webmail", "messages"] });
-    void queryClient.invalidateQueries({ queryKey: ["webmail", "folders"] });
+    void queryClient.invalidateQueries({ queryKey: workspaceKeys.foldersAll });
     void queryClient.invalidateQueries({ queryKey: ["thread-members"] });
   };
 
@@ -2470,7 +2471,7 @@ export function WebmailNextWorkbench({
 
     if (toggledCount > 0) {
       queryClient.setQueryData<{ folders: MailboxFolder[] }>(
-        ["webmail", "folders", mailboxScope],
+        workspaceKeys.folders(mailboxScope),
         (current) => {
           if (!current?.folders?.length) return current;
           let changed = false;
@@ -2498,7 +2499,7 @@ export function WebmailNextWorkbench({
 
   const invalidateReadState = (folder: string) => {
     void queryClient.invalidateQueries({ queryKey: ["webmail", "messages"] });
-    void queryClient.invalidateQueries({ queryKey: ["webmail", "folders"] });
+    void queryClient.invalidateQueries({ queryKey: workspaceKeys.foldersAll });
     void queryClient.invalidateQueries({
       queryKey: ["webmail", "detail", folder],
     });

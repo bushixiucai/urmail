@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { mailboxRequest } from "@/features/webmail/mailbox-api";
 import { request as consoleRequest } from "@/lib/api/client";
@@ -174,9 +175,11 @@ export function PluginIframeHost({
 }: PluginIframeHostProps) {
   const { t, i18n } = useTranslation();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const loadTimerRef = useRef<number | null>(null);
   const [height, setHeight] = useState<number>(() =>
     clampHeight(initialHeight),
   );
+  const [iframeReady, setIframeReady] = useState(false);
 
   const contextRef = useRef(context);
   contextRef.current = context;
@@ -203,6 +206,28 @@ export function PluginIframeHost({
     const cleanEntry = sanitizePluginEntry(entry);
     return `/_plugin-ui/${encodeURIComponent(pluginId)}/${cleanEntry}`;
   }, [pluginId, entry]);
+
+  useEffect(() => {
+    setIframeReady(false);
+    if (loadTimerRef.current !== null) {
+      window.clearTimeout(loadTimerRef.current);
+      loadTimerRef.current = null;
+    }
+    return () => {
+      if (loadTimerRef.current !== null) {
+        window.clearTimeout(loadTimerRef.current);
+        loadTimerRef.current = null;
+      }
+    };
+  }, [src]);
+
+  const markIframeReady = useCallback(() => {
+    if (loadTimerRef.current !== null) {
+      window.clearTimeout(loadTimerRef.current);
+      loadTimerRef.current = null;
+    }
+    setIframeReady(true);
+  }, []);
 
   const pushThemeChanged = useCallback(() => {
     const iframeWindow = iframeRef.current?.contentWindow;
@@ -298,6 +323,17 @@ export function PluginIframeHost({
     };
   }, [pushThemeChanged]);
 
+  const handleIframeLoad = useCallback(() => {
+    pushThemeChanged();
+    if (loadTimerRef.current !== null) {
+      window.clearTimeout(loadTimerRef.current);
+    }
+    loadTimerRef.current = window.setTimeout(() => {
+      loadTimerRef.current = null;
+      setIframeReady(true);
+    }, 400);
+  }, [pushThemeChanged]);
+
   useEffect(() => {
     const handleMessage = async (event: MessageEvent<unknown>) => {
       const iframeWindow = iframeRef.current?.contentWindow;
@@ -308,6 +344,16 @@ export function PluginIframeHost({
       const data = event.data as IncomingBridgeMessage | null | undefined;
       if (!data || typeof data !== "object") return;
       if (data.channel !== BRIDGE_CHANNEL) {
+        return;
+      }
+      if (
+        data.method === "ready" ||
+        (data as { event?: unknown }).event === "ready"
+      ) {
+        markIframeReady();
+        if (typeof data.id === "string" && data.id.length > 0) {
+          postReply(event.source, { id: data.id, result: { ok: true } });
+        }
         return;
       }
       if (typeof data.id !== "string" || typeof data.method !== "string") {
@@ -401,6 +447,7 @@ export function PluginIframeHost({
           case "resize": {
             const nextHeight = clampHeight(Number(params.height));
             setHeight(nextHeight);
+            markIframeReady();
             postReply(event.source, { id, result: { height: nextHeight } });
             return;
           }
@@ -455,22 +502,34 @@ export function PluginIframeHost({
     return () => {
       window.removeEventListener("message", handleMessage);
     };
-  }, []);
+  }, [markIframeReady]);
 
   return (
-    <iframe
-      ref={iframeRef}
-      title={title ?? pluginId}
-      src={src}
-      sandbox="allow-scripts allow-forms"
-      referrerPolicy="no-referrer"
-      onLoad={pushThemeChanged}
+    <div
+      className={cn("relative w-full", className)}
       style={{ height: `${height}px` }}
-      className={cn(
-        "w-full rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)]",
-        className,
+    >
+      {!iframeReady && (
+        <Skeleton
+          aria-hidden="true"
+          data-testid={`plugin-iframe-skeleton-${pluginId}`}
+          className="absolute inset-0 h-full w-full rounded-md"
+        />
       )}
-      data-testid={`plugin-iframe-${pluginId}`}
-    />
+      <iframe
+        ref={iframeRef}
+        title={title ?? pluginId}
+        src={src}
+        sandbox="allow-scripts allow-forms"
+        referrerPolicy="no-referrer"
+        onLoad={handleIframeLoad}
+        style={{ height: `${height}px` }}
+        className={cn(
+          "w-full rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] transition-opacity duration-150",
+          iframeReady ? "opacity-100" : "opacity-0",
+        )}
+        data-testid={`plugin-iframe-${pluginId}`}
+      />
+    </div>
   );
 }

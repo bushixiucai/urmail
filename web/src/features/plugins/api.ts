@@ -82,11 +82,15 @@ export async function installFromCatalog(payload: {
   });
 }
 
-export async function upgradePluginFromCatalog(pid: string): Promise<void> {
+export async function upgradePluginFromCatalog(
+  pid: string,
+  stepUpToken?: string,
+): Promise<void> {
   await request(
     `/api/open/v1/plugins/${encodeURIComponent(pid)}/upgrade-from-catalog`,
     {
       method: "POST",
+      ...(stepUpToken ? { headers: { "X-UrMail-Step-Up": stepUpToken } } : {}),
       body: {},
     },
   );

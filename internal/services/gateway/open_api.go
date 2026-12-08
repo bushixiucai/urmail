@@ -3663,7 +3663,7 @@ func writeDomainError(c *gin.Context, err error) {
 	case errors.Is(err, catalog.ErrPublisherRevoked):
 		problem.Write(c, problem.Forbidden("PUBLISHER_REVOKED", "Forbidden", err.Error()))
 	case errors.Is(err, catalog.ErrFetchFailed):
-		problem.Write(c, problem.New(http.StatusBadGateway, "BAD_GATEWAY", "Bad Gateway", err.Error()))
+		problem.Write(c, problem.New(http.StatusBadGateway, "CATALOG_FETCH_FAILED", "Bad Gateway", err.Error()))
 	default:
 		problem.Write(c, problem.New(http.StatusInternalServerError, "INTERNAL_ERROR", "Internal Server Error", "internal server error"))
 	}

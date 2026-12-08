@@ -183,4 +183,67 @@ describe("AccountMenu", () => {
       expect(screen.getByTestId("loc").textContent).toBe("/login");
     });
   });
+
+  it("navigates via SPA router between /console and /workspace without full page reload", async () => {
+    mockAuth = {
+      isAuthenticated: true,
+      isAdmin: true,
+      admin: {
+        role_preset: "super_admin",
+        is_super_admin: true,
+        permissions: [],
+        domain_scope: "all",
+        allowed_domain_ids: [],
+      },
+      user: {
+        id: 1,
+        email: "admin@example.test",
+        display_name: "Admin User",
+        locale: "zh-CN",
+      },
+      hasAnyPermission: () => true,
+      logout: vi.fn(),
+    };
+
+    function LocationSpy() {
+      const loc = useLocation();
+      return <div data-testid="loc">{loc.pathname}</div>;
+    }
+
+    render(
+      <MemoryRouter initialEntries={["/console"]}>
+        <ThemeProvider>
+          <LocationSpy />
+          <Routes>
+            <Route
+              path="/console"
+              element={<AccountMenu compact={false} currentSurface="console" />}
+            />
+            <Route
+              path="/workspace"
+              element={<AccountMenu compact currentSurface="webmail" />}
+            />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: "account_menu.label" }),
+      { key: "Enter" },
+    );
+    fireEvent.click(await screen.findByText("workspace.nav.home"));
+    await waitFor(() => {
+      expect(screen.getByTestId("loc").textContent).toBe("/workspace");
+    });
+
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: "account_menu.label" }),
+      { key: "Enter" },
+    );
+    fireEvent.click(await screen.findByText("account_menu.admin_console"));
+    await waitFor(() => {
+      expect(screen.getByTestId("loc").textContent).toBe("/console");
+    });
+  });
 });

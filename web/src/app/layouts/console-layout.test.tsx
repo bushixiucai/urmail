@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -320,5 +326,26 @@ describe("ConsoleLayout", () => {
     const main = document.querySelector("main");
     expect(main?.className).toContain("overflow-hidden");
     expect(main?.className).toContain("h-screen");
+  });
+
+  it("collapses and hover-expands sidebar via unified top brand header", () => {
+    window.localStorage.removeItem("urmail.console.sidebar_collapsed");
+    renderConsole("/console");
+
+    const collapseBtn = screen.getByTestId("console-sidebar-toggle");
+    expect(collapseBtn.getAttribute("aria-label")).toBe("收起侧栏");
+
+    fireEvent.click(collapseBtn);
+
+    const expandBtn = screen.getByTestId("console-sidebar-toggle");
+    expect(expandBtn.getAttribute("aria-label")).toBe("展开侧栏");
+    expect(expandBtn.className).toContain("opacity-0");
+    expect(expandBtn.className).toContain("group-hover:opacity-100");
+    expect(expandBtn.className).toContain("group-focus-within:opacity-100");
+
+    fireEvent.click(expandBtn);
+    expect(
+      screen.getByTestId("console-sidebar-toggle").getAttribute("aria-label"),
+    ).toBe("收起侧栏");
   });
 });

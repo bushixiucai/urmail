@@ -473,10 +473,23 @@ describe("WorkspaceShell", () => {
       expect(aside.getAttribute("data-sidebar-mode")).toBe("rail");
       expect(aside.className).toContain("w-[68px]");
 
-      fireEvent.click(screen.getByTestId("workspace-sidebar-toggle"));
+      const expandBtn = screen.getByTestId("workspace-sidebar-toggle");
+      expect(expandBtn.getAttribute("aria-label")).toBe(
+        "workspace.nav.expand_sidebar",
+      );
+      expect(expandBtn.className).toContain("opacity-0");
+      expect(expandBtn.className).toContain("group-hover:opacity-100");
+      expect(expandBtn.className).toContain("group-focus-within:opacity-100");
+
+      fireEvent.click(expandBtn);
 
       expect(aside.getAttribute("data-sidebar-mode")).toBe("expanded");
       expect(aside.className).toContain("w-[220px]");
+      expect(
+        screen
+          .getByTestId("workspace-sidebar-toggle")
+          .getAttribute("aria-label"),
+      ).toBe("workspace.nav.collapse_sidebar");
       expect(window.localStorage.getItem("urmail.workspace.sidebar_mode")).toBe(
         "expanded",
       );
