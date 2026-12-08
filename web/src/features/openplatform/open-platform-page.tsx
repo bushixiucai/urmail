@@ -1,33 +1,29 @@
-import { useSearchParams } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Blocks, Code2, KeyRound, Webhook } from "lucide-react";
+import { Code2, KeyRound, Webhook } from "lucide-react";
 import { ConsoleTabs, PageHeader } from "@/components/console";
 import { useOptionalAuth } from "@/app/auth-context";
 import { OverviewSection } from "./overview-section";
 import { CredentialsSection } from "./credentials-section";
-import { PluginsSection } from "./plugins-section";
 import { WebhooksSection } from "./webhooks-section";
 
-type OpenPlatformTab = "overview" | "credentials" | "plugins" | "webhooks";
+type OpenPlatformTab = "overview" | "credentials" | "webhooks";
 
 export function OpenPlatformPage() {
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
   const auth = useOptionalAuth();
 
+  const rawTab = searchParams.get("tab");
+  if (rawTab === "plugins" || rawTab === "integrations") {
+    return <Navigate to="/console/plugins" replace />;
+  }
+
   const canOverview = auth
-    ? auth.hasAnyPermission(
-        "open_api:read",
-        "open_api:write",
-        "plugins:read",
-        "plugins:write",
-      )
+    ? auth.hasAnyPermission("open_api:read", "open_api:write")
     : true;
   const canCredentials = auth
     ? auth.hasAnyPermission("open_api:read", "open_api:write")
-    : true;
-  const canPlugins = auth
-    ? auth.hasAnyPermission("plugins:read", "plugins:write")
     : true;
   const canWebhooks = auth
     ? auth.hasAnyPermission("open_api:read", "open_api:write")
@@ -56,17 +52,6 @@ export function OpenPlatformPage() {
           },
         ]
       : []),
-    ...(canPlugins
-      ? [
-          {
-            id: "plugins" as const,
-            label: t("page.open_platform.tab_plugins", {
-              defaultValue: "插件市场",
-            }),
-            icon: Blocks,
-          },
-        ]
-      : []),
     ...(canWebhooks
       ? [
           {
@@ -80,10 +65,7 @@ export function OpenPlatformPage() {
       : []),
   ];
 
-  const rawTab = searchParams.get("tab");
-  const normalizedTab = (
-    rawTab === "integrations" ? "plugins" : rawTab
-  ) as OpenPlatformTab | null;
+  const normalizedTab = rawTab as OpenPlatformTab | null;
   const activeTab: OpenPlatformTab =
     normalizedTab && tabs.some((tab) => tab.id === normalizedTab)
       ? normalizedTab
@@ -116,7 +98,6 @@ export function OpenPlatformPage() {
 
       {activeTab === "overview" && canOverview && <OverviewSection />}
       {activeTab === "credentials" && canCredentials && <CredentialsSection />}
-      {activeTab === "plugins" && canPlugins && <PluginsSection />}
       {activeTab === "webhooks" && canWebhooks && <WebhooksSection />}
     </div>
   );

@@ -121,6 +121,31 @@ const OpenPlatformPage = lazyWithRetry(() =>
     default: m.OpenPlatformPage,
   })),
 );
+const PluginsInstalledPage = lazyWithRetry(() =>
+  import("@/features/plugins/plugins-installed-page").then((m) => ({
+    default: m.PluginsInstalledPage,
+  })),
+);
+const PluginsCatalogPage = lazyWithRetry(() =>
+  import("@/features/plugins/plugins-catalog-page").then((m) => ({
+    default: m.PluginsCatalogPage,
+  })),
+);
+const PluginsSourcesPage = lazyWithRetry(() =>
+  import("@/features/plugins/plugins-sources-page").then((m) => ({
+    default: m.PluginsSourcesPage,
+  })),
+);
+const PluginsGovernancePage = lazyWithRetry(() =>
+  import("@/features/plugins/plugins-governance-page").then((m) => ({
+    default: m.PluginsGovernancePage,
+  })),
+);
+const PluginDetailPage = lazyWithRetry(() =>
+  import("@/features/plugins/plugin-detail-page").then((m) => ({
+    default: m.PluginDetailPage,
+  })),
+);
 const AppearancePage = lazyWithRetry(() =>
   import("@/features/appearance/appearance-page").then((m) => ({
     default: m.AppearancePage,
@@ -134,6 +159,11 @@ const CustomizerPage = lazyWithRetry(() =>
 const PreviewFramePage = lazyWithRetry(() =>
   import("@/features/appearance/preview-frame-page").then((m) => ({
     default: m.PreviewFramePage,
+  })),
+);
+const SlotsOverviewPage = lazyWithRetry(() =>
+  import("@/features/appearance/slots-overview-page").then((m) => ({
+    default: m.SlotsOverviewPage,
   })),
 );
 const ConsoleOAuthAuthorizePage = lazyWithRetry(() =>
@@ -241,6 +271,15 @@ function LazyPage({ children }: { children: React.ReactNode }) {
       <Suspense fallback={<RouteFallback />}>{children}</Suspense>
     </RouteErrorBoundary>
   );
+}
+
+function OpenPlatformRoute() {
+  const location = useLocation();
+  const tab = new URLSearchParams(location.search).get("tab");
+  if (tab === "plugins") {
+    return <Navigate to="/console/plugins" replace />;
+  }
+  return <OpenPlatformPage />;
 }
 
 function WebmailHelpRoute() {
@@ -826,6 +865,18 @@ export function App() {
                     }
                   />
                   <Route
+                    path="appearance/catalog"
+                    element={
+                      <PermissionGate
+                        anyOf={["appearance:read", "appearance:write"]}
+                      >
+                        <LazyPage>
+                          <AppearancePage />
+                        </LazyPage>
+                      </PermissionGate>
+                    }
+                  />
+                  <Route
                     path="appearance/customize"
                     element={
                       <PermissionGate
@@ -833,6 +884,68 @@ export function App() {
                       >
                         <LazyPage>
                           <CustomizerPage />
+                        </LazyPage>
+                      </PermissionGate>
+                    }
+                  />
+                  <Route
+                    path="appearance/slots"
+                    element={
+                      <PermissionGate
+                        anyOf={["appearance:read", "appearance:write"]}
+                      >
+                        <LazyPage>
+                          <SlotsOverviewPage />
+                        </LazyPage>
+                      </PermissionGate>
+                    }
+                  />
+                  <Route
+                    path="plugins"
+                    element={
+                      <PermissionGate anyOf={["plugins:read", "plugins:write"]}>
+                        <LazyPage>
+                          <PluginsInstalledPage />
+                        </LazyPage>
+                      </PermissionGate>
+                    }
+                  />
+                  <Route
+                    path="plugins/catalog"
+                    element={
+                      <PermissionGate anyOf={["plugins:read", "plugins:write"]}>
+                        <LazyPage>
+                          <PluginsCatalogPage />
+                        </LazyPage>
+                      </PermissionGate>
+                    }
+                  />
+                  <Route
+                    path="plugins/sources"
+                    element={
+                      <PermissionGate anyOf={["plugins:read", "plugins:write"]}>
+                        <LazyPage>
+                          <PluginsSourcesPage />
+                        </LazyPage>
+                      </PermissionGate>
+                    }
+                  />
+                  <Route
+                    path="plugins/governance"
+                    element={
+                      <PermissionGate anyOf={["plugins:read", "plugins:write"]}>
+                        <LazyPage>
+                          <PluginsGovernancePage />
+                        </LazyPage>
+                      </PermissionGate>
+                    }
+                  />
+                  <Route
+                    path="plugins/:pluginId"
+                    element={
+                      <PermissionGate anyOf={["plugins:read", "plugins:write"]}>
+                        <LazyPage>
+                          <PluginDetailPage />
                         </LazyPage>
                       </PermissionGate>
                     }
@@ -859,7 +972,7 @@ export function App() {
                         ]}
                       >
                         <LazyPage>
-                          <OpenPlatformPage />
+                          <OpenPlatformRoute />
                         </LazyPage>
                       </PermissionGate>
                     }

@@ -66,7 +66,7 @@ describe("OpenPlatformPage", () => {
     expect(screen.getByText("page.open_platform.title")).toBeTruthy();
     expect(screen.getByText("page.open_platform.tab_overview")).toBeTruthy();
     expect(screen.getByText("page.open_platform.tab_credentials")).toBeTruthy();
-    expect(screen.getByText("page.open_platform.tab_plugins")).toBeTruthy();
+    expect(screen.queryByText("page.open_platform.tab_plugins")).toBeNull();
     expect(screen.getByText("page.open_platform.tab_webhooks")).toBeTruthy();
     expect(screen.queryByText("page.open_platform.tab_themes")).toBeNull();
     expect(screen.queryByText("page.open_platform.tab_sso")).toBeNull();
@@ -75,8 +75,8 @@ describe("OpenPlatformPage", () => {
   it("gates tabs by caller permissions", () => {
     authMock.value = {
       isSuperAdmin: false,
-      hasPermission: (p) => p === "plugins:read",
-      hasAnyPermission: (...perms) => perms.includes("plugins:read"),
+      hasPermission: (p) => p === "open_api:read",
+      hasAnyPermission: (...perms) => perms.includes("open_api:read"),
     };
     render(
       <MemoryRouter>
@@ -84,9 +84,9 @@ describe("OpenPlatformPage", () => {
       </MemoryRouter>,
     );
     expect(screen.getByText("page.open_platform.tab_overview")).toBeTruthy();
-    expect(screen.getByText("page.open_platform.tab_plugins")).toBeTruthy();
-    expect(screen.queryByText("page.open_platform.tab_credentials")).toBeNull();
-    expect(screen.queryByText("page.open_platform.tab_webhooks")).toBeNull();
+    expect(screen.getByText("page.open_platform.tab_credentials")).toBeTruthy();
+    expect(screen.queryByText("page.open_platform.tab_plugins")).toBeNull();
+    expect(screen.getByText("page.open_platform.tab_webhooks")).toBeTruthy();
   });
 });
 

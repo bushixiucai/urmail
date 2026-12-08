@@ -15,17 +15,20 @@ import {
   Bell,
   Blocks,
   Building2,
+  ChevronDown,
   ChevronRight,
   ExternalLink,
   Globe,
   HardDriveDownload,
   Inbox,
+  KeyRound,
   LayoutDashboard,
   MailCheck,
   Menu,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
+  Plug,
   ScrollText,
   Search,
   SendHorizontal,
@@ -78,12 +81,23 @@ interface ConsoleLayoutProps {
   children?: ReactNode;
 }
 
+interface NavSubItem {
+  name: string;
+  href: string;
+  icon?: ComponentType<{ className?: string }>;
+  permissions?: string[];
+  matchPrefix?: boolean;
+}
+
 interface NavItem {
+  id?: string;
   name: string;
   href: string;
   icon: ComponentType<{ className?: string }>;
   permissions?: string[];
   matchPrefix?: boolean;
+  badgeCount?: number;
+  children?: NavSubItem[];
 }
 
 interface NavGroup {
@@ -137,10 +151,18 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
     setSelectedDomainId,
     entityLabel,
     fullBleed,
+    pluginAttentionCount,
+    pluginConsoleMenus,
   } = useConsoleContext();
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [expandedParents, setExpandedParents] = useState<
+    Record<string, boolean>
+  >({
+    appearance: true,
+    plugins: true,
+  });
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -149,6 +171,22 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
     }
     window.scrollTo(0, 0);
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (location.pathname.startsWith("/console/appearance")) {
+      setExpandedParents((prev) =>
+        prev.appearance ? prev : { ...prev, appearance: true },
+      );
+    } else if (location.pathname.startsWith("/console/plugins")) {
+      setExpandedParents((prev) =>
+        prev.plugins ? prev : { ...prev, plugins: true },
+      );
+    }
+  }, [location.pathname]);
+
+  const toggleParentExpanded = (id: string) => {
+    setExpandedParents((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1";
@@ -301,11 +339,76 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
         title: t("nav.group_appearance", { defaultValue: "外观" }),
         items: [
           {
-            name: t("nav.appearance", { defaultValue: "外观与主题" }),
-            href: "/console/appearance",
+            id: "appearance",
+            name: t("nav.group_appearance", { defaultValue: "外观" }),
+            href: "/console/appearance/themes",
             icon: Palette,
             permissions: ["appearance:read", "appearance:write"],
             matchPrefix: true,
+            children: [
+              {
+                name: t("nav.appearance_themes", { defaultValue: "主题库" }),
+                href: "/console/appearance/themes",
+              },
+              {
+                name: t("nav.appearance_customize", {
+                  defaultValue: "自定义器",
+                }),
+                href: "/console/appearance/customize",
+              },
+              {
+                name: t("nav.appearance_slots", {
+                  defaultValue: "插槽与组件",
+                }),
+                href: "/console/appearance/slots",
+              },
+            ],
+          },
+        ],
+      },
+      {
+        title: t("nav.group_plugins", { defaultValue: "插件" }),
+        items: [
+          {
+            id: "plugins",
+            name: t("nav.group_plugins", { defaultValue: "插件" }),
+            href: "/console/plugins",
+            icon: Blocks,
+            permissions: ["plugins:read", "plugins:write"],
+            matchPrefix: true,
+            badgeCount: pluginAttentionCount,
+            children: [
+              {
+                name: t("nav.plugins_installed", {
+                  defaultValue: "已安装插件",
+                }),
+                href: "/console/plugins",
+                matchPrefix: true,
+              },
+              {
+                name: t("nav.plugins_catalog", {
+                  defaultValue: "插件目录",
+                }),
+                href: "/console/plugins/catalog",
+              },
+              {
+                name: t("nav.plugins_sources", {
+                  defaultValue: "目录源与信任",
+                }),
+                href: "/console/plugins/sources",
+              },
+              {
+                name: t("nav.plugins_governance", {
+                  defaultValue: "能力与升级预检",
+                }),
+                href: "/console/plugins/governance",
+              },
+              ...pluginConsoleMenus.map((menu) => ({
+                name: t(menu.labelKey, { defaultValue: menu.pluginName }),
+                href: menu.path,
+                icon: Plug,
+              })),
+            ],
           },
         ],
       },
@@ -340,23 +443,20 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
         ],
       },
       {
-        title: t("nav.group_capabilities", { defaultValue: "扩展与安全" }),
+        title: t("nav.group_developer_security", {
+          defaultValue: "开发者与安全",
+        }),
         items: [
           {
-            name: t("nav.open_platform_plugins", {
-              defaultValue: "开放平台与插件",
+            name: t("nav.open_platform_api", {
+              defaultValue: "开放平台",
             }),
             href: "/console/open-platform",
-            icon: Blocks,
-            permissions: [
-              "open_api:read",
-              "open_api:write",
-              "plugins:read",
-              "plugins:write",
-            ],
+            icon: KeyRound,
+            permissions: ["open_api:read", "open_api:write"],
           },
           {
-            name: t("nav.admins", { defaultValue: "身份与权限" }),
+            name: t("nav.admins", { defaultValue: "管理员与权限" }),
             href: "/console/admins",
             icon: Users,
             permissions: [
@@ -367,7 +467,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
             ],
           },
           {
-            name: t("nav.notifications", { defaultValue: "通知与告警" }),
+            name: t("nav.notifications", { defaultValue: "通知" }),
             href: "/console/notifications",
             icon: Bell,
             permissions: ["notifications:read", "notifications:manage"],
@@ -381,7 +481,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
         ],
       },
     ],
-    [t],
+    [t, pluginAttentionCount, pluginConsoleMenus],
   );
 
   const navGroups = useMemo(
@@ -389,10 +489,23 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
       rawGroups
         .map((group) => ({
           ...group,
-          items: group.items.filter(
-            (item) =>
-              !item.permissions || hasAnyPermission(...item.permissions),
-          ),
+          items: group.items
+            .filter(
+              (item) =>
+                !item.permissions || hasAnyPermission(...item.permissions),
+            )
+            .map((item) =>
+              item.children
+                ? {
+                    ...item,
+                    children: item.children.filter(
+                      (child) =>
+                        !child.permissions ||
+                        hasAnyPermission(...child.permissions),
+                    ),
+                  }
+                : item,
+            ),
         }))
         .filter((group) => group.items.length > 0),
     [rawGroups, hasAnyPermission],
@@ -424,12 +537,23 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
     const list: CommandPaletteRouteItem[] = [];
     for (const group of navGroups) {
       for (const item of group.items) {
-        list.push({
-          name: item.name,
-          href: item.href,
-          group: group.title,
-          icon: item.icon,
-        });
+        if (item.children && item.children.length > 0) {
+          for (const child of item.children) {
+            list.push({
+              name: child.name,
+              href: child.href,
+              group: group.title,
+              icon: child.icon ?? item.icon,
+            });
+          }
+        } else {
+          list.push({
+            name: item.name,
+            href: item.href,
+            group: group.title,
+            icon: item.icon,
+          });
+        }
       }
     }
     list.push({
@@ -452,6 +576,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
 
   const activeBreadcrumb = useMemo(() => {
     const path = location.pathname;
+    const fullPath = `${location.pathname}${location.search}`;
     if (path === "/console/account") {
       return {
         group: t("account_menu.label", { defaultValue: "账号" }),
@@ -460,15 +585,48 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
         isDetail: false,
       };
     }
+
+    // Check exact matches first (including children)
     for (const group of navGroups) {
       for (const item of group.items) {
-        if (path === item.href) {
+        if (item.children && item.children.length > 0) {
+          for (const child of item.children) {
+            const childPath = child.href.split("?")[0];
+            if (fullPath === child.href || path === childPath) {
+              return {
+                group: group.title,
+                name: child.name,
+                href: child.href,
+                isDetail: false,
+              };
+            }
+          }
+        } else if (path === item.href) {
           return {
             group: group.title,
             name: item.name,
             href: item.href,
             isDetail: false,
           };
+        }
+      }
+    }
+
+    // Check prefix matches (detail pages like /console/domains/:id, /console/plugins/:pluginId)
+    for (const group of navGroups) {
+      for (const item of group.items) {
+        if (item.children && item.children.length > 0) {
+          for (const child of item.children) {
+            const childPath = child.href.split("?")[0];
+            if (child.matchPrefix && path.startsWith(`${childPath}/`)) {
+              return {
+                group: group.title,
+                name: child.name,
+                href: child.href,
+                isDetail: true,
+              };
+            }
+          }
         }
         if (item.matchPrefix && path.startsWith(`${item.href}/`)) {
           return {
@@ -480,19 +638,49 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
         }
       }
     }
+
     return {
       group: t("nav.group_overview", { defaultValue: "概览" }),
       name: t("layout.dashboard", { defaultValue: "总览" }),
       href: "/console",
       isDetail: false,
     };
-  }, [location.pathname, navGroups, t]);
+  }, [location.pathname, location.search, navGroups, t]);
 
-  const isNavActive = (item: NavItem) =>
-    item.matchPrefix
+  const isNavActive = (item: NavItem) => {
+    if (item.id === "appearance") {
+      return location.pathname.startsWith("/console/appearance");
+    }
+    if (item.id === "plugins") {
+      return location.pathname.startsWith("/console/plugins");
+    }
+    return item.matchPrefix
       ? location.pathname === item.href ||
-        location.pathname.startsWith(`${item.href}/`)
+          location.pathname.startsWith(`${item.href}/`)
       : location.pathname === item.href;
+  };
+
+  const isSubItemActive = (child: NavSubItem, siblings: NavSubItem[]) => {
+    const fullPath = `${location.pathname}${location.search}`;
+    const childPath = child.href.split("?")[0];
+    if (child.href.includes("?")) {
+      return fullPath === child.href;
+    }
+    if (location.pathname === childPath) {
+      // If another sibling has a query-string match for fullPath, prefer that sibling
+      const hasQuerySiblingMatch = siblings.some(
+        (s) => s !== child && s.href.includes("?") && fullPath === s.href,
+      );
+      return !hasQuerySiblingMatch;
+    }
+    if (child.matchPrefix && location.pathname.startsWith(`${childPath}/`)) {
+      const hasExactSibling = siblings.some(
+        (s) => s !== child && location.pathname === s.href.split("?")[0],
+      );
+      return !hasExactSibling;
+    }
+    return false;
+  };
 
   const renderNavLinks = (isCollapsed: boolean, onNavigate?: () => void) => (
     <nav
@@ -509,6 +697,91 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
           {group.items.map((item) => {
             const Icon = item.icon;
             const active = isNavActive(item);
+            const hasChildren = Boolean(
+              item.children && item.children.length > 0,
+            );
+
+            if (hasChildren && !isCollapsed) {
+              const parentKey = item.id ?? item.href;
+              const isExpanded = Boolean(expandedParents[parentKey]);
+              return (
+                <div key={parentKey} className="space-y-0.5">
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() => toggleParentExpanded(parentKey)}
+                    className={cn(
+                      "relative flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors",
+                      active
+                        ? "text-foreground font-medium"
+                        : "font-normal text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                    )}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate flex-1 text-left">
+                      {item.name}
+                    </span>
+                    {typeof item.badgeCount === "number" &&
+                      item.badgeCount > 0 && (
+                        <span
+                          className="inline-flex min-w-5 h-5 items-center justify-center rounded-full bg-amber-500/15 px-1.5 text-[11px] font-semibold tabular-nums text-amber-600 dark:text-amber-400"
+                          aria-label={t("console.plugins.attention_count", {
+                            count: item.badgeCount,
+                            defaultValue: `${item.badgeCount} 项插件待处理`,
+                          })}
+                        >
+                          {item.badgeCount}
+                        </span>
+                      )}
+                    {isExpanded ? (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                    )}
+                  </button>
+                  {isExpanded && (
+                    <div className="ml-3.5 pl-2.5 border-l border-[var(--console-sidebar-border,var(--border))] space-y-0.5">
+                      {item.children!.map((child) => {
+                        const childActive = isSubItemActive(
+                          child,
+                          item.children!,
+                        );
+                        const ChildIcon = child.icon;
+                        return (
+                          <Link
+                            key={`${child.href}-${child.name}`}
+                            to={child.href}
+                            onClick={onNavigate}
+                            className={cn(
+                              "relative flex h-7 items-center gap-2 rounded-md px-2 text-[13px] transition-colors",
+                              childActive
+                                ? "bg-accent text-foreground font-medium"
+                                : "font-normal text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                            )}
+                          >
+                            {childActive && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-full"
+                                style={{
+                                  backgroundColor:
+                                    "var(--console-brand-accent, var(--primary))",
+                                }}
+                              />
+                            )}
+                            {ChildIcon && (
+                              <ChildIcon className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                            )}
+                            <span className="truncate">{child.name}</span>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
             const linkNode = (
               <Link
                 key={item.href}
@@ -533,6 +806,14 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
                   />
                 )}
                 <Icon className="h-4 w-4 shrink-0" />
+                {isCollapsed &&
+                  typeof item.badgeCount === "number" &&
+                  item.badgeCount > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1 right-1 h-2 w-2 rounded-full bg-amber-500"
+                    />
+                  )}
                 {!isCollapsed && <span className="truncate">{item.name}</span>}
               </Link>
             );
@@ -541,7 +822,12 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
               return (
                 <Tooltip key={item.href}>
                   <TooltipTrigger asChild>{linkNode}</TooltipTrigger>
-                  <TooltipContent side="right">{item.name}</TooltipContent>
+                  <TooltipContent side="right">
+                    {item.name}
+                    {typeof item.badgeCount === "number" && item.badgeCount > 0
+                      ? ` (${item.badgeCount})`
+                      : ""}
+                  </TooltipContent>
                 </Tooltip>
               );
             }
@@ -693,31 +979,36 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
       <BrandAppearance brand={publicBrand} applyTheme={false} />
       <ThemeInjector theme={brandTheme} />
 
-      <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-        <SheetContent
-          side="left"
-          className="p-0 flex flex-col w-64 bg-[var(--console-sidebar,var(--card))]"
-        >
-          <SheetHeader className="sr-only">
-            <SheetTitle>{publicBrand?.name ?? "urMail"}</SheetTitle>
-          </SheetHeader>
-          <div className="flex flex-col min-h-0 flex-1">
-            {renderSidebarBody(false, () => setMobileNavOpen(false), false)}
-          </div>
-        </SheetContent>
-      </Sheet>
+      {!fullBleed && (
+        <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
+          <SheetContent
+            side="left"
+            className="p-0 flex flex-col w-64 bg-[var(--console-sidebar,var(--card))]"
+          >
+            <SheetHeader className="sr-only">
+              <SheetTitle>{publicBrand?.name ?? "urMail"}</SheetTitle>
+            </SheetHeader>
+            <div className="flex flex-col min-h-0 flex-1">
+              {renderSidebarBody(false, () => setMobileNavOpen(false), false)}
+            </div>
+          </SheetContent>
+        </Sheet>
+      )}
 
-      <aside
-        className={cn(
-          "hidden md:flex flex-col shrink-0 h-screen sticky top-0 border-r border-[var(--console-sidebar-border,var(--border))] bg-[var(--console-sidebar,var(--card))] transition-[width] duration-150",
-          collapsed ? "w-14" : "w-56",
-        )}
-      >
-        {renderSidebarBody(collapsed, undefined, true)}
-      </aside>
+      {!fullBleed && (
+        <aside
+          className={cn(
+            "hidden md:flex flex-col shrink-0 h-screen sticky top-0 border-r border-[var(--console-sidebar-border,var(--border))] bg-[var(--console-sidebar,var(--card))] transition-[width] duration-150",
+            collapsed ? "w-14" : "w-56",
+          )}
+        >
+          {renderSidebarBody(collapsed, undefined, true)}
+        </aside>
+      )}
 
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-12 border-b border-border bg-card/80 backdrop-blur-xs flex items-center justify-between gap-3 px-4 sm:px-6 shrink-0 sticky top-0 z-20">
+        {!fullBleed && (
+          <header className="h-12 border-b border-border bg-card/80 backdrop-blur-xs flex items-center justify-between gap-3 px-4 sm:px-6 shrink-0 sticky top-0 z-20">
           <div className="flex items-center gap-2 min-w-0">
             <Button
               variant="ghost"
@@ -840,12 +1131,13 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
               </kbd>
             </Button>
           </div>
-        </header>
+          </header>
+        )}
 
         {fullBleed ? (
           <main
             ref={mainRef}
-            className="flex-1 min-h-0 flex flex-col overflow-hidden h-[calc(100vh-3rem)]"
+            className="flex-1 min-h-0 flex flex-col overflow-hidden h-screen"
           >
             {(publicStatus.quarantined || mfaRequiredForConsole) && (
               <div className="shrink-0 px-5 sm:px-6 pt-4 space-y-3">

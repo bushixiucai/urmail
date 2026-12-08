@@ -68,12 +68,14 @@ describe("JsonSchemaForm", () => {
     fireEvent.change(chatInput, {
       target: { value: "5131924767, -100123456" },
     });
+    fireEvent.keyDown(chatInput, { key: "Enter" });
     expect(latest.admin_chat_ids).toEqual([5131924767, -100123456]);
 
     const sendersInput = screen.getByLabelText("Allowed Senders or @Domains");
     fireEvent.change(sendersInput, {
       target: { value: "alice@urmail.cn, @example.com" },
     });
+    fireEvent.keyDown(sendersInput, { key: "Enter" });
     expect(latest.default_filters).toEqual({
       senders: ["alice@urmail.cn", "@example.com"],
     });

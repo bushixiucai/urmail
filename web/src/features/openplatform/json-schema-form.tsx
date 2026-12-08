@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import { KeyboardEvent, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Plus, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -11,6 +13,32 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
+export interface SchemaAction {
+  id: string;
+  label_key?: string;
+  label?: string;
+  variant?: "default" | "secondary" | "outline" | "destructive" | "ghost";
+}
+
+export interface VisibleWhenRule {
+  field: string;
+  equals?: unknown;
+  notEquals?: unknown;
+  truthy?: boolean;
+}
+
+export interface SchemaSection {
+  id?: string;
+  title?: string;
+  title_key?: string;
+  description?: string;
+  description_key?: string;
+  fields?: string[];
+  actions?: SchemaAction[];
+  "x-actions"?: SchemaAction[];
+  "x-visible-when"?: VisibleWhenRule | VisibleWhenRule[];
+}
+
 interface SchemaProperty {
   type?: string;
   title?: string;
@@ -20,48 +48,120 @@ interface SchemaProperty {
   format?: string;
   items?: SchemaProperty;
   properties?: Record<string, SchemaProperty>;
+  "x-visible-when"?: VisibleWhenRule | VisibleWhenRule[];
+  "x-actions"?: SchemaAction[];
+  "x-section"?: string;
+  "x-group"?: string;
 }
 
-function formatArrayValue(raw: unknown): string {
-  if (Array.isArray(raw)) {
-    return raw.map((item) => String(item)).join(", ");
-  }
-  if (typeof raw === "string") {
-    return raw;
-  }
-  return "";
-}
-
-function parseArrayInput(text: string, itemType?: string): unknown[] {
-  const parts = text
-    .split(/[,\s]+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
-  if (itemType === "integer") {
-    const out: number[] = [];
-    for (const part of parts) {
-      if (/^-?\d+$/.test(part)) {
-        const n = Number.parseInt(part, 10);
-        if (Number.isSafeInteger(n)) out.push(n);
-      }
+function getByPath(
+  obj: Record<string, unknown>,
+  path: string,
+  defaults?: Record<string, unknown>,
+): unknown {
+  const parts = path.split(".").filter(Boolean);
+  let cur: unknown = obj;
+  for (const part of parts) {
+    if (cur && typeof cur === "object" && !Array.isArray(cur)) {
+      cur = (cur as Record<string, unknown>)[part];
+    } else {
+      cur = undefined;
+      break;
     }
-    return out;
+  }
+  if (cur !== undefined) return cur;
+  if (!defaults) return undefined;
+  let defCur: unknown = defaults;
+  for (const part of parts) {
+    if (defCur && typeof defCur === "object" && !Array.isArray(defCur)) {
+      defCur = (defCur as Record<string, unknown>)[part];
+    } else {
+      return undefined;
+    }
+  }
+  return defCur;
+}
+
+function extractSchemaDefaults(
+  props: Record<string, SchemaProperty> | null,
+): Record<string, unknown> {
+  if (!props) return {};
+  const out: Record<string, unknown> = {};
+  for (const [k, p] of Object.entries(props)) {
+    if (p.properties) {
+      out[k] = extractSchemaDefaults(p.properties);
+    } else if (p.default !== undefined) {
+      out[k] = p.default;
+    }
+  }
+  return out;
+}
+
+function evaluateSingleRule(
+  rule: VisibleWhenRule,
+  rootValue: Record<string, unknown>,
+  defaults: Record<string, unknown>,
+): boolean {
+  const actual = getByPath(rootValue, rule.field, defaults);
+  if (rule.equals !== undefined && actual !== rule.equals) {
+    return false;
+  }
+  if (rule.notEquals !== undefined && actual === rule.notEquals) {
+    return false;
+  }
+  if (rule.truthy !== undefined && Boolean(actual) !== rule.truthy) {
+    return false;
+  }
+  return true;
+}
+
+function isVisible(
+  ruleOrRules: VisibleWhenRule | VisibleWhenRule[] | undefined,
+  rootValue: Record<string, unknown>,
+  defaults: Record<string, unknown>,
+): boolean {
+  if (!ruleOrRules) return true;
+  if (Array.isArray(ruleOrRules)) {
+    return ruleOrRules.every((r) => evaluateSingleRule(r, rootValue, defaults));
+  }
+  return evaluateSingleRule(ruleOrRules, rootValue, defaults);
+}
+
+function isSecretKey(key: string, format?: string): boolean {
+  if (format === "password") return true;
+  return /(secret|token|password|api_key)/i.test(key);
+}
+
+function normalizeArrayItems(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === "string") {
+    return raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+  }
+  return [];
+}
+
+function parseChipToken(
+  rawToken: string,
+  itemType?: string,
+): { ok: true; value: unknown } | { ok: false } {
+  const trimmed = rawToken.trim();
+  if (!trimmed) return { ok: false };
+  if (itemType === "integer") {
+    if (!/^-?\d+$/.test(trimmed)) return { ok: false };
+    const n = Number.parseInt(trimmed, 10);
+    return Number.isSafeInteger(n) ? { ok: true, value: n } : { ok: false };
   }
   if (itemType === "number") {
-    const out: number[] = [];
-    for (const part of parts) {
-      const n = Number(part);
-      if (Number.isFinite(n)) out.push(n);
-    }
-    return out;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? { ok: true, value: n } : { ok: false };
   }
-  return text
-    .split(",")
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
+  return { ok: true, value: trimmed };
 }
 
-interface ArrayFieldInputProps {
+interface ArrayChipInputProps {
   id?: string;
   value: unknown;
   itemType?: string;
@@ -69,43 +169,106 @@ interface ArrayFieldInputProps {
   onChange: (next: unknown[]) => void;
 }
 
-function ArrayFieldInput({
+function ArrayChipInput({
   id,
   value,
   itemType,
   required,
   onChange,
-}: ArrayFieldInputProps) {
-  const [text, setText] = useState(() => formatArrayValue(value));
-  const serialized = formatArrayValue(value);
+}: ArrayChipInputProps) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState("");
+  const items = useMemo(() => normalizeArrayItems(value), [value]);
 
-  useEffect(() => {
-    setText((prev) => {
-      const prevParsed = JSON.stringify(parseArrayInput(prev, itemType));
-      const nextParsed = JSON.stringify(
-        Array.isArray(value) ? value : parseArrayInput(serialized, itemType),
-      );
-      return prevParsed === nextParsed ? prev : serialized;
-    });
-  }, [serialized, itemType, value]);
+  const commitTokens = (rawInput: string) => {
+    const parts = rawInput
+      .split(/[,\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) return;
+
+    const next = [...items];
+    for (const part of parts) {
+      const parsed = parseChipToken(part, itemType);
+      if (!parsed.ok) continue;
+      if (!next.some((existing) => String(existing) === String(parsed.value))) {
+        next.push(parsed.value);
+      }
+    }
+    onChange(next);
+    setDraft("");
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter" || e.key === ",") {
+      e.preventDefault();
+      commitTokens(draft);
+    } else if (e.key === "Backspace" && draft === "" && items.length > 0) {
+      e.preventDefault();
+      onChange(items.slice(0, -1));
+    }
+  };
 
   return (
-    <Input
-      id={id}
-      type="text"
-      value={text}
-      placeholder={
-        itemType === "integer" || itemType === "number"
-          ? "123456, -100123456"
-          : "item1, item2"
-      }
-      onChange={(e) => {
-        const nextText = e.target.value;
-        setText(nextText);
-        onChange(parseArrayInput(nextText, itemType));
-      }}
-      required={required}
-    />
+    <div className="space-y-2">
+      {items.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {items.map((item, idx) => (
+            <Badge
+              key={`${String(item)}-${idx}`}
+              variant="secondary"
+              className="gap-1 pr-1 font-normal"
+            >
+              <span className="max-w-[220px] truncate">{String(item)}</span>
+              <button
+                type="button"
+                aria-label={t("json_schema.remove_item", {
+                  defaultValue: "Remove {{item}}",
+                  item: String(item),
+                })}
+                onClick={() => onChange(items.filter((_, i) => i !== idx))}
+                className="rounded-full p-0.5 text-muted-foreground hover:bg-background hover:text-foreground cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </Badge>
+          ))}
+        </div>
+      )}
+      <div className="flex items-center gap-1.5">
+        <Input
+          id={id}
+          type="text"
+          value={draft}
+          placeholder={
+            itemType === "integer" || itemType === "number"
+              ? t("json_schema.chip_placeholder_number", {
+                  defaultValue: "Type a number and press Enter…",
+                })
+              : t("json_schema.chip_placeholder", {
+                  defaultValue: "Type a value and press Enter…",
+                })
+          }
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={handleKeyDown}
+          onBlur={() => {
+            if (draft.trim()) commitTokens(draft);
+          }}
+          required={required && items.length === 0}
+        />
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-9 shrink-0"
+          onClick={() => commitTokens(draft)}
+          disabled={!draft.trim()}
+        >
+          <Plus className="h-3.5 w-3.5 mr-1" />
+          {t("json_schema.add_item", { defaultValue: "Add" })}
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -212,6 +375,38 @@ interface JsonSchemaFormProps {
   configuredFields?: Record<string, boolean>;
   i18nPrefix?: string;
   onChange: (next: Record<string, unknown>) => void;
+  onAction?: (actionId: string) => void;
+  runningActionId?: string | null;
+}
+
+function renderActionButtons(
+  actions: SchemaAction[] | undefined,
+  onAction: ((actionId: string) => void) | undefined,
+  runningActionId: string | null | undefined,
+  t: (k: string, opts?: { defaultValue?: string }) => string,
+) {
+  if (!actions || actions.length === 0 || !onAction) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {actions.map((action) => {
+        const label = action.label_key
+          ? t(action.label_key, { defaultValue: action.label ?? action.id })
+          : (action.label ?? action.id);
+        return (
+          <Button
+            key={action.id}
+            type="button"
+            variant={action.variant ?? "outline"}
+            size="sm"
+            disabled={runningActionId === action.id}
+            onClick={() => onAction(action.id)}
+          >
+            {label}
+          </Button>
+        );
+      })}
+    </div>
+  );
 }
 
 export function JsonSchemaForm({
@@ -220,6 +415,8 @@ export function JsonSchemaForm({
   configuredFields,
   i18nPrefix,
   onChange,
+  onAction,
+  runningActionId,
 }: JsonSchemaFormProps) {
   const { t } = useTranslation();
   const [rawMode, setRawMode] = useState(false);
@@ -231,6 +428,12 @@ export function JsonSchemaForm({
   const required = new Set<string>(
     Array.isArray(schema?.required) ? (schema?.required as string[]) : [],
   );
+  const defaults = useMemo(() => extractSchemaDefaults(props), [props]);
+
+  const rawSections =
+    (schema?.["x-sections"] as SchemaSection[] | undefined) ??
+    (schema?.["ui:groups"] as SchemaSection[] | undefined);
+  const rootActions = schema?.["x-actions"] as SchemaAction[] | undefined;
 
   useEffect(() => {
     setRawText(JSON.stringify(value, null, 2));
@@ -281,9 +484,159 @@ export function JsonSchemaForm({
     );
   }
 
+  const allEntries = Object.entries(props);
+  const hasExplicitSections =
+    Array.isArray(rawSections) && rawSections.length > 0;
+
+  if (hasExplicitSections) {
+    const assignedKeys = new Set<string>();
+    const sections = rawSections
+      .filter((sec) => isVisible(sec["x-visible-when"], value, defaults))
+      .map((sec, idx) => {
+        const secId = sec.id ?? `section-${idx}`;
+        const explicitFields = Array.isArray(sec.fields) ? sec.fields : [];
+        const matchedKeys =
+          explicitFields.length > 0
+            ? explicitFields.filter((k) => k in props)
+            : allEntries
+                .filter(
+                  ([k, p]) =>
+                    (p["x-section"] ?? p["x-group"]) === secId &&
+                    !assignedKeys.has(k),
+                )
+                .map(([k]) => k);
+        for (const k of matchedKeys) assignedKeys.add(k);
+
+        const secTitle = sec.title_key
+          ? t(sec.title_key, { defaultValue: sec.title ?? secId })
+          : i18nPrefix && sec.id
+            ? t(`${i18nPrefix}.sections.${sec.id}.title`, {
+                defaultValue: sec.title ?? sec.id,
+              })
+            : (sec.title ?? secId);
+        const secDesc = sec.description_key
+          ? t(sec.description_key, { defaultValue: sec.description ?? "" }) ||
+            undefined
+          : i18nPrefix && sec.id
+            ? t(`${i18nPrefix}.sections.${sec.id}.description`, {
+                defaultValue: sec.description ?? "",
+              }) || undefined
+            : sec.description;
+
+        return {
+          id: secId,
+          title: secTitle,
+          description: secDesc,
+          keys: matchedKeys,
+          actions: sec["x-actions"] ?? sec.actions,
+        };
+      });
+
+    const ungroupedKeys = allEntries
+      .map(([k]) => k)
+      .filter((k) => !assignedKeys.has(k));
+
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            {renderActionButtons(rootActions, onAction, runningActionId, t)}
+          </div>
+          <button
+            type="button"
+            onClick={() => setRawMode(true)}
+            className="text-xs underline text-muted-foreground hover:text-foreground cursor-pointer"
+          >
+            {t("page.open_platform.plugins.use_json_editor")}
+          </button>
+        </div>
+
+        {sections.map((sec) => {
+          const visibleFields = sec.keys.filter((k) =>
+            isVisible(props[k]?.["x-visible-when"], value, defaults),
+          );
+          if (
+            visibleFields.length === 0 &&
+            (!sec.actions || sec.actions.length === 0)
+          ) {
+            return null;
+          }
+          return (
+            <section
+              key={sec.id}
+              className="rounded-lg border border-border bg-card p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="space-y-0.5">
+                  <h4 className="text-sm font-semibold text-foreground">
+                    {sec.title}
+                  </h4>
+                  {sec.description && (
+                    <p className="text-xs text-muted-foreground">
+                      {sec.description}
+                    </p>
+                  )}
+                </div>
+                {renderActionButtons(sec.actions, onAction, runningActionId, t)}
+              </div>
+              <div className="space-y-3">
+                {visibleFields.map((key) =>
+                  renderSchemaField(
+                    key,
+                    props[key],
+                    value,
+                    onChange,
+                    required.has(key),
+                    "",
+                    configuredFields,
+                    i18nPrefix,
+                    t,
+                    value,
+                    defaults,
+                    onAction,
+                    runningActionId,
+                  ),
+                )}
+              </div>
+            </section>
+          );
+        })}
+
+        {ungroupedKeys.length > 0 && (
+          <section className="rounded-lg border border-border bg-card p-4 space-y-3">
+            {ungroupedKeys
+              .filter((k) =>
+                isVisible(props[k]?.["x-visible-when"], value, defaults),
+              )
+              .map((key) =>
+                renderSchemaField(
+                  key,
+                  props[key],
+                  value,
+                  onChange,
+                  required.has(key),
+                  "",
+                  configuredFields,
+                  i18nPrefix,
+                  t,
+                  value,
+                  defaults,
+                  onAction,
+                  runningActionId,
+                ),
+              )}
+          </section>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-3">
-      <div className="flex justify-end">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          {renderActionButtons(rootActions, onAction, runningActionId, t)}
+        </div>
         <button
           type="button"
           onClick={() => setRawMode(true)}
@@ -292,19 +645,29 @@ export function JsonSchemaForm({
           {t("page.open_platform.plugins.use_json_editor")}
         </button>
       </div>
-      {Object.entries(props).map(([key, prop]) =>
-        renderSchemaField(
-          key,
-          prop,
-          value,
-          onChange,
-          required.has(key),
-          "",
-          configuredFields,
-          i18nPrefix,
-          t,
-        ),
-      )}
+      <div className="space-y-3">
+        {allEntries
+          .filter(([, prop]) =>
+            isVisible(prop["x-visible-when"], value, defaults),
+          )
+          .map(([key, prop]) =>
+            renderSchemaField(
+              key,
+              prop,
+              value,
+              onChange,
+              required.has(key),
+              "",
+              configuredFields,
+              i18nPrefix,
+              t,
+              value,
+              defaults,
+              onAction,
+              runningActionId,
+            ),
+          )}
+      </div>
     </div>
   );
 }
@@ -319,7 +682,17 @@ function renderSchemaField(
   configuredFields?: Record<string, boolean>,
   i18nPrefix?: string,
   t?: (k: string, opts?: { defaultValue?: string }) => string,
+  rootValue?: Record<string, unknown>,
+  rootDefaults?: Record<string, unknown>,
+  onAction?: (actionId: string) => void,
+  runningActionId?: string | null,
 ) {
+  const effectiveRoot = rootValue ?? value;
+  const effectiveDefaults = rootDefaults ?? {};
+  if (!isVisible(prop["x-visible-when"], effectiveRoot, effectiveDefaults)) {
+    return null;
+  }
+
   const fieldId = prefix ? `${prefix}.${key}` : key;
   const currentVal = value[key] ?? prop.default;
   const label =
@@ -332,26 +705,29 @@ function renderSchemaField(
           defaultValue: prop.description ?? "",
         }) || undefined
       : prop.description;
+  const fieldActions = prop["x-actions"];
 
   if (prop.type === "boolean") {
     return (
-      <div
-        key={fieldId}
-        className="flex items-center justify-between rounded-md border p-2.5"
-      >
-        <div className="space-y-0.5">
-          <div className="text-xs font-medium">
-            {label}
-            {isReq && <span className="text-destructive ml-0.5">*</span>}
+      <div key={fieldId} className="space-y-2">
+        <div className="flex items-center justify-between rounded-md border p-2.5">
+          <div className="space-y-0.5">
+            <div className="text-xs font-medium">
+              {label}
+              {isReq && <span className="text-destructive ml-0.5">*</span>}
+            </div>
+            {description && (
+              <p className="text-[11px] text-muted-foreground">{description}</p>
+            )}
           </div>
-          {description && (
-            <p className="text-[11px] text-muted-foreground">{description}</p>
-          )}
+          <Switch
+            checked={Boolean(currentVal)}
+            onCheckedChange={(checked) =>
+              onChange({ ...value, [key]: checked })
+            }
+          />
         </div>
-        <Switch
-          checked={Boolean(currentVal)}
-          onCheckedChange={(checked) => onChange({ ...value, [key]: checked })}
-        />
+        {t && renderActionButtons(fieldActions, onAction, runningActionId, t)}
       </div>
     );
   }
@@ -388,6 +764,7 @@ function renderSchemaField(
         {description && (
           <p className="text-[11px] text-muted-foreground">{description}</p>
         )}
+        {t && renderActionButtons(fieldActions, onAction, runningActionId, t)}
       </div>
     );
   }
@@ -399,7 +776,7 @@ function renderSchemaField(
           {label}
           {isReq && <span className="text-destructive ml-0.5">*</span>}
         </label>
-        <ArrayFieldInput
+        <ArrayChipInput
           id={fieldId}
           value={currentVal}
           itemType={prop.items?.type}
@@ -409,6 +786,7 @@ function renderSchemaField(
         {description && (
           <p className="text-[11px] text-muted-foreground">{description}</p>
         )}
+        {t && renderActionButtons(fieldActions, onAction, runningActionId, t)}
       </div>
     );
   }
@@ -424,11 +802,15 @@ function renderSchemaField(
         : {};
     return (
       <div key={fieldId} className="space-y-2.5 rounded-md border p-3">
-        <div className="space-y-0.5">
-          <div className="text-xs font-medium">{label}</div>
-          {description && (
-            <p className="text-[11px] text-muted-foreground">{description}</p>
-          )}
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="space-y-0.5">
+            <div className="text-xs font-medium">{label}</div>
+            {description && (
+              <p className="text-[11px] text-muted-foreground">{description}</p>
+            )}
+          </div>
+          {t &&
+            renderActionButtons(fieldActions, onAction, runningActionId, t)}
         </div>
         <div className="space-y-2.5">
           {Object.entries(prop.properties).map(([childKey, childProp]) =>
@@ -442,6 +824,10 @@ function renderSchemaField(
               configuredFields,
               i18nPrefix,
               t,
+              effectiveRoot,
+              effectiveDefaults,
+              onAction,
+              runningActionId,
             ),
           )}
         </div>
@@ -450,23 +836,22 @@ function renderSchemaField(
   }
 
   const isNumeric = prop.type === "number" || prop.type === "integer";
-  const isSecret =
-    prop.format === "password" ||
-    key.toLowerCase().includes("secret") ||
-    key.toLowerCase().includes("token");
+  const isSecret = isSecretKey(key, prop.format);
 
   if (isSecret) {
     return (
-      <SecretFieldInput
-        key={fieldId}
-        id={fieldId}
-        label={label}
-        description={description}
-        value={currentVal}
-        required={isReq}
-        configured={configuredFields?.[fieldId]}
-        onChange={(next) => onChange({ ...value, [key]: next })}
-      />
+      <div key={fieldId} className="space-y-1.5">
+        <SecretFieldInput
+          id={fieldId}
+          label={label}
+          description={description}
+          value={currentVal}
+          required={isReq}
+          configured={configuredFields?.[fieldId]}
+          onChange={(next) => onChange({ ...value, [key]: next })}
+        />
+        {t && renderActionButtons(fieldActions, onAction, runningActionId, t)}
+      </div>
     );
   }
 
@@ -492,6 +877,7 @@ function renderSchemaField(
       {description && (
         <p className="text-[11px] text-muted-foreground">{description}</p>
       )}
+      {t && renderActionButtons(fieldActions, onAction, runningActionId, t)}
     </div>
   );
 }

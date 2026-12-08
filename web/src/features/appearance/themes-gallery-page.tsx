@@ -11,12 +11,17 @@ import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
   Check,
+  Eye,
   Info,
+  Laptop,
+  Moon,
   Palette,
   Paintbrush,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
+  Sun,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -48,6 +53,7 @@ import { toast } from "@/components/ui/toast";
 import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
 import {
   dismissAppearanceMigrationReport,
+  getAppearanceSettings,
   listAppearanceMigrationReports,
   listAppearanceThemes,
   publishAppearance,
@@ -57,7 +63,15 @@ import { ThemeDetailDrawer } from "./theme-detail-drawer";
 import type {
   AppearanceMigrationReport,
   AppearanceThemeSummary,
+  PreviewFrameSnapshot,
 } from "./types";
+
+interface DomainOption {
+  id: number;
+  name?: string;
+  fqdn?: string;
+  display_fqdn?: string;
+}
 
 const BUILTIN_VELLUM_ID = "builtin-vellum";
 
@@ -135,6 +149,7 @@ export function ThemesGalleryPage() {
     : true;
 
   const [themes, setThemes] = useState<AppearanceThemeSummary[]>([]);
+  const [domains, setDomains] = useState<DomainOption[]>([]);
   const [assignments, setAssignments] = useState<
     Array<{ scope: string; domain_id?: number | null; theme_id: string }>
   >([]);
@@ -150,6 +165,19 @@ export function ThemesGalleryPage() {
   const [detailTheme, setDetailTheme] = useState<AppearanceThemeSummary | null>(
     null,
   );
+
+  // Live preview dialog
+  const [previewTheme, setPreviewTheme] =
+    useState<AppearanceThemeSummary | null>(null);
+  const [previewSnapshot, setPreviewSnapshot] =
+    useState<PreviewFrameSnapshot | null>(null);
+  const [previewColorMode, setPreviewColorMode] = useState<"light" | "dark">(
+    "light",
+  );
+  const [previewViewport, setPreviewViewport] = useState<"desktop" | "mobile">(
+    "desktop",
+  );
+  const previewIframeRef = useRef<HTMLIFrameElement | null>(null);
 
   // Upload .urtheme dialog
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -169,9 +197,12 @@ export function ThemesGalleryPage() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [themesRes, reportsRes] = await Promise.all([
+      const [themesRes, reportsRes, domainsRes] = await Promise.all([
         listAppearanceThemes(),
         listAppearanceMigrationReports().catch(() => ({ reports: [] })),
+        request<{ domains?: DomainOption[] }>("/api/v1/domains?page_size=100", {
+          cache: "no-store",
+        }).catch(() => ({ domains: [] })),
       ]);
       const list = Array.isArray(themesRes?.themes) ? themesRes.themes : [];
       list.sort((a, b) => {
@@ -180,6 +211,7 @@ export function ThemesGalleryPage() {
         return a.id.localeCompare(b.id);
       });
       setThemes(list);
+      setDomains(Array.isArray(domainsRes?.domains) ? domainsRes.domains : []);
       setAssignments(
         Array.isArray(themesRes?.assignments) ? themesRes.assignments : [],
       );
@@ -203,17 +235,84 @@ export function ThemesGalleryPage() {
     return found?.theme_id ?? BUILTIN_VELLUM_ID;
   }, [assignments]);
 
+  const domainLabelById = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const d of domains) {
+      const label = d.fqdn || d.display_fqdn || d.name;
+      if (d.id && label) {
+        map.set(d.id, label);
+      }
+    }
+    return map;
+  }, [domains]);
+
   const domainAssignmentsByThemeId = useMemo(() => {
     const map = new Map<string, string[]>();
     for (const a of assignments) {
       if (a.scope === "domain" && a.domain_id) {
         const list = map.get(a.theme_id) ?? [];
-        list.push(`#${a.domain_id}`);
+        list.push(domainLabelById.get(a.domain_id) ?? `#${a.domain_id}`);
         map.set(a.theme_id, list);
       }
     }
     return map;
-  }, [assignments]);
+  }, [assignments, domainLabelById]);
+
+  const postLivePreview = useCallback(
+    (snap: PreviewFrameSnapshot | null) => {
+      const win = previewIframeRef.current?.contentWindow;
+      if (!win || !snap) return;
+      win.postMessage(
+        {
+          ...snap,
+          colorMode: previewColorMode,
+          viewport: previewViewport,
+        },
+        window.location.origin,
+      );
+    },
+    [previewColorMode, previewViewport],
+  );
+
+  useEffect(() => {
+    postLivePreview(previewSnapshot);
+  }, [postLivePreview, previewSnapshot]);
+
+  const handleOpenLivePreview = async (theme: AppearanceThemeSummary) => {
+    setPreviewTheme(theme);
+    const fallbackSnap: PreviewFrameSnapshot = {
+      type: "urmail:appearance-preview",
+      view: "mail",
+      colorMode: previewColorMode,
+      viewport: previewViewport,
+      themeId: theme.id,
+      styleVariations: theme.manifest?.style_variations,
+      tokenBindings: theme.manifest?.token_bindings,
+      identity: { site_name: "urMail" },
+      options: {
+        ...(theme.manifest?.default_options ?? {}),
+      },
+    };
+    setPreviewSnapshot(fallbackSnap);
+    try {
+      const res = await getAppearanceSettings("platform", null, theme.id);
+      setPreviewSnapshot({
+        type: "urmail:appearance-preview",
+        view: "mail",
+        colorMode: previewColorMode,
+        viewport: previewViewport,
+        themeId: theme.id,
+        tokens: res.tokens ?? res.theme_tokens ?? res.effective?.tokens,
+        styleVariations:
+          res.style_variations ?? theme.manifest?.style_variations,
+        tokenBindings: res.token_bindings ?? theme.manifest?.token_bindings,
+        identity: res.effective?.identity ?? { site_name: "urMail" },
+        options: res.effective?.options ?? {},
+      });
+    } catch {
+      // Keep fallback snapshot
+    }
+  };
 
   const activatePlatformTheme = async (
     theme: AppearanceThemeSummary,
@@ -749,6 +848,19 @@ export function ThemesGalleryPage() {
                       type="button"
                       size="sm"
                       variant="ghost"
+                      className="h-7 text-xs gap-1"
+                      onClick={() => void handleOpenLivePreview(theme)}
+                      data-testid={`theme-preview-btn-${theme.id}`}
+                    >
+                      <Eye className="h-3 w-3" />
+                      {t("appearance.gallery.live_preview", {
+                        defaultValue: "实时预览",
+                      })}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
                       className="h-7 text-xs"
                       onClick={() => setDetailTheme(theme)}
                       data-testid={`theme-details-btn-${theme.id}`}
@@ -864,6 +976,112 @@ export function ThemesGalleryPage() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Live Preview Dialog */}
+      <Dialog
+        open={Boolean(previewTheme)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPreviewTheme(null);
+            setPreviewSnapshot(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-5xl w-[95vw] h-[85vh] flex flex-col p-0 gap-0 overflow-hidden">
+          <DialogHeader className="px-4 py-3 border-b flex-row items-center justify-between space-y-0">
+            <div className="min-w-0">
+              <DialogTitle className="text-sm font-semibold truncate">
+                {previewTheme ? getThemeName(previewTheme) : ""}{" "}
+                <span className="text-xs font-normal text-muted-foreground">
+                  {t("appearance.gallery.live_preview", {
+                    defaultValue: "实时预览",
+                  })}
+                </span>
+              </DialogTitle>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0 pr-6">
+              <Button
+                type="button"
+                size="sm"
+                variant={previewViewport === "desktop" ? "default" : "outline"}
+                className="h-7 text-xs"
+                onClick={() => setPreviewViewport("desktop")}
+              >
+                <Laptop className="h-3.5 w-3.5 mr-1" />
+                {t("appearance.customizer.preview_desktop", {
+                  defaultValue: "Desktop",
+                })}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={previewViewport === "mobile" ? "default" : "outline"}
+                className="h-7 text-xs"
+                onClick={() => setPreviewViewport("mobile")}
+              >
+                <Smartphone className="h-3.5 w-3.5 mr-1" />
+                {t("appearance.customizer.preview_mobile", {
+                  defaultValue: "Mobile",
+                })}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={previewColorMode === "light" ? "default" : "outline"}
+                className="h-7 text-xs"
+                onClick={() => setPreviewColorMode("light")}
+              >
+                <Sun className="h-3.5 w-3.5 mr-1" />
+                {t("appearance.customizer.preview_light", {
+                  defaultValue: "Light",
+                })}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={previewColorMode === "dark" ? "default" : "outline"}
+                className="h-7 text-xs"
+                onClick={() => setPreviewColorMode("dark")}
+              >
+                <Moon className="h-3.5 w-3.5 mr-1" />
+                {t("appearance.customizer.preview_dark", {
+                  defaultValue: "Dark",
+                })}
+              </Button>
+              {previewTheme && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-7 text-xs ml-1"
+                  onClick={() => {
+                    const id = previewTheme.id;
+                    setPreviewTheme(null);
+                    navigate(
+                      `/console/appearance/customize?theme=${encodeURIComponent(id)}`,
+                    );
+                  }}
+                >
+                  <Paintbrush className="h-3.5 w-3.5 mr-1" />
+                  {t("appearance.gallery.customize", {
+                    defaultValue: "Customize",
+                  })}
+                </Button>
+              )}
+            </div>
+          </DialogHeader>
+          <div className="flex-1 min-h-0 bg-muted/20 p-3">
+            <iframe
+              ref={previewIframeRef}
+              title={t("appearance.customizer.preview_iframe_title", {
+                defaultValue: "Appearance Preview",
+              })}
+              src="/console/appearance/preview-frame"
+              onLoad={() => postLivePreview(previewSnapshot)}
+              className="w-full h-full rounded-md border bg-background"
+            />
+          </div>
         </DialogContent>
       </Dialog>
 

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Palette, Paintbrush, Store } from "lucide-react";
 import { useConsoleBreadcrumb } from "@/app/console-context";
@@ -8,24 +8,29 @@ import {
   PageHeader,
   type ConsoleTabItem,
 } from "@/components/console";
+import { Button } from "@/components/ui/button";
 import { ThemesCatalogTab } from "./themes-catalog-tab";
 import { ThemesGalleryPage } from "./themes-gallery-page";
 
-type AppearanceTab = "themes" | "catalog" | "customize";
+type AppearanceTab = "themes" | "catalog";
 
 export function AppearancePage() {
   const { t } = useTranslation();
   const location = useLocation();
   const navigate = useNavigate();
-  const isThemesSubRoute = location.pathname.startsWith(
-    "/console/appearance/themes",
-  );
+
+  const activeTab: AppearanceTab = location.pathname.endsWith("/catalog")
+    ? "catalog"
+    : "themes";
+
   useConsoleBreadcrumb(
-    isThemesSubRoute
-      ? t("appearance.themes_library", { defaultValue: "主题库" })
-      : null,
+    activeTab === "catalog"
+      ? t("appearance.tab_catalog", { defaultValue: "主题目录" })
+      : location.pathname.startsWith("/console/appearance/themes")
+        ? t("appearance.themes_library", { defaultValue: "主题库" })
+        : null,
   );
-  const [activeTab, setActiveTab] = useState<"themes" | "catalog">("themes");
+
   const [galleryRefreshKey, setGalleryRefreshKey] = useState(0);
 
   const tabs: ConsoleTabItem<AppearanceTab>[] = [
@@ -39,19 +44,14 @@ export function AppearancePage() {
       label: t("appearance.tab_catalog", { defaultValue: "主题目录" }),
       icon: Store,
     },
-    {
-      id: "customize",
-      label: t("appearance.tab_customize", { defaultValue: "自定义" }),
-      icon: Paintbrush,
-    },
   ];
 
   const handleTabChange = (next: AppearanceTab) => {
-    if (next === "customize") {
-      navigate("/console/appearance/customize");
-      return;
-    }
-    setActiveTab(next);
+    navigate(
+      next === "catalog"
+        ? "/console/appearance/catalog"
+        : "/console/appearance/themes",
+    );
   };
 
   return (
@@ -61,6 +61,14 @@ export function AppearancePage() {
         description={t("appearance.subtitle", {
           defaultValue: "管理已安装的主题、品牌身份、Logo、配色与布局预设。",
         })}
+        actions={
+          <Button asChild size="sm" data-testid="appearance-customize-cta">
+            <Link to="/console/appearance/customize">
+              <Paintbrush className="h-3.5 w-3.5 mr-1.5" />
+              {t("appearance.tab_customize", { defaultValue: "自定义" })}
+            </Link>
+          </Button>
+        }
       />
 
       <ConsoleTabs

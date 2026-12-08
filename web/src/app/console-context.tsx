@@ -33,6 +33,42 @@ export interface ConsoleDomainItem {
   status?: string;
 }
 
+export interface PluginConsoleMenuItem {
+  pluginId: string;
+  pluginName: string;
+  id: string;
+  labelKey: string;
+  icon?: string;
+  path: string;
+  order: number;
+}
+
+interface RawConsoleMenuManifest {
+  id: string;
+  label_key?: string;
+  icon?: string;
+  path?: string;
+  permission?: string;
+  order?: number;
+}
+
+interface ConsolePluginItem {
+  id?: string | number;
+  plugin_id?: string;
+  enabled?: boolean;
+  status?: string;
+  console_menus?: RawConsoleMenuManifest[];
+  manifest?: {
+    id?: string;
+    name?: string;
+    console_menus?: RawConsoleMenuManifest[];
+  };
+}
+
+type DomainsContextResponse = PaginatedResponse<ConsoleDomainItem> & {
+  domains?: ConsoleDomainItem[];
+};
+
 export interface ConsoleContextValue {
   domains: ConsoleDomainItem[];
   domainsLoading: boolean;
@@ -43,6 +79,8 @@ export interface ConsoleContextValue {
   setEntityLabel: (label: string | null) => void;
   fullBleed: boolean;
   setFullBleed: (enabled: boolean) => void;
+  pluginAttentionCount: number;
+  pluginConsoleMenus: PluginConsoleMenuItem[];
 }
 
 const ConsoleContext = createContext<ConsoleContextValue | null>(null);
@@ -76,19 +114,118 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
   const { data: domainsResponse, isLoading: domainsLoading } = useQuery({
     queryKey: ["console", "context-domains"] as const,
     queryFn: ({ signal }) =>
-      request<PaginatedResponse<ConsoleDomainItem>>(
-        "/api/v1/domains?page_size=100",
-        { signal },
-      ),
+      request<DomainsContextResponse>("/api/v1/domains?page_size=100", {
+        signal,
+      }),
     enabled: canFetchDomains,
     staleTime: 60_000,
     retry: false,
   });
 
-  const domains = useMemo<ConsoleDomainItem[]>(
-    () => (Array.isArray(domainsResponse?.items) ? domainsResponse.items : []),
-    [domainsResponse],
+  const domains = useMemo<ConsoleDomainItem[]>(() => {
+    const raw = domainsResponse?.domains ?? domainsResponse?.items;
+    return Array.isArray(raw) ? raw : [];
+  }, [domainsResponse]);
+
+  const canFetchPlugins = Boolean(
+    auth &&
+    auth.isAuthenticated !== false &&
+    (auth.admin || auth.isAdmin || auth.isSuperAdmin) &&
+    auth.hasPermission("plugins:read"),
   );
+
+  const { data: pluginsResponse } = useQuery({
+    queryKey: ["console", "context-plugins"] as const,
+    queryFn: async ({ signal }) => {
+      try {
+        return await request<
+          { plugins?: ConsolePluginItem[] } | ConsolePluginItem[]
+        >("/api/open/v1/plugins", { signal });
+      } catch {
+        return [];
+      }
+    },
+    enabled: canFetchPlugins,
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const { data: catalogUpdatesResponse } = useQuery({
+    queryKey: ["console", "context-plugin-updates"] as const,
+    queryFn: async ({ signal }) => {
+      try {
+        return await request<
+          { updates?: Array<{ id?: string }> } | Array<{ id?: string }>
+        >("/api/open/v1/plugins/catalog-updates", { signal });
+      } catch {
+        return [];
+      }
+    },
+    enabled: canFetchPlugins,
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const pluginsList = useMemo<ConsolePluginItem[]>(() => {
+    if (Array.isArray(pluginsResponse)) return pluginsResponse;
+    return Array.isArray(pluginsResponse?.plugins)
+      ? pluginsResponse.plugins
+      : [];
+  }, [pluginsResponse]);
+
+  const updatesList = useMemo<Array<{ id?: string }>>(() => {
+    if (Array.isArray(catalogUpdatesResponse)) return catalogUpdatesResponse;
+    return Array.isArray(catalogUpdatesResponse?.updates)
+      ? catalogUpdatesResponse.updates
+      : [];
+  }, [catalogUpdatesResponse]);
+
+  const pluginAttentionCount = useMemo(() => {
+    const attentionIds = new Set<string>();
+    for (const p of pluginsList) {
+      if (
+        p.status === "disabled_incompatible" ||
+        p.status === "pending_reapproval"
+      ) {
+        const pid = String(p.plugin_id ?? p.manifest?.id ?? p.id ?? "");
+        if (pid) attentionIds.add(pid);
+      }
+    }
+    for (const u of updatesList) {
+      if (u?.id) attentionIds.add(String(u.id));
+    }
+    return attentionIds.size;
+  }, [pluginsList, updatesList]);
+
+  const pluginConsoleMenus = useMemo<PluginConsoleMenuItem[]>(() => {
+    const menus: PluginConsoleMenuItem[] = [];
+    for (const p of pluginsList) {
+      if (!p.enabled) continue;
+      const pluginId = String(p.plugin_id ?? p.manifest?.id ?? p.id ?? "");
+      if (!pluginId) continue;
+      const pluginName = p.manifest?.name ?? pluginId;
+      const rawMenus = p.manifest?.console_menus ?? p.console_menus;
+      if (!Array.isArray(rawMenus)) continue;
+      for (const m of rawMenus) {
+        if (!m || !m.id) continue;
+        if (m.permission && !auth?.hasPermission(m.permission)) continue;
+        menus.push({
+          pluginId,
+          pluginName,
+          id: m.id,
+          labelKey: m.label_key || m.id,
+          icon: m.icon,
+          path:
+            m.path && m.path.startsWith("/console/")
+              ? m.path
+              : `/console/plugins/${encodeURIComponent(pluginId)}?tab=settings`,
+          order: typeof m.order === "number" ? m.order : 0,
+        });
+      }
+    }
+    menus.sort((a, b) => a.order - b.order);
+    return menus;
+  }, [pluginsList, auth]);
 
   const setSelectedDomainId = useCallback((id: number | null) => {
     setSelectedDomainIdState(id);
@@ -119,6 +256,8 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
       setEntityLabel,
       fullBleed,
       setFullBleed,
+      pluginAttentionCount,
+      pluginConsoleMenus,
     }),
     [
       domains,
@@ -128,6 +267,8 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
       setSelectedDomainId,
       entityLabel,
       fullBleed,
+      pluginAttentionCount,
+      pluginConsoleMenus,
     ],
   );
 

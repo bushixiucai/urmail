@@ -5,12 +5,26 @@ import type {
   AppearanceScope,
   AppearanceSettingsRecord,
   AppearanceSettingsResponse,
+  AppearanceSlotsResponse,
   AppearanceThemeSummary,
   CatalogEntryRecord,
   SaveAppearanceDraftResponse,
   SiteIdentity,
   ThemeOptionsPayload,
 } from "./types";
+
+export async function getAppearanceSlots(
+  domainId?: number | null,
+): Promise<AppearanceSlotsResponse> {
+  const qs = new URLSearchParams();
+  if (domainId) {
+    qs.set("domain_id", String(domainId));
+  }
+  const query = qs.toString();
+  return request(`/api/v1/console/appearance/slots${query ? `?${query}` : ""}`, {
+    cache: "no-store",
+  });
+}
 
 export async function listAppearanceThemes(): Promise<{
   themes: AppearanceThemeSummary[];

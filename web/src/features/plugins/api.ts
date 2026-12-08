@@ -1,0 +1,345 @@
+import { request } from "@/lib/api/client";
+import {
+  extractCatalogPluginEntries,
+  type CapabilityProviderRecord,
+  type CatalogPluginEntry,
+  type CatalogSourceRecord,
+  type CatalogUpdateRecord,
+  type DomainItem,
+  type ExtendedPluginRecord,
+  type HookStageSafeMode,
+  type PluginActionResult,
+  type PluginConfigResponse,
+  type PluginPackageVersion,
+  type TrustedPublisherRecord,
+  type UpgradePreflightReport,
+} from "./types";
+
+export async function listPlugins(): Promise<{
+  plugins: ExtendedPluginRecord[];
+  devMode: boolean;
+}> {
+  const res = await request<
+    | { plugins?: ExtendedPluginRecord[]; dev_mode?: boolean }
+    | ExtendedPluginRecord[]
+  >("/api/open/v1/plugins", { cache: "no-store" });
+  const plugins = Array.isArray(res) ? res : (res.plugins ?? []);
+  const devMode = Array.isArray(res) ? false : Boolean(res.dev_mode);
+  return { plugins, devMode };
+}
+
+export async function listSafeMode(): Promise<HookStageSafeMode[]> {
+  const res = await request<
+    { stages?: HookStageSafeMode[] } | HookStageSafeMode[]
+  >("/api/open/v1/plugins/safe-mode", { cache: "no-store" });
+  return Array.isArray(res) ? res : (res.stages ?? []);
+}
+
+export async function ackSafeMode(
+  stage: string,
+  stepUpToken: string,
+): Promise<void> {
+  await request(
+    `/api/open/v1/plugins/safe-mode/${encodeURIComponent(stage)}/ack`,
+    {
+      method: "POST",
+      headers: { "X-UrMail-Step-Up": stepUpToken },
+      body: {},
+    },
+  );
+}
+
+export async function listCatalogEntries(
+  kind = "plugin",
+): Promise<CatalogPluginEntry[]> {
+  const res = await request<
+    | CatalogPluginEntry[]
+    | { entries?: CatalogPluginEntry[]; items?: CatalogPluginEntry[] }
+  >(`/api/open/v1/catalog/entries?kind=${encodeURIComponent(kind)}`, {
+    cache: "no-store",
+  });
+  return extractCatalogPluginEntries(res);
+}
+
+export async function listCatalogUpdates(): Promise<CatalogUpdateRecord[]> {
+  const res = await request<
+    { updates?: CatalogUpdateRecord[] } | CatalogUpdateRecord[]
+  >("/api/open/v1/plugins/catalog-updates", { cache: "no-store" });
+  return Array.isArray(res) ? res : (res.updates ?? []);
+}
+
+export async function installFromCatalog(payload: {
+  id: string;
+  version?: string;
+  source_id?: number | string;
+  stepUpToken?: string;
+}): Promise<void> {
+  const { stepUpToken, ...body } = payload;
+  await request("/api/open/v1/plugins/install-from-catalog", {
+    method: "POST",
+    ...(stepUpToken ? { headers: { "X-UrMail-Step-Up": stepUpToken } } : {}),
+    body,
+  });
+}
+
+export async function upgradePluginFromCatalog(pid: string): Promise<void> {
+  await request(
+    `/api/open/v1/plugins/${encodeURIComponent(pid)}/upgrade-from-catalog`,
+    {
+      method: "POST",
+      body: {},
+    },
+  );
+}
+
+export async function uploadPluginPackage(
+  packageB64: string,
+  stepUpToken: string,
+): Promise<void> {
+  await request("/api/open/v1/plugins", {
+    method: "POST",
+    headers: { "X-UrMail-Step-Up": stepUpToken },
+    body: { package_b64: packageB64 },
+  });
+}
+
+export async function enablePlugin(
+  pid: string,
+  stepUpToken: string,
+  payload?: { approved_scopes?: string[]; approved_hosts?: string[] },
+): Promise<void> {
+  await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/enable`, {
+    method: "POST",
+    headers: { "X-UrMail-Step-Up": stepUpToken },
+    body: payload ?? {},
+  });
+}
+
+export async function disablePlugin(pid: string): Promise<void> {
+  await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/disable`, {
+    method: "POST",
+  });
+}
+
+export async function uninstallPlugin(
+  pid: string,
+  stepUpToken: string,
+): Promise<void> {
+  await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}`, {
+    method: "DELETE",
+    headers: { "X-UrMail-Step-Up": stepUpToken },
+  });
+}
+
+export async function setPluginAutoUpdate(
+  pid: string,
+  autoUpdate: boolean,
+): Promise<void> {
+  await request(
+    `/api/open/v1/plugins/${encodeURIComponent(pid)}/auto-update`,
+    {
+      method: "POST",
+      body: { auto_update: autoUpdate },
+    },
+  );
+}
+
+export async function getPluginConfig(
+  pid: string,
+): Promise<PluginConfigResponse> {
+  return request<PluginConfigResponse>(
+    `/api/open/v1/plugins/${encodeURIComponent(pid)}/config`,
+    { cache: "no-store" },
+  );
+}
+
+export async function savePluginConfig(
+  pid: string,
+  config: Record<string, unknown>,
+): Promise<void> {
+  await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/config`, {
+    method: "PUT",
+    body: config,
+  });
+}
+
+export async function runPluginAction(
+  pid: string,
+  actionId: string,
+): Promise<PluginActionResult & { error?: string }> {
+  return request<PluginActionResult & { error?: string }>(
+    `/api/open/v1/plugins/${encodeURIComponent(pid)}/actions/${encodeURIComponent(actionId)}`,
+    { method: "POST" },
+  );
+}
+
+export async function setPluginDomainScope(
+  pid: string,
+  domainScope: "all" | "selected",
+  domainIds: number[],
+): Promise<void> {
+  await request(
+    `/api/open/v1/plugins/${encodeURIComponent(pid)}/domain-scope`,
+    {
+      method: "PUT",
+      body: {
+        domain_scope: domainScope,
+        domain_ids: domainIds,
+      },
+    },
+  );
+}
+
+export async function listPluginPackages(
+  pid: string,
+): Promise<PluginPackageVersion[]> {
+  const res = await request<
+    { packages?: PluginPackageVersion[] } | PluginPackageVersion[]
+  >(`/api/open/v1/plugins/${encodeURIComponent(pid)}/packages`, {
+    cache: "no-store",
+  });
+  return Array.isArray(res) ? res : (res.packages ?? []);
+}
+
+export async function rollbackPlugin(
+  pid: string,
+  version: string,
+): Promise<void> {
+  await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/rollback`, {
+    method: "POST",
+    body: { version },
+  });
+}
+
+export async function restorePlugin(
+  pid: string,
+  options?: { approveExpanded?: boolean; stepUpToken?: string },
+): Promise<void> {
+  await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/restore`, {
+    method: "POST",
+    ...(options?.stepUpToken
+      ? { headers: { "X-UrMail-Step-Up": options.stepUpToken } }
+      : {}),
+    body: options?.approveExpanded ? { approve_expanded: true } : {},
+  });
+}
+
+export async function listCatalogSources(): Promise<CatalogSourceRecord[]> {
+  const res = await request<
+    { sources?: CatalogSourceRecord[] } | CatalogSourceRecord[]
+  >("/api/open/v1/plugins/catalog-sources", { cache: "no-store" });
+  return Array.isArray(res) ? res : (res.sources ?? []);
+}
+
+export async function addCatalogSource(
+  payload: {
+    name: string;
+    index_url: string;
+    publisher: string;
+    public_key_b64: string;
+  },
+  stepUpToken: string,
+): Promise<void> {
+  await request("/api/open/v1/plugins/catalog-sources", {
+    method: "POST",
+    headers: { "X-UrMail-Step-Up": stepUpToken },
+    body: payload,
+  });
+}
+
+export async function syncCatalogSource(id: string | number): Promise<void> {
+  await request(
+    `/api/open/v1/plugins/catalog-sources/${encodeURIComponent(String(id))}/sync`,
+    {
+      method: "POST",
+      body: {},
+    },
+  );
+}
+
+export async function deleteCatalogSource(
+  id: string | number,
+  stepUpToken: string,
+): Promise<void> {
+  await request(
+    `/api/open/v1/plugins/catalog-sources/${encodeURIComponent(String(id))}`,
+    {
+      method: "DELETE",
+      headers: { "X-UrMail-Step-Up": stepUpToken },
+    },
+  );
+}
+
+export async function listTrustedPublishers(): Promise<
+  TrustedPublisherRecord[]
+> {
+  const res = await request<
+    { publishers?: TrustedPublisherRecord[] } | TrustedPublisherRecord[]
+  >("/api/open/v1/plugins/trusted-publishers", { cache: "no-store" });
+  return Array.isArray(res) ? res : (res.publishers ?? []);
+}
+
+export async function addTrustedPublisher(
+  payload: { publisher: string; public_key_b64: string },
+  stepUpToken: string,
+): Promise<void> {
+  await request("/api/open/v1/plugins/trusted-publishers", {
+    method: "POST",
+    headers: { "X-UrMail-Step-Up": stepUpToken },
+    body: payload,
+  });
+}
+
+export async function revokeTrustedPublisher(
+  publisher: string,
+  stepUpToken: string,
+): Promise<void> {
+  await request(
+    `/api/open/v1/plugins/trusted-publishers/${encodeURIComponent(publisher)}/revoke`,
+    {
+      method: "POST",
+      headers: { "X-UrMail-Step-Up": stepUpToken },
+      body: {},
+    },
+  );
+}
+
+export async function listCapabilities(): Promise<CapabilityProviderRecord[]> {
+  const res = await request<
+    { capabilities?: CapabilityProviderRecord[] } | CapabilityProviderRecord[]
+  >("/api/open/v1/plugins/capabilities", { cache: "no-store" });
+  return Array.isArray(res) ? res : (res.capabilities ?? []);
+}
+
+export async function setDefaultCapability(
+  capability: string,
+  pluginId: string,
+): Promise<void> {
+  await request(
+    `/api/open/v1/plugins/capabilities/${encodeURIComponent(capability)}/default`,
+    {
+      method: "PUT",
+      body: { plugin_id: pluginId },
+    },
+  );
+}
+
+export async function runUpgradePreflightCheck(
+  targetVersion: string,
+): Promise<UpgradePreflightReport> {
+  return request<UpgradePreflightReport>(
+    "/api/v1/console/system/upgrade-check",
+    {
+      method: "POST",
+      body: { target_version: targetVersion },
+    },
+  );
+}
+
+export async function listDomains(): Promise<DomainItem[]> {
+  const res = await request<{ domains?: DomainItem[] } | DomainItem[]>(
+    "/api/v1/domains?page_size=100",
+    { cache: "no-store" },
+  );
+  return Array.isArray(res) ? res : (res.domains ?? []);
+}

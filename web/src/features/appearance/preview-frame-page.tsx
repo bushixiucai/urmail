@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   FileText,
+  Home,
   Inbox,
+  LogIn,
   Mail,
   PenSquare,
   Search,
@@ -11,7 +13,10 @@ import {
   Trash2,
 } from "lucide-react";
 import "@/features/webmail-next/theme-vellum.css";
-import { applySkinTokensToDocument } from "@/features/webmail-next/theme-tokens";
+import {
+  applySkinTokensToDocument,
+  resolveMergedSkinTokens,
+} from "@/features/webmail-next/theme-tokens";
 import {
   getPreviewSampleData,
   type PreviewFolderId,
@@ -19,6 +24,7 @@ import {
 import type {
   FontStackPreset,
   PreviewFrameSnapshot,
+  PreviewView,
   RadiusPreset,
 } from "./types";
 
@@ -50,56 +56,6 @@ const DEFAULT_SNAPSHOT: PreviewFrameSnapshot = {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function hexToSoftRgba(hex: string, alpha: number): string | null {
-  const normalized = hex.trim();
-  const match = /^#([0-9a-fA-F]{6})$/.exec(normalized);
-  if (!match) return null;
-  const intVal = Number.parseInt(match[1], 16);
-  const r = (intVal >> 16) & 255;
-  const g = (intVal >> 8) & 255;
-  const b = intVal & 255;
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
-
-function buildMergedPreviewTokens(snapshot: PreviewFrameSnapshot): {
-  light: Record<string, unknown>;
-  dark: Record<string, unknown>;
-} {
-  const rawTokens = snapshot.tokens;
-  let baseLight: Record<string, unknown> = {};
-  let baseDark: Record<string, unknown> = {};
-
-  if (isRecord(rawTokens)) {
-    const hasNested = isRecord(rawTokens.light) || isRecord(rawTokens.dark);
-    if (hasNested) {
-      baseLight = isRecord(rawTokens.light) ? { ...rawTokens.light } : {};
-      baseDark = isRecord(rawTokens.dark) ? { ...rawTokens.dark } : {};
-    } else {
-      baseLight = { ...rawTokens };
-    }
-  }
-
-  const lightPrimary = snapshot.identity.primary_color_light?.trim();
-  if (lightPrimary) {
-    baseLight["--brand-primary"] = lightPrimary;
-    const soft = hexToSoftRgba(lightPrimary, 0.12);
-    if (soft) {
-      baseLight["--vellum-brand-soft"] = soft;
-    }
-  }
-
-  const darkPrimary = snapshot.identity.primary_color_dark?.trim();
-  if (darkPrimary) {
-    baseDark["--brand-primary"] = darkPrimary;
-    const soft = hexToSoftRgba(darkPrimary, 0.18);
-    if (soft) {
-      baseDark["--vellum-brand-soft"] = soft;
-    }
-  }
-
-  return { light: baseLight, dark: baseDark };
 }
 
 function getContrastForeground(hex: unknown): string | null {
@@ -192,9 +148,11 @@ function folderIcon(id: PreviewFolderId) {
 }
 
 export function PreviewFramePage() {
-  const { i18n } = useTranslation();
+  const { i18n, t } = useTranslation();
   const [snapshot, setSnapshot] =
     useState<PreviewFrameSnapshot>(DEFAULT_SNAPSHOT);
+  const [localViewOverride, setLocalViewOverride] =
+    useState<PreviewView | null>(null);
   const [selectedEmailId, setSelectedEmailId] = useState<string>("sample-1");
   const [activeFolder, setActiveFolder] = useState<PreviewFolderId>("inbox");
 
@@ -204,6 +162,7 @@ export function PreviewFramePage() {
       const data = event.data;
       if (!isRecord(data) || data.type !== "urmail:appearance-preview") return;
       setSnapshot(data as unknown as PreviewFrameSnapshot);
+      setLocalViewOverride(null);
     };
 
     window.addEventListener("message", handleMessage);
@@ -226,13 +185,23 @@ export function PreviewFramePage() {
   }, [snapshot.colorMode]);
 
   const mergedTokens = useMemo(
-    () => buildMergedPreviewTokens(snapshot),
+    () =>
+      resolveMergedSkinTokens({
+        baseTokens: snapshot.tokens,
+        styleVariations: snapshot.styleVariations,
+        activeStyleVariation: snapshot.options.style_variation,
+        tokenBindings: snapshot.tokenBindings,
+        customOptions: snapshot.options.custom,
+        identity: snapshot.identity,
+      }),
     [snapshot],
   );
 
   useEffect(() => {
     return applySkinTokensToDocument(mergedTokens, "urmail-preview-tokens");
   }, [mergedTokens]);
+
+  const activeView = localViewOverride ?? snapshot.view;
 
   const activeTokens =
     snapshot.colorMode === "dark" ? mergedTokens.dark : mergedTokens.light;
@@ -267,7 +236,74 @@ export function PreviewFramePage() {
     ? "max-w-[390px] mx-auto w-full border-x"
     : "w-full";
 
-  if (snapshot.view === "login") {
+  const previewTabsBar = (
+    <div
+      data-testid="preview-frame-view-tabs"
+      className="fixed bottom-3 right-3 z-20 flex items-center gap-1 rounded-full border px-1.5 py-1 shadow-md backdrop-blur-sm"
+      style={{
+        backgroundColor: "var(--vellum-surface)",
+        borderColor: "var(--vellum-border)",
+      }}
+    >
+      {(
+        [
+          {
+            id: "home",
+            icon: Home,
+            label: t("appearance.customizer.preview_home", {
+              defaultValue: "首页",
+            }),
+          },
+          {
+            id: "mail",
+            icon: Mail,
+            label: t("appearance.customizer.preview_mail", {
+              defaultValue: "邮件",
+            }),
+          },
+          {
+            id: "compose",
+            icon: PenSquare,
+            label: t("appearance.customizer.preview_compose", {
+              defaultValue: "写信",
+            }),
+          },
+          {
+            id: "login",
+            icon: LogIn,
+            label: t("appearance.customizer.preview_login", {
+              defaultValue: "登录",
+            }),
+          },
+        ] as const
+      ).map((tab) => {
+        const Icon = tab.icon;
+        const isCurrent =
+          tab.id === "mail"
+            ? activeView === "mail" || activeView === "webmail"
+            : activeView === tab.id;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setLocalViewOverride(tab.id)}
+            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer"
+            style={{
+              backgroundColor: isCurrent
+                ? "var(--brand-primary)"
+                : "transparent",
+              color: isCurrent ? ctaForeground : "var(--vellum-ink-secondary)",
+            }}
+          >
+            <Icon className="h-3 w-3" />
+            <span>{tab.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  if (activeView === "login") {
     const loginBg = snapshot.options.login_background;
     const taglineObj = snapshot.options.login_tagline;
     const tagline =
@@ -383,6 +419,7 @@ export function PreviewFramePage() {
             </button>
           </div>
         </div>
+        {previewTabsBar}
       </div>
     );
   }
@@ -390,7 +427,7 @@ export function PreviewFramePage() {
   return (
     <div
       data-testid="preview-frame-root"
-      data-view="webmail"
+      data-view={activeView}
       data-viewport={snapshot.viewport}
       data-color-mode={snapshot.colorMode}
       data-layout-sidebar={sidebarMode}
@@ -551,130 +588,276 @@ export function PreviewFramePage() {
         )}
 
         <div
-          className={`flex-1 min-w-0 grid ${
-            isMobile ? "grid-cols-1" : "grid-cols-12"
+          className={`flex-1 min-w-0 ${
+            activeView === "home" || activeView === "compose"
+              ? "overflow-y-auto p-5"
+              : `grid ${isMobile ? "grid-cols-1" : "grid-cols-12"}`
           }`}
         >
-          <div
-            className={`${
-              isMobile ? "col-span-1" : "col-span-5 border-r"
-            } overflow-y-auto ${listRowMode === "card" ? "p-2 space-y-1.5" : "divide-y"}`}
-            style={{ borderColor: "var(--vellum-border)" }}
-          >
-            {sample.emails.map((email) => {
-              const selected = email.id === selectedEmail.id;
-              return (
-                <button
-                  key={email.id}
-                  type="button"
-                  onClick={() => setSelectedEmailId(email.id)}
-                  className={`w-full text-left transition-colors ${
-                    listRowMode === "compact"
-                      ? "px-3 py-2"
-                      : listRowMode === "card"
-                        ? "p-3 border"
-                        : "px-3.5 py-3"
-                  }`}
-                  style={{
-                    borderRadius:
-                      listRowMode === "card" ? radiusCss : undefined,
-                    borderColor: "var(--vellum-border)",
-                    borderLeft: selected
-                      ? "3px solid var(--brand-primary)"
-                      : undefined,
-                    backgroundColor: selected
-                      ? "var(--vellum-brand-soft)"
-                      : "var(--vellum-surface)",
-                  }}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      {email.unread && (
-                        <span
-                          className="h-2 w-2 rounded-full shrink-0"
-                          style={{
-                            backgroundColor: "var(--brand-primary)",
-                          }}
-                        />
-                      )}
-                      <span
-                        className={`text-xs truncate ${
-                          email.unread ? "font-semibold" : "font-medium"
-                        }`}
-                      >
-                        {email.senderName}
-                      </span>
+          {activeView === "home" ? (
+            <div className="max-w-3xl mx-auto space-y-4">
+              <div
+                className="border p-4"
+                style={{
+                  borderRadius: radiusCss,
+                  borderColor: "var(--vellum-border)",
+                  backgroundColor: "var(--vellum-surface)",
+                }}
+              >
+                <h2 className="text-base font-semibold">
+                  {t("appearance.customizer.preview_home_greeting", {
+                    defaultValue: "欢迎回到 {{site}}",
+                    site: siteName,
+                  })}
+                </h2>
+                <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1">
+                  {t("appearance.customizer.preview_home_summary", {
+                    defaultValue: "今日有 3 封未读邮件与 2 项待处理日程。",
+                  })}
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {sample.folders.slice(0, 3).map((folder) => (
+                  <div
+                    key={folder.id}
+                    className="border p-3"
+                    style={{
+                      borderRadius: radiusCss,
+                      borderColor: "var(--vellum-border)",
+                      backgroundColor: "var(--vellum-surface)",
+                    }}
+                  >
+                    <div className="text-xs text-[var(--vellum-ink-secondary)]">
+                      {folder.label}
+                    </div>
+                    <div
+                      className="text-lg font-semibold mt-1"
+                      style={{ color: "var(--brand-primary)" }}
+                    >
+                      {folder.unreadCount ?? 0}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div
+                className="border divide-y"
+                style={{
+                  borderRadius: radiusCss,
+                  borderColor: "var(--vellum-border)",
+                  backgroundColor: "var(--vellum-surface)",
+                }}
+              >
+                {sample.emails.slice(0, 3).map((email) => (
+                  <div
+                    key={email.id}
+                    className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium truncate">
+                        {email.subject}
+                      </div>
+                      <div className="text-[11px] text-[var(--vellum-ink-secondary)] truncate">
+                        {email.senderName} · {email.snippet}
+                      </div>
                     </div>
                     <span className="text-[11px] shrink-0 text-[var(--vellum-ink-secondary)]">
                       {email.time}
                     </span>
                   </div>
-                  <div
-                    className={`text-xs truncate mt-0.5 ${
-                      email.unread ? "font-semibold" : ""
-                    }`}
-                  >
-                    {email.subject}
-                  </div>
-                  {listRowMode !== "compact" && (
-                    <div className="text-[11px] text-[var(--vellum-ink-secondary)] line-clamp-1 mt-0.5">
-                      {email.snippet}
-                    </div>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {!isMobile && (
-            <main
-              className={`col-span-7 overflow-y-auto ${
-                readingPaneMode === "card" ? "p-3" : "p-5"
+                ))}
+              </div>
+            </div>
+          ) : activeView === "compose" ? (
+            <div
+              className={`border shadow-sm overflow-hidden flex flex-col ${
+                composeMode === "fullscreen"
+                  ? "w-full min-h-[420px]"
+                  : composeMode === "modal"
+                    ? "max-w-xl mx-auto mt-4"
+                    : "max-w-lg ml-auto mt-8"
               }`}
               style={{
-                backgroundColor:
-                  readingPaneMode === "card"
-                    ? "var(--vellum-surface-muted)"
-                    : "var(--vellum-surface)",
+                borderRadius: radiusCss,
+                borderColor: "var(--vellum-border)",
+                backgroundColor: "var(--vellum-surface)",
               }}
             >
-              <article
-                className={
-                  readingPaneMode === "card" ? "border p-4 shadow-sm" : ""
-                }
-                style={
-                  readingPaneMode === "card"
-                    ? {
-                        borderRadius: radiusCss,
-                        borderColor: "var(--vellum-border)",
-                        backgroundColor: "var(--vellum-surface)",
-                      }
-                    : undefined
-                }
+              <div
+                className="px-4 py-2.5 border-b flex items-center justify-between text-xs font-semibold"
+                style={{
+                  borderColor: "var(--vellum-border)",
+                  backgroundColor: "var(--vellum-surface-muted)",
+                }}
               >
-                <h2 className="text-base font-semibold leading-snug">
-                  {selectedEmail.subject}
-                </h2>
+                <span>{sample.composeLabel}</span>
+                <span className="text-[11px] font-normal text-[var(--vellum-ink-secondary)]">
+                  {composeMode}
+                </span>
+              </div>
+              <div className="p-4 space-y-3 text-xs">
                 <div
-                  className="mt-2 flex items-center justify-between text-xs text-[var(--vellum-ink-secondary)] border-b pb-3"
+                  className="border-b pb-2 flex items-center gap-2"
                   style={{ borderColor: "var(--vellum-border)" }}
                 >
-                  <span>
-                    {selectedEmail.senderName} &lt;{selectedEmail.senderEmail}
-                    &gt;
+                  <span className="text-[var(--vellum-ink-secondary)] w-12">
+                    To:
                   </span>
-                  <span>{selectedEmail.time}</span>
+                  <span>team@example.com</span>
                 </div>
-                <div className="mt-4 space-y-3 text-xs leading-relaxed">
-                  {selectedEmail.bodyParagraphs.map((paragraph, index) => (
-                    <p key={index}>{paragraph}</p>
-                  ))}
+                <div
+                  className="border-b pb-2 flex items-center gap-2"
+                  style={{ borderColor: "var(--vellum-border)" }}
+                >
+                  <span className="text-[var(--vellum-ink-secondary)] w-12">
+                    Subject:
+                  </span>
+                  <span className="font-medium">
+                    {sample.emails[0]?.subject}
+                  </span>
                 </div>
-              </article>
-            </main>
+                <p className="min-h-[140px] text-[var(--vellum-ink-secondary)] leading-relaxed">
+                  {sample.emails[0]?.bodyParagraphs[0]}
+                </p>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    className="px-4 py-1.5 text-xs font-medium"
+                    style={{
+                      backgroundColor: "var(--brand-primary)",
+                      color: ctaForeground,
+                      borderRadius: radiusCss,
+                    }}
+                  >
+                    {t("action.send", { defaultValue: "发送" })}
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div
+                className={`${
+                  isMobile ? "col-span-1" : "col-span-5 border-r"
+                } overflow-y-auto ${listRowMode === "card" ? "p-2 space-y-1.5" : "divide-y"}`}
+                style={{ borderColor: "var(--vellum-border)" }}
+              >
+                {sample.emails.map((email) => {
+                  const selected = email.id === selectedEmail.id;
+                  return (
+                    <button
+                      key={email.id}
+                      type="button"
+                      onClick={() => setSelectedEmailId(email.id)}
+                      className={`w-full text-left transition-colors ${
+                        listRowMode === "compact"
+                          ? "px-3 py-2"
+                          : listRowMode === "card"
+                            ? "p-3 border"
+                            : "px-3.5 py-3"
+                      }`}
+                      style={{
+                        borderRadius:
+                          listRowMode === "card" ? radiusCss : undefined,
+                        borderColor: "var(--vellum-border)",
+                        borderLeft: selected
+                          ? "3px solid var(--brand-primary)"
+                          : undefined,
+                        backgroundColor: selected
+                          ? "var(--vellum-brand-soft)"
+                          : "var(--vellum-surface)",
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {email.unread && (
+                            <span
+                              className="h-2 w-2 rounded-full shrink-0"
+                              style={{
+                                backgroundColor: "var(--brand-primary)",
+                              }}
+                            />
+                          )}
+                          <span
+                            className={`text-xs truncate ${
+                              email.unread ? "font-semibold" : "font-medium"
+                            }`}
+                          >
+                            {email.senderName}
+                          </span>
+                        </div>
+                        <span className="text-[11px] shrink-0 text-[var(--vellum-ink-secondary)]">
+                          {email.time}
+                        </span>
+                      </div>
+                      <div
+                        className={`text-xs truncate mt-0.5 ${
+                          email.unread ? "font-semibold" : ""
+                        }`}
+                      >
+                        {email.subject}
+                      </div>
+                      {listRowMode !== "compact" && (
+                        <div className="text-[11px] text-[var(--vellum-ink-secondary)] line-clamp-1 mt-0.5">
+                          {email.snippet}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {!isMobile && (
+                <main
+                  className={`col-span-7 overflow-y-auto ${
+                    readingPaneMode === "card" ? "p-3" : "p-5"
+                  }`}
+                  style={{
+                    backgroundColor:
+                      readingPaneMode === "card"
+                        ? "var(--vellum-surface-muted)"
+                        : "var(--vellum-surface)",
+                  }}
+                >
+                  <article
+                    className={
+                      readingPaneMode === "card" ? "border p-4 shadow-sm" : ""
+                    }
+                    style={
+                      readingPaneMode === "card"
+                        ? {
+                            borderRadius: radiusCss,
+                            borderColor: "var(--vellum-border)",
+                            backgroundColor: "var(--vellum-surface)",
+                          }
+                        : undefined
+                    }
+                  >
+                    <h2 className="text-base font-semibold leading-snug">
+                      {selectedEmail.subject}
+                    </h2>
+                    <div
+                      className="mt-2 flex items-center justify-between text-xs text-[var(--vellum-ink-secondary)] border-b pb-3"
+                      style={{ borderColor: "var(--vellum-border)" }}
+                    >
+                      <span>
+                        {selectedEmail.senderName} &lt;
+                        {selectedEmail.senderEmail}&gt;
+                      </span>
+                      <span>{selectedEmail.time}</span>
+                    </div>
+                    <div className="mt-4 space-y-3 text-xs leading-relaxed">
+                      {selectedEmail.bodyParagraphs.map((paragraph, index) => (
+                        <p key={index}>{paragraph}</p>
+                      ))}
+                    </div>
+                  </article>
+                </main>
+              )}
+            </>
           )}
         </div>
       </div>
+      {previewTabsBar}
     </div>
   );
 }

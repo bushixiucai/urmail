@@ -43,7 +43,119 @@ export interface LoginTagline {
   en?: string;
 }
 
+export interface ThemeStyleVariation {
+  id: string;
+  name: string;
+  name_i18n?: Record<string, string>;
+  description?: string;
+  tokens: {
+    light?: Record<string, string>;
+    dark?: Record<string, string>;
+    [key: string]: unknown;
+  };
+  default_options?: Record<string, unknown>;
+  swatches?: string[];
+}
+
+export interface ThemeTokenBinding {
+  css_var?: string;
+  light?: string;
+  dark?: string;
+  unit?: string;
+}
+
+export interface AppearanceSlotPluginEntry {
+  plugin_id: string;
+  plugin_name: string;
+  version: string;
+  slot_id?: string;
+  slot: string;
+  kind?: string;
+  label_key?: string;
+  title_key?: string;
+  icon?: string;
+  path?: string;
+  iframe_url?: string;
+}
+
+export interface AppearanceSlotsResponse {
+  theme_id: string;
+  supported_ui_slots: string[];
+  slots: Record<string, AppearanceSlotPluginEntry[]>;
+}
+
+export interface LoginBgPreset {
+  id: string;
+  labelKey: string;
+  defaultLabel: string;
+  type: "solid" | "gradient";
+  value: string;
+}
+
+export const LOGIN_BG_SOLID_PRESETS: LoginBgPreset[] = [
+  {
+    id: "vellum-ground",
+    labelKey: "appearance.customizer.bg_preset_vellum",
+    defaultLabel: "Vellum",
+    type: "solid",
+    value: "#faf8f5",
+  },
+  {
+    id: "slate-mist",
+    labelKey: "appearance.customizer.bg_preset_slate",
+    defaultLabel: "Slate",
+    type: "solid",
+    value: "#f1f5f9",
+  },
+  {
+    id: "midnight-ink",
+    labelKey: "appearance.customizer.bg_preset_midnight",
+    defaultLabel: "Midnight",
+    type: "solid",
+    value: "#0f172a",
+  },
+  {
+    id: "forest-deep",
+    labelKey: "appearance.customizer.bg_preset_forest",
+    defaultLabel: "Forest",
+    type: "solid",
+    value: "#064e3b",
+  },
+];
+
+export const LOGIN_BG_GRADIENT_PRESETS: LoginBgPreset[] = [
+  {
+    id: "dawn-paper",
+    labelKey: "appearance.customizer.bg_preset_dawn",
+    defaultLabel: "Dawn",
+    type: "gradient",
+    value: "linear-gradient(135deg, #faf8f5 0%, #e7e5e4 100%)",
+  },
+  {
+    id: "ocean-breeze",
+    labelKey: "appearance.customizer.bg_preset_ocean",
+    defaultLabel: "Ocean",
+    type: "gradient",
+    value: "linear-gradient(135deg, #eff6ff 0%, #dbeafe 50%, #e0e7ff 100%)",
+  },
+  {
+    id: "dusk-slate",
+    labelKey: "appearance.customizer.bg_preset_dusk",
+    defaultLabel: "Dusk",
+    type: "gradient",
+    value: "linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #334155 100%)",
+  },
+  {
+    id: "emerald-aurora",
+    labelKey: "appearance.customizer.bg_preset_aurora",
+    defaultLabel: "Aurora",
+    type: "gradient",
+    value: "linear-gradient(135deg, #ecfdf5 0%, #d1fae5 50%, #cffafe 100%)",
+  },
+];
+
 export interface ThemeOptionsPayload {
+  style_variation?: string;
   radius?: RadiusPreset;
   font_stack?: FontStackPreset;
   color_mode_default?: ColorModeDefault;
@@ -71,6 +183,9 @@ export interface AppearanceThemeSummary {
     supported_ui_slots?: string[];
     supported_capabilities?: string[];
     config_schema?: Record<string, unknown>;
+    default_options?: Record<string, unknown>;
+    style_variations?: ThemeStyleVariation[];
+    token_bindings?: Record<string, ThemeTokenBinding>;
     compatibility?: {
       webmail_api?: string;
       theme_sdk?: string;
@@ -119,9 +234,16 @@ export interface AppearanceSettingsResponse {
     theme_id: string;
     identity: SiteIdentity;
     options: ThemeOptionsPayload;
+    tokens?: Record<string, unknown>;
+    style_variations?: ThemeStyleVariation[];
+    token_bindings?: Record<string, ThemeTokenBinding>;
+    active_style_variation?: string;
   };
   tokens?: Record<string, unknown>;
   theme_tokens?: Record<string, unknown>;
+  style_variations?: ThemeStyleVariation[];
+  token_bindings?: Record<string, ThemeTokenBinding>;
+  active_style_variation?: string;
 }
 
 export interface SaveAppearanceDraftResponse {
@@ -146,13 +268,17 @@ export interface AppearanceMigrationReport {
   created_at: string;
 }
 
+export type PreviewView = "home" | "mail" | "compose" | "login" | "webmail";
+
 export interface PreviewFrameSnapshot {
   type: "urmail:appearance-preview";
-  view: "webmail" | "login";
+  view: PreviewView;
   colorMode: "light" | "dark";
   viewport: "desktop" | "mobile";
   themeId: string;
   tokens?: Record<string, unknown>;
+  styleVariations?: ThemeStyleVariation[];
+  tokenBindings?: Record<string, ThemeTokenBinding>;
   identity: SiteIdentity;
   options: ThemeOptionsPayload;
 }

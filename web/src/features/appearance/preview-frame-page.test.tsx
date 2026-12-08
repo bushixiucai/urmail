@@ -192,4 +192,62 @@ describe("PreviewFramePage", () => {
     expect(composeBtn.className).not.toContain("text-white");
     expect(composeBtn.style.color).toBe("rgb(15, 23, 42)");
   });
+
+  it("applies styleVariations and tokenBindings and supports home and compose views", () => {
+    render(<PreviewFramePage />);
+
+    const snapshot: PreviewFrameSnapshot = {
+      type: "urmail:appearance-preview",
+      view: "home",
+      colorMode: "light",
+      viewport: "desktop",
+      themeId: "vellum",
+      styleVariations: [
+        {
+          id: "warm-paper",
+          name: "Warm Paper",
+          tokens: {
+            light: { "--vellum-ground": "#faf8f5" },
+          },
+        },
+      ],
+      tokenBindings: {
+        card_radius: { css_var: "--vellum-radius", unit: "px" },
+      },
+      identity: { site_name: "Home Mail" },
+      options: {
+        style_variation: "warm-paper",
+        custom: { card_radius: 14 },
+      },
+    };
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: snapshot,
+        }),
+      );
+    });
+
+    expect(
+      screen.getByTestId("preview-frame-root").getAttribute("data-view"),
+    ).toBe("home");
+    const styleEl = document.getElementById("urmail-preview-tokens");
+    expect(styleEl?.textContent).toContain("--vellum-ground: #faf8f5;");
+    expect(styleEl?.textContent).toContain("--vellum-radius: 14px;");
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: { ...snapshot, view: "compose" },
+        }),
+      );
+    });
+
+    expect(
+      screen.getByTestId("preview-frame-root").getAttribute("data-view"),
+    ).toBe("compose");
+  });
 });

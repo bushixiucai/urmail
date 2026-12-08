@@ -153,7 +153,7 @@ describe("ConsoleLayout", () => {
     expect(header?.textContent).not.toContain("admins.preset_mail_admin");
   });
 
-  it("renders all 5 navigation groups and items for super_admin", () => {
+  it("renders all 6 navigation groups and expandable appearance/plugins items for super_admin", () => {
     authState.admin = {
       role_preset: "super_admin",
       is_super_admin: true,
@@ -166,21 +166,101 @@ describe("ConsoleLayout", () => {
 
     expect(screen.getByText("邮件服务")).toBeTruthy();
     expect(screen.getAllByText("外观").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("插件").length).toBeGreaterThan(0);
     expect(screen.getByText("基础设施")).toBeTruthy();
-    expect(screen.getByText("扩展与安全")).toBeTruthy();
+    expect(screen.getByText("开发者与安全")).toBeTruthy();
+
+    expect(screen.getByText("主题库")).toBeTruthy();
+    expect(screen.getByText("自定义器")).toBeTruthy();
+    expect(screen.getByText("插槽与组件")).toBeTruthy();
+    expect(screen.getByText("已安装插件")).toBeTruthy();
+    expect(screen.getByText("插件目录")).toBeTruthy();
+    expect(screen.getByText("目录源与信任")).toBeTruthy();
+    expect(screen.getByText("能力与升级预检")).toBeTruthy();
 
     expect(screen.getByText("投递与队列")).toBeTruthy();
     expect(screen.getByText("站点与主机")).toBeTruthy();
     expect(screen.getByText("证书与 ACME")).toBeTruthy();
     expect(screen.getByText("备份与恢复")).toBeTruthy();
     expect(screen.getByText("系统设置")).toBeTruthy();
-    expect(screen.getByText("开放平台与插件")).toBeTruthy();
-    expect(screen.getByText("身份与权限")).toBeTruthy();
-    expect(screen.getByText("通知与告警")).toBeTruthy();
+    expect(screen.getByText("开放平台")).toBeTruthy();
+    expect(screen.getByText("管理员与权限")).toBeTruthy();
+    expect(screen.getByText("通知")).toBeTruthy();
     expect(screen.getByText("审计日志")).toBeTruthy();
 
     const workspaceLink = screen.getByRole("link", { name: "工作台" });
     expect(workspaceLink.getAttribute("href")).toBe("/workspace");
+  });
+
+  it("populates domain selector from domains field and renders plugin attention badge and console menus", async () => {
+    authState.admin = {
+      role_preset: "custom",
+      is_super_admin: false,
+      permissions: ["domains:read", "plugins:read", "ai:manage"],
+      domain_scope: "all",
+      allowed_domain_ids: [],
+    };
+
+    vi.mocked(request).mockImplementation(async (url: string) => {
+      if (url.startsWith("/api/v1/domains")) {
+        return {
+          total: 1,
+          domains: [{ id: 7, fqdn: "corp.example", status: "active" }],
+        };
+      }
+      if (url === "/api/open/v1/plugins") {
+        return {
+          plugins: [
+            {
+              id: "urmail-ai",
+              enabled: true,
+              status: "running",
+              manifest: {
+                id: "urmail-ai",
+                name: "urMail AI",
+                console_menus: [
+                  {
+                    id: "ai-settings",
+                    label_key: "plugins.urmail_ai.settings",
+                    path: "/console/plugins/urmail-ai?tab=settings",
+                    permission: "ai:manage",
+                    order: 10,
+                  },
+                  {
+                    id: "ai-secret",
+                    label_key: "plugins.urmail_ai.secret",
+                    path: "/console/plugins/urmail-ai?tab=secret",
+                    permission: "system:manage",
+                    order: 20,
+                  },
+                ],
+              },
+            },
+            {
+              id: "broken-plugin",
+              enabled: false,
+              status: "disabled_incompatible",
+              manifest: { id: "broken-plugin", name: "Broken" },
+            },
+          ],
+        };
+      }
+      if (url === "/api/open/v1/plugins/catalog-updates") {
+        return {
+          updates: [{ id: "urmail-ai", release: { version: "1.2.0" } }],
+        };
+      }
+      return {};
+    });
+
+    renderConsole("/console/plugins");
+
+    await waitFor(() => {
+      expect(screen.getByRole("combobox", { name: "域名上下文" })).toBeTruthy();
+      expect(screen.getByText("urMail AI")).toBeTruthy();
+      expect(screen.getByLabelText("2 项插件待处理")).toBeTruthy();
+    });
+    expect(screen.queryByText("plugins.urmail_ai.secret")).toBeNull();
   });
 
   it("renders system health indicator and global domain selector when domains load", async () => {
@@ -227,16 +307,18 @@ describe("ConsoleLayout", () => {
     expect(breadcrumb.textContent).not.toContain("详情");
   });
 
-  it("supports full-bleed workbench mode", () => {
+  it("supports full-bleed workbench mode by hiding sidebar and header", () => {
     function FullBleedProbe() {
       useConsoleFullBleed(true);
       return <div>Workbench</div>;
     }
 
-    renderConsole("/console/appearance", <FullBleedProbe />);
+    renderConsole("/console/appearance/customize", <FullBleedProbe />);
 
+    expect(document.querySelector("aside")).toBeNull();
+    expect(document.querySelector("header")).toBeNull();
     const main = document.querySelector("main");
     expect(main?.className).toContain("overflow-hidden");
-    expect(main?.className).toContain("h-[calc(100vh-3rem)]");
+    expect(main?.className).toContain("h-screen");
   });
 });

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
   ArrowUpCircle,
   CheckCircle2,
   Download,
+  ExternalLink,
   Palette,
   RefreshCw,
   ShieldAlert,
@@ -229,7 +231,7 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
             })}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="outline"
@@ -241,6 +243,14 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
               className={`h-4 w-4 mr-1.5 ${syncing ? "animate-spin" : ""}`}
             />
             {t("appearance.catalog.sync", { defaultValue: "同步目录" })}
+          </Button>
+          <Button variant="ghost" size="sm" asChild>
+            <Link to="/console/plugins/sources">
+              <ExternalLink className="h-3.5 w-3.5 mr-1.5" />
+              {t("appearance.catalog.manage_sources", {
+                defaultValue: "管理目录源",
+              })}
+            </Link>
           </Button>
         </div>
       </div>

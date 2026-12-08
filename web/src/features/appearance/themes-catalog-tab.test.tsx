@@ -188,11 +188,13 @@ describe("AppearancePage & ThemesCatalogTab", () => {
 
     expect(screen.getByRole("tab", { name: "主题" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "主题目录" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "自定义" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "自定义" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("tab", { name: "主题目录" }));
 
     expect(await screen.findByText("Tokyo Night")).toBeTruthy();
+    const sourcesLink = screen.getByRole("link", { name: "管理目录源" });
+    expect(sourcesLink.getAttribute("href")).toBe("/console/plugins/sources");
     expect(screen.getByText("v1.2.0")).toBeTruthy();
     expect(screen.getAllByText("urmail-official").length).toBeGreaterThan(0);
     expect(screen.getAllByText("兼容").length).toBeGreaterThan(0);
