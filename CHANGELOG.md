@@ -1,35 +1,23 @@
 # 更新日志
 
-本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/bushixiucai/urmail/releases)。
+本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
 ## [Unreleased]
 
-### 新增与架构演进
-- **单平台统一控制台（合并 `/platform` 与 `/console`）**：移除多租户管理、租户切换、视察代入（Assume Tenant）、分销渠道及工单系统，将平台运维与域名邮箱管理收敛至唯一统一控制台 `/console`（保留 `/platform*`、`/admin`、`/support` 等旧路径重定向兼容）。
-- **多管理员生命周期与细粒度 RBAC（`0178_single_platform_rbac`）**：
-  - 新增 `identity.admin_profiles` 与 `identity.admin_domain_scopes`，定义 16 个功能域共 32 项读写权限与 5 套预设角色模板（`super_admin`、`mail_admin`、`ops_admin`、`security_auditor`、`marketing_admin`）。
-  - 支持「全部域名」与「仅限指定域名」双模式按域名隔离，覆盖域名、邮箱、别名、DNS/传输安全与投递队列；后台 `/admins` 支持创建/编辑管理员、重置密码/MFA、强制下线及最后一名活跃超管防自锁保护。
-  - 简化归档与合规授权流程：具备 `archive:content` / `archive:manage` 权限的管理员可直接查阅/导出归档及管理保留策略并全量写入不可篡改审计日志。
-- **Gateway 与 Open API 收敛**：移除 `/api/open/v1/tenants*` 多租户端点，支持细粒度 Scope 授权与 API Key 签发防越权校验。
-- **官方 Telegram Bot 进程外插件与内置市场目录**：新增单平台统一 Bot 配置、Webhook/Long Polling 双模式接入、Dovecot/Postfix/AI 真实桥接、Deep Link 绑定、按需摘要与 Push 2FA 审批。
+## [1.0.0] - 2026-12-08
 
-## [1.0.0] - 2026-12-04
-
-urMail **v1.0.0** 正式版（GA），正式定型 **PostgreSQL 16 + Docker Compose** 单栈交付形态、Vellum Webmail v2 全套邮件/联系人/日历协作体验，以及端到端备份与可观测性体系。
+urMail **v1.0.0** 正式版（GA），正式定型**以邮箱为身份的开源自托管团队工作台**，采用 **PostgreSQL 16 + Docker Compose** 统一交付与运行。
 
 ### 支持范围说明
 - **正式支持**：Docker Compose 单栈部署 + PostgreSQL 16（`install.sh` 全新安装 / `upgrade.sh` 升级）。
-- **实验/内部工具**：SQLite 单引擎模式与 `urmailctl cutover reverse-migrate` 仅作为内部/实验工具保留，不列入 v1.0.0 生产支持范围。
+- **已移除**：彻底移除 SQLite 代码及旧版 `.deb` 打包。
 
-### 核心特性与重构
-- **Docker Compose 一键安装与升级（`install.sh` / `upgrade.sh`）**：统一交付 `urmaild`、`urmail-agent`、`urmail-signer`、`postfix`、`dovecot`、`caddy`、`postgres` 全栈服务及可选 `observability` 监控栈（Prometheus、Alertmanager、Grafana、node-exporter），支持 Cloudflare 自动写解析与 ACME 证书签发。
-- **多租户隔离与品牌白标**：PostgreSQL 行级安全（RLS）双保险隔离、`SET LOCAL` 事务上下文、自定义品牌域名与独立外观配置。
-- **Vellum Webmail v2 与大邮箱性能优化**：
-  - 全新三栏阅读工作台，支持会话线程栈、跨文件夹成员关联（`INBOX`/`Sent`）、草稿持久化保留 `In-Reply-To`、HTML 双层消毒与无脚本隔离 iframe 渲染。
-  - PostgreSQL 会话投影索引（支持 38,000+ 封大型收件箱高速分页与排序），`POST /messages/flags` 与 `POST /selections/:token/apply` 内联同步 PG `FlagDelta`，配合前端默认即时标记已读、非阻塞 HTML DOM 就绪检测与列表/角标乐观更新，消除切信与标已读 `409` 延迟。
-  - 记住邮箱密码锁定时限内跨重启自动恢复会话凭据（sealed `imap_secret`），减少重复解锁打断。
-- **Vellum 联系人与日历工作区**：重构三栏联系人（个人/租户通讯录、部门分组、最近联系人自动补全、去重/合并）与四视图日历（月/周/日/日程，RFC3339 序列化与邮件邀请 RSVP 联动）。
-- **备份、安全与运维门禁**：age 加密本地/异地 S3 备份（含精确 `Content-Length` 与 4 工件完整清单校验）、升级前新鲜完整备份 `preflight` 检查、Postfix 出站退避上限控制、`urmaild-agent` 自定义 `AgentStateRoot` 下 `applied_manifest.json` 回滚路径修复与发布 CI 门禁。
+### 核心特性与架构演进
+- **以邮箱为身份的团队工作台（`/workspace`）**：统一单 SPA，涵盖 Vellum Webmail v2（PostgreSQL 会话投影索引、38,000+ 封大型收件箱高速分页与排序、跨箱会话与双层消毒隔离 iframe 渲染）、四视图日历（月/周/日/日程，CalDAV / ICS / 邮件邀请 RSVP）、组织通讯录与个人联系人（CardDAV）、团队任务与笔记、全局命令面板与工作台首页。
+- **单平台统一管理控制台与细粒度 RBAC（`/console`）**：合并 `/platform` 与 `/console`，移除多租户壳层；新增 `identity.admin_profiles` 与按域名范围隔离（`all` / `selected`）、5 套预设角色模板、最后一名活跃超管防自锁保护、强制 MFA 与敏感操作 Step-Up 认证。
+- **开放平台与多端接入**：`urmail-gateway` 三层认证（Session / `urk_` API Key / `urp_` PAT / OAuth 2.1）、`/api/open/v1` 开放接口、Webhook 与 Outbox、MCP 与 `urmailctl` CLI。
+- **WASM 插件生态（`.urplug`）与可编程主题体系**：单一 `urmail-plugin-host`（wazero）宿主与 Host API、同步协议/认证钩子（`urmail-milter`）、工作台混合 UI 插槽与沙箱桥接、声明式配置、官方目录定时同步/安全自动更新/降级保护/安装向导与批量操作；独立主题 SDK、全屏定制器、登录页皮肤与回滚。
+- **域名、DNS、Caddy 站点与备份可观测性**：统一 DNS 生命周期与服务商凭据库、Caddy 自定义站点托管与统一 ACME 证书管理、age 加密本地/异地 S3 备份与升级前新鲜备份门禁、告警规则与可观测性栈。
 
 ## [1.0.0-rc.1] - 2026-12-04
 
