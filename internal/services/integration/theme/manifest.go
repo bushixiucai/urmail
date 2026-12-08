@@ -49,24 +49,45 @@ type ThemeCompatibilityManifest struct { //nolint:revive // public API type name
 	TestedUpTo    string `json:"tested_up_to,omitempty"`
 }
 
+// ThemeStyleVariation declares a named style preset (palette/tokens/defaults) within a theme.
+type ThemeStyleVariation struct { //nolint:revive // public API type name specified by theme contract
+	ID             string            `json:"id"`
+	Name           string            `json:"name"`
+	NameI18n       map[string]string `json:"name_i18n,omitempty"`
+	Description    string            `json:"description,omitempty"`
+	Tokens         ThemeTokens       `json:"tokens"`
+	DefaultOptions map[string]any    `json:"default_options,omitempty"`
+	Swatches       []string          `json:"swatches,omitempty"`
+}
+
+// ThemeTokenBinding maps a custom option key (options.custom.<key>) to a whitelisted CSS custom property.
+type ThemeTokenBinding struct { //nolint:revive // public API type name specified by theme contract
+	CSSVar string `json:"css_var,omitempty"`
+	Light  string `json:"light,omitempty"`
+	Dark   string `json:"dark,omitempty"`
+	Unit   string `json:"unit,omitempty"`
+}
+
 // ThemeManifest describes a urMail.cn Theme Manifest v1 payload.
 type ThemeManifest struct { //nolint:revive // public API type name specified by theme contract
-	SchemaVersion         int                         `json:"schema_version"`
-	Kind                  string                      `json:"kind"`
-	ThemeType             string                      `json:"theme_type"`
-	ID                    string                      `json:"id"`
-	Name                  string                      `json:"name,omitempty"`
-	Version               string                      `json:"version"`
-	Publisher             string                      `json:"publisher,omitempty"`
-	Description           string                      `json:"description,omitempty"`
-	License               string                      `json:"license,omitempty"`
-	Compatibility         *ThemeCompatibilityManifest `json:"compatibility,omitempty"`
-	Entry                 string                      `json:"entry,omitempty"`
-	SupportedUISlots      []string                    `json:"supported_ui_slots,omitempty"`
-	SupportedCapabilities []string                    `json:"supported_capabilities,omitempty"`
-	CSPConnectSrc         []string                    `json:"csp_connect_src,omitempty"`
-	ConfigSchema          json.RawMessage             `json:"config_schema,omitempty"`
-	DefaultOptions        map[string]any              `json:"default_options,omitempty"`
+	SchemaVersion         int                          `json:"schema_version"`
+	Kind                  string                       `json:"kind"`
+	ThemeType             string                       `json:"theme_type"`
+	ID                    string                       `json:"id"`
+	Name                  string                       `json:"name,omitempty"`
+	Version               string                       `json:"version"`
+	Publisher             string                       `json:"publisher,omitempty"`
+	Description           string                       `json:"description,omitempty"`
+	License               string                       `json:"license,omitempty"`
+	Compatibility         *ThemeCompatibilityManifest  `json:"compatibility,omitempty"`
+	Entry                 string                       `json:"entry,omitempty"`
+	SupportedUISlots      []string                     `json:"supported_ui_slots,omitempty"`
+	SupportedCapabilities []string                     `json:"supported_capabilities,omitempty"`
+	CSPConnectSrc         []string                     `json:"csp_connect_src,omitempty"`
+	ConfigSchema          json.RawMessage              `json:"config_schema,omitempty"`
+	DefaultOptions        map[string]any               `json:"default_options,omitempty"`
+	StyleVariations       []ThemeStyleVariation        `json:"style_variations,omitempty"`
+	TokenBindings         map[string]ThemeTokenBinding `json:"token_bindings,omitempty"`
 }
 
 // ParseThemeManifest decodes and strictly validates a Theme Manifest v1 manifest.json payload.
@@ -143,6 +164,12 @@ func ParseThemeManifest(raw []byte) (ThemeManifest, error) {
 	}
 
 	if err := validateThemeDefaultOptions(m.DefaultOptions); err != nil {
+		return ThemeManifest{}, err
+	}
+	if err := validateAndSanitizeStyleVariations(&m); err != nil {
+		return ThemeManifest{}, err
+	}
+	if err := validateTokenBindings(m.TokenBindings); err != nil {
 		return ThemeManifest{}, err
 	}
 
@@ -247,6 +274,73 @@ var allowedManifestDefaultOptionKeys = map[string]bool{
 	"radius":             true,
 	"font_stack":         true,
 	"layout":             true,
+	"style_variation":    true,
+}
+
+func validateAndSanitizeStyleVariations(m *ThemeManifest) error {
+	if len(m.StyleVariations) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(m.StyleVariations))
+	for i := range m.StyleVariations {
+		v := &m.StyleVariations[i]
+		v.ID = strings.TrimSpace(v.ID)
+		v.Name = strings.TrimSpace(v.Name)
+		if !styleVariationPattern.MatchString(v.ID) {
+			return fmt.Errorf("%w: style_variations[%d].id %q is invalid", ErrInvalidManifest, i, v.ID)
+		}
+		if seen[v.ID] {
+			return fmt.Errorf("%w: duplicate style_variations id %q", ErrInvalidManifest, v.ID)
+		}
+		seen[v.ID] = true
+		if v.Name == "" {
+			return fmt.Errorf("%w: style_variations[%d].name is required", ErrInvalidManifest, i)
+		}
+		rawTokens, err := json.Marshal(v.Tokens)
+		if err != nil {
+			return fmt.Errorf("%w: style_variations[%d].tokens: %w", ErrInvalidManifest, i, err)
+		}
+		parsedTokens, err := ParseThemeTokens(rawTokens)
+		if err != nil {
+			return fmt.Errorf("%w: style_variations[%d].tokens: %w", ErrInvalidManifest, i, err)
+		}
+		v.Tokens = parsedTokens
+
+		if err := validateThemeDefaultOptions(v.DefaultOptions); err != nil {
+			return fmt.Errorf("%w: style_variations[%d]: %w", ErrInvalidManifest, i, err)
+		}
+
+		if len(v.Swatches) > 0 {
+			cleanSwatches := make([]string, 0, len(v.Swatches))
+			for _, sw := range v.Swatches {
+				if safe, ok := sanitizeTokenValue(sw); ok {
+					cleanSwatches = append(cleanSwatches, safe)
+				}
+			}
+			v.Swatches = cleanSwatches
+		}
+	}
+	return nil
+}
+
+func validateTokenBindings(bindings map[string]ThemeTokenBinding) error {
+	for k, b := range bindings {
+		if strings.TrimSpace(k) == "" || len(k) > 64 {
+			return fmt.Errorf("%w: invalid token_bindings key %q", ErrInvalidManifest, k)
+		}
+		if b.CSSVar == "" && b.Light == "" && b.Dark == "" {
+			return fmt.Errorf("%w: token_bindings[%q] must specify css_var, light, or dark", ErrInvalidManifest, k)
+		}
+		for _, cssVar := range []string{b.CSSVar, b.Light, b.Dark} {
+			if cssVar != "" && !tokenNamePattern.MatchString(cssVar) {
+				return fmt.Errorf("%w: token_bindings[%q] invalid CSS var %q", ErrInvalidManifest, k, cssVar)
+			}
+		}
+		if b.Unit != "" && (len(b.Unit) > 8 || strings.ContainsAny(b.Unit, ";{}<> \t\r\n")) {
+			return fmt.Errorf("%w: token_bindings[%q] invalid unit %q", ErrInvalidManifest, k, b.Unit)
+		}
+	}
+	return nil
 }
 
 func validateThemeDefaultOptions(opts map[string]any) error {

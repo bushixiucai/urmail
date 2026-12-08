@@ -558,3 +558,216 @@ func HandleGenericPluginOAuthCallback(c *gin.Context) {
 	}
 	c.Redirect(http.StatusFound, "/workspace/mail?"+q.Encode())
 }
+
+const (
+	renderMetaStage       = "mail.message.render_meta@1"
+	renderMetaBudget      = 800 * time.Millisecond
+	maxRenderMetaRespSize = 1 << 20
+)
+
+// RenderMetaBadge represents a plugin-contributed badge for a message row or header.
+type RenderMetaBadge struct {
+	PluginID string `json:"plugin_id,omitempty"`
+	Label    string `json:"label"`
+	Tone     string `json:"tone,omitempty"`
+	Tooltip  string `json:"tooltip,omitempty"`
+}
+
+// RenderMetaBanner represents a plugin-contributed banner shown above a message body.
+type RenderMetaBanner struct {
+	PluginID string `json:"plugin_id,omitempty"`
+	Title    string `json:"title,omitempty"`
+	Message  string `json:"message"`
+	Tone     string `json:"tone,omitempty"`
+	Action   string `json:"action,omitempty"`
+}
+
+type renderMetaHookResponse struct {
+	plugingo.HookPipelineResponse
+	Badges  []RenderMetaBadge  `json:"badges,omitempty"`
+	Banners []RenderMetaBanner `json:"banners,omitempty"`
+}
+
+type pluginLister interface {
+	ListPlugins(ctx context.Context) ([]plugin.PluginRecord, error)
+}
+
+// HandleRenderMeta serves GET /api/v1/mailbox/plugins/render-meta.
+// It invokes mail.message.render_meta@1 across enabled visible plugins within an 800ms budget
+// and fails open with empty badges/banners on any transport or host error.
+func (h *MailboxPluginBridgeHandler) HandleRenderMeta(c *gin.Context) {
+	sess, ok := middleware.GetMailboxSession(c)
+	if !ok || sess.TenantID <= 0 || sess.MailboxID <= 0 {
+		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
+		return
+	}
+
+	emptyResp := func() {
+		c.JSON(http.StatusOK, gin.H{
+			"badges":  []RenderMetaBadge{},
+			"banners": []RenderMetaBanner{},
+		})
+	}
+
+	ctx, cancel := context.WithTimeout(c.Request.Context(), renderMetaBudget)
+	defer cancel()
+
+	var domainName string
+	var visiblePluginIDs []string
+	if res := h.resolver(); res != nil {
+		pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+		domainID, resolvedDomain, err := res.ResolveMailboxDomain(pctx, sess.MailboxID, sess.Address)
+		if err == nil {
+			domainName = resolvedDomain
+		}
+		if lister, hasList := res.(pluginLister); hasList {
+			records, listErr := lister.ListPlugins(pctx)
+			if listErr == nil {
+				_, deptIDs, groupIDs, _ := resolveMailboxOrgContextFromResolver(pctx, res, sess.TenantID, sess.MailboxID, sess.Address)
+				access := h.accessStore()
+				grantByPlugin := make(map[string]plugin.MailboxPluginGrant)
+				if access != nil {
+					if grants, gErr := access.ListMailboxGrants(pctx, sess.TenantID, sess.MailboxID); gErr == nil {
+						for _, g := range grants {
+							grantByPlugin[g.PluginID] = g
+						}
+					}
+				}
+				for _, rec := range records {
+					if !rec.Enabled || rec.Status == plugin.StatusDisabledIncompatible {
+						continue
+					}
+					if allowed, aErr := res.IsPluginAllowedForDomain(pctx, rec.ID, domainID); aErr != nil || !allowed {
+						continue
+					}
+					if access != nil {
+						policy, polErr := access.GetVisibilityPolicy(pctx, rec.ID)
+						if polErr != nil || !plugin.IsPluginVisibleToMailbox(policy, domainID, deptIDs, groupIDs) {
+							continue
+						}
+						if len(rec.Manifest.DelegatedScopes) > 0 {
+							g, hasGrant := grantByPlugin[rec.ID]
+							if !hasGrant || g.RevokedAt != nil || !g.AddedToWorkspace {
+								continue
+							}
+						}
+					}
+					visiblePluginIDs = append(visiblePluginIDs, rec.ID)
+				}
+				if len(visiblePluginIDs) == 0 {
+					emptyResp()
+					return
+				}
+			}
+		}
+	}
+	if domainName == "" {
+		domainName = domainFromEmail(sess.Address)
+	}
+
+	meta := map[string]any{
+		"tenant_id":  sess.TenantID,
+		"mailbox_id": sess.MailboxID,
+	}
+	if v := strings.TrimSpace(c.Query("message_id")); v != "" {
+		meta["message_id"] = v
+	}
+	if v := strings.TrimSpace(c.Query("folder")); v != "" {
+		meta["folder"] = v
+	}
+	if v := strings.TrimSpace(c.Query("uid")); v != "" {
+		meta["uid"] = v
+	}
+	fromAddr := strings.TrimSpace(c.Query("from"))
+	if fromAddr != "" {
+		meta["from"] = fromAddr
+	}
+	subject := strings.TrimSpace(c.Query("subject"))
+	if subject != "" {
+		meta["subject"] = subject
+	}
+	if len(visiblePluginIDs) > 0 {
+		meta["visible_plugin_ids"] = visiblePluginIDs
+	}
+
+	var headers [][2]string
+	if fromAddr != "" {
+		headers = append(headers, [2]string{"From", fromAddr})
+	}
+	if subject != "" {
+		headers = append(headers, [2]string{"Subject", subject})
+	}
+	if msgID := strings.TrimSpace(c.Query("message_id")); msgID != "" {
+		headers = append(headers, [2]string{"Message-ID", msgID})
+	}
+
+	hookReq := plugingo.HookRequest{
+		Stage:        renderMetaStage,
+		Domain:       domainName,
+		EnvelopeFrom: fromAddr,
+		SASLUser:     sess.Address,
+		Headers:      headers,
+		Metadata:     meta,
+	}
+	payload, err := json.Marshal(hookReq)
+	if err != nil {
+		emptyResp()
+		return
+	}
+
+	targetURL := h.pluginHostBaseURL() + "/_internal/hooks/" + renderMetaStage
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
+	if err != nil {
+		emptyResp()
+		return
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if h.InternalSecret != "" {
+		httpReq.Header.Set("X-Internal-Secret", h.InternalSecret)
+		httpReq.Header.Set("X-Urmail-Internal-Secret", h.InternalSecret)
+	}
+
+	client := h.httpClient()
+	resp, err := client.Do(httpReq) //nolint:gosec // G704: targetURL is operator-configured PluginHostBaseURL.
+	if err != nil {
+		emptyResp()
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		emptyResp()
+		return
+	}
+	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, maxRenderMetaRespSize))
+	if err != nil {
+		emptyResp()
+		return
+	}
+	var hookResp renderMetaHookResponse
+	if err := json.Unmarshal(rawResp, &hookResp); err != nil {
+		emptyResp()
+		return
+	}
+
+	badges := hookResp.Badges
+	if badges == nil {
+		badges = []RenderMetaBadge{}
+	}
+	if len(badges) == 0 && len(hookResp.Tags) > 0 {
+		for _, tag := range hookResp.Tags {
+			if t := strings.TrimSpace(tag); t != "" {
+				badges = append(badges, RenderMetaBadge{Label: t})
+			}
+		}
+	}
+	banners := hookResp.Banners
+	if banners == nil {
+		banners = []RenderMetaBanner{}
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"badges":  badges,
+		"banners": banners,
+	})
+}

@@ -205,18 +205,19 @@ type Outgoing struct {
 	MessageID string
 	Date      time.Time
 	// Raw freezes the exact SMTP DATA bytes before a durable submission intention.
-	Raw         []byte
-	InReplyTo   string
-	References  string
-	From        string
-	ReplyTo     string
-	To          []string
-	Cc          []string
-	Bcc         []string
-	Subject     string
-	Text        string
-	HTML        string
-	Attachments []OutgoingAttachment
+	Raw          []byte
+	InReplyTo    string
+	References   string
+	From         string
+	ReplyTo      string
+	To           []string
+	Cc           []string
+	Bcc          []string
+	Subject      string
+	Text         string
+	HTML         string
+	Attachments  []OutgoingAttachment
+	ExtraHeaders [][2]string
 }
 
 // OutgoingAttachment is a base64-decoded file part for SMTP.

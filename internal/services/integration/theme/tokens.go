@@ -144,3 +144,83 @@ func NormalizeThemeTokensJSON(raw []byte) json.RawMessage {
 	empty, _ := (ThemeTokens{}).MarshalNormalized()
 	return empty
 }
+
+// MergeAndResolveTokens merges theme CSS tokens in precedence order:
+// base tokens.json -> active style_variation tokens -> token_bindings derived from options.custom -> identity.primary_color_*.
+// It returns the canonical {"light":{...},"dark":{...}} JSON and the resolved active style variation ID.
+func MergeAndResolveTokens(baseTokensJSON []byte, manifest ThemeManifest, options ThemeOptionsPayload, identity SiteIdentity) (json.RawMessage, string) {
+	merged, err := ParseThemeTokens(baseTokensJSON)
+	if err != nil {
+		merged = ThemeTokens{
+			Light: map[string]string{},
+			Dark:  map[string]string{},
+		}
+	}
+
+	activeVariation := strings.TrimSpace(options.StyleVariation)
+	if activeVariation == "" && len(manifest.StyleVariations) > 0 {
+		activeVariation = manifest.StyleVariations[0].ID
+	}
+	if activeVariation != "" {
+		for _, v := range manifest.StyleVariations {
+			if v.ID != activeVariation {
+				continue
+			}
+			sanitized := SanitizeThemeTokens(v.Tokens)
+			for k, val := range sanitized.Light {
+				merged.Light[k] = val
+			}
+			for k, val := range sanitized.Dark {
+				merged.Dark[k] = val
+			}
+			break
+		}
+	}
+
+	if len(manifest.TokenBindings) > 0 && len(options.Custom) > 0 {
+		for customKey, binding := range manifest.TokenBindings {
+			rawVal, ok := options.Custom[customKey]
+			if !ok || rawVal == nil {
+				continue
+			}
+			strVal := fmt.Sprint(rawVal)
+			if binding.Unit != "" {
+				switch rawVal.(type) {
+				case int, int64, float64:
+					strVal += binding.Unit
+				}
+			}
+			safeVal, valid := sanitizeTokenValue(strVal)
+			if !valid {
+				continue
+			}
+			if binding.CSSVar != "" && tokenNamePattern.MatchString(binding.CSSVar) {
+				merged.Light[binding.CSSVar] = safeVal
+				merged.Dark[binding.CSSVar] = safeVal
+			}
+			if binding.Light != "" && tokenNamePattern.MatchString(binding.Light) {
+				merged.Light[binding.Light] = safeVal
+			}
+			if binding.Dark != "" && tokenNamePattern.MatchString(binding.Dark) {
+				merged.Dark[binding.Dark] = safeVal
+			}
+		}
+	}
+
+	if identity.PrimaryColorLight != "" {
+		if safe, ok := sanitizeTokenValue(identity.PrimaryColorLight); ok {
+			merged.Light["--brand-primary"] = safe
+		}
+	}
+	if identity.PrimaryColorDark != "" {
+		if safe, ok := sanitizeTokenValue(identity.PrimaryColorDark); ok {
+			merged.Dark["--brand-primary"] = safe
+		}
+	}
+
+	out, mErr := merged.MarshalNormalized()
+	if mErr != nil {
+		return NormalizeThemeTokensJSON(nil), activeVariation
+	}
+	return out, activeVariation
+}

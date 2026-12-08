@@ -58,11 +58,34 @@ export type ThemeTokensPayload =
   | { light: Record<string, string>; dark: Record<string, string> }
   | Record<string, string>;
 
+export interface ThemeStyleVariation {
+  id: string;
+  name: string;
+  name_i18n?: Record<string, string>;
+  description?: string;
+  tokens: {
+    light?: Record<string, string>;
+    dark?: Record<string, string>;
+    [key: string]: unknown;
+  };
+  default_options?: Record<string, unknown>;
+  swatches?: string[];
+}
+
+export interface ThemeTokenBinding {
+  css_var?: string;
+  light?: string;
+  dark?: string;
+  unit?: string;
+}
+
 export interface ThemeBootstrapTheme {
   id: string;
   theme_type: "skin" | "app" | string;
   version: string;
   tokens?: ThemeTokensPayload;
+  style_variations?: ThemeStyleVariation[];
+  token_bindings?: Record<string, ThemeTokenBinding>;
   config?: Record<string, unknown>;
   default_options?: Record<string, unknown>;
   fallback: boolean;

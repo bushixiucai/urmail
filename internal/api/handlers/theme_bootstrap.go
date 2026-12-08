@@ -307,6 +307,8 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 	resolved := h.resolveMailboxTheme(ctx, domainID, forceFallback, previewThemeID)
 
 	uiSlots := make([]ThemeBootstrapUISlot, 0)
+	homeWidgets := make([]gin.H, 0)
+	commandActions := make([]gin.H, 0)
 	capabilities := make(map[string][]string)
 
 	if pStore := h.pluginStore(); pStore != nil {
@@ -372,6 +374,37 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 						ConsentRequired: consentRequired,
 					})
 				}
+				for _, hw := range rec.Manifest.HomeWidgets {
+					homeWidgets = append(homeWidgets, gin.H{
+						"plugin_id":        rec.ID,
+						"id":               hw.ID,
+						"title_key":        hw.TitleKey,
+						"icon":             hw.Icon,
+						"size":             hw.Size,
+						"kind":             hw.Kind,
+						"rpc_path":         hw.RPCPath,
+						"iframe_url":       hw.IframeURL,
+						"path":             hw.Path,
+						"granted":          granted,
+						"consent_required": consentRequired,
+					})
+				}
+				for _, ca := range rec.Manifest.CommandActions {
+					commandActions = append(commandActions, gin.H{
+						"plugin_id":        rec.ID,
+						"id":               ca.ID,
+						"label_key":        ca.LabelKey,
+						"keywords":         ca.Keywords,
+						"icon":             ca.Icon,
+						"shortcut":         ca.Shortcut,
+						"action":           ca.Action,
+						"route":            ca.Route,
+						"rpc_method":       ca.RPCMethod,
+						"rpc_path":         ca.RPCPath,
+						"granted":          granted,
+						"consent_required": consentRequired,
+					})
+				}
 			}
 			if providers, provErr := pStore.ListCapabilityProviders(ctx, "", domainID); provErr == nil {
 				for _, prov := range providers {
@@ -403,15 +436,17 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 		}
 	}
 
+	resolvedManifest := resolveThemeManifest(ctx, tStore, resolved.ID)
 	var manifestOpts theme.ThemeOptionsPayload
 	if len(resolved.DefaultOptions) > 0 {
 		_ = json.Unmarshal(resolved.DefaultOptions, &manifestOpts)
-	} else if tStore != nil && resolved.ID != "" {
-		if rec, err := tStore.GetTheme(ctx, resolved.ID); err == nil {
-			manifestOpts = rec.Manifest.DefaultOptionsPayload()
-		}
+	} else {
+		manifestOpts = resolvedManifest.DefaultOptionsPayload()
 	}
 	options := resolveThemeOptionsWithManifest(ctx, aStore, domainID, resolved.ID, manifestOpts)
+	mergedTokens, activeVariation := theme.MergeAndResolveTokens(resolved.Tokens, resolvedManifest, options, identity)
+	resolved.Tokens = mergedTokens
+
 	allowedThemes := resolveAllowedSkinThemes(ctx, tSvc, ucThemeIDs)
 	userChoice := gin.H{
 		"enabled":           ucEnabled,
@@ -422,13 +457,18 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"theme":            resolved,
-		"identity":         identity,
-		"options":          options,
-		"user_choice":      userChoice,
-		"user_preferences": userPrefs,
-		"ui_slots":         uiSlots,
-		"capabilities":     capabilities,
+		"theme":                  resolved,
+		"identity":               identity,
+		"options":                options,
+		"style_variations":       resolvedManifest.StyleVariations,
+		"token_bindings":         resolvedManifest.TokenBindings,
+		"active_style_variation": activeVariation,
+		"user_choice":            userChoice,
+		"user_preferences":       userPrefs,
+		"ui_slots":               uiSlots,
+		"home_widgets":           homeWidgets,
+		"command_actions":        commandActions,
+		"capabilities":           capabilities,
 	})
 }
 
@@ -578,6 +618,18 @@ func buildResolvedThemeFromRecord(ctx context.Context, tStore theme.Store, rec t
 	}
 }
 
+func resolveThemeManifest(ctx context.Context, tStore theme.Store, themeID string) theme.ThemeManifest {
+	if b, ok := theme.GetBuiltinTheme(themeID); ok {
+		return b.Manifest
+	}
+	if tStore != nil && themeID != "" {
+		if rec, err := tStore.GetTheme(ctx, themeID); err == nil {
+			return rec.Manifest
+		}
+	}
+	return theme.BuiltinVellumManifest()
+}
+
 func resolveAllowedSkinThemes(ctx context.Context, tSvc *theme.Service, ucThemeIDs []string) []UserChoiceThemeItem {
 	items := make([]UserChoiceThemeItem, 0, len(ucThemeIDs))
 	for _, id := range ucThemeIDs {
@@ -657,16 +709,23 @@ func (h *ThemeBootstrapHandler) GetPublicLoginSkin(c *gin.Context) {
 	}
 
 	identity, options, _ := h.resolveAppearance(ctx, domainID, resolved.ID)
+	_, tStore := h.themeServiceAndStore()
+	resolvedManifest := resolveThemeManifest(ctx, tStore, resolved.ID)
+	mergedTokens, activeVariation := theme.MergeAndResolveTokens(tokens, resolvedManifest, options, identity)
+	skin.Tokens = mergedTokens
 
 	c.JSON(http.StatusOK, gin.H{
-		"domain":           resolvedDomain,
-		"skin":             skin,
-		"tokens":           tokens,
-		"brand":            brand,
-		"identity":         identity,
-		"login_background": options.LoginBackground,
-		"login_tagline":    options.LoginTagline,
-		"options":          options,
+		"domain":                 resolvedDomain,
+		"skin":                   skin,
+		"tokens":                 mergedTokens,
+		"style_variations":       resolvedManifest.StyleVariations,
+		"token_bindings":         resolvedManifest.TokenBindings,
+		"active_style_variation": activeVariation,
+		"brand":                  brand,
+		"identity":               identity,
+		"login_background":       options.LoginBackground,
+		"login_tagline":          options.LoginTagline,
+		"options":                options,
 	})
 }
 

@@ -282,3 +282,54 @@ func TestV2EffectiveHostCapabilitiesAndCompatibility(t *testing.T) {
 		t.Fatalf("unexpected v2 EffectiveCompatibility: %+v", compat)
 	}
 }
+
+func TestParseManifestWorkspaceExtensions(t *testing.T) {
+	raw := []byte(`{
+		"schema_version": 3,
+		"id": "workspace-ext",
+		"version": "1.0.0",
+		"compatibility": {"host_abi": "^2.0.0", "host_api": "^1.0.0"},
+		"scopes": ["ops:read"],
+		"events": [],
+		"nav_placement": "rail",
+		"user_settings_schema": {"type": "object", "properties": {"digest": {"type": "boolean"}}},
+		"console_menus": [
+			{"id": "ext-menu", "label_key": "plugin.ext.menu", "icon": "plug", "path": "/console/ext", "permission": "plugins:read", "order": 10}
+		],
+		"command_actions": [
+			{"id": "ext-cmd", "label_key": "plugin.ext.cmd", "keywords": ["ext", "run"], "shortcut": "mod+k", "action": "navigate", "route": "/workspace/ext"}
+		],
+		"home_widgets": [
+			{"id": "ext-widget", "title_key": "plugin.ext.widget", "size": "2x1", "kind": "rpc", "rpc_path": "/summary"}
+		],
+		"config_schema": {}
+	}`)
+	m, err := ParseManifest(raw)
+	if err != nil {
+		t.Fatalf("ParseManifest workspace extensions: %v", err)
+	}
+	if m.NavPlacement != "rail" {
+		t.Fatalf("NavPlacement = %q, want rail", m.NavPlacement)
+	}
+	if len(m.ConsoleMenus) != 1 || m.ConsoleMenus[0].ID != "ext-menu" || m.ConsoleMenus[0].Order != 10 {
+		t.Fatalf("unexpected ConsoleMenus: %+v", m.ConsoleMenus)
+	}
+	if len(m.CommandActions) != 1 || m.CommandActions[0].ID != "ext-cmd" || len(m.CommandActions[0].Keywords) != 2 {
+		t.Fatalf("unexpected CommandActions: %+v", m.CommandActions)
+	}
+	if len(m.HomeWidgets) != 1 || m.HomeWidgets[0].ID != "ext-widget" || m.HomeWidgets[0].RPCPath != "/summary" {
+		t.Fatalf("unexpected HomeWidgets: %+v", m.HomeWidgets)
+	}
+	if len(m.UserSettingsSchema) == 0 {
+		t.Fatal("expected UserSettingsSchema to be populated")
+	}
+
+	badNav := `{"id":"bad-nav","version":"1.0.0","scopes":[],"events":[],"nav_placement":"footer","config_schema":{}}`
+	if _, err := ParseManifest([]byte(badNav)); !errors.Is(err, ErrInvalidManifest) {
+		t.Fatalf("expected ErrInvalidManifest for invalid nav_placement, got %v", err)
+	}
+	badSchema := `{"id":"bad-schema","version":"1.0.0","scopes":[],"events":[],"user_settings_schema":"not-an-object","config_schema":{}}`
+	if _, err := ParseManifest([]byte(badSchema)); !errors.Is(err, ErrInvalidManifest) {
+		t.Fatalf("expected ErrInvalidManifest for invalid user_settings_schema, got %v", err)
+	}
+}

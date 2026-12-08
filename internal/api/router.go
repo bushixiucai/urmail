@@ -229,6 +229,7 @@ func New(opts Options) *gin.Engine {
 	}
 	engine.GET("/_plugin-ui/:plugin_id", themeBootstrapHandler.ProxyPluginUI)
 	engine.GET("/_plugin-ui/:plugin_id/*path", themeBootstrapHandler.ProxyPluginUI)
+	engine.GET("/_plugin-sdk/ui-base.css", handlers.GetPluginSDKUIBaseCSS)
 
 	themePreviewKey := []byte(firstNonEmptyEnv("URMAIL_PLUGIN_INTERNAL_SECRET"))
 	if len(themePreviewKey) == 0 {
@@ -367,6 +368,10 @@ func New(opts Options) *gin.Engine {
 	if strings.TrimSpace(opts.MyHostname) != "" {
 		loopbackPolicy = &certs.LoopbackCertificatePolicy{ServerName: opts.MyHostname, SkipVerification: true}
 	}
+	pluginHookSecret := strings.TrimSpace(opts.PluginInternalSecret)
+	if pluginHookSecret == "" {
+		pluginHookSecret = strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))
+	}
 	mailboxNative := &handlers.MailboxNativeHandler{
 		MailHost:            opts.MyHostname,
 		StorageRoot:         opts.StorageRoot,
@@ -384,6 +389,7 @@ func New(opts Options) *gin.Engine {
 		MaySend:             handlers.MailAllowed(platformQueries),
 		RenderKey:           opts.WebmailRenderKey,
 		RenderCache:         rendercache.New(),
+		HookInvoker:         handlers.NewHTTPPluginHookInvoker(os.Getenv("URMAIL_PLUGIN_HOST_URL"), pluginHookSecret),
 		// WEBMAIL-005/006 mailbox self-service: signature, identities,
 		// quota and managed-sieve rules through the existing safe pipeline.
 		SelfSettings: mailboxSelfSettings,
@@ -640,6 +646,7 @@ func New(opts Options) *gin.Engine {
 			}
 			mailboxAuthed.GET("/plugins", mailboxPluginsHandler.ListActive)
 			mailboxAuthed.GET("/plugins/active", mailboxPluginsHandler.ListActive)
+			mailboxAuthed.GET("/plugins/:plugin_id/i18n/:locale", mailboxPluginsHandler.GetPluginI18n)
 			mailboxAuthed.GET("/theme/bootstrap", themeBootstrapHandler.GetMailboxBootstrap)
 			mailboxAppearancePrefsHandler := &handlers.MailboxAppearancePrefsHandler{
 				PlatformPool: opts.PlatformPool,
@@ -647,6 +654,7 @@ func New(opts Options) *gin.Engine {
 			}
 			mailboxAuthed.GET("/preferences/appearance", mailboxAppearancePrefsHandler.Get)
 			mailboxAuthed.PUT("/preferences/appearance", mailboxAppearancePrefsHandler.Put)
+			mailboxAuthed.PATCH("/preferences/appearance", mailboxAppearancePrefsHandler.Patch)
 			bridgeSecret := strings.TrimSpace(opts.PluginInternalSecret)
 			if bridgeSecret == "" {
 				bridgeSecret = strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))
@@ -657,6 +665,7 @@ func New(opts Options) *gin.Engine {
 				PluginHostBaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"),
 				InternalSecret:    bridgeSecret,
 			}
+			mailboxAuthed.GET("/plugins/render-meta", mailboxPluginBridge.HandleRenderMeta)
 			mailboxAuthed.Any("/plugins/:plugin_id/rpc/*path", mailboxPluginBridge.HandlePluginRPC)
 			mailboxAuthed.Any("/capabilities/:capability/*path", mailboxPluginBridge.HandleCapabilityRPC)
 			handlers.RegisterCalendarReminderRoutes(mailboxAuthed, calendarHandler)
@@ -923,6 +932,10 @@ func New(opts Options) *gin.Engine {
 		platformOps.GET("/console/appearance/migration-reports", middleware.RequirePermission(rbac.PermAppearanceRead), appearanceHandler.ListMigrationReports)
 		platformOps.DELETE("/console/appearance/migration-reports", middleware.RequirePermission(rbac.PermAppearanceWrite), appearanceHandler.DismissMigrationReport)
 		platformOps.DELETE("/console/appearance/migration-reports/:id", middleware.RequirePermission(rbac.PermAppearanceWrite), appearanceHandler.DismissMigrationReport)
+		appearanceSlotsHandler := &handlers.AppearanceSlotsHandler{PlatformPool: opts.PlatformPool}
+		platformOps.GET("/console/appearance/slots", middleware.RequirePermission(rbac.PermAppearanceRead, rbac.PermPluginsRead), appearanceSlotsHandler.GetSlots)
+		consolePluginsHandler := &handlers.MailboxPluginsHandler{PlatformPool: opts.PlatformPool}
+		platformOps.GET("/console/plugins/:plugin_id/i18n/:locale", middleware.RequirePermission(rbac.PermPluginsRead), consolePluginsHandler.GetPluginI18n)
 
 		protected := v1.Group("")
 		if opts.Audit != nil {

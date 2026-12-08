@@ -27,20 +27,20 @@ func TestCurrentCoreContracts(t *testing.T) {
 		t.Fatalf("unexpected console.plugin.settings@1 entry: %+v", got)
 	}
 
-	if len(c.Hooks) != 4 {
-		t.Fatalf("len(Hooks) = %d, want 4", len(c.Hooks))
+	if len(c.Hooks) != 6 {
+		t.Fatalf("len(Hooks) = %d, want 6", len(c.Hooks))
 	}
 	if len(c.Capabilities) != 4 {
 		t.Fatalf("len(Capabilities) = %d, want 4", len(c.Capabilities))
 	}
-	if len(c.Events) != 10 {
-		t.Fatalf("len(Events) = %d, want 10", len(c.Events))
+	if len(c.Events) != 16 {
+		t.Fatalf("len(Events) = %d, want 16", len(c.Events))
 	}
 	if len(c.HostCapabilities) != 4 {
 		t.Fatalf("len(HostCapabilities) = %d, want 4", len(c.HostCapabilities))
 	}
-	if len(c.UISlots) != 12 {
-		t.Fatalf("len(UISlots) = %d, want 12", len(c.UISlots))
+	if len(c.UISlots) != 20 {
+		t.Fatalf("len(UISlots) = %d, want 20", len(c.UISlots))
 	}
 	activeWorkspaceSlots := []string{
 		"workspace.app@1",
@@ -49,6 +49,14 @@ func TestCurrentCoreContracts(t *testing.T) {
 		"workspace.mail.message.banner@1",
 		"workspace.mail.compose.toolbar@1",
 		"workspace.settings.nav@1",
+		"console.menu@1",
+		"workspace.home.widget@1",
+		"workspace.command.action@1",
+		"workspace.mail.reading.sidebar@1",
+		"workspace.calendar.event.toolbar@1",
+		"workspace.contacts.detail.panel@1",
+		"workspace.tasks.item.action@1",
+		"workspace.notes.editor.toolbar@1",
 	}
 	for _, id := range activeWorkspaceSlots {
 		got, ok := c.UISlots[id]
@@ -57,6 +65,25 @@ func TestCurrentCoreContracts(t *testing.T) {
 		}
 		if got.Kind != "ui_slot" || got.Version != "1" || got.State != StateActive {
 			t.Fatalf("unexpected %s entry: %+v", id, got)
+		}
+	}
+	for _, id := range []string{"mail.compose.before_send@1", "mail.message.render_meta@1"} {
+		got, ok := c.Hooks[id]
+		if !ok || got.Kind != "hook" || got.State != StateActive {
+			t.Fatalf("unexpected hook %s: %+v", id, got)
+		}
+	}
+	for _, id := range []string{
+		"calendar.event.created.v1",
+		"calendar.event.updated.v1",
+		"task.created.v1",
+		"task.completed.v1",
+		"note.updated.v1",
+		"contact.updated.v1",
+	} {
+		got, ok := c.Events[id]
+		if !ok || got.Kind != "event" || got.State != StateActive {
+			t.Fatalf("unexpected event %s: %+v", id, got)
 		}
 	}
 	deprecatedWebmailSlots := map[string]string{

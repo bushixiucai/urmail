@@ -259,14 +259,21 @@ func (h *AppearanceHandler) GetSettings(c *gin.Context) {
 	}
 
 	var builtinOpts, manifestOpts theme.ThemeOptionsPayload
-	if b, ok := theme.GetBuiltinTheme(targetThemeID); ok && len(b.DefaultOptions) > 0 {
-		_ = json.Unmarshal(b.DefaultOptions, &builtinOpts)
+	var resolvedManifest theme.ThemeManifest
+	if b, ok := theme.GetBuiltinTheme(targetThemeID); ok {
+		resolvedManifest = b.Manifest
+		if len(b.DefaultOptions) > 0 {
+			_ = json.Unmarshal(b.DefaultOptions, &builtinOpts)
+		}
 	}
 	tSvc, tStore := h.themeServiceAndStore()
 	if rec, lookupErr := h.lookupTheme(ctx, tSvc, tStore, targetThemeID); lookupErr == nil {
 		manifestOpts = rec.Manifest.DefaultOptionsPayload()
+		if len(resolvedManifest.ID) == 0 {
+			resolvedManifest = rec.Manifest
+		}
 	}
-	resolvedTokens := resolveThemeTokensJSON(ctx, tSvc, tStore, targetThemeID)
+	baseTokens := resolveThemeTokensJSON(ctx, tSvc, tStore, targetThemeID)
 
 	effIdentity := platformBaseline.Identity
 	effOptions := theme.MergeThemeOptions(builtinOpts, manifestOpts, platformOptions.Options)
@@ -274,18 +281,25 @@ func (h *AppearanceHandler) GetSettings(c *gin.Context) {
 		effIdentity = theme.MergeSiteIdentity(platformBaseline.Identity, settings.Identity)
 		effOptions = theme.MergeThemeOptions(builtinOpts, manifestOpts, platformOptions.Options, themeOptions.Options)
 	}
+	resolvedTokens, activeVariation := theme.MergeAndResolveTokens(baseTokens, resolvedManifest, effOptions, effIdentity)
 
 	c.JSON(http.StatusOK, gin.H{
-		"settings":          settings,
-		"platform_baseline": platformBaseline,
-		"theme_options":     themeOptions,
-		"platform_options":  platformOptions,
-		"tokens":            resolvedTokens,
+		"settings":               settings,
+		"platform_baseline":      platformBaseline,
+		"theme_options":          themeOptions,
+		"platform_options":       platformOptions,
+		"tokens":                 resolvedTokens,
+		"style_variations":       resolvedManifest.StyleVariations,
+		"token_bindings":         resolvedManifest.TokenBindings,
+		"active_style_variation": activeVariation,
 		"effective": gin.H{
-			"theme_id": targetThemeID,
-			"identity": effIdentity,
-			"options":  effOptions,
-			"tokens":   resolvedTokens,
+			"theme_id":               targetThemeID,
+			"identity":               effIdentity,
+			"options":                effOptions,
+			"tokens":                 resolvedTokens,
+			"style_variations":       resolvedManifest.StyleVariations,
+			"token_bindings":         resolvedManifest.TokenBindings,
+			"active_style_variation": activeVariation,
 		},
 	})
 }

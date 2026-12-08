@@ -559,3 +559,63 @@ func TestWorkspacePluginsMailboxRoutes(t *testing.T) {
 		}
 	})
 }
+
+func TestWorkspaceAppsExposesManifestExtensions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	catalog := &stubWorkspacePluginCatalogStore{
+		mailboxDomain: 10,
+		plugins: map[string]plugin.PluginRecord{
+			"ext-app": {
+				ID:      "ext-app",
+				Version: "1.0.0",
+				Enabled: true,
+				Status:  plugin.StatusRunning,
+				Manifest: plugin.Manifest{
+					ID:                 "ext-app",
+					Name:               "Ext App",
+					Version:            "1.0.0",
+					NavPlacement:       "rail",
+					UserSettingsSchema: json.RawMessage(`{"type":"object"}`),
+					ConsoleMenus: []plugin.ConsoleMenuManifest{
+						{ID: "cm1", LabelKey: "k.cm1", Path: "/console/cm1"},
+					},
+					CommandActions: []plugin.CommandActionManifest{
+						{ID: "ca1", LabelKey: "k.ca1", Route: "/workspace/ext"},
+					},
+					HomeWidgets: []plugin.HomeWidgetManifest{
+						{ID: "hw1", TitleKey: "k.hw1", Kind: "rpc", RPCPath: "/w"},
+					},
+				},
+			},
+		},
+	}
+	h := &WorkspacePluginsHandler{
+		PluginStore: catalog,
+		AccessStore: newStubWorkspaceAccessStore(),
+	}
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 101, Address: "u@example.com"})
+		c.Next()
+	})
+	h.RegisterMailboxRoutes(r)
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/workspace/apps", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Apps []WorkspaceAppItem `json:"apps"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(resp.Apps) != 1 {
+		t.Fatalf("expected 1 app, got %d", len(resp.Apps))
+	}
+	app := resp.Apps[0]
+	if app.NavPlacement != "rail" || len(app.UserSettingsSchema) == 0 || len(app.ConsoleMenus) != 1 || len(app.CommandActions) != 1 || len(app.HomeWidgets) != 1 {
+		t.Fatalf("expected manifest extensions in WorkspaceAppItem, got %+v", app)
+	}
+}

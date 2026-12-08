@@ -51,6 +51,9 @@ const (
 	RouteAuthPluginSession = "plugin_session"
 )
 
+// NavPlacementValid lists the allowed values for Manifest.NavPlacement.
+var NavPlacementValid = []string{"rail", "more", "settings_only"}
+
 // Plugin manifest validation sentinel errors and patterns.
 var (
 	ErrInvalidManifest       = errors.New("plugin: invalid manifest")
@@ -141,35 +144,75 @@ type UISlotManifest struct {
 	VisibleWhen json.RawMessage `json:"visible_when,omitempty"`
 }
 
+// ConsoleMenuManifest declares an admin console menu entry contributed by a plugin.
+type ConsoleMenuManifest struct {
+	ID         string `json:"id"`
+	LabelKey   string `json:"label_key"`
+	Icon       string `json:"icon,omitempty"`
+	Path       string `json:"path"`
+	Permission string `json:"permission,omitempty"`
+	Order      int    `json:"order,omitempty"`
+}
+
+// CommandActionManifest declares a workspace command palette action contributed by a plugin.
+type CommandActionManifest struct {
+	ID        string   `json:"id"`
+	LabelKey  string   `json:"label_key"`
+	Keywords  []string `json:"keywords,omitempty"`
+	Icon      string   `json:"icon,omitempty"`
+	Shortcut  string   `json:"shortcut,omitempty"`
+	Action    string   `json:"action,omitempty"`
+	Route     string   `json:"route,omitempty"`
+	RPCMethod string   `json:"rpc_method,omitempty"`
+	RPCPath   string   `json:"rpc_path,omitempty"`
+}
+
+// HomeWidgetManifest declares a workspace home widget contributed by a plugin.
+type HomeWidgetManifest struct {
+	ID        string `json:"id"`
+	TitleKey  string `json:"title_key"`
+	Icon      string `json:"icon,omitempty"`
+	Size      string `json:"size,omitempty"`
+	Kind      string `json:"kind,omitempty"`
+	RPCPath   string `json:"rpc_path,omitempty"`
+	IframeURL string `json:"iframe_url,omitempty"`
+	Path      string `json:"path,omitempty"`
+}
+
 // Manifest describes a urMail.cn plugin (Manifest v2 or v3).
 type Manifest struct {
-	SchemaVersion        int                    `json:"schema_version,omitempty"`
-	Kind                 string                 `json:"kind,omitempty"`
-	ID                   string                 `json:"id"`
-	Name                 string                 `json:"name,omitempty"`
-	Version              string                 `json:"version"`
-	Publisher            string                 `json:"publisher,omitempty"`
-	Description          string                 `json:"description,omitempty"`
-	Author               string                 `json:"author,omitempty"`
-	License              string                 `json:"license,omitempty"`
-	MinHostVersion       string                 `json:"min_host_version,omitempty"`
-	Compatibility        *CompatibilityManifest `json:"compatibility,omitempty"`
-	Runtime              *RuntimeManifest       `json:"runtime,omitempty"`
-	Wasm                 *WasmManifest          `json:"wasm,omitempty"`
-	HostCapabilities     []string               `json:"host_capabilities,omitempty"`
-	Provides             []string               `json:"provides,omitempty"`
-	Scopes               []string               `json:"scopes"`
-	AccountLinking       *bool                  `json:"account_linking,omitempty"`
-	DelegatedScopes      []string               `json:"delegated_scopes,omitempty"`
-	Events               []string               `json:"events"`
-	Routes               []RouteManifest        `json:"routes,omitempty"`
-	AllowedHosts         []string               `json:"allowed_hosts,omitempty"`
-	Ticks                []TickManifest         `json:"ticks,omitempty"`
-	Actions              []ActionManifest       `json:"actions,omitempty"`
-	Hooks                []HookManifest         `json:"hooks,omitempty"`
-	UISlots              []UISlotManifest       `json:"ui_slots,omitempty"`
-	PlatformConfigSchema json.RawMessage        `json:"platform_config_schema,omitempty"`
-	ConfigSchema         json.RawMessage        `json:"config_schema"`
+	SchemaVersion        int                     `json:"schema_version,omitempty"`
+	Kind                 string                  `json:"kind,omitempty"`
+	ID                   string                  `json:"id"`
+	Name                 string                  `json:"name,omitempty"`
+	Version              string                  `json:"version"`
+	Publisher            string                  `json:"publisher,omitempty"`
+	Description          string                  `json:"description,omitempty"`
+	Author               string                  `json:"author,omitempty"`
+	License              string                  `json:"license,omitempty"`
+	MinHostVersion       string                  `json:"min_host_version,omitempty"`
+	Compatibility        *CompatibilityManifest  `json:"compatibility,omitempty"`
+	Runtime              *RuntimeManifest        `json:"runtime,omitempty"`
+	Wasm                 *WasmManifest           `json:"wasm,omitempty"`
+	HostCapabilities     []string                `json:"host_capabilities,omitempty"`
+	Provides             []string                `json:"provides,omitempty"`
+	Scopes               []string                `json:"scopes"`
+	AccountLinking       *bool                   `json:"account_linking,omitempty"`
+	DelegatedScopes      []string                `json:"delegated_scopes,omitempty"`
+	Events               []string                `json:"events"`
+	Routes               []RouteManifest         `json:"routes,omitempty"`
+	AllowedHosts         []string                `json:"allowed_hosts,omitempty"`
+	Ticks                []TickManifest          `json:"ticks,omitempty"`
+	Actions              []ActionManifest        `json:"actions,omitempty"`
+	Hooks                []HookManifest          `json:"hooks,omitempty"`
+	UISlots              []UISlotManifest        `json:"ui_slots,omitempty"`
+	NavPlacement         string                  `json:"nav_placement,omitempty"`
+	ConsoleMenus         []ConsoleMenuManifest   `json:"console_menus,omitempty"`
+	CommandActions       []CommandActionManifest `json:"command_actions,omitempty"`
+	HomeWidgets          []HomeWidgetManifest    `json:"home_widgets,omitempty"`
+	UserSettingsSchema   json.RawMessage         `json:"user_settings_schema,omitempty"`
+	PlatformConfigSchema json.RawMessage         `json:"platform_config_schema,omitempty"`
+	ConfigSchema         json.RawMessage         `json:"config_schema"`
 }
 
 // ParseManifest decodes and strictly validates a plugin manifest.json payload.
@@ -272,6 +315,47 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		if strings.TrimSpace(act.LabelKey) == "" {
 			return Manifest{}, fmt.Errorf("%w: actions[%d] label_key is required", ErrInvalidManifest, i)
 		}
+	}
+
+	if m.NavPlacement != "" && !slices.Contains(NavPlacementValid, m.NavPlacement) {
+		return Manifest{}, fmt.Errorf("%w: invalid nav_placement %q", ErrInvalidManifest, m.NavPlacement)
+	}
+	for i, cm := range m.ConsoleMenus {
+		if !tokenPattern.MatchString(cm.ID) {
+			return Manifest{}, fmt.Errorf("%w: console_menus[%d] invalid id %q", ErrInvalidManifest, i, cm.ID)
+		}
+		if strings.TrimSpace(cm.LabelKey) == "" {
+			return Manifest{}, fmt.Errorf("%w: console_menus[%d] label_key is required", ErrInvalidManifest, i)
+		}
+		p := strings.TrimSpace(cm.Path)
+		if p == "" || !strings.HasPrefix(p, "/") || strings.Contains(p, "..") {
+			return Manifest{}, fmt.Errorf("%w: console_menus[%d] invalid path %q", ErrInvalidManifest, i, cm.Path)
+		}
+	}
+	for i, ca := range m.CommandActions {
+		if !tokenPattern.MatchString(ca.ID) {
+			return Manifest{}, fmt.Errorf("%w: command_actions[%d] invalid id %q", ErrInvalidManifest, i, ca.ID)
+		}
+		if strings.TrimSpace(ca.LabelKey) == "" {
+			return Manifest{}, fmt.Errorf("%w: command_actions[%d] label_key is required", ErrInvalidManifest, i)
+		}
+	}
+	for i, hw := range m.HomeWidgets {
+		if !tokenPattern.MatchString(hw.ID) {
+			return Manifest{}, fmt.Errorf("%w: home_widgets[%d] invalid id %q", ErrInvalidManifest, i, hw.ID)
+		}
+		if strings.TrimSpace(hw.TitleKey) == "" {
+			return Manifest{}, fmt.Errorf("%w: home_widgets[%d] title_key is required", ErrInvalidManifest, i)
+		}
+	}
+
+	if len(bytes.TrimSpace(m.UserSettingsSchema)) > 0 {
+		trimmedUser := bytes.TrimSpace(m.UserSettingsSchema)
+		var userObj map[string]any
+		if err := json.Unmarshal(trimmedUser, &userObj); err != nil || userObj == nil {
+			return Manifest{}, fmt.Errorf("%w: user_settings_schema must be a valid JSON object", ErrInvalidManifest)
+		}
+		m.UserSettingsSchema = trimmedUser
 	}
 
 	if len(bytes.TrimSpace(m.PlatformConfigSchema)) > 0 {

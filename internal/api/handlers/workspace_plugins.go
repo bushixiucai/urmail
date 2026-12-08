@@ -29,19 +29,24 @@ type WorkspacePluginCatalogStore interface {
 
 // WorkspaceAppItem describes an enabled, visible plugin in GET /workspace/apps.
 type WorkspaceAppItem struct {
-	PluginID         string          `json:"plugin_id"`
-	ID               string          `json:"id"`
-	Name             string          `json:"name,omitempty"`
-	Publisher        string          `json:"publisher,omitempty"`
-	Description      string          `json:"description,omitempty"`
-	Version          string          `json:"version"`
-	Connected        bool            `json:"connected"`
-	AddedToWorkspace bool            `json:"added_to_workspace"`
-	Provides         []string        `json:"provides"`
-	UISlots          json.RawMessage `json:"ui_slots"`
-	DelegatedScopes  []string        `json:"delegated_scopes"`
-	GrantedScopes    []string        `json:"granted_scopes"`
-	NeedsConsent     bool            `json:"needs_consent"`
+	PluginID           string                         `json:"plugin_id"`
+	ID                 string                         `json:"id"`
+	Name               string                         `json:"name,omitempty"`
+	Publisher          string                         `json:"publisher,omitempty"`
+	Description        string                         `json:"description,omitempty"`
+	Version            string                         `json:"version"`
+	Connected          bool                           `json:"connected"`
+	AddedToWorkspace   bool                           `json:"added_to_workspace"`
+	Provides           []string                       `json:"provides"`
+	UISlots            json.RawMessage                `json:"ui_slots"`
+	DelegatedScopes    []string                       `json:"delegated_scopes"`
+	GrantedScopes      []string                       `json:"granted_scopes"`
+	NeedsConsent       bool                           `json:"needs_consent"`
+	UserSettingsSchema json.RawMessage                `json:"user_settings_schema,omitempty"`
+	NavPlacement       string                         `json:"nav_placement,omitempty"`
+	ConsoleMenus       []plugin.ConsoleMenuManifest   `json:"console_menus,omitempty"`
+	CommandActions     []plugin.CommandActionManifest `json:"command_actions,omitempty"`
+	HomeWidgets        []plugin.HomeWidgetManifest    `json:"home_widgets,omitempty"`
 }
 
 // WorkspacePluginsHandler serves W5 plugin visibility policy management (console)
@@ -333,19 +338,24 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 		}
 
 		apps = append(apps, WorkspaceAppItem{
-			PluginID:         rec.ID,
-			ID:               rec.ID,
-			Name:             rec.Manifest.Name,
-			Publisher:        rec.Manifest.Publisher,
-			Description:      rec.Manifest.Description,
-			Version:          rec.Version,
-			Connected:        activeGrant,
-			AddedToWorkspace: activeGrant,
-			Provides:         provides,
-			UISlots:          uiSlots,
-			DelegatedScopes:  delegated,
-			GrantedScopes:    grantedScopes,
-			NeedsConsent:     needsConsent,
+			PluginID:           rec.ID,
+			ID:                 rec.ID,
+			Name:               rec.Manifest.Name,
+			Publisher:          rec.Manifest.Publisher,
+			Description:        rec.Manifest.Description,
+			Version:            rec.Version,
+			Connected:          activeGrant,
+			AddedToWorkspace:   activeGrant,
+			Provides:           provides,
+			UISlots:            uiSlots,
+			DelegatedScopes:    delegated,
+			GrantedScopes:      grantedScopes,
+			NeedsConsent:       needsConsent,
+			UserSettingsSchema: rec.Manifest.UserSettingsSchema,
+			NavPlacement:       rec.Manifest.NavPlacement,
+			ConsoleMenus:       slices.Clone(rec.Manifest.ConsoleMenus),
+			CommandActions:     slices.Clone(rec.Manifest.CommandActions),
+			HomeWidgets:        slices.Clone(rec.Manifest.HomeWidgets),
 		})
 	}
 

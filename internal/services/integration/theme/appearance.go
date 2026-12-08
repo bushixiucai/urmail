@@ -27,8 +27,9 @@ var (
 const MaxAppearanceAssetBytes = 2 << 20
 
 var (
-	hexColorPattern = regexp.MustCompile(`^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
-	sha256HexRe     = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	hexColorPattern       = regexp.MustCompile(`^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
+	sha256HexRe           = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	styleVariationPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,48}$`)
 )
 
 // SiteIdentity holds cross-theme brand identity fields (site name, logo, favicon, primary colors).
@@ -71,6 +72,7 @@ type ThemeOptionsPayload struct { //nolint:revive // public API type name specif
 	ColorModeDefault string             `json:"color_mode_default,omitempty"` // light | dark | system
 	ColorModeLocked  *bool              `json:"color_mode_locked,omitempty"`
 	DensityDefault   string             `json:"density_default,omitempty"` // compact | comfortable | list_only
+	StyleVariation   string             `json:"style_variation,omitempty"`
 	LoginBackground  *LoginBackground   `json:"login_background,omitempty"`
 	LoginTagline     *LoginTagline      `json:"login_tagline,omitempty"`
 	Layout           ThemeLayoutOptions `json:"layout,omitempty"`
@@ -208,6 +210,10 @@ func ValidateThemeOptions(opts ThemeOptionsPayload) (ThemeOptionsPayload, error)
 	}
 	if opts.DensityDefault != "" && !slices.Contains([]string{"compact", "comfortable", "list_only"}, opts.DensityDefault) {
 		return ThemeOptionsPayload{}, fmt.Errorf("%w: invalid density_default %q", ErrInvalidAppearance, opts.DensityDefault)
+	}
+	opts.StyleVariation = strings.TrimSpace(opts.StyleVariation)
+	if opts.StyleVariation != "" && !styleVariationPattern.MatchString(opts.StyleVariation) {
+		return ThemeOptionsPayload{}, fmt.Errorf("%w: invalid style_variation %q", ErrInvalidAppearance, opts.StyleVariation)
 	}
 
 	if opts.Layout.Sidebar != "" && !slices.Contains([]string{"full", "rail", "floating"}, opts.Layout.Sidebar) {
@@ -360,6 +366,9 @@ func MergeThemeOptions(layers ...ThemeOptionsPayload) ThemeOptionsPayload {
 		}
 		if layer.DensityDefault != "" {
 			out.DensityDefault = layer.DensityDefault
+		}
+		if layer.StyleVariation != "" {
+			out.StyleVariation = layer.StyleVariation
 		}
 		if layer.LoginBackground != nil {
 			bg := *layer.LoginBackground

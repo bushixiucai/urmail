@@ -162,6 +162,9 @@ func (h *MailboxNativeHandler) SendMessage(c *gin.Context) {
 	}
 	out := webmail.Outgoing{InReplyTo: req.InReplyTo, References: req.InReplyTo, To: to, Cc: cc, Bcc: bcc, Subject: req.Subject, Text: req.Text, HTML: req.HTML, Attachments: atts}
 	identity.Apply(&out)
+	if !h.evaluateComposeBeforeSend(c, session, &out) {
+		return
+	}
 	out = webmail.FreezeOutgoing(out)
 	out.Raw = []byte(webmail.BuildMIME(out.From, out))
 	service := h.sendReceiptService()

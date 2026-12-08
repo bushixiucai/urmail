@@ -272,6 +272,13 @@ func buildMIME(from string, msg Outgoing, includeBcc bool) string {
 	if msg.References != "" {
 		writeHeader("References", msg.References)
 	}
+	for _, hdr := range msg.ExtraHeaders {
+		k := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(hdr[0], "\r", ""), "\n", ""))
+		if k == "" || strings.ContainsAny(k, ":\x00") || isProtectedMIMEHeader(k) {
+			continue
+		}
+		writeHeader(k, hdr[1])
+	}
 	writeHeader("MIME-Version", "1.0")
 
 	hasAtt := len(msg.Attachments) > 0
@@ -391,4 +398,15 @@ func wrapBase64(s string) string {
 	}
 	b.WriteString(s)
 	return b.String()
+}
+
+func isProtectedMIMEHeader(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "date", "from", "to", "cc", "bcc", "subject", "message-id",
+		"in-reply-to", "references", "mime-version", "content-type",
+		"content-transfer-encoding", "reply-to":
+		return true
+	default:
+		return false
+	}
 }

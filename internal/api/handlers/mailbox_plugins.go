@@ -3,8 +3,11 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -32,11 +35,30 @@ type MailboxPluginDiscoveryStore interface {
 	ResolveMailboxDomain(ctx context.Context, mailboxID int64, address string) (domainID int64, domainName string, err error)
 }
 
+// PluginPackageReader abstracts reading an installed plugin record and its active .urplug archive.
+type PluginPackageReader interface {
+	GetPlugin(ctx context.Context, pluginID string) (plugin.PluginRecord, error)
+	GetPackage(ctx context.Context, pluginID, version string) (plugin.PackageRecord, error)
+}
+
+var pluginLocalePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
+
 // MailboxPluginsHandler serves generic plugin discovery for authenticated Webmail sessions.
 type MailboxPluginsHandler struct {
-	PlatformPool *db.Pool
-	PluginStore  MailboxPluginDiscoveryStore
-	AccessStore  plugin.WorkspaceAccessStore
+	PlatformPool  *db.Pool
+	PluginStore   MailboxPluginDiscoveryStore
+	AccessStore   plugin.WorkspaceAccessStore
+	PackageReader PluginPackageReader
+}
+
+func (h *MailboxPluginsHandler) packageReader() PluginPackageReader {
+	if h != nil && h.PackageReader != nil {
+		return h.PackageReader
+	}
+	if h != nil && h.PlatformPool != nil && h.PlatformPool.Pool != nil {
+		return plugin.NewPGStore(h.PlatformPool.Pool)
+	}
+	return nil
 }
 
 func (h *MailboxPluginsHandler) accessStore() plugin.WorkspaceAccessStore {
@@ -174,4 +196,88 @@ func (h *MailboxPluginsHandler) ListActive(c *gin.Context) {
 		"plugins":      plugins,
 		"capabilities": capabilities,
 	})
+}
+
+// GetPluginI18n serves GET /api/v1/mailbox/plugins/:plugin_id/i18n/:locale
+// and GET /api/v1/console/plugins/:plugin_id/i18n/:locale by unpacking
+// i18n/<locale>.json (falling back to i18n/en.json) from the active .urplug archive.
+func (h *MailboxPluginsHandler) GetPluginI18n(c *gin.Context) {
+	pluginID := strings.TrimSpace(c.Param("plugin_id"))
+	if !pluginSlugPattern.MatchString(pluginID) {
+		authError(c, http.StatusBadRequest, "INVALID_PLUGIN_ID")
+		return
+	}
+	locale := strings.TrimSpace(c.Param("locale"))
+	if !pluginLocalePattern.MatchString(locale) {
+		authError(c, http.StatusBadRequest, "INVALID_LOCALE")
+		return
+	}
+	reader := h.packageReader()
+	if reader == nil {
+		authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
+		return
+	}
+
+	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	rec, err := reader.GetPlugin(ctx, pluginID)
+	if err != nil {
+		if errors.Is(err, plugin.ErrPluginNotFound) {
+			authError(c, http.StatusNotFound, "PLUGIN_NOT_FOUND")
+			return
+		}
+		authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
+		return
+	}
+	if _, isMailbox := middleware.GetMailboxSession(c); isMailbox {
+		if !rec.Enabled || rec.Status == plugin.StatusDisabledIncompatible {
+			authError(c, http.StatusNotFound, "PLUGIN_NOT_FOUND")
+			return
+		}
+	}
+
+	pkg, err := reader.GetPackage(ctx, rec.ID, rec.Version)
+	if err != nil {
+		if errors.Is(err, plugin.ErrPluginNotFound) {
+			authError(c, http.StatusNotFound, "PLUGIN_NOT_FOUND")
+			return
+		}
+		authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
+		return
+	}
+
+	archive, err := plugin.UnpackArchive(pkg.PackageBytes)
+	if err != nil {
+		authError(c, http.StatusInternalServerError, "PLUGIN_PACKAGE_INVALID")
+		return
+	}
+
+	rawJSON, found := lookupPluginI18nFile(archive.I18nFiles, locale)
+	if !found {
+		rawJSON, found = lookupPluginI18nFile(archive.I18nFiles, "en")
+		if found {
+			c.Header("X-Urmail-I18n-Fallback", "en")
+		}
+	}
+	if !found || len(rawJSON) == 0 {
+		rawJSON = []byte("{}")
+	}
+
+	c.Header("Cache-Control", "public, max-age=300")
+	c.Data(http.StatusOK, "application/json; charset=utf-8", rawJSON)
+}
+
+func lookupPluginI18nFile(files map[string][]byte, locale string) ([]byte, bool) {
+	if len(files) == 0 || locale == "" {
+		return nil, false
+	}
+	target := locale + ".json"
+	if data, ok := files[target]; ok {
+		return data, true
+	}
+	for name, data := range files {
+		if strings.EqualFold(name, target) {
+			return data, true
+		}
+	}
+	return nil, false
 }

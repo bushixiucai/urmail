@@ -100,6 +100,8 @@ type MailboxNativeHandler struct {
 	// Nil disables caching. HTTP responses still carry Cache-Control:
 	// no-store so browsers never keep the body.
 	RenderCache *rendercache.Cache
+	// HookInvoker evaluates mail.compose.before_send@1 before SMTP submission.
+	HookInvoker PluginHookInvoker
 }
 
 // ImageProxyFetcher downloads one remote image for the proxy endpoint.

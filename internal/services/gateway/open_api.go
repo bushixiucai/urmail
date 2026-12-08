@@ -1545,6 +1545,21 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					"installed_at":                pl.InstalledAt,
 					"updated_at":                  pl.UpdatedAt,
 				}
+				if len(pl.Manifest.UserSettingsSchema) > 0 {
+					item["user_settings_schema"] = pl.Manifest.UserSettingsSchema
+				}
+				if pl.Manifest.NavPlacement != "" {
+					item["nav_placement"] = pl.Manifest.NavPlacement
+				}
+				if len(pl.Manifest.ConsoleMenus) > 0 {
+					item["console_menus"] = pl.Manifest.ConsoleMenus
+				}
+				if len(pl.Manifest.CommandActions) > 0 {
+					item["command_actions"] = pl.Manifest.CommandActions
+				}
+				if len(pl.Manifest.HomeWidgets) > 0 {
+					item["home_widgets"] = pl.Manifest.HomeWidgets
+				}
 				if pl.PendingPermissionDiff != nil {
 					item["permission_diff"] = pl.PendingPermissionDiff
 				}

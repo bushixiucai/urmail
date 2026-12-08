@@ -48,6 +48,24 @@ var allowedAppearancePrefKeys = map[string]bool{
 	"density":          true,
 	"split_mode":       true,
 	"mail_paper_light": true,
+	"sidebar_mode":     true,
+	"pinned_apps":      true,
+	"home_widgets":     true,
+}
+
+// WorkspaceHomeWidgetPref configures a single workspace home widget for a mailbox.
+type WorkspaceHomeWidgetPref struct {
+	ID      string `json:"id"`
+	Enabled bool   `json:"enabled"`
+	Order   int    `json:"order"`
+}
+
+// MailboxAppearancePrefs extends theme.UserAppearancePrefs with workspace shell preferences.
+type MailboxAppearancePrefs struct {
+	theme.UserAppearancePrefs
+	SidebarMode string                    `json:"sidebar_mode,omitempty"`
+	PinnedApps  []string                  `json:"pinned_apps,omitempty"`
+	HomeWidgets []WorkspaceHomeWidgetPref `json:"home_widgets,omitempty"`
 }
 
 // MailboxAppearancePrefsHandler serves per-mailbox non-structural appearance preferences
@@ -134,7 +152,7 @@ func (h *MailboxAppearancePrefsHandler) Get(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return
 	}
-	prefs := extractAppearancePrefs(settings.Preferences)
+	prefs := extractMailboxAppearancePrefs(settings.Preferences)
 	c.JSON(http.StatusOK, gin.H{
 		"preferences": prefs,
 		"version":     settings.Version,
@@ -143,6 +161,15 @@ func (h *MailboxAppearancePrefsHandler) Get(c *gin.Context) {
 
 // Put handles PUT /api/v1/mailbox/preferences/appearance.
 func (h *MailboxAppearancePrefsHandler) Put(c *gin.Context) {
+	h.savePreferences(c, false)
+}
+
+// Patch handles PATCH /api/v1/mailbox/preferences/appearance.
+func (h *MailboxAppearancePrefsHandler) Patch(c *gin.Context) {
+	h.savePreferences(c, true)
+}
+
+func (h *MailboxAppearancePrefsHandler) savePreferences(c *gin.Context, mergeExisting bool) {
 	sess, ok := middleware.GetMailboxSession(c)
 	if !ok || sess.TenantID <= 0 || sess.MailboxID <= 0 {
 		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
@@ -171,7 +198,17 @@ func (h *MailboxAppearancePrefsHandler) Put(c *gin.Context) {
 		}
 	}
 
-	prefs, ok := parseUserAppearancePrefs(rawBody)
+	var base MailboxAppearancePrefs
+	if mergeExisting {
+		existing, err := sStore.Settings(c.Request.Context(), sess.TenantID, sess.MailboxID)
+		if err != nil {
+			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+			return
+		}
+		base = extractMailboxAppearancePrefs(existing.Preferences)
+	}
+
+	prefs, ok := parseMailboxAppearancePrefs(rawBody, base, mergeExisting)
 	if !ok {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
@@ -235,7 +272,7 @@ func (h *MailboxAppearancePrefsHandler) saveAppearancePrefs(
 	ctx context.Context,
 	sStore MailboxSelfSettingsStore,
 	tenantID, mailboxID int64,
-	prefs theme.UserAppearancePrefs,
+	prefs MailboxAppearancePrefs,
 ) (int64, error) {
 	for attempt := 0; attempt < 2; attempt++ {
 		existing, err := sStore.Settings(ctx, tenantID, mailboxID)
@@ -264,54 +301,157 @@ func (h *MailboxAppearancePrefsHandler) saveAppearancePrefs(
 	return 0, ErrSettingsConflict
 }
 
-func parseUserAppearancePrefs(rawBody map[string]json.RawMessage) (theme.UserAppearancePrefs, bool) {
-	var prefs theme.UserAppearancePrefs
-	if raw, ok := rawBody["theme_id"]; ok && !isNullJSON(raw) {
-		var val string
-		if json.Unmarshal(raw, &val) != nil {
-			return theme.UserAppearancePrefs{}, false
+func parseMailboxAppearancePrefs(rawBody map[string]json.RawMessage, base MailboxAppearancePrefs, clearOnNull bool) (MailboxAppearancePrefs, bool) {
+	prefs := base
+	if raw, ok := rawBody["theme_id"]; ok {
+		if isNullJSON(raw) {
+			if clearOnNull {
+				prefs.ThemeID = ""
+			}
+		} else {
+			var val string
+			if json.Unmarshal(raw, &val) != nil {
+				return MailboxAppearancePrefs{}, false
+			}
+			prefs.ThemeID = strings.TrimSpace(val)
 		}
-		prefs.ThemeID = strings.TrimSpace(val)
 	}
-	if raw, ok := rawBody["theme_mode"]; ok && !isNullJSON(raw) {
-		var val string
-		if json.Unmarshal(raw, &val) != nil {
-			return theme.UserAppearancePrefs{}, false
+	if raw, ok := rawBody["theme_mode"]; ok {
+		if isNullJSON(raw) {
+			if clearOnNull {
+				prefs.ThemeMode = ""
+			}
+		} else {
+			var val string
+			if json.Unmarshal(raw, &val) != nil {
+				return MailboxAppearancePrefs{}, false
+			}
+			val = strings.TrimSpace(val)
+			if val != "" && !slices.Contains([]string{"light", "dark", "system"}, val) {
+				return MailboxAppearancePrefs{}, false
+			}
+			prefs.ThemeMode = val
 		}
-		val = strings.TrimSpace(val)
-		if val != "" && !slices.Contains([]string{"light", "dark", "system"}, val) {
-			return theme.UserAppearancePrefs{}, false
-		}
-		prefs.ThemeMode = val
 	}
-	if raw, ok := rawBody["density"]; ok && !isNullJSON(raw) {
-		var val string
-		if json.Unmarshal(raw, &val) != nil {
-			return theme.UserAppearancePrefs{}, false
+	if raw, ok := rawBody["density"]; ok {
+		if isNullJSON(raw) {
+			if clearOnNull {
+				prefs.Density = ""
+			}
+		} else {
+			var val string
+			if json.Unmarshal(raw, &val) != nil {
+				return MailboxAppearancePrefs{}, false
+			}
+			val = strings.TrimSpace(val)
+			if val != "" && !slices.Contains([]string{"compact", "comfortable", "list_only"}, val) {
+				return MailboxAppearancePrefs{}, false
+			}
+			prefs.Density = val
 		}
-		val = strings.TrimSpace(val)
-		if val != "" && !slices.Contains([]string{"compact", "comfortable", "list_only"}, val) {
-			return theme.UserAppearancePrefs{}, false
-		}
-		prefs.Density = val
 	}
-	if raw, ok := rawBody["split_mode"]; ok && !isNullJSON(raw) {
-		var val string
-		if json.Unmarshal(raw, &val) != nil {
-			return theme.UserAppearancePrefs{}, false
+	if raw, ok := rawBody["split_mode"]; ok {
+		if isNullJSON(raw) {
+			if clearOnNull {
+				prefs.SplitMode = ""
+			}
+		} else {
+			var val string
+			if json.Unmarshal(raw, &val) != nil {
+				return MailboxAppearancePrefs{}, false
+			}
+			val = strings.TrimSpace(val)
+			if val != "" && !slices.Contains([]string{"vertical", "horizontal", "none"}, val) {
+				return MailboxAppearancePrefs{}, false
+			}
+			prefs.SplitMode = val
 		}
-		val = strings.TrimSpace(val)
-		if val != "" && !slices.Contains([]string{"vertical", "horizontal", "none"}, val) {
-			return theme.UserAppearancePrefs{}, false
-		}
-		prefs.SplitMode = val
 	}
-	if raw, ok := rawBody["mail_paper_light"]; ok && !isNullJSON(raw) {
-		var val bool
-		if json.Unmarshal(raw, &val) != nil {
-			return theme.UserAppearancePrefs{}, false
+	if raw, ok := rawBody["mail_paper_light"]; ok {
+		if isNullJSON(raw) {
+			if clearOnNull {
+				prefs.MailPaperLight = nil
+			}
+		} else {
+			var val bool
+			if json.Unmarshal(raw, &val) != nil {
+				return MailboxAppearancePrefs{}, false
+			}
+			prefs.MailPaperLight = &val
 		}
-		prefs.MailPaperLight = &val
+	}
+	if raw, ok := rawBody["sidebar_mode"]; ok {
+		if isNullJSON(raw) {
+			if clearOnNull {
+				prefs.SidebarMode = ""
+			}
+		} else {
+			var val string
+			if json.Unmarshal(raw, &val) != nil {
+				return MailboxAppearancePrefs{}, false
+			}
+			val = strings.TrimSpace(val)
+			if val != "" && !slices.Contains([]string{"rail", "expanded"}, val) {
+				return MailboxAppearancePrefs{}, false
+			}
+			prefs.SidebarMode = val
+		}
+	}
+	if raw, ok := rawBody["pinned_apps"]; ok {
+		if isNullJSON(raw) {
+			if clearOnNull {
+				prefs.PinnedApps = nil
+			}
+		} else {
+			var list []string
+			if json.Unmarshal(raw, &list) != nil || len(list) > 50 {
+				return MailboxAppearancePrefs{}, false
+			}
+			seen := make(map[string]struct{}, len(list))
+			cleaned := make([]string, 0, len(list))
+			for _, item := range list {
+				id := strings.TrimSpace(item)
+				if id == "" || len(id) > 64 {
+					return MailboxAppearancePrefs{}, false
+				}
+				if _, dup := seen[id]; dup {
+					continue
+				}
+				seen[id] = struct{}{}
+				cleaned = append(cleaned, id)
+			}
+			prefs.PinnedApps = cleaned
+		}
+	}
+	if raw, ok := rawBody["home_widgets"]; ok {
+		if isNullJSON(raw) {
+			if clearOnNull {
+				prefs.HomeWidgets = nil
+			}
+		} else {
+			var widgets []WorkspaceHomeWidgetPref
+			if json.Unmarshal(raw, &widgets) != nil || len(widgets) > 50 {
+				return MailboxAppearancePrefs{}, false
+			}
+			seen := make(map[string]struct{}, len(widgets))
+			cleaned := make([]WorkspaceHomeWidgetPref, 0, len(widgets))
+			for _, w := range widgets {
+				id := strings.TrimSpace(w.ID)
+				if id == "" || len(id) > 64 {
+					return MailboxAppearancePrefs{}, false
+				}
+				if _, dup := seen[id]; dup {
+					return MailboxAppearancePrefs{}, false
+				}
+				seen[id] = struct{}{}
+				cleaned = append(cleaned, WorkspaceHomeWidgetPref{
+					ID:      id,
+					Enabled: w.Enabled,
+					Order:   w.Order,
+				})
+			}
+			prefs.HomeWidgets = cleaned
+		}
 	}
 	return prefs, true
 }
@@ -341,7 +481,27 @@ func extractAppearancePrefs(raw json.RawMessage) theme.UserAppearancePrefs {
 	return prefs
 }
 
-func mergeAppearancePrefsIntoJSON(existingRaw json.RawMessage, prefs theme.UserAppearancePrefs) (json.RawMessage, error) {
+func extractMailboxAppearancePrefs(raw json.RawMessage) MailboxAppearancePrefs {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return MailboxAppearancePrefs{}
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(trimmed, &obj) != nil || obj == nil {
+		return MailboxAppearancePrefs{}
+	}
+	appRaw, ok := obj[mailboxAppearancePrefsKey]
+	if !ok || isNullJSON(appRaw) {
+		return MailboxAppearancePrefs{}
+	}
+	var prefs MailboxAppearancePrefs
+	if json.Unmarshal(appRaw, &prefs) != nil {
+		return MailboxAppearancePrefs{}
+	}
+	return prefs
+}
+
+func mergeAppearancePrefsIntoJSON(existingRaw json.RawMessage, prefs MailboxAppearancePrefs) (json.RawMessage, error) {
 	prefsMap := make(map[string]json.RawMessage)
 	if trimmed := bytes.TrimSpace(existingRaw); len(trimmed) > 0 {
 		var existing map[string]json.RawMessage

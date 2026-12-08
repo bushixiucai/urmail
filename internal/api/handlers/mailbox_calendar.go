@@ -57,8 +57,9 @@ type MailboxCalendarHandler struct {
 	InviteSender collab.InviteSender
 	// Submitter and Vault send real invitation mail on confirmed sends when
 	// InviteSender is not pre-wired.
-	Submitter webmail.Submitter
-	Vault     webmail.CredentialVault
+	Submitter      webmail.Submitter
+	Vault          webmail.CredentialVault
+	EventPublisher WorkspaceEventPublisher
 }
 
 // invitationSender resolves the confirmed-send InviteSender for this request:
@@ -811,6 +812,14 @@ func (h MailboxCalendarHandler) CreateEvent(c *gin.Context) {
 		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
 		return
 	}
+	publishBestEffortWorkspaceEvent(c.Request.Context(), h.EventPublisher, h.Pool, p.TenantID, "calendar.event.created.v1", map[string]any{
+		"tenant_id":   p.TenantID,
+		"mailbox_id":  p.MailboxID,
+		"calendar_id": cal.ID,
+		"event_id":    row.ID,
+		"uid":         row.Uid,
+		"summary":     row.Summary,
+	})
 	c.JSON(http.StatusCreated, view)
 }
 
@@ -998,6 +1007,15 @@ func (h MailboxCalendarHandler) UpdateEvent(c *gin.Context) {
 		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
 		return
 	}
+	publishBestEffortWorkspaceEvent(c.Request.Context(), h.EventPublisher, h.Pool, p.TenantID, "calendar.event.updated.v1", map[string]any{
+		"tenant_id":   p.TenantID,
+		"mailbox_id":  p.MailboxID,
+		"calendar_id": resultRow.CalendarID,
+		"event_id":    resultRow.ID,
+		"uid":         resultRow.Uid,
+		"summary":     resultRow.Summary,
+		"version":     resultRow.Version,
+	})
 	c.JSON(http.StatusOK, view)
 }
 
@@ -1242,6 +1260,14 @@ func (h MailboxCalendarHandler) ImportEvent(c *gin.Context) {
 		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
 		return
 	}
+	publishBestEffortWorkspaceEvent(c.Request.Context(), h.EventPublisher, h.Pool, p.TenantID, "calendar.event.created.v1", map[string]any{
+		"tenant_id":   p.TenantID,
+		"mailbox_id":  p.MailboxID,
+		"calendar_id": cal.ID,
+		"event_id":    row.ID,
+		"uid":         row.Uid,
+		"summary":     row.Summary,
+	})
 	c.JSON(http.StatusCreated, view)
 }
 

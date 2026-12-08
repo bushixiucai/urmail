@@ -34,9 +34,21 @@ export type PluginBridgeMethod =
   | "rpc"
   | "getThemeTokens"
   | "getContext"
+  | "getTranslations"
   | "emitAction"
   | "resize"
   | "notify";
+
+export interface PluginTranslationsPayload {
+  locale: string;
+  messages: Record<string, string>;
+}
+
+export type PluginTranslator = (
+  key: string,
+  fallback?: string,
+  params?: Record<string, unknown>,
+) => string;
 
 export interface PluginUIBridgeError {
   code?: string;
@@ -80,6 +92,7 @@ export interface PluginUIBridge {
   getThemeTokens(): Promise<Record<string, string>>;
   getContext<T extends PluginUIContext = PluginUIContext>(): Promise<T>;
   getLocale(): Promise<string>;
+  getTranslations(locale?: string): Promise<PluginTranslationsPayload>;
   emitAction(type: string, payload?: unknown): Promise<void>;
   resize(height: number): Promise<void>;
   notify(
@@ -104,16 +117,23 @@ const SEMANTIC_FALLBACK_MAP: Array<[string, string]> = [
   ["--background", "--vellum-ground"],
   ["--card", "--vellum-surface"],
   ["--foreground", "--vellum-ink"],
-  ["--primary", "--vellum-cta"],
   ["--primary-foreground", "--vellum-cta-foreground"],
   ["--border", "--vellum-border"],
   ["--muted", "--vellum-surface-muted"],
+  ["--surface-muted", "--vellum-surface-muted"],
   ["--muted-foreground", "--vellum-ink-muted"],
+  ["--accent", "--vellum-surface-muted"],
+  ["--radius", "--vellum-radius-md"],
+  ["--vellum-radius-sm", "--radius"],
+  ["--vellum-radius-md", "--radius"],
+  ["--vellum-radius-lg", "--radius"],
 ];
 
 /**
  * Applies `--vellum-*` and semantic CSS custom property fallbacks
- * (`--background`, `--card`, `--foreground`, `--primary`, etc.) onto `document.documentElement`.
+ * (`--background`, `--card`, `--foreground`, `--primary`, `--radius`, etc.)
+ * onto `document.documentElement`, prioritizing `--primary` and `--brand-primary`
+ * before `--vellum-cta`.
  */
 export function applyThemeTokens(
   tokens: Record<string, string> | null | undefined,
@@ -132,11 +152,63 @@ export function applyThemeTokens(
       root.style.setProperty(key, value);
     }
   }
-  for (const [semanticVar, vellumVar] of SEMANTIC_FALLBACK_MAP) {
-    if (!tokens[semanticVar] && tokens[vellumVar]) {
-      root.style.setProperty(semanticVar, tokens[vellumVar]);
+  const resolvedPrimary =
+    tokens["--primary"]?.trim() ||
+    tokens["--brand-primary"]?.trim() ||
+    tokens["--vellum-cta"]?.trim();
+  if (resolvedPrimary) {
+    if (!tokens["--primary"]?.trim()) {
+      root.style.setProperty("--primary", resolvedPrimary);
+    }
+    if (!tokens["--ring"]?.trim()) {
+      root.style.setProperty("--ring", resolvedPrimary);
     }
   }
+  for (const [semanticVar, fallbackVar] of SEMANTIC_FALLBACK_MAP) {
+    if (!tokens[semanticVar]?.trim() && tokens[fallbackVar]?.trim()) {
+      root.style.setProperty(semanticVar, tokens[fallbackVar]);
+    }
+  }
+}
+
+/**
+ * Injects the urMail Plugin SDK base stylesheet (`/_plugin-sdk/ui-base.css`)
+ * into `document.head` once.
+ */
+export function injectBaseStyles(href = "/_plugin-sdk/ui-base.css"): void {
+  if (typeof document === "undefined" || !document.head) return;
+  const existing = document.getElementById("urmail-plugin-sdk-base-css");
+  if (existing) return;
+  const links = document.head.querySelectorAll('link[rel="stylesheet"]');
+  for (let i = 0; i < links.length; i += 1) {
+    if (links[i]?.getAttribute("href") === href) return;
+  }
+  const link = document.createElement("link");
+  link.id = "urmail-plugin-sdk-base-css";
+  link.rel = "stylesheet";
+  link.href = href;
+  document.head.appendChild(link);
+}
+
+/**
+ * Creates a lightweight `t(key, fallback, params?)` translator from a plugin
+ * i18n messages dictionary.
+ */
+export function createTranslator(
+  messages: Record<string, string> | null | undefined,
+): PluginTranslator {
+  const dict = messages && typeof messages === "object" ? messages : {};
+  return (key, fallback, params) => {
+    const raw =
+      typeof dict[key] === "string" && dict[key].length > 0
+        ? dict[key]
+        : (fallback ?? key);
+    if (!params) return raw;
+    return raw.replace(/\{\{\s*([^}\s]+)\s*\}\}/g, (_match, name: string) => {
+      const val = params[name];
+      return val === undefined || val === null ? "" : String(val);
+    });
+  };
 }
 
 export function createPluginUIBridge(
@@ -278,6 +350,12 @@ export function createPluginUIBridge(
         return navigator.language;
       }
       return "en";
+    },
+    getTranslations(locale?: string): Promise<PluginTranslationsPayload> {
+      return call<PluginTranslationsPayload>(
+        "getTranslations",
+        locale ? { locale } : undefined,
+      );
     },
     emitAction(type: string, payload?: unknown): Promise<void> {
       return call<void>("emitAction", { type, payload });

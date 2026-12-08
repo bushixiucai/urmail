@@ -21,8 +21,9 @@ import (
 // WorkspaceAppsHandler serves W4 workspace tasks, note spaces, notes,
 // revisions, comments, and image attachments for authenticated mailboxes.
 type WorkspaceAppsHandler struct {
-	PlatformPool *db.Pool
-	Service      *workspace.Service
+	PlatformPool   *db.Pool
+	Service        *workspace.Service
+	EventPublisher WorkspaceEventPublisher
 }
 
 func (h *WorkspaceAppsHandler) service() *workspace.Service {
@@ -218,6 +219,13 @@ func (h *WorkspaceAppsHandler) CreateTask(c *gin.Context) {
 		writeWorkspaceError(c, err)
 		return
 	}
+	publishBestEffortWorkspaceEvent(c.Request.Context(), h.EventPublisher, h.PlatformPool, sess.TenantID, "task.created.v1", map[string]any{
+		"tenant_id":  sess.TenantID,
+		"mailbox_id": sess.MailboxID,
+		"task_id":    task.ID,
+		"title":      task.Title,
+		"status":     task.Status,
+	})
 	c.JSON(http.StatusCreated, gin.H{"task": task})
 }
 
@@ -255,6 +263,14 @@ func (h *WorkspaceAppsHandler) CreateTaskFromEmail(c *gin.Context) {
 		writeWorkspaceError(c, err)
 		return
 	}
+	publishBestEffortWorkspaceEvent(c.Request.Context(), h.EventPublisher, h.PlatformPool, sess.TenantID, "task.created.v1", map[string]any{
+		"tenant_id":     sess.TenantID,
+		"mailbox_id":    sess.MailboxID,
+		"task_id":       task.ID,
+		"title":         task.Title,
+		"status":        task.Status,
+		"source_folder": req.SourceFolder,
+	})
 	c.JSON(http.StatusCreated, gin.H{"task": task})
 }
 
@@ -293,6 +309,15 @@ func (h *WorkspaceAppsHandler) UpdateTask(c *gin.Context) {
 	if err != nil {
 		writeWorkspaceError(c, err)
 		return
+	}
+	if req.Status != nil && task.Status == workspace.TaskStatusDone {
+		publishBestEffortWorkspaceEvent(c.Request.Context(), h.EventPublisher, h.PlatformPool, sess.TenantID, "task.completed.v1", map[string]any{
+			"tenant_id":  sess.TenantID,
+			"mailbox_id": sess.MailboxID,
+			"task_id":    task.ID,
+			"title":      task.Title,
+			"status":     task.Status,
+		})
 	}
 	c.JSON(http.StatusOK, gin.H{"task": task})
 }
@@ -603,6 +628,13 @@ func (h *WorkspaceAppsHandler) UpdateNote(c *gin.Context) {
 		writeWorkspaceError(c, err)
 		return
 	}
+	publishBestEffortWorkspaceEvent(c.Request.Context(), h.EventPublisher, h.PlatformPool, sess.TenantID, "note.updated.v1", map[string]any{
+		"tenant_id":  sess.TenantID,
+		"mailbox_id": sess.MailboxID,
+		"note_id":    note.ID,
+		"space_id":   note.SpaceID,
+		"title":      note.Title,
+	})
 	c.JSON(http.StatusOK, gin.H{"note": note})
 }
 

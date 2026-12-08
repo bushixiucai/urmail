@@ -76,6 +76,15 @@ func TestBuiltinVellumManifestWorkspaceSlots(t *testing.T) {
 		"workspace.mail.message.banner@1",
 		"workspace.mail.compose.toolbar@1",
 		"workspace.settings.nav@1",
+		"console.plugin.settings@1",
+		"console.menu@1",
+		"workspace.home.widget@1",
+		"workspace.command.action@1",
+		"workspace.mail.reading.sidebar@1",
+		"workspace.calendar.event.toolbar@1",
+		"workspace.contacts.detail.panel@1",
+		"workspace.tasks.item.action@1",
+		"workspace.notes.editor.toolbar@1",
 		"webmail.sidebar.nav@1",
 		"webmail.message.toolbar@1",
 		"webmail.message.banner@1",
@@ -235,5 +244,102 @@ func TestReconcileThemesAlertsAuditAndAutoUpdate(t *testing.T) {
 	}
 	if !slices.Contains(hooksSafe.auditActions, "theme.auto_upgraded:auto-skin") {
 		t.Fatalf("expected audit log on auto-upgrade, got %+v", hooksSafe.auditActions)
+	}
+}
+
+func TestBuiltinVellumStyleVariationsAndTokenMerge(t *testing.T) {
+	m := BuiltinVellumManifest()
+	if len(m.StyleVariations) != 3 {
+		t.Fatalf("expected 3 style variations on BuiltinVellumManifest, got %d", len(m.StyleVariations))
+	}
+	ids := make([]string, 0, len(m.StyleVariations))
+	for _, v := range m.StyleVariations {
+		ids = append(ids, v.ID)
+	}
+	if !slices.Equal(ids, []string{"warm-paper", "inkstone", "mist-blue"}) {
+		t.Fatalf("unexpected style variation IDs: %v", ids)
+	}
+
+	// Verify manifest parsing validates & sanitizes variation tokens and token_bindings.
+	validManifest := []byte(`{
+		"schema_version": 1,
+		"kind": "theme",
+		"theme_type": "skin",
+		"id": "custom-var-theme",
+		"version": "1.0.0",
+		"compatibility": {"webmail_api": "^1.1.0"},
+		"default_options": {"style_variation": "midnight"},
+		"style_variations": [
+			{
+				"id": "midnight",
+				"name": "Midnight",
+				"tokens": {
+					"light": {"--vellum-ground": "#f0f4f8", "--evil-var": "#000", "--vellum-bad": "url(https://evil.test)"},
+					"dark": {"--vellum-ground": "#0d1117"}
+				}
+			}
+		],
+		"token_bindings": {
+			"accent_hex": {"light": "--brand-primary", "dark": "--brand-primary"},
+			"sidebar_width": {"css_var": "--vellum-sidebar-width", "unit": "px"}
+		}
+	}`)
+	parsed, err := ParseThemeManifest(validManifest)
+	if err != nil {
+		t.Fatalf("ParseThemeManifest with variations and bindings: %v", err)
+	}
+	if _, exists := parsed.StyleVariations[0].Tokens.Light["--evil-var"]; exists {
+		t.Fatal("expected non-whitelisted --evil-var to be stripped")
+	}
+	if _, exists := parsed.StyleVariations[0].Tokens.Light["--vellum-bad"]; exists {
+		t.Fatal("expected unsafe url() value to be stripped")
+	}
+
+	// Verify merge order: base -> style_variation -> token_bindings -> identity.primary_color_*.
+	baseJSON := []byte(`{"light":{"--vellum-ground":"#ffffff","--vellum-ink":"#111111"},"dark":{"--vellum-ground":"#000000"}}`)
+	opts := ThemeOptionsPayload{
+		StyleVariation: "midnight",
+		Custom: map[string]any{
+			"accent_hex":    "#10b981",
+			"sidebar_width": 260,
+		},
+	}
+	identity := SiteIdentity{PrimaryColorLight: "#e11d48"}
+	mergedJSON, activeVar := MergeAndResolveTokens(baseJSON, parsed, opts, identity)
+	if activeVar != "midnight" {
+		t.Fatalf("activeVar = %q, want midnight", activeVar)
+	}
+	mergedTokens, err := ParseThemeTokens(mergedJSON)
+	if err != nil {
+		t.Fatalf("ParseThemeTokens merged: %v", err)
+	}
+	if mergedTokens.Light["--vellum-ground"] != "#f0f4f8" {
+		t.Fatalf("expected variation to override base --vellum-ground, got %q", mergedTokens.Light["--vellum-ground"])
+	}
+	if mergedTokens.Light["--vellum-ink"] != "#111111" {
+		t.Fatalf("expected base --vellum-ink to be preserved, got %q", mergedTokens.Light["--vellum-ink"])
+	}
+	if mergedTokens.Light["--vellum-sidebar-width"] != "260px" {
+		t.Fatalf("expected token_binding with unit, got %q", mergedTokens.Light["--vellum-sidebar-width"])
+	}
+	if mergedTokens.Light["--brand-primary"] != "#e11d48" {
+		t.Fatalf("expected identity.primary_color_light to override token_binding, got %q", mergedTokens.Light["--brand-primary"])
+	}
+	if mergedTokens.Dark["--brand-primary"] != "#10b981" {
+		t.Fatalf("expected token_binding dark --brand-primary, got %q", mergedTokens.Dark["--brand-primary"])
+	}
+
+	// Reject non-whitelisted CSS var in token_bindings.
+	badBinding := []byte(`{
+		"schema_version": 1,
+		"kind": "theme",
+		"theme_type": "skin",
+		"id": "bad-binding",
+		"version": "1.0.0",
+		"compatibility": {"webmail_api": "^1.1.0"},
+		"token_bindings": {"foo": {"css_var": "--arbitrary-var"}}
+	}`)
+	if _, err := ParseThemeManifest(badBinding); !errors.Is(err, ErrInvalidManifest) {
+		t.Fatalf("expected ErrInvalidManifest for non-whitelisted token_binding css_var, got %v", err)
 	}
 }

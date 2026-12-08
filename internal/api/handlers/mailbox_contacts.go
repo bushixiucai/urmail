@@ -26,10 +26,11 @@ import (
 
 // MailboxContactsHandler serves contacts for the authenticated mailbox only.
 type MailboxContactsHandler struct {
-	Pool       *db.Pool
-	Service    appcollab.Service
-	GroupStore appcollab.GroupMemberStore
-	Groups     contactGroupStore
+	Pool           *db.Pool
+	Service        appcollab.Service
+	GroupStore     appcollab.GroupMemberStore
+	Groups         contactGroupStore
+	EventPublisher WorkspaceEventPublisher
 }
 
 type contactGroupStore interface {
@@ -497,6 +498,13 @@ func (h MailboxContactsHandler) CreateContact(c *gin.Context) {
 		handleContactTxError(c, err)
 		return
 	}
+	publishBestEffortWorkspaceEvent(c.Request.Context(), h.EventPublisher, h.Pool, p.TenantID, "contact.updated.v1", map[string]any{
+		"tenant_id":    p.TenantID,
+		"mailbox_id":   p.MailboxID,
+		"contact_id":   view.ID,
+		"display_name": view.DisplayName,
+		"action":       "created",
+	})
 	c.JSON(http.StatusCreated, view)
 }
 
@@ -588,6 +596,13 @@ func (h MailboxContactsHandler) UpdateContact(c *gin.Context) {
 		handleContactTxError(c, err)
 		return
 	}
+	publishBestEffortWorkspaceEvent(c.Request.Context(), h.EventPublisher, h.Pool, p.TenantID, "contact.updated.v1", map[string]any{
+		"tenant_id":    p.TenantID,
+		"mailbox_id":   p.MailboxID,
+		"contact_id":   view.ID,
+		"display_name": view.DisplayName,
+		"action":       "updated",
+	})
 	c.JSON(http.StatusOK, view)
 }
 
