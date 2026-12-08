@@ -4,6 +4,21 @@
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-08
+
+### 新增与优化
+- **安装初始化与默认引导一体化**：`install.sh` 接入 `urmailctl init`，支持绑定默认域名与管理员邮箱、自动生成 DKIM 密钥并支持预配置 Cloudflare 凭据；首次登录未完成 DNS 解析时自动引导，工作台顶部展示 DNS 待配置横幅。
+- **域名与 DNS 管理 UI/UX 重构**：精简为 2 标签视图，新增友好中文报错映射、DKIM 折叠/展开、总览检查清单、DNS 凭据库快捷入口及向导自动匹配托管区。
+- **内置官方目录源**：默认预置官方插件与主题目录源（`urMail Official Catalog`）。
+- **Web 站点 DNS 自动探测**：Caddy 站点 DNS 标签页支持打开时自动探测平台凭据并核对解析状态。
+
+### 修复
+- **Postfix 容器化出站与队列修复**：将 `master.cf` 中 Postfix 内部服务 `chroot` 统一设为 `n` 并在容器入口同步 `/var/spool/postfix/etc/` 兜底，修复 Docker 拓扑下出站无法解析外部 MX 记录的问题；`urmail-agent` 执行 `postqueue`/`postsuper` 自动附带 `-c /srv/urmail/config/postfix`。
+- **投递队列与日志解析修复**：修复 `telemetry` 正则漏匹配 `postfix/submission/smtpd` 等二级 syslog 标签的问题，并允许超级管理员查看完整投递队列，消除总览数量与队列列表不一致。
+- **ACME DNS-01 与长事务修复**：修复 `cert.manage` 与 `caddy-sites` 文件管理接口在 `RequireTenantTx` 长事务中调用 `urmail-agent` 的事务竞态与锁占用；将 DNS-01 TXT 固定等待改为 60s 公网 DNS 轮询校验。
+- **工作台登录与写信导航修复**：修复独立写信页发送成功后连续触发两次 `navigate(-1)` 误跳回 `/login` 的问题，MFA 引导页「进入工作台」改为 `replace` 跳转；清理旧 `/webmail/login`、`/webmail/contacts` 残留路径，并为无邮箱会话访问 `/workspace` 增加明确提示。
+- **运维与权限修复**：收紧 `install.sh` 中 `backup`/`maintenance` 目录权限为 `0700`（`0:0`），修复 `STORAGE_USAGE_UNKNOWN`；修复添加域名向导 `204` 响应解析、管理员 RBAC 初始化及品牌默认文案。
+
 ## [1.0.1] - 2026-12-08
 
 ### 修复
