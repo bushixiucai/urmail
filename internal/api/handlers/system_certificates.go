@@ -15,10 +15,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"go.uber.org/zap"
 
 	"github.com/bushixiucai/urmail/internal/agent"
 	"github.com/bushixiucai/urmail/internal/agentd"
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/domain/caddysite"
 	"github.com/bushixiucai/urmail/internal/store"
 )
@@ -27,11 +29,27 @@ import (
 // for super_admin operators.
 type SystemCertificateHandler struct {
 	Store       *store.Queries
+	AppPool     *db.Pool
 	Secrets     SecretsBox
 	AgentSocket string
 	Reconcile   ReconcileTrigger
 	PrimaryHost string
 	AdminEmail  string
+}
+
+func runCommittedTenantTx(ctx context.Context, pool *db.Pool, fallback *store.Queries, tenant int64, fn func(*store.Queries) error) error {
+	if pool == nil {
+		return fn(fallback)
+	}
+	tx, err := pool.TenantTx(ctx, tenant)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := fn(db.Queries(tx)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func certTimePtr(us int64) *time.Time {
@@ -371,16 +389,21 @@ func (h *SystemCertificateHandler) IssueCertificate(c *gin.Context) {
 		autoRenew = *input.AutoRenew
 	}
 
-	row, err := requestStore(c, h.Store).UpsertTLSCertificate(c.Request.Context(), store.UpsertTLSCertificateParams{
-		TenantID:             tenant,
-		Name:                 name,
-		Usage:                usage,
-		PrimaryDomain:        primary,
-		Sans:                 sans,
-		Source:               source,
-		PlatformCredentialID: credID,
-		Status:               "pending",
-		AutoRenew:            autoRenew,
+	var row store.UpsertTLSCertificateRow
+	err := runCommittedTenantTx(c.Request.Context(), h.AppPool, requestStore(c, h.Store), tenant, func(q *store.Queries) error {
+		var txErr error
+		row, txErr = q.UpsertTLSCertificate(c.Request.Context(), store.UpsertTLSCertificateParams{
+			TenantID:             tenant,
+			Name:                 name,
+			Usage:                usage,
+			PrimaryDomain:        primary,
+			Sans:                 sans,
+			Source:               source,
+			PlatformCredentialID: credID,
+			Status:               "pending",
+			AutoRenew:            autoRenew,
+		})
+		return txErr
 	})
 	if err != nil {
 		authError(c, http.StatusInternalServerError, "CERTIFICATE_SAVE_FAILED")
@@ -395,11 +418,12 @@ func (h *SystemCertificateHandler) IssueCertificate(c *gin.Context) {
 		})
 		cancel()
 		if agentErr != nil {
+			zap.L().Warn("agent cert.manage issue failed", zap.Int64("certificate_id", row.ID), zap.Error(agentErr))
 			authError(c, http.StatusBadGateway, "CERTIFICATE_ISSUE_FAILED")
 			return
 		}
 		if h.Reconcile != nil {
-			middleware.AfterCommit(c, h.Reconcile.Trigger)
+			h.Reconcile.Trigger()
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"id": row.ID, "status": "issued"})
@@ -475,20 +499,25 @@ func (h *SystemCertificateHandler) UploadCertificate(c *gin.Context) {
 			sans = append(sans, nn)
 		}
 	}
-	row, err := requestStore(c, h.Store).UpsertTLSCertificate(c.Request.Context(), store.UpsertTLSCertificateParams{
-		TenantID:      tenant,
-		Name:          name,
-		Usage:         usage,
-		PrimaryDomain: primary,
-		Sans:          sans,
-		Source:        "uploaded",
-		Issuer:        leaf.Issuer.CommonName,
-		NotBefore:     leaf.NotBefore.UTC().UnixMicro(),
-		NotAfter:      leaf.NotAfter.UTC().UnixMicro(),
-		Status:        status,
-		AutoRenew:     false,
-		CertPem:       certPEM,
-		KeyPemEnc:     pgtype.Text{String: encKey, Valid: true},
+	var row store.UpsertTLSCertificateRow
+	err = runCommittedTenantTx(c.Request.Context(), h.AppPool, requestStore(c, h.Store), tenant, func(q *store.Queries) error {
+		var txErr error
+		row, txErr = q.UpsertTLSCertificate(c.Request.Context(), store.UpsertTLSCertificateParams{
+			TenantID:      tenant,
+			Name:          name,
+			Usage:         usage,
+			PrimaryDomain: primary,
+			Sans:          sans,
+			Source:        "uploaded",
+			Issuer:        leaf.Issuer.CommonName,
+			NotBefore:     leaf.NotBefore.UTC().UnixMicro(),
+			NotAfter:      leaf.NotAfter.UTC().UnixMicro(),
+			Status:        status,
+			AutoRenew:     false,
+			CertPem:       certPEM,
+			KeyPemEnc:     pgtype.Text{String: encKey, Valid: true},
+		})
+		return txErr
 	})
 	if err != nil {
 		authError(c, http.StatusInternalServerError, "CERTIFICATE_SAVE_FAILED")
@@ -502,11 +531,12 @@ func (h *SystemCertificateHandler) UploadCertificate(c *gin.Context) {
 		})
 		cancel()
 		if agentErr != nil {
+			zap.L().Warn("agent cert.manage upload failed", zap.Int64("certificate_id", row.ID), zap.Error(agentErr))
 			authError(c, http.StatusBadGateway, "CERTIFICATE_INSTALL_FAILED")
 			return
 		}
 		if h.Reconcile != nil {
-			middleware.AfterCommit(c, h.Reconcile.Trigger)
+			h.Reconcile.Trigger()
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"id": row.ID, "primary_domain": primary, "status": status})
@@ -523,7 +553,12 @@ func (h *SystemCertificateHandler) RenewCertificate(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_ID")
 		return
 	}
-	row, err := requestStore(c, h.Store).GetTLSCertificate(c.Request.Context(), store.GetTLSCertificateParams{TenantID: tenant, ID: id})
+	var row store.TLSCertificate
+	err = runCommittedTenantTx(c.Request.Context(), h.AppPool, requestStore(c, h.Store), tenant, func(q *store.Queries) error {
+		var txErr error
+		row, txErr = q.GetTLSCertificate(c.Request.Context(), store.GetTLSCertificateParams{TenantID: tenant, ID: id})
+		return txErr
+	})
 	if err != nil {
 		authError(c, http.StatusNotFound, "CERTIFICATE_NOT_FOUND")
 		return
@@ -544,11 +579,12 @@ func (h *SystemCertificateHandler) RenewCertificate(c *gin.Context) {
 	})
 	cancel()
 	if agentErr != nil {
+		zap.L().Warn("agent cert.manage renew failed", zap.Int64("certificate_id", row.ID), zap.Error(agentErr))
 		authError(c, http.StatusBadGateway, "CERTIFICATE_RENEW_FAILED")
 		return
 	}
 	if h.Reconcile != nil {
-		middleware.AfterCommit(c, h.Reconcile.Trigger)
+		h.Reconcile.Trigger()
 	}
 	c.JSON(http.StatusOK, gin.H{"id": row.ID, "status": "renewed"})
 }

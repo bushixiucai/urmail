@@ -18,6 +18,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"go.uber.org/zap"
 
 	"github.com/bushixiucai/urmail/internal/agent"
 	"github.com/bushixiucai/urmail/internal/agentd"
@@ -34,6 +35,7 @@ import (
 // CaddySitesHandler manages super-admin Caddy custom sites, DNS sync, and static ZIP deployments.
 type CaddySitesHandler struct {
 	Store           *store.Queries
+	AppPool         *db.Pool
 	PlatformPool    *db.Pool
 	Secrets         SecretsBox
 	AgentSocket     string
@@ -1550,8 +1552,12 @@ func (h *CaddySitesHandler) IssueSSL(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_ID")
 		return
 	}
-	q := requestStore(c, h.Store)
-	site, err := q.GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{TenantID: tenant, ID: id})
+	var site store.CaddySite
+	err = runCommittedTenantTx(c.Request.Context(), h.AppPool, requestStore(c, h.Store), tenant, func(q *store.Queries) error {
+		var txErr error
+		site, txErr = q.GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{TenantID: tenant, ID: id})
+		return txErr
+	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
@@ -1575,16 +1581,21 @@ func (h *CaddySitesHandler) IssueSSL(c *gin.Context) {
 		source = "acme_dns01"
 	}
 
-	certRow, err := q.UpsertTLSCertificate(c.Request.Context(), store.UpsertTLSCertificateParams{
-		TenantID:             tenant,
-		Name:                 primary,
-		Usage:                "web",
-		PrimaryDomain:        primary,
-		Sans:                 sans,
-		Source:               source,
-		PlatformCredentialID: site.PlatformCredentialID,
-		Status:               "pending",
-		AutoRenew:            true,
+	var certRow store.UpsertTLSCertificateRow
+	err = runCommittedTenantTx(c.Request.Context(), h.AppPool, requestStore(c, h.Store), tenant, func(q *store.Queries) error {
+		var txErr error
+		certRow, txErr = q.UpsertTLSCertificate(c.Request.Context(), store.UpsertTLSCertificateParams{
+			TenantID:             tenant,
+			Name:                 primary,
+			Usage:                "web",
+			PrimaryDomain:        primary,
+			Sans:                 sans,
+			Source:               source,
+			PlatformCredentialID: site.PlatformCredentialID,
+			Status:               "pending",
+			AutoRenew:            true,
+		})
+		return txErr
 	})
 	if err != nil {
 		authError(c, http.StatusInternalServerError, "CERTIFICATE_SAVE_FAILED")
@@ -1599,6 +1610,7 @@ func (h *CaddySitesHandler) IssueSSL(c *gin.Context) {
 		})
 		cancel()
 		if agentErr != nil {
+			zap.L().Warn("agent caddy-site ssl issue failed", zap.Int64("certificate_id", certRow.ID), zap.Error(agentErr))
 			authError(c, http.StatusBadGateway, "CERTIFICATE_ISSUE_FAILED")
 			return
 		}
@@ -1608,20 +1620,29 @@ func (h *CaddySitesHandler) IssueSSL(c *gin.Context) {
 	if access := middleware.GetAdminAccess(c); access != nil && access.UserID > 0 {
 		actorID = pgtype.Int8{Int64: access.UserID, Valid: true}
 	}
-	updatedSite, err := q.BindCaddySiteCertificate(c.Request.Context(), store.BindCaddySiteCertificateParams{
-		TenantID:      tenant,
-		ID:            site.ID,
-		TlsMode:       "certificate",
-		CertificateID: pgtype.Int8{Int64: certRow.ID, Valid: true},
-		UpdatedBy:     actorID,
+	var updatedSite store.CaddySite
+	var routes []store.CaddySiteRoute
+	err = runCommittedTenantTx(c.Request.Context(), h.AppPool, requestStore(c, h.Store), tenant, func(q *store.Queries) error {
+		var txErr error
+		updatedSite, txErr = q.BindCaddySiteCertificate(c.Request.Context(), store.BindCaddySiteCertificateParams{
+			TenantID:      tenant,
+			ID:            site.ID,
+			TlsMode:       "certificate",
+			CertificateID: pgtype.Int8{Int64: certRow.ID, Valid: true},
+			UpdatedBy:     actorID,
+		})
+		if txErr != nil {
+			return txErr
+		}
+		routes, _ = q.ListCaddySiteRoutes(c.Request.Context(), store.ListCaddySiteRoutesParams{TenantID: tenant, SiteID: updatedSite.ID})
+		return nil
 	})
 	if err != nil {
 		authError(c, http.StatusInternalServerError, "CADDY_SITE_BIND_CERT_FAILED")
 		return
 	}
-	routes, _ := q.ListCaddySiteRoutes(c.Request.Context(), store.ListCaddySiteRoutesParams{TenantID: tenant, SiteID: updatedSite.ID})
 	if h.Reconcile != nil {
-		middleware.AfterCommit(c, h.Reconcile.Trigger)
+		h.Reconcile.Trigger()
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"site":           serializeCaddySite(updatedSite, routes),
@@ -1666,8 +1687,12 @@ func (h *CaddySitesHandler) UploadSSL(c *gin.Context) {
 		return
 	}
 
-	q := requestStore(c, h.Store)
-	site, err := q.GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{TenantID: tenant, ID: id})
+	var site store.CaddySite
+	err = runCommittedTenantTx(c.Request.Context(), h.AppPool, requestStore(c, h.Store), tenant, func(q *store.Queries) error {
+		var txErr error
+		site, txErr = q.GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{TenantID: tenant, ID: id})
+		return txErr
+	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
@@ -1700,20 +1725,25 @@ func (h *CaddySitesHandler) UploadSSL(c *gin.Context) {
 		}
 	}
 
-	certRow, err := q.UpsertTLSCertificate(c.Request.Context(), store.UpsertTLSCertificateParams{
-		TenantID:      tenant,
-		Name:          primary,
-		Usage:         "web",
-		PrimaryDomain: primary,
-		Sans:          sans,
-		Source:        "uploaded",
-		Issuer:        leaf.Issuer.CommonName,
-		NotBefore:     leaf.NotBefore.UTC().UnixMicro(),
-		NotAfter:      leaf.NotAfter.UTC().UnixMicro(),
-		Status:        status,
-		AutoRenew:     false,
-		CertPem:       certPEM,
-		KeyPemEnc:     pgtype.Text{String: encKey, Valid: true},
+	var certRow store.UpsertTLSCertificateRow
+	err = runCommittedTenantTx(c.Request.Context(), h.AppPool, requestStore(c, h.Store), tenant, func(q *store.Queries) error {
+		var txErr error
+		certRow, txErr = q.UpsertTLSCertificate(c.Request.Context(), store.UpsertTLSCertificateParams{
+			TenantID:      tenant,
+			Name:          primary,
+			Usage:         "web",
+			PrimaryDomain: primary,
+			Sans:          sans,
+			Source:        "uploaded",
+			Issuer:        leaf.Issuer.CommonName,
+			NotBefore:     leaf.NotBefore.UTC().UnixMicro(),
+			NotAfter:      leaf.NotAfter.UTC().UnixMicro(),
+			Status:        status,
+			AutoRenew:     false,
+			CertPem:       certPEM,
+			KeyPemEnc:     pgtype.Text{String: encKey, Valid: true},
+		})
+		return txErr
 	})
 	if err != nil {
 		authError(c, http.StatusInternalServerError, "CERTIFICATE_SAVE_FAILED")
@@ -1728,6 +1758,7 @@ func (h *CaddySitesHandler) UploadSSL(c *gin.Context) {
 		})
 		cancel()
 		if agentErr != nil {
+			zap.L().Warn("agent caddy-site ssl upload failed", zap.Int64("certificate_id", certRow.ID), zap.Error(agentErr))
 			authError(c, http.StatusBadGateway, "CERTIFICATE_INSTALL_FAILED")
 			return
 		}
@@ -1737,20 +1768,29 @@ func (h *CaddySitesHandler) UploadSSL(c *gin.Context) {
 	if access := middleware.GetAdminAccess(c); access != nil && access.UserID > 0 {
 		actorID = pgtype.Int8{Int64: access.UserID, Valid: true}
 	}
-	updatedSite, err := q.BindCaddySiteCertificate(c.Request.Context(), store.BindCaddySiteCertificateParams{
-		TenantID:      tenant,
-		ID:            site.ID,
-		TlsMode:       "certificate",
-		CertificateID: pgtype.Int8{Int64: certRow.ID, Valid: true},
-		UpdatedBy:     actorID,
+	var updatedSite store.CaddySite
+	var routes []store.CaddySiteRoute
+	err = runCommittedTenantTx(c.Request.Context(), h.AppPool, requestStore(c, h.Store), tenant, func(q *store.Queries) error {
+		var txErr error
+		updatedSite, txErr = q.BindCaddySiteCertificate(c.Request.Context(), store.BindCaddySiteCertificateParams{
+			TenantID:      tenant,
+			ID:            site.ID,
+			TlsMode:       "certificate",
+			CertificateID: pgtype.Int8{Int64: certRow.ID, Valid: true},
+			UpdatedBy:     actorID,
+		})
+		if txErr != nil {
+			return txErr
+		}
+		routes, _ = q.ListCaddySiteRoutes(c.Request.Context(), store.ListCaddySiteRoutesParams{TenantID: tenant, SiteID: updatedSite.ID})
+		return nil
 	})
 	if err != nil {
 		authError(c, http.StatusInternalServerError, "CADDY_SITE_BIND_CERT_FAILED")
 		return
 	}
-	routes, _ := q.ListCaddySiteRoutes(c.Request.Context(), store.ListCaddySiteRoutesParams{TenantID: tenant, SiteID: updatedSite.ID})
 	if h.Reconcile != nil {
-		middleware.AfterCommit(c, h.Reconcile.Trigger)
+		h.Reconcile.Trigger()
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"site":           serializeCaddySite(updatedSite, routes),

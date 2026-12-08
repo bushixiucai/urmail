@@ -293,6 +293,7 @@ func New(opts Options) *gin.Engine {
 	}
 	systemCertHandler := &handlers.SystemCertificateHandler{
 		Store:       appQueries,
+		AppPool:     opts.AppPool,
 		Secrets:     opts.Secrets,
 		AgentSocket: opts.AgentSocket,
 		Reconcile:   opts.Reconcile,
@@ -301,6 +302,7 @@ func New(opts Options) *gin.Engine {
 	}
 	caddySitesHandler := &handlers.CaddySitesHandler{
 		Store:           appQueries,
+		AppPool:         opts.AppPool,
 		PlatformPool:    opts.PlatformPool,
 		Secrets:         opts.Secrets,
 		AgentSocket:     opts.AgentSocket,
@@ -878,9 +880,9 @@ func New(opts Options) *gin.Engine {
 			systemProbes.Use(middleware.Audit(opts.Audit, opts.Logger))
 		}
 		systemProbes.Use(middleware.RequireAuth(authStore), middleware.AttachAdminAccess(adminAccessStore), middleware.RequireConsoleMFA(enforceConsoleMFA, nil), middleware.RequireCSRF())
-		systemProbes.POST("/system/certificates/issue", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), systemCertHandler.IssueCertificate)
-		systemProbes.POST("/system/certificates/upload", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), systemCertHandler.UploadCertificate)
-		systemProbes.POST("/system/certificates/:id/renew", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), systemCertHandler.RenewCertificate)
+		systemProbes.POST("/system/certificates/issue", middleware.RequirePermission(rbac.PermSystemManage), systemCertHandler.IssueCertificate)
+		systemProbes.POST("/system/certificates/upload", middleware.RequirePermission(rbac.PermSystemManage), systemCertHandler.UploadCertificate)
+		systemProbes.POST("/system/certificates/:id/renew", middleware.RequirePermission(rbac.PermSystemManage), systemCertHandler.RenewCertificate)
 		systemProbes.POST("/system/certificates/renew-domain", middleware.RequirePermission(rbac.PermSystemManage), systemCertHandler.RenewDomainCertificate)
 		systemProbes.GET("/system/caddy-sites/capabilities", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), caddySitesHandler.Capabilities)
 		systemProbes.GET("/system/caddy-sites/listening-ports", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), caddySitesHandler.ListeningPorts)
@@ -888,8 +890,8 @@ func New(opts Options) *gin.Engine {
 		systemProbes.POST("/system/caddy-sites/dns-probe", middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.DNSProbe)
 		systemProbes.POST("/system/caddy-sites/:id/dns-sync", middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.DNSSync)
 		systemProbes.POST("/system/caddy-sites/:id/dns-check", middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.DNSCheck)
-		systemProbes.POST("/system/caddy-sites/:id/ssl/issue", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), caddySitesHandler.IssueSSL)
-		systemProbes.POST("/system/caddy-sites/:id/ssl/upload", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), caddySitesHandler.UploadSSL)
+		systemProbes.POST("/system/caddy-sites/:id/ssl/issue", middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.IssueSSL)
+		systemProbes.POST("/system/caddy-sites/:id/ssl/upload", middleware.RequirePermission(rbac.PermSystemManage), caddySitesHandler.UploadSSL)
 		systemProbes.POST("/system/caddy-sites/:id/files/deploy-zip", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), caddySitesHandler.DeployZip)
 		systemProbes.GET("/system/caddy-sites/:id/files", middleware.RequirePermission(rbac.PermSystemRead, rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), caddySitesHandler.ListFiles)
 		systemProbes.DELETE("/system/caddy-sites/:id/files", middleware.RequirePermission(rbac.PermSystemManage), middleware.RequireTenantTx(opts.AppPool, opts.Logger), caddySitesHandler.ClearFiles)
