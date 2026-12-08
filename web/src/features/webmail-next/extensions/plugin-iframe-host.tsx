@@ -49,6 +49,7 @@ const KNOWN_THEME_TOKENS = [
   "--vellum-radius-sm",
   "--vellum-radius-md",
   "--vellum-radius-lg",
+  "--vellum-font-family",
   "--background",
   "--foreground",
   "--card",
@@ -56,6 +57,9 @@ const KNOWN_THEME_TOKENS = [
   "--border",
   "--primary",
   "--primary-foreground",
+  "--radius",
+  "--ring",
+  "--destructive",
 ];
 
 export interface PluginIframeHostProps {
@@ -168,7 +172,7 @@ export function PluginIframeHost({
   className,
   initialHeight = DEFAULT_IFRAME_HEIGHT,
 }: PluginIframeHostProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [height, setHeight] = useState<number>(() =>
     clampHeight(initialHeight),
@@ -191,6 +195,9 @@ export function PluginIframeHost({
 
   const tRef = useRef(t);
   tRef.current = t;
+
+  const localeRef = useRef(i18n?.language || "en");
+  localeRef.current = i18n?.language || "en";
 
   const src = useMemo(() => {
     const cleanEntry = sanitizePluginEntry(entry);
@@ -339,6 +346,39 @@ export function PluginIframeHost({
 
           case "getThemeTokens": {
             postReply(event.source, { id, result: collectThemeTokens() });
+            return;
+          }
+
+          case "getTranslations": {
+            const reqLocale =
+              typeof params.locale === "string" && params.locale.trim()
+                ? params.locale.trim()
+                : localeRef.current || "en";
+            const doRequest =
+              authModeRef.current === "console"
+                ? consoleRequest
+                : mailboxRequest;
+            const i18nPrefix =
+              authModeRef.current === "console"
+                ? "/api/v1/console/plugins"
+                : "/api/v1/mailbox/plugins";
+            const rawMessages = await doRequest<Record<string, string>>(
+              `${i18nPrefix}/${encodeURIComponent(pluginIdRef.current)}/i18n/${encodeURIComponent(reqLocale)}`,
+              { method: "GET" },
+            ).catch(() => ({}));
+            const messages =
+              rawMessages &&
+              typeof rawMessages === "object" &&
+              !Array.isArray(rawMessages)
+                ? rawMessages
+                : {};
+            postReply(event.source, {
+              id,
+              result: {
+                locale: reqLocale,
+                messages,
+              },
+            });
             return;
           }
 

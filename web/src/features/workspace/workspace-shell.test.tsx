@@ -69,6 +69,7 @@ function renderWithQuery(ui: ReactElement) {
 }
 
 beforeEach(() => {
+  window.localStorage.clear();
   themeState.mode = "light";
   themeState.resolvedTheme = "light";
   themeState.setMode.mockReset();
@@ -171,9 +172,7 @@ describe("WorkspaceShell", () => {
     expect(consoleNav.getAttribute("href")).toBe("/console");
     expect(screen.getByTestId("workspace-tasks-view")).toBeTruthy();
     expect(document.title).toBe("workspace.nav.tasks · Acme Workspace");
-
-    fireEvent.click(screen.getByTestId("workspace-theme-toggle"));
-    expect(themeState.setMode).toHaveBeenCalledWith("dark");
+    expect(screen.queryByTestId("workspace-theme-toggle")).toBeNull();
   });
 
   it("applies theme bootstrap tokens and cleans up on unmount", async () => {
@@ -446,5 +445,196 @@ describe("WorkspaceShell", () => {
     fireEvent.click(screen.getByTestId("workspace-mobile-more-btn"));
     fireEvent.click(screen.getByTestId("workspace-mobile-command-trigger"));
     expect(screen.getByTestId("workspace-command-palette")).toBeTruthy();
+  });
+
+  it("toggles collapsible hybrid sidebar between rail and expanded and persists via PATCH", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          options: { layout: { sidebar: "rail" } },
+        }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      renderWithQuery(
+        <MemoryRouter initialEntries={["/workspace"]}>
+          <Routes>
+            <Route path="/workspace" element={<WorkspaceShell />}>
+              <Route index element={<div>Home View</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      const aside = screen.getByTestId("workspace-app-rail");
+      expect(aside.getAttribute("data-sidebar-mode")).toBe("rail");
+      expect(aside.className).toContain("w-[68px]");
+
+      fireEvent.click(screen.getByTestId("workspace-sidebar-toggle"));
+
+      expect(aside.getAttribute("data-sidebar-mode")).toBe("expanded");
+      expect(aside.className).toContain("w-[220px]");
+      expect(window.localStorage.getItem("urmail.workspace.sidebar_mode")).toBe(
+        "expanded",
+      );
+
+      await waitFor(() => {
+        const patchCall = fetchMock.mock.calls.find(
+          ([url, init]) =>
+            url === "/api/v1/mailbox/preferences/appearance" &&
+            (init as RequestInit | undefined)?.method === "PATCH",
+        );
+        expect(patchCall).toBeTruthy();
+        expect(JSON.parse(String((patchCall![1] as RequestInit).body))).toEqual(
+          { sidebar_mode: "expanded" },
+        );
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("manages pinned apps in expanded mode and deduplicates sidebar slots", async () => {
+    vi.mocked(mailboxApi.mailboxRequest).mockResolvedValue({
+      apps: [
+        {
+          plugin_id: "app-1",
+          name: "App One",
+          connected: true,
+          icon: "sparkles",
+        },
+        {
+          plugin_id: "app-2",
+          name: "App Two",
+          connected: true,
+          icon: "send",
+        },
+      ],
+    });
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          options: { layout: { sidebar: "full" } },
+          ui_slots: [
+            {
+              plugin_id: "app-1",
+              slot: "workspace.sidebar.nav@1",
+              label: "App One Slot",
+              icon: "sparkles",
+            },
+            {
+              plugin_id: "extra-slot",
+              slot: "workspace.sidebar.nav@1",
+              label: "Extra Slot",
+              icon: "bot",
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      renderWithQuery(
+        <MemoryRouter initialEntries={["/workspace"]}>
+          <Routes>
+            <Route path="/workspace" element={<WorkspaceShell />}>
+              <Route index element={<div>Home View</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("workspace-app-rail").getAttribute("data-sidebar-mode"),
+        ).toBe("expanded");
+      });
+
+      // Pinned app-1 should NOT be duplicated by workspace.sidebar.nav@1
+      expect(screen.getByTestId("workspace-pinned-app-app-1")).toBeTruthy();
+      expect(screen.queryByTestId("plugin-slot-nav-app-1")).toBeNull();
+      // Non-pinned slot item should still render with Lucide icon
+      expect(screen.getByTestId("plugin-slot-nav-extra-slot")).toBeTruthy();
+
+      // Open Manage Pinned popover and unpin app-1
+      fireEvent.click(screen.getByTestId("workspace-manage-pinned-btn"));
+      expect(
+        screen.getByTestId("workspace-manage-pinned-popover"),
+      ).toBeTruthy();
+
+      fireEvent.click(screen.getByTestId("workspace-pin-toggle-app-1"));
+      await waitFor(() => {
+        const patchCall = fetchMock.mock.calls.find(
+          ([url, init]) =>
+            url === "/api/v1/mailbox/preferences/appearance" &&
+            (init as RequestInit | undefined)?.method === "PATCH",
+        );
+        expect(patchCall).toBeTruthy();
+        expect(JSON.parse(String((patchCall![1] as RequestInit).body))).toEqual(
+          { pinned_apps: ["app-2"] },
+        );
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("renders mobile bottom nav badges and pinned/slot apps inside mobile More drawer", async () => {
+    vi.mocked(mailboxApi.listFolders).mockResolvedValue({
+      folders: [
+        {
+          name: "INBOX",
+          name_enc: "INBOX",
+          delimiter: "/",
+          unseen: 12,
+          messages: 20,
+        },
+      ],
+    });
+    vi.mocked(tasksApi.listTasks).mockResolvedValue([
+      {
+        id: 1,
+        title: "Open task",
+        description: "",
+        status: "todo",
+        priority: "medium",
+        scope_type: "personal",
+        created_at: "2020-01-01T00:00:00Z",
+        updated_at: "2020-01-01T00:00:00Z",
+      },
+    ]);
+    vi.mocked(mailboxApi.mailboxRequest).mockResolvedValue({
+      apps: [{ plugin_id: "app-1", name: "App One", connected: true }],
+    });
+
+    renderWithQuery(
+      <MemoryRouter initialEntries={["/workspace"]}>
+        <Routes>
+          <Route path="/workspace" element={<WorkspaceShell />}>
+            <Route index element={<div>Home View</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("workspace-mobile-nav-mail-badge").textContent,
+      ).toBe("12");
+      expect(
+        screen.getByTestId("workspace-mobile-nav-tasks-badge").textContent,
+      ).toBe("1");
+    });
+
+    fireEvent.click(screen.getByTestId("workspace-mobile-more-btn"));
+    expect(screen.getByTestId("workspace-mobile-apps-section")).toBeTruthy();
+    expect(
+      screen.getByTestId("workspace-mobile-pinned-app-app-1"),
+    ).toBeTruthy();
   });
 });

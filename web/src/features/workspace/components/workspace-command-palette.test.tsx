@@ -220,4 +220,40 @@ describe("WorkspaceCommandPalette", () => {
       "/workspace/apps/urmail%2Fai-assistant",
     );
   });
+
+  it("renders plugin command actions and supports open_route", () => {
+    const appsWithActions: NormalizedWorkspaceAppItem[] = [
+      {
+        ...sampleApps[0],
+        command_actions: [
+          {
+            id: "summarize-inbox",
+            label_key: "Summarize Inbox",
+            icon: "sparkles",
+            keywords: ["ai", "triage"],
+            action: "open_route",
+            route: "/workspace/apps/urmail%2Fai-assistant?tab=triage",
+          },
+        ],
+      },
+    ];
+
+    render(
+      <MemoryRouter initialEntries={["/workspace"]}>
+        <PaletteHarness initialOpen apps={appsWithActions} />
+      </MemoryRouter>,
+    );
+
+    const input = screen.getByTestId("workspace-command-input");
+    fireEvent.change(input, { target: { value: "triage" } });
+
+    const item = screen.getByTestId(
+      "workspace-command-item-plugin-act-urmail/ai-assistant-summarize-inbox",
+    );
+    expect(item).toBeTruthy();
+    fireEvent.click(item);
+    expect(screen.getByTestId("current-location").textContent).toBe(
+      "/workspace/apps/urmail%2Fai-assistant?tab=triage",
+    );
+  });
 });

@@ -8,23 +8,7 @@ import {
 } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import {
-  ArrowRight,
-  Blocks,
-  BookUser,
-  Building2,
-  Calendar,
-  CalendarPlus,
-  CheckSquare,
-  FilePlus2,
-  FileText,
-  Home,
-  Mail,
-  PenSquare,
-  Plus,
-  Search,
-  Settings,
-} from "lucide-react";
+import { ArrowRight, Blocks, BookUser, Building2, Calendar, CalendarPlus, CheckSquare, FilePlus2, FileText, Home, Loader2, Mail, PenSquare, Plus, Search, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -34,26 +18,64 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import type { NormalizedWorkspaceAppItem } from "@/features/workspace/apps/workspace-apps-page";
+import { toast } from "@/components/ui/toast";
+import { mailboxRequest } from "@/features/webmail/mailbox-api";
+import {
+  extractPluginConsentRequired,
+  PluginConsentDialog,
+  type PluginConsentRequest,
+} from "@/features/workspace/apps/plugin-consent-dialog";
+import {
+  getLocalizedAppName,
+  type NormalizedWorkspaceAppItem,
+  type WorkspaceCommandActionManifest,
+} from "@/features/workspace/apps/workspace-apps-page";
+import { PluginIcon } from "@/features/workspace/components/plugin-icon";
+import { useWorkspaceTheme } from "@/features/workspace/workspace-shell";
 import { cn } from "@/lib/utils";
+
+export interface WorkspaceCommandActionItem
+  extends WorkspaceCommandActionManifest {
+  plugin_id: string;
+  granted?: boolean;
+  consent_required?: boolean;
+}
 
 export interface WorkspaceCommandPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   apps?: NormalizedWorkspaceAppItem[];
+  commandActions?: WorkspaceCommandActionItem[];
   isAdmin?: boolean;
 }
 
-type CommandGroupId = "modules" | "actions" | "apps" | "admin";
+type CommandGroupId =
+  | "modules"
+  | "actions"
+  | "plugin_actions"
+  | "apps"
+  | "admin";
 
 interface CommandItem {
   id: string;
   label: string;
-  to: string;
+  to?: string;
   group: CommandGroupId;
   groupLabel: string;
-  icon: ComponentType<{ className?: string }>;
+  icon?: ComponentType<{ className?: string }>;
+  iconName?: string;
+  shortcut?: string;
   keywords?: string;
+  pluginAction?: {
+    pluginId: string;
+    pluginName: string;
+    actionType: string;
+    route?: string;
+    rpcMethod?: string;
+    rpcPath?: string;
+    consentRequired?: boolean;
+    granted?: boolean;
+  };
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -72,12 +94,21 @@ export function WorkspaceCommandPalette({
   open,
   onOpenChange,
   apps = [],
+  commandActions: propCommandActions,
   isAdmin = false,
 }: WorkspaceCommandPaletteProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const workspaceTheme = useWorkspaceTheme();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [busyActionId, setBusyActionId] = useState<string | null>(null);
+  const [consentReq, setConsentReq] = useState<PluginConsentRequest | null>(
+    null,
+  );
+  const [consentRetry, setConsentRetry] = useState<
+    (() => void | Promise<void>) | undefined
+  >(undefined);
 
   useEffect(() => {
     if (!open) {
@@ -112,6 +143,9 @@ export function WorkspaceCommandPalette({
     });
     const actionsGroupLabel = t("workspace.command.group_actions", {
       defaultValue: "Quick actions",
+    });
+    const pluginActionsGroupLabel = t("workspace.command.group_plugin_actions", {
+      defaultValue: "Plugin actions",
     });
     const appsGroupLabel = t("workspace.home.plugin_apps_label", {
       defaultValue: "Connected plugins",
@@ -233,6 +267,88 @@ export function WorkspaceCommandPalette({
       },
     ];
 
+    const appById = new Map<string, NormalizedWorkspaceAppItem>();
+    for (const app of apps) {
+      appById.set(app.plugin_id, app);
+    }
+
+    const seenActions = new Set<string>();
+    const rawCommandActions: WorkspaceCommandActionItem[] = [];
+    for (const ca of propCommandActions ??
+      workspaceTheme?.commandActions ??
+      []) {
+      const key = `${ca.plugin_id}:${ca.id}`;
+      if (seenActions.has(key)) continue;
+      seenActions.add(key);
+      rawCommandActions.push(ca);
+    }
+    for (const app of apps) {
+      for (const ca of app.command_actions ?? []) {
+        const key = `${app.plugin_id}:${ca.id}`;
+        if (seenActions.has(key)) continue;
+        seenActions.add(key);
+        rawCommandActions.push({
+          ...ca,
+          plugin_id: app.plugin_id,
+          granted: !app.needs_consent,
+          consent_required: Boolean(
+            app.needs_consent || (app.delegated_scopes?.length ?? 0) > 0,
+          ),
+        });
+      }
+    }
+    for (const slotItem of workspaceTheme?.uiSlots ?? []) {
+      if (slotItem.slot !== "workspace.command.action@1") continue;
+      const actionId = slotItem.id || slotItem.plugin_id;
+      const key = `${slotItem.plugin_id}:${actionId}`;
+      if (seenActions.has(key)) continue;
+      seenActions.add(key);
+      rawCommandActions.push({
+        id: actionId,
+        plugin_id: slotItem.plugin_id,
+        label_key:
+          slotItem.label_key ?? slotItem.title_key ?? slotItem.plugin_id,
+        icon: slotItem.icon,
+        action: slotItem.action?.type,
+        route: slotItem.action?.route ?? slotItem.path,
+        rpc_method: slotItem.action?.method,
+        rpc_path: slotItem.action?.path,
+        granted: slotItem.granted,
+        consent_required: slotItem.consent_required,
+      });
+    }
+
+    for (const ca of rawCommandActions) {
+      const app = appById.get(ca.plugin_id);
+      const pluginName = app ? getLocalizedAppName(app, t) : ca.plugin_id;
+      const label = String(t(ca.label_key, { defaultValue: ca.id }));
+      const actionType =
+        ca.action ||
+        (ca.rpc_path ? "call_plugin_rpc" : ca.route ? "open_route" : "open_route");
+      list.push({
+        id: `plugin-act-${ca.plugin_id}-${ca.id}`,
+        label,
+        to: ca.route,
+        group: "plugin_actions",
+        groupLabel: pluginActionsGroupLabel,
+        iconName: ca.icon,
+        shortcut: ca.shortcut,
+        keywords: [...(ca.keywords ?? []), ca.plugin_id, pluginName, ca.id]
+          .filter(Boolean)
+          .join(" "),
+        pluginAction: {
+          pluginId: ca.plugin_id,
+          pluginName,
+          actionType,
+          route: ca.route,
+          rpcMethod: ca.rpc_method,
+          rpcPath: ca.rpc_path,
+          consentRequired: ca.consent_required,
+          granted: ca.granted,
+        },
+      });
+    }
+
     for (const app of apps) {
       if (!app.connected) continue;
       const appName = app.name?.trim() || app.plugin_id;
@@ -242,7 +358,8 @@ export function WorkspaceCommandPalette({
         to: `/workspace/apps/${encodeURIComponent(app.plugin_id)}`,
         group: "apps",
         groupLabel: appsGroupLabel,
-        icon: Blocks,
+        iconName: app.icon,
+        icon: app.icon ? undefined : Blocks,
         keywords: [app.plugin_id, app.publisher, app.description]
           .filter(Boolean)
           .join(" "),
@@ -262,7 +379,14 @@ export function WorkspaceCommandPalette({
     }
 
     return list;
-  }, [apps, isAdmin, t]);
+  }, [
+    apps,
+    isAdmin,
+    propCommandActions,
+    t,
+    workspaceTheme?.commandActions,
+    workspaceTheme?.uiSlots,
+  ]);
 
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -270,7 +394,7 @@ export function WorkspaceCommandPalette({
     return items.filter(
       (item) =>
         item.label.toLowerCase().includes(q) ||
-        item.to.toLowerCase().includes(q) ||
+        (item.to && item.to.toLowerCase().includes(q)) ||
         item.groupLabel.toLowerCase().includes(q) ||
         (item.keywords && item.keywords.toLowerCase().includes(q)),
     );
@@ -286,7 +410,13 @@ export function WorkspaceCommandPalette({
       : Math.min(activeIndex, filteredItems.length - 1);
 
   const groupedSections = useMemo(() => {
-    const order: CommandGroupId[] = ["modules", "actions", "apps", "admin"];
+    const order: CommandGroupId[] = [
+      "modules",
+      "actions",
+      "plugin_actions",
+      "apps",
+      "admin",
+    ];
     const sections: Array<{
       group: CommandGroupId;
       groupLabel: string;
@@ -310,12 +440,73 @@ export function WorkspaceCommandPalette({
     return sections;
   }, [filteredItems]);
 
-  const go = useCallback(
-    (to: string) => {
-      onOpenChange(false);
-      navigate(to);
+  const executeItem = useCallback(
+    async (item: CommandItem) => {
+      if (item.pluginAction) {
+        const pa = item.pluginAction;
+        if (pa.actionType === "open_route") {
+          const target = (pa.route ?? "").trim();
+          onOpenChange(false);
+          if (target.startsWith("/")) {
+            navigate(target);
+          } else {
+            navigate(`/workspace/apps/${encodeURIComponent(pa.pluginId)}`);
+          }
+          return;
+        }
+        if (pa.actionType === "call_plugin_rpc") {
+          if (pa.consentRequired && pa.granted === false) {
+            setConsentReq({
+              pluginId: pa.pluginId,
+              pluginName: pa.pluginName,
+            });
+            setConsentRetry(() => () => {
+              workspaceTheme?.reloadThemeBootstrap();
+              return executeItem({
+                ...item,
+                pluginAction: { ...pa, granted: true, consentRequired: false },
+              });
+            });
+            return;
+          }
+          const method = (pa.rpcMethod ?? "POST").toUpperCase();
+          const rawPath = (pa.rpcPath ?? "/").replace(/^\/+/, "");
+          const url = rawPath
+            ? `/api/v1/mailbox/plugins/${encodeURIComponent(pa.pluginId)}/rpc/${rawPath}`
+            : `/api/v1/mailbox/plugins/${encodeURIComponent(pa.pluginId)}/rpc`;
+          setBusyActionId(item.id);
+          try {
+            await mailboxRequest<unknown>(url, {
+              method: method as "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+              body: method === "GET" ? undefined : {},
+            });
+            toast.success(item.label);
+            onOpenChange(false);
+          } catch (err) {
+            const consent = extractPluginConsentRequired(err, {
+              pluginId: pa.pluginId,
+              pluginName: pa.pluginName,
+            });
+            if (consent) {
+              setConsentReq(consent);
+              setConsentRetry(() => () => executeItem(item));
+              return;
+            }
+            toast.error(
+              err instanceof Error ? err.message : t("error.INTERNAL_ERROR"),
+            );
+          } finally {
+            setBusyActionId(null);
+          }
+          return;
+        }
+      }
+      if (item.to) {
+        onOpenChange(false);
+        navigate(item.to);
+      }
     },
-    [navigate, onOpenChange],
+    [navigate, onOpenChange, t, workspaceTheme],
   );
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
@@ -338,13 +529,14 @@ export function WorkspaceCommandPalette({
         safeActiveIndex >= 0 ? filteredItems[safeActiveIndex] : undefined;
       if (selected) {
         event.preventDefault();
-        go(selected.to);
+        void executeItem(selected);
       }
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         data-testid="workspace-command-palette"
         className="p-0 gap-0 max-w-lg overflow-hidden"
@@ -397,6 +589,7 @@ export function WorkspaceCommandPalette({
                 {section.items.map(({ item, flatIndex }) => {
                   const Icon = item.icon;
                   const isActive = flatIndex === safeActiveIndex;
+                  const isBusy = busyActionId === item.id;
                   return (
                     <Button
                       key={item.id}
@@ -404,22 +597,39 @@ export function WorkspaceCommandPalette({
                       variant="ghost"
                       role="option"
                       aria-selected={isActive}
+                      disabled={isBusy}
                       data-testid={`workspace-command-item-${item.id}`}
                       data-active={isActive ? "true" : undefined}
                       onMouseEnter={() => setActiveIndex(flatIndex)}
-                      onClick={() => go(item.to)}
+                      onClick={() => void executeItem(item)}
                       className={cn(
                         "w-full justify-between gap-2 h-auto px-2.5 py-2 text-sm font-normal",
                         isActive && "bg-accent text-accent-foreground",
                       )}
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
-                        <Icon className="h-4 w-4 text-muted-foreground shrink-0" />
+                        {isBusy ? (
+                          <Loader2 className="h-4 w-4 animate-spin text-muted-foreground shrink-0" />
+                        ) : Icon ? (
+                          <Icon className="h-4 w-4 text-muted-foreground shrink-0" />
+                        ) : (
+                          <PluginIcon
+                            name={item.iconName}
+                            className="h-4 w-4 text-muted-foreground shrink-0"
+                          />
+                        )}
                         <span className="truncate font-medium">
                           {item.label}
                         </span>
                       </span>
-                      <ArrowRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                      <span className="flex items-center gap-2 shrink-0">
+                        {item.shortcut ? (
+                          <kbd className="hidden sm:inline-flex items-center rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
+                            {item.shortcut}
+                          </kbd>
+                        ) : null}
+                        <ArrowRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                      </span>
                     </Button>
                   );
                 })}
@@ -438,5 +648,24 @@ export function WorkspaceCommandPalette({
         </div>
       </DialogContent>
     </Dialog>
+
+    {consentReq && (
+      <PluginConsentDialog
+        request={consentReq}
+        onClose={() => {
+          setConsentReq(null);
+          setConsentRetry(undefined);
+        }}
+        onGranted={async () => {
+          const retry = consentRetry;
+          setConsentRetry(undefined);
+          workspaceTheme?.reloadThemeBootstrap();
+          if (retry) {
+            await retry();
+          }
+        }}
+      />
+    )}
+    </>
   );
 }

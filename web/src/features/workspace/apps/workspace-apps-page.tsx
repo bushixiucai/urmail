@@ -42,9 +42,33 @@ import {
 import { clearApiEtagCache } from "@/lib/api/client";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import {
+  executeWorkspaceFrameAction,
   WorkspaceAppFrame,
   type WorkspaceAppSlotInfo,
 } from "./workspace-app-frame";
+
+export interface WorkspaceHomeWidgetManifest {
+  id: string;
+  title_key: string;
+  icon?: string;
+  size?: "1x1" | "2x1" | string;
+  kind?: "declarative" | "iframe" | string;
+  rpc_path?: string;
+  iframe_url?: string;
+  path?: string;
+}
+
+export interface WorkspaceCommandActionManifest {
+  id: string;
+  label_key: string;
+  keywords?: string[];
+  icon?: string;
+  shortcut?: string;
+  action?: "open_route" | "call_plugin_rpc" | string;
+  route?: string;
+  rpc_method?: string;
+  rpc_path?: string;
+}
 
 export interface WorkspaceAppItem {
   plugin_id?: string;
@@ -53,6 +77,7 @@ export interface WorkspaceAppItem {
   publisher?: string;
   description?: string;
   version?: string;
+  icon?: string;
   provides?: string[];
   delegated_scopes?: string[];
   granted_scopes?: string[];
@@ -63,6 +88,9 @@ export interface WorkspaceAppItem {
   slot?: string;
   ui_slots?: WorkspaceAppSlotInfo[];
   slots?: WorkspaceAppSlotInfo[];
+  home_widgets?: WorkspaceHomeWidgetManifest[];
+  command_actions?: WorkspaceCommandActionManifest[];
+  user_settings_schema?: Record<string, unknown>;
 }
 
 export interface NormalizedWorkspaceAppItem extends WorkspaceAppItem {
@@ -107,6 +135,13 @@ function formatScopeLabel(
 
 function hasSettingsSlot(app: NormalizedWorkspaceAppItem): boolean {
   if (app.slot === SETTINGS_NAV_SLOT) return true;
+  if (
+    app.user_settings_schema &&
+    typeof app.user_settings_schema === "object" &&
+    Object.keys(app.user_settings_schema).length > 0
+  ) {
+    return true;
+  }
   const slots = [...(app.ui_slots ?? []), ...(app.slots ?? [])];
   return slots.some(
     (s) => s.slot === SETTINGS_NAV_SLOT || s.id === SETTINGS_NAV_SLOT,
@@ -136,8 +171,21 @@ export function normalizeWorkspaceApps(
     .filter((item): item is NormalizedWorkspaceAppItem => item !== null);
 }
 
-function getAppDisplayName(app: NormalizedWorkspaceAppItem): string {
-  return app.name?.trim() || app.plugin_id;
+export function getLocalizedAppName(
+  app: { plugin_id: string; name?: string },
+  t: (key: string, opts?: Record<string, unknown>) => string,
+): string {
+  const fallback = app.name?.trim() || app.plugin_id;
+  return t(`plugin.${app.plugin_id}.name`, { defaultValue: fallback });
+}
+
+export function getLocalizedAppDescription(
+  app: { plugin_id: string; description?: string },
+  t: (key: string, opts?: Record<string, unknown>) => string,
+): string {
+  const fallback =
+    app.description?.trim() || t("workspace.apps.no_description");
+  return t(`plugin.${app.plugin_id}.description`, { defaultValue: fallback });
 }
 
 function isConsentRequired(app: NormalizedWorkspaceAppItem): boolean {
@@ -195,7 +243,7 @@ export function WorkspaceAppsPage() {
       await queryClient.refetchQueries({ queryKey: appsQueryKey });
       toast.success(
         t("workspace.apps.grant_success", {
-          name: getAppDisplayName(app),
+          name: getLocalizedAppName(app, t),
         }),
       );
       setConsentTarget(null);
@@ -223,7 +271,7 @@ export function WorkspaceAppsPage() {
       await queryClient.refetchQueries({ queryKey: appsQueryKey });
       toast.success(
         t("workspace.apps.revoke_success", {
-          name: getAppDisplayName(app),
+          name: getLocalizedAppName(app, t),
         }),
       );
       if (activePluginId === app.plugin_id) {
@@ -244,80 +292,24 @@ export function WorkspaceAppsPage() {
   };
 
   const handleFrameAction = (type: string, payload?: unknown) => {
-    const data =
-      payload && typeof payload === "object"
-        ? (payload as Record<string, unknown>)
-        : {};
-    if (type === "navigate") {
-      const target =
-        typeof data.to === "string"
-          ? data.to
-          : typeof data.path === "string"
-            ? data.path
-            : typeof payload === "string"
-              ? payload
-              : "";
-      if (target.startsWith("/")) {
-        navigate(target);
-      }
-      return;
-    }
-    if (type === "openCompose") {
-      const params = new URLSearchParams();
-      if (typeof data.to === "string" && data.to) params.set("to", data.to);
-      if (typeof data.subject === "string" && data.subject)
-        params.set("subject", data.subject);
-      if (typeof data.body === "string" && data.body)
-        params.set("body", data.body);
-      const qs = params.toString();
-      navigate(`/workspace/mail/compose${qs ? `?${qs}` : ""}`);
-      return;
-    }
-    if (type === "open_url") {
-      const rawUrl =
-        typeof data.url === "string"
-          ? data.url.trim()
-          : typeof payload === "string"
-            ? payload.trim()
-            : "";
-      if (!rawUrl) return;
-      try {
-        const parsed = new URL(rawUrl, window.location.origin);
-        const isSafeHttps = parsed.protocol === "https:";
-        const isSameOriginHttp =
-          parsed.protocol === "http:" &&
-          parsed.origin === window.location.origin;
-        if (isSafeHttps || isSameOriginHttp) {
-          window.open(parsed.toString(), "_blank", "noopener,noreferrer");
-        }
-      } catch {
-        // Ignore malformed URLs.
-      }
-      return;
-    }
-    if (type === "toast") {
-      const message =
-        typeof data.message === "string" ? data.message : undefined;
-      if (message) {
-        if (data.level === "error") toast.error(message);
-        else if (data.level === "warning") toast.warning(message);
-        else toast.success(message);
-      }
-    }
+    executeWorkspaceFrameAction(type, payload, navigate);
   };
 
   if (activePluginId) {
     const needsConsent = activeApp ? isConsentRequired(activeApp) : false;
     const displayName = activeApp
-      ? getAppDisplayName(activeApp)
-      : activePluginId;
+      ? getLocalizedAppName(activeApp, t)
+      : t(`plugin.${activePluginId}.name`, { defaultValue: activePluginId });
+    const showSettingsShortcut = Boolean(
+      activeApp && !needsConsent && hasSettingsSlot(activeApp),
+    );
 
     return (
       <div
         data-testid="workspace-app-detail-view"
-        className="flex flex-1 flex-col gap-4 overflow-auto p-6"
+        className="flex flex-1 flex-col overflow-auto"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-6 py-4">
           <div className="flex items-center gap-3">
             <Button
               type="button"
@@ -339,19 +331,38 @@ export function WorkspaceAppsPage() {
             </div>
           </div>
 
-          {activeApp && !needsConsent && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={revokeMutation.isPending}
-              onClick={() => revokeMutation.mutate(activeApp)}
-              data-testid={`workspace-app-revoke-${activeApp.plugin_id}`}
-            >
-              <Unlink className="mr-1.5 h-4 w-4" />
-              {t("workspace.apps.revoke_access")}
-            </Button>
-          )}
+          <div className="flex items-center gap-2">
+            {showSettingsShortcut && (
+              <Button
+                asChild
+                variant="outline"
+                size="sm"
+                data-testid={`workspace-app-detail-settings-${activePluginId}`}
+              >
+                <Link
+                  to={`/workspace/settings?tab=${encodeURIComponent(`plugin:${activePluginId}`)}`}
+                >
+                  <Settings className="mr-1.5 h-4 w-4" />
+                  {t("workspace.apps.settings_shortcut", {
+                    defaultValue: t("workspace.apps.settings"),
+                  })}
+                </Link>
+              </Button>
+            )}
+            {activeApp && !needsConsent && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={revokeMutation.isPending}
+                onClick={() => revokeMutation.mutate(activeApp)}
+                data-testid={`workspace-app-revoke-${activeApp.plugin_id}`}
+              >
+                <Unlink className="mr-1.5 h-4 w-4" />
+                {t("workspace.apps.revoke_access")}
+              </Button>
+            )}
+          </div>
         </div>
 
         {appsQuery.isLoading ? (
@@ -394,6 +405,7 @@ export function WorkspaceAppsPage() {
           </Card>
         ) : (
           <WorkspaceAppFrame
+            borderless
             pluginId={activePluginId}
             entry={activeApp?.entry}
             slots={activeApp?.ui_slots ?? activeApp?.slots}
@@ -498,7 +510,8 @@ export function WorkspaceAppsPage() {
           {apps.map((app) => {
             const needsConsent = isConsentRequired(app);
             const scopes = app.delegated_scopes ?? [];
-            const displayName = getAppDisplayName(app);
+            const displayName = getLocalizedAppName(app, t);
+            const displayDescription = getLocalizedAppDescription(app, t);
 
             return (
               <Card
@@ -536,8 +549,7 @@ export function WorkspaceAppsPage() {
                     </Badge>
                   </div>
                   <CardDescription className="line-clamp-2 text-sm">
-                    {app.description?.trim() ||
-                      t("workspace.apps.no_description")}
+                    {displayDescription}
                   </CardDescription>
                 </CardHeader>
 
@@ -650,7 +662,7 @@ function ConsentScopeDialog({
 }: ConsentScopeDialogProps) {
   const { t } = useTranslation();
   const scopes = app?.delegated_scopes ?? [];
-  const appName = app ? getAppDisplayName(app) : "";
+  const appName = app ? getLocalizedAppName(app, t) : "";
 
   return (
     <Dialog

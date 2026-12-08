@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   Blocks,
@@ -49,12 +49,18 @@ import {
   useWebmailPreferences,
   type ReadMarkDelay,
 } from "@/features/webmail-next/use-webmail-preferences";
-import { WorkspaceAppFrame } from "../apps/workspace-app-frame";
 import {
+  executeWorkspaceFrameAction,
+  WorkspaceAppFrame,
+} from "../apps/workspace-app-frame";
+import {
+  getLocalizedAppDescription,
+  getLocalizedAppName,
   normalizeWorkspaceApps,
   type NormalizedWorkspaceAppItem,
   type WorkspaceAppsResponse,
 } from "../apps/workspace-apps-page";
+import { PluginSchemaSettings } from "./plugin-schema-settings";
 import { useWorkspaceTheme } from "../workspace-shell";
 import { cn } from "@/lib/utils";
 
@@ -123,6 +129,13 @@ const SETTINGS_NAV_SLOT = "workspace.settings.nav@1";
 
 export function hasSettingsNavSlot(app: NormalizedWorkspaceAppItem): boolean {
   if (app.slot === SETTINGS_NAV_SLOT) return true;
+  if (
+    app.user_settings_schema &&
+    typeof app.user_settings_schema === "object" &&
+    Object.keys(app.user_settings_schema).length > 0
+  ) {
+    return true;
+  }
   const slots = [...(app.ui_slots ?? []), ...(app.slots ?? [])];
   return slots.some(
     (s) => s.slot === SETTINGS_NAV_SLOT || s.id === SETTINGS_NAV_SLOT,
@@ -148,6 +161,7 @@ function hasPluginCapability(
 
 export function WorkspaceSettingsPage() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const workspaceTheme = useWorkspaceTheme();
 
@@ -278,7 +292,7 @@ export function WorkspaceSettingsPage() {
   const capabilitiesMap = workspaceTheme?.capabilities;
   const pluginGroup: NavItemDef[] = pluginSettingsApps.map((app) => ({
     id: `plugin:${app.plugin_id}`,
-    label: app.name?.trim() || app.plugin_id,
+    label: getLocalizedAppName(app, t),
     icon: hasPluginCapability(app, "ai.assistant@1", capabilitiesMap)
       ? Sparkles
       : hasPluginCapability(app, "mail.source@1", capabilitiesMap)
@@ -292,6 +306,91 @@ export function WorkspaceSettingsPage() {
   const activePluginApp = activePluginId
     ? (appsQuery.data ?? []).find((a) => a.plugin_id === activePluginId)
     : undefined;
+
+  const handleFrameAction = useCallback(
+    (type: string, payload?: unknown) => {
+      executeWorkspaceFrameAction(type, payload, navigate);
+    },
+    [navigate],
+  );
+
+  const activeTabHeader = useMemo<{
+    title: string;
+    description?: string;
+  }>(() => {
+    if (activePluginId) {
+      const title = activePluginApp
+        ? getLocalizedAppName(activePluginApp, t)
+        : t(`plugin.${activePluginId}.name`, { defaultValue: activePluginId });
+      const description = activePluginApp
+        ? getLocalizedAppDescription(activePluginApp, t)
+        : undefined;
+      return { title, description };
+    }
+    switch (activeTab) {
+      case "account":
+        return {
+          title: t("settings.nav.account", "Security"),
+          description: t(
+            "settings.account.description",
+            "Manage your password, sessions, and two-factor authentication.",
+          ),
+        };
+      case "appearance":
+        return {
+          title: t("settings.appearance.title", "Appearance"),
+          description: t(
+            "settings.appearance.description",
+            "Language and theme preferences for this browser.",
+          ),
+        };
+      case "quota":
+        return {
+          title: t("settings.nav.quota", "Storage"),
+          description: t(
+            "settings.quota.description",
+            "View your mailbox storage usage and limits.",
+          ),
+        };
+      case "connected_apps":
+        return {
+          title: t("page.webmail.connected_apps.title"),
+          description: t("page.webmail.connected_apps.desc"),
+        };
+      case "signatures":
+        return {
+          title: t("settings.nav.signatures", "Identities & Signatures"),
+        };
+      case "snippets":
+        return {
+          title: t("settings.nav.snippets", "Snippets"),
+        };
+      case "rules":
+        return {
+          title: t("settings.nav.rules", "Sieve Filters"),
+        };
+      case "vacation":
+        return {
+          title: t("settings.nav.vacation", "Vacation"),
+        };
+      case "forwarding":
+        return {
+          title: t("settings.nav.forwarding", "Forwarding"),
+        };
+      case "privacy":
+        return {
+          title: t("settings.nav.privacy", "Privacy & Security"),
+        };
+      case "import":
+        return {
+          title: t("settings.nav.import", "Import & Export"),
+        };
+      default:
+        return {
+          title: t("workspace.settings.title"),
+        };
+    }
+  }, [activePluginApp, activePluginId, activeTab, t]);
 
   const userChoice = workspaceTheme?.userChoice;
   const colorModeLocked = Boolean(
@@ -460,8 +559,10 @@ export function WorkspaceSettingsPage() {
       >
         <div className="mx-auto max-w-3xl space-y-6">
           <WorkspacePageHeader
-            title={t("workspace.settings.title")}
+            title={activeTabHeader.title}
+            subtitle={activeTabHeader.description}
             compact
+            borderless
             className="px-0 py-0 pb-3 md:px-0"
           />
           <Suspense
@@ -480,18 +581,6 @@ export function WorkspaceSettingsPage() {
                 data-testid="settings-appearance-section"
                 className="space-y-5"
               >
-                <div>
-                  <h2 className="text-base font-semibold text-foreground">
-                    {t("settings.appearance.title", "Appearance")}
-                  </h2>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    {t(
-                      "settings.appearance.description",
-                      "Language and theme preferences for this browser.",
-                    )}
-                  </p>
-                </div>
-
                 <div className="max-w-sm space-y-4">
                   <AppearanceControls
                     className="w-full"
@@ -628,14 +717,6 @@ export function WorkspaceSettingsPage() {
                 data-testid="settings-connected-apps-section"
                 className="space-y-4"
               >
-                <div>
-                  <h2 className="text-base font-semibold text-foreground">
-                    {t("page.webmail.connected_apps.title")}
-                  </h2>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    {t("page.webmail.connected_apps.desc")}
-                  </p>
-                </div>
                 <MailboxConnectedAppsSection />
               </section>
             )}
@@ -663,28 +744,41 @@ export function WorkspaceSettingsPage() {
               ) ? (
               <AiSettingsSection />
             ) : activePluginId ? (
-              activePluginApp &&
-              activePluginApp.connected &&
-              !activePluginApp.needs_consent ? (
+              activePluginApp?.user_settings_schema &&
+              typeof activePluginApp.user_settings_schema === "object" &&
+              Object.keys(activePluginApp.user_settings_schema).length > 0 ? (
+                <PluginSchemaSettings
+                  pluginId={activePluginApp.plugin_id}
+                  pluginName={getLocalizedAppName(activePluginApp, t)}
+                  schema={activePluginApp.user_settings_schema}
+                  onAction={handleFrameAction}
+                />
+              ) : activePluginApp &&
+                activePluginApp.connected &&
+                !activePluginApp.needs_consent ? (
                 <WorkspaceAppFrame
+                  borderless
                   pluginId={activePluginApp.plugin_id}
                   slots={activePluginApp.ui_slots ?? activePluginApp.slots}
                   slot={SETTINGS_NAV_SLOT}
-                  title={
-                    activePluginApp.name?.trim() || activePluginApp.plugin_id
-                  }
+                  title={getLocalizedAppName(activePluginApp, t)}
                   grantedScopes={
                     activePluginApp.granted_scopes ??
                     activePluginApp.delegated_scopes ??
                     []
                   }
+                  onAction={handleFrameAction}
                   className="min-h-[520px]"
                 />
               ) : (
                 <Card className="border-border">
                   <CardHeader>
                     <CardTitle className="text-base">
-                      {activePluginApp?.name?.trim() || activePluginId}
+                      {activePluginApp
+                        ? getLocalizedAppName(activePluginApp, t)
+                        : t(`plugin.${activePluginId}.name`, {
+                            defaultValue: activePluginId,
+                          })}
                     </CardTitle>
                     <CardDescription>
                       {t("workspace.settings.plugin_not_connected_desc")}

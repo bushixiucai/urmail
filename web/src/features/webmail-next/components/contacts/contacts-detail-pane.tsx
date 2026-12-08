@@ -40,6 +40,7 @@ import {
   resizeImageToAvatarDataUrl,
   type ContactsViewMode,
 } from "./contact-utils";
+import { PluginSlotHost } from "../../extensions/plugin-slot-host";
 
 interface ContactsDetailPaneProps {
   view: ContactsViewMode;
@@ -1726,6 +1727,18 @@ export function ContactsDetailPane({
               </p>
             </div>
           )}
+
+          <PluginSlotHost
+            slot="workspace.contacts.detail.panel@1"
+            layout="expanded"
+            className="w-full"
+            context={{
+              source: "personal_contacts",
+              contact_id: selectedContact.id,
+              email: selectedContact.emails?.[0]?.address,
+              display_name: selectedContact.display_name,
+            }}
+          />
         </div>
       </section>
     );

@@ -206,17 +206,69 @@ function adjustHexLuminance(hex: string, factor: number): string | null {
   return `#${adjusted.join("")}`;
 }
 
-export function applyThemeBootstrapTokens(
-  tokens: unknown,
-  identity?: ThemeBootstrapIdentity | null,
-  styleId = "urmail-theme-tokens",
-): () => void {
-  if (typeof document === "undefined") {
-    return () => {};
+export interface ThemeVariationInput {
+  id: string;
+  tokens?: unknown;
+}
+
+export interface ThemeTokenBindingInput {
+  css_var?: string;
+  light?: string;
+  dark?: string;
+  unit?: string;
+}
+
+export interface ResolveThemeTokensInput {
+  baseTokens?: unknown;
+  styleVariations?: ThemeVariationInput[] | null;
+  activeStyleVariation?: string | null;
+  tokenBindings?: Record<string, ThemeTokenBindingInput> | null;
+  customOptions?: Record<string, unknown> | null;
+  identity?: ThemeBootstrapIdentity | null;
+}
+
+export function resolveMergedSkinTokens(
+  input: ResolveThemeTokensInput,
+): SanitizedThemeTokens {
+  const { light, dark } = sanitizeSkinTokens(input.baseTokens);
+
+  const variations = input.styleVariations ?? [];
+  if (variations.length > 0) {
+    const requestedId = input.activeStyleVariation?.trim();
+    const matched = requestedId
+      ? variations.find((v) => v.id === requestedId)
+      : variations[0];
+    if (matched?.tokens) {
+      const varTokens = sanitizeSkinTokens(matched.tokens);
+      Object.assign(light, varTokens.light);
+      Object.assign(dark, varTokens.dark);
+    }
   }
 
-  const { light, dark } = sanitizeSkinTokens(tokens);
-  const lightPrimary = sanitizeTokenValue(identity?.primary_color_light);
+  if (input.tokenBindings && input.customOptions) {
+    for (const [customKey, binding] of Object.entries(input.tokenBindings)) {
+      const rawVal = input.customOptions[customKey];
+      if (rawVal === undefined || rawVal === null) continue;
+      let strVal = String(rawVal);
+      if (binding.unit && typeof rawVal === "number" && Number.isFinite(rawVal)) {
+        strVal = `${rawVal}${binding.unit}`;
+      }
+      const safeVal = sanitizeTokenValue(strVal);
+      if (safeVal === null) continue;
+      if (binding.css_var && SAFE_SKIN_TOKEN_NAME_RE.test(binding.css_var)) {
+        light[binding.css_var] = safeVal;
+        dark[binding.css_var] = safeVal;
+      }
+      if (binding.light && SAFE_SKIN_TOKEN_NAME_RE.test(binding.light)) {
+        light[binding.light] = safeVal;
+      }
+      if (binding.dark && SAFE_SKIN_TOKEN_NAME_RE.test(binding.dark)) {
+        dark[binding.dark] = safeVal;
+      }
+    }
+  }
+
+  const lightPrimary = sanitizeTokenValue(input.identity?.primary_color_light);
   if (lightPrimary !== null) {
     light["--brand-primary"] = lightPrimary;
     const soft = hexToSoftRgba(lightPrimary, 0.12);
@@ -224,7 +276,7 @@ export function applyThemeBootstrapTokens(
     const strong = adjustHexLuminance(lightPrimary, -0.18);
     if (strong) light["--vellum-brand-strong"] = strong;
   }
-  const darkPrimary = sanitizeTokenValue(identity?.primary_color_dark);
+  const darkPrimary = sanitizeTokenValue(input.identity?.primary_color_dark);
   if (darkPrimary !== null) {
     dark["--brand-primary"] = darkPrimary;
     const soft = hexToSoftRgba(darkPrimary, 0.18);
@@ -232,6 +284,25 @@ export function applyThemeBootstrapTokens(
     const strong = adjustHexLuminance(darkPrimary, 0.22);
     if (strong) dark["--vellum-brand-strong"] = strong;
   }
+
+  return { light, dark };
+}
+
+export function applyThemeBootstrapTokens(
+  tokens: unknown,
+  identity?: ThemeBootstrapIdentity | null,
+  styleId = "urmail-theme-tokens",
+  extra?: Omit<ResolveThemeTokensInput, "baseTokens" | "identity">,
+): () => void {
+  if (typeof document === "undefined") {
+    return () => {};
+  }
+
+  const { light, dark } = resolveMergedSkinTokens({
+    baseTokens: tokens,
+    identity,
+    ...extra,
+  });
 
   return writeThemeStyleElement(light, dark, styleId);
 }

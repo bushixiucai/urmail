@@ -47,6 +47,7 @@ import {
   normalizeWorkspaceApps,
   type WorkspaceAppsResponse,
 } from "@/features/workspace/apps/workspace-apps-page";
+import { WorkspaceHomeWidgets } from "@/features/workspace/home/workspace-home-widgets";
 import { listRecentNotes } from "@/features/workspace/notes/api";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import {
@@ -642,6 +643,12 @@ export function WorkspaceHomePage() {
           </Card>
         </Link>
       </section>
+
+      {/* Plugin Home Widgets */}
+      <WorkspaceHomeWidgets
+        apps={appsQuery.data}
+        mailboxScope={mailboxScope}
+      />
 
       {/* Main 3-column grid */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">

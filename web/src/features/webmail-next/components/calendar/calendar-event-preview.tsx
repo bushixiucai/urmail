@@ -29,6 +29,7 @@ import {
   extractMeetingUrl,
   formatInclusiveAllDayRange,
 } from "./calendar-utils";
+import { PluginSlotHost } from "../../extensions/plugin-slot-host";
 
 interface CalendarEventPreviewProps {
   occurrence: CalendarOccurrence | null;
@@ -285,21 +286,33 @@ export function CalendarEventPreview({
         </div>
 
         <DialogFooter className="flex flex-wrap items-center justify-between gap-2 pt-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="destructive"
-            data-testid="btn-preview-delete"
-            disabled={busy}
-            onClick={() => {
-              onClose();
-              onDelete(occurrence);
-            }}
-            className="text-xs"
-          >
-            <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-            {t("action.delete")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              data-testid="btn-preview-delete"
+              disabled={busy}
+              onClick={() => {
+                onClose();
+                onDelete(occurrence);
+              }}
+              className="text-xs"
+            >
+              <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+              {t("action.delete")}
+            </Button>
+            <PluginSlotHost
+              slot="workspace.calendar.event.toolbar@1"
+              context={{
+                event_id: occurrence.event.id,
+                calendar_id: occurrence.calendarId,
+                summary: occurrence.summary,
+                starts_at: occurrence.startsAt,
+                ends_at: occurrence.endsAt,
+              }}
+            />
+          </div>
           <div className="flex items-center gap-2">
             <Button
               type="button"

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   applySkinTokensToDocument,
   applyThemeBootstrapTokens,
+  resolveMergedSkinTokens,
   sanitizeSkinTokens,
 } from "./theme-tokens";
 
@@ -197,5 +198,54 @@ describe("applyThemeBootstrapTokens", () => {
     expect(styleEl?.textContent).toContain("--brand-primary: #0f172a;");
     expect(styleEl?.textContent).toContain("--brand-primary: #38bdf8;");
     cleanup();
+  });
+});
+
+describe("resolveMergedSkinTokens", () => {
+  it("merges base tokens, active style_variation, token_bindings, and identity primary colors in precedence order", () => {
+    const merged = resolveMergedSkinTokens({
+      baseTokens: {
+        light: { "--vellum-ground": "#ffffff", "--brand-primary": "#111111" },
+        dark: { "--vellum-ground": "#09090b" },
+      },
+      styleVariations: [
+        {
+          id: "warm",
+          tokens: {
+            light: { "--vellum-ground": "#faf8f5", "--vellum-surface": "#f5f0e8" },
+            dark: { "--vellum-ground": "#1c1917" },
+          },
+        },
+        {
+          id: "midnight",
+          tokens: {
+            light: { "--vellum-ground": "#f1f5f9", "--brand-primary": "#0f172a" },
+            dark: { "--vellum-ground": "#020617" },
+          },
+        },
+      ],
+      activeStyleVariation: "midnight",
+      tokenBindings: {
+        corner_radius: { css_var: "--vellum-radius", unit: "px" },
+        accent: { light: "--brand-accent" },
+        unsafe_key: { css_var: "--arbitrary-non-vellum" },
+      },
+      customOptions: {
+        corner_radius: 10,
+        accent: "#7c3aed",
+        unsafe_key: "red",
+      },
+      identity: {
+        primary_color_light: "#2563eb",
+      },
+    });
+
+    expect(merged.light["--vellum-ground"]).toBe("#f1f5f9");
+    expect(merged.dark["--vellum-ground"]).toBe("#020617");
+    expect(merged.light["--vellum-radius"]).toBe("10px");
+    expect(merged.dark["--vellum-radius"]).toBe("10px");
+    expect(merged.light["--brand-accent"]).toBe("#7c3aed");
+    expect(merged.light["--arbitrary-non-vellum"]).toBeUndefined();
+    expect(merged.light["--brand-primary"]).toBe("#2563eb");
   });
 });

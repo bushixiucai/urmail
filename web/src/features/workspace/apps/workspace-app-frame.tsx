@@ -8,6 +8,73 @@ import {
 } from "@/features/webmail/mailbox-api";
 import { cn } from "@/lib/utils";
 
+export function executeWorkspaceFrameAction(
+  type: string,
+  payload: unknown,
+  navigate: (to: string) => void,
+): void {
+  const data =
+    payload && typeof payload === "object"
+      ? (payload as Record<string, unknown>)
+      : {};
+  if (type === "navigate") {
+    const target =
+      typeof data.to === "string"
+        ? data.to
+        : typeof data.path === "string"
+          ? data.path
+          : typeof payload === "string"
+            ? payload
+            : "";
+    if (target.startsWith("/")) {
+      navigate(target);
+    }
+    return;
+  }
+  if (type === "openCompose") {
+    const params = new URLSearchParams();
+    if (typeof data.to === "string" && data.to) params.set("to", data.to);
+    if (typeof data.subject === "string" && data.subject)
+      params.set("subject", data.subject);
+    if (typeof data.body === "string" && data.body)
+      params.set("body", data.body);
+    const qs = params.toString();
+    navigate(`/workspace/mail/compose${qs ? `?${qs}` : ""}`);
+    return;
+  }
+  if (type === "open_url") {
+    const rawUrl =
+      typeof data.url === "string"
+        ? data.url.trim()
+        : typeof payload === "string"
+          ? payload.trim()
+          : "";
+    if (!rawUrl) return;
+    try {
+      const parsed = new URL(rawUrl, window.location.origin);
+      const isSafeHttps = parsed.protocol === "https:";
+      const isSameOriginHttp =
+        parsed.protocol === "http:" &&
+        parsed.origin === window.location.origin;
+      if (isSafeHttps || isSameOriginHttp) {
+        window.open(parsed.toString(), "_blank", "noopener,noreferrer");
+      }
+    } catch {
+      // Ignore malformed URLs.
+    }
+    return;
+  }
+  if (type === "toast") {
+    const message =
+      typeof data.message === "string" ? data.message : undefined;
+    if (message) {
+      if (data.level === "error") toast.error(message);
+      else if (data.level === "warning") toast.warning(message);
+      else toast.success(message);
+    }
+  }
+}
+
 export const PLUGIN_UI_BRIDGE_CHANNEL = "urmail:plugin-ui-bridge";
 const DEFAULT_APP_SLOT = "workspace.app@1";
 const DEFAULT_APP_ENTRY = "index.html";
@@ -61,6 +128,10 @@ const KNOWN_THEME_TOKENS = [
   "--vellum-ink-muted",
   "--vellum-cta",
   "--vellum-cta-foreground",
+  "--vellum-radius-sm",
+  "--vellum-radius-md",
+  "--vellum-radius-lg",
+  "--vellum-font-family",
   "--brand-primary",
 ];
 
@@ -72,6 +143,7 @@ export interface WorkspaceAppSlotInfo {
   iframe_url?: string;
   title?: string;
   title_key?: string;
+  icon?: string;
   sandbox?: string | string[];
 }
 
@@ -86,6 +158,7 @@ export interface WorkspaceAppFrameProps {
   onAction?: (type: string, payload?: unknown) => void | Promise<void>;
   className?: string;
   initialHeight?: number;
+  borderless?: boolean;
 }
 
 interface IncomingBridgeMessage {
@@ -241,6 +314,7 @@ export function WorkspaceAppFrame({
   onAction,
   className,
   initialHeight = DEFAULT_IFRAME_HEIGHT,
+  borderless = false,
 }: WorkspaceAppFrameProps) {
   const { t, i18n } = useTranslation();
   const auth = useOptionalAuth();
@@ -439,6 +513,32 @@ export function WorkspaceAppFrame({
             return;
           }
 
+          case "getTranslations": {
+            const reqLocale =
+              typeof params.locale === "string" && params.locale.trim()
+                ? params.locale.trim()
+                : current.locale || "en";
+            const rawMessages = await mailboxRequest<Record<string, string>>(
+              `/api/v1/mailbox/plugins/${encodeURIComponent(current.pluginId)}/i18n/${encodeURIComponent(reqLocale)}`,
+              { method: "GET" },
+            ).catch(() => ({}));
+            const messages =
+              rawMessages &&
+              typeof rawMessages === "object" &&
+              !Array.isArray(rawMessages)
+                ? rawMessages
+                : {};
+            postBridgeReply(event.source, {
+              channel: PLUGIN_UI_BRIDGE_CHANNEL,
+              id,
+              result: {
+                locale: reqLocale,
+                messages,
+              },
+            });
+            return;
+          }
+
           case "getContext": {
             postBridgeReply(event.source, {
               channel: PLUGIN_UI_BRIDGE_CHANNEL,
@@ -558,7 +658,10 @@ export function WorkspaceAppFrame({
       onLoad={pushThemeChanged}
       style={{ height: `${height}px` }}
       className={cn(
-        "w-full rounded-lg border border-border bg-card",
+        "w-full",
+        borderless
+          ? "border-0 bg-transparent rounded-none"
+          : "rounded-lg border border-border bg-card",
         className,
       )}
       data-testid={`workspace-app-iframe-${pluginId}`}

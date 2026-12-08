@@ -172,4 +172,40 @@ describe("WorkspaceSettingsPage", () => {
     const rules = await screen.findByTestId("mock-rules-section");
     expect(rules.getAttribute("data-from")).toBe("boss@acme.test");
   });
+
+  it("renders native PluginSchemaSettings when plugin declares user_settings_schema", async () => {
+    mocks.mailboxRequest.mockImplementation(
+      async (url: string) => {
+        if (url === "/api/v1/mailbox/workspace/apps") {
+          return {
+            apps: [
+              {
+                plugin_id: "telegram-bot",
+                name: "Telegram Bot",
+                connected: true,
+                user_settings_schema: {
+                  type: "object",
+                  "x-endpoint": "/settings",
+                  properties: {
+                    digest: { type: "boolean", title: "Daily Digest" },
+                  },
+                },
+              },
+            ],
+          };
+        }
+        if (url === "/api/v1/mailbox/plugins/telegram-bot/rpc/settings") {
+          return { digest: true };
+        }
+        return {};
+      },
+    );
+
+    renderSettings("/workspace/settings?tab=plugin:telegram-bot");
+
+    expect(
+      await screen.findByTestId("plugin-schema-settings-telegram-bot"),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("workspace-app-iframe-telegram-bot")).toBeNull();
+  });
 });

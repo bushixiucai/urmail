@@ -530,4 +530,53 @@ describe("WorkspaceAppFrame", () => {
       styleEl.remove();
     }
   });
+
+  it("supports borderless mode and getTranslations bridge call", async () => {
+    mocks.mailboxRequest.mockResolvedValue({ "hello.world": "Hello World" });
+
+    render(<WorkspaceAppFrame borderless pluginId="urmail-ai" />);
+    const iframe = screen.getByTestId(
+      "workspace-app-iframe-urmail-ai",
+    ) as HTMLIFrameElement;
+    expect(iframe.className).toContain("border-0");
+
+    const postMessageSpy = vi.fn();
+    const fakeContentWindow = {
+      postMessage: postMessageSpy,
+    } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", {
+      value: fakeContentWindow,
+      configurable: true,
+    });
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: fakeContentWindow,
+        data: {
+          channel: "urmail:plugin-ui-bridge",
+          id: "req-i18n",
+          method: "getTranslations",
+          params: { locale: "zh-CN" },
+        },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(mocks.mailboxRequest).toHaveBeenCalledWith(
+        "/api/v1/mailbox/plugins/urmail-ai/i18n/zh-CN",
+        { method: "GET" },
+      );
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        {
+          channel: "urmail:plugin-ui-bridge",
+          id: "req-i18n",
+          result: {
+            locale: "zh-CN",
+            messages: { "hello.world": "Hello World" },
+          },
+        },
+        "*",
+      );
+    });
+  });
 });

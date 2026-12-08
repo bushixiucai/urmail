@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
-import { Blocks, Loader2 } from "lucide-react";
+import { UNSAFE_NavigationContext } from "react-router-dom";
+import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -21,6 +21,12 @@ import {
   type WorkspaceThemeUISlot,
 } from "@/features/workspace/workspace-shell";
 import { cn } from "@/lib/utils";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import { PluginIcon } from "@/features/workspace/components/plugin-icon";
 import { PluginIframeHost } from "./plugin-iframe-host";
 
 export type PluginUISlotName =
@@ -28,6 +34,11 @@ export type PluginUISlotName =
   | "workspace.mail.message.toolbar@1"
   | "workspace.mail.message.banner@1"
   | "workspace.mail.compose.toolbar@1"
+  | "workspace.mail.reading.sidebar@1"
+  | "workspace.calendar.event.toolbar@1"
+  | "workspace.contacts.detail.panel@1"
+  | "workspace.tasks.item.action@1"
+  | "workspace.notes.editor.toolbar@1"
   | (string & {});
 
 export interface PluginSlotHostProps {
@@ -36,6 +47,8 @@ export interface PluginSlotHostProps {
   excludeCapabilities?: string[];
   slots?: WorkspaceThemeUISlot[];
   capabilities?: Record<string, string[]>;
+  layout?: "rail" | "expanded";
+  onItemClick?: () => void;
   className?: string;
 }
 
@@ -86,10 +99,19 @@ export function PluginSlotHost({
   excludeCapabilities,
   slots: propSlots,
   capabilities: propCapabilities,
+  layout = "rail",
+  onItemClick,
   className,
 }: PluginSlotHostProps) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const navContext = useContext(UNSAFE_NavigationContext);
+  const navigate = (to: string) => {
+    if (navContext?.navigator) {
+      navContext.navigator.push(to);
+    } else {
+      window.location.assign(to);
+    }
+  };
   const workspaceTheme = useWorkspaceTheme();
 
   const [panelItem, setPanelItem] = useState<WorkspaceThemeUISlot | null>(null);
@@ -294,21 +316,103 @@ export function PluginSlotHost({
           const isBusy = busyKey === key;
 
           if (slot === "workspace.sidebar.nav@1") {
+            if (layout === "expanded") {
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  data-testid={`plugin-slot-nav-${item.plugin_id}`}
+                  onClick={() => {
+                    onItemClick?.();
+                    void executeSlotAction(item, key);
+                  }}
+                  title={label}
+                  aria-label={label}
+                  className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                >
+                  <PluginIcon name={item.icon} className="h-4 w-4 shrink-0" />
+                  <span className="flex-1 truncate text-left">{label}</span>
+                </button>
+              );
+            }
             return (
-              <button
+              <Tooltip key={key}>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    data-testid={`plugin-slot-nav-${item.plugin_id}`}
+                    onClick={() => {
+                      onItemClick?.();
+                      void executeSlotAction(item, key);
+                    }}
+                    aria-label={label}
+                    className="flex w-full flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-[10px] leading-tight font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                  >
+                    <PluginIcon name={item.icon} className="h-4 w-4 shrink-0" />
+                    <span className="max-w-full truncate text-center">
+                      {label}
+                    </span>
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="right">{label}</TooltipContent>
+              </Tooltip>
+            );
+          }
+
+          if (
+            (slot === "workspace.mail.reading.sidebar@1" ||
+              slot === "workspace.contacts.detail.panel@1") &&
+            (item.kind === "iframe" ||
+              (!item.action?.type && Boolean(resolveSlotEntry(item))))
+          ) {
+            const entry = resolveSlotEntry(item);
+            if (item.consent_required && item.granted === false) {
+              return (
+                <div
+                  key={key}
+                  data-testid={`plugin-slot-panel-${item.plugin_id}`}
+                  className="w-full rounded-md border border-dashed border-border bg-muted/30 p-3 space-y-2"
+                >
+                  <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+                    <PluginIcon name={item.icon} className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{label}</span>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void executeSlotAction(item, key)}
+                    className="h-7 w-full text-xs"
+                  >
+                    {t("workspace.home.widget_authorize")}
+                  </Button>
+                </div>
+              );
+            }
+            return (
+              <div
                 key={key}
-                type="button"
-                data-testid={`plugin-slot-nav-${item.plugin_id}`}
-                onClick={() => void executeSlotAction(item, key)}
-                title={label}
-                aria-label={label}
-                className="flex w-full flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-[10px] leading-tight font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                data-testid={`plugin-slot-panel-${item.plugin_id}`}
+                className="w-full space-y-2"
               >
-                <span className="flex h-5 w-5 items-center justify-center rounded bg-primary/10 text-[10px] font-semibold text-primary">
-                  {label.charAt(0).toUpperCase()}
-                </span>
-                <span className="max-w-full truncate text-center">{label}</span>
-              </button>
+                <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+                  <PluginIcon name={item.icon} className="h-3.5 w-3.5 shrink-0 text-primary" />
+                  <span className="truncate">{label}</span>
+                </div>
+                {entry && (
+                  <PluginIframeHost
+                    pluginId={item.plugin_id}
+                    entry={entry}
+                    title={label}
+                    context={{
+                      plugin_id: item.plugin_id,
+                      slot,
+                      ...(context ?? {}),
+                    }}
+                    onAction={handleFrameAction}
+                  />
+                )}
+              </div>
             );
           }
 
@@ -327,7 +431,7 @@ export function PluginSlotHost({
               {isBusy ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <Blocks className="h-3.5 w-3.5" />
+                <PluginIcon name={item.icon} className="h-3.5 w-3.5" />
               )}
               <span>{label}</span>
             </Button>

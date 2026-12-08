@@ -27,6 +27,7 @@ import type {
   TaskStatus,
   WorkspaceTask,
 } from "./types";
+import { PluginSlotHost } from "@/features/webmail-next/extensions/plugin-slot-host";
 
 export interface TaskFormValues {
   title: string;
@@ -324,26 +325,41 @@ export function TaskDialog({
             />
           </div>
 
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-              disabled={saving}
-            >
-              {t("action.cancel")}
-            </Button>
-            <Button
-              type="submit"
-              data-testid="task-dialog-submit"
-              disabled={saving}
-            >
-              {saving
-                ? t("action.saving")
-                : isEdit
-                  ? t("action.save")
-                  : t("workspace.tasks.action.create")}
-            </Button>
+          <DialogFooter className="flex flex-wrap items-center justify-between gap-2">
+            {isEdit && editingTask ? (
+              <PluginSlotHost
+                slot="workspace.tasks.item.action@1"
+                context={{
+                  task_id: editingTask.id,
+                  title: editingTask.title,
+                  status: editingTask.status,
+                  priority: editingTask.priority,
+                }}
+              />
+            ) : (
+              <span />
+            )}
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => onOpenChange(false)}
+                disabled={saving}
+              >
+                {t("action.cancel")}
+              </Button>
+              <Button
+                type="submit"
+                data-testid="task-dialog-submit"
+                disabled={saving}
+              >
+                {saving
+                  ? t("action.saving")
+                  : isEdit
+                    ? t("action.save")
+                    : t("workspace.tasks.action.create")}
+              </Button>
+            </div>
           </DialogFooter>
         </form>
       </DialogContent>

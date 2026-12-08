@@ -43,6 +43,7 @@ import {
   Paperclip,
   Download,
   Image as ImageIcon,
+  PanelRight,
 } from "lucide-react";
 import {
   decodeHtmlEntities,
@@ -82,6 +83,7 @@ import {
   fetchAttachmentBlob,
   fetchMailboxAITarget,
   grantMailboxAIConsent,
+  mailboxRequest,
   runMailboxAI,
   unsubscribeMessage,
   type MailboxAIAssistResponse,
@@ -105,6 +107,65 @@ import {
 } from "./webmail-thread-summary-bar";
 import { WebmailThreadNewerBar } from "./webmail-thread-newer-bar";
 import { THREAD_LOAD_STEP } from "../lib/thread-members-api";
+import { Badge } from "@/components/ui/badge";
+import { useWorkspaceTheme } from "@/features/workspace/workspace-shell";
+import { PluginSlotHost } from "../extensions/plugin-slot-host";
+
+interface RenderMetaBadge {
+  plugin_id?: string;
+  label: string;
+  tone?: string;
+  tooltip?: string;
+}
+
+interface RenderMetaBanner {
+  plugin_id?: string;
+  title?: string;
+  message: string;
+  tone?: string;
+  action?: string;
+}
+
+interface RenderMetaResponse {
+  badges?: RenderMetaBadge[];
+  banners?: RenderMetaBanner[];
+}
+
+function mapRenderMetaToneToBadgeVariant(
+  tone?: string,
+): "default" | "secondary" | "destructive" | "outline" | "success" | "warning" {
+  switch ((tone ?? "").toLowerCase()) {
+    case "danger":
+    case "error":
+    case "destructive":
+      return "destructive";
+    case "warning":
+    case "warn":
+      return "warning";
+    case "success":
+    case "ok":
+      return "success";
+    default:
+      return "secondary";
+  }
+}
+
+function getRenderMetaBannerClasses(tone?: string): string {
+  switch ((tone ?? "").toLowerCase()) {
+    case "danger":
+    case "error":
+    case "destructive":
+      return "bg-[var(--vellum-danger-fill)] border-[var(--vellum-danger-border)] text-[var(--vellum-danger-text)]";
+    case "warning":
+    case "warn":
+      return "bg-[var(--vellum-warning-fill)] border-[var(--vellum-warning-border)] text-[var(--vellum-warning-text)]";
+    case "success":
+    case "ok":
+      return "bg-[var(--vellum-success-fill)] border-[var(--vellum-success-border)] text-[var(--vellum-success-text)]";
+    default:
+      return "bg-[var(--vellum-surface)] border-[var(--vellum-border)] text-[var(--vellum-ink)]";
+  }
+}
 
 interface WebmailReadingPaneProps {
   message: MessageDetail | null;
@@ -485,11 +546,26 @@ export function WebmailReadingPane({
   onSourceForward,
 }: WebmailReadingPaneProps) {
   const { t } = useTranslation();
+  const workspaceTheme = useWorkspaceTheme();
   const aiCaps = useMailboxAICapabilities();
   const contactApiError = useApiErrorMessage("contacts.err_create");
   const queryClient = useContext(QueryClientContext) ?? null;
   const navContext = useContext(UNSAFE_NavigationContext);
   const [bodyReady, setBodyReady] = useState(false);
+  const [pluginSidebarOpen, setPluginSidebarOpen] = useState(true);
+  const [renderMeta, setRenderMeta] = useState<RenderMetaResponse | null>(null);
+  const hasReadingSidebar = Boolean(
+    workspaceTheme?.uiSlots?.some(
+      (s) => s.slot === "workspace.mail.reading.sidebar@1",
+    ),
+  );
+  const hasRenderMetaPlugin = Boolean(
+    (workspaceTheme?.capabilities?.["mail.message.render_meta@1"]?.length ??
+      0) > 0 ||
+      workspaceTheme?.uiSlots?.some(
+        (s) => s.slot === "mail.message.render_meta@1",
+      ),
+  );
   const [allowRemoteForSourceId, setAllowRemoteForSourceId] = useState<
     string | null
   >(null);
@@ -500,6 +576,45 @@ export function WebmailReadingPane({
   );
   const readHandled = useRef(false);
   const seen = message?.flags?.includes("\\Seen");
+
+  useEffect(() => {
+    if (!hasRenderMetaPlugin || !message || message.uid <= 0) {
+      setRenderMeta(null);
+      return;
+    }
+    const controller = new AbortController();
+    const qs = new URLSearchParams();
+    if (folderEnc) qs.set("folder", folderEnc);
+    qs.set("uid", String(message.uid));
+    if (message.message_id) qs.set("message_id", message.message_id);
+    const fromAddr = message.from?.[0]?.email;
+    if (fromAddr) qs.set("from", fromAddr);
+    if (message.subject) qs.set("subject", message.subject);
+
+    void mailboxRequest<RenderMetaResponse>(
+      `/api/v1/mailbox/plugins/render-meta?${qs.toString()}`,
+      { signal: controller.signal },
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setRenderMeta(res ?? null);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setRenderMeta(null);
+        }
+      });
+
+    return () => controller.abort();
+  }, [
+    hasRenderMetaPlugin,
+    folderEnc,
+    message?.uid,
+    message?.message_id,
+    message?.from,
+    message?.subject,
+  ]);
   const markVisible = useEffectEvent(() => {
     if (message && !readHandled.current && !document.hidden) {
       readHandled.current = true;
@@ -1694,6 +1809,70 @@ export function WebmailReadingPane({
       </div>
     ) : null;
 
+  const renderMetaSlot =
+    renderMeta &&
+    ((renderMeta.badges?.length ?? 0) > 0 ||
+      (renderMeta.banners?.length ?? 0) > 0) ? (
+      <div className="mb-3 space-y-2" data-testid="plugin-render-meta">
+        {renderMeta.badges && renderMeta.badges.length > 0 && (
+          <div
+            data-testid="plugin-render-meta-badges"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {renderMeta.badges.map((badge, idx) => (
+              <Badge
+                key={`${badge.plugin_id ?? "plugin"}-${idx}`}
+                variant={mapRenderMetaToneToBadgeVariant(badge.tone)}
+                title={badge.tooltip}
+              >
+                {badge.label}
+              </Badge>
+            ))}
+          </div>
+        )}
+        {renderMeta.banners && renderMeta.banners.length > 0 && (
+          <div
+            data-testid="plugin-render-meta-banners"
+            className="space-y-1.5"
+          >
+            {renderMeta.banners.map((banner, idx) => (
+              <div
+                key={`${banner.plugin_id ?? "plugin"}-${idx}`}
+                className={`rounded-lg border px-3 py-2 text-xs ${getRenderMetaBannerClasses(banner.tone)}`}
+              >
+                {banner.title && (
+                  <p className="font-semibold mb-0.5">{banner.title}</p>
+                )}
+                <p className="leading-relaxed">{banner.message}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    ) : null;
+
+  const readingPluginSidebar =
+    hasReadingSidebar && pluginSidebarOpen ? (
+      <aside
+        data-testid="reading-plugin-sidebar"
+        aria-label={t("webmail_next.plugin_sidebar_title")}
+        className="hidden lg:flex w-72 shrink-0 flex-col border-l border-[var(--vellum-border)] bg-[var(--vellum-surface)] overflow-y-auto p-3 gap-3"
+      >
+        <PluginSlotHost
+          slot="workspace.mail.reading.sidebar@1"
+          layout="expanded"
+          className="flex-col items-stretch gap-3 w-full"
+          context={{
+            folder: folderEnc,
+            uid: message.uid,
+            message_id: message.message_id,
+            from: message.from?.[0]?.email,
+            subject: message.subject,
+          }}
+        />
+      </aside>
+    ) : null;
+
   const bodySlot = (
     <>
       {invitationSlot}
@@ -1703,6 +1882,7 @@ export function WebmailReadingPane({
         </summary>
         <MailboxMessageTools folder={folderEnc} message={message} />
       </details>
+      {renderMetaSlot}
       {messageBannerSlot}
       {aiSlot}
       {hasBlockedImages && (
@@ -1809,33 +1989,55 @@ export function WebmailReadingPane({
     return (
       <div
         data-testid="webmail-reading-pane"
-        className="flex-1 h-full flex flex-col bg-[var(--vellum-ground)] overflow-hidden"
+        className="flex-1 h-full flex bg-[var(--vellum-ground)] overflow-hidden"
       >
-        {onBack && (
+        <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
+        {(onBack || hasReadingSidebar) && (
           <div className="h-10 px-3 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center justify-between shrink-0">
-            <Button
-              data-testid="reading-back-button"
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={onBack}
-              className="h-7 w-7 md:hidden p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded"
-              aria-label={t("webmail_next.back_to_list")}
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </Button>
-            <Button
-              data-testid="reading-close-button"
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={onBack}
-              className="hidden md:inline-flex h-7 w-7 ml-auto p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded hover:bg-[var(--vellum-row-hover)]"
-              aria-label={t("webmail_next.close_reading_pane")}
-              title={t("webmail_next.close_reading_pane")}
-            >
-              <X className="w-4 h-4" />
-            </Button>
+            {onBack && (
+              <Button
+                data-testid="reading-back-button"
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={onBack}
+                className="h-7 w-7 md:hidden p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded"
+                aria-label={t("webmail_next.back_to_list")}
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </Button>
+            )}
+            <div className="ml-auto flex items-center gap-1">
+              {hasReadingSidebar && (
+                <Button
+                  data-testid="reading-plugin-sidebar-toggle"
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setPluginSidebarOpen((prev) => !prev)}
+                  aria-expanded={pluginSidebarOpen}
+                  aria-label={t("webmail_next.plugin_sidebar_toggle")}
+                  title={t("webmail_next.plugin_sidebar_toggle")}
+                  className="hidden lg:inline-flex h-7 w-7 p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded hover:bg-[var(--vellum-row-hover)]"
+                >
+                  <PanelRight className="w-4 h-4" />
+                </Button>
+              )}
+              {onBack && (
+                <Button
+                  data-testid="reading-close-button"
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={onBack}
+                  className="hidden md:inline-flex h-7 w-7 p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded hover:bg-[var(--vellum-row-hover)]"
+                  aria-label={t("webmail_next.close_reading_pane")}
+                  title={t("webmail_next.close_reading_pane")}
+                >
+                  <X className="w-4 h-4" />
+                </Button>
+              )}
+            </div>
           </div>
         )}
         {partialThreadNotice}
@@ -1892,6 +2094,8 @@ export function WebmailReadingPane({
         {inlineReplySlot && (
           <div className="px-3 sm:px-6 pb-4 shrink-0">{inlineReplySlot}</div>
         )}
+        </div>
+        {readingPluginSidebar}
       </div>
     );
   }
@@ -1899,8 +2103,9 @@ export function WebmailReadingPane({
   return (
     <div
       data-testid="webmail-reading-pane"
-      className="flex-1 h-full flex flex-col bg-[var(--vellum-ground)] overflow-y-auto"
+      className="flex-1 h-full flex bg-[var(--vellum-ground)] overflow-hidden"
     >
+      <div className="flex-1 min-w-0 h-full flex flex-col overflow-y-auto">
       {/* 1. Header Toolbar */}
       <div className="h-12 px-6 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2">
@@ -2335,6 +2540,21 @@ export function WebmailReadingPane({
           >
             <Trash2 className="w-4 h-4" />
           </Button>
+          {hasReadingSidebar && (
+            <Button
+              data-testid="reading-plugin-sidebar-toggle"
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => setPluginSidebarOpen((prev) => !prev)}
+              aria-expanded={pluginSidebarOpen}
+              aria-label={t("webmail_next.plugin_sidebar_toggle")}
+              title={t("webmail_next.plugin_sidebar_toggle")}
+              className="hidden lg:inline-flex h-7 w-7 p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+            >
+              <PanelRight className="w-4 h-4" />
+            </Button>
+          )}
           {onBack && (
             <Button
               data-testid="reading-close-button"
@@ -2563,6 +2783,8 @@ export function WebmailReadingPane({
         {bodySlot}
         {inlineReplySlot}
       </div>
+      </div>
+      {readingPluginSidebar}
 
       {contactToastVisible && (
         <div

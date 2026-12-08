@@ -65,6 +65,7 @@ import {
   uploadNoteAttachment,
 } from "./api";
 import { MarkdownPreview } from "./markdown-preview";
+import { PluginSlotHost } from "@/features/webmail-next/extensions/plugin-slot-host";
 import type {
   LinkedMessageRef,
   NoteComment,
@@ -981,6 +982,15 @@ export function NotesPage() {
                   <ImagePlus className="h-3.5 w-3.5" />
                   {t("workspace.notes.action.upload_image")}
                 </Button>
+
+                <PluginSlotHost
+                  slot="workspace.notes.editor.toolbar@1"
+                  context={{
+                    note_id: selectedNote.id,
+                    space_id: selectedNote.space_id,
+                    title: selectedNote.title,
+                  }}
+                />
 
                 <Button
                   type="button"

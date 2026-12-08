@@ -19,6 +19,8 @@ export interface UserAppearanceSyncPayload {
   density?: DensityMode;
   split_mode?: SplitViewMode;
   mail_paper_light?: boolean;
+  sidebar_mode?: "rail" | "expanded";
+  pinned_apps?: string[];
 }
 
 export interface UseWebmailPreferencesOptions {
