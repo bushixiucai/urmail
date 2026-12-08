@@ -205,7 +205,7 @@ describe("DashboardPage", () => {
     expect(screen.getByRole("link", { name: "前往核查" })).toBeTruthy();
   });
 
-  it("toggles onboarding wizard and supports skipping setup banner", async () => {
+  it("renders out-of-box setup checklist and supports dismissing setup banner", async () => {
     mockRequest.mockResolvedValue({
       ...baseOverview,
       assets: {
@@ -219,22 +219,14 @@ describe("DashboardPage", () => {
 
     renderDashboard();
 
-    expect(await screen.findByText("新部署初始化向导")).toBeTruthy();
+    expect(await screen.findByText("开箱配置检查清单")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "启动配置向导" }));
-    expect(
-      screen.getByRole("dialog", { name: "DeploymentSetupWizard" }),
-    ).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "关闭向导" }));
+    fireEvent.click(screen.getByRole("button", { name: "暂隐藏" }));
     await waitFor(() => {
       expect(
-        screen.queryByRole("dialog", { name: "DeploymentSetupWizard" }),
-      ).toBeNull();
+        screen.getByRole("button", { name: "开箱配置检查清单" }),
+      ).toBeTruthy();
     });
-
-    fireEvent.click(screen.getByRole("button", { name: "暂跳过" }));
-    expect(screen.getByText("快速开始指南")).toBeTruthy();
     expect(window.localStorage.getItem("urmail_setup_wizard_skipped")).toBe(
       "1",
     );

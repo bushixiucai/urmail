@@ -220,3 +220,38 @@ export function domainLifecycleBadgeVariant(
       return "outline";
   }
 }
+
+const KNOWN_ONBOARDING_ERROR_CODES = new Set([
+  "ONBOARDING_MX_NOT_PROPAGATED",
+  "ONBOARDING_TXT_NOT_PROPAGATED",
+  "ONBOARDING_NS_NOT_PROPAGATED",
+  "ONBOARDING_NS_CONFIG_UNAVAILABLE",
+  "ONBOARDING_MANAGED_DNS_CONFIRMATION_REQUIRED",
+  "ONBOARDING_CERTIFICATE_UNAVAILABLE",
+  "ONBOARDING_CERTIFICATE_UNTRUSTED",
+  "ONBOARDING_CERTIFICATE_INVALID",
+  "ONBOARDING_AGENT_UNAVAILABLE",
+  "ONBOARDING_PROTOCOL_NOT_READY",
+  "ONBOARDING_DEPENDENCY_UNAVAILABLE",
+  "ONBOARDING_DOMAIN_UNAVAILABLE",
+  "ONBOARDING_BOOTSTRAP_NOT_APPLIED",
+  "ONBOARDING_GENERATION_UNAPPLIED",
+  "ONBOARDING_GENERATION_MISMATCH",
+  "ONBOARDING_ENTITLEMENT_NOT_READY",
+  "ONBOARDING_READY_REQUIRES_VALIDATION",
+]);
+
+/**
+ * Translates an internal ONBOARDING_* error code into a human-readable message.
+ */
+export function formatOnboardingError(
+  code: string | undefined | null,
+  t: (key: string, opts?: Record<string, unknown>) => string,
+): string {
+  const trimmed = (code ?? "").trim();
+  if (!trimmed) return "";
+  if (KNOWN_ONBOARDING_ERROR_CODES.has(trimmed)) {
+    return t(`domain.onboarding_error.${trimmed}`, { defaultValue: trimmed });
+  }
+  return trimmed;
+}

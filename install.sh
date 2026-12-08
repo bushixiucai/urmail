@@ -529,22 +529,23 @@ if [ -z "$ADMIN_PASSWORD" ]; then
 fi
 
 setup_status=0
-setup_out=$(docker compose exec -T -e URMAIL_SETUP_PASSWORD="$ADMIN_PASSWORD" urmaild urmailctl setup \
+setup_out=$(docker compose exec -T \
+    -e URMAIL_INIT_PASSWORD="$ADMIN_PASSWORD" \
+    -e URMAIL_CLOUDFLARE_TOKEN="$CLOUDFLARE_TOKEN" \
+    urmaild urmailctl init \
+    --domain "$PRIMARY_DOMAIN" \
     --email "$ADMIN_EMAIL" \
-    --brand default \
-    --brand-name "$APP_NAME" \
-    --tenant default \
-    --tenant-name "$APP_NAME" 2>&1) || setup_status=$?
+    --brand-name "$APP_NAME" 2>&1) || setup_status=$?
 
 if [ "$setup_status" -eq 0 ]; then
     umask 077
     printf '%s\n' "$ADMIN_PASSWORD" > "$pw_file"
     chown 0:0 "$pw_file"
     chmod 0600 "$pw_file"
-    log "admin and primary domain bootstrapped"
+    log "admin, primary domain, and initial mailbox bootstrapped"
 else
     case "$setup_out" in
-        *"already exists"*|*"already configured"*)
+        *"already initialized"*|*"already exists"*|*"already configured"*)
             if [ "$ADMIN_PW_SOURCE" = "flag" ] || [ ! -s "$pw_file" ]; then
                 umask 077
                 printf '%s\n' "$ADMIN_PASSWORD" > "$pw_file"
@@ -553,7 +554,7 @@ else
             fi
             log "initial setup already applied"
             ;;
-        *) die "urmailctl setup failed: $setup_out" ;;
+        *) die "urmailctl init failed: $setup_out" ;;
     esac
 fi
 

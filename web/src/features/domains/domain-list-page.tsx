@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { AddDomainWizard } from "./add-domain-wizard";
+import { PlatformDNSCredentialsDialog } from "./platform-dns-credentials-dialog";
 import { deleteDomain, updateDomain } from "./api";
 import {
   domainLifecycleBadgeVariant,
@@ -81,6 +82,7 @@ export function DomainListPage() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [page, setPage] = useState(1);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [vaultOpen, setVaultOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<DomainItem | null>(null);
 
   const queryParams = {
@@ -274,11 +276,14 @@ export function DomainListPage() {
         actions={
           canAddDomain ? (
             <>
-              <Button asChild variant="outline" size="sm">
-                <Link to="/console/system?tab=settings">
-                  <KeyRound className="h-4 w-4 mr-1.5" />
-                  {t("dns.vault.title")}
-                </Link>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setVaultOpen(true)}
+              >
+                <KeyRound className="h-4 w-4 mr-1.5" />
+                {t("dns.vault.title")}
               </Button>
               <Button size="sm" onClick={() => setWizardOpen(true)}>
                 <Plus className="h-4 w-4 mr-1.5" />
@@ -365,6 +370,11 @@ export function DomainListPage() {
           });
           navigate(`/console/domains/${d.id}`);
         }}
+      />
+
+      <PlatformDNSCredentialsDialog
+        open={vaultOpen}
+        onOpenChange={setVaultOpen}
       />
 
       <ConfirmDialog

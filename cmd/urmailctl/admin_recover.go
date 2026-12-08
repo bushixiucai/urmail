@@ -47,6 +47,7 @@ func runInitWith(ctx context.Context, args []string, out io.Writer, ops initOps)
 	email := fs.String("email", "", "initial super_admin mailbox email")
 	password := fs.String("password", os.Getenv("URMAIL_INIT_PASSWORD"), "initial password (generated if omitted)")
 	brandName := fs.String("brand-name", "urMail", "brand display name")
+	cfToken := fs.String("cloudflare-token", os.Getenv("URMAIL_CLOUDFLARE_TOKEN"), "optional Cloudflare API token to store and bind to primary domain")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -82,7 +83,7 @@ func runInitWith(ctx context.Context, args []string, out io.Writer, ops initOps)
 			return fmt.Errorf("open platform database: %w", pErr)
 		}
 		defer pool.Close()
-		ops = &pgInitOps{pool: pool}
+		ops = &pgInitOps{pool: pool, cloudflareToken: strings.TrimSpace(*cfToken), masterKeyPath: cfg.MasterKeyPath}
 	}
 
 	res, err := ops.Bootstrap(ctx, normDomain, normEmail, pw, *brandName)
@@ -179,7 +180,9 @@ func runAdminWith(ctx context.Context, args []string, out io.Writer, ops adminOp
 }
 
 type pgInitOps struct {
-	pool *db.Pool
+	pool            *db.Pool
+	cloudflareToken string
+	masterKeyPath   string
 }
 
 func (o *pgInitOps) Bootstrap(ctx context.Context, domain, email, password, brandName string) (handlers.SetupBootstrapResult, error) {
@@ -193,11 +196,13 @@ func (o *pgInitOps) Bootstrap(ctx context.Context, domain, email, password, bran
 	}
 	st := &handlers.PGSetupBootstrapStore{Pool: o.pool}
 	return st.Bootstrap(ctx, handlers.SetupBootstrapInput{
-		Domain:      domain,
-		Email:       email,
-		MailboxHash: mboxHash,
-		PanelHash:   panelHash,
-		BrandName:   brandName,
+		Domain:          domain,
+		Email:           email,
+		MailboxHash:     mboxHash,
+		PanelHash:       panelHash,
+		BrandName:       brandName,
+		CloudflareToken: o.cloudflareToken,
+		MasterKeyPath:   o.masterKeyPath,
 	})
 }
 

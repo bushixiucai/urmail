@@ -82,6 +82,11 @@ export function DNSRecordsTable({
 }: DNSRecordsTableProps) {
   const { t } = useTranslation();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+
+  const toggleExpanded = (key: string) => {
+    setExpandedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const handleCopy = (value: string, key: string) => {
     void navigator.clipboard.writeText(value);
@@ -145,28 +150,58 @@ export function DNSRecordsTable({
                         </span>
                       </span>
                     </td>
-                    <td className="p-2.5 font-mono max-w-72">
-                      <div className="flex items-start justify-between gap-1.5">
-                        <span className="break-all text-foreground">
-                          {rec.expected}
-                        </span>
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="ghost"
-                          className="h-6 w-6 shrink-0"
-                          aria-label={t("action.copy", {
-                            defaultValue: "复制",
-                          })}
-                          onClick={() => handleCopy(rec.expected, rowKey)}
-                        >
-                          {copiedKey === rowKey ? (
-                            <Check className="h-3.5 w-3.5 text-emerald-600" />
-                          ) : (
-                            <Copy className="h-3.5 w-3.5" />
-                          )}
-                        </Button>
-                      </div>
+                    <td className="p-2.5 font-mono max-w-80">
+                      {(() => {
+                        const isLong = rec.expected.length > 80;
+                        const isExpanded = Boolean(expandedKeys[rowKey]);
+                        return (
+                          <div className="space-y-1">
+                            <div className="flex items-start justify-between gap-1.5">
+                              <span
+                                className={
+                                  isLong && !isExpanded
+                                    ? "truncate text-foreground"
+                                    : "break-all text-foreground"
+                                }
+                                title={isLong && !isExpanded ? rec.expected : undefined}
+                              >
+                                {rec.expected}
+                              </span>
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                className="h-6 w-6 shrink-0"
+                                aria-label={t("action.copy", {
+                                  defaultValue: "复制",
+                                })}
+                                onClick={() => handleCopy(rec.expected, rowKey)}
+                              >
+                                {copiedKey === rowKey ? (
+                                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                                ) : (
+                                  <Copy className="h-3.5 w-3.5" />
+                                )}
+                              </Button>
+                            </div>
+                            {isLong && (
+                              <button
+                                type="button"
+                                className="font-sans text-[11px] text-primary hover:underline"
+                                onClick={() => toggleExpanded(rowKey)}
+                              >
+                                {isExpanded
+                                  ? t("action.collapse", {
+                                      defaultValue: "收起",
+                                    })
+                                  : t("action.expand", {
+                                      defaultValue: "展开完整值",
+                                    })}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="p-2.5 font-mono max-w-72">
                       {rec.observed && rec.observed.length > 0 ? (
@@ -174,18 +209,18 @@ export function DNSRecordsTable({
                           {rec.observed.map((obs, obsIdx) => (
                             <div
                               key={`${rowKey}:obs:${obsIdx}`}
-                              className="break-all text-muted-foreground"
+                              className={
+                                obs.length > 80 && !expandedKeys[rowKey]
+                                  ? "truncate text-muted-foreground"
+                                  : "break-all text-muted-foreground"
+                              }
                             >
                               {obs}
                             </div>
                           ))}
                         </div>
                       ) : (
-                        <span className="font-sans text-muted-foreground">
-                          {t("dns.check.not_detected", {
-                            defaultValue: "未检测到",
-                          })}
-                        </span>
+                        <span className="font-sans text-muted-foreground">—</span>
                       )}
                       {rec.message && (
                         <p className="mt-1 font-sans text-[11px] text-muted-foreground">

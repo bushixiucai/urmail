@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
@@ -41,7 +41,6 @@ import {
 } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { DeploymentSetupWizard } from "./deployment-setup-wizard";
 
 interface ConsoleOverviewResponse {
   platform: {
@@ -141,7 +140,6 @@ function formatPlatformVersion(version: string): string {
 export function DashboardPage() {
   const { t } = useTranslation();
   const auth = useOptionalAuth();
-  const queryClient = useQueryClient();
   const errorMessage = useApiErrorMessage();
 
   const canDomains = auth
@@ -172,8 +170,7 @@ export function DashboardPage() {
     ? auth.hasAnyPermission("appearance:read", "appearance:write")
     : false;
 
-  const [wizardOpen, setWizardOpen] = useState(false);
-  const [setupSkipped, setSetupSkipped] = useState<boolean>(() => {
+  const [setupDismissed, setSetupDismissed] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem("urmail_setup_wizard_skipped") === "1";
     } catch {
@@ -188,13 +185,13 @@ export function DashboardPage() {
     staleTime: 30_000,
   });
 
-  const handleSkipSetup = () => {
+  const handleDismissSetup = () => {
     try {
       window.localStorage.setItem("urmail_setup_wizard_skipped", "1");
     } catch {
       // ignore storage errors
     }
-    setSetupSkipped(true);
+    setSetupDismissed(true);
   };
 
   const dbOk = data?.platform?.db_ok ?? true;
@@ -401,15 +398,17 @@ export function DashboardPage() {
         }
         actions={
           <>
-            {data?.needs_setup && setupSkipped && (
+            {data?.needs_setup && setupDismissed && (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setWizardOpen(true)}
+                onClick={() => setSetupDismissed(false)}
               >
                 <Sparkles className="h-3.5 w-3.5 mr-1.5" />
-                {t("setup.wizard.launch", { defaultValue: "启动配置向导" })}
+                {t("page.dashboard.onboarding_title", {
+                  defaultValue: "开箱配置检查清单",
+                })}
               </Button>
             )}
             <Button
@@ -765,58 +764,33 @@ export function DashboardPage() {
                 </div>
               )}
 
-              {/* Onboarding / Setup Checklist when needs_setup */}
-              {data?.needs_setup && (
+              {/* Onboarding / Out-of-Box Checklist when needs_setup */}
+              {data?.needs_setup && !setupDismissed && (
                 <div className="rounded-md border border-primary/20 bg-primary/5 p-3.5 space-y-3">
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <div className="space-y-0.5">
                       <div className="text-sm font-medium flex items-center gap-1.5">
-                        {!setupSkipped ? (
-                          <>
-                            <Sparkles className="h-4 w-4 text-primary" />
-                            {t("setup.wizard.banner_title", {
-                              defaultValue: "新部署初始化向导",
-                            })}
-                          </>
-                        ) : (
-                          t("page.dashboard.onboarding_title", {
-                            defaultValue: "快速开始指南",
-                          })
-                        )}
+                        <Sparkles className="h-4 w-4 text-primary" />
+                        {t("page.dashboard.onboarding_title", {
+                          defaultValue: "开箱配置检查清单",
+                        })}
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        {!setupSkipped
-                          ? t("setup.wizard.banner_desc", {
-                              defaultValue:
-                                "检测到当前平台尚未完成邮件域名或首个邮箱配置，可通过向导快速完成预检与初始化。",
-                            })
-                          : t("page.dashboard.onboarding_desc", {
-                              defaultValue:
-                                "完成以下步骤即可启用企业邮箱收发服务。",
-                            })}
+                        {t("page.dashboard.onboarding_desc", {
+                          defaultValue:
+                            "完成以下关键步骤即可启用企业邮箱收发与团队协作服务。",
+                        })}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <Button
                         type="button"
                         size="sm"
-                        onClick={() => setWizardOpen(true)}
+                        variant="ghost"
+                        onClick={handleDismissSetup}
                       >
-                        <Sparkles className="h-3.5 w-3.5 mr-1.5" />
-                        {t("setup.wizard.launch", {
-                          defaultValue: "启动配置向导",
-                        })}
+                        {t("setup.wizard.skip", { defaultValue: "暂隐藏" })}
                       </Button>
-                      {!setupSkipped && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={handleSkipSetup}
-                        >
-                          {t("setup.wizard.skip", { defaultValue: "暂跳过" })}
-                        </Button>
-                      )}
                     </div>
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
@@ -824,7 +798,7 @@ export function DashboardPage() {
                       {
                         done: (data?.assets?.domains_total ?? 0) > 0,
                         label: t("page.dashboard.step_add_domain", {
-                          defaultValue: "1. 添加域名",
+                          defaultValue: "1. 绑定主域名",
                         }),
                         to: "/console/domains",
                         external: false,
@@ -832,7 +806,7 @@ export function DashboardPage() {
                       {
                         done: (data?.assets?.domains_active ?? 0) > 0,
                         label: t("page.dashboard.step_verify_dns", {
-                          defaultValue: "2. 验证 DNS 记录",
+                          defaultValue: "2. 完成 DNS 解析与开通",
                         }),
                         to: "/console/domains",
                         external: false,
@@ -840,18 +814,18 @@ export function DashboardPage() {
                       {
                         done: (data?.assets?.mailboxes_total ?? 0) > 0,
                         label: t("page.dashboard.step_create_mailbox", {
-                          defaultValue: "3. 创建邮箱账号",
+                          defaultValue: "3. 创建团队成员邮箱",
                         }),
                         to: "/console/mailboxes",
                         external: false,
                       },
                       {
                         done: false,
-                        label: t("page.dashboard.step_open_webmail", {
-                          defaultValue: "4. 登录网页邮箱",
+                        label: t("page.dashboard.step_backup_and_plugins", {
+                          defaultValue: "4. 配置备份与插件（可选）",
                         }),
-                        to: "/workspace/mail",
-                        external: true,
+                        to: "/console/backups",
+                        external: false,
                       },
                     ].map((step) => {
                       const cardClass =
@@ -1152,16 +1126,6 @@ export function DashboardPage() {
           </Card>
         </div>
       </div>
-
-      <DeploymentSetupWizard
-        open={wizardOpen}
-        onOpenChange={setWizardOpen}
-        onCompleted={() =>
-          void queryClient.invalidateQueries({
-            queryKey: consoleQueryKeys.overview,
-          })
-        }
-      />
     </div>
   );
 }

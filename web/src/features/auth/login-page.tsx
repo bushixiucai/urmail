@@ -257,7 +257,7 @@ export function LoginPage() {
     setLocale(data.user?.locale || "zh-CN");
   };
 
-  const finishLogin = (data: LoginResponse) => {
+  const finishLogin = async (data: LoginResponse) => {
     persistSession(data);
 
     if (data.mfa_setup_required) {
@@ -287,9 +287,37 @@ export function LoginPage() {
       }
     }
 
-    if (!hasMailboxSession() && isAdminUser) {
-      navigate("/console", { replace: true });
-      return;
+    if (isAdminUser) {
+      if (!hasMailboxSession()) {
+        navigate("/console", { replace: true });
+        return;
+      }
+      try {
+        const res = await request<{
+          domains?: Array<{ id: number; lifecycle_state?: string }>;
+        }>("/api/v1/domains?page_size=5", { cache: "no-store" });
+        if (Array.isArray(res.domains)) {
+          const pending = res.domains.filter((d) =>
+            ["pending_dns", "configuring", "attention"].includes(
+              d.lifecycle_state ?? "",
+            ),
+          );
+          if (res.domains.length === 0) {
+            navigate("/console", { replace: true });
+            return;
+          }
+          if (pending.length === 1) {
+            navigate(`/console/domains/${pending[0].id}`, { replace: true });
+            return;
+          }
+          if (pending.length > 1) {
+            navigate("/console/domains", { replace: true });
+            return;
+          }
+        }
+      } catch {
+        // Fall through to /workspace on transient check failure
+      }
     }
 
     navigate("/workspace", { replace: true });

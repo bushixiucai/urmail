@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/secrets"
 )
 
 // ErrSetupAlreadyInitialized is returned when cold-start setup has already completed.
@@ -88,6 +90,8 @@ type SetupBootstrapInput struct {
 	PanelHash          string
 	BrandName          string
 	EncryptedMFASecret string
+	CloudflareToken    string
+	MasterKeyPath      string
 }
 
 // SetupBootstrapResult contains the IDs created during cold-start initialization.
@@ -185,12 +189,47 @@ func (s *PGSetupBootstrapStore) Bootstrap(ctx context.Context, in SetupBootstrap
 	}
 
 	verTok, _ := randomHexToken()
+	dkim, dkimErr := domainMail.GenerateDKIMKeypair("mail")
+	if dkimErr != nil {
+		return SetupBootstrapResult{}, fmt.Errorf("generate primary domain dkim: %w", dkimErr)
+	}
+	cfToken := strings.TrimSpace(in.CloudflareToken)
+	dnsSetupMode := "manual"
+	if cfToken != "" {
+		dnsSetupMode = "provider"
+	}
 	var domainID int64
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO public.domains (tenant_id, fqdn, mode, status, verification_token, tls_mode, dkim_selector)
-		VALUES ($1, $2, 'managed', 'active', $3, 'opportunistic', 'mail')
-		RETURNING id`, tenantID, in.Domain, verTok).Scan(&domainID); err != nil {
+		INSERT INTO public.domains (
+			tenant_id, fqdn, mode, status, verification_token, tls_mode,
+			dkim_selector, dkim_private_key, provisioning_state, dns_setup_mode
+		)
+		VALUES ($1, $2, 'delegated', 'active', $3, 'letsencrypt', 'mail', $4, 'pending', $5)
+		RETURNING id`, tenantID, in.Domain, verTok, dkim.PrivateKey, dnsSetupMode).Scan(&domainID); err != nil {
 		return SetupBootstrapResult{}, fmt.Errorf("create primary domain: %w", err)
+	}
+
+	if cfToken != "" && strings.TrimSpace(in.MasterKeyPath) != "" {
+		box, boxErr := secrets.Load(in.MasterKeyPath)
+		if boxErr != nil {
+			return SetupBootstrapResult{}, fmt.Errorf("load master key for cloudflare token: %w", boxErr)
+		}
+		secretJSON, _ := json.Marshal(map[string]string{"api_token": cfToken})
+		encSecret, encErr := box.EncryptString(string(secretJSON))
+		if encErr != nil {
+			return SetupBootstrapResult{}, fmt.Errorf("encrypt cloudflare token: %w", encErr)
+		}
+		var credID int64
+		if err := tx.QueryRow(ctx, `
+			SELECT urmail_save_platform_dns_credential($1, 'Cloudflare', 'cloudflare', $2)::bigint`,
+			tenantID, encSecret).Scan(&credID); err != nil {
+			return SetupBootstrapResult{}, fmt.Errorf("save platform cloudflare credential: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			SELECT urmail_bind_domain_dns_credential($1, $2, 'cloudflare', $3, '', $4, $5, true)`,
+			tenantID, domainID, in.Domain, encSecret, credID); err != nil {
+			return SetupBootstrapResult{}, fmt.Errorf("bind primary domain cloudflare credential: %w", err)
+		}
 	}
 
 	localPart := in.Email

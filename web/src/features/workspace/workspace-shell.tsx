@@ -18,6 +18,7 @@ import {
 } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Blocks,
@@ -41,6 +42,7 @@ import {
   Sun,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
+import { request } from "@/lib/api/client";
 import { prefetchConsoleShell } from "@/app/surface-prefetch";
 import { SidebarBrandHeader } from "@/components/sidebar-brand-header";
 import { useI18nLocale } from "@/app/providers";
@@ -407,6 +409,34 @@ export function WorkspaceShell() {
   );
 
   const mainRef = useRef<HTMLElement>(null);
+
+  const { data: adminDomainsData } = useQuery({
+    queryKey: ["workspace", "admin-domain-dns-check"],
+    queryFn: ({ signal }) =>
+      request<{
+        domains?: Array<{
+          id: number;
+          fqdn: string;
+          display_fqdn?: string;
+          lifecycle_state?: string;
+        }>;
+      }>("/api/v1/domains?page_size=5", { signal }),
+    enabled: Boolean(auth?.isAdmin && auth?.isAuthenticated),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const pendingDnsDomain = useMemo(() => {
+    const list = adminDomainsData?.domains;
+    if (!Array.isArray(list)) return null;
+    return (
+      list.find((d) =>
+        ["pending_dns", "configuring", "attention"].includes(
+          d.lifecycle_state ?? "",
+        ),
+      ) ?? null
+    );
+  }, [adminDomainsData]);
   const mobileMenuRef = useRef<HTMLDivElement>(null);
   const mobileMenuBtnRef = useRef<HTMLButtonElement>(null);
   const managePinnedRef = useRef<HTMLDivElement>(null);
@@ -1541,6 +1571,33 @@ export function WorkspaceShell() {
           ref={mainRef}
           className="flex min-w-0 min-h-0 flex-1 flex-col overflow-auto animate-in fade-in duration-150"
         >
+          {pendingDnsDomain && (
+            <div
+              role="status"
+              data-testid="workspace-dns-pending-banner"
+              className="shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span className="truncate">
+                  {t("workspace.dns_pending_banner", {
+                    domain:
+                      pendingDnsDomain.display_fqdn || pendingDnsDomain.fqdn,
+                    defaultValue:
+                      "域名 {{domain}} 的 DNS 解析尚未完成，暂不可收发外部邮件。",
+                  })}
+                </span>
+              </div>
+              <Link
+                to={`/console/domains/${pendingDnsDomain.id}`}
+                className="shrink-0 font-medium underline underline-offset-2 hover:opacity-80"
+              >
+                {t("workspace.dns_pending_cta", {
+                  defaultValue: "去完成 DNS 配置",
+                })}
+              </Link>
+            </div>
+          )}
           <Outlet />
         </main>
 

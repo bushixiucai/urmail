@@ -198,6 +198,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		bundledDir = catalog.DefaultBundledDir
 	}
 	seedBundledPluginsIfEmpty(ctx, logger, pluginSvc, bundledDir)
+	seedOfficialCatalogSource(ctx, logger, platformPool)
 	catalogSvc := catalog.NewService(catalog.NewPGStore(platformPool), nil)
 	catalogSvc.SetPublisherRevocationChecker(&pgPublisherRevocationChecker{pool: platformPool})
 
@@ -376,6 +377,28 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		}),
 	}
 	return deps, pool, platformPool, relay, nil
+}
+
+const (
+	defaultOfficialCatalogName = "urMail Official Catalog"
+	defaultOfficialCatalogURL  = "https://raw.githubusercontent.com/urApps-app/urmail-catalog/main/index.json"
+)
+
+func seedOfficialCatalogSource(ctx context.Context, logger *zap.Logger, pool *pgxpool.Pool) {
+	if pool == nil {
+		return
+	}
+	indexURL := strings.TrimSpace(os.Getenv("URMAIL_OFFICIAL_CATALOG_URL"))
+	if indexURL == "" {
+		indexURL = defaultOfficialCatalogURL
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO integration.catalog_sources (name, index_url, publisher, public_key_b64, enabled)
+		VALUES ($1, $2, $3, $4, true)
+		ON CONFLICT (index_url) DO NOTHING
+	`, defaultOfficialCatalogName, indexURL, plugin.OfficialPublisher, plugin.OfficialPublicKeyB64); err != nil && logger != nil {
+		logger.Warn("seed official catalog source failed", zap.Error(err))
+	}
 }
 
 func seedBundledPluginsIfEmpty(ctx context.Context, logger *zap.Logger, pluginSvc *plugin.Service, dir string) {

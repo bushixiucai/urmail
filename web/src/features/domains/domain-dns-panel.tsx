@@ -38,6 +38,7 @@ import {
   matchPlatformDNSZone,
   previewDNSPlan,
 } from "./api";
+import { formatOnboardingError } from "./types";
 import type {
   DNSConflictAction,
   DNSCredential,
@@ -435,7 +436,7 @@ export function DomainDNSPanel({
             <>
               {plan.last_error_code && (
                 <p className="text-xs text-destructive break-all">
-                  <code>{plan.last_error_code}</code>
+                  {formatOnboardingError(plan.last_error_code, t)}
                 </p>
               )}
 
@@ -759,8 +760,7 @@ export function DomainDNSPanel({
                   </p>
                   {job.error_code && (
                     <p className="text-destructive break-all">
-                      {t("page.dns.dependency_failed")}{" "}
-                      <code>{job.error_code}</code>
+                      {formatOnboardingError(job.error_code, t)}
                     </p>
                   )}
                   {job.next_attempt_at && job.status === "pending" && (

@@ -8,9 +8,11 @@ import {
 import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
-  ArrowRight,
   Check,
   CheckCircle,
+  ChevronDown,
+  ChevronUp,
+  Cloud,
   Copy,
   Power,
   RefreshCw,
@@ -92,20 +94,13 @@ export function domainStatusBadgeVariant(
   return "outline";
 }
 
-type DetailTab = "overview" | "dns" | "authority" | "transport";
-
-const VALID_TABS: ReadonlySet<DetailTab> = new Set([
-  "overview",
-  "dns",
-  "authority",
-  "transport",
-]);
+type DetailTab = "dns" | "security";
 
 function parseTabParam(raw: string | null): DetailTab {
-  if (raw && VALID_TABS.has(raw as DetailTab)) {
-    return raw as DetailTab;
+  if (raw === "security" || raw === "authority" || raw === "transport") {
+    return "security";
   }
-  return "overview";
+  return "dns";
 }
 
 export function DomainDetailPage() {
@@ -126,7 +121,7 @@ export function DomainDetailPage() {
 
   const handleTabChange = (tab: DetailTab) => {
     const next = new URLSearchParams(searchParams);
-    if (tab === "overview") {
+    if (tab === "dns") {
       next.delete("tab");
     } else {
       next.set("tab", tab);
@@ -148,6 +143,7 @@ export function DomainDetailPage() {
   const [reissuing, setReissuing] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [quickSyncOpen, setQuickSyncOpen] = useState(false);
+  const [showAutomationPanel, setShowAutomationPanel] = useState(false);
 
   const loadDomain = useCallback(
     async (signal?: AbortSignal) => {
@@ -363,34 +359,22 @@ export function DomainDetailPage() {
 
   const tabs: ConsoleTabItem<DetailTab>[] = [
     {
-      id: "overview",
-      label: t("page.domains.tab_overview", {
-        defaultValue: "概览与 DNS 记录",
-      }),
-    },
-    {
       id: "dns",
-      label: t("page.domains.tab_dns_plans", {
-        defaultValue: "自动化与变更计划",
+      label: t("domain.tabs.dns_and_status", {
+        defaultValue: "DNS 配置与状态",
       }),
-      hidden: !canManage,
     },
     {
-      id: "authority",
-      label: t("page.domains.tab_authority", { defaultValue: "DNSSEC 权威" }),
-      hidden: !canManage,
-    },
-    {
-      id: "transport",
-      label: t("page.domains.tab_transport", {
-        defaultValue: "MTA-STS 传输安全",
+      id: "security",
+      label: t("domain.tabs.advanced_security", {
+        defaultValue: "高级安全",
       }),
       hidden: !canManage,
     },
   ];
 
   const effectiveTab =
-    tabs.find((tab) => tab.id === activeTab && !tab.hidden)?.id ?? "overview";
+    tabs.find((tab) => tab.id === activeTab && !tab.hidden)?.id ?? "dns";
 
   return (
     <div className="space-y-6">
@@ -467,7 +451,7 @@ export function DomainDetailPage() {
         onChange={handleTabChange}
       />
 
-      {effectiveTab === "overview" && (
+      {effectiveTab === "dns" && (
         <div className="space-y-4">
           {isPendingDNS && (
             <Card>
@@ -499,16 +483,15 @@ export function DomainDetailPage() {
                         })}
                       </Button>
                     )}
-                    {canManage && (
+                    {canManage && setupMode === "provider" && (
                       <Button
                         size="sm"
-                        variant="secondary"
-                        onClick={() => handleTabChange("dns")}
+                        variant="default"
+                        onClick={() => setQuickSyncOpen(true)}
                       >
-                        {t("page.domains.tab_dns_plans", {
-                          defaultValue: "自动化与变更计划",
+                        {t("dns.sync.action", {
+                          defaultValue: "同步 DNS 记录",
                         })}
-                        <ArrowRight className="h-3.5 w-3.5 ml-1.5" />
                       </Button>
                     )}
                   </div>
@@ -563,16 +546,27 @@ export function DomainDetailPage() {
             dnsCheck?.health_status === "drifted" && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
                 <span>{t("dns.check.advisory_banner")}</span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => handleTabChange("dns")}
-                >
-                  {t("page.domains.tab_dns_plans", {
-                    defaultValue: "自动化与变更计划",
-                  })}
-                  <ArrowRight className="h-3.5 w-3.5 ml-1.5" />
-                </Button>
+                {setupMode === "provider" ? (
+                  <Button
+                    size="sm"
+                    variant="default"
+                    onClick={() => setQuickSyncOpen(true)}
+                  >
+                    {t("dns.sync.action", {
+                      defaultValue: "同步 DNS 记录",
+                    })}
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setShowAutomationPanel(true)}
+                  >
+                    {t("domain.dns.bind_provider_cta", {
+                      defaultValue: "绑定 DNS 服务商",
+                    })}
+                  </Button>
+                )}
               </div>
             )}
 
@@ -590,6 +584,80 @@ export function DomainDetailPage() {
             canManage={canManage}
             setupMode={setupMode}
           />
+
+          {canManage && (
+            <Card>
+              <CardHeader className="py-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Cloud className="h-4 w-4 text-primary shrink-0" />
+                    <div className="min-w-0">
+                      <CardTitle className="text-sm font-medium">
+                        {t("domain.dns.provider_summary_title", {
+                          defaultValue: "DNS 自动化与凭据管理",
+                        })}
+                      </CardTitle>
+                      <CardDescription className="text-xs truncate">
+                        {setupMode === "provider"
+                          ? t("domain.dns.provider_bound_summary", {
+                              mode: t(`domain.setup_mode.${setupMode}`),
+                              defaultValue:
+                                "当前接入方式：{{mode}} · 可随时预览差异并同步记录",
+                            })
+                          : t("domain.dns.provider_unbound_summary", {
+                              mode: t(`domain.setup_mode.${setupMode}`),
+                              defaultValue:
+                                "当前接入方式：{{mode}} · 展开可绑定 DNS 服务商 API 或查看开通进度",
+                            })}
+                      </CardDescription>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {setupMode === "provider" && (
+                      <Button
+                        size="sm"
+                        variant="default"
+                        onClick={() => setQuickSyncOpen(true)}
+                      >
+                        {t("dns.sync.action", {
+                          defaultValue: "同步 DNS 记录",
+                        })}
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setShowAutomationPanel((prev) => !prev)}
+                    >
+                      {showAutomationPanel ? (
+                        <ChevronUp className="h-3.5 w-3.5 mr-1" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 mr-1" />
+                      )}
+                      {showAutomationPanel
+                        ? t("domain.dns.collapse_automation", {
+                            defaultValue: "收起详情",
+                          })
+                        : t("domain.dns.manage_automation", {
+                            defaultValue: "管理凭据与变更计划",
+                          })}
+                    </Button>
+                  </div>
+                </div>
+              </CardHeader>
+              {(showAutomationPanel || setupMode !== "provider") && (
+                <CardContent className="pt-0 border-t">
+                  <div className="pt-4">
+                    <DomainDNSPanel
+                      domain={domain}
+                      onSwitchToOverview={() => setShowAutomationPanel(false)}
+                    />
+                  </div>
+                </CardContent>
+              )}
+            </Card>
+          )}
+
           {setupMode === "provider" && canManage && (
             <QuickDNSSyncDialog
               open={quickSyncOpen}
@@ -601,17 +669,11 @@ export function DomainDetailPage() {
         </div>
       )}
 
-      {effectiveTab === "dns" && canManage && (
-        <DomainDNSPanel
-          domain={domain}
-          onSwitchToOverview={() => handleTabChange("overview")}
-        />
-      )}
-      {effectiveTab === "authority" && canManage && (
-        <DomainAuthorityPanel domain={domain} />
-      )}
-      {effectiveTab === "transport" && canManage && (
-        <DomainTransportPanel domain={domain} />
+      {effectiveTab === "security" && canManage && (
+        <div className="space-y-6">
+          <DomainTransportPanel domain={domain} />
+          <DomainAuthorityPanel domain={domain} />
+        </div>
       )}
 
       <ConfirmDialog

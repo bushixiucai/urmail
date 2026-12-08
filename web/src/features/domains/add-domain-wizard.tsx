@@ -650,11 +650,29 @@ export function AddDomainWizard({
     let active = true;
     setLoadingCreds(true);
     fetchPlatformDNSCredentials()
-      .then((creds) => {
+      .then(async (creds) => {
         if (!active) return;
         setPlatformCreds(creds);
         if (creds.length > 0) {
           setCredSource("platform");
+          if (normalizedFqdn) {
+            const matches = await Promise.allSettled(
+              creds.map(async (c) => ({
+                id: c.id,
+                res: await matchPlatformDNSZone(c.id, normalizedFqdn),
+              })),
+            );
+            if (!active) return;
+            const hit = matches.find(
+              (m) => m.status === "fulfilled" && m.value.res.matched,
+            );
+            if (hit && hit.status === "fulfilled") {
+              setSelectedCredId(hit.value.id);
+              if (hit.value.res.zone_name) setZoneName(hit.value.res.zone_name);
+              if (hit.value.res.zone_id) setMatchedZoneId(hit.value.res.zone_id);
+              return;
+            }
+          }
           setSelectedCredId((prev) => prev ?? creds[0].id);
         } else {
           setCredSource("custom");
