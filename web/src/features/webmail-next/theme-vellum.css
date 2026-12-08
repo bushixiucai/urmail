@@ -41,8 +41,6 @@
   --vellum-radius-md: 6px;
   --vellum-radius-lg: 8px;
 
-  --elev-menu: 0 8px 24px rgba(24, 24, 27, 0.12);
-  --elev-toast: 0 8px 20px rgba(24, 24, 27, 0.18);
   --elev-dock: 0 12px 40px rgba(24, 24, 27, 0.16);
 
   /* 状态颜色 */
@@ -128,6 +126,10 @@
   --input: var(--vellum-border);
   --primary: var(--brand-primary);
   --primary-foreground: var(--vellum-cta-foreground);
+  --secondary: var(--vellum-surface-muted);
+  --secondary-foreground: var(--vellum-ink);
+  --destructive: var(--vellum-danger-strong);
+  --destructive-foreground: var(--vellum-cta-foreground);
   --accent: var(--vellum-row-hover);
   --accent-foreground: var(--vellum-ink);
   --ring: var(--brand-primary);
@@ -137,7 +139,8 @@
 .webmail-vellum-root {
   --vellum-font-family:
     -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC",
-    "Noto Sans SC", sans-serif;
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
+    "WenQuanYi Micro Hei", sans-serif;
   background-color: var(--vellum-ground);
   color: var(--vellum-ink);
   font-family: var(--vellum-font-family);
@@ -171,24 +174,28 @@
 .webmail-vellum-root[data-font-stack="system"] {
   --vellum-font-family:
     -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC",
-    "Noto Sans SC", sans-serif;
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
+    "WenQuanYi Micro Hei", sans-serif;
 }
 
 .webmail-vellum-root[data-font-stack="sans"] {
   --vellum-font-family:
-    "Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI",
-    Roboto, sans-serif;
+    ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
+    "WenQuanYi Micro Hei", sans-serif;
 }
 
 .webmail-vellum-root[data-font-stack="serif"] {
   --vellum-font-family:
-    "Georgia", "Newsreader", "Noto Serif SC", "Songti SC", serif;
+    "Georgia", "Songti SC", "STSong", "Noto Serif CJK SC", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
+    "WenQuanYi Micro Hei", serif;
 }
 
 .webmail-vellum-root[data-font-stack="cjk"] {
   --vellum-font-family:
     "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
-    "Source Han Sans SC", sans-serif;
+    "WenQuanYi Micro Hei", sans-serif;
 }
 
 /* Axis 1: Sidebar layout */
@@ -301,10 +308,6 @@
   border-radius: 0;
 }
 
-.webmail-vellum-root svg.lucide {
-  stroke-width: 1.75;
-}
-
 /* 列表紧凑、舒适与超紧凑清单模式行高 */
 .density-comfortable .mail-row-item {
   height: 52px;
@@ -382,23 +385,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .webmail-vellum-root *,
-  .webmail-vellum-root *::before,
-  .webmail-vellum-root *::after {
-    animation-duration: 0s !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0s !important;
-    scroll-behavior: auto !important;
-  }
-
-  .webmail-settings-panel {
-    animation: none !important;
-    transform: none !important;
-    opacity: 1 !important;
-  }
-}
-
 :root.dark,
 .dark {
   color-scheme: dark;
@@ -423,8 +409,6 @@
   --vellum-row-selected: rgba(255, 255, 255, 0.07);
   --vellum-row-active: rgba(59, 130, 246, 0.14);
   --vellum-star: #fbbf24;
-  --elev-menu: 0 8px 24px rgba(0, 0, 0, 0.45);
-  --elev-toast: 0 8px 20px rgba(0, 0, 0, 0.5);
   --elev-dock: 0 12px 40px rgba(0, 0, 0, 0.55);
   --brand-primary: #60a5fa;
   --vellum-brand-strong: #93c5fd;
@@ -489,26 +473,6 @@
 .webmail-vellum-root * {
   scrollbar-width: thin;
   scrollbar-color: var(--vellum-border-strong) transparent;
-}
-
-@keyframes vellum-shimmer {
-  0% {
-    background-position: -200% 0;
-  }
-  100% {
-    background-position: 200% 0;
-  }
-}
-
-.vellum-shimmer {
-  background: linear-gradient(
-    90deg,
-    var(--vellum-surface-muted) 25%,
-    var(--vellum-surface-inset) 50%,
-    var(--vellum-surface-muted) 75%
-  );
-  background-size: 200% 100%;
-  animation: vellum-shimmer 1.6s infinite linear;
 }
 
 :root {

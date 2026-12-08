@@ -20,13 +20,18 @@ import {
   RouteErrorBoundary,
   lazyWithRetry,
 } from "@/app/app-error-boundary";
-import { ConsoleLayout } from "@/app/layouts/console-layout";
-import { ForbiddenState } from "@/components/console";
+import { ForbiddenState } from "@/components/console/forbidden-state";
 import {
   clearMailboxSession,
   getMailboxToken,
   hasMailboxSession,
 } from "@/features/webmail/mailbox-api";
+
+const ConsoleLayout = lazyWithRetry(() =>
+  import("@/app/layouts/console-layout").then((m) => ({
+    default: m.ConsoleLayout,
+  })),
+);
 
 const LoginPage = lazyWithRetry(() =>
   import("@/features/auth/login-page").then((m) => ({ default: m.LoginPage })),
@@ -261,6 +266,7 @@ function SessionUnavailable() {
 function ConsoleShellGuard() {
   const { isAuthenticated, isLoading, sessionUnavailable } = useAuth();
   const { t } = useTranslation();
+  const location = useLocation();
   if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center text-sm text-muted-foreground">
@@ -270,7 +276,8 @@ function ConsoleShellGuard() {
   }
   if (sessionUnavailable) return <SessionUnavailable />;
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    const next = encodeURIComponent(location.pathname + location.search);
+    return <Navigate to={`/login?next=${next}`} replace />;
   }
   return <ConsoleLayout />;
 }
@@ -278,6 +285,7 @@ function ConsoleShellGuard() {
 function ConsoleBareGuard() {
   const { isAuthenticated, isLoading, sessionUnavailable } = useAuth();
   const { t } = useTranslation();
+  const location = useLocation();
   if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center text-sm text-muted-foreground">
@@ -287,7 +295,8 @@ function ConsoleBareGuard() {
   }
   if (sessionUnavailable) return <SessionUnavailable />;
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    const next = encodeURIComponent(location.pathname + location.search);
+    return <Navigate to={`/login?next=${next}`} replace />;
   }
   return <Outlet />;
 }
@@ -441,7 +450,7 @@ export function App() {
                 />
                 <Route
                   path="/webmail/login"
-                  element={<Navigate to="/login" replace />}
+                  element={<WebmailSearchRedirect to="/login" />}
                 />
                 <Route
                   path="/webmail/inbox"
@@ -744,6 +753,10 @@ export function App() {
                     }
                   />
                   <Route
+                    path="audit-logs"
+                    element={<Navigate to="/console/audit" replace />}
+                  />
+                  <Route
                     path="sites"
                     element={
                       <PermissionGate anyOf={["system:read", "system:manage"]}>
@@ -845,6 +858,10 @@ export function App() {
                         </LazyPage>
                       </PermissionGate>
                     }
+                  />
+                  <Route
+                    path="open-api"
+                    element={<Navigate to="/console/open-platform" replace />}
                   />
                   <Route
                     path="oauth/authorize"

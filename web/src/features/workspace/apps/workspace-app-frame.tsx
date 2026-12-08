@@ -57,8 +57,11 @@ const KNOWN_THEME_TOKENS = [
   "--vellum-surface-muted",
   "--vellum-border",
   "--vellum-ink",
+  "--vellum-ink-secondary",
   "--vellum-ink-muted",
   "--vellum-cta",
+  "--vellum-cta-foreground",
+  "--brand-primary",
 ];
 
 export interface WorkspaceAppSlotInfo {
@@ -322,19 +325,22 @@ export function WorkspaceAppFrame({
     });
 
     const headObserver = new MutationObserver((mutations) => {
+      const isThemeStyleEl = (el: Element | null) =>
+        el?.id === "urmail-theme-tokens" || el?.id === "urmail-brand-theme";
+      const hasThemeStyleDescendant = (el: Element) =>
+        Boolean(el.querySelector("#urmail-theme-tokens, #urmail-brand-theme"));
       const touchesThemeTokens = mutations.some((mutation) => {
         const targetEl =
           mutation.target instanceof Element
             ? mutation.target
             : mutation.target.parentElement;
-        if (targetEl?.id === "urmail-theme-tokens") {
+        if (isThemeStyleEl(targetEl)) {
           return true;
         }
         for (const node of mutation.addedNodes) {
           if (
             node instanceof Element &&
-            (node.id === "urmail-theme-tokens" ||
-              Boolean(node.querySelector("#urmail-theme-tokens")))
+            (isThemeStyleEl(node) || hasThemeStyleDescendant(node))
           ) {
             return true;
           }
@@ -342,8 +348,7 @@ export function WorkspaceAppFrame({
         for (const node of mutation.removedNodes) {
           if (
             node instanceof Element &&
-            (node.id === "urmail-theme-tokens" ||
-              Boolean(node.querySelector("#urmail-theme-tokens")))
+            (isThemeStyleEl(node) || hasThemeStyleDescendant(node))
           ) {
             return true;
           }

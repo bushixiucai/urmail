@@ -27,6 +27,7 @@ describe("PreviewFramePage", () => {
     render(<PreviewFramePage />);
     const root = screen.getByTestId("preview-frame-root");
     expect(root.getAttribute("data-view")).toBe("webmail");
+    expect(root.className).not.toContain("vellum-shell");
 
     const crossOriginSnapshot: PreviewFrameSnapshot = {
       type: "urmail:appearance-preview",
@@ -96,6 +97,7 @@ describe("PreviewFramePage", () => {
 
     const root = screen.getByTestId("preview-frame-root");
     expect(root.getAttribute("data-view")).toBe("webmail");
+    expect(root.className).not.toContain("vellum-shell");
     expect(root.getAttribute("data-color-mode")).toBe("dark");
     expect(root.getAttribute("data-viewport")).toBe("mobile");
     expect(root.getAttribute("data-layout-sidebar")).toBe("rail");
@@ -156,5 +158,38 @@ describe("PreviewFramePage", () => {
     expect(screen.getByText("Northwind Mail")).toBeTruthy();
     expect(screen.getByText("Secure mail for teams")).toBeTruthy();
     expect(screen.getByText("Sign in")).toBeTruthy();
+  });
+
+  it("uses dark contrast foreground on light primary color such as Frost dark #38bdf8", () => {
+    render(<PreviewFramePage />);
+
+    const snapshot: PreviewFrameSnapshot = {
+      type: "urmail:appearance-preview",
+      view: "webmail",
+      colorMode: "dark",
+      viewport: "desktop",
+      themeId: "frost",
+      tokens: {
+        light: { "--brand-primary": "#0284c7" },
+        dark: { "--brand-primary": "#38bdf8" },
+      },
+      identity: {
+        site_name: "Frost Mail",
+      },
+      options: {},
+    };
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: snapshot,
+        }),
+      );
+    });
+
+    const composeBtn = screen.getByRole("button", { name: "Compose" });
+    expect(composeBtn.className).not.toContain("text-white");
+    expect(composeBtn.style.color).toBe("rgb(15, 23, 42)");
   });
 });

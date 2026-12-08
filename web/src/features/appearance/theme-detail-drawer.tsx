@@ -56,27 +56,15 @@ function getSwatchPalette(themeId: string): {
       ink: "var(--vellum-ink)",
     },
     {
-      bg: "var(--vellum-ground)",
-      sidebar: "var(--vellum-surface-muted)",
-      accent: "var(--brand-primary)",
-      ink: "var(--vellum-ink)",
-    },
-    {
       bg: "var(--background)",
-      sidebar: "var(--muted)",
-      accent: "var(--primary)",
-      ink: "var(--vellum-ink)",
-    },
-    {
-      bg: "var(--background)",
-      sidebar: "var(--muted)",
+      sidebar: "var(--secondary)",
       accent: "var(--primary)",
       ink: "var(--foreground)",
     },
     {
       bg: "var(--background)",
       sidebar: "var(--muted)",
-      accent: "var(--primary)",
+      accent: "var(--foreground)",
       ink: "var(--foreground)",
     },
   ];
@@ -154,7 +142,11 @@ export function ThemeDetailDrawer({
         `/api/v1/console/themes/${encodeURIComponent(theme.id)}/preview-session`,
         { method: "POST" },
       );
-      window.open("/webmail/", "_blank", "noopener");
+      window.open(
+        `/workspace/mail?preview_theme=${encodeURIComponent(theme.id)}`,
+        "_blank",
+        "noopener",
+      );
     } catch (err: unknown) {
       toast.error(errorMessage(err));
     } finally {
@@ -218,21 +210,21 @@ export function ThemeDetailDrawer({
             >
               <div
                 style={{ backgroundColor: swatch.sidebar }}
-                className="w-1/3 rounded-md p-2.5 flex flex-col gap-2 border border-black/5"
+                className="w-1/3 rounded-md p-2.5 flex flex-col gap-2 border border-border/50"
               >
                 <div
                   style={{ backgroundColor: swatch.accent }}
-                  className="h-6 rounded text-[10px] text-white font-medium flex items-center justify-center"
+                  className="h-6 rounded text-[10px] text-primary-foreground font-medium flex items-center justify-center"
                 >
                   {t("appearance.detail.swatch_compose", {
                     defaultValue: "Compose",
                   })}
                 </div>
-                <div className="h-2.5 w-3/4 rounded bg-black/10" />
-                <div className="h-2.5 w-1/2 rounded bg-black/10" />
-                <div className="h-2.5 w-2/3 rounded bg-black/10" />
+                <div className="h-2.5 w-3/4 rounded bg-foreground/10" />
+                <div className="h-2.5 w-1/2 rounded bg-foreground/10" />
+                <div className="h-2.5 w-2/3 rounded bg-foreground/10" />
               </div>
-              <div className="flex-1 rounded-md bg-white/85 border border-black/5 p-3 flex flex-col gap-2">
+              <div className="flex-1 rounded-md bg-card/90 border border-border/50 p-3 flex flex-col gap-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold">
                     {getThemeName(theme)}
@@ -242,9 +234,9 @@ export function ThemeDetailDrawer({
                     className="h-3 w-3 rounded-full"
                   />
                 </div>
-                <div className="h-2 w-full rounded bg-black/10" />
-                <div className="h-2 w-5/6 rounded bg-black/10" />
-                <div className="h-2 w-2/3 rounded bg-black/10" />
+                <div className="h-2 w-full rounded bg-foreground/10" />
+                <div className="h-2 w-5/6 rounded bg-foreground/10" />
+                <div className="h-2 w-2/3 rounded bg-foreground/10" />
               </div>
             </div>
           )}

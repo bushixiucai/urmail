@@ -40,6 +40,8 @@ const KNOWN_THEME_TOKENS = [
   "--vellum-ink-muted",
   "--vellum-ink-emphasis",
   "--vellum-cta",
+  "--vellum-cta-foreground",
+  "--brand-primary",
   "--vellum-color-success",
   "--vellum-color-warning",
   "--vellum-color-danger",
@@ -150,7 +152,7 @@ function postReply(
   payload: { id: string; result?: unknown; error?: { message: string } },
 ): void {
   if (!source || typeof (source as Window).postMessage !== "function") return;
-  (source as Window).postMessage(payload, "*");
+  (source as Window).postMessage({ channel: BRIDGE_CHANNEL, ...payload }, "*");
 }
 
 export function PluginIframeHost({
@@ -232,19 +234,22 @@ export function PluginIframeHost({
     });
 
     const headObserver = new MutationObserver((mutations) => {
+      const isThemeStyleEl = (el: Element | null) =>
+        el?.id === "urmail-theme-tokens" || el?.id === "urmail-brand-theme";
+      const hasThemeStyleDescendant = (el: Element) =>
+        Boolean(el.querySelector("#urmail-theme-tokens, #urmail-brand-theme"));
       const touchesThemeTokens = mutations.some((mutation) => {
         const targetEl =
           mutation.target instanceof Element
             ? mutation.target
             : mutation.target.parentElement;
-        if (targetEl?.id === "urmail-theme-tokens") {
+        if (isThemeStyleEl(targetEl)) {
           return true;
         }
         for (const node of mutation.addedNodes) {
           if (
             node instanceof Element &&
-            (node.id === "urmail-theme-tokens" ||
-              Boolean(node.querySelector("#urmail-theme-tokens")))
+            (isThemeStyleEl(node) || hasThemeStyleDescendant(node))
           ) {
             return true;
           }
@@ -252,8 +257,7 @@ export function PluginIframeHost({
         for (const node of mutation.removedNodes) {
           if (
             node instanceof Element &&
-            (node.id === "urmail-theme-tokens" ||
-              Boolean(node.querySelector("#urmail-theme-tokens")))
+            (isThemeStyleEl(node) || hasThemeStyleDescendant(node))
           ) {
             return true;
           }

@@ -352,6 +352,29 @@ const CONTROLLED_BASE_CSS =
   "td,th{max-width:100%!important}" +
   "pre,code{max-width:100%;overflow-x:auto}";
 
+function buildControlledBaseCss(paperLight = true): string {
+  const surfaceCss = paperLight
+    ? "html,body{color-scheme:light;background-color:#ffffff;color:#18181b}"
+    : "html,body{color-scheme:dark;background-color:#18181b;color:#e4e4e7}a{color:#60a5fa}";
+  return CONTROLLED_BASE_CSS + surfaceCss;
+}
+
+/**
+ * Re-apply paperLight/dark surface base CSS on an already-sanitized srcDoc
+ * string (e.g. from the web worker) without re-running full DOM sanitization.
+ */
+export function applyMailPaperSurface(
+  sanitizedHtml: string,
+  paperLight = true,
+): string {
+  if (!sanitizedHtml) return sanitizedHtml;
+  const css = buildControlledBaseCss(paperLight);
+  return sanitizedHtml.replace(
+    /(<style\b[^>]*data-urmail-base="1"[^>]*>)[\s\S]*?(<\/style>)/i,
+    `$1${css}$2`,
+  );
+}
+
 /**
  * Sanitize HTML email for safe display in a sandboxed iframe via srcDoc.
  * Preserve safe inline typography; discard untrusted stylesheets and
@@ -359,7 +382,11 @@ const CONTROLLED_BASE_CSS =
  */
 export function sanitizeHtmlMail(
   html: string,
-  opts?: { allowRemoteImages?: boolean; inlineImages?: Record<string, string> },
+  opts?: {
+    allowRemoteImages?: boolean;
+    inlineImages?: Record<string, string>;
+    paperLight?: boolean;
+  },
 ): string {
   if (!html) return "";
   const allowRemote = opts?.allowRemoteImages === true;
@@ -416,7 +443,10 @@ export function sanitizeHtmlMail(
   }
   const baseStyle = doc.createElement("style");
   baseStyle.setAttribute("data-urmail-base", "1");
-  baseStyle.textContent = CONTROLLED_BASE_CSS;
+  baseStyle.textContent =
+    opts?.paperLight === undefined
+      ? CONTROLLED_BASE_CSS
+      : buildControlledBaseCss(opts.paperLight);
   doc.head.append(baseStyle);
   return "<!doctype html>" + (doc.documentElement?.outerHTML ?? "");
 }

@@ -31,7 +31,6 @@ export function HomePage() {
           --home-line: var(--vellum-border);
           --home-accent: var(--primary);
           --home-accent-fg: var(--primary-foreground);
-          color-scheme: light;
         }
         .home-display {
           font-family: "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
@@ -41,6 +40,12 @@ export function HomePage() {
             radial-gradient(120% 80% at 85% 15%, color-mix(in oklab, var(--home-accent) 22%, transparent), transparent 55%),
             radial-gradient(90% 70% at 10% 90%, oklch(0.92 0.02 240 / 0.7), transparent 50%),
             linear-gradient(165deg, oklch(0.97 0.01 95), oklch(0.94 0.015 240));
+        }
+        .dark .home-hero-field {
+          background:
+            radial-gradient(120% 80% at 85% 15%, color-mix(in oklab, var(--home-accent) 20%, transparent), transparent 55%),
+            radial-gradient(90% 70% at 10% 90%, oklch(0.24 0.03 255 / 0.55), transparent 50%),
+            linear-gradient(165deg, oklch(0.16 0.01 260), oklch(0.13 0.012 250));
         }
         .home-hero-field::after {
           content: "";

@@ -1126,14 +1126,14 @@ export function WebmailMessageList({
           aria-busy={bulkBusy}
           inert={bulkBusy || undefined}
           data-testid="webmail-bulk-bar"
-          className="h-10 px-3 border-b border-[var(--vellum-border)] bg-[var(--vellum-ink)] text-white flex items-center justify-between text-xs shrink-0 max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-20 max-md:border-b-0 max-md:border-t"
+          className="h-10 px-3 border-b border-[var(--vellum-border)] bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] flex items-center justify-between text-xs shrink-0 max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-20 max-md:border-b-0 max-md:border-t"
         >
           <div className="flex items-center gap-2">
             <button
               data-testid="select-all-button"
               type="button"
               onClick={handleToggleSelectAll}
-              className="p-1.5 rounded hover:bg-white/10"
+              className="p-1.5 rounded hover:bg-[var(--vellum-cta-foreground)]/10"
               aria-label={
                 isAllSelected
                   ? t("webmail_next.deselect_all")
@@ -1167,7 +1167,7 @@ export function WebmailMessageList({
             <button
               type="button"
               data-testid="bulk-archive"
-              className="p-1.5 rounded hover:bg-white/10"
+              className="p-1.5 rounded hover:bg-[var(--vellum-cta-foreground)]/10"
               aria-label={t("webmail_next.bulk_archive")}
               onClick={() => runBulk("archive", onBulkArchive)}
             >
@@ -1176,7 +1176,7 @@ export function WebmailMessageList({
             <button
               type="button"
               data-testid="bulk-trash"
-              className="p-1.5 rounded hover:bg-white/10"
+              className="p-1.5 rounded hover:bg-[var(--vellum-cta-foreground)]/10"
               aria-label={t("webmail_next.bulk_trash")}
               onClick={() => runBulk("trash", onBulkTrash)}
             >
@@ -1185,7 +1185,7 @@ export function WebmailMessageList({
             <button
               type="button"
               data-testid="bulk-read"
-              className="p-1.5 rounded hover:bg-white/10"
+              className="p-1.5 rounded hover:bg-[var(--vellum-cta-foreground)]/10"
               aria-label={t("webmail_next.bulk_read")}
               onClick={() => runBulk("read", onBulkRead)}
             >
@@ -1194,7 +1194,7 @@ export function WebmailMessageList({
             <button
               type="button"
               data-testid="bulk-unread"
-              className="p-1.5 rounded hover:bg-white/10"
+              className="p-1.5 rounded hover:bg-[var(--vellum-cta-foreground)]/10"
               aria-label={t("webmail_next.bulk_unread")}
               onClick={() => runBulk("unread", onBulkUnread)}
             >
@@ -1203,7 +1203,7 @@ export function WebmailMessageList({
             <button
               type="button"
               data-testid="bulk-star"
-              className="p-1.5 rounded hover:bg-white/10"
+              className="p-1.5 rounded hover:bg-[var(--vellum-cta-foreground)]/10"
               aria-label={t("webmail_next.bulk_star")}
               onClick={() => runBulk("star", onBulkStar)}
             >
@@ -1214,7 +1214,7 @@ export function WebmailMessageList({
                 ref={bulkMoveButtonRef}
                 type="button"
                 data-testid="bulk-move"
-                className="p-1.5 rounded hover:bg-white/10"
+                className="p-1.5 rounded hover:bg-[var(--vellum-cta-foreground)]/10"
                 aria-label={t("webmail_next.bulk_move")}
                 onClick={() => setMoveOpen((open) => !open)}
               >
@@ -1261,7 +1261,7 @@ export function WebmailMessageList({
                   ref={bulkLabelButtonRef}
                   type="button"
                   data-testid="bulk-label"
-                  className="p-1.5 rounded hover:bg-white/10"
+                  className="p-1.5 rounded hover:bg-[var(--vellum-cta-foreground)]/10"
                   aria-label={t("webmail_next.labels_title", "Labels")}
                   title={t("webmail_next.labels_title", "Labels")}
                   onClick={() => setBulkLabelOpen((open) => !open)}
@@ -1300,7 +1300,7 @@ export function WebmailMessageList({
                   ref={bulkSnoozeButtonRef}
                   type="button"
                   data-testid="bulk-snooze"
-                  className="p-1.5 rounded hover:bg-white/10"
+                  className="p-1.5 rounded hover:bg-[var(--vellum-cta-foreground)]/10"
                   aria-label={t("webmail_next.snooze", "Snooze")}
                   title={t("webmail_next.snooze", "Snooze")}
                   onClick={() => setBulkSnoozeOpen((open) => !open)}
@@ -1901,7 +1901,7 @@ export function ExternalMailListView({
               onClick={onToggleUnreadOnly}
               className={`px-2 py-1 rounded text-[11px] font-medium transition-colors ${
                 unreadOnly
-                  ? "bg-[var(--vellum-ink)] text-white"
+                  ? "bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)]"
                   : "text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
               }`}
             >
@@ -1915,7 +1915,7 @@ export function ExternalMailListView({
               onClick={onToggleStarredOnly}
               className={`px-2 py-1 rounded text-[11px] font-medium transition-colors ${
                 starredOnly
-                  ? "bg-[var(--vellum-ink)] text-white"
+                  ? "bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)]"
                   : "text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
               }`}
             >
@@ -2118,14 +2118,16 @@ export function ExternalMailListView({
                 onClick={chip.onClick}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
                   chip.active
-                    ? "bg-[var(--vellum-ink)] text-white"
+                    ? "bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)]"
                     : "bg-[var(--vellum-surface)] text-[var(--vellum-ink-secondary)] border border-[var(--vellum-border)] hover:text-[var(--vellum-ink)]"
                 }`}
               >
                 {accent && (
                   <span
                     className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      chip.active ? "bg-white/80" : accent.dotClass
+                      chip.active
+                        ? "bg-[var(--vellum-cta-foreground)]/80"
+                        : accent.dotClass
                     }`}
                   />
                 )}

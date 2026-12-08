@@ -89,13 +89,22 @@ vi.mock("./api", () => ({
 
 const MOCK_THEMES: AppearanceThemeSummary[] = [
   {
-    id: "vellum",
+    id: "builtin-vellum",
     theme_type: "skin",
     active_version: "1.0.0",
     is_builtin: true,
     auto_update: false,
     status: "active",
     manifest: { name: "Vellum" },
+  },
+  {
+    id: "frost",
+    theme_type: "skin",
+    active_version: "1.0.0",
+    is_builtin: false,
+    auto_update: false,
+    status: "active",
+    manifest: { name: "Frost" },
   },
   {
     id: "custom-app",
@@ -108,7 +117,9 @@ const MOCK_THEMES: AppearanceThemeSummary[] = [
   },
 ];
 
-function makeSettingsResponse(themeId = "vellum"): AppearanceSettingsResponse {
+function makeSettingsResponse(
+  themeId = "builtin-vellum",
+): AppearanceSettingsResponse {
   const baseSettings: AppearanceSettingsRecord = {
     id: 1,
     scope: "platform",
@@ -178,14 +189,14 @@ describe("CustomizerPage", () => {
       assignments: [],
     });
     vi.mocked(appearanceApi.getAppearanceSettings).mockResolvedValue(
-      makeSettingsResponse("vellum"),
+      makeSettingsResponse("builtin-vellum"),
     );
     vi.mocked(appearanceApi.saveAppearanceDraft).mockResolvedValue({
-      ...makeSettingsResponse("vellum").settings,
+      ...makeSettingsResponse("builtin-vellum").settings,
       revision: 4,
     });
     vi.mocked(appearanceApi.publishAppearance).mockResolvedValue({
-      ...makeSettingsResponse("vellum").settings,
+      ...makeSettingsResponse("builtin-vellum").settings,
       revision: 5,
     });
   });
@@ -222,7 +233,7 @@ describe("CustomizerPage", () => {
         expect.objectContaining({
           scope: "platform",
           domain_id: null,
-          theme_id: "vellum",
+          theme_id: "builtin-vellum",
           identity_draft: expect.objectContaining({
             site_name: "Updated Mail",
           }),
@@ -293,6 +304,55 @@ describe("CustomizerPage", () => {
         expected_revision: 3,
         step_up_token: "stepup-tok-123",
       });
+    });
+  });
+
+  it("selects theme from ?theme= query param and passes fetched skin tokens to preview", async () => {
+    const frostTokens = {
+      light: { "--vellum-ground": "#f4f7fb", "--brand-primary": "#0284c7" },
+      dark: { "--vellum-ground": "#0b111e", "--brand-primary": "#38bdf8" },
+    };
+    vi.mocked(request).mockImplementation(async (path: string) => {
+      if (path.startsWith("/api/v1/mailbox/theme/bootstrap")) {
+        return { theme: { id: "frost", tokens: frostTokens } };
+      }
+      return { domains: [{ id: 10, name: "example.com" }] };
+    });
+
+    const postMessageSpy = vi.fn();
+
+    render(
+      <MemoryRouter
+        initialEntries={["/console/appearance/customize?theme=frost"]}
+      >
+        <CustomizerPage />
+      </MemoryRouter>,
+    );
+
+    const iframe = screen.getByTitle("Appearance Preview") as HTMLIFrameElement;
+    Object.defineProperty(iframe, "contentWindow", {
+      value: { postMessage: postMessageSpy },
+      configurable: true,
+    });
+
+    await waitFor(() => {
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "urmail:appearance-preview",
+          themeId: "frost",
+          tokens: frostTokens,
+        }),
+        window.location.origin,
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+    await waitFor(() => {
+      expect(appearanceApi.saveAppearanceDraft).toHaveBeenCalledWith(
+        expect.objectContaining({
+          theme_id: "frost",
+        }),
+      );
     });
   });
 });

@@ -4,18 +4,13 @@ import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 
 const webRoot = import.meta.dirname;
-const appName = process.env.URMAIL_APP;
-const validApp =
-  appName === "console" || appName === "webmail" || appName === "workspace"
-    ? appName
-    : undefined;
 
 // The dev server proxies the API to a locally running urmaild so that the
 // frontend and the backend share an origin during development, which keeps
 // cookies and CSRF behaving the same way as in production.
 export default defineConfig({
-  root: validApp ? path.resolve(webRoot, "apps", validApp) : webRoot,
-  base: validApp ? `/${validApp}/` : "/",
+  root: webRoot,
+  base: "/",
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
@@ -44,7 +39,7 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: validApp ? path.resolve(webRoot, "dist", validApp) : "dist",
+    outDir: "dist",
     emptyOutDir: true,
     sourcemap: false,
     rollupOptions: {
@@ -76,6 +71,9 @@ export default defineConfig({
           ) {
             return "vendor-query";
           }
+          if (pkg === "i18next" || pkg === "react-i18next") {
+            return "vendor-i18n";
+          }
           return undefined;
         },
       },
@@ -84,7 +82,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
-    include: ["src/**/*.test.{ts,tsx}", "apps/**/*.test.{ts,tsx}"],
+    include: ["src/**/*.test.{ts,tsx}"],
     testTimeout: 20000,
     setupFiles: ["src/test-setup.ts"],
   },

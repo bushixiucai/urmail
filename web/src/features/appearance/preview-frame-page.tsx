@@ -27,7 +27,7 @@ const DEFAULT_SNAPSHOT: PreviewFrameSnapshot = {
   view: "webmail",
   colorMode: "light",
   viewport: "desktop",
-  themeId: "vellum",
+  themeId: "builtin-vellum",
   identity: {
     site_name: "urMail",
     primary_color_light: "",
@@ -102,10 +102,41 @@ function buildMergedPreviewTokens(snapshot: PreviewFrameSnapshot): {
   return { light: baseLight, dark: baseDark };
 }
 
+function getContrastForeground(hex: unknown): string | null {
+  if (typeof hex !== "string") return null;
+  const trimmed = hex.trim();
+  const match6 = /^#([0-9a-fA-F]{6})$/.exec(trimmed);
+  const match3 = /^#([0-9a-fA-F]{3})$/.exec(trimmed);
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (match6) {
+    const intVal = Number.parseInt(match6[1], 16);
+    r = (intVal >> 16) & 255;
+    g = (intVal >> 8) & 255;
+    b = intVal & 255;
+  } else if (match3) {
+    r = Number.parseInt(match3[1][0] + match3[1][0], 16);
+    g = Number.parseInt(match3[1][1] + match3[1][1], 16);
+    b = Number.parseInt(match3[1][2] + match3[1][2], 16);
+  } else {
+    return null;
+  }
+  const toLinear = (c: number) => {
+    const srgb = c / 255;
+    return srgb <= 0.03928
+      ? srgb / 12.92
+      : Math.pow((srgb + 0.055) / 1.055, 2.4);
+  };
+  const lum =
+    0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+  return lum > 0.179 ? "rgb(15 23 42)" : "rgb(255 255 255)";
+}
+
 function getRadiusValue(radius?: RadiusPreset): string {
   switch (radius) {
     case "sharp":
-      return "2px";
+      return "4px";
     case "rounded":
       return "12px";
     default:
@@ -116,13 +147,13 @@ function getRadiusValue(radius?: RadiusPreset): string {
 function getFontStackFamily(fontStack?: FontStackPreset): string {
   switch (fontStack) {
     case "sans":
-      return 'Inter, "Helvetica Neue", Arial, sans-serif';
+      return '"Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Noto Sans SC", sans-serif';
     case "serif":
-      return 'Georgia, "Noto Serif SC", "Songti SC", serif';
+      return '"Georgia", "Newsreader", "Noto Serif SC", "Songti SC", serif';
     case "cjk":
-      return '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif';
+      return '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC", sans-serif';
     default:
-      return '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      return '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Noto Sans SC", sans-serif';
   }
 }
 
@@ -175,10 +206,22 @@ export function PreviewFramePage() {
     };
   }, [snapshot.colorMode]);
 
+  const mergedTokens = useMemo(
+    () => buildMergedPreviewTokens(snapshot),
+    [snapshot],
+  );
+
   useEffect(() => {
-    const mergedTokens = buildMergedPreviewTokens(snapshot);
     return applySkinTokensToDocument(mergedTokens, "urmail-preview-tokens");
-  }, [snapshot]);
+  }, [mergedTokens]);
+
+  const activeTokens =
+    snapshot.colorMode === "dark" ? mergedTokens.dark : mergedTokens.light;
+  const ctaForeground =
+    (typeof activeTokens["--vellum-cta-foreground"] === "string" &&
+      activeTokens["--vellum-cta-foreground"].trim()) ||
+    getContrastForeground(activeTokens["--brand-primary"]) ||
+    "var(--vellum-cta-foreground)";
 
   const locale = i18n?.language || "zh-CN";
   const sample = useMemo(() => getPreviewSampleData(locale), [locale]);
@@ -233,7 +276,7 @@ export function PreviewFramePage() {
         data-color-mode={snapshot.colorMode}
         data-radius={radiusPreset}
         data-font-stack={fontStackPreset}
-        className={`webmail-vellum-root vellum-shell min-h-screen flex items-center justify-center p-4 transition-colors ${containerWidthClass}`}
+        className={`webmail-vellum-root min-h-screen flex items-center justify-center p-4 transition-colors ${containerWidthClass}`}
         style={bgStyle}
       >
         <div
@@ -252,9 +295,10 @@ export function PreviewFramePage() {
               />
             ) : (
               <div
-                className="flex h-10 w-10 items-center justify-center text-white font-semibold"
+                className="flex h-10 w-10 items-center justify-center font-semibold"
                 style={{
                   backgroundColor: "var(--brand-primary)",
+                  color: ctaForeground,
                   borderRadius: radiusCss,
                 }}
               >
@@ -300,9 +344,10 @@ export function PreviewFramePage() {
             </div>
             <button
               type="button"
-              className="w-full py-2 text-xs font-medium text-white transition-opacity hover:opacity-90"
+              className="w-full py-2 text-xs font-medium transition-opacity hover:opacity-90"
               style={{
                 backgroundColor: "var(--brand-primary)",
+                color: ctaForeground,
                 borderRadius: radiusCss,
               }}
             >
@@ -327,7 +372,7 @@ export function PreviewFramePage() {
       data-layout-topbar={topbarMode}
       data-radius={radiusPreset}
       data-font-stack={fontStackPreset}
-      className={`webmail-vellum-root vellum-shell min-h-screen flex flex-col ${containerWidthClass}`}
+      className={`webmail-vellum-root min-h-screen flex flex-col ${containerWidthClass}`}
       style={{ fontFamily }}
     >
       {(topbarMode === "standalone" || isMobile) && (
@@ -347,9 +392,10 @@ export function PreviewFramePage() {
               />
             ) : (
               <span
-                className="flex h-6 w-6 items-center justify-center text-white"
+                className="flex h-6 w-6 items-center justify-center"
                 style={{
                   backgroundColor: "var(--brand-primary)",
+                  color: ctaForeground,
                   borderRadius: radiusCss,
                 }}
               >
@@ -368,8 +414,11 @@ export function PreviewFramePage() {
             </div>
           )}
           <div
-            className="h-6 w-6 rounded-full text-[11px] font-medium flex items-center justify-center text-white"
-            style={{ backgroundColor: "var(--brand-primary)" }}
+            className="h-6 w-6 rounded-full text-[11px] font-medium flex items-center justify-center"
+            style={{
+              backgroundColor: "var(--brand-primary)",
+              color: ctaForeground,
+            }}
           >
             U
           </div>
@@ -402,9 +451,10 @@ export function PreviewFramePage() {
                   />
                 ) : (
                   <span
-                    className="flex h-5 w-5 items-center justify-center text-white"
+                    className="flex h-5 w-5 items-center justify-center"
                     style={{
                       backgroundColor: "var(--brand-primary)",
+                      color: ctaForeground,
                       borderRadius: radiusCss,
                     }}
                   >
@@ -421,9 +471,10 @@ export function PreviewFramePage() {
 
             <button
               type="button"
-              className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white"
+              className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium"
               style={{
                 backgroundColor: "var(--brand-primary)",
+                color: ctaForeground,
                 borderRadius: radiusCss,
               }}
             >

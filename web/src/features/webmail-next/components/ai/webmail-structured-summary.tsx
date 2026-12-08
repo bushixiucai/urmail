@@ -211,7 +211,7 @@ export function WebmailStructuredSummary({
             <button
               type="button"
               onClick={onRetry}
-              className="px-2.5 py-1 bg-white border border-[var(--vellum-danger-strong)]/30 text-[var(--vellum-danger-strong)] rounded hover:bg-[var(--vellum-danger-fill-soft)] font-medium flex items-center gap-1 transition-colors"
+              className="px-2.5 py-1 bg-[var(--vellum-surface)] border border-[var(--vellum-danger-strong)]/30 text-[var(--vellum-danger-strong)] rounded hover:bg-[var(--vellum-danger-fill-soft)] font-medium flex items-center gap-1 transition-colors"
             >
               <RotateCcw className="w-3 h-3" />
               <span>{t("webmail_next.ai_retry")}</span>
@@ -366,7 +366,7 @@ export function WebmailStructuredSummary({
                 data-testid="chip-refine-standard"
                 type="button"
                 onClick={onRefineStandard}
-                className="h-6 px-2.5 bg-white hover:bg-[var(--vellum-row-hover)] border border-[var(--vellum-border)] rounded-full text-xs text-[var(--vellum-ink)] font-medium transition-colors"
+                className="h-6 px-2.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] border border-[var(--vellum-border)] rounded-full text-xs text-[var(--vellum-ink)] font-medium transition-colors"
               >
                 {t("webmail_next.ai_refine_standard")}
               </button>
@@ -376,7 +376,7 @@ export function WebmailStructuredSummary({
                 data-testid="chip-refine-shorter"
                 type="button"
                 onClick={onRefineShorter}
-                className="h-6 px-2.5 bg-white hover:bg-[var(--vellum-row-hover)] border border-[var(--vellum-border)] rounded-full text-xs text-[var(--vellum-ink)] font-medium transition-colors"
+                className="h-6 px-2.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] border border-[var(--vellum-border)] rounded-full text-xs text-[var(--vellum-ink)] font-medium transition-colors"
               >
                 {t("webmail_next.ai_refine_shorter")}
               </button>
@@ -386,7 +386,7 @@ export function WebmailStructuredSummary({
                 data-testid="chip-refine-todos"
                 type="button"
                 onClick={onRefineTodos}
-                className="h-6 px-2.5 bg-white hover:bg-[var(--vellum-row-hover)] border border-[var(--vellum-border)] rounded-full text-xs text-[var(--vellum-ink)] font-medium transition-colors"
+                className="h-6 px-2.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] border border-[var(--vellum-border)] rounded-full text-xs text-[var(--vellum-ink)] font-medium transition-colors"
               >
                 {t("webmail_next.ai_refine_todos")}
               </button>
@@ -396,7 +396,7 @@ export function WebmailStructuredSummary({
                 data-testid="chip-refine-translate"
                 type="button"
                 onClick={onRefineTranslate}
-                className="h-6 px-2.5 bg-white hover:bg-[var(--vellum-row-hover)] border border-[var(--vellum-border)] rounded-full text-xs text-[var(--vellum-ink)] font-medium transition-colors"
+                className="h-6 px-2.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] border border-[var(--vellum-border)] rounded-full text-xs text-[var(--vellum-ink)] font-medium transition-colors"
               >
                 {t("webmail_next.ai_refine_translate")}
               </button>

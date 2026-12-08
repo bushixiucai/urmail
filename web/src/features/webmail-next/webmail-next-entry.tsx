@@ -109,6 +109,7 @@ export function WebmailNextEntry() {
     return () => {
       if (typeof document !== "undefined") {
         document.getElementById("urmail-theme-tokens")?.remove();
+        document.documentElement.removeAttribute("data-urmail-skin");
       }
     };
   }, [workspaceTheme]);

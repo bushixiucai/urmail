@@ -654,4 +654,124 @@ describe("LoginPage Telegram Push MFA", () => {
       });
     }
   });
+
+  it("applies public login-skin tagline and primary color while keeping vellum-shell", async () => {
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === "/api/v1/themes/public/login-skin") {
+        return new Response(
+          JSON.stringify({
+            login_tagline: "Welcome to Acme Mail",
+            primary_color: "#0f766e",
+            login_background: { type: "solid", color: "#f4f1ea" },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    const { container } = render(
+      <MemoryRouter>
+        <LoginPage />
+      </MemoryRouter>,
+    );
+
+    expect(container.querySelector(".vellum-shell")).not.toBeNull();
+    expect(await screen.findByText("Welcome to Acme Mail")).toBeTruthy();
+  });
+
+  it("supports safe ?next=/workspace/* and /webmail/oauth/authorize* and rejects external URLs", async () => {
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === "/api/v1/auth/unified-login") {
+        return new Response(
+          JSON.stringify({
+            token: "member-jwt",
+            csrf_token: "member-csrf",
+            user: {
+              id: 2,
+              email: "member@example.com",
+              display_name: "Member",
+              locale: "en",
+            },
+            tenants: [],
+            is_admin: false,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    render(
+      <MemoryRouter
+        initialEntries={["/login?next=/webmail/oauth/authorize?client_id=abc"]}
+      >
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="*" element={<CompletedLogin />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText("admin@example.com"), {
+      target: { value: "member@example.com" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("••••••••"), {
+      target: { value: "MemberPass123!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("status").textContent).toBe(
+        "/webmail/oauth/authorize?client_id=abc",
+      );
+    });
+  });
+
+  it("rejects protocol-relative //evil.com in ?next=", async () => {
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === "/api/v1/auth/unified-login") {
+        return new Response(
+          JSON.stringify({
+            token: "member-jwt",
+            csrf_token: "member-csrf",
+            user: {
+              id: 2,
+              email: "member@example.com",
+              display_name: "Member",
+              locale: "en",
+            },
+            tenants: [],
+            is_admin: false,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    render(
+      <MemoryRouter initialEntries={["/login?next=//evil.com"]}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="*" element={<CompletedLogin />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText("admin@example.com"), {
+      target: { value: "member@example.com" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("••••••••"), {
+      target: { value: "MemberPass123!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("status").textContent).toBe("/workspace");
+    });
+  });
 });

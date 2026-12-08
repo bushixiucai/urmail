@@ -63,7 +63,10 @@ import { WebmailAICueStrip } from "./ai/webmail-ai-cue-strip";
 import { WebmailStructuredSummary } from "./ai/webmail-structured-summary";
 import { MailboxInvitationPanel } from "@/features/webmail/mailbox-invitation-panel";
 import { MailboxMessageTools } from "@/features/webmail/mailbox-message-tools";
-import { sanitizeHtmlMail } from "@/features/webmail/sanitize-html-mail";
+import {
+  applyMailPaperSurface,
+  sanitizeHtmlMail,
+} from "@/features/webmail/sanitize-html-mail";
 import {
   getCachedSanitizedHtml,
   sanitizeHtmlMailAsync,
@@ -401,7 +404,7 @@ function SanitizedHtmlFrame({
           minHeight: FRAME_MIN_HEIGHT,
         }}
         onLoad={handleLoad}
-        srcDoc={html}
+        srcDoc={applyMailPaperSurface(html, paperLight)}
       />
     </div>
   );
@@ -2154,7 +2157,7 @@ export function WebmailReadingPane({
                         setCustomSnoozeAt("");
                         onSnooze(message.uid, parsed.toISOString(), folderEnc);
                       }}
-                      className="w-full px-2 py-1 rounded bg-[var(--vellum-cta)] text-white text-xs font-medium disabled:opacity-50"
+                      className="w-full px-2 py-1 rounded bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-medium disabled:opacity-50"
                     >
                       {t("webmail_next.snooze_confirm", "Snooze")}
                     </button>
@@ -2168,7 +2171,7 @@ export function WebmailReadingPane({
               data-testid="toggle-mail-paper-light"
               type="button"
               onClick={onToggleMailPaperLight}
-              className="hidden sm:flex items-center gap-1 px-2 py-1 rounded text-xs text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+              className="flex items-center gap-1 px-2 py-1 rounded text-xs text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
               title={
                 mailPaperLight
                   ? t(

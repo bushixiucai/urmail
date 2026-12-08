@@ -762,7 +762,7 @@ export function WebmailComposeDock({
         }`}
       >
         {/* Dock Header */}
-        <div className="h-10 px-4 bg-[var(--vellum-ink)] text-white flex items-center justify-between shrink-0 select-none rounded-t-lg">
+        <div className="h-10 px-4 bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] flex items-center justify-between shrink-0 select-none rounded-t-lg">
           <span className="text-xs font-semibold truncate">
             {draft.subject || t("webmail_next.compose")}
           </span>
@@ -789,7 +789,7 @@ export function WebmailComposeDock({
                 }
                 setIsMinimized((p) => !p);
               }}
-              className="p-1 hover:bg-white/20 rounded text-white"
+              className="p-1 hover:bg-[var(--vellum-cta-foreground)]/20 rounded text-[var(--vellum-cta-foreground)]"
               aria-label={
                 isMinimized
                   ? t("webmail_next.expand")
@@ -815,7 +815,7 @@ export function WebmailComposeDock({
                   "noopener",
                 );
               }}
-              className="p-1 hover:bg-white/20 rounded text-white"
+              className="p-1 hover:bg-[var(--vellum-cta-foreground)]/20 rounded text-[var(--vellum-cta-foreground)]"
               aria-label={t("webmail_next.popout_window", "Open in new window")}
               title={t("webmail_next.popout_window", "Open in new window")}
             >
@@ -824,7 +824,7 @@ export function WebmailComposeDock({
             <button
               type="button"
               onClick={() => setIsMaximized((p) => !p)}
-              className="p-1 hover:bg-white/20 rounded text-white"
+              className="p-1 hover:bg-[var(--vellum-cta-foreground)]/20 rounded text-[var(--vellum-cta-foreground)]"
               aria-label={
                 isMaximized
                   ? t("webmail_next.restore")
@@ -846,7 +846,7 @@ export function WebmailComposeDock({
               data-testid="compose-close-button"
               type="button"
               onClick={() => handleClose.current()}
-              className="p-1 hover:bg-white/20 rounded text-white"
+              className="p-1 hover:bg-[var(--vellum-cta-foreground)]/20 rounded text-[var(--vellum-cta-foreground)]"
               aria-label={t("webmail_next.close")}
               title={t("webmail_next.close")}
             >
@@ -1282,7 +1282,7 @@ export function WebmailComposeDock({
       {undoToast.visible && (
         <div
           data-testid="undo-send-toast"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[100] px-4 py-2 bg-[var(--vellum-ink)] text-white rounded-lg shadow-2xl flex items-center gap-4 text-xs font-medium animate-in fade-in slide-in-from-bottom-2"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[100] px-4 py-2 bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] rounded-lg shadow-2xl flex items-center gap-4 text-xs font-medium animate-in fade-in slide-in-from-bottom-2"
         >
           {undoToast.phase === "submissionUnconfirmed" ? (
             <span data-testid="send-unconfirmed-toast" role="alert">
@@ -1320,7 +1320,7 @@ export function WebmailComposeDock({
               data-testid="undo-send-button"
               type="button"
               onClick={handleUndo}
-              className="flex items-center gap-1 px-2 py-0.5 bg-white/20 hover:bg-white/30 text-white rounded font-bold transition-colors"
+              className="flex items-center gap-1 px-2 py-0.5 bg-[var(--vellum-cta-foreground)]/20 hover:bg-[var(--vellum-cta-foreground)]/30 text-[var(--vellum-cta-foreground)] rounded font-bold transition-colors"
             >
               <RotateCcw className="w-3 h-3" />
               <span>{t("webmail_next.undo_send")}</span>
@@ -1337,7 +1337,7 @@ export function WebmailComposeDock({
                   ? handleScheduleAt(timedRetry.current)
                   : handleSend())
               }
-              className="flex items-center gap-1 px-2 py-0.5 bg-white/20 hover:bg-white/30 text-white rounded font-bold transition-colors"
+              className="flex items-center gap-1 px-2 py-0.5 bg-[var(--vellum-cta-foreground)]/20 hover:bg-[var(--vellum-cta-foreground)]/30 text-[var(--vellum-cta-foreground)] rounded font-bold transition-colors"
             >
               <RotateCcw className="w-3 h-3" />
               <span>{t("webmail_next.send_retry")}</span>

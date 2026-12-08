@@ -2701,7 +2701,7 @@ export function PluginsSection() {
                 </div>
 
                 <div className="rounded-md border border-blue-500/30 bg-blue-500/10 p-3 space-y-1.5">
-                  <div className="font-semibold text-blue-700">
+                  <div className="font-semibold text-blue-700 dark:text-blue-400">
                     {t(
                       "page.open_platform.plugins.upgrade_preflight_available_updates",
                     )}{" "}

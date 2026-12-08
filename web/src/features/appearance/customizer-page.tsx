@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   ChevronDown,
@@ -207,6 +207,8 @@ export function CustomizerPage() {
 
   const canManagePlatform = isSuperAdmin || domainScope === "all";
   const userOverrodeScopeRef = useRef(false);
+  const [searchParams] = useSearchParams();
+  const themeQueryParam = searchParams.get("theme")?.trim() || "";
 
   const [scope, setScope] = useState<AppearanceScope>(() => {
     if (consoleDomain?.selectedDomainId) return "domain";
@@ -229,7 +231,12 @@ export function CustomizerPage() {
   const [settingsRes, setSettingsRes] =
     useState<AppearanceSettingsResponse | null>(null);
 
-  const [draftThemeId, setDraftThemeId] = useState<string>("vellum");
+  const [draftThemeId, setDraftThemeId] = useState<string>(
+    themeQueryParam || "builtin-vellum",
+  );
+  const [themeTokensById, setThemeTokensById] = useState<
+    Record<string, Record<string, unknown>>
+  >({});
   const [identityDraft, setIdentityDraft] = useState<SiteIdentity>({});
   const [optionsDraft, setOptionsDraft] = useState<ThemeOptionsPayload>({});
   const [userChoiceEnabled, setUserChoiceEnabled] = useState<boolean>(false);
@@ -317,11 +324,12 @@ export function CustomizerPage() {
       try {
         const res = await getAppearanceSettings(targetScope, domainId);
         setSettingsRes(res);
-        const activeThemeId =
+        const serverThemeId =
           res.settings.draft_theme_id ||
           res.settings.theme_id ||
           res.effective.theme_id ||
-          "vellum";
+          "builtin-vellum";
+        const activeThemeId = themeQueryParam || serverThemeId;
         setDraftThemeId(activeThemeId);
         setIdentityDraft(
           res.settings.identity_draft ?? res.settings.identity ?? {},
@@ -331,14 +339,16 @@ export function CustomizerPage() {
         );
         setUserChoiceEnabled(Boolean(res.settings.user_choice_enabled));
         setUserChoiceThemeIds(res.settings.user_choice_theme_ids ?? []);
-        setIsDirty(false);
+        setIsDirty(
+          Boolean(themeQueryParam && themeQueryParam !== serverThemeId),
+        );
       } catch (err) {
         setLoadError(errorMessageRef.current(err));
       } finally {
         setLoading(false);
       }
     },
-    [],
+    [themeQueryParam],
   );
 
   useEffect(() => {
@@ -349,6 +359,53 @@ export function CustomizerPage() {
     () => themes.find((item) => item.id === draftThemeId),
     [themes, draftThemeId],
   );
+
+  const inlineThemeTokens = useMemo(() => {
+    const raw =
+      (selectedTheme as { tokens?: Record<string, unknown> } | undefined)
+        ?.tokens ??
+      (
+        selectedTheme?.manifest as
+          { tokens?: Record<string, unknown> } | undefined
+      )?.tokens;
+    return raw && typeof raw === "object" && !Array.isArray(raw)
+      ? raw
+      : undefined;
+  }, [selectedTheme]);
+
+  useEffect(() => {
+    if (!draftThemeId || draftThemeId === "builtin-vellum") return;
+    if (inlineThemeTokens || themeTokensById[draftThemeId]) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await request<{
+          theme?: { tokens?: Record<string, unknown> };
+        }>(
+          `/api/v1/mailbox/theme/bootstrap?preview_theme=${encodeURIComponent(draftThemeId)}`,
+          { cache: "no-store" },
+        );
+        if (
+          !cancelled &&
+          res?.theme?.tokens &&
+          typeof res.theme.tokens === "object" &&
+          !Array.isArray(res.theme.tokens)
+        ) {
+          setThemeTokensById((prev) => ({
+            ...prev,
+            [draftThemeId]: res.theme!.tokens!,
+          }));
+        }
+      } catch {
+        // Ignore if mailbox preview bootstrap is unavailable
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [draftThemeId, inlineThemeTokens, themeTokensById]);
+
+  const activeThemeTokens = inlineThemeTokens ?? themeTokensById[draftThemeId];
 
   const skinThemes = useMemo(
     () => themes.filter((item) => item.theme_type === "skin"),
@@ -379,10 +436,12 @@ export function CustomizerPage() {
       colorMode: previewColorMode,
       viewport: previewViewport,
       themeId: draftThemeId,
+      tokens: activeThemeTokens,
       identity: effectiveIdentity,
       options: effectiveOptions,
     }),
     [
+      activeThemeTokens,
       draftThemeId,
       effectiveIdentity,
       effectiveOptions,
@@ -661,10 +720,10 @@ export function CustomizerPage() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+    <div className="h-full min-h-0 flex flex-col overflow-hidden p-4">
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-4 overflow-y-auto lg:overflow-hidden">
         {/* Left Panel: Controls */}
-        <div className="w-full lg:w-[400px] shrink-0 space-y-4">
+        <div className="w-full lg:w-[400px] shrink-0 lg:h-full lg:overflow-y-auto space-y-4 pr-1">
           <div className="flex items-center justify-between px-1">
             <Link
               to="/console/appearance/themes"
@@ -1653,7 +1712,7 @@ export function CustomizerPage() {
         </div>
 
         {/* Right Panel: Live Preview */}
-        <div className="flex-1 min-w-0 rounded-lg border bg-card overflow-hidden flex flex-col">
+        <div className="flex-1 min-h-0 min-w-0 rounded-lg border bg-card overflow-hidden flex flex-col">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-4 py-2.5">
             <div className="flex items-center gap-1.5">
               <Button
@@ -1730,13 +1789,13 @@ export function CustomizerPage() {
             </div>
           </div>
 
-          <div className="flex-1 bg-muted/20 p-3">
+          <div className="flex-1 min-h-0 bg-muted/20 p-3 flex flex-col">
             <iframe
               ref={iframeRef}
               title="Appearance Preview"
               src="/console/appearance/preview-frame"
               onLoad={postPreviewSnapshot}
-              className="w-full min-h-[640px] rounded-md border bg-background"
+              className="w-full flex-1 min-h-[480px] lg:min-h-0 rounded-md border bg-background"
             />
           </div>
         </div>

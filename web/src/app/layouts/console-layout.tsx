@@ -777,7 +777,10 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
             </Link>
 
             {domainScope === "selected" && (
-              <Badge variant="outline" className="h-7 text-xs font-medium">
+              <Badge
+                variant="outline"
+                className="hidden sm:inline-flex h-7 text-xs font-medium"
+              >
                 {t("admins.domain_scope_limited", {
                   count: allowedDomainIds.length,
                   defaultValue: `限 ${allowedDomainIds.length} 个域名`,
@@ -798,7 +801,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
                   aria-label={t("console.domain_context.label", {
                     defaultValue: "域名上下文",
                   })}
-                  className="h-8 w-[150px] sm:w-[180px] text-xs"
+                  className="h-8 w-[116px] sm:w-[180px] text-xs"
                 >
                   <SelectValue
                     placeholder={t("console.domain_context.all", {
@@ -842,9 +845,30 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
         {fullBleed ? (
           <main
             ref={mainRef}
-            className="flex-1 overflow-hidden h-[calc(100vh-3rem)]"
+            className="flex-1 min-h-0 flex flex-col overflow-hidden h-[calc(100vh-3rem)]"
           >
-            {children ?? <Outlet />}
+            {(publicStatus.quarantined || mfaRequiredForConsole) && (
+              <div className="shrink-0 px-5 sm:px-6 pt-4 space-y-3">
+                {publicStatus.quarantined && (
+                  <InlineAlert
+                    variant="destructive"
+                    message={t("restore.quarantine_banner")}
+                  />
+                )}
+                {mfaRequiredForConsole && (
+                  <InlineAlert
+                    variant="warning"
+                    message={t("console.mfa_required_banner", {
+                      defaultValue:
+                        "请先完成双因素认证 (MFA) 配置后，再访问管理控制台功能。",
+                    })}
+                  />
+                )}
+              </div>
+            )}
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              {children ?? <Outlet />}
+            </div>
           </main>
         ) : (
           <main ref={mainRef} className="flex-1 overflow-y-auto">

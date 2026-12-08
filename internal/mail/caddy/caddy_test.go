@@ -523,11 +523,10 @@ func TestStaticFrontendSingleDomainThreeAppsAndFE001(t *testing.T) {
 	out := files[FileName]
 
 	for _, want := range []string{
-		// Static app directories
-		"\thandle_path /console/* {\n\t\troot * /srv/urmail/web/console\n",
-		"\thandle_path /workspace/* {\n\t\troot * /srv/urmail/web/workspace\n",
-		"\tredir /console /console/ 301\n",
-		"\tredir /workspace /workspace/ 301\n",
+		// Unified SPA static root and FE-001 cache contract
+		"\troot * /srv/urmail/web\n",
+		"\thandle /assets/* {\n",
+		"\t\t@hashed_asset_app {\n",
 		// Legacy webmail 301 redirects (W-03) and unified login redirect
 		"\tredir /console/login /login?next=/console 301\n",
 		"\tredir /webmail/login /login 301\n",
@@ -537,9 +536,6 @@ func TestStaticFrontendSingleDomainThreeAppsAndFE001(t *testing.T) {
 		"\tredir /webmail/calendar /workspace/calendar 301\n",
 		"\tredir /webmail/contacts /workspace/contacts 301\n",
 		"\thandle_path /webmail/* {\n\t\tredir * /workspace/mail{uri} 301\n\t}\n",
-		// Default root landing page (serves homepage directly without redirecting)
-		"\t@root_landing path / /guides/clients /login /setup\n",
-		"\thandle @root_landing {\n\t\troot * /srv/urmail/web/console\n\t\trewrite * /index.html\n\t\theader Cache-Control \"no-cache\"\n\t\tfile_server\n\t}\n",
 		// Legacy console 301 redirects
 		"\tredir /admins /console{uri} 301\n",
 		"\tredir /admins/* /console{uri} 301\n",
@@ -636,7 +632,7 @@ func TestStaticFrontendDualSubdomainIsolation(t *testing.T) {
 		"\thandle /dashboard/* {",
 		"\thandle /webmail/* {\n\t\trespond 404\n\t}\n",
 		"\thandle /tg/* {\n\t\trespond 404\n\t}\n",
-		"\t\troot * /srv/urmail/web/console\n",
+		"\t\troot * /srv/urmail/web\n",
 	} {
 		if !strings.Contains(consoleBlock, want) {
 			t.Fatalf("console isolated block missing %q:\n%s", want, consoleBlock)
@@ -653,7 +649,7 @@ func TestStaticFrontendDualSubdomainIsolation(t *testing.T) {
 		"\ttls /certs/mail.cert /certs/mail.key\n",
 		"\thandle /console/* {\n\t\trespond 404\n\t}\n",
 		"\thandle /tg/* {\n\t\trespond 404\n\t}\n",
-		"\t\troot * /srv/urmail/web/webmail\n",
+		"\t\troot * /srv/urmail/web\n",
 		"\thandle /caldav/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
 	} {
 		if !strings.Contains(mailBlock, want) {

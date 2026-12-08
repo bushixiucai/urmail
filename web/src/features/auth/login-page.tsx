@@ -3,7 +3,13 @@ import {
   safeBrandURL,
   usePublicBrand,
 } from "@/components/brand/public-brand";
-import { useState, useEffect, useRef, FormEvent } from "react";
+import {
+  useState,
+  useEffect,
+  useRef,
+  FormEvent,
+  type CSSProperties,
+} from "react";
 import { monitoringTarget } from "@/features/dashboard/monitoring-target";
 import { usePublicStatus } from "./public-status";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -62,11 +68,50 @@ type PushPollResponse =
   | { status: "pending" | "denied" | "expired" }
   | ({ status: "approved" } & LoginResponse);
 
-function isSafeConsoleNext(next: string | null): next is string {
-  return Boolean(
-    next &&
-    (next === "/console" || next.startsWith("/console/")) &&
-    !next.startsWith("//"),
+interface PublicLoginBackground {
+  type?: "solid" | "gradient" | "image";
+  color?: string;
+  gradient?: string;
+  image_url?: string;
+}
+
+interface PublicLoginSkin {
+  login_background?: PublicLoginBackground | string | null;
+  login_tagline?: string | null;
+  primary_color?: string | null;
+}
+
+const SAFE_HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
+const UNSAFE_CSS_VALUE_RE = /[{};<>]|(?:url|expression|@import)\s*\(/i;
+
+function isSafeCssColorOrGradient(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 256) return false;
+  return !UNSAFE_CSS_VALUE_RE.test(trimmed);
+}
+
+function isSafeSameOriginImageUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  return (
+    trimmed.startsWith("/") &&
+    !trimmed.startsWith("//") &&
+    !/[\r\n"'()<>\\]/.test(trimmed)
+  );
+}
+
+function isSafeNext(next: string | null): next is string {
+  if (!next || next.startsWith("//")) return false;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(next)) return false;
+  return (
+    next === "/console" ||
+    next.startsWith("/console/") ||
+    next === "/workspace" ||
+    next.startsWith("/workspace/") ||
+    next === "/webmail/oauth/authorize" ||
+    next.startsWith("/webmail/oauth/authorize?") ||
+    next.startsWith("/webmail/oauth/authorize/")
   );
 }
 
@@ -95,9 +140,32 @@ export function LoginPage() {
   const [pushChallengeId, setPushChallengeId] = useState<string | null>(null);
   const [pushSecondsLeft, setPushSecondsLeft] = useState(0);
   const [pushStarting, setPushStarting] = useState(false);
+  const [loginSkin, setLoginSkin] = useState<PublicLoginSkin | null>(null);
   const finishLoginRef = useRef<(data: LoginResponse) => void>(() => {});
 
   const [params] = useSearchParams();
+
+  useEffect(() => {
+    if (typeof fetch !== "function") return;
+    let cancelled = false;
+    void fetch("/api/v1/themes/public/login-skin", {
+      method: "GET",
+      credentials: "include",
+    })
+      .then(async (res) => {
+        if (!res || !res.ok || cancelled) return;
+        const data = (await res.json()) as PublicLoginSkin | null;
+        if (!cancelled && data && typeof data === "object") {
+          setLoginSkin(data);
+        }
+      })
+      .catch(() => {
+        // Gracefully ignore 404/network errors on public login skin
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof document !== "undefined") {
@@ -168,9 +236,16 @@ export function LoginPage() {
 
     const isAdminUser = Boolean(data.is_admin || data.admin?.is_super_admin);
     const nextParam = params.get("next");
-    if (isAdminUser && isSafeConsoleNext(nextParam)) {
-      navigate(nextParam, { replace: true });
-      return;
+    if (isSafeNext(nextParam)) {
+      if (nextParam === "/console" || nextParam.startsWith("/console/")) {
+        if (isAdminUser) {
+          navigate(nextParam, { replace: true });
+          return;
+        }
+      } else {
+        navigate(nextParam, { replace: true });
+        return;
+      }
     }
 
     navigate("/workspace", { replace: true });
@@ -331,8 +406,38 @@ export function LoginPage() {
     }
   };
 
+  const shellStyle: CSSProperties = {};
+  const bg = loginSkin?.login_background;
+  if (typeof bg === "string") {
+    if (isSafeCssColorOrGradient(bg)) {
+      shellStyle.background = bg;
+    }
+  } else if (bg && typeof bg === "object") {
+    if (bg.type === "solid" && isSafeCssColorOrGradient(bg.color)) {
+      shellStyle.backgroundColor = bg.color;
+    } else if (
+      bg.type === "gradient" &&
+      isSafeCssColorOrGradient(bg.gradient)
+    ) {
+      shellStyle.backgroundImage = bg.gradient;
+    } else if (bg.type === "image" && isSafeSameOriginImageUrl(bg.image_url)) {
+      shellStyle.backgroundImage = `url("${bg.image_url}")`;
+      shellStyle.backgroundSize = "cover";
+      shellStyle.backgroundPosition = "center";
+    }
+  }
+  const skinPrimary = loginSkin?.primary_color?.trim();
+  if (skinPrimary && SAFE_HEX_COLOR_RE.test(skinPrimary)) {
+    (shellStyle as Record<string, string>)["--brand-primary"] = skinPrimary;
+    (shellStyle as Record<string, string>)["--primary"] = skinPrimary;
+  }
+  const loginTagline = loginSkin?.login_tagline?.trim() || t("login.subtitle");
+
   return (
-    <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-4">
+    <div
+      style={shellStyle}
+      className="vellum-shell min-h-screen bg-background text-foreground flex items-center justify-center p-4"
+    >
       <BrandAppearance brand={brand} />
       <Card className="w-full max-w-md shadow-lg border-border">
         <CardHeader className="space-y-1 text-center">
@@ -350,7 +455,7 @@ export function LoginPage() {
           <CardTitle className="text-2xl font-bold">
             {brand?.name ?? "urMail"}
           </CardTitle>
-          <CardDescription>{t("login.subtitle")}</CardDescription>
+          <CardDescription>{loginTagline}</CardDescription>
         </CardHeader>
         <CardContent>
           {publicStatus.quarantined && (

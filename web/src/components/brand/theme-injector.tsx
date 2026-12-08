@@ -119,20 +119,33 @@ export function ThemeInjector({ theme }: ThemeInjectorProps) {
       document.head.appendChild(styleEl);
     }
 
-    const entries = Object.entries(safe)
-      .filter(
-        ([key]) =>
-          key !== "primary" && key !== "background" && key !== "foreground",
-      )
-      .map(([key, value]) => `--${key}: ${value};`);
+    const rootEntries: string[] = [];
+    const lightOnlyEntries: string[] = [];
+    for (const [key, value] of Object.entries(safe)) {
+      if (key === "primary" || key === "background" || key === "foreground") {
+        continue;
+      }
+      if (key === "radius") {
+        rootEntries.push(`--radius: ${value};`);
+      } else {
+        lightOnlyEntries.push(`--${key}: ${value};`);
+      }
+    }
     if (safe.primary) {
       const fg = contrastForeground(safe.primary);
-      entries.push(`--brand-primary: ${safe.primary};`);
-      entries.push(`--console-brand-accent: ${safe.primary};`);
-      entries.push(`--console-brand-accent-foreground: ${fg};`);
+      rootEntries.push(`--brand-primary: ${safe.primary};`);
+      rootEntries.push(`--console-brand-accent: ${safe.primary};`);
+      rootEntries.push(`--console-brand-accent-foreground: ${fg};`);
     }
 
-    styleEl.textContent = `:root { ${entries.join(" ")} }`;
+    const rules: string[] = [];
+    if (rootEntries.length > 0) {
+      rules.push(`:root { ${rootEntries.join(" ")} }`);
+    }
+    if (lightOnlyEntries.length > 0) {
+      rules.push(`:root:not(.dark) { ${lightOnlyEntries.join(" ")} }`);
+    }
+    styleEl.textContent = rules.join("\n");
     return () => styleEl?.remove();
   }, [theme]);
 

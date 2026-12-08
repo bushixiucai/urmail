@@ -166,7 +166,7 @@ export function WebmailSelectionPolish({
       {!isPopoverOpen && (
         <div
           data-testid="selection-polish-capsule"
-          className="h-7 px-3 bg-[var(--vellum-ink)] text-white rounded-[14px] shadow-[0_4px_14px_rgba(0,0,0,0.22)] flex items-center gap-2 text-xs select-none animate-in fade-in zoom-in-95 duration-150"
+          className="h-7 px-3 bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] rounded-[14px] shadow-[0_4px_14px_rgba(0,0,0,0.22)] flex items-center gap-2 text-xs select-none animate-in fade-in zoom-in-95 duration-150"
         >
           <button
             type="button"
@@ -182,13 +182,13 @@ export function WebmailSelectionPolish({
             )}
             <span>{t("webmail_next.ai_selection_polish_btn")}</span>
           </button>
-          <span className="text-white/40">|</span>
+          <span className="text-[var(--vellum-cta-foreground)]/40">|</span>
           <button
             type="button"
             data-testid="btn-selection-diff-preview"
             disabled={isLoading}
             onClick={handlePolish}
-            className="text-[12px] text-white/80 hover:text-white transition-colors"
+            className="text-[12px] text-[var(--vellum-cta-foreground)]/80 hover:text-[var(--vellum-cta-foreground)] transition-colors"
           >
             {t("webmail_next.ai_selection_polish_diff")}
           </button>
@@ -199,7 +199,7 @@ export function WebmailSelectionPolish({
       {isPopoverOpen && (
         <div
           data-testid="selection-diff-popover"
-          className="w-[360px] p-3 bg-white border border-[var(--vellum-border)] rounded-lg shadow-xl text-xs space-y-3 animate-in fade-in slide-in-from-top-1"
+          className="w-[360px] p-3 bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-lg shadow-xl text-xs space-y-3 animate-in fade-in slide-in-from-top-1"
         >
           {/* Header */}
           <div className="flex items-center justify-between gap-2 border-b border-[var(--vellum-border)] pb-2">

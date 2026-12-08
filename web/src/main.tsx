@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { installPreloadErrorRecovery } from "@/app/app-error-boundary";
 import { App } from "@/App";
 import "@/index.css";
+import "@/features/webmail-next/theme-vellum.css";
 
 installPreloadErrorRecovery();
 

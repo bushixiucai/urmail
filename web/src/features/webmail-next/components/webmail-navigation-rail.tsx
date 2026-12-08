@@ -524,7 +524,7 @@ export function WebmailNavigationRail({
                               ? "inbox-unread-badge"
                               : "folder-unread-badge"
                           }
-                          className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--vellum-ink)] text-white font-bold tabular-nums leading-none"
+                          className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] font-bold tabular-nums leading-none"
                         >
                           {unread}
                         </span>
@@ -624,7 +624,7 @@ export function WebmailNavigationRail({
                           {!!folder.unseen && (
                             <span
                               data-testid="folder-unread-badge"
-                              className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--vellum-ink)] text-white font-bold tabular-nums leading-none"
+                              className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] font-bold tabular-nums leading-none"
                             >
                               {folder.unseen}
                             </span>
@@ -981,7 +981,7 @@ export function WebmailNavigationRail({
                           {item.displayName}
                         </span>
                         {item.folder.unreadCount > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-[var(--vellum-ink)] text-white font-bold tabular-nums leading-none">
+                          <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] font-bold tabular-nums leading-none">
                             {item.folder.unreadCount}
                           </span>
                         )}
@@ -1031,7 +1031,7 @@ export function WebmailNavigationRail({
                             {acct.displayName || acct.email}
                           </span>
                           {!isOpen && collapsedUnread > 0 && (
-                            <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-[var(--vellum-ink)]/80 text-white font-bold tabular-nums leading-none">
+                            <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-[var(--vellum-ink)]/80 text-[var(--vellum-cta-foreground)] font-bold tabular-nums leading-none">
                               {collapsedUnread}
                             </span>
                           )}

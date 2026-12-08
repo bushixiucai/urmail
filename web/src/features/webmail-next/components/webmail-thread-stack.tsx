@@ -263,7 +263,7 @@ export function WebmailThreadStack({
             title={t("webmail_next.thread_unread_badge", {
               count: unreadBadgeCount,
             })}
-            className="shrink-0 h-5 px-2 rounded-full bg-[var(--vellum-ink)] text-white text-[11px] font-semibold leading-5 text-center"
+            className="shrink-0 h-5 px-2 rounded-full bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] text-[11px] font-semibold leading-5 text-center"
           >
             {unreadBadgeCount}
           </span>

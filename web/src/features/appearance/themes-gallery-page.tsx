@@ -108,24 +108,14 @@ function getCardSwatch(themeId: string): {
       accent: "var(--brand-primary)",
     },
     {
-      bg: "var(--vellum-ground)",
-      sidebar: "var(--vellum-surface-muted)",
-      accent: "var(--brand-primary)",
-    },
-    {
       bg: "var(--background)",
-      sidebar: "var(--muted)",
+      sidebar: "var(--secondary)",
       accent: "var(--primary)",
     },
     {
       bg: "var(--background)",
       sidebar: "var(--muted)",
-      accent: "var(--primary)",
-    },
-    {
-      bg: "var(--background)",
-      sidebar: "var(--muted)",
-      accent: "var(--primary)",
+      accent: "var(--foreground)",
     },
   ];
   return palettes[hash % palettes.length];
@@ -404,7 +394,7 @@ export function ThemesGalleryPage() {
           className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs space-y-2"
           data-testid="appearance-migration-banner"
         >
-          <div className="flex items-center justify-between gap-2 font-semibold text-amber-800">
+          <div className="flex items-center justify-between gap-2 font-semibold text-amber-800 dark:text-amber-300">
             <div className="flex items-center gap-2">
               <Info className="h-4 w-4 shrink-0" />
               <span>
@@ -420,7 +410,7 @@ export function ThemesGalleryPage() {
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-6 px-2 text-xs text-amber-800 hover:bg-amber-500/20"
+                className="h-6 px-2 text-xs text-amber-800 dark:text-amber-300 hover:bg-amber-500/20"
                 onClick={async () => {
                   try {
                     await dismissAppearanceMigrationReport();
@@ -441,7 +431,7 @@ export function ThemesGalleryPage() {
               </Button>
             )}
           </div>
-          <ul className="space-y-1.5 pl-6 list-disc text-amber-800">
+          <ul className="space-y-1.5 pl-6 list-disc text-amber-800 dark:text-amber-300">
             {migrationReports.map((r) => {
               const reasonLabel =
                 r.reason === "no_matching_domain"
@@ -597,19 +587,19 @@ export function ThemesGalleryPage() {
                       >
                         <div
                           style={{ backgroundColor: swatch.sidebar }}
-                          className="w-1/3 rounded p-2 flex flex-col gap-1.5 border border-black/5"
+                          className="w-1/3 rounded p-2 flex flex-col gap-1.5 border border-border/50"
                         >
                           <div
                             style={{ backgroundColor: swatch.accent }}
                             className="h-4 rounded"
                           />
-                          <div className="h-2 w-3/4 rounded bg-black/10" />
-                          <div className="h-2 w-1/2 rounded bg-black/10" />
+                          <div className="h-2 w-3/4 rounded bg-foreground/10" />
+                          <div className="h-2 w-1/2 rounded bg-foreground/10" />
                         </div>
-                        <div className="flex-1 rounded bg-white/85 border border-black/5 p-2.5 flex flex-col gap-1.5">
-                          <div className="h-2.5 w-1/2 rounded bg-black/15" />
-                          <div className="h-2 w-full rounded bg-black/10" />
-                          <div className="h-2 w-4/5 rounded bg-black/10" />
+                        <div className="flex-1 rounded bg-card/90 border border-border/50 p-2.5 flex flex-col gap-1.5">
+                          <div className="h-2.5 w-1/2 rounded bg-foreground/15" />
+                          <div className="h-2 w-full rounded bg-foreground/10" />
+                          <div className="h-2 w-4/5 rounded bg-foreground/10" />
                         </div>
                       </div>
                     )}

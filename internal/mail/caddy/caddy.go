@@ -341,21 +341,6 @@ func writeSingleDomainStaticFrontend(b *strings.Builder, webRoot, defaultLanding
 	}
 	if defaultLanding != "" {
 		fmt.Fprintf(b, "\tredir / %s 302\n", defaultLanding)
-		fmt.Fprintf(b, "\t@root_landing path /login /setup\n")
-	} else {
-		fmt.Fprintf(b, "\t@root_landing path / /guides/clients /login /setup\n")
-	}
-	fmt.Fprintf(b, "\thandle @root_landing {\n")
-	fmt.Fprintf(b, "\t\troot * %s\n", path.Join(webRoot, "console"))
-	fmt.Fprintf(b, "\t\trewrite * /index.html\n")
-	fmt.Fprintf(b, "\t\theader Cache-Control \"no-cache\"\n")
-	fmt.Fprintf(b, "\t\tfile_server\n")
-	fmt.Fprintf(b, "\t}\n")
-	for _, app := range []string{"console", "workspace"} {
-		fmt.Fprintf(b, "\tredir /%s /%s/ 301\n", app, app)
-		fmt.Fprintf(b, "\thandle_path /%s/* {\n", app)
-		writeFE001StaticApp(b, "\t\t", path.Join(webRoot, app), app)
-		b.WriteString("\t}\n")
 	}
 	b.WriteString("\tredir /console/login /login?next=/console 301\n")
 	b.WriteString("\tredir /webmail/login /login 301\n")
@@ -367,6 +352,7 @@ func writeSingleDomainStaticFrontend(b *strings.Builder, webRoot, defaultLanding
 	b.WriteString("\thandle_path /webmail/* {\n")
 	b.WriteString("\t\tredir * /workspace/mail{uri} 301\n")
 	b.WriteString("\t}\n")
+	writeFE001StaticApp(b, "\t", webRoot, "app")
 }
 
 func writeIsolatedSubdomainSite(
@@ -394,12 +380,11 @@ func writeIsolatedSubdomainSite(
 		fmt.Fprintf(b, "\thandle /%s/* {\n\t\trespond 404\n\t}\n", blocked)
 		fmt.Fprintf(b, "\thandle /%s {\n\t\trespond 404\n\t}\n", blocked)
 	}
-	appDir := path.Join(webRoot, appName)
 	fmt.Fprintf(b, "\thandle_path /%s/* {\n", appName)
-	writeFE001StaticApp(b, "\t\t", appDir, appName+"_sub")
+	writeFE001StaticApp(b, "\t\t", webRoot, appName+"_sub")
 	b.WriteString("\t}\n")
 	b.WriteString("\thandle {\n")
-	writeFE001StaticApp(b, "\t\t", appDir, appName+"_root")
+	writeFE001StaticApp(b, "\t\t", webRoot, appName+"_root")
 	b.WriteString("\t}\n")
 	b.WriteString("}\n\n")
 }

@@ -509,7 +509,7 @@ export function WebmailSettingsDrawer({
                                 onClick={() => onSelectTheme?.(null)}
                                 className={`flex flex-col items-start gap-0.5 rounded-md border px-3 py-2 text-left text-xs transition-colors ${
                                   !effectiveThemeId
-                                    ? "border-[var(--vellum-ink)] bg-[var(--vellum-hover)] font-medium text-[var(--vellum-ink)]"
+                                    ? "border-[var(--vellum-ink)] bg-[var(--vellum-row-hover)] font-medium text-[var(--vellum-ink)]"
                                     : "border-input bg-background text-foreground hover:bg-muted/50"
                                 }`}
                               >
@@ -536,7 +536,7 @@ export function WebmailSettingsDrawer({
                                     }
                                     className={`flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-left text-xs transition-colors ${
                                       isActive
-                                        ? "border-[var(--vellum-ink)] bg-[var(--vellum-hover)] font-medium text-[var(--vellum-ink)]"
+                                        ? "border-[var(--vellum-ink)] bg-[var(--vellum-row-hover)] font-medium text-[var(--vellum-ink)]"
                                         : "border-input bg-background text-foreground hover:bg-muted/50"
                                     }`}
                                   >
