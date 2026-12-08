@@ -695,10 +695,10 @@ export function WebmailReadingPane({
         return;
       }
       if (navContext?.navigator) {
-        navContext.navigator.push("/webmail/contacts");
+        navContext.navigator.push("/workspace/contacts");
         return;
       }
-      window.location.assign("/webmail/contacts");
+      window.location.assign("/workspace/contacts");
     },
     [onOpenContacts, navContext],
   );

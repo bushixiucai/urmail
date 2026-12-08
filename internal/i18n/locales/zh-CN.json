@@ -6075,6 +6075,7 @@
   "workspace.tasks.status.archived": "已归档",
   "workspace.tasks.status.done": "已完成",
   "workspace.tasks.status.in_progress": "进行中",
+  "workspace.mailbox_session_required": "当前管理员会话缺少邮箱登录态，请使用邮箱账号重新登录后再进入工作台",
   "workspace.tasks.status.todo": "待办",
   "workspace.tasks.subtitle": "通过列表与看板视图协作管理个人及团队任务。",
   "workspace.tasks.title": "团队任务",

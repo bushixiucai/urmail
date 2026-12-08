@@ -42,31 +42,44 @@ const (
 
 const maxFSUploadTotalBytes = 50 << 20 // 50 MiB
 
-func (h *CaddySitesHandler) loadCaddySiteForAgent(c *gin.Context) (store.CaddySite, *agent.Client, bool) {
+func (h *CaddySitesHandler) loadCaddySiteCommitted(c *gin.Context) (store.CaddySite, bool) {
 	tenant, ok := marketingTenant(c)
 	if !ok {
-		return store.CaddySite{}, nil, false
+		return store.CaddySite{}, false
 	}
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
 		authError(c, http.StatusBadRequest, "INVALID_ID")
-		return store.CaddySite{}, nil, false
+		return store.CaddySite{}, false
 	}
-	q := requestStore(c, h.Store)
-	if q == nil {
+	fallback := requestStore(c, h.Store)
+	if h.AppPool == nil && fallback == nil {
 		authError(c, http.StatusServiceUnavailable, "STORE_UNAVAILABLE")
-		return store.CaddySite{}, nil, false
+		return store.CaddySite{}, false
 	}
-	site, err := q.GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{
-		TenantID: tenant,
-		ID:       id,
+	var site store.CaddySite
+	err = runCommittedTenantTx(c.Request.Context(), h.AppPool, fallback, tenant, func(q *store.Queries) error {
+		var txErr error
+		site, txErr = q.GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{
+			TenantID: tenant,
+			ID:       id,
+		})
+		return txErr
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
-			return store.CaddySite{}, nil, false
+			return store.CaddySite{}, false
 		}
 		authError(c, http.StatusInternalServerError, "CADDY_SITE_LOAD_FAILED")
+		return store.CaddySite{}, false
+	}
+	return site, true
+}
+
+func (h *CaddySitesHandler) loadCaddySiteForAgent(c *gin.Context) (store.CaddySite, *agent.Client, bool) {
+	site, ok := h.loadCaddySiteCommitted(c)
+	if !ok {
 		return store.CaddySite{}, nil, false
 	}
 	client := h.agentClient()

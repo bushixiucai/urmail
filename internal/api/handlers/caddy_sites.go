@@ -1320,24 +1320,8 @@ func (h *CaddySitesHandler) DNSCheck(c *gin.Context) {
 
 // DeployZip receives an uploaded ZIP archive and forwards it to agentd for atomic extraction.
 func (h *CaddySitesHandler) DeployZip(c *gin.Context) {
-	tenant, ok := marketingTenant(c)
+	site, client, ok := h.loadCaddySiteForAgent(c)
 	if !ok {
-		return
-	}
-	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil || id <= 0 {
-		authError(c, http.StatusBadRequest, "INVALID_ID")
-		return
-	}
-	q := requestStore(c, h.Store)
-	site, err := q.GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{TenantID: tenant, ID: id})
-	if err != nil {
-		authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
-		return
-	}
-	client := h.agentClient()
-	if client == nil {
-		authError(c, http.StatusServiceUnavailable, "AGENT_UNAVAILABLE")
 		return
 	}
 
@@ -1382,18 +1366,8 @@ func (h *CaddySitesHandler) DeployZip(c *gin.Context) {
 
 // ListFiles lists static files deployed for a custom site.
 func (h *CaddySitesHandler) ListFiles(c *gin.Context) {
-	tenant, ok := marketingTenant(c)
+	site, ok := h.loadCaddySiteCommitted(c)
 	if !ok {
-		return
-	}
-	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil || id <= 0 {
-		authError(c, http.StatusBadRequest, "INVALID_ID")
-		return
-	}
-	site, err := requestStore(c, h.Store).GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{TenantID: tenant, ID: id})
-	if err != nil {
-		authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
 		return
 	}
 	client := h.agentClient()
@@ -1417,23 +1391,8 @@ func (h *CaddySitesHandler) ListFiles(c *gin.Context) {
 
 // ClearFiles deletes all static files for a custom site.
 func (h *CaddySitesHandler) ClearFiles(c *gin.Context) {
-	tenant, ok := marketingTenant(c)
+	site, client, ok := h.loadCaddySiteForAgent(c)
 	if !ok {
-		return
-	}
-	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil || id <= 0 {
-		authError(c, http.StatusBadRequest, "INVALID_ID")
-		return
-	}
-	site, err := requestStore(c, h.Store).GetCaddySite(c.Request.Context(), store.GetCaddySiteParams{TenantID: tenant, ID: id})
-	if err != nil {
-		authError(c, http.StatusNotFound, "CADDY_SITE_NOT_FOUND")
-		return
-	}
-	client := h.agentClient()
-	if client == nil {
-		authError(c, http.StatusServiceUnavailable, "AGENT_UNAVAILABLE")
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)

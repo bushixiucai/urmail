@@ -187,7 +187,7 @@ export function MailboxStandaloneCompose() {
                 "Could not inherit webmail session. Please open webmail from the main dashboard.",
               )}
             </p>
-            <Button onClick={() => (window.location.href = "/webmail/login")}>
+            <Button onClick={() => (window.location.href = "/login")}>
               {t("page.webmail.login_title", "Go to Login")}
             </Button>
           </div>

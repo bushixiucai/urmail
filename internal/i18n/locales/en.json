@@ -6075,6 +6075,7 @@
   "workspace.tasks.status.archived": "Archived",
   "workspace.tasks.status.done": "Done",
   "workspace.tasks.status.in_progress": "In Progress",
+  "workspace.mailbox_session_required": "Your current admin session does not have a mailbox session. Please sign in again with your mailbox account to open Workspace.",
   "workspace.tasks.status.todo": "To Do",
   "workspace.tasks.subtitle": "Organize personal and team tasks across list and board views.",
   "workspace.tasks.title": "Team Tasks",

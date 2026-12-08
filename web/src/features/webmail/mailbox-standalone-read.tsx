@@ -1,5 +1,5 @@
 import { formatH23DateTime } from "@/lib/format-h23";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -128,6 +128,7 @@ export function openStandaloneRead(folderEnc: string, uid: number) {
 
 export function MailboxStandaloneRead() {
   const { t } = useTranslation();
+  const closingRef = useRef(false);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { sessionReady, handoverTimedOut } = useStandaloneSessionHandover();
@@ -205,10 +206,12 @@ export function MailboxStandaloneRead() {
   };
 
   const handleBack = () => {
+    if (closingRef.current) return;
+    closingRef.current = true;
     if (window.history.length > 1) {
       navigate(-1);
     } else {
-      navigate("/workspace/mail");
+      navigate("/workspace/mail", { replace: true });
     }
   };
 
@@ -239,7 +242,7 @@ export function MailboxStandaloneRead() {
                 "Could not inherit webmail session. Please open webmail from the main dashboard.",
               )}
             </p>
-            <Button onClick={() => (window.location.href = "/webmail/login")}>
+            <Button onClick={() => (window.location.href = "/login")}>
               {t("page.webmail.login_title", "Go to Login")}
             </Button>
           </div>

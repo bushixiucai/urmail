@@ -315,6 +315,13 @@ func (b *boundedTelemetryOutput) Write(p []byte) (int, error) {
 	return b.Buffer.Write(p)
 }
 
+func postfixConfigArgs() []string {
+	if _, err := os.Stat("/srv/urmail/config/postfix/main.cf"); err == nil {
+		return []string{"-c", "/srv/urmail/config/postfix"}
+	}
+	return nil
+}
+
 // ReadPostfixQueue runs one fixed read-only command with no supplied argv.
 func ReadPostfixQueue(raw json.RawMessage) (string, string, error) {
 	var p struct{}
@@ -323,7 +330,8 @@ func ReadPostfixQueue(raw json.RawMessage) (string, string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, "/usr/sbin/postqueue", "-j")
+	args := append(postfixConfigArgs(), "-j")
+	command := exec.CommandContext(ctx, "/usr/sbin/postqueue", args...) // #nosec G204 -- fixed binary and static config path.
 	var output boundedTelemetryOutput
 	command.Stdout = &output
 	if err := command.Run(); err != nil {
@@ -381,12 +389,14 @@ func FlushPostfixQueue(raw json.RawMessage) (string, string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	var command *exec.Cmd
+	var args []string
+	args = append(args, postfixConfigArgs()...)
 	if id == "" {
-		command = exec.CommandContext(ctx, "/usr/sbin/postqueue", "-f")
+		args = append(args, "-f")
 	} else {
-		command = exec.CommandContext(ctx, "/usr/sbin/postqueue", "-i", id) // #nosec G204 -- id validated by strict alphanumeric whitelist.
+		args = append(args, "-i", id)
 	}
+	command := exec.CommandContext(ctx, "/usr/sbin/postqueue", args...) // #nosec G204 -- id validated by strict alphanumeric whitelist.
 	output, err := command.CombinedOutput()
 	if err != nil {
 		return "", string(output), fmt.Errorf("%w: postqueue flush failed: %w", ErrFailed, err)
@@ -406,7 +416,8 @@ func DeletePostfixQueueEntry(raw json.RawMessage) (string, string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, "/usr/sbin/postsuper", "-d", id) // #nosec G204 -- id validated by strict alphanumeric whitelist; ALL explicitly rejected.
+	args := append(postfixConfigArgs(), "-d", id)
+	command := exec.CommandContext(ctx, "/usr/sbin/postsuper", args...) // #nosec G204 -- id validated by strict alphanumeric whitelist; ALL explicitly rejected.
 	output, err := command.CombinedOutput()
 	if err != nil {
 		return "", string(output), fmt.Errorf("%w: postsuper delete failed: %w", ErrFailed, err)

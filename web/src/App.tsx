@@ -13,6 +13,7 @@ import {
   useParams,
 } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { toast } from "@/components/ui/toast";
 import { I18nProvider } from "@/app/providers";
 import { AuthProvider, useAuth } from "@/app/auth-context";
 import {
@@ -373,6 +374,12 @@ function WorkspaceGuard() {
 
   const hasSession = hasMailboxSession();
   const authEmail = user?.email?.trim().toLowerCase() ?? "";
+
+  useEffect(() => {
+    if (!hasSession && !isLoading && isAuthenticated) {
+      toast.warning(t("workspace.mailbox_session_required"));
+    }
+  }, [hasSession, isLoading, isAuthenticated, t]);
 
   useEffect(() => {
     if (!isAuthenticated || !authEmail || !hasSession) return;

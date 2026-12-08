@@ -3840,7 +3840,7 @@ export function WebmailNextWorkbench({
   const logout = () => {
     void deleteMailboxSession().finally(() => {
       clearMailboxSession();
-      window.location.href = "/webmail/login";
+      window.location.href = "/login";
     });
   };
   const radiusOption = themeOptions?.radius ?? "standard";
