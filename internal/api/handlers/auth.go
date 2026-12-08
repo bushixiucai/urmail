@@ -427,6 +427,16 @@ func (h *AuthHandler) establishSession(c *gin.Context, userID int64, email strin
 	c.JSON(http.StatusOK, resp)
 }
 
+func readAuthProxyCookie(c *gin.Context) string {
+	if token, err := c.Cookie(authProxyCookie); err == nil && token != "" {
+		return token
+	}
+	if token, ok := middleware.ReadAdminSessionCookie(c); ok && token != "" {
+		return token
+	}
+	return ""
+}
+
 // CheckAuthProxy validates the AuthProxy chain credential (GRAFANA-DESIGN
 // §4): the parent-domain HttpOnly cookie issued at login, or the standard
 // bearer token Caddy copies through. Only a live platform-admin session
@@ -435,8 +445,8 @@ func (h *AuthHandler) establishSession(c *gin.Context, userID int64, email strin
 // so no Viewer role can ever exist on the monitoring plane.
 func (h *AuthHandler) CheckAuthProxy(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	token, err := c.Cookie(authProxyCookie)
-	if err != nil || token == "" {
+	token := readAuthProxyCookie(c)
+	if token == "" {
 		if supplied := strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer "); supplied != "" && supplied != c.GetHeader("Authorization") {
 			token = supplied
 		}
@@ -456,7 +466,7 @@ func (h *AuthHandler) CheckAuthProxy(c *gin.Context) {
 // credentials exist. The navigation itself can only present the cookie.
 func (h *AuthHandler) DashboardAccess(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	cookie, _ := c.Cookie(authProxyCookie)
+	cookie := readAuthProxyCookie(c)
 	token := cookie
 	if header := c.GetHeader("Authorization"); header != "" {
 		var ok bool

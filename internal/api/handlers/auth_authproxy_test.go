@@ -257,3 +257,46 @@ func TestDashboardAccessSessionAndRole(t *testing.T) {
 		})
 	}
 }
+
+func TestUnifiedAdminCookieAuthProxy(t *testing.T) {
+	const adminEmail = "ops@urmail.cn"
+	f := newFakeAuthStore()
+	adminID := f.addUser(t, adminEmail, false, "", nil)
+	f.admins = map[int64]bool{adminID: true}
+	adminTok, _ := authProxySession(t, f, adminID)
+
+	h := NewAuthHandler(f)
+	r := gin.New()
+	r.GET("/api/v1/auth/check", h.CheckAuthProxy)
+	r.GET("/api/v1/auth/dashboard", h.DashboardAccess)
+
+	t.Run("HTTPS __Host-urmail_admin_sid succeeds on check and dashboard", func(t *testing.T) {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://box.example.test/api/v1/auth/check", nil)
+		req.Header.Set("X-Forwarded-Proto", "https")
+		req.AddCookie(&http.Cookie{Name: middleware.AdminSessionCookieHost, Value: adminTok})
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK || w.Header().Get("X-URMAIL-Mailbox") != adminEmail || w.Header().Get("X-WEBAUTH-ROLE") != "Admin" {
+			t.Fatalf("check failed: status=%d mailbox=%q role=%q", w.Code, w.Header().Get("X-URMAIL-Mailbox"), w.Header().Get("X-WEBAUTH-ROLE"))
+		}
+
+		reqDash := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://box.example.test/api/v1/auth/dashboard", nil)
+		reqDash.Header.Set("X-Forwarded-Proto", "https")
+		reqDash.AddCookie(&http.Cookie{Name: middleware.AdminSessionCookieHost, Value: adminTok})
+		wDash := httptest.NewRecorder()
+		r.ServeHTTP(wDash, reqDash)
+		if wDash.Code != http.StatusOK || wDash.Body.String() != `{"browser_session_ready":true}` {
+			t.Fatalf("dashboard failed: status=%d body=%s", wDash.Code, wDash.Body.String())
+		}
+	})
+
+	t.Run("HTTP urmail_admin_sid fallback succeeds on check", func(t *testing.T) {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://box.example.test/api/v1/auth/check", nil)
+		req.AddCookie(&http.Cookie{Name: middleware.AdminSessionCookieFallback, Value: adminTok})
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK || w.Header().Get("X-URMAIL-Mailbox") != adminEmail {
+			t.Fatalf("http fallback check failed: status=%d mailbox=%q", w.Code, w.Header().Get("X-URMAIL-Mailbox"))
+		}
+	})
+}

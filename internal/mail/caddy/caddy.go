@@ -158,7 +158,7 @@ func GenerateWithConfig(snapshot nginx.Snapshot, cfg RenderConfig) (map[string]s
 		// proxy (PF-3). The route binds tighter than the site-wide fallback
 		// proxy below; forward_auth stays fail-closed.
 		if snapshot.GrafanaHostname != "" && strings.EqualFold(domain.FQDN, snapshot.GrafanaHostname) {
-			writeDashboardRoutes(&b, authProxyTarget(snapshot), cfg.StaticFrontend)
+			writeDashboardRoutes(&b, authProxyTarget(snapshot), cfg.StaticFrontend, webRoot)
 		}
 		writeInternalBlockRoutes(&b)
 		writeProtocolRoutes(&b, cfg.StaticFrontend, snapshot.PluginRoutes)
@@ -210,7 +210,7 @@ func GenerateWithConfig(snapshot nginx.Snapshot, cfg RenderConfig) (map[string]s
 		}
 		fmt.Fprintf(&b, "\tencode zstd gzip\n")
 		if snapshot.GrafanaHostname != "" {
-			writeDashboardRoutes(&b, authProxyTarget(snapshot), cfg.StaticFrontend)
+			writeDashboardRoutes(&b, authProxyTarget(snapshot), cfg.StaticFrontend, webRoot)
 		}
 		writeInternalBlockRoutes(&b)
 		writeProtocolRoutes(&b, cfg.StaticFrontend, snapshot.PluginRoutes)
@@ -373,7 +373,7 @@ func writeIsolatedSubdomainSite(
 	fmt.Fprintf(b, "\tencode zstd gzip\n")
 	writeACMEChallengeHandler(b)
 	if snapshot.GrafanaHostname != "" && strings.EqualFold(host, snapshot.GrafanaHostname) {
-		writeDashboardRoutes(b, authProxyTarget(snapshot), true)
+		writeDashboardRoutes(b, authProxyTarget(snapshot), true, webRoot)
 	}
 	writeInternalBlockRoutes(b)
 	writeProtocolRoutes(b, true, snapshot.PluginRoutes)
@@ -436,7 +436,7 @@ func adminIPCertPair(snapshot nginx.Snapshot, domains []nginx.DomainConfig) (str
 	return "", ""
 }
 
-func writeDashboardRoutes(b *strings.Builder, proxyTarget string, staticFrontend bool) {
+func writeDashboardRoutes(b *strings.Builder, proxyTarget string, staticFrontend bool, webRoot string) {
 	fmt.Fprintf(b, "\tredir /dashboard /dashboard/ 301\n")
 	guideDirective := `			reverse_proxy @guide 127.0.0.1:8080 {
 				rewrite /login
@@ -447,8 +447,18 @@ func writeDashboardRoutes(b *strings.Builder, proxyTarget string, staticFrontend
 							header_down Cache-Control no-store
 						}`
 	if staticFrontend {
-		guideDirective = `			redir @guide /console/login 302`
-		deniedDirective = `						redir @wasPage /console/login 302`
+		guideDirective = fmt.Sprintf(`			handle @guide {
+				root * %s
+				rewrite * /index.html
+				header Cache-Control no-store
+				file_server
+			}`, webRoot)
+		deniedDirective = fmt.Sprintf(`						handle @wasPage {
+							root * %s
+							rewrite * /index.html
+							header Cache-Control no-store
+							file_server
+						}`, webRoot)
 	}
 	fmt.Fprintf(b, `	@dashboardPage {
 		method GET

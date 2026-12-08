@@ -568,11 +568,20 @@ func TestStaticFrontendSingleDomainThreeAppsAndFE001(t *testing.T) {
 		"\thandle /autodiscover/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
 		"\thandle /Autodiscover/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
 		"\thandle /dashboard/* {",
+		"\t\t\thandle @guide {",
+		"\t\t\t\troot * /srv/urmail/web",
+		"\t\t\t\trewrite * /index.html",
+		"\t\t\t\theader Cache-Control no-store",
+		"\t\t\t\tfile_server",
 		"\t\tforward_auth 127.0.0.1:8080 {",
+		"\t\t\t\t\t\thandle @wasPage {",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("static frontend output missing %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "redir @guide /console/login") || strings.Contains(out, "redir @wasPage /console/login") {
+		t.Fatalf("static frontend must serve SPA instead of redirecting dashboard to /console/login:\n%s", out)
 	}
 	if strings.Contains(out, "\tredir / /webmail/ 302\n") {
 		t.Fatalf("default static frontend must not redirect / to /webmail/:\n%s", out)
