@@ -14,10 +14,12 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -327,11 +329,7 @@ func (m *ApplyManager) fulfillDNS01Authorization(
 		_ = manager.Delete(cleanCtx, zone, created)
 	}()
 
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(5 * time.Second):
-	}
+	waitForDNS01Propagation(ctx, recordName, txtValue, 60*time.Second)
 	if _, err := client.Accept(ctx, challenge); err != nil {
 		return fmt.Errorf("accept dns-01 challenge: %w", err)
 	}
@@ -339,6 +337,43 @@ func (m *ApplyManager) fulfillDNS01Authorization(
 		return fmt.Errorf("wait for dns-01 authorization: %w", err)
 	}
 	return nil
+}
+
+func waitForDNS01Propagation(ctx context.Context, recordName, expectedTXT string, timeout time.Duration) {
+	resolvers := []*net.Resolver{
+		{
+			PreferGo: true,
+			Dial: func(dCtx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(dCtx, network, "1.1.1.1:53")
+			},
+		},
+		{
+			PreferGo: true,
+			Dial: func(dCtx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(dCtx, network, "8.8.8.8:53")
+			},
+		},
+		net.DefaultResolver,
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		for _, r := range resolvers {
+			qCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			txts, err := r.LookupTXT(qCtx, recordName)
+			cancel()
+			if err == nil && slices.Contains(txts, expectedTXT) {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(3 * time.Second):
+		}
+	}
 }
 
 func probeZoneForDomain(ctx context.Context, manager dnsprovider.RecordManager, domain string) (dnsprovider.Zone, bool) {

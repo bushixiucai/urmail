@@ -433,14 +433,14 @@ if [ "$DRY_RUN" = 1 ]; then
 else
     [ -d compose ] && chmod -R a+rX compose || true
     install -d -o 5000 -g 5000 -m 0750 "$DATA_ROOT"
-    for d in db mail config backup holds maintenance archive agent-run \
+    for d in db mail config holds archive agent-run \
              sieve caddy-admin caddy-data caddy-config dkim dkim/keys; do
         install -d -o 5000 -g 5000 -m 0750 "$DATA_ROOT/$d"
     done
     for d in config/run logs; do
         install -d -o 5000 -g 5001 -m 0750 "$DATA_ROOT/$d"
     done
-    for d in config/spool config/postfix config/dovecot config/dovecot-run; do
+    for d in backup maintenance config/spool config/postfix config/dovecot config/dovecot-run; do
         install -d -o 0 -g 0 -m 0755 "$DATA_ROOT/$d"
     done
     for d in config/caddy certs certs/panel certs/mail certs/domains acme agent-state; do

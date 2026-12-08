@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Globe, RefreshCw } from "lucide-react";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
@@ -50,6 +50,52 @@ export function SiteTabDNS({
   const [checkMsg, setCheckMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void probeCaddySiteDNS({
+      domain: site.domain,
+      aliases: site.aliases,
+      dns_record_type: site.dns_record_type,
+      cloudflare_proxied: site.cloudflare_proxied,
+      platform_credential_id: site.platform_credential_id,
+    })
+      .then((resp) => {
+        if (!active) return;
+        setProbe(resp);
+        if (resp.matched_credential && !site.platform_credential_id) {
+          onChange((p) => ({
+            ...p,
+            dns_mode: "provider",
+            platform_credential_id: resp.matched_credential!.id,
+            dns_zone_name: resp.matched_credential!.zone_name,
+            dns_zone_id: resp.matched_credential!.zone_id,
+          }));
+        }
+      })
+      .catch(() => {});
+
+    void checkCaddySiteDNS(site.id)
+      .then((res) => {
+        if (!active) return;
+        setCheckMsg(
+          `${res.health_status}: ${res.checks.map((c) => `${c.host}=${c.status}`).join(", ")}`,
+        );
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [
+    site.id,
+    site.domain,
+    site.aliases,
+    site.dns_record_type,
+    site.cloudflare_proxied,
+    site.platform_credential_id,
+    onChange,
+  ]);
 
   const handleProbe = async () => {
     setBusy(true);
