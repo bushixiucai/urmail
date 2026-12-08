@@ -77,7 +77,9 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Card>
           <CardHeader className="pb-2">
-            <CardDescription>最近日志请求数</CardDescription>
+            <CardDescription>
+              {t("site_workbench.logs_total_requests")}
+            </CardDescription>
             <CardTitle className="text-xl tabular-nums">
               {summary?.total_requests ?? 0}
             </CardTitle>
@@ -85,7 +87,9 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardDescription>2xx / 3xx 正常响应</CardDescription>
+            <CardDescription>
+              {t("site_workbench.logs_2xx_3xx")}
+            </CardDescription>
             <CardTitle className="text-xl tabular-nums">
               {(summary?.status_2xx ?? 0) + (summary?.status_3xx ?? 0)}
             </CardTitle>
@@ -93,7 +97,9 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardDescription>4xx / 5xx 异常状态</CardDescription>
+            <CardDescription>
+              {t("site_workbench.logs_4xx_5xx")}
+            </CardDescription>
             <CardTitle className="text-xl tabular-nums">
               {(summary?.status_4xx ?? 0) + (summary?.status_5xx ?? 0)}
             </CardTitle>
@@ -101,7 +107,9 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardDescription>累计响应流量</CardDescription>
+            <CardDescription>
+              {t("site_workbench.logs_total_bytes")}
+            </CardDescription>
             <CardTitle className="text-xl tabular-nums">
               {formatBytes(summary?.total_bytes ?? 0)}
             </CardTitle>
@@ -113,12 +121,12 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <CardTitle className="text-base">
-              实时访问日志 (Access Log)
+              {t("site_workbench.logs_title")}
             </CardTitle>
             <CardDescription>
               {logs?.log_file_present
-                ? "直接读取按站自动轮转的 JSON 访问日志。"
-                : "当前尚未产生站点访问日志文件（开启访问日志并有请求访问后自动生成）。"}
+                ? t("site_workbench.logs_present_desc")
+                : t("site_workbench.logs_absent_desc")}
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -127,7 +135,7 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
               <Input
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="筛选 URI 或 IP..."
+                placeholder={t("site_workbench.logs_search_ph")}
                 className="h-9 pl-8"
               />
             </div>
@@ -136,7 +144,9 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">全部状态</SelectItem>
+                <SelectItem value="all">
+                  {t("site_workbench.logs_all_status")}
+                </SelectItem>
                 <SelectItem value="2xx">2xx</SelectItem>
                 <SelectItem value="3xx">3xx</SelectItem>
                 <SelectItem value="4xx">4xx</SelectItem>
@@ -150,7 +160,7 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
               onClick={() => void loadLogs()}
             >
               <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-              刷新
+              {t("action.refresh")}
             </Button>
           </div>
         </CardHeader>
@@ -158,11 +168,13 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>时间</TableHead>
-                <TableHead>状态</TableHead>
-                <TableHead>方法与 URI</TableHead>
-                <TableHead>客户端 IP</TableHead>
-                <TableHead className="text-right">耗时 / 大小</TableHead>
+                <TableHead>{t("site_workbench.logs_col_time")}</TableHead>
+                <TableHead>{t("site_workbench.logs_col_status")}</TableHead>
+                <TableHead>{t("site_workbench.logs_col_method_uri")}</TableHead>
+                <TableHead>{t("site_workbench.logs_col_client_ip")}</TableHead>
+                <TableHead className="text-right">
+                  {t("site_workbench.logs_col_duration_size")}
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -172,7 +184,7 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
                     colSpan={5}
                     className="py-6 text-center text-sm text-muted-foreground"
                   >
-                    暂无匹配的访问日志记录。
+                    {t("site_workbench.logs_empty")}
                   </TableCell>
                 </TableRow>
               ) : (
@@ -221,8 +233,7 @@ export function SiteTabLogs({ siteId, draft, onChange, onPreview }: Props) {
               })}
             </CardTitle>
             <CardDescription>
-              禁止 import、admin、log 任意输出或越界 root
-              路径；保存前可点击预览校验。
+              {t("site_workbench.custom_directives_desc")}
             </CardDescription>
           </div>
           <Button

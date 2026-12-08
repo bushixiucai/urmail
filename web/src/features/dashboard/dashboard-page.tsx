@@ -850,7 +850,7 @@ export function DashboardPage() {
                         label: t("page.dashboard.step_open_webmail", {
                           defaultValue: "4. 登录网页邮箱",
                         }),
-                        to: "/webmail/inbox",
+                        to: "/workspace/mail",
                         external: true,
                       },
                     ].map((step) => {

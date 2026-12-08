@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { ArrowLeft } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -22,6 +23,7 @@ export function PageHeader({
   backLabel,
   className,
 }: PageHeaderProps) {
+  const { t } = useTranslation();
   return (
     <div
       className={cn(
@@ -36,7 +38,7 @@ export function PageHeader({
             className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors mb-1"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>{backLabel ?? "返回"}</span>
+            <span>{backLabel ?? t("action.back")}</span>
           </Link>
         )}
         <div className="flex flex-wrap items-center gap-2.5">

@@ -12,11 +12,6 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import * as mailboxApi from "@/features/webmail/mailbox-api";
 import * as tasksApi from "@/features/workspace/tasks/api";
 import { WorkspaceShell } from "./workspace-shell";
-import {
-  WorkspaceAppsPlaceholder,
-  WorkspaceNotesPlaceholder,
-  WorkspaceTasksPlaceholder,
-} from "./workspace-placeholders";
 
 const authState = {
   isAuthenticated: true,
@@ -151,7 +146,7 @@ describe("WorkspaceShell", () => {
       "member@acme.test",
     );
     expect(screen.getByTestId("workspace-user-help").getAttribute("href")).toBe(
-      "/webmail/help",
+      "/workspace/mail?guides=1",
     );
     expect(screen.getByTestId("workspace-sign-out")).toBeTruthy();
   });
@@ -163,7 +158,10 @@ describe("WorkspaceShell", () => {
       <MemoryRouter initialEntries={["/workspace/tasks"]}>
         <Routes>
           <Route path="/workspace" element={<WorkspaceShell />}>
-            <Route path="tasks" element={<WorkspaceTasksPlaceholder />} />
+            <Route
+              path="tasks"
+              element={<div data-testid="workspace-tasks-view" />}
+            />
           </Route>
         </Routes>
       </MemoryRouter>,
@@ -198,10 +196,17 @@ describe("WorkspaceShell", () => {
         <MemoryRouter initialEntries={["/workspace/apps/urmail-ai"]}>
           <Routes>
             <Route path="/workspace" element={<WorkspaceShell />}>
-              <Route path="notes" element={<WorkspaceNotesPlaceholder />} />
+              <Route
+                path="notes"
+                element={<div data-testid="workspace-notes-view" />}
+              />
               <Route
                 path="apps/:pluginId"
-                element={<WorkspaceAppsPlaceholder />}
+                element={
+                  <div data-testid="workspace-apps-view">
+                    workspace.apps.plugin_label
+                  </div>
+                }
               />
             </Route>
           </Routes>
@@ -383,7 +388,7 @@ describe("WorkspaceShell", () => {
           <Route path="/workspace" element={<WorkspaceShell />}>
             <Route
               path="apps/:pluginId"
-              element={<WorkspaceAppsPlaceholder />}
+              element={<div data-testid="workspace-apps-view" />}
             />
           </Route>
         </Routes>

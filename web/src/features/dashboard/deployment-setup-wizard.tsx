@@ -714,7 +714,7 @@ export function DeploymentSetupWizard({
                 </Link>
               </Button>
               <Button asChild variant="outline" onClick={handleFinish}>
-                <a href="/webmail/inbox">
+                <a href="/workspace/mail">
                   {t("page.dashboard.step_open_webmail", {
                     defaultValue: "打开网页邮箱",
                   })}

@@ -220,7 +220,9 @@ describe("ConsoleLayout", () => {
 
     renderConsole("/console/domains/1", <DetailProbe />);
 
-    const breadcrumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    const breadcrumb = screen.getByRole("navigation", {
+      name: /Breadcrumb|面包屑|console\.breadcrumb\.aria/,
+    });
     expect(breadcrumb.textContent).toContain("example.com");
     expect(breadcrumb.textContent).not.toContain("详情");
   });

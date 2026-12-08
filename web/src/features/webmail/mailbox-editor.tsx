@@ -827,7 +827,9 @@ export function MailboxEditor({
               onClick={handleAddRow}
             >
               <Plus className="h-3 w-3" />
-              <span className="text-[10px]">Row</span>
+              <span className="text-[10px]">
+                {t("page.webmail.compose_row_short")}
+              </span>
             </Button>
             <Button
               type="button"
@@ -843,7 +845,9 @@ export function MailboxEditor({
               onClick={handleAddCol}
             >
               <Plus className="h-3 w-3" />
-              <span className="text-[10px]">Col</span>
+              <span className="text-[10px]">
+                {t("page.webmail.compose_col_short")}
+              </span>
             </Button>
           </div>
         )}

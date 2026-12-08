@@ -1,4 +1,3 @@
-import { ReminderPolicy } from "./reminder-policy";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { request } from "@/lib/api/client";
@@ -154,7 +153,6 @@ export function NotificationAdmin() {
             {t("notify.admin.save")}
           </Button>
         </form>
-        <ReminderPolicy />
       </CardContent>
     </Card>
   );

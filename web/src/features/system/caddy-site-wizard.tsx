@@ -434,7 +434,7 @@ export function CaddySiteWizard({
                   value={siteKey}
                   disabled={Boolean(editing)}
                   onChange={(e) => setSiteKey(e.target.value)}
-                  placeholder="自动生成（如 blog-example-com）"
+                  placeholder={t("caddy_sites.site_key_ph")}
                 />
               </div>
             </div>
@@ -599,7 +599,7 @@ export function CaddySiteWizard({
                   <Input
                     value={upstreamUrl}
                     onChange={(e) => setUpstreamUrl(e.target.value)}
-                    placeholder="http://127.0.0.1:9000 或 https://app.internal:8443"
+                    placeholder={t("caddy_sites.upstream_url_ph")}
                   />
                 </div>
                 <div className="flex flex-wrap gap-6 text-sm">
@@ -711,7 +711,7 @@ export function CaddySiteWizard({
                         )
                       }
                     />
-                    去前缀
+                    {t("site_workbench.strip_prefix")}
                   </label>
                   <Button
                     type="button"
@@ -815,10 +815,10 @@ export function CaddySiteWizard({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="a_aaaa">
-                      A / AAAA（指向本机公网 IP）
+                      {t("caddy_sites.dns_a_aaaa")}
                     </SelectItem>
                     <SelectItem value="cname">
-                      CNAME（仅子域名，指向主主机名）
+                      {t("caddy_sites.dns_cname")}
                     </SelectItem>
                   </SelectContent>
                 </Select>
@@ -886,13 +886,15 @@ export function CaddySiteWizard({
                 <div>
                   {dnsProbe.matched_credential ? (
                     <Badge variant="default">
-                      已匹配凭证：{dnsProbe.matched_credential.name} (
-                      {dnsProbe.matched_credential.provider} /{" "}
+                      {t("caddy_sites.dns_matched_cred", {
+                        name: dnsProbe.matched_credential.name,
+                      })}{" "}
+                      ({dnsProbe.matched_credential.provider} /{" "}
                       {dnsProbe.matched_credential.zone_name})
                     </Badge>
                   ) : (
                     <Badge variant="secondary">
-                      未匹配到平台凭证，请手动在 DNS 服务商添加以下记录
+                      {t("caddy_sites.dns_unmatched_cred")}
                     </Badge>
                   )}
                 </div>
@@ -994,7 +996,9 @@ export function CaddySiteWizard({
                 </div>
                 <div className="max-h-48 overflow-auto font-mono text-xs space-y-0.5">
                   {(siteFiles.files ?? []).length === 0 ? (
-                    <div className="text-muted-foreground">目录为空</div>
+                    <div className="text-muted-foreground">
+                      {t("caddy_sites.dir_empty")}
+                    </div>
                   ) : (
                     (siteFiles.files ?? []).map((f) => (
                       <div key={f.path} className="flex justify-between">

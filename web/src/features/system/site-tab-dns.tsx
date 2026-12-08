@@ -89,7 +89,10 @@ export function SiteTabDNS({
       await onSaveFirst();
       const res = await syncCaddySiteDNS(site.id);
       setCheckMsg(
-        `已同步 ${res.synced} 条记录（健康状态：${res.health_status}）`,
+        t("site_workbench.dns_synced_msg", {
+          count: res.synced,
+          status: res.health_status,
+        }),
       );
       await onReloadSite();
     } catch (err) {
@@ -158,9 +161,11 @@ export function SiteTabDNS({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="a_aaaa">
-                  A / AAAA（指向本机公网 IP）
+                  {t("caddy_sites.dns_a_aaaa")}
                 </SelectItem>
-                <SelectItem value="cname">CNAME（子域名指向主主机）</SelectItem>
+                <SelectItem value="cname">
+                  {t("caddy_sites.dns_cname")}
+                </SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -189,7 +194,7 @@ export function SiteTabDNS({
             onClick={() => void handleProbe()}
           >
             <Globe className="mr-1.5 h-4 w-4" />
-            匹配凭证并预览记录
+            {t("site_workbench.dns_probe_btn")}
           </Button>
           <Button
             type="button"
@@ -199,7 +204,7 @@ export function SiteTabDNS({
             onClick={() => void handleCheck()}
           >
             <RefreshCw className="mr-1.5 h-4 w-4" />
-            立即检测生效
+            {t("caddy_sites.check_dns")}
           </Button>
           {probe?.matched_credential && (
             <Button
@@ -208,7 +213,7 @@ export function SiteTabDNS({
               disabled={busy}
               onClick={() => void handleSync()}
             >
-              保存并一键同步 DNS
+              {t("site_workbench.dns_sync_btn")}
             </Button>
           )}
         </div>
@@ -217,12 +222,16 @@ export function SiteTabDNS({
           <div className="rounded-md border p-3 space-y-2 text-xs">
             {probe.matched_credential ? (
               <Badge>
-                已匹配：{probe.matched_credential.name} (
-                {probe.matched_credential.provider} /{" "}
+                {t("caddy_sites.dns_matched_cred", {
+                  name: probe.matched_credential.name,
+                })}{" "}
+                ({probe.matched_credential.provider} /{" "}
                 {probe.matched_credential.zone_name})
               </Badge>
             ) : (
-              <Badge variant="secondary">未匹配到平台 DNS 凭证</Badge>
+              <Badge variant="secondary">
+                {t("caddy_sites.dns_unmatched_cred_short")}
+              </Badge>
             )}
             <div className="space-y-1 font-mono">
               {(probe.desired_records ?? []).map((r, i) => (

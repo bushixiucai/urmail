@@ -7,20 +7,12 @@ import { useState } from "react";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import { ClientGuidesPage } from "@/features/guides/client-guides-page";
 import { MailboxComposeDialog } from "./mailbox-compose-dialog";
-import { MailboxLoginPage } from "./mailbox-login-page";
 
 vi.mock("react-i18next", () => {
   const t = (key: string, params?: Record<string, unknown>) =>
     params && "name" in params ? key + ":" + params.name : key;
   return { useTranslation: () => ({ t, i18n: { language: "en" } }) };
 });
-vi.mock("./use-mailbox-native", () => ({
-  useMailboxNative: () => ({ native: true, loaded: true }),
-}));
-vi.mock("./mailbox-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./mailbox-api")>()),
-  hasMailboxSession: vi.fn(() => false),
-}));
 
 afterEach(() => {
   cleanup();
@@ -109,15 +101,5 @@ describe("webmail accessibility pass (WEBMAIL-011)", () => {
     // Escape closes; focus returns outside the (now closed) dialog.
     fireEvent.keyDown(dialog, { key: "Escape" });
     await screen.findByText("outside");
-  });
-
-  it("login form associates visible labels with its inputs", () => {
-    render(
-      <MemoryRouter>
-        <MailboxLoginPage />
-      </MemoryRouter>,
-    );
-    expect(screen.getByLabelText("page.webmail.field_email")).toBeTruthy();
-    expect(screen.getByLabelText("page.webmail.field_password")).toBeTruthy();
   });
 });

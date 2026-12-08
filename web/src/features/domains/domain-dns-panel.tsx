@@ -1179,11 +1179,11 @@ export function DomainDNSPanel({
                     <table className="w-full min-w-[40rem] text-left text-xs">
                       <thead>
                         <tr className="border-b bg-muted/40">
-                          <th className="p-2 w-24">Type</th>
-                          <th className="p-2 w-36">Name</th>
-                          <th className="p-2">Value</th>
+                          <th className="p-2 w-24">{t("dns.col_type")}</th>
+                          <th className="p-2 w-36">{t("dns.col_name")}</th>
+                          <th className="p-2">{t("dns.col_value")}</th>
                           <th className="p-2 w-24">TTL</th>
-                          <th className="p-2 w-24">Priority</th>
+                          <th className="p-2 w-24">{t("dns.col_priority")}</th>
                           <th className="p-2 w-12" />
                         </tr>
                       </thead>

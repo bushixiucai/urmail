@@ -89,18 +89,24 @@ export function SiteTabWAF({ siteId, draft, capabilities, onChange }: Props) {
               </CardTitle>
               <CardDescription>
                 {capabilities?.coraza
-                  ? "当前 Caddy 实例已启用 Coraza OWASP CRS 与 RateLimit 插件。"
-                  : "提示：若当前运行的 caddy 未内置 Coraza 插件，系统会自动降级为原生恶意扫描路径拦截规则；构建 Dockerfile.caddy 后将自动启用完整 OWASP CRS。"}
+                  ? t("site_workbench.waf_coraza_ready_desc")
+                  : t("site_workbench.waf_coraza_fallback_desc")}
               </CardDescription>
             </div>
             <div className="flex gap-2">
               <Badge variant={capabilities?.coraza ? "default" : "secondary"}>
-                Coraza: {capabilities?.coraza ? "就绪" : "原生降级"}
+                Coraza:{" "}
+                {capabilities?.coraza
+                  ? t("site_workbench.waf_status_ready")
+                  : t("site_workbench.waf_status_fallback")}
               </Badge>
               <Badge
                 variant={capabilities?.ratelimit ? "default" : "secondary"}
               >
-                RateLimit: {capabilities?.ratelimit ? "就绪" : "未加载"}
+                RateLimit:{" "}
+                {capabilities?.ratelimit
+                  ? t("site_workbench.waf_status_ready")
+                  : t("site_workbench.waf_status_unloaded")}
               </Badge>
             </div>
           </div>
@@ -108,7 +114,9 @@ export function SiteTabWAF({ siteId, draft, capabilities, onChange }: Props) {
         <CardContent className="space-y-5">
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-1.5">
-              <label className="text-sm font-medium">WAF 防护模式</label>
+              <label className="text-sm font-medium">
+                {t("site_workbench.waf_mode")}
+              </label>
               <Select
                 value={waf.mode}
                 onValueChange={(v) =>
@@ -122,11 +130,15 @@ export function SiteTabWAF({ siteId, draft, capabilities, onChange }: Props) {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="off">关闭</SelectItem>
-                  <SelectItem value="detection">
-                    仅观察记录 (DetectionOnly)
+                  <SelectItem value="off">
+                    {t("caddy_sites.waf_off")}
                   </SelectItem>
-                  <SelectItem value="blocking">实时拦截 (On)</SelectItem>
+                  <SelectItem value="detection">
+                    {t("site_workbench.waf_mode_detection")}
+                  </SelectItem>
+                  <SelectItem value="blocking">
+                    {t("site_workbench.waf_mode_blocking")}
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -138,22 +150,24 @@ export function SiteTabWAF({ siteId, draft, capabilities, onChange }: Props) {
                     patchWAF((w) => ({ ...w, crs_enabled: v }))
                   }
                 />
-                加载 OWASP Core Rule Set (CRS)
+                {t("site_workbench.waf_crs_enable")}
               </label>
             </div>
           </div>
 
           <div className="space-y-2 rounded-md border p-4">
-            <div className="text-sm font-medium">OWASP 规则组开关</div>
+            <div className="text-sm font-medium">
+              {t("site_workbench.waf_rule_groups")}
+            </div>
             <div className="grid gap-3 sm:grid-cols-3 text-sm">
               {(
                 [
-                  ["sqli", "SQL 注入防护 (SQLi)"],
-                  ["xss", "跨站脚本防护 (XSS)"],
-                  ["lfi", "本地文件包含 / 路径穿越 (LFI)"],
-                  ["rce", "远程命令执行防护 (RCE)"],
-                  ["scanner", "恶意扫描器拦截"],
-                  ["protocol", "HTTP 协议异常合规检查"],
+                  ["sqli", t("site_workbench.waf_group_sqli")],
+                  ["xss", t("site_workbench.waf_group_xss")],
+                  ["lfi", t("site_workbench.waf_group_lfi")],
+                  ["rce", t("site_workbench.waf_group_rce")],
+                  ["scanner", t("site_workbench.waf_group_scanner")],
+                  ["protocol", t("site_workbench.waf_group_protocol")],
                 ] as const
               ).map(([key, label]) => (
                 <label key={key} className="flex items-center gap-2">
@@ -177,7 +191,7 @@ export function SiteTabWAF({ siteId, draft, capabilities, onChange }: Props) {
 
           <div className="space-y-1.5">
             <label className="text-sm font-medium">
-              规则白名单排除 ID（逗号分隔，例如误报规则号 942100）
+              {t("site_workbench.waf_excluded_ids")}
             </label>
             <Input
               value={(waf.excluded_rule_ids ?? []).join(", ")}
@@ -205,12 +219,14 @@ export function SiteTabWAF({ siteId, draft, capabilities, onChange }: Props) {
                   }))
                 }
               />
-              单 IP 速率限制 (CC 防护)
+              {t("site_workbench.waf_ratelimit_enable")}
             </label>
             {waf.rate_limit.enabled && (
               <div className="grid gap-4 md:grid-cols-3">
                 <div className="space-y-1">
-                  <label className="text-xs font-medium">允许请求数</label>
+                  <label className="text-xs font-medium">
+                    {t("site_workbench.waf_ratelimit_requests")}
+                  </label>
                   <Input
                     type="number"
                     value={waf.rate_limit.requests}
@@ -226,7 +242,9 @@ export function SiteTabWAF({ siteId, draft, capabilities, onChange }: Props) {
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-xs font-medium">时间窗口 (秒)</label>
+                  <label className="text-xs font-medium">
+                    {t("site_workbench.waf_ratelimit_window")}
+                  </label>
                   <Input
                     type="number"
                     value={waf.rate_limit.window_seconds}
@@ -242,7 +260,9 @@ export function SiteTabWAF({ siteId, draft, capabilities, onChange }: Props) {
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-xs font-medium">突发容量</label>
+                  <label className="text-xs font-medium">
+                    {t("site_workbench.waf_ratelimit_burst")}
+                  </label>
                   <Input
                     type="number"
                     value={waf.rate_limit.burst}
@@ -265,7 +285,9 @@ export function SiteTabWAF({ siteId, draft, capabilities, onChange }: Props) {
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle className="text-base">最近 WAF 拦截 / 审计日志</CardTitle>
+          <CardTitle className="text-base">
+            {t("site_workbench.waf_logs_title")}
+          </CardTitle>
           <Button
             variant="outline"
             size="sm"
@@ -273,17 +295,17 @@ export function SiteTabWAF({ siteId, draft, capabilities, onChange }: Props) {
             onClick={() => void loadWafLogs()}
           >
             <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-            刷新
+            {t("action.refresh")}
           </Button>
         </CardHeader>
         <CardContent>
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>时间</TableHead>
-                <TableHead>客户端 IP</TableHead>
-                <TableHead>请求</TableHead>
-                <TableHead>命中规则 / 消息</TableHead>
+                <TableHead>{t("site_workbench.logs_col_time")}</TableHead>
+                <TableHead>{t("site_workbench.logs_col_client_ip")}</TableHead>
+                <TableHead>{t("site_workbench.waf_col_request")}</TableHead>
+                <TableHead>{t("site_workbench.waf_col_rule_msg")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -293,7 +315,7 @@ export function SiteTabWAF({ siteId, draft, capabilities, onChange }: Props) {
                     colSpan={4}
                     className="py-6 text-center text-sm text-muted-foreground"
                   >
-                    暂无 WAF 拦截事件。
+                    {t("site_workbench.waf_logs_empty")}
                   </TableCell>
                 </TableRow>
               ) : (

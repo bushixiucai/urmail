@@ -209,7 +209,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
               : x,
           ),
         );
-        setFeedback(`已保存 ${tab.path}`);
+        setFeedback(t("site_workbench.files_saved", { path: tab.path }));
         await loadDir(currentDir);
       } catch (err) {
         setErrorText(errorMessage(err));
@@ -218,7 +218,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
         );
       }
     },
-    [editorTabs, siteId, currentDir, loadDir, errorMessage],
+    [editorTabs, siteId, currentDir, loadDir, errorMessage, t],
   );
 
   const activeTab = editorTabs.find((x) => x.path === activeEditorPath) ?? null;
@@ -229,7 +229,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
     setFeedback(null);
     try {
       const res = await fsUpload(siteId, currentDir, Array.from(files));
-      setFeedback(`已上传 ${res.uploaded} 个文件`);
+      setFeedback(t("site_workbench.files_uploaded", { count: res.uploaded }));
       await loadDir(currentDir);
     } catch (err) {
       setErrorText(errorMessage(err));
@@ -243,7 +243,9 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
     try {
       const res = await deployCaddySiteZip(siteId, file);
       setFeedback(
-        `站点包已原子部署（${res.result?.file_count ?? 0} 个文件），旧版本已自动备份至回滚历史。`,
+        t("site_workbench.files_zip_deployed", {
+          count: res.result?.file_count ?? 0,
+        }),
       );
       await loadDir("");
     } catch (err) {
@@ -291,7 +293,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
     setErrorText(null);
     try {
       await fsDelete(siteId, paths);
-      setFeedback(`已删除 ${paths.length} 项`);
+      setFeedback(t("site_workbench.files_deleted", { count: paths.length }));
       await loadDir(currentDir);
     } catch (err) {
       setErrorText(errorMessage(err));
@@ -304,10 +306,14 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
     try {
       if (transferModal === "copy") {
         await fsCopy(siteId, selectedPaths, transferDest.trim());
-        setFeedback(`已复制 ${selectedPaths.length} 项`);
+        setFeedback(
+          t("site_workbench.files_copied", { count: selectedPaths.length }),
+        );
       } else {
         await fsMove(siteId, selectedPaths, transferDest.trim());
-        setFeedback(`已移动 ${selectedPaths.length} 项`);
+        setFeedback(
+          t("site_workbench.files_moved", { count: selectedPaths.length }),
+        );
       }
       setTransferModal(null);
       await loadDir(currentDir);
@@ -327,7 +333,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
     try {
       await fsCompress(siteId, selectedPaths, outPath);
       setCompressOpen(false);
-      setFeedback(`已压缩生成 ${outPath}`);
+      setFeedback(t("site_workbench.files_compressed", { path: outPath }));
       await loadDir(currentDir);
     } catch (err) {
       setErrorText(errorMessage(err));
@@ -349,7 +355,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
     try {
       await rollbackSiteRelease(siteId, releaseId);
       setReleasesOpen(false);
-      setFeedback(`已回滚至快照版本 ${releaseId}`);
+      setFeedback(t("site_workbench.files_rolled_back", { id: releaseId }));
       await loadDir("");
     } catch (err) {
       setErrorText(errorMessage(err));
@@ -383,14 +389,17 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
               })}
             </CardTitle>
             <CardDescription className="font-mono text-xs">
-              /srv/urmail/sites/{siteKey} · 共 {siteFileCount} 个文件 ·{" "}
-              {formatBytes(siteTotalBytes)}
+              {t("site_workbench.files_summary_line", {
+                siteKey,
+                count: siteFileCount,
+                size: formatBytes(siteTotalBytes),
+              })}
             </CardDescription>
           </div>
           <div className="flex flex-wrap gap-2">
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted">
               <Upload className="h-3.5 w-3.5" />
-              上传文件
+              {t("site_workbench.files_upload")}
               <input
                 type="file"
                 multiple
@@ -403,7 +412,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
             </label>
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90">
               <Archive className="h-3.5 w-3.5" />
-              .zip 原子部署
+              {t("site_workbench.files_zip_deploy")}
               <input
                 type="file"
                 accept=".zip,application/zip"
@@ -423,7 +432,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
               }}
             >
               <FilePlus2 className="mr-1 h-3.5 w-3.5" />
-              新建文件
+              {t("site_workbench.files_new_file")}
             </Button>
             <Button
               variant="outline"
@@ -434,7 +443,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
               }}
             >
               <FolderPlus className="mr-1 h-3.5 w-3.5" />
-              新建目录
+              {t("site_workbench.files_new_folder")}
             </Button>
             <Button
               variant="outline"
@@ -442,14 +451,14 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
               onClick={() => void handleOpenReleases()}
             >
               <History className="mr-1 h-3.5 w-3.5" />
-              版本回滚
+              {t("site_workbench.files_rollback")}
             </Button>
             <a
               href={fsExportZipUrl(siteId)}
               className="inline-flex items-center gap-1 rounded-md border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted"
             >
               <Download className="h-3.5 w-3.5" />
-              整站下载
+              {t("site_workbench.files_download_all")}
             </a>
             <Button
               variant="ghost"
@@ -470,7 +479,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                 className="font-semibold hover:underline"
                 onClick={() => void loadDir("")}
               >
-                根目录
+                {t("site_workbench.files_root")}
               </button>
               {crumbs.map((seg, i) => {
                 const sub = crumbs.slice(0, i + 1).join("/");
@@ -492,7 +501,9 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
             {selectedPaths.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
                 <Badge variant="secondary">
-                  已选 {selectedPaths.length} 项
+                  {t("site_workbench.files_selected_count", {
+                    count: selectedPaths.length,
+                  })}
                 </Badge>
                 <Button
                   size="sm"
@@ -503,7 +514,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                   }}
                 >
                   <Copy className="mr-1 h-3 w-3" />
-                  复制
+                  {t("action.copy")}
                 </Button>
                 <Button
                   size="sm"
@@ -514,7 +525,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                   }}
                 >
                   <FolderInput className="mr-1 h-3 w-3" />
-                  移动
+                  {t("site_workbench.files_move")}
                 </Button>
                 <Button
                   size="sm"
@@ -525,7 +536,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                   }}
                 >
                   <Archive className="mr-1 h-3 w-3" />
-                  压缩
+                  {t("site_workbench.files_compress")}
                 </Button>
                 <Button
                   size="sm"
@@ -533,7 +544,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                   onClick={() => void handleDeletePaths(selectedPaths)}
                 >
                   <Trash2 className="mr-1 h-3 w-3" />
-                  批量删除
+                  {t("site_workbench.files_batch_delete")}
                 </Button>
               </div>
             )}
@@ -553,10 +564,12 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                     }
                   />
                 </TableHead>
-                <TableHead>名称</TableHead>
-                <TableHead>大小</TableHead>
-                <TableHead>修改时间</TableHead>
-                <TableHead className="text-right">操作</TableHead>
+                <TableHead>{t("site_workbench.files_col_name")}</TableHead>
+                <TableHead>{t("site_workbench.files_col_size")}</TableHead>
+                <TableHead>{t("site_workbench.files_col_mtime")}</TableHead>
+                <TableHead className="text-right">
+                  {t("site_workbench.files_col_actions")}
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -566,7 +579,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                     colSpan={5}
                     className="py-8 text-center text-sm text-muted-foreground"
                   >
-                    当前目录为空，可上传文件、新建文件或上传 `.zip` 原子部署。
+                    {t("site_workbench.files_empty")}
                   </TableCell>
                 </TableRow>
               ) : (
@@ -615,7 +628,11 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                             variant="ghost"
                             size="sm"
                             onClick={() => void openEntry(entry)}
-                            title={entry.is_image ? "预览" : "编辑"}
+                            title={
+                              entry.is_image
+                                ? t("site_workbench.files_preview")
+                                : t("action.edit")
+                            }
                           >
                             <FileCode2 className="h-3.5 w-3.5" />
                           </Button>
@@ -631,7 +648,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                                 currentDir,
                               ).then(() => loadDir(currentDir))
                             }
-                            title="解压到当前目录"
+                            title={t("site_workbench.files_extract_here")}
                           >
                             <Archive className="h-3.5 w-3.5" />
                           </Button>
@@ -640,7 +657,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                           <a
                             href={fsDownloadUrl(siteId, entry.path)}
                             className="inline-flex h-8 w-8 items-center justify-center rounded-md hover:bg-muted"
-                            title="下载"
+                            title={t("action.download")}
                           >
                             <Download className="h-3.5 w-3.5" />
                           </a>
@@ -652,7 +669,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                             setRenameTarget(entry);
                             setRenameValue(entry.name);
                           }}
-                          title="重命名"
+                          title={t("site_workbench.files_rename")}
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
@@ -660,7 +677,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                           variant="ghost"
                           size="sm"
                           onClick={() => void handleDeletePaths([entry.path])}
-                          title="删除"
+                          title={t("action.delete")}
                         >
                           <Trash2 className="h-3.5 w-3.5 text-destructive" />
                         </Button>
@@ -722,7 +739,9 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                 onClick={() => void saveEditorTab(activeTab.path)}
               >
                 <Save className="mr-1.5 h-3.5 w-3.5" />
-                {activeTab.saving ? "保存中..." : "保存文件 (Cmd/Ctrl+S)"}
+                {activeTab.saving
+                  ? t("state.saving")
+                  : t("site_workbench.files_save_shortcut")}
               </Button>
             </div>
           </CardHeader>
@@ -781,7 +800,9 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {createModal === "folder" ? "新建目录" : "新建文件"}
+              {createModal === "folder"
+                ? t("site_workbench.files_new_folder")
+                : t("site_workbench.files_new_file")}
             </DialogTitle>
           </DialogHeader>
           <Input
@@ -791,9 +812,11 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
           />
           <DialogFooter>
             <Button variant="outline" onClick={() => setCreateModal(null)}>
-              取消
+              {t("action.cancel")}
             </Button>
-            <Button onClick={() => void handleCreate()}>确定</Button>
+            <Button onClick={() => void handleCreate()}>
+              {t("action.confirm")}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -805,7 +828,11 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>重命名 {renameTarget?.name}</DialogTitle>
+            <DialogTitle>
+              {t("site_workbench.files_rename_title", {
+                name: renameTarget?.name ?? "",
+              })}
+            </DialogTitle>
           </DialogHeader>
           <Input
             value={renameValue}
@@ -813,9 +840,11 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
           />
           <DialogFooter>
             <Button variant="outline" onClick={() => setRenameTarget(null)}>
-              取消
+              {t("action.cancel")}
             </Button>
-            <Button onClick={() => void handleRename()}>确定</Button>
+            <Button onClick={() => void handleRename()}>
+              {t("action.confirm")}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -828,19 +857,23 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {transferModal === "copy" ? "复制到目标目录" : "移动到目标目录"}
+              {transferModal === "copy"
+                ? t("site_workbench.files_copy_to_title")
+                : t("site_workbench.files_move_to_title")}
             </DialogTitle>
           </DialogHeader>
           <Input
             value={transferDest}
             onChange={(e) => setTransferDest(e.target.value)}
-            placeholder="留空表示站点根目录，例如 assets/img"
+            placeholder={t("site_workbench.files_dest_ph")}
           />
           <DialogFooter>
             <Button variant="outline" onClick={() => setTransferModal(null)}>
-              取消
+              {t("action.cancel")}
             </Button>
-            <Button onClick={() => void handleTransfer()}>确认</Button>
+            <Button onClick={() => void handleTransfer()}>
+              {t("action.confirm")}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -849,7 +882,9 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
       <Dialog open={compressOpen} onOpenChange={setCompressOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>压缩为 .zip 归档</DialogTitle>
+            <DialogTitle>
+              {t("site_workbench.files_compress_title")}
+            </DialogTitle>
           </DialogHeader>
           <Input
             value={compressName}
@@ -858,9 +893,11 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
           />
           <DialogFooter>
             <Button variant="outline" onClick={() => setCompressOpen(false)}>
-              取消
+              {t("action.cancel")}
             </Button>
-            <Button onClick={() => void handleCompress()}>开始压缩</Button>
+            <Button onClick={() => void handleCompress()}>
+              {t("site_workbench.files_compress_start")}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -870,21 +907,27 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
         <DialogContent className="max-w-xl">
           <DialogHeader>
             <DialogTitle>
-              静态发布历史与一键原子回滚（保留最近 3 版）
+              {t("site_workbench.files_releases_title")}
             </DialogTitle>
           </DialogHeader>
           {releases.length === 0 ? (
             <div className="py-6 text-center text-sm text-muted-foreground">
-              暂无历史版本快照（首次 `.zip` 覆盖部署后会自动保留上一版本）。
+              {t("site_workbench.files_releases_empty")}
             </div>
           ) : (
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>快照 ID</TableHead>
-                  <TableHead>备份时间</TableHead>
-                  <TableHead>文件数 / 大小</TableHead>
-                  <TableHead className="text-right">操作</TableHead>
+                  <TableHead>{t("site_workbench.files_release_id")}</TableHead>
+                  <TableHead>
+                    {t("site_workbench.files_release_time")}
+                  </TableHead>
+                  <TableHead>
+                    {t("site_workbench.files_release_size")}
+                  </TableHead>
+                  <TableHead className="text-right">
+                    {t("site_workbench.files_col_actions")}
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -906,7 +949,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                         onClick={() => void handleRollback(rel.id)}
                       >
                         <RotateCcw className="mr-1 h-3.5 w-3.5" />
-                        回滚此版本
+                        {t("site_workbench.files_rollback_btn")}
                       </Button>
                     </TableCell>
                   </TableRow>

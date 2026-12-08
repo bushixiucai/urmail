@@ -635,8 +635,12 @@ export function SiteTabRouting({ draft, onChange }: Props) {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="301">301 永久</SelectItem>
-                    <SelectItem value="302">302 临时</SelectItem>
+                    <SelectItem value="301">
+                      {t("site_workbench.redirect_301")}
+                    </SelectItem>
+                    <SelectItem value="302">
+                      {t("site_workbench.redirect_302")}
+                    </SelectItem>
                     <SelectItem value="307">307</SelectItem>
                     <SelectItem value="308">308</SelectItem>
                   </SelectContent>
@@ -689,8 +693,12 @@ export function SiteTabRouting({ draft, onChange }: Props) {
           <CardContent className="grid gap-6 md:grid-cols-2">
             {(
               [
-                ["extra_headers_up", "请求头 (header_up)", headersUp],
-                ["extra_headers_down", "响应头 (header_down)", headersDown],
+                ["extra_headers_up", t("site_workbench.headers_up"), headersUp],
+                [
+                  "extra_headers_down",
+                  t("site_workbench.headers_down"),
+                  headersDown,
+                ],
               ] as const
             ).map(([field, label, pairs]) => (
               <div key={field} className="space-y-2">

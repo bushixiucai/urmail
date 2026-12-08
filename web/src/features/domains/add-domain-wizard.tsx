@@ -175,7 +175,7 @@ export function DNSGuidanceRecords({
   const rawRows: ({ label: string; name?: string; value?: string } | null)[] = [
     guidance.verification_value
       ? {
-          label: "TXT (验证)",
+          label: t("domains.wizard.txt_verify"),
           name: guidance.verification_name ?? `_urmail-verify.${fqdn}`,
           value: guidance.verification_value,
         }
@@ -491,9 +491,13 @@ export function ProviderCredentialSelector({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="cloudflare">Cloudflare</SelectItem>
-                  <SelectItem value="aliyun">阿里云 DNS</SelectItem>
+                  <SelectItem value="aliyun">
+                    {t("dns.provider.aliyun")}
+                  </SelectItem>
                   <SelectItem value="dnspod">DNSPod</SelectItem>
-                  <SelectItem value="tencent">腾讯云 DNS</SelectItem>
+                  <SelectItem value="tencent">
+                    {t("dns.provider.tencent")}
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </div>

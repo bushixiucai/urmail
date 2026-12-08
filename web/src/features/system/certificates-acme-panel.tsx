@@ -347,7 +347,7 @@ export function CertificatesAcmePanel() {
               <div className="space-y-1.5">
                 <label className="text-sm font-medium">
                   EAB HMAC Key{" "}
-                  {settings.has_eab_hmac ? "(已配置，留空保持不变)" : ""}
+                  {settings.has_eab_hmac ? t("acme.eab_configured_hint") : ""}
                 </label>
                 <Input
                   type="password"
@@ -402,7 +402,9 @@ export function CertificatesAcmePanel() {
                   })}
                 </SelectItem>
                 <SelectItem value="http01">HTTP-01 (Webroot)</SelectItem>
-                <SelectItem value="dns01">DNS-01 (平台 DNS 凭证)</SelectItem>
+                <SelectItem value="dns01">
+                  {t("acme.challenge_dns01")}
+                </SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -607,7 +609,7 @@ export function CertificatesAcmePanel() {
               <Input
                 value={issueDomain}
                 onChange={(e) => setIssueDomain(e.target.value)}
-                placeholder="blog.example.com 或 *.example.com"
+                placeholder={t("certificates.issue_domain_ph")}
               />
             </div>
             <div className="space-y-1">

@@ -825,7 +825,7 @@ export function WorkspaceShell() {
                   <DropdownMenuSeparator />
                   <DropdownMenuItem asChild>
                     <Link
-                      to="/webmail/help"
+                      to="/workspace/mail?guides=1"
                       data-testid="workspace-user-help"
                       className="flex w-full items-center gap-2 text-xs"
                     >
@@ -1050,7 +1050,7 @@ export function WorkspaceShell() {
                   </div>
                 </div>
                 <Link
-                  to="/webmail/help"
+                  to="/workspace/mail?guides=1"
                   role="menuitem"
                   onClick={() => setMobileMenuOpen(false)}
                   className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"

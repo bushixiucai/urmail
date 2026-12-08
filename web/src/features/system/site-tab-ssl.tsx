@@ -67,6 +67,7 @@ export function SiteTabSSL({ site, draft, onChange, onReloadSite }: Props) {
       const res = await issueSiteSSL(site.id);
       setFeedback(
         t("site_workbench.ssl_issued", {
+          status: res.status,
           defaultValue: `证书已签发并绑定（状态：${res.status}）。`,
         }),
       );
@@ -144,17 +145,23 @@ export function SiteTabSSL({ site, draft, onChange, onReloadSite }: Props) {
         <CardContent className="space-y-4">
           <div className="grid gap-3 rounded-md border bg-muted/30 p-4 md:grid-cols-3 text-sm">
             <div>
-              <div className="text-xs text-muted-foreground">当前策略</div>
+              <div className="text-xs text-muted-foreground">
+                {t("site_workbench.ssl_current_mode")}
+              </div>
               <div className="font-medium mt-0.5">{site.tls_mode}</div>
             </div>
             <div>
-              <div className="text-xs text-muted-foreground">证书签发机构</div>
+              <div className="text-xs text-muted-foreground">
+                {t("site_workbench.ssl_issuer")}
+              </div>
               <div className="font-medium mt-0.5">
                 {site.cert_issuer || "—"}
               </div>
             </div>
             <div>
-              <div className="text-xs text-muted-foreground">有效期</div>
+              <div className="text-xs text-muted-foreground">
+                {t("site_workbench.ssl_validity")}
+              </div>
               <div className="mt-0.5 flex items-center gap-2">
                 <span>
                   {site.cert_not_after
@@ -163,7 +170,7 @@ export function SiteTabSSL({ site, draft, onChange, onReloadSite }: Props) {
                 </span>
                 {days !== null && (
                   <Badge variant={days <= 14 ? "destructive" : "default"}>
-                    {days} 天
+                    {t("caddy_sites.ssl_days", { days })}
                   </Badge>
                 )}
               </div>
@@ -188,13 +195,17 @@ export function SiteTabSSL({ site, draft, onChange, onReloadSite }: Props) {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="acme_auto">ACME 自动签发</SelectItem>
-                  <SelectItem value="certificate">
-                    绑定托管证书（含泛域名/自定义）
+                  <SelectItem value="acme_auto">
+                    {t("site_workbench.ssl_mode_acme_auto")}
                   </SelectItem>
-                  <SelectItem value="mail_cert">复用邮件域证书</SelectItem>
+                  <SelectItem value="certificate">
+                    {t("site_workbench.ssl_mode_certificate")}
+                  </SelectItem>
+                  <SelectItem value="mail_cert">
+                    {t("site_workbench.ssl_mode_mail_cert")}
+                  </SelectItem>
                   <SelectItem value="http_only">
-                    仅 HTTP（不启用 HTTPS）
+                    {t("site_workbench.ssl_mode_http_only")}
                   </SelectItem>
                 </SelectContent>
               </Select>
@@ -224,7 +235,9 @@ export function SiteTabSSL({ site, draft, onChange, onReloadSite }: Props) {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="__none__">请选择...</SelectItem>
+                    <SelectItem value="__none__">
+                      {t("site_workbench.ssl_select_placeholder")}
+                    </SelectItem>
                     {certs.map((c) => (
                       <SelectItem key={c.id} value={String(c.id)}>
                         {c.primary_domain} ({c.usage} / {c.status})
@@ -266,7 +279,7 @@ export function SiteTabSSL({ site, draft, onChange, onReloadSite }: Props) {
                 <div className="grid gap-4 md:grid-cols-2 pt-1">
                   <div className="space-y-1">
                     <label className="text-xs font-medium">
-                      HSTS max-age (秒)
+                      {t("site_workbench.ssl_hsts_max_age")}
                     </label>
                     <Input
                       type="number"
@@ -312,7 +325,7 @@ export function SiteTabSSL({ site, draft, onChange, onReloadSite }: Props) {
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-1.5">
               <label className="text-xs font-medium">
-                证书公钥链 (PEM / CRT)
+                {t("site_workbench.ssl_cert_pem_label")}
               </label>
               <textarea
                 className="min-h-32 w-full rounded-md border bg-background px-3 py-2 font-mono text-xs"
@@ -322,7 +335,9 @@ export function SiteTabSSL({ site, draft, onChange, onReloadSite }: Props) {
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-medium">私钥 (KEY)</label>
+              <label className="text-xs font-medium">
+                {t("site_workbench.ssl_key_pem_label")}
+              </label>
               <textarea
                 className="min-h-32 w-full rounded-md border bg-background px-3 py-2 font-mono text-xs"
                 value={keyPem}
@@ -338,7 +353,9 @@ export function SiteTabSSL({ site, draft, onChange, onReloadSite }: Props) {
             onClick={() => void handleUpload()}
           >
             <Upload className="mr-1.5 h-4 w-4" />
-            {uploading ? "部署中..." : "验证并绑定此证书"}
+            {uploading
+              ? t("site_workbench.ssl_deploying")
+              : t("site_workbench.ssl_verify_bind")}
           </Button>
         </CardContent>
       </Card>

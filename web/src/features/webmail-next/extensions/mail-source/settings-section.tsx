@@ -660,7 +660,7 @@ export function MailSourceAccountsSection({
               >
                 <option value="tls">SSL/TLS</option>
                 <option value="starttls">STARTTLS</option>
-                <option value="none">None</option>
+                <option value="none">{t("common.none")}</option>
               </select>
             </label>
           </div>
@@ -711,7 +711,7 @@ export function MailSourceAccountsSection({
               >
                 <option value="tls">SSL/TLS</option>
                 <option value="starttls">STARTTLS</option>
-                <option value="none">None</option>
+                <option value="none">{t("common.none")}</option>
               </select>
             </label>
           </div>

@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 
@@ -22,9 +23,10 @@ export function ConsoleTabs<T extends string = string>({
   tabs,
   value,
   onChange,
-  ariaLabel = "Section tabs",
+  ariaLabel,
   className,
 }: ConsoleTabsProps<T>) {
+  const { t } = useTranslation();
   const visible = tabs.filter((tab) => !tab.hidden);
   if (visible.length === 0) return null;
 
@@ -32,7 +34,7 @@ export function ConsoleTabs<T extends string = string>({
     <div className={cn("border-b border-border", className)}>
       <nav
         className="flex flex-wrap gap-1 -mb-px overflow-x-auto"
-        aria-label={ariaLabel}
+        aria-label={ariaLabel ?? t("console.tabs_aria")}
         role="tablist"
       >
         {visible.map((tab) => {

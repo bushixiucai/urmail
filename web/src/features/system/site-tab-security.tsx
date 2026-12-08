@@ -88,7 +88,9 @@ export function SiteTabSecurity({ draft, domain, onChange }: Props) {
 
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-1.5">
-              <label className="text-sm font-medium">安全响应头预设</label>
+              <label className="text-sm font-medium">
+                {t("site_workbench.sec_headers_preset")}
+              </label>
               <Select
                 value={sec.security_headers_preset}
                 onValueChange={(v) =>
@@ -103,18 +105,20 @@ export function SiteTabSecurity({ draft, domain, onChange }: Props) {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="off">关闭</SelectItem>
+                  <SelectItem value="off">{t("site_workbench.off")}</SelectItem>
                   <SelectItem value="standard">
-                    标准 (nosniff + SAMEORIGIN + Referrer-Policy)
+                    {t("site_workbench.sec_headers_standard")}
                   </SelectItem>
                   <SelectItem value="strict">
-                    严格 (+ DENY + Permissions-Policy)
+                    {t("site_workbench.sec_headers_strict")}
                   </SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-1.5">
-              <label className="text-sm font-medium">静态资源缓存策略</label>
+              <label className="text-sm font-medium">
+                {t("site_workbench.static_cache_preset")}
+              </label>
               <Select
                 value={sec.static_cache_preset}
                 onValueChange={(v) =>
@@ -129,10 +133,14 @@ export function SiteTabSecurity({ draft, domain, onChange }: Props) {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="off">关闭（由上游/默认控制）</SelectItem>
-                  <SelectItem value="standard">标准缓存 (24 小时)</SelectItem>
+                  <SelectItem value="off">
+                    {t("site_workbench.static_cache_off")}
+                  </SelectItem>
+                  <SelectItem value="standard">
+                    {t("site_workbench.static_cache_standard")}
+                  </SelectItem>
                   <SelectItem value="aggressive">
-                    强缓存 (30 天 immutable，适合带 Hash 资源)
+                    {t("site_workbench.static_cache_aggressive")}
                   </SelectItem>
                 </SelectContent>
               </Select>
@@ -144,10 +152,10 @@ export function SiteTabSecurity({ draft, domain, onChange }: Props) {
       <Card>
         <CardHeader>
           <CardTitle className="text-base">
-            目录/站点密码保护 (Basic Auth)
+            {t("site_workbench.basic_auth_title")}
           </CardTitle>
           <CardDescription>
-            密码在服务端使用 bcrypt 哈希保存，接口永不回传明文或哈希。
+            {t("site_workbench.basic_auth_desc")}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -162,13 +170,13 @@ export function SiteTabSecurity({ draft, domain, onChange }: Props) {
                   }))
                 }
               />
-              启用密码访问保护
+              {t("site_workbench.basic_auth_enable")}
             </label>
           </div>
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-1">
               <label className="text-xs font-medium">
-                受保护路径（逗号分隔，留空保护全站）
+                {t("site_workbench.basic_auth_paths")}
               </label>
               <Input
                 value={(sec.basic_auth.paths ?? []).join(", ")}
@@ -188,7 +196,9 @@ export function SiteTabSecurity({ draft, domain, onChange }: Props) {
               />
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-medium">Realm 提示</label>
+              <label className="text-xs font-medium">
+                {t("site_workbench.basic_auth_realm")}
+              </label>
               <Input
                 value={sec.basic_auth.realm ?? ""}
                 onChange={(e) =>
@@ -202,9 +212,13 @@ export function SiteTabSecurity({ draft, domain, onChange }: Props) {
           </div>
 
           <div className="space-y-2 rounded-md border p-3">
-            <div className="text-xs font-medium">已配置账号</div>
+            <div className="text-xs font-medium">
+              {t("site_workbench.basic_auth_users")}
+            </div>
             {(sec.basic_auth.users ?? []).length === 0 ? (
-              <div className="text-xs text-muted-foreground">暂无账号</div>
+              <div className="text-xs text-muted-foreground">
+                {t("site_workbench.basic_auth_no_users")}
+              </div>
             ) : (
               <div className="space-y-1.5">
                 {(sec.basic_auth.users ?? []).map((u) => (
@@ -239,13 +253,13 @@ export function SiteTabSecurity({ draft, domain, onChange }: Props) {
               <Input
                 value={newUser}
                 onChange={(e) => setNewUser(e.target.value)}
-                placeholder="用户名"
+                placeholder={t("site_workbench.basic_auth_user_ph")}
               />
               <Input
                 type="password"
                 value={newPass}
                 onChange={(e) => setNewPass(e.target.value)}
-                placeholder="新密码"
+                placeholder={t("site_workbench.basic_auth_pass_ph")}
               />
               <Button
                 type="button"
@@ -254,7 +268,7 @@ export function SiteTabSecurity({ draft, domain, onChange }: Props) {
                 onClick={addBasicUser}
               >
                 <Plus className="mr-1 h-4 w-4" />
-                添加账号
+                {t("site_workbench.basic_auth_add_user")}
               </Button>
             </div>
           </div>
@@ -263,12 +277,16 @@ export function SiteTabSecurity({ draft, domain, onChange }: Props) {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">IP 黑白名单与防盗链</CardTitle>
+          <CardTitle className="text-base">
+            {t("site_workbench.ip_hotlink_title")}
+          </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid gap-4 md:grid-cols-3">
             <div className="space-y-1">
-              <label className="text-xs font-medium">IP 访问控制模式</label>
+              <label className="text-xs font-medium">
+                {t("site_workbench.ip_acl_mode")}
+              </label>
               <Select
                 value={sec.ip_acl.mode}
                 onValueChange={(v) =>
@@ -285,15 +303,19 @@ export function SiteTabSecurity({ draft, domain, onChange }: Props) {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="off">关闭</SelectItem>
-                  <SelectItem value="allow">仅白名单放行</SelectItem>
-                  <SelectItem value="deny">拦截黑名单</SelectItem>
+                  <SelectItem value="off">{t("site_workbench.off")}</SelectItem>
+                  <SelectItem value="allow">
+                    {t("site_workbench.ip_acl_allow")}
+                  </SelectItem>
+                  <SelectItem value="deny">
+                    {t("site_workbench.ip_acl_deny")}
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-1 md:col-span-2">
               <label className="text-xs font-medium">
-                IP / CIDR 列表（逗号分隔）
+                {t("site_workbench.ip_acl_cidrs")}
               </label>
               <Input
                 value={(sec.ip_acl.cidrs ?? []).join(", ")}
@@ -334,7 +356,7 @@ export function SiteTabSecurity({ draft, domain, onChange }: Props) {
                     }))
                   }
                 />
-                启用媒体资源防盗链
+                {t("site_workbench.hotlink_enable")}
               </label>
               <label className="flex items-center gap-2">
                 <Checkbox
@@ -349,13 +371,15 @@ export function SiteTabSecurity({ draft, domain, onChange }: Props) {
                     }))
                   }
                 />
-                允许直接访问（空 Referer）
+                {t("site_workbench.hotlink_allow_empty")}
               </label>
             </div>
             {sec.hotlink.enabled && (
               <div className="grid gap-3 md:grid-cols-2">
                 <div className="space-y-1">
-                  <label className="text-xs font-medium">允许引用域名</label>
+                  <label className="text-xs font-medium">
+                    {t("site_workbench.hotlink_domains")}
+                  </label>
                   <Input
                     value={(sec.hotlink.allowed_domains ?? []).join(", ")}
                     onChange={(e) =>
@@ -374,7 +398,9 @@ export function SiteTabSecurity({ draft, domain, onChange }: Props) {
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-xs font-medium">保护扩展名</label>
+                  <label className="text-xs font-medium">
+                    {t("site_workbench.hotlink_extensions")}
+                  </label>
                   <Input
                     value={(sec.hotlink.extensions ?? []).join(", ")}
                     onChange={(e) =>

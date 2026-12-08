@@ -126,7 +126,7 @@ export function I18nProvider({
               aria-busy="true"
               className="min-h-screen flex items-center justify-center bg-background text-sm text-muted-foreground"
             >
-              加载中…
+              {locale.startsWith("en") ? "Loading…" : "加载中…"}
             </div>
           )}
         </TooltipProvider>

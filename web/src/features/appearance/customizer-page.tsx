@@ -1325,9 +1325,15 @@ export function CustomizerPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="sharp">Sharp</SelectItem>
-                    <SelectItem value="standard">Standard</SelectItem>
-                    <SelectItem value="rounded">Rounded</SelectItem>
+                    <SelectItem value="sharp">
+                      {t("appearance.customizer.opt_radius_sharp")}
+                    </SelectItem>
+                    <SelectItem value="standard">
+                      {t("appearance.customizer.opt_radius_standard")}
+                    </SelectItem>
+                    <SelectItem value="rounded">
+                      {t("appearance.customizer.opt_radius_rounded")}
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1348,10 +1354,18 @@ export function CustomizerPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="system">System</SelectItem>
-                    <SelectItem value="sans">Sans</SelectItem>
-                    <SelectItem value="serif">Serif</SelectItem>
-                    <SelectItem value="cjk">CJK</SelectItem>
+                    <SelectItem value="system">
+                      {t("appearance.customizer.opt_font_system")}
+                    </SelectItem>
+                    <SelectItem value="sans">
+                      {t("appearance.customizer.opt_font_sans")}
+                    </SelectItem>
+                    <SelectItem value="serif">
+                      {t("appearance.customizer.opt_font_serif")}
+                    </SelectItem>
+                    <SelectItem value="cjk">
+                      {t("appearance.customizer.opt_font_cjk")}
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1372,9 +1386,15 @@ export function CustomizerPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="compact">Compact</SelectItem>
-                    <SelectItem value="comfortable">Comfortable</SelectItem>
-                    <SelectItem value="list_only">List Only</SelectItem>
+                    <SelectItem value="compact">
+                      {t("appearance.customizer.opt_density_compact")}
+                    </SelectItem>
+                    <SelectItem value="comfortable">
+                      {t("appearance.customizer.opt_density_comfortable")}
+                    </SelectItem>
+                    <SelectItem value="list_only">
+                      {t("appearance.customizer.opt_density_list_only")}
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1409,9 +1429,15 @@ export function CustomizerPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="full">Full</SelectItem>
-                    <SelectItem value="rail">Rail</SelectItem>
-                    <SelectItem value="floating">Floating</SelectItem>
+                    <SelectItem value="full">
+                      {t("appearance.customizer.opt_sidebar_full")}
+                    </SelectItem>
+                    <SelectItem value="rail">
+                      {t("appearance.customizer.opt_sidebar_rail")}
+                    </SelectItem>
+                    <SelectItem value="floating">
+                      {t("appearance.customizer.opt_sidebar_floating")}
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1432,9 +1458,15 @@ export function CustomizerPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="compact">Compact</SelectItem>
-                    <SelectItem value="two_line">Two Line</SelectItem>
-                    <SelectItem value="card">Card</SelectItem>
+                    <SelectItem value="compact">
+                      {t("appearance.customizer.opt_list_compact")}
+                    </SelectItem>
+                    <SelectItem value="two_line">
+                      {t("appearance.customizer.opt_list_two_line")}
+                    </SelectItem>
+                    <SelectItem value="card">
+                      {t("appearance.customizer.opt_list_card")}
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1455,8 +1487,12 @@ export function CustomizerPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="flat">Flat</SelectItem>
-                    <SelectItem value="card">Card</SelectItem>
+                    <SelectItem value="flat">
+                      {t("appearance.customizer.opt_pane_flat")}
+                    </SelectItem>
+                    <SelectItem value="card">
+                      {t("appearance.customizer.opt_pane_card")}
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1477,9 +1513,15 @@ export function CustomizerPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="dock">Dock</SelectItem>
-                    <SelectItem value="modal">Modal</SelectItem>
-                    <SelectItem value="fullscreen">Fullscreen</SelectItem>
+                    <SelectItem value="dock">
+                      {t("appearance.customizer.opt_compose_dock")}
+                    </SelectItem>
+                    <SelectItem value="modal">
+                      {t("appearance.customizer.opt_compose_modal")}
+                    </SelectItem>
+                    <SelectItem value="fullscreen">
+                      {t("appearance.customizer.opt_compose_fullscreen")}
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1500,8 +1542,12 @@ export function CustomizerPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="standalone">Standalone</SelectItem>
-                    <SelectItem value="merged">Merged</SelectItem>
+                    <SelectItem value="standalone">
+                      {t("appearance.customizer.opt_topbar_standalone")}
+                    </SelectItem>
+                    <SelectItem value="merged">
+                      {t("appearance.customizer.opt_topbar_merged")}
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1535,9 +1581,15 @@ export function CustomizerPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="solid">Solid</SelectItem>
-                    <SelectItem value="gradient">Gradient</SelectItem>
-                    <SelectItem value="image">Image</SelectItem>
+                    <SelectItem value="solid">
+                      {t("appearance.customizer.opt_bg_solid")}
+                    </SelectItem>
+                    <SelectItem value="gradient">
+                      {t("appearance.customizer.opt_bg_gradient")}
+                    </SelectItem>
+                    <SelectItem value="image">
+                      {t("appearance.customizer.opt_bg_image")}
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1792,7 +1844,9 @@ export function CustomizerPage() {
           <div className="flex-1 min-h-0 bg-muted/20 p-3 flex flex-col">
             <iframe
               ref={iframeRef}
-              title="Appearance Preview"
+              title={t("appearance.customizer.preview_iframe_title", {
+                defaultValue: "Appearance Preview",
+              })}
               src="/console/appearance/preview-frame"
               onLoad={postPreviewSnapshot}
               className="w-full flex-1 min-h-[480px] lg:min-h-0 rounded-md border bg-background"

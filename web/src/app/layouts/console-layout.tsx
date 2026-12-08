@@ -730,7 +730,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
             </Button>
 
             <nav
-              aria-label="Breadcrumb"
+              aria-label={t("console.breadcrumb.aria")}
               className="flex items-center gap-1.5 text-sm min-w-0"
             >
               <span className="hidden lg:inline text-muted-foreground whitespace-nowrap shrink-0">

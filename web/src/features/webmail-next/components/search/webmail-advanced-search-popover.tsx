@@ -302,7 +302,7 @@ export function WebmailAdvancedSearchPopover({
               type="text"
               value={filenameExt}
               onChange={(e) => setFilenameExt(e.target.value)}
-              placeholder="e.g. .pdf, .xlsx"
+              placeholder={t("webmail_next.search.ext_ph")}
               className="w-32 h-7 px-2 text-xs rounded border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus-visible:ring-0 shadow-none"
             />
           </div>

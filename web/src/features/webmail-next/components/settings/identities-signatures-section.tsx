@@ -264,7 +264,7 @@ export function IdentitiesSignaturesSection() {
               type="text"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              placeholder="e.g. Alex Example"
+              placeholder={t("webmail_next.settings.identities.name_ph")}
               className="max-w-sm h-9 px-3 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
             />
           </div>
@@ -353,7 +353,7 @@ export function IdentitiesSignaturesSection() {
                 variant="ghost"
                 onClick={() => handleFormatText("<b>", "</b>")}
                 className="h-6 w-6 p-1 hover:bg-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
-                title="Bold"
+                title={t("webmail_next.settings.identities.bold")}
               >
                 <Bold className="w-3.5 h-3.5" />
               </Button>
@@ -363,7 +363,7 @@ export function IdentitiesSignaturesSection() {
                 variant="ghost"
                 onClick={() => handleFormatText("<i>", "</i>")}
                 className="h-6 w-6 p-1 hover:bg-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
-                title="Italic"
+                title={t("webmail_next.settings.identities.italic")}
               >
                 <Italic className="w-3.5 h-3.5" />
               </Button>
@@ -373,7 +373,7 @@ export function IdentitiesSignaturesSection() {
                 variant="ghost"
                 onClick={() => handleFormatText('<a href="https://">', "</a>")}
                 className="h-6 w-6 p-1 hover:bg-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
-                title="Insert Link"
+                title={t("webmail_next.settings.identities.insert_link")}
               >
                 <LinkIcon className="w-3.5 h-3.5" />
               </Button>

@@ -1228,7 +1228,9 @@ export function WebmailReadingPane({
               )}
               {sourceMessage.cc && sourceMessage.cc.length > 0 && (
                 <div className="truncate">
-                  <span className="font-medium">Cc: </span>
+                  <span className="font-medium">
+                    {t("webmail_next.reading.cc_label")}{" "}
+                  </span>
                   {sourceMessage.cc
                     .map((a) => (a.name ? `${a.name} <${a.email}>` : a.email))
                     .join(", ")}

@@ -25,7 +25,7 @@ export function NotFoundPage() {
           </a>
         </Button>
         <Button asChild variant="outline" size="sm">
-          <a href="/webmail/inbox">
+          <a href="/workspace">
             {t("nav.webmail", { defaultValue: "网页邮箱" })}
           </a>
         </Button>
