@@ -665,6 +665,14 @@ func TestProxyPluginUI(t *testing.T) {
 				}
 				hdr.Set("Content-Type", contentType)
 				hdr.Set("ETag", `"abc123"`)
+				if capturedIfNoneMatch == `"cached-304"` {
+					hdr.Del("Content-Type")
+					return &http.Response{
+						StatusCode: http.StatusNotModified,
+						Header:     hdr,
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				return &http.Response{
 					StatusCode: http.StatusOK,
 					Header:     hdr,
@@ -733,6 +741,21 @@ func TestProxyPluginUI(t *testing.T) {
 		}
 		if got := wCSS.Header().Get("Cross-Origin-Resource-Policy"); got != "cross-origin" {
 			t.Fatalf("subpath CSS CORP = %q, want cross-origin", got)
+		}
+
+		req304 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "https://mail.example.test/_plugin-ui/ui-demo/assets/panel.js", nil)
+		req304.Header.Set("X-Forwarded-Proto", "https")
+		req304.Header.Set("If-None-Match", `"cached-304"`)
+		w304 := httptest.NewRecorder()
+		r.ServeHTTP(w304, req304)
+		if w304.Code != http.StatusNotModified {
+			t.Fatalf("expected 304 on cached JS subpath, got %d", w304.Code)
+		}
+		if got := w304.Header().Get("Content-Security-Policy"); got != wantCSP {
+			t.Fatalf("304 JS CSP = %q, want %q", got, wantCSP)
+		}
+		if got := w304.Header().Get("Cross-Origin-Resource-Policy"); got != "cross-origin" {
+			t.Fatalf("304 JS CORP = %q, want cross-origin", got)
 		}
 	})
 

@@ -811,7 +811,7 @@ func (h *ThemeBootstrapHandler) ProxyPluginUI(c *gin.Context) {
 		}
 	}
 
-	if resp.StatusCode == http.StatusOK {
+	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNotModified {
 		c.Header("Content-Security-Policy", buildPluginUICSP(c, pluginID))
 		if isPluginUIStaticSubresource(resp.Header.Get("Content-Type"), subPath) {
 			c.Header("Cross-Origin-Resource-Policy", "cross-origin")
