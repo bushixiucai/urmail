@@ -161,7 +161,19 @@ watch_reload_stamps() {
     ) &
 }
 
+ensure_postfix_chroot_etc() {
+    mkdir -p /var/spool/postfix/etc
+    chmod 0755 /var/spool/postfix/etc
+    for f in resolv.conf hosts services nsswitch.conf localtime; do
+        if [ -r "/etc/$f" ]; then
+            cp -f "/etc/$f" "/var/spool/postfix/etc/$f" 2>/dev/null || true
+            chmod 0644 "/var/spool/postfix/etc/$f" 2>/dev/null || true
+        fi
+    done
+}
+
 reload_postfix() {
+    ensure_postfix_chroot_etc
     postfix -c /srv/urmail/config/postfix reload >/dev/null 2>&1 && return 0
     pidfile=/var/spool/postfix/pid/master.pid
     if [ -s "$pidfile" ]; then
@@ -188,6 +200,9 @@ ensure_mail_log() {
 
 if [ "$cmd" = "postfix" ] || [ "$cmd" = "dovecot" ]; then
     ensure_mail_log
+fi
+if [ "$cmd" = "postfix" ]; then
+    ensure_postfix_chroot_etc
 fi
 
 if [ "${URMAIL_CONFIG_WATCH:-0}" = "1" ]; then

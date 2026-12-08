@@ -639,3 +639,14 @@ func TestAuthenticatedPrincipalOnlyComesFromCanonicalClientRecord(t *testing.T) 
 		t.Fatalf("envelope text authenticated: %+v %v", event, err)
 	}
 }
+
+func TestParsePostfixSubmissionTwoLevelSyslogTag(t *testing.T) {
+	line := "Dec 08 11:34:37 mail postfix/submission/smtpd[3242]: 8F3394D1148: client=localhost[127.0.0.1], sasl_method=PLAIN, sasl_username=admin@urmail.email"
+	event, err := mail.ParsePostfixLogLine(line)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if event.Component != "smtpd" || event.QueueID != "8F3394D1148" || event.AuthenticatedMailbox != "admin@urmail.email" {
+		t.Fatalf("unexpected parsed event: %+v", event)
+	}
+}

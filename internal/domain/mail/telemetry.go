@@ -138,7 +138,7 @@ var (
 	// instance name sits in front of the service name. The queue ID
 	// charset follows Postfix: uppercase-style short IDs, base-52 long IDs
 	// (upper+lower+digit) and legacy forms containing '!'.
-	postfixPrefixRe = regexp.MustCompile(`\b(postfix(?:[-_][A-Za-z0-9]+)*)/([A-Za-z0-9_-]+)(?:\[\d+\])?: ([A-Za-z0-9!]+): (.*)`)
+	postfixPrefixRe = regexp.MustCompile(`\b(postfix(?:[-_][A-Za-z0-9]+)*)/(?:[A-Za-z0-9_-]+/)?([A-Za-z0-9_-]+)(?:\[\d+\])?: ([A-Za-z0-9!]+): (.*)`)
 
 	// Flat multi-instance tag, e.g. "postfix-smtp[1234]: 4S123: ...".
 	// The service name is recovered from the tag when it is a known Postfix

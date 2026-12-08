@@ -130,6 +130,10 @@ func (h *DeliveryHandler) QueueForTenant(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "QUEUE_UNAVAILABLE")
 		return
 	}
+	if access := middleware.GetAdminAccess(c); access != nil && access.IsSuperAdmin {
+		c.JSON(http.StatusOK, snapshot)
+		return
+	}
 	visible := []agentd.QueueEntry{}
 	for _, entry := range snapshot.Entries {
 		owner, ownerErr := h.Platform.PlatformQueueAuthenticatedTenant(c.Request.Context(), store.PlatformQueueAuthenticatedTenantParams{Stream: h.Stream, Instance: h.Stream + "/postfix", QueueID: entry.QueueID, Column4: timeutil.Micro(time.Unix(entry.ArrivalTime, 0))})
