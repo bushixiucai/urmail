@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -30,6 +31,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
+import { invalidateConsolePluginQueries } from "@/features/plugins/api";
 import {
   installThemeFromCatalog,
   listAppearanceThemes,
@@ -55,6 +57,7 @@ function getCatalogVersion(entry: CatalogEntryRecord): string {
 
 export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const errorMessage = useApiErrorMessage();
   const errorMessageRef = useRef(errorMessage);
   errorMessageRef.current = errorMessage;
@@ -127,7 +130,10 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
           failed: res.failed,
         }),
       );
-      await loadCatalog();
+      await Promise.all([
+        loadCatalog(),
+        invalidateConsolePluginQueries(queryClient),
+      ]);
     } catch (err: unknown) {
       toast.error(errorMessage(err));
     } finally {
@@ -181,7 +187,10 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
               name: entry.name || entry.id,
             }),
       );
-      await loadCatalog();
+      await Promise.all([
+        loadCatalog(),
+        invalidateConsolePluginQueries(queryClient),
+      ]);
       onInstalled?.();
     } catch (err: unknown) {
       toast.error(errorMessage(err));

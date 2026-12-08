@@ -2593,7 +2593,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/plugins/catalog-sources/:id/sync", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
+			if !isAdminRole(p) || (!p.HasScope("plugins:write") && !p.HasScope("appearance:write")) {
 				writeForbidden(c)
 				return
 			}

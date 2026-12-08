@@ -1,10 +1,12 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import { InlineAlert, PageHeader } from "@/components/console";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
+import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,6 +25,7 @@ import {
   addCatalogSource,
   addTrustedPublisher,
   deleteCatalogSource,
+  invalidateConsolePluginQueries,
   listCatalogSources,
   listTrustedPublishers,
   revokeTrustedPublisher,
@@ -50,6 +53,7 @@ type StepUpAction =
 
 export function PluginsSourcesPage() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const errorMessage = useApiErrorMessage();
   const errorMessageRef = useRef(errorMessage);
   errorMessageRef.current = errorMessage;
@@ -101,7 +105,10 @@ export function PluginsSourcesPage() {
     try {
       await syncCatalogSource(sid);
       toast.success(t("page.open_platform.plugins.catalog_source_synced"));
-      await loadAll();
+      await Promise.all([
+        loadAll(),
+        invalidateConsolePluginQueries(queryClient),
+      ]);
     } catch (err: unknown) {
       toast.error(errorMessage(err));
     } finally {
@@ -155,21 +162,33 @@ export function PluginsSourcesPage() {
         setSourceUrl("");
         setSourcePublisher("");
         setSourcePublicKey("");
-        await loadAll();
+        await Promise.all([
+          loadAll(),
+          invalidateConsolePluginQueries(queryClient),
+        ]);
       } else if (action.kind === "delete_catalog_source") {
         await deleteCatalogSource(action.source.id, stepUpToken);
         toast.success(t("page.open_platform.plugins.catalog_source_deleted"));
-        await loadAll();
+        await Promise.all([
+          loadAll(),
+          invalidateConsolePluginQueries(queryClient),
+        ]);
       } else if (action.kind === "add_trusted_publisher") {
         await addTrustedPublisher(action.payload, stepUpToken);
         toast.success(t("page.open_platform.plugins.publisher_added"));
         setPubName("");
         setPubKey("");
-        await loadAll();
+        await Promise.all([
+          loadAll(),
+          invalidateConsolePluginQueries(queryClient),
+        ]);
       } else if (action.kind === "revoke_trusted_publisher") {
         await revokeTrustedPublisher(action.publisher, stepUpToken);
         toast.success(t("page.open_platform.plugins.publisher_revoked"));
-        await loadAll();
+        await Promise.all([
+          loadAll(),
+          invalidateConsolePluginQueries(queryClient),
+        ]);
       }
     } catch (err: unknown) {
       toast.error(errorMessage(err));
@@ -301,7 +320,12 @@ export function PluginsSourcesPage() {
                                   disabled={syncingSourceId === sid}
                                   onClick={() => void handleSync(src)}
                                 >
-                                  <RefreshCw className="h-3.5 w-3.5 mr-1" />
+                                  <RefreshCw
+                                    className={cn(
+                                      "h-3.5 w-3.5 mr-1",
+                                      syncingSourceId === sid && "animate-spin",
+                                    )}
+                                  />
                                   {t("page.plugins.sync", {
                                     defaultValue: "Sync",
                                   })}

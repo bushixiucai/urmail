@@ -312,6 +312,8 @@ func (s *Service) fetchBounded(ctx context.Context, targetURL string, maxBytes i
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("Cache-Control", "no-cache")
+	req.Header.Set("Pragma", "no-cache")
 	resp, err := s.httpClient.Do(req) // #nosec G704 -- httpClient is SSRF-guarded by default
 	if err != nil {
 		return nil, err
