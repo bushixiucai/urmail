@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-09
+
+### 新增与架构升级
+- **WordPress 风格完整主题单一模型与工作台多视图外观预览**：移除 `skin`/`app` 双模式，统一为完整主题（支持 `assets/*.css` 与包内自管 `i18n/*.json`）；自定义外观右侧预览区升级为完整 Workspace 导航壳，支持首页 / 邮件 / 写信 / 日历 / 任务 / 笔记 / 通讯录 / 登录页 8 视图实时预览；外观路由统一接入 `appearance:*` RBAC。
+- **核心与插件彻底解耦**：移除全部核心硬编码 AI 与外部邮箱 UI/RPC 及 `excludeCapabilities` 抑制；拆分 `/api/v1/mailbox/theme/bootstrap` 与 `/api/v1/mailbox/plugins/runtime`，托管 `/_plugin-sdk/plugin-ui-sdk.js` 并支持自动主题变量注入；新增 WASM 可选生命周期钩子（`on_activate`、`on_deactivate`、`on_uninstall`）；新增统一通用 OAuth 回调接收器。
+- **工作台首页画布拖拽编辑与富结构化插件小组件**：引入 `@dnd-kit` 支持卡片画布直接拖拽排序、右上角快捷尺寸/配置弹窗/隐藏按钮、隐藏组件一键恢复与草稿态统一保存；扩展插件无关的富结构化声明式小组件协议（状态列表、快捷操作、空态引导与全量 `*_key` 多语言）。
+- **插件与主题多语言元数据自管理**：`manifest.json` 与目录索引支持 `i18n`（`name` / `description` / `readme`），市场未安装条目、已安装列表、详情页与搜索均按当前语言自动本地化，彻底清除核心词典中残留的插件文案。
+- **统一身份、单一 MFA 源与 Dovecot Master-User**：统一管理员与邮箱账号登录会话及单源 MFA，引入确定性 Dovecot Master-User 派生，消除管理员切入工作台缺少邮箱会话或 502 异常。
+- **零卡顿语言/亮暗色切换与快捷入口**：i18n 词典内存缓存消除重复拉取与全量正则开销，亮暗色同步切换抑止过渡风暴；Console 顶栏与 Workspace 侧栏新增一键快捷切换组件。
+- **控制台 UI/UX 优化**：批量选择改为显式切换模式、移除插件列表重复入口、同步侧栏插件更新角标。
+
+### 安全与修复
+- **全栈安全与可靠性加固**：修复认证/RBAC、Open API、MCP、插件宿主、agentd 及 PostgreSQL 16 备份/恢复验证脚本中的多项安全与稳定性问题。
+- **插件运行时与目录同步修复**：修复插件 UI CSP 放行 `/_plugin-sdk/` 脚本与 `srcdoc` 读信框架、透传小组件 `ConfigSchema`/`DefaultEnabled`、放行 `allow-downloads`、补齐读信插槽完整上下文与写信 `insert_text` 动作；修复「目录源与治理」及主题市场同步未刷新全局缓存的问题。
+- **仓库脱敏清理**：清理全部 Git 托管代码与文档中的非通用域名与示例主机名。
+
 ## [1.0.2] - 2026-12-08
 
 ### 新增与优化
