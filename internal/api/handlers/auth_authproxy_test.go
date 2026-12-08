@@ -299,4 +299,16 @@ func TestUnifiedAdminCookieAuthProxy(t *testing.T) {
 			t.Fatalf("http fallback check failed: status=%d mailbox=%q", w.Code, w.Header().Get("X-URMAIL-Mailbox"))
 		}
 	})
+
+	t.Run("live __Host-urmail_admin_sid takes precedence over stale urmail_panel_session", func(t *testing.T) {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://box.urmail.cn/api/v1/auth/dashboard", nil)
+		req.Header.Set("X-Forwarded-Proto", "https")
+		req.AddCookie(&http.Cookie{Name: authProxyCookie, Value: "stale-dead-panel-cookie"})
+		req.AddCookie(&http.Cookie{Name: middleware.AdminSessionCookieHost, Value: adminTok})
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK || w.Body.String() != `{"browser_session_ready":true}` {
+			t.Fatalf("stale panel cookie shadowed live admin cookie: status=%d body=%s", w.Code, w.Body.String())
+		}
+	})
 }

@@ -428,10 +428,10 @@ func (h *AuthHandler) establishSession(c *gin.Context, userID int64, email strin
 }
 
 func readAuthProxyCookie(c *gin.Context) string {
-	if token, err := c.Cookie(authProxyCookie); err == nil && token != "" {
+	if token, ok := middleware.ReadAdminSessionCookie(c); ok && token != "" {
 		return token
 	}
-	if token, ok := middleware.ReadAdminSessionCookie(c); ok && token != "" {
+	if token, err := c.Cookie(authProxyCookie); err == nil && token != "" {
 		return token
 	}
 	return ""
