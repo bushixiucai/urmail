@@ -29,6 +29,7 @@ import {
   syncCatalogSource,
 } from "./api";
 import type { CatalogSourceRecord, TrustedPublisherRecord } from "./types";
+import { PluginsGovernanceTabs } from "./plugins-governance-tabs";
 
 type StepUpAction =
   | {
@@ -186,6 +187,8 @@ export function PluginsSourcesPage() {
             "Manage signed index subscriptions and Ed25519 publisher trust keys shared by Plugins and Themes.",
         })}
       />
+
+      <PluginsGovernanceTabs active="sources" />
 
       {loadError && (
         <InlineAlert

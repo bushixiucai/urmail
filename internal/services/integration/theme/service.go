@@ -154,6 +154,16 @@ type Store interface {
 	GetTrustedPublisher(ctx context.Context, publisher string) (TrustedPublisherRecord, error)
 }
 
+// PreservedDeleteStore is an optional Store extension supporting purge_data on theme deletion.
+type PreservedDeleteStore interface {
+	DeleteThemeWithOptions(ctx context.Context, themeID string, purgeData bool) error
+}
+
+// RollbackStore is an optional Store extension supporting theme version rollback.
+type RollbackStore interface {
+	RollbackTheme(ctx context.Context, themeID, targetVersion string) (ThemeRecord, error)
+}
+
 // Service manages theme package installation, compatibility enforcement, assignment, and resolution.
 type Service struct {
 	store       Store
@@ -394,6 +404,60 @@ func (s *Service) EnsureBuiltinVellum(ctx context.Context) error {
 	return s.EnsureBuiltinThemes(ctx)
 }
 
+// InspectResult holds the pre-install inspection summary of a .urtheme archive.
+type InspectResult struct {
+	Manifest         ThemeManifest                 `json:"manifest"`
+	Digest           string                        `json:"digest"`
+	SignatureValid   bool                          `json:"signature_valid"`
+	PublisherTrusted bool                          `json:"publisher_trusted"`
+	Compatibility    contracts.CompatibilityReport `json:"compatibility"`
+	ExistingVersion  string                        `json:"existing_version"`
+	Error            string                        `json:"error,omitempty"`
+}
+
+// InspectPackage unpacks a .urtheme archive and verifies its signature, publisher trust,
+// and core compatibility without persisting or installing it.
+func (s *Service) InspectPackage(ctx context.Context, archiveBytes []byte) (InspectResult, error) {
+	if s == nil || s.store == nil {
+		return InspectResult{}, ErrNilStore
+	}
+	pkg, err := UnpackThemeArchive(archiveBytes)
+	if err != nil {
+		return InspectResult{}, err
+	}
+	report := evaluateThemeCompat(s.CoreContracts(), pkg.Manifest)
+	res := InspectResult{
+		Manifest:      pkg.Manifest,
+		Digest:        pkg.Digest,
+		Compatibility: report,
+	}
+
+	publisher := strings.TrimSpace(pkg.Manifest.Publisher)
+	switch {
+	case strings.TrimSpace(pkg.Signature) == "":
+		res.Error = ErrPackageUnsigned.Error()
+	case publisher == "":
+		res.Error = ErrUntrustedPublisher.Error()
+	default:
+		pubKeyB64, err := s.resolvePublisherKey(ctx, publisher)
+		if err != nil {
+			res.Error = err.Error()
+		} else {
+			res.PublisherTrusted = true
+			if err := VerifyThemeSignature(pkg, pubKeyB64); err != nil {
+				res.Error = err.Error()
+			} else {
+				res.SignatureValid = true
+			}
+		}
+	}
+
+	if prev, err := s.store.GetTheme(ctx, pkg.Manifest.ID); err == nil {
+		res.ExistingVersion = strings.TrimSpace(prev.ActiveVersion)
+	}
+	return res, nil
+}
+
 // InstallPackage unpacks a .urtheme archive, verifies its Ed25519 signature
 // (unless allowUnsigned is true), evaluates Check 1 compatibility against core
 // contracts, and persists the theme and versioned package.
@@ -515,15 +579,59 @@ func (s *Service) ListThemes(ctx context.Context) ([]ThemeRecord, error) {
 	return recs, nil
 }
 
-// DeleteTheme removes a non-builtin theme and its packages/assignments.
+// DeleteTheme removes a non-builtin theme while preserving its platform options for reinstall.
 func (s *Service) DeleteTheme(ctx context.Context, themeID string) error {
+	return s.DeleteThemeWithOptions(ctx, themeID, false)
+}
+
+// DeleteThemeWithOptions removes a non-builtin theme, optionally purging preserved options.
+func (s *Service) DeleteThemeWithOptions(ctx context.Context, themeID string, purgeData bool) error {
 	if s == nil || s.store == nil {
 		return ErrNilStore
 	}
 	if IsBuiltinThemeID(themeID) {
 		return ErrBuiltinThemeImmutable
 	}
+	if ps, ok := s.store.(PreservedDeleteStore); ok {
+		return ps.DeleteThemeWithOptions(ctx, themeID, purgeData)
+	}
 	return s.store.DeleteTheme(ctx, themeID)
+}
+
+// ListThemePackages returns all stored .urtheme versions for themeID, newest first.
+func (s *Service) ListThemePackages(ctx context.Context, themeID string) ([]ThemePackageRecord, error) {
+	if s == nil || s.store == nil {
+		return nil, ErrNilStore
+	}
+	if strings.TrimSpace(themeID) == "" {
+		return nil, fmt.Errorf("%w: empty theme id", ErrInvalidManifest)
+	}
+	return s.store.ListThemePackages(ctx, themeID)
+}
+
+// RollbackTheme switches a theme's active version back to targetVersion from stored packages.
+func (s *Service) RollbackTheme(ctx context.Context, themeID, targetVersion string) (ThemeRecord, error) {
+	if s == nil || s.store == nil {
+		return ThemeRecord{}, ErrNilStore
+	}
+	themeID = strings.TrimSpace(themeID)
+	targetVersion = strings.TrimSpace(targetVersion)
+	if themeID == "" || targetVersion == "" {
+		return ThemeRecord{}, fmt.Errorf("%w: theme id and version are required", ErrInvalidManifest)
+	}
+	if IsBuiltinThemeID(themeID) {
+		return ThemeRecord{}, ErrBuiltinThemeImmutable
+	}
+	rs, ok := s.store.(RollbackStore)
+	if !ok {
+		return ThemeRecord{}, fmt.Errorf("theme: rollback is not supported by store")
+	}
+	rec, err := rs.RollbackTheme(ctx, themeID, targetVersion)
+	if err != nil {
+		return ThemeRecord{}, err
+	}
+	s.annotateWarningUntested(&rec)
+	return rec, nil
 }
 
 // SetThemeAutoUpdate updates a theme's auto_update preference.

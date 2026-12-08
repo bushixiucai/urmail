@@ -232,8 +232,8 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
           <Button variant="ghost" size="sm" asChild>
             <Link to="/console/plugins/sources">
               <ExternalLink className="h-3.5 w-3.5 mr-1.5" />
-              {t("appearance.catalog.manage_sources", {
-                defaultValue: "管理目录源",
+              {t("appearance.catalog.sources_and_publishers", {
+                defaultValue: "目录源与发布者",
               })}
             </Link>
           </Button>

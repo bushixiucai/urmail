@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Palette, Paintbrush, Store } from "lucide-react";
 import { useConsoleBreadcrumb } from "@/app/console-context";
@@ -19,6 +19,11 @@ export function AppearancePage() {
   const location = useLocation();
   const navigate = useNavigate();
 
+  const searchParams = new URLSearchParams(location.search);
+  const isCatalogRedirect =
+    location.pathname.endsWith("/themes") &&
+    searchParams.get("tab") === "catalog";
+
   const activeTab: AppearanceTab = location.pathname.endsWith("/catalog")
     ? "catalog"
     : "themes";
@@ -32,6 +37,10 @@ export function AppearancePage() {
   );
 
   const [galleryRefreshKey, setGalleryRefreshKey] = useState(0);
+
+  if (isCatalogRedirect) {
+    return <Navigate to="/console/appearance/catalog" replace />;
+  }
 
   const tabs: ConsoleTabItem<AppearanceTab>[] = [
     {

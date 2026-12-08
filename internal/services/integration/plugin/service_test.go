@@ -12,12 +12,19 @@ import (
 	"time"
 )
 
+type preservedPluginConfig struct {
+	configEncrypted string
+	domainScope     string
+	domainIDs       []int64
+}
+
 // memoryStore is a thread-safe in-memory Store + V2Store for unit tests.
 type memoryStore struct {
 	mu                sync.RWMutex
 	plugins           map[string]PluginRecord
 	platformConfigs   map[string]string
 	configsEncrypted  map[string]string
+	preservedConfigs  map[string]preservedPluginConfig
 	packages          map[string][]PackageRecord
 	trustedPublishers map[string]TrustedPublisherRecord
 	accountLinks      map[int64]AccountLinkRecord
@@ -37,6 +44,7 @@ func newMemoryStore() *memoryStore {
 		plugins:           make(map[string]PluginRecord),
 		platformConfigs:   make(map[string]string),
 		configsEncrypted:  make(map[string]string),
+		preservedConfigs:  make(map[string]preservedPluginConfig),
 		packages:          make(map[string][]PackageRecord),
 		trustedPublishers: make(map[string]TrustedPublisherRecord),
 		accountLinks:      make(map[int64]AccountLinkRecord),
@@ -91,14 +99,44 @@ func (m *memoryStore) ApprovePlugin(_ context.Context, pluginID string, approved
 	return p, nil
 }
 
-func (m *memoryStore) DeletePlugin(_ context.Context, pluginID string) error {
+func (m *memoryStore) DeletePlugin(ctx context.Context, pluginID string) error {
+	return m.DeletePluginWithOptions(ctx, pluginID, UninstallOptions{PurgeData: false})
+}
+
+func (m *memoryStore) DeletePluginWithOptions(_ context.Context, pluginID string, opts UninstallOptions) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.plugins[pluginID]; !ok {
+	p, ok := m.plugins[pluginID]
+	if !ok {
 		return ErrPluginNotFound
+	}
+	if !opts.PurgeData {
+		scope := p.DomainScope
+		if scope == "" {
+			scope = "all"
+		}
+		var ids []int64
+		if len(m.domainScopes[pluginID]) > 0 {
+			ids = append([]int64(nil), m.domainScopes[pluginID]...)
+		}
+		m.preservedConfigs[pluginID] = preservedPluginConfig{
+			configEncrypted: m.configsEncrypted[pluginID],
+			domainScope:     scope,
+			domainIDs:       ids,
+		}
+	} else {
+		delete(m.preservedConfigs, pluginID)
+		prefix := pluginID + "\x00"
+		for k := range m.kv {
+			if strings.HasPrefix(k, prefix) {
+				delete(m.kv, k)
+			}
+		}
 	}
 	delete(m.plugins, pluginID)
 	delete(m.platformConfigs, pluginID)
+	delete(m.configsEncrypted, pluginID)
+	delete(m.domainScopes, pluginID)
 	return nil
 }
 
@@ -258,6 +296,14 @@ func (m *memoryStore) SavePackage(_ context.Context, pkg PackageRecord) (Package
 			InstalledAt: pkg.InstalledAt,
 			Status:      "stopped",
 			AutoUpdate:  pkg.Publisher == OfficialPublisher,
+		}
+		if preserved, hasPreserved := m.preservedConfigs[pkg.PluginID]; hasPreserved {
+			m.configsEncrypted[pkg.PluginID] = preserved.configEncrypted
+			existing.DomainScope = preserved.domainScope
+			if preserved.domainScope == "selected" && len(preserved.domainIDs) > 0 {
+				m.domainScopes[pkg.PluginID] = append([]int64(nil), preserved.domainIDs...)
+			}
+			delete(m.preservedConfigs, pkg.PluginID)
 		}
 	}
 	existing.Version = pkg.Version
@@ -2129,5 +2175,86 @@ func TestInstallPackageInstallSourceAndRejectDowngrade(t *testing.T) {
 	rec, _ = svc.GetPlugin(ctx, "downgrade-plug")
 	if rec.InstallSource != "upload" {
 		t.Fatalf("InstallSource = %q, want upload", rec.InstallSource)
+	}
+}
+
+func TestUninstallPluginWithOptionsPreservedAndPurge(t *testing.T) {
+	store := newMemoryStore()
+	svc, err := NewService(store, &fakeBinder{})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	ctx := context.Background()
+
+	pub, priv, err := GeneratePublisherKeypair()
+	if err != nil {
+		t.Fatalf("GeneratePublisherKeypair: %v", err)
+	}
+	store.trustedPublishers["acme"] = TrustedPublisherRecord{Publisher: "acme", PublicKeyB64: pub}
+
+	archive, _, _, err := PackArchive(PackageArchive{
+		Manifest: Manifest{
+			SchemaVersion: 2,
+			ID:            "preserve-plug",
+			Version:       "1.0.0",
+			Name:          "Preserve Plug",
+			Publisher:     "acme",
+			ConfigSchema:  json.RawMessage(`{"type":"object"}`),
+		},
+		WasmBytes: []byte("\x00asm\x01\x00\x00\x00"),
+	}, priv)
+	if err != nil {
+		t.Fatalf("PackArchive: %v", err)
+	}
+	if _, err := svc.InstallPackageWithOptions(ctx, archive, InstallPackageOptions{AllowUnsigned: true}); err != nil {
+		t.Fatalf("InstallPackageWithOptions: %v", err)
+	}
+	if err := store.SetConfigEncryptedV2(ctx, "preserve-plug", "enc-secret"); err != nil {
+		t.Fatalf("SetConfigEncryptedV2: %v", err)
+	}
+	if err := store.KVPut(ctx, "preserve-plug", "k1", []byte("v1"), nil); err != nil {
+		t.Fatalf("KVPut: %v", err)
+	}
+	if _, err := store.SetPluginDomainScope(ctx, "preserve-plug", "selected", []int64{10, 20}); err != nil {
+		t.Fatalf("SetPluginDomainScope: %v", err)
+	}
+
+	// Uninstall with PurgeData=false preserves config, domain scope, and KV.
+	if err := svc.UninstallPluginWithOptions(ctx, "preserve-plug", UninstallOptions{PurgeData: false}); err != nil {
+		t.Fatalf("UninstallPluginWithOptions(false): %v", err)
+	}
+	if _, err := svc.GetPlugin(ctx, "preserve-plug"); !errors.Is(err, ErrPluginNotFound) {
+		t.Fatalf("expected ErrPluginNotFound after uninstall, got %v", err)
+	}
+	if kvRec, err := store.KVGet(ctx, "preserve-plug", "k1"); err != nil || string(kvRec.Value) != "v1" {
+		t.Fatalf("expected KV preserved, got %+v, err=%v", kvRec, err)
+	}
+
+	// Reinstall restores config and domain scope.
+	if _, err := svc.InstallPackageWithOptions(ctx, archive, InstallPackageOptions{AllowUnsigned: true}); err != nil {
+		t.Fatalf("reinstall: %v", err)
+	}
+	enc, err := store.GetConfigEncryptedV2(ctx, "preserve-plug")
+	if err != nil || enc != "enc-secret" {
+		t.Fatalf("expected restored config 'enc-secret', got %q, err=%v", enc, err)
+	}
+	scope, ids, err := store.GetPluginDomainScope(ctx, "preserve-plug")
+	if err != nil || scope != "selected" || len(ids) != 2 || ids[0] != 10 || ids[1] != 20 {
+		t.Fatalf("expected restored domain scope selected [10,20], got %q %v err=%v", scope, ids, err)
+	}
+
+	// Uninstall with PurgeData=true deletes KV and preserved config.
+	if err := svc.UninstallPluginWithOptions(ctx, "preserve-plug", UninstallOptions{PurgeData: true}); err != nil {
+		t.Fatalf("UninstallPluginWithOptions(true): %v", err)
+	}
+	if _, err := store.KVGet(ctx, "preserve-plug", "k1"); !errors.Is(err, ErrKVNotFound) {
+		t.Fatalf("expected ErrKVNotFound after purge, got %v", err)
+	}
+	if _, err := svc.InstallPackageWithOptions(ctx, archive, InstallPackageOptions{AllowUnsigned: true}); err != nil {
+		t.Fatalf("reinstall after purge: %v", err)
+	}
+	enc, _ = store.GetConfigEncryptedV2(ctx, "preserve-plug")
+	if enc != "" {
+		t.Fatalf("expected empty config after purge, got %q", enc)
 	}
 }

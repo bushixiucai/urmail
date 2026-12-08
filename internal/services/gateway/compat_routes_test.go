@@ -1224,6 +1224,23 @@ func (m *memThemeCompatStore) DeleteTheme(_ context.Context, themeID string) err
 	return nil
 }
 
+func (m *memThemeCompatStore) RollbackTheme(_ context.Context, themeID, targetVersion string) (theme.ThemeRecord, error) {
+	rec, ok := m.themes[themeID]
+	if !ok {
+		return theme.ThemeRecord{}, theme.ErrThemeNotFound
+	}
+	for _, pkg := range m.packages[themeID] {
+		if pkg.Version == targetVersion {
+			rec.ActiveVersion = pkg.Version
+			rec.Publisher = pkg.Publisher
+			rec.Manifest = pkg.Manifest
+			m.themes[themeID] = rec
+			return rec, nil
+		}
+	}
+	return theme.ThemeRecord{}, theme.ErrPackageNotFound
+}
+
 func (m *memThemeCompatStore) SetThemeCompatState(_ context.Context, themeID, status string, incompatibleReason *contracts.CompatibilityReport, checkedCoreVersion string, wasActiveBeforeIncompat bool) (theme.ThemeRecord, error) {
 	rec, ok := m.themes[themeID]
 	if !ok {
@@ -2193,5 +2210,236 @@ func TestCatalogSyncAllAndDowngradeGuard(t *testing.T) {
 	}
 	if !bytes.Contains(wV1.Body.Bytes(), []byte("DOWNGRADE_NOT_ALLOWED")) {
 		t.Fatalf("expected DOWNGRADE_NOT_ALLOWED in body, got %s", wV1.Body.String())
+	}
+}
+
+func TestExtensionInspectAutoEnableRollbackAndPurgeRoutes(t *testing.T) {
+	ctx := context.Background()
+	pubB64, privKey, err := plugin.GeneratePublisherKeypair()
+	if err != nil {
+		t.Fatalf("GeneratePublisherKeypair: %v", err)
+	}
+
+	pStore := &compatMemPluginStore{
+		memPluginStore: &memPluginStore{
+			tenants: make(map[string]plugin.TenantPluginRecord),
+			plugins: make(map[string]plugin.PluginRecord),
+		},
+		packages: make(map[string][]plugin.PackageRecord),
+		publishers: map[string]plugin.TrustedPublisherRecord{
+			"acme": {Publisher: "acme", PublicKeyB64: pubB64},
+		},
+		safeModeStages: make(map[string]plugin.HookStageSafeModeRecord),
+	}
+	pSvc, err := plugin.NewService(pStore, memPluginBinder{})
+	if err != nil {
+		t.Fatalf("plugin.NewService: %v", err)
+	}
+	pSvc.SetCoreVersion("1.0.0")
+
+	tStore := newMemThemeCompatStore()
+	tStore.publishers["acme"] = theme.TrustedPublisherRecord{Publisher: "acme", PublicKeyB64: pubB64}
+	tSvc := theme.NewService(tStore)
+	tSvc.SetCoreVersion("1.0.0")
+
+	plugBytes, _, _, err := plugin.PackArchive(plugin.PackageArchive{
+		Manifest: plugin.Manifest{
+			SchemaVersion: 3,
+			ID:            "inspect-plug",
+			Name:          "Inspect Plug",
+			Version:       "1.0.0",
+			Publisher:     "acme",
+			Scopes:        []string{"mail:read", "mail:send"},
+			AllowedHosts:  []string{"api.example.com"},
+			Compatibility: &plugin.CompatibilityManifest{
+				HostABI:       "^2.0.0",
+				HostAPI:       "^1.0.0",
+				UrmailVersion: "^1.0.0",
+			},
+			ConfigSchema: json.RawMessage(`{"type":"object"}`),
+		},
+		WasmBytes: []byte("\x00asm\x01\x00\x00\x00"),
+	}, privKey)
+	if err != nil {
+		t.Fatalf("PackArchive plugin: %v", err)
+	}
+
+	themeV1 := buildCompatThemeArchive(t, theme.ThemeManifest{
+		SchemaVersion: 1,
+		Kind:          "theme",
+		ID:            "inspect-theme",
+		Name:          "Inspect Theme",
+		Version:       "1.0.0",
+		ThemeType:     theme.ThemeTypeSkin,
+		Publisher:     "acme",
+		Entry:         "theme.css",
+		Compatibility: &theme.ThemeCompatibilityManifest{
+			UrmailVersion: "^1.0.0",
+			WebmailAPI:    "^1.0.0",
+			ThemeSDK:      "^1.0.0",
+		},
+	}, privKey)
+	themeV2 := buildCompatThemeArchive(t, theme.ThemeManifest{
+		SchemaVersion: 1,
+		Kind:          "theme",
+		ID:            "inspect-theme",
+		Name:          "Inspect Theme",
+		Version:       "2.0.0",
+		ThemeType:     theme.ThemeTypeSkin,
+		Publisher:     "acme",
+		Entry:         "theme.css",
+		Compatibility: &theme.ThemeCompatibilityManifest{
+			UrmailVersion: "^1.0.0",
+			WebmailAPI:    "^1.0.0",
+			ThemeSDK:      "^1.0.0",
+		},
+	}, privKey)
+
+	svc, err := New(Options{
+		CoreVersion: "1.0.0",
+		OpenAPI: &OpenAPIDeps{
+			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
+				return &principal.Principal{
+					UserID:       1,
+					TenantID:     1,
+					Role:         "platform_admin",
+					IsSuperAdmin: true,
+					AuthType:     principal.AuthTypeSession,
+					Scopes:       []string{"plugins:read", "plugins:write", "appearance:read", "appearance:write"},
+				}, nil
+			},
+			StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
+				if tok == "valid" {
+					return "totp", nil
+				}
+				return "", errors.New("invalid step-up")
+			},
+			Plugins:    pSvc,
+			Themes:     tSvc,
+			ThemeStore: tStore,
+		},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+
+	// 1. POST /plugins/inspect (no Step-Up required)
+	inspBody, _ := json.Marshal(map[string]any{"package_b64": base64.StdEncoding.EncodeToString(plugBytes)})
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/plugins/inspect", bytes.NewReader(inspBody))
+	req.Header.Set("Authorization", "Bearer tok")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /plugins/inspect = %d: %s", w.Code, w.Body.String())
+	}
+	var pInsp plugin.InspectResult
+	if err := json.Unmarshal(w.Body.Bytes(), &pInsp); err != nil {
+		t.Fatalf("unmarshal plugin inspect: %v", err)
+	}
+	if !pInsp.SignatureValid || !pInsp.PublisherTrusted || !pInsp.Compatibility.Compatible || pInsp.Manifest.ID != "inspect-plug" {
+		t.Fatalf("unexpected plugin inspect result: %+v", pInsp)
+	}
+	if len(pInsp.HighRiskScopes) == 0 {
+		t.Fatalf("expected high_risk_scopes populated, got %+v", pInsp.HighRiskScopes)
+	}
+
+	// 2. POST /themes/inspect (no Step-Up required)
+	tInspBody, _ := json.Marshal(map[string]any{"package_b64": base64.StdEncoding.EncodeToString(themeV1)})
+	req = httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/themes/inspect", bytes.NewReader(tInspBody))
+	req.Header.Set("Authorization", "Bearer tok")
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /themes/inspect = %d: %s", w.Code, w.Body.String())
+	}
+	var tInsp theme.InspectResult
+	if err := json.Unmarshal(w.Body.Bytes(), &tInsp); err != nil {
+		t.Fatalf("unmarshal theme inspect: %v", err)
+	}
+	if !tInsp.SignatureValid || !tInsp.PublisherTrusted || !tInsp.Compatibility.Compatible || tInsp.Manifest.ID != "inspect-theme" {
+		t.Fatalf("unexpected theme inspect result: %+v", tInsp)
+	}
+
+	// 3. POST /plugins with auto_enable: true (single Step-Up)
+	uploadAutoBody, _ := json.Marshal(map[string]any{
+		"package_b64":     base64.StdEncoding.EncodeToString(plugBytes),
+		"auto_enable":     true,
+		"approved_scopes": []string{"mail:read"},
+		"approved_hosts":  []string{"api.example.com"},
+	})
+	req = httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/plugins", bytes.NewReader(uploadAutoBody))
+	req.Header.Set("Authorization", "Bearer tok")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-UrMail-Step-Up", "valid")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("POST /plugins auto_enable = %d: %s", w.Code, w.Body.String())
+	}
+	var uploadResp struct {
+		Plugin  plugin.PluginRecord `json:"plugin"`
+		Enabled bool                `json:"enabled"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &uploadResp); err != nil {
+		t.Fatalf("unmarshal uploadResp: %v", err)
+	}
+	if !uploadResp.Enabled || !uploadResp.Plugin.Enabled {
+		t.Fatalf("expected plugin auto-enabled, got %+v", uploadResp)
+	}
+
+	// 4. Upload two theme versions, list packages, and rollback
+	for _, b := range [][]byte{themeV1, themeV2} {
+		tb, _ := json.Marshal(map[string]any{"package_b64": base64.StdEncoding.EncodeToString(b)})
+		req = httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/themes", bytes.NewReader(tb))
+		req.Header.Set("Authorization", "Bearer tok")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-UrMail-Step-Up", "valid")
+		w = httptest.NewRecorder()
+		svc.Router().ServeHTTP(w, req)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("POST /themes = %d: %s", w.Code, w.Body.String())
+		}
+	}
+	req = httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/open/v1/themes/inspect-theme/packages", nil)
+	req.Header.Set("Authorization", "Bearer tok")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /themes/inspect-theme/packages = %d: %s", w.Code, w.Body.String())
+	}
+
+	rbBody, _ := json.Marshal(map[string]any{"version": "1.0.0"})
+	req = httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/themes/inspect-theme/rollback", bytes.NewReader(rbBody))
+	req.Header.Set("Authorization", "Bearer tok")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-UrMail-Step-Up", "valid")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /themes/inspect-theme/rollback = %d: %s", w.Code, w.Body.String())
+	}
+	if tStore.themes["inspect-theme"].ActiveVersion != "1.0.0" {
+		t.Fatalf("expected rolled back version 1.0.0, got %s", tStore.themes["inspect-theme"].ActiveVersion)
+	}
+
+	// 5. DELETE with purge_data=true
+	req = httptest.NewRequestWithContext(ctx, http.MethodDelete, "/api/open/v1/plugins/inspect-plug?purge_data=true", nil)
+	req.Header.Set("Authorization", "Bearer tok")
+	req.Header.Set("X-UrMail-Step-Up", "valid")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("DELETE /plugins/inspect-plug?purge_data=true = %d: %s", w.Code, w.Body.String())
+	}
+
+	req = httptest.NewRequestWithContext(ctx, http.MethodDelete, "/api/open/v1/themes/inspect-theme?purge_data=true", nil)
+	req.Header.Set("Authorization", "Bearer tok")
+	req.Header.Set("X-UrMail-Step-Up", "valid")
+	w = httptest.NewRecorder()
+	svc.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("DELETE /themes/inspect-theme?purge_data=true = %d: %s", w.Code, w.Body.String())
 	}
 }

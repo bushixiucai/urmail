@@ -27,7 +27,11 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore {
 	return &PGStore{pool: pool}
 }
 
-var _ Store = (*PGStore)(nil)
+var (
+	_ Store                = (*PGStore)(nil)
+	_ PreservedDeleteStore = (*PGStore)(nil)
+	_ RollbackStore        = (*PGStore)(nil)
+)
 
 const themeSelectColumns = `id,
 		theme_type,
@@ -169,6 +173,11 @@ func (s *PGStore) SaveThemePackage(ctx context.Context, pkg ThemePackageRecord, 
 		return ThemePackageRecord{}, fmt.Errorf("theme: unmarshal manifest: %w", err)
 	}
 
+	var existed bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM integration.themes WHERE id = $1)`, pkg.ThemeID).Scan(&existed); err != nil {
+		return ThemePackageRecord{}, err
+	}
+
 	autoUpdateDefault := pkg.Publisher == OfficialPublisher
 	installSource := strings.TrimSpace(pkg.InstallSource)
 	if installSource == "" {
@@ -194,6 +203,36 @@ func (s *PGStore) SaveThemePackage(ctx context.Context, pkg ThemePackageRecord, 
 		pkg.ThemeID, pkg.Manifest.ThemeType, pkg.Version, pkg.Publisher, manifestBytes, autoUpdateDefault, installSource, checkedCoreVersion, installedAt,
 	); err != nil {
 		return ThemePackageRecord{}, err
+	}
+
+	if !existed {
+		var preservedOptions []byte
+		err := tx.QueryRow(ctx,
+			`SELECT options_json FROM integration.theme_preserved_options WHERE theme_id = $1`,
+			pkg.ThemeID,
+		).Scan(&preservedOptions)
+		if err == nil {
+			if len(preservedOptions) > 0 && string(preservedOptions) != "{}" {
+				if _, err := tx.Exec(ctx,
+					`INSERT INTO integration.theme_options (scope, domain_id, theme_id, options, updated_at)
+					 VALUES ('platform', NULL, $1, $2, now())
+					 ON CONFLICT (scope, theme_id) WHERE scope = 'platform' DO UPDATE SET
+					   options = EXCLUDED.options,
+					   updated_at = now()`,
+					pkg.ThemeID, preservedOptions,
+				); err != nil {
+					return ThemePackageRecord{}, err
+				}
+			}
+			if _, err := tx.Exec(ctx,
+				`DELETE FROM integration.theme_preserved_options WHERE theme_id = $1`,
+				pkg.ThemeID,
+			); err != nil {
+				return ThemePackageRecord{}, err
+			}
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return ThemePackageRecord{}, err
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -308,8 +347,14 @@ func (s *PGStore) ListThemes(ctx context.Context) ([]ThemeRecord, error) {
 	return out, rows.Err()
 }
 
-// DeleteTheme removes a non-builtin theme, its assignments, and its stored packages.
+// DeleteTheme removes a non-builtin theme while preserving its platform options for reinstall.
 func (s *PGStore) DeleteTheme(ctx context.Context, themeID string) error {
+	return s.DeleteThemeWithOptions(ctx, themeID, false)
+}
+
+// DeleteThemeWithOptions removes a non-builtin theme, its assignments, and its stored packages,
+// optionally purging preserved options when purgeData is true.
+func (s *PGStore) DeleteThemeWithOptions(ctx context.Context, themeID string, purgeData bool) error {
 	if err := s.checkPool(); err != nil {
 		return err
 	}
@@ -335,6 +380,33 @@ func (s *PGStore) DeleteTheme(ctx context.Context, themeID string) error {
 		return ErrBuiltinThemeImmutable
 	}
 
+	if !purgeData {
+		var optionsJSON []byte
+		err := tx.QueryRow(ctx,
+			`SELECT options FROM integration.theme_options WHERE scope = 'platform' AND theme_id = $1`,
+			themeID,
+		).Scan(&optionsJSON)
+		if errors.Is(err, pgx.ErrNoRows) {
+			optionsJSON = []byte("{}")
+		} else if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO integration.theme_preserved_options (theme_id, options_json, saved_at)
+			 VALUES ($1, $2, now())
+			 ON CONFLICT (theme_id) DO UPDATE SET
+			   options_json = EXCLUDED.options_json,
+			   saved_at = now()`,
+			themeID, optionsJSON,
+		); err != nil {
+			return err
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `DELETE FROM integration.theme_preserved_options WHERE theme_id = $1`, themeID); err != nil {
+			return err
+		}
+	}
+
 	if _, err := tx.Exec(ctx,
 		`UPDATE integration.appearance_settings
 		 SET theme_id = CASE WHEN theme_id = $1 THEN 'builtin-vellum' ELSE theme_id END,
@@ -352,6 +424,81 @@ func (s *PGStore) DeleteTheme(ctx context.Context, themeID string) error {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// RollbackTheme switches a theme's active version back to targetVersion from integration.theme_packages.
+func (s *PGStore) RollbackTheme(ctx context.Context, themeID, targetVersion string) (ThemeRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return ThemeRecord{}, err
+	}
+	if IsBuiltinThemeID(themeID) {
+		return ThemeRecord{}, ErrBuiltinThemeImmutable
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ThemeRecord{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var isBuiltin bool
+	err = tx.QueryRow(ctx, `SELECT is_builtin FROM integration.themes WHERE id = $1 FOR UPDATE`, themeID).Scan(&isBuiltin)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ThemeRecord{}, ErrThemeNotFound
+	}
+	if err != nil {
+		return ThemeRecord{}, err
+	}
+	if isBuiltin {
+		return ThemeRecord{}, ErrBuiltinThemeImmutable
+	}
+
+	var publisher string
+	var manifestBytes []byte
+	err = tx.QueryRow(ctx,
+		`SELECT publisher, manifest
+		 FROM integration.theme_packages
+		 WHERE theme_id = $1 AND version = $2`,
+		themeID, targetVersion,
+	).Scan(&publisher, &manifestBytes)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ThemeRecord{}, ErrPackageNotFound
+	}
+	if err != nil {
+		return ThemeRecord{}, err
+	}
+
+	var manifest ThemeManifest
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		return ThemeRecord{}, fmt.Errorf("theme: unmarshal manifest: %w", err)
+	}
+
+	rec, err := scanThemeRecord(tx.QueryRow(ctx,
+		`UPDATE integration.themes
+		 SET active_version = $2,
+		     publisher = $3,
+		     manifest = $4,
+		     theme_type = COALESCE(NULLIF($5, ''), theme_type),
+		     status = CASE
+		       WHEN status = 'disabled_incompatible' THEN 'stopped'
+		       ELSE status
+		     END,
+		     incompatible_reason = NULL,
+		     updated_at = now()
+		 WHERE id = $1
+		 RETURNING `+themeSelectColumns,
+		themeID, targetVersion, publisher, manifestBytes, manifest.ThemeType,
+	))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ThemeRecord{}, ErrThemeNotFound
+	}
+	if err != nil {
+		return ThemeRecord{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ThemeRecord{}, err
+	}
+	return rec, nil
 }
 
 // DeleteStaleBuiltinTheme removes a retired built-in theme (not in builtinThemeRegistry)

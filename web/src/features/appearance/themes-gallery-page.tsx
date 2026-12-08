@@ -38,6 +38,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -53,8 +54,10 @@ import { toast } from "@/components/ui/toast";
 import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
 import { getInstallSourceI18nKey } from "@/features/plugins/types";
 import {
+  deleteTheme,
   dismissAppearanceMigrationReport,
   getAppearanceSettings,
+  inspectThemePackage,
   listAppearanceMigrationReports,
   listAppearanceThemes,
   publishAppearance,
@@ -65,6 +68,7 @@ import type {
   AppearanceMigrationReport,
   AppearanceThemeSummary,
   PreviewFrameSnapshot,
+  ThemeInspectResult,
 } from "./types";
 
 interface DomainOption {
@@ -84,9 +88,9 @@ interface FailedContract {
 }
 
 type GalleryStepUpTarget =
-  | { kind: "upload"; file: File }
+  | { kind: "upload"; file: File; packageB64?: string }
   | { kind: "activate"; theme: AppearanceThemeSummary }
-  | { kind: "delete"; theme: AppearanceThemeSummary };
+  | { kind: "delete"; theme: AppearanceThemeSummary; purgeData: boolean };
 
 function encodeArrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -183,11 +187,23 @@ export function ThemesGalleryPage() {
   // Upload .urtheme dialog
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadPackageB64, setUploadPackageB64] = useState<string | null>(null);
+  const [uploadDragging, setUploadDragging] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
+  const [inspectResult, setInspectResult] = useState<ThemeInspectResult | null>(
+    null,
+  );
+  const [inspectError, setInspectError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadIncompatible, setUploadIncompatible] = useState<{
     message: string;
     failedContracts: FailedContract[];
   } | null>(null);
+
+  // Delete confirmation dialog
+  const [deleteTarget, setDeleteTarget] =
+    useState<AppearanceThemeSummary | null>(null);
+  const [deletePurgeData, setDeletePurgeData] = useState(false);
 
   // Step-up dialog
   const [stepUpAction, setStepUpAction] = useState<GalleryStepUpTarget | null>(
@@ -351,13 +367,45 @@ export function ThemesGalleryPage() {
     void activatePlatformTheme(theme);
   };
 
+  const resetUploadDialogState = () => {
+    setUploadFile(null);
+    setUploadPackageB64(null);
+    setUploadDragging(false);
+    setInspecting(false);
+    setInspectResult(null);
+    setInspectError(null);
+  };
+
+  const handleSelectUploadFile = async (file: File | null) => {
+    setUploadFile(file);
+    setUploadPackageB64(null);
+    setInspectResult(null);
+    setInspectError(null);
+    if (!file) return;
+
+    setInspecting(true);
+    try {
+      const b64 = encodeArrayBufferToBase64(await file.arrayBuffer());
+      setUploadPackageB64(b64);
+      const result = await inspectThemePackage(b64);
+      if (result && result.id) {
+        setInspectResult(result);
+      }
+    } catch (err: unknown) {
+      setInspectError(errorMessage(err));
+    } finally {
+      setInspecting(false);
+    }
+  };
+
   const handleUploadSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!uploadFile) return;
     const file = uploadFile;
+    const b64 = uploadPackageB64 ?? undefined;
     setUploadOpen(false);
-    setUploadFile(null);
-    setStepUpAction({ kind: "upload", file });
+    resetUploadDialogState();
+    setStepUpAction({ kind: "upload", file, packageB64: b64 });
   };
 
   const handleStepUpVerified = async (stepUpToken: string) => {
@@ -369,9 +417,9 @@ export function ThemesGalleryPage() {
       setUploading(true);
       setUploadIncompatible(null);
       try {
-        const packageB64 = encodeArrayBufferToBase64(
-          await action.file.arrayBuffer(),
-        );
+        const packageB64 =
+          action.packageB64 ??
+          encodeArrayBufferToBase64(await action.file.arrayBuffer());
         await request("/api/open/v1/themes", {
           method: "POST",
           headers: { "X-UrMail-Step-Up": stepUpToken },
@@ -420,13 +468,7 @@ export function ThemesGalleryPage() {
 
     if (action.kind === "delete") {
       try {
-        await request(
-          `/api/open/v1/themes/${encodeURIComponent(action.theme.id)}`,
-          {
-            method: "DELETE",
-            headers: { "X-UrMail-Step-Up": stepUpToken },
-          },
-        );
+        await deleteTheme(action.theme.id, stepUpToken, action.purgeData);
         toast.success(
           t("appearance.gallery.delete_succeeded", {
             defaultValue: "Theme deleted",
@@ -892,9 +934,10 @@ export function ThemesGalleryPage() {
                         size="sm"
                         variant="ghost"
                         className="h-7 w-7 p-0 text-destructive hover:text-destructive"
-                        onClick={() =>
-                          setStepUpAction({ kind: "delete", theme })
-                        }
+                        onClick={() => {
+                          setDeletePurgeData(false);
+                          setDeleteTarget(theme);
+                        }}
                         aria-label={t("appearance.gallery.delete_aria", {
                           defaultValue: "Delete {{id}}",
                           id: theme.id,
@@ -936,10 +979,10 @@ export function ThemesGalleryPage() {
         open={uploadOpen}
         onOpenChange={(open) => {
           setUploadOpen(open);
-          if (!open) setUploadFile(null);
+          if (!open) resetUploadDialogState();
         }}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>
               {t("appearance.gallery.upload_dialog_title", {
@@ -954,37 +997,173 @@ export function ThemesGalleryPage() {
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleUploadSubmit} className="space-y-4">
-            <div className="space-y-1.5">
+            <div
+              data-testid="upload-theme-dropzone"
+              onDragOver={(e) => {
+                e.preventDefault();
+                setUploadDragging(true);
+              }}
+              onDragLeave={(e) => {
+                e.preventDefault();
+                setUploadDragging(false);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setUploadDragging(false);
+                const dropped = e.dataTransfer?.files?.[0] ?? null;
+                if (dropped) {
+                  void handleSelectUploadFile(dropped);
+                }
+              }}
+              className={`rounded-lg border-2 border-dashed p-4 transition-colors space-y-2 ${
+                uploadDragging
+                  ? "border-primary bg-primary/5"
+                  : "border-border bg-muted/20"
+              }`}
+            >
               <label
                 htmlFor="appearance-urtheme-file"
-                className="text-xs font-medium"
+                className="text-xs font-medium block"
               >
                 {t("appearance.gallery.upload_file_label", {
                   defaultValue: "Theme package (.urtheme)",
                 })}
               </label>
+              <p className="text-xs text-muted-foreground">
+                {t("appearance.gallery.upload_drop_hint", {
+                  defaultValue: "拖拽 .urtheme 文件到此处，或点击下方选择文件。",
+                })}
+              </p>
               <Input
                 id="appearance-urtheme-file"
                 type="file"
                 accept=".urtheme"
-                onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
+                onChange={(e) =>
+                  void handleSelectUploadFile(e.target.files?.[0] ?? null)
+                }
                 required
               />
             </div>
+
+            {inspecting && (
+              <div
+                className="rounded-lg border bg-muted/20 p-3 text-xs text-muted-foreground"
+                data-testid="upload-theme-inspecting"
+              >
+                {t("appearance.gallery.upload_inspecting", {
+                  defaultValue: "正在解析主题包签名与兼容性…",
+                })}
+              </div>
+            )}
+
+            {inspectError && (
+              <div
+                className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+                data-testid="upload-theme-inspect-error"
+              >
+                {inspectError}
+              </div>
+            )}
+
+            {inspectResult && (
+              <div
+                className="rounded-lg border bg-muted/20 p-3.5 text-xs space-y-2"
+                data-testid="upload-theme-inspect-preview"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-semibold text-sm truncate">
+                    {inspectResult.name ||
+                      inspectResult.manifest?.name ||
+                      inspectResult.id}
+                  </div>
+                  <span className="font-mono text-muted-foreground shrink-0">
+                    v{inspectResult.version}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-muted-foreground">
+                  <div>
+                    <span>
+                      {t("appearance.detail.publisher", {
+                        defaultValue: "Publisher",
+                      })}
+                      :{" "}
+                    </span>
+                    <span className="text-foreground font-medium">
+                      {inspectResult.publisher || "—"}
+                    </span>
+                  </div>
+                  <div>
+                    <span>ID: </span>
+                    <span className="font-mono text-foreground">
+                      {inspectResult.id}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <Badge
+                    variant={
+                      inspectResult.trusted || inspectResult.signed
+                        ? "success"
+                        : "warning"
+                    }
+                    className="text-[11px]"
+                  >
+                    {inspectResult.trusted
+                      ? t("appearance.gallery.inspect_trusted", {
+                          defaultValue: "已签名 · 受信任发布者",
+                        })
+                      : inspectResult.signed
+                        ? t("appearance.gallery.inspect_signed", {
+                            defaultValue: "已签名",
+                          })
+                        : t("appearance.gallery.inspect_unsigned", {
+                            defaultValue: "未签名 / 未受信任",
+                          })}
+                  </Badge>
+                  <Badge
+                    variant={
+                      inspectResult.compatible === false
+                        ? "destructive"
+                        : "secondary"
+                    }
+                    className="text-[11px]"
+                  >
+                    {inspectResult.compatible === false
+                      ? t("appearance.badge.incompatible", {
+                          defaultValue: "Incompatible",
+                        })
+                      : t("appearance.catalog.compatible", {
+                          defaultValue: "兼容",
+                        })}
+                  </Badge>
+                </div>
+                {inspectResult.compatibility_reason && (
+                  <div className="text-destructive">
+                    {inspectResult.compatibility_reason}
+                  </div>
+                )}
+              </div>
+            )}
+
             <DialogFooter>
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => {
                   setUploadOpen(false);
-                  setUploadFile(null);
+                  resetUploadDialogState();
                 }}
               >
                 {t("action.cancel", { defaultValue: "Cancel" })}
               </Button>
               <Button
                 type="submit"
-                disabled={!uploadFile || uploading}
+                disabled={
+                  !uploadFile ||
+                  uploading ||
+                  inspecting ||
+                  inspectResult?.compatible === false
+                }
                 data-testid="upload-theme-submit-btn"
               >
                 {t("appearance.gallery.upload_submit", {
@@ -993,6 +1172,83 @@ export function ThemesGalleryPage() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Confirmation Dialog */}
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleteTarget(null);
+            setDeletePurgeData(false);
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {t("appearance.gallery.delete_dialog_title", {
+                defaultValue: "删除主题",
+              })}
+            </DialogTitle>
+            <DialogDescription>
+              {t("appearance.gallery.delete_dialog_desc", {
+                defaultValue:
+                  "确定要删除主题 {{name}} 吗？此操作无法撤销。",
+                name: deleteTarget ? getThemeName(deleteTarget) : "",
+              })}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex items-start gap-2.5 rounded-lg border bg-muted/20 p-3">
+            <Checkbox
+              id="delete-theme-purge-data"
+              checked={deletePurgeData}
+              onCheckedChange={(checked) =>
+                setDeletePurgeData(checked === true)
+              }
+              data-testid="delete-theme-purge-checkbox"
+            />
+            <label
+              htmlFor="delete-theme-purge-data"
+              className="text-xs leading-relaxed cursor-pointer select-none"
+            >
+              {t("appearance.gallery.delete_purge_data_label", {
+                defaultValue: "同时彻底清除该主题已保存的自定义选项",
+              })}
+            </label>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setDeleteTarget(null);
+                setDeletePurgeData(false);
+              }}
+            >
+              {t("action.cancel", { defaultValue: "Cancel" })}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              data-testid="delete-theme-confirm-btn"
+              onClick={() => {
+                if (!deleteTarget) return;
+                const target = deleteTarget;
+                const purge = deletePurgeData;
+                setDeleteTarget(null);
+                setDeletePurgeData(false);
+                setStepUpAction({
+                  kind: "delete",
+                  theme: target,
+                  purgeData: purge,
+                });
+              }}
+            >
+              {t("action.delete", { defaultValue: "删除" })}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

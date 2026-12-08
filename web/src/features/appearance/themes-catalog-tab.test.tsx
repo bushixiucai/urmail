@@ -6,7 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { AppearancePage } from "./appearance-page";
 import { request } from "@/lib/api/client";
 
@@ -234,7 +234,7 @@ describe("AppearancePage & ThemesCatalogTab", () => {
     fireEvent.click(screen.getByRole("tab", { name: "主题目录" }));
 
     expect(await screen.findByText("Tokyo Night")).toBeTruthy();
-    const sourcesLink = screen.getByRole("link", { name: "管理目录源" });
+    const sourcesLink = screen.getByRole("link", { name: "目录源与发布者" });
     expect(sourcesLink.getAttribute("href")).toBe("/console/plugins/sources");
     expect(screen.getByText("v1.2.0")).toBeTruthy();
     expect(screen.getAllByText("urmail-official").length).toBeGreaterThan(0);
@@ -284,5 +284,34 @@ describe("AppearancePage & ThemesCatalogTab", () => {
         expect.objectContaining({ method: "POST" }),
       );
     });
+  });
+
+  it("redirects /console/appearance/themes?tab=catalog to /console/appearance/catalog", async () => {
+    mockedRequest.mockImplementation(async (url: string) => {
+      if (url === "/api/open/v1/catalog/entries?kind=theme") {
+        return { entries: [] };
+      }
+      if (url === "/api/v1/console/appearance/themes") {
+        return { themes: [], assignments: [] };
+      }
+      return {};
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/console/appearance/themes?tab=catalog"]}>
+        <Routes>
+          <Route
+            path="/console/appearance/themes"
+            element={<AppearancePage />}
+          />
+          <Route
+            path="/console/appearance/catalog"
+            element={<AppearancePage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("官方与订阅主题目录")).toBeTruthy();
   });
 });

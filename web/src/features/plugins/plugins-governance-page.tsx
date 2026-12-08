@@ -27,6 +27,7 @@ import type {
   UpgradePreflightItem,
   UpgradePreflightReport,
 } from "./types";
+import { PluginsGovernanceTabs } from "./plugins-governance-tabs";
 
 export function PluginsGovernancePage() {
   const { t } = useTranslation();
@@ -111,6 +112,8 @@ export function PluginsGovernancePage() {
             "Manage default capability providers and run core upgrade pre-flight compatibility checks across plugins and themes.",
         })}
       />
+
+      <PluginsGovernanceTabs active="governance" />
 
       {/* Capability Providers */}
       <section className="space-y-4">

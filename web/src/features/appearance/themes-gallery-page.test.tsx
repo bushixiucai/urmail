@@ -317,4 +317,175 @@ describe("ThemesGalleryPage", () => {
       expect(screen.queryByTestId("appearance-migration-banner")).toBeNull();
     });
   });
+
+  it("shows version history in ThemeDetailDrawer and rolls back via StepUpDialog", async () => {
+    mockedRequest.mockImplementation(
+      async (path: string, init?: { method?: string }) => {
+        if (path === "/api/v1/console/appearance/themes") {
+          return {
+            themes: sampleThemes,
+            assignments: [{ scope: "platform", theme_id: "builtin-vellum" }],
+          };
+        }
+        if (path === "/api/v1/console/appearance/migration-reports") {
+          return { reports: [] };
+        }
+        if (path === "/api/open/v1/themes/ocean-skin/packages") {
+          return {
+            packages: [
+              {
+                id: 2,
+                theme_id: "ocean-skin",
+                version: "1.2.0",
+                digest: "sha256:new",
+                installed_at: "2026-12-08T08:00:00Z",
+              },
+              {
+                id: 1,
+                theme_id: "ocean-skin",
+                version: "1.1.0",
+                digest: "sha256:old",
+                installed_at: "2026-12-07T08:00:00Z",
+              },
+            ],
+          };
+        }
+        if (path === "/api/v1/auth/mfa/status") {
+          return { mfa_enabled: true, telegram_push_available: false };
+        }
+        if (path === "/api/v1/auth/step-up" && init?.method === "POST") {
+          return { step_up_token: "step-up-rb-1", auth_method: "totp" };
+        }
+        if (
+          path === "/api/open/v1/themes/ocean-skin/rollback" &&
+          init?.method === "POST"
+        ) {
+          return { ok: true };
+        }
+        return {};
+      },
+    );
+
+    render(
+      <MemoryRouter>
+        <ThemesGalleryPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("theme-details-btn-ocean-skin")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("theme-details-btn-ocean-skin"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("theme-rollback-btn-1.1.0")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("theme-rollback-btn-1.1.0"));
+
+    const totpInput = await screen.findByPlaceholderText("123456");
+    fireEvent.change(totpInput, { target: { value: "654321" } });
+    fireEvent.submit(totpInput.closest("form")!);
+
+    await waitFor(() => {
+      expect(mockedRequest).toHaveBeenCalledWith(
+        "/api/open/v1/themes/ocean-skin/rollback",
+        expect.objectContaining({
+          method: "POST",
+          headers: { "X-UrMail-Step-Up": "step-up-rb-1" },
+          body: { version: "1.1.0" },
+        }),
+      );
+    });
+  });
+
+  it("inspects .urtheme package before upload and supports delete purge_data checkbox", async () => {
+    mockedRequest.mockImplementation(
+      async (path: string, init?: { method?: string }) => {
+        if (path === "/api/v1/console/appearance/themes") {
+          return {
+            themes: sampleThemes,
+            assignments: [{ scope: "platform", theme_id: "builtin-vellum" }],
+          };
+        }
+        if (path === "/api/v1/console/appearance/migration-reports") {
+          return { reports: [] };
+        }
+        if (path === "/api/open/v1/themes/inspect" && init?.method === "POST") {
+          return {
+            id: "nordic-skin",
+            name: "Nordic Skin",
+            version: "1.5.0",
+            publisher: "urmail-official",
+            signed: true,
+            trusted: true,
+            compatible: true,
+          };
+        }
+        if (path === "/api/v1/auth/mfa/status") {
+          return { mfa_enabled: true, telegram_push_available: false };
+        }
+        if (path === "/api/v1/auth/step-up" && init?.method === "POST") {
+          return { step_up_token: "step-up-del-1", auth_method: "totp" };
+        }
+        return {};
+      },
+    );
+
+    render(
+      <MemoryRouter>
+        <ThemesGalleryPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("upload-theme-btn")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("upload-theme-btn"));
+
+    const fileInput = await screen.findByLabelText("Theme package (.urtheme)");
+    const fakeFile = new File(["PK\x03\x04nordic"], "nordic.urtheme", {
+      type: "application/octet-stream",
+    });
+    Object.defineProperty(fakeFile, "arrayBuffer", {
+      value: async () => new TextEncoder().encode("nordic").buffer,
+    });
+    fireEvent.change(fileInput, { target: { files: [fakeFile] } });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("upload-theme-inspect-preview")).toBeTruthy();
+    });
+    expect(screen.getByText("Nordic Skin")).toBeTruthy();
+    expect(screen.getByText("v1.5.0")).toBeTruthy();
+    expect(screen.getByText("已签名 · 受信任发布者")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // Delete dialog with purge_data checkbox
+    fireEvent.click(screen.getByTestId("theme-delete-btn-ocean-skin"));
+    const purgeCheckbox = await screen.findByTestId(
+      "delete-theme-purge-checkbox",
+    );
+    expect(purgeCheckbox.getAttribute("data-state")).toBe("unchecked");
+    fireEvent.click(purgeCheckbox);
+    expect(purgeCheckbox.getAttribute("data-state")).toBe("checked");
+
+    fireEvent.click(screen.getByTestId("delete-theme-confirm-btn"));
+
+    const totpInput = await screen.findByPlaceholderText("123456");
+    fireEvent.change(totpInput, { target: { value: "654321" } });
+    fireEvent.submit(totpInput.closest("form")!);
+
+    await waitFor(() => {
+      expect(mockedRequest).toHaveBeenCalledWith(
+        "/api/open/v1/themes/ocean-skin?purge_data=true",
+        expect.objectContaining({
+          method: "DELETE",
+          headers: { "X-UrMail-Step-Up": "step-up-del-1" },
+        }),
+      );
+    });
+  });
 });

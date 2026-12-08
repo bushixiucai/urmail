@@ -1,21 +1,27 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
   CheckCircle2,
+  History,
   Palette,
   Play,
+  RotateCcw,
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { formatH23DateTime } from "@/lib/format-h23";
 import { DetailDrawer } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
-import type { AppearanceThemeSummary } from "./types";
+import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
+import { listThemePackages, rollbackTheme } from "./api";
+import type { AppearanceThemeSummary, ThemePackageVersion } from "./types";
 
 interface FailedContract {
   kind: string;
@@ -86,11 +92,37 @@ export function ThemeDetailDrawer({
   const [imageError, setImageError] = useState(false);
   const [togglingAutoUpdate, setTogglingAutoUpdate] = useState(false);
   const [startingSandbox, setStartingSandbox] = useState(false);
+  const [packages, setPackages] = useState<ThemePackageVersion[]>([]);
+  const [packagesLoading, setPackagesLoading] = useState(false);
+  const [rollbackTargetVersion, setRollbackTargetVersion] = useState<
+    string | null
+  >(null);
+  const [rollingBackVersion, setRollingBackVersion] = useState<string | null>(
+    null,
+  );
+
+  const loadPackages = useCallback(async (themeId: string) => {
+    setPackagesLoading(true);
+    try {
+      const list = await listThemePackages(themeId);
+      setPackages(Array.isArray(list) ? list : []);
+    } catch {
+      setPackages([]);
+    } finally {
+      setPackagesLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     setImageError(false);
     setStartingSandbox(false);
-  }, [theme?.id, open]);
+    setRollbackTargetVersion(null);
+    if (open && theme?.id) {
+      void loadPackages(theme.id);
+    } else {
+      setPackages([]);
+    }
+  }, [theme?.id, open, loadPackages]);
 
   if (!theme) {
     return null;
@@ -151,6 +183,28 @@ export function ThemeDetailDrawer({
       toast.error(errorMessage(err));
     } finally {
       setStartingSandbox(false);
+    }
+  };
+
+  const handleRollbackVerified = async (stepUpToken: string) => {
+    if (!rollbackTargetVersion) return;
+    const targetVersion = rollbackTargetVersion;
+    setRollbackTargetVersion(null);
+    setRollingBackVersion(targetVersion);
+    try {
+      await rollbackTheme(theme.id, targetVersion, stepUpToken);
+      toast.success(
+        t("appearance.detail.rollback_succeeded", {
+          defaultValue: "已回滚至版本 v{{version}}",
+          version: targetVersion,
+        }),
+      );
+      await loadPackages(theme.id);
+      await onAutoUpdateChanged?.();
+    } catch (err: unknown) {
+      toast.error(errorMessage(err));
+    } finally {
+      setRollingBackVersion(null);
     }
   };
 
@@ -447,6 +501,85 @@ export function ThemeDetailDrawer({
           )}
         </div>
 
+        {/* Version History & Rollback */}
+        <div
+          className="space-y-2.5"
+          data-testid={`theme-detail-versions-${theme.id}`}
+        >
+          <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+            <History className="h-3.5 w-3.5" />
+            {t("appearance.detail.version_history_title", {
+              defaultValue: "版本历史与回滚",
+            })}
+          </h4>
+          {packagesLoading ? (
+            <div className="space-y-2">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+            </div>
+          ) : packages.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              {t("appearance.detail.version_history_empty", {
+                defaultValue: "暂无可回滚的历史版本记录。",
+              })}
+            </p>
+          ) : (
+            <div className="divide-y rounded-lg border">
+              {packages.map((pkg) => {
+                const isActiveVersion =
+                  pkg.version === (theme.active_version || "1.0.0");
+                return (
+                  <div
+                    key={`${pkg.version}-${pkg.digest}`}
+                    className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-medium">
+                          v{pkg.version}
+                        </span>
+                        {isActiveVersion && (
+                          <Badge variant="success" className="text-[10px]">
+                            {t("appearance.detail.version_active", {
+                              defaultValue: "当前版本",
+                            })}
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground font-mono truncate">
+                        {pkg.installed_at
+                          ? formatH23DateTime(pkg.installed_at)
+                          : ""}
+                        {pkg.digest ? ` · ${pkg.digest.slice(0, 12)}` : ""}
+                      </div>
+                    </div>
+                    {!isActiveVersion && canWriteThemes && !isBuiltin && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs shrink-0 gap-1"
+                        disabled={rollingBackVersion === pkg.version}
+                        onClick={() => setRollbackTargetVersion(pkg.version)}
+                        data-testid={`theme-rollback-btn-${pkg.version}`}
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        {rollingBackVersion === pkg.version
+                          ? t("appearance.detail.rolling_back", {
+                              defaultValue: "回滚中…",
+                            })
+                          : t("appearance.detail.rollback_to_version", {
+                              defaultValue: "回滚到此版本",
+                            })}
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
         {/* Auto-update Switch (non-builtin themes only) */}
         {!isBuiltin && (
           <div className="flex items-center justify-between rounded-lg border p-3.5">
@@ -510,6 +643,22 @@ export function ThemeDetailDrawer({
           </div>
         )}
       </div>
+      <StepUpDialog
+        open={Boolean(rollbackTargetVersion)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setRollbackTargetVersion(null);
+        }}
+        title={t("appearance.detail.rollback_step_up_title", {
+          defaultValue: "确认回滚主题版本",
+        })}
+        description={t("appearance.detail.rollback_step_up_desc", {
+          defaultValue:
+            "即将将主题 {{name}} 回滚至版本 v{{version}}。请验证您的身份以继续。",
+          name: getThemeName(theme),
+          version: rollbackTargetVersion ?? "",
+        })}
+        onVerified={(tok) => void handleRollbackVerified(tok)}
+      />
     </DetailDrawer>
   );
 }

@@ -1179,10 +1179,23 @@ paths:
         "200":
           description: LDAP sync run history
 
+  /plugins/inspect:
+    post:
+      operationId: inspectPluginPackage
+      summary: Unpack and verify a .urplug package without installing it
+      tags: [Plugins]
+      responses:
+        "200":
+          description: Plugin package inspection summary
+        "400":
+          description: Invalid package archive
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
   /plugins/{id}:
     delete:
       operationId: uninstallPlugin
-      summary: Uninstall a plugin container via agent allowlist (requires step-up)
+      summary: Uninstall a plugin (requires step-up)
       tags: [Plugins]
       parameters:
         - name: id
@@ -1190,6 +1203,12 @@ paths:
           required: true
           schema:
             type: string
+        - name: purge_data
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
       responses:
         "204":
           description: Plugin uninstalled
@@ -1605,6 +1624,19 @@ paths:
         "422":
           description: Theme incompatible with core contracts
 
+  /themes/inspect:
+    post:
+      operationId: inspectThemePackage
+      summary: Unpack and verify a .urtheme package without installing it
+      tags: [Themes]
+      responses:
+        "200":
+          description: Theme package inspection summary
+        "400":
+          description: Invalid package archive
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
   /themes/install-from-catalog:
     post:
       operationId: installThemeFromCatalog
@@ -1640,11 +1672,53 @@ paths:
           required: true
           schema:
             type: string
+        - name: purge_data
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
       responses:
         "204":
           description: Theme deleted
         "403":
           $ref: "#/components/responses/Forbidden"
+
+  /themes/{id}/packages:
+    get:
+      operationId: listThemePackages
+      summary: List stored .urtheme package versions for a theme
+      tags: [Themes]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Theme packages list
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /themes/{id}/rollback:
+    post:
+      operationId: rollbackTheme
+      summary: Rollback a non-builtin theme to a previously installed version (requires step-up)
+      tags: [Themes]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Theme rolled back
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Theme or package version not found
 
   /themes/{id}/assign:
     post:

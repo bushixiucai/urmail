@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -10,11 +10,11 @@ import {
   RotateCcw,
   ShieldAlert,
   Store,
+  Trash2,
   Upload,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import { FilterBar, InlineAlert, PageHeader } from "@/components/console";
-import { ApiRequestError } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,7 +28,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -54,10 +53,9 @@ import {
   setPluginAutoUpdate,
   uninstallPlugin,
   upgradePluginFromCatalog,
-  uploadPluginPackage,
 } from "./api";
+import { ExtensionInstallDialog } from "./extension-install-dialog";
 import {
-  encodeArrayBufferToBase64,
   getActionButtonVariant,
   getHighRiskScopes,
   getInstallSourceI18nKey,
@@ -67,7 +65,6 @@ import {
   getRuntimeStatusVariant,
   type CatalogUpdateRecord,
   type ExtendedPluginRecord,
-  type FailedContract,
   type HookStageSafeMode,
   type PluginActionManifest,
 } from "./types";
@@ -87,11 +84,12 @@ type StepUpAction =
       approvedHosts: string[];
     }
   | { kind: "enable"; plugin: ExtendedPluginRecord }
-  | { kind: "uninstall"; plugin: ExtendedPluginRecord }
-  | { kind: "upload"; file: File }
+  | { kind: "uninstall"; plugin: ExtendedPluginRecord; purgeData: boolean }
   | { kind: "ack_safe_mode"; stage: string }
   | { kind: "restore_reapproval"; plugin: ExtendedPluginRecord }
-  | { kind: "upgrade"; plugin: ExtendedPluginRecord };
+  | { kind: "upgrade"; plugin: ExtendedPluginRecord }
+  | { kind: "batch_enable"; plugins: ExtendedPluginRecord[] }
+  | { kind: "upgrade_all"; updates: CatalogUpdateRecord[] };
 
 export function PluginsInstalledPage() {
   const { t } = useTranslation();
@@ -116,12 +114,13 @@ export function PluginsInstalledPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
 
   const [uploadOpen, setUploadOpen] = useState(false);
-  const [uploadFile, setUploadFile] = useState<File | null>(null);
-  const [uploadingPackage, setUploadingPackage] = useState(false);
-  const [uploadIncompatible, setUploadIncompatible] = useState<{
-    message: string;
-    failedContracts: FailedContract[];
-  } | null>(null);
+
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [batchOperating, setBatchOperating] = useState(false);
+
+  const [uninstallTarget, setUninstallTarget] =
+    useState<ExtendedPluginRecord | null>(null);
+  const [purgeData, setPurgeData] = useState(false);
 
   const [approvalPlugin, setApprovalPlugin] =
     useState<ExtendedPluginRecord | null>(null);
@@ -354,10 +353,86 @@ export function PluginsInstalledPage() {
     }
   };
 
-  const handleUploadSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!uploadFile) return;
-    setStepUpAction({ kind: "upload", file: uploadFile });
+  const selectedPlugins = useMemo(
+    () => plugins.filter((p) => selectedIds.has(getPluginId(p))),
+    [plugins, selectedIds],
+  );
+
+  const allFilteredSelected =
+    filteredPlugins.length > 0 &&
+    filteredPlugins.every((p) => selectedIds.has(getPluginId(p)));
+  const someFilteredSelected =
+    filteredPlugins.some((p) => selectedIds.has(getPluginId(p))) &&
+    !allFilteredSelected;
+
+  const toggleSelectAll = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        for (const p of filteredPlugins) {
+          next.delete(getPluginId(p));
+        }
+      } else {
+        for (const p of filteredPlugins) {
+          next.add(getPluginId(p));
+        }
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectRow = (pid: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(pid)) {
+        next.delete(pid);
+      } else {
+        next.add(pid);
+      }
+      return next;
+    });
+  };
+
+  const handleBatchDisable = async () => {
+    const targets = selectedPlugins.filter((p) => p.enabled);
+    if (targets.length === 0) {
+      toast(
+        t("page.plugins.batch_none_enabled", {
+          defaultValue: "No enabled plugins in selection.",
+        }),
+      );
+      return;
+    }
+    setBatchOperating(true);
+    let succeeded = 0;
+    let failed = 0;
+    for (const p of targets) {
+      try {
+        await disablePlugin(getPluginId(p));
+        succeeded++;
+      } catch {
+        failed++;
+      }
+    }
+    setBatchOperating(false);
+    setSelectedIds(new Set());
+    if (failed === 0) {
+      toast.success(
+        t("page.plugins.batch_disable_succeeded", {
+          defaultValue: "Disabled {{count}} plugin(s)",
+          count: succeeded,
+        }),
+      );
+    } else {
+      toast.warning(
+        t("page.plugins.batch_partial", {
+          defaultValue: "Completed: {{succeeded}} succeeded, {{failed}} failed",
+          succeeded,
+          failed,
+        }),
+      );
+    }
+    await loadAll();
   };
 
   const handleStepUpVerified = async (stepUpToken: string) => {
@@ -385,51 +460,99 @@ export function PluginsInstalledPage() {
       }
     } else if (action.kind === "uninstall") {
       try {
-        await uninstallPlugin(getPluginId(action.plugin), stepUpToken);
+        const pid = getPluginId(action.plugin);
+        await uninstallPlugin(pid, stepUpToken, action.purgeData);
+        setSelectedIds((prev) => {
+          if (!prev.has(pid)) return prev;
+          const next = new Set(prev);
+          next.delete(pid);
+          return next;
+        });
         toast.success(
-          t("page.plugins.uninstalled_success", {
-            defaultValue: "Plugin deleted",
-          }),
+          action.purgeData
+            ? t("page.plugins.uninstalled_purged_success", {
+                defaultValue: "Plugin uninstalled and all data purged",
+              })
+            : t("page.plugins.uninstalled_success", {
+                defaultValue: "Plugin deleted",
+              }),
         );
         await loadAll();
       } catch (err: unknown) {
         toast.error(errorMessage(err));
       }
-    } else if (action.kind === "upload") {
-      setUploadingPackage(true);
-      setUploadIncompatible(null);
-      try {
-        const b64 = encodeArrayBufferToBase64(await action.file.arrayBuffer());
-        await uploadPluginPackage(b64, stepUpToken);
-        toast.success(t("page.open_platform.plugins.upload_succeeded"));
-        setUploadOpen(false);
-        setUploadFile(null);
-        await loadAll();
-      } catch (err: unknown) {
-        if (
-          err instanceof ApiRequestError &&
-          (err.status === 422 || err.code === "PLUGIN_INCOMPATIBLE")
-        ) {
-          const paramsObj = err.params as
-            | {
-                failed_contracts?: FailedContract[];
-                report?: { failed_contracts?: FailedContract[] };
-              }
-            | undefined;
-          const failedContracts = Array.isArray(paramsObj?.failed_contracts)
-            ? paramsObj.failed_contracts
-            : Array.isArray(paramsObj?.report?.failed_contracts)
-              ? paramsObj.report.failed_contracts
-              : [];
-          const msg = errorMessage(err);
-          setUploadIncompatible({ message: msg, failedContracts });
-          toast.error(msg);
-        } else {
-          toast.error(errorMessage(err));
+    } else if (action.kind === "batch_enable") {
+      setBatchOperating(true);
+      let succeeded = 0;
+      let failed = 0;
+      for (const p of action.plugins) {
+        const pid = getPluginId(p);
+        try {
+          if (p.approved_by_operator === false) {
+            await enablePlugin(pid, stepUpToken, {
+              approved_scopes: [
+                ...(p.manifest?.scopes ?? []),
+                ...(p.manifest?.delegated_scopes ?? []),
+              ],
+              approved_hosts: p.manifest?.allowed_hosts ?? [],
+            });
+          } else {
+            await enablePlugin(pid, stepUpToken);
+          }
+          succeeded++;
+        } catch {
+          failed++;
         }
-      } finally {
-        setUploadingPackage(false);
       }
+      setBatchOperating(false);
+      setSelectedIds(new Set());
+      if (failed === 0) {
+        toast.success(
+          t("page.plugins.batch_enable_succeeded", {
+            defaultValue: "Enabled {{count}} plugin(s)",
+            count: succeeded,
+          }),
+        );
+      } else {
+        toast.warning(
+          t("page.plugins.batch_partial", {
+            defaultValue: "Completed: {{succeeded}} succeeded, {{failed}} failed",
+            succeeded,
+            failed,
+          }),
+        );
+      }
+      await loadAll();
+    } else if (action.kind === "upgrade_all") {
+      setBatchOperating(true);
+      let succeeded = 0;
+      let failed = 0;
+      for (const upd of action.updates) {
+        try {
+          await upgradePluginFromCatalog(upd.id, stepUpToken);
+          succeeded++;
+        } catch {
+          failed++;
+        }
+      }
+      setBatchOperating(false);
+      if (failed === 0) {
+        toast.success(
+          t("page.plugins.upgrade_all_succeeded", {
+            defaultValue: "Upgraded {{count}} plugin(s)",
+            count: succeeded,
+          }),
+        );
+      } else {
+        toast.warning(
+          t("page.plugins.batch_partial", {
+            defaultValue: "Completed: {{succeeded}} succeeded, {{failed}} failed",
+            succeeded,
+            failed,
+          }),
+        );
+      }
+      await loadAll();
     } else if (action.kind === "ack_safe_mode") {
       try {
         await ackSafeMode(action.stage, stepUpToken);
@@ -526,15 +649,30 @@ export function PluginsInstalledPage() {
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {canWritePlugins && catalogUpdates.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={batchOperating}
+                onClick={() =>
+                  setStepUpAction({
+                    kind: "upgrade_all",
+                    updates: catalogUpdates,
+                  })
+                }
+              >
+                <ArrowUpCircle className="h-4 w-4 mr-1.5" />
+                {t("page.plugins.upgrade_all", {
+                  defaultValue: "Upgrade All ({{count}})",
+                  count: catalogUpdates.length,
+                })}
+              </Button>
+            )}
             {canWritePlugins && (
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => {
-                  setUploadIncompatible(null);
-                  setUploadFile(null);
-                  setUploadOpen(true);
-                }}
+                onClick={() => setUploadOpen(true)}
               >
                 <Upload className="h-4 w-4 mr-1.5" />
                 {t("page.plugins.upload_urplug", {
@@ -679,13 +817,91 @@ export function PluginsInstalledPage() {
           }
         />
       ) : (
-        <div className="rounded-lg border border-border bg-card overflow-hidden">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-[48%]">
-                  {t("page.plugins.col_plugin", { defaultValue: "Plugin" })}
-                </TableHead>
+        <div className="space-y-3">
+          {canWritePlugins && selectedIds.size > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3.5 py-2 text-xs">
+              <span className="font-medium text-foreground">
+                {t("page.plugins.batch_selected_count", {
+                  defaultValue: "{{count}} plugin(s) selected",
+                  count: selectedIds.size,
+                })}
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="default"
+                  disabled={batchOperating}
+                  onClick={() => {
+                    const toEnable = selectedPlugins.filter((p) => !p.enabled);
+                    if (toEnable.length === 0) {
+                      toast(
+                        t("page.plugins.batch_none_disabled", {
+                          defaultValue: "All selected plugins are already enabled.",
+                        }),
+                      );
+                      return;
+                    }
+                    setStepUpAction({
+                      kind: "batch_enable",
+                      plugins: toEnable,
+                    });
+                  }}
+                >
+                  {t("page.plugins.batch_enable", {
+                    defaultValue: "Batch Enable",
+                  })}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={batchOperating}
+                  onClick={() => void handleBatchDisable()}
+                >
+                  {t("page.plugins.batch_disable", {
+                    defaultValue: "Batch Disable",
+                  })}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={batchOperating}
+                  onClick={() => setSelectedIds(new Set())}
+                >
+                  {t("page.plugins.batch_clear", {
+                    defaultValue: "Clear",
+                  })}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <div className="rounded-lg border border-border bg-card overflow-hidden">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  {canWritePlugins && (
+                    <TableHead className="w-10">
+                      <Checkbox
+                        checked={
+                          allFilteredSelected
+                            ? true
+                            : someFilteredSelected
+                              ? "indeterminate"
+                              : false
+                        }
+                        aria-label={t("page.plugins.select_all", {
+                          defaultValue: "Select all plugins",
+                        })}
+                        onCheckedChange={toggleSelectAll}
+                      />
+                    </TableHead>
+                  )}
+                  <TableHead className="w-[44%]">
+                    {t("page.plugins.col_plugin", { defaultValue: "Plugin" })}
+                  </TableHead>
                 <TableHead className="w-[14%]">
                   {t("page.plugins.col_status", { defaultValue: "Status" })}
                 </TableHead>
@@ -717,6 +933,18 @@ export function PluginsInstalledPage() {
 
                 return (
                   <TableRow key={pid} className="align-top">
+                    {canWritePlugins && (
+                      <TableCell className="py-3.5">
+                        <Checkbox
+                          checked={selectedIds.has(pid)}
+                          aria-label={t("page.plugins.select_plugin", {
+                            defaultValue: "Select {{name}}",
+                            name: displayName,
+                          })}
+                          onCheckedChange={() => toggleSelectRow(pid)}
+                        />
+                      </TableCell>
+                    )}
                     <TableCell className="space-y-1.5 py-3.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <Link
@@ -842,9 +1070,10 @@ export function PluginsInstalledPage() {
                             <span aria-hidden="true">|</span>
                             <button
                               type="button"
-                              onClick={() =>
-                                setStepUpAction({ kind: "uninstall", plugin })
-                              }
+                              onClick={() => {
+                                setPurgeData(false);
+                                setUninstallTarget(plugin);
+                              }}
                               className="text-destructive hover:underline cursor-pointer"
                             >
                               {t("page.plugins.action_delete", {
@@ -911,71 +1140,89 @@ export function PluginsInstalledPage() {
               })}
             </TableBody>
           </Table>
+          </div>
         </div>
       )}
 
-      {/* Upload .urplug dialog */}
-      <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>
+      <ExtensionInstallDialog
+        open={uploadOpen}
+        onOpenChange={setUploadOpen}
+        mode="upload"
+        onSuccess={() => loadAll()}
+      />
+
+      {/* Safe Uninstall Confirmation Dialog */}
+      <Dialog
+        open={Boolean(uninstallTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setUninstallTarget(null);
+            setPurgeData(false);
+          }
+        }}
+      >
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>
-              {t("page.plugins.upload_dialog_title", {
-                defaultValue: "Upload .urplug Package",
+            <DialogTitle className="flex items-center gap-2">
+              <Trash2 className="h-4 w-4 text-destructive" />
+              {t("page.plugins.uninstall_dialog_title", {
+                defaultValue: "Uninstall {{name}}",
+                name: uninstallTarget ? getPluginName(uninstallTarget) : "",
               })}
             </DialogTitle>
             <DialogDescription>
-              {t("page.plugins.upload_dialog_desc", {
+              {t("page.plugins.uninstall_preserve_notice", {
                 defaultValue:
-                  "Select a signed .urplug WASM archive to install or upgrade.",
+                  "Saved configuration, secrets, and user data are preserved by default (recoverable on reinstall).",
               })}
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleUploadSubmit} className="space-y-4">
-            <Input
-              type="file"
-              accept=".urplug,application/octet-stream,application/zip"
-              onChange={(e) => {
-                setUploadIncompatible(null);
-                setUploadFile(e.target.files?.[0] ?? null);
-              }}
-              required
-            />
-            {uploadIncompatible && (
-              <InlineAlert
-                variant="destructive"
-                title={uploadIncompatible.message}
-                message={
-                  uploadIncompatible.failedContracts.length > 0
-                    ? uploadIncompatible.failedContracts
-                        .map(
-                          (fc) =>
-                            `${fc.kind} ${fc.id}: required ${fc.required}, actual ${fc.actual}`,
-                        )
-                        .join("; ")
-                    : ""
-                }
+          <div className="space-y-3 text-xs">
+            <label className="flex items-start gap-2.5 rounded-md border border-destructive/30 bg-destructive/5 p-3 cursor-pointer">
+              <Checkbox
+                checked={purgeData}
+                onCheckedChange={(c) => setPurgeData(Boolean(c))}
               />
-            )}
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setUploadOpen(false)}
-              >
-                {t("action.cancel", { defaultValue: "Cancel" })}
-              </Button>
-              <Button
-                type="submit"
-                disabled={!uploadFile || uploadingPackage}
-              >
-                {uploadingPackage
-                  ? t("page.plugins.uploading", { defaultValue: "Uploading…" })
-                  : t("page.plugins.upload_submit", {
-                      defaultValue: "Verify & Upload",
-                    })}
-              </Button>
-            </DialogFooter>
-          </form>
+              <span className="text-destructive font-medium leading-relaxed">
+                {t("page.plugins.uninstall_purge_data_label", {
+                  defaultValue:
+                    "Also permanently delete all configuration and user data (including secrets, bindings, and KV data; irreversible)",
+                })}
+              </span>
+            </label>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setUninstallTarget(null);
+                setPurgeData(false);
+              }}
+            >
+              {t("action.cancel", { defaultValue: "Cancel" })}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                if (!uninstallTarget) return;
+                const target = uninstallTarget;
+                const shouldPurge = purgeData;
+                setUninstallTarget(null);
+                setPurgeData(false);
+                setStepUpAction({
+                  kind: "uninstall",
+                  plugin: target,
+                  purgeData: shouldPurge,
+                });
+              }}
+            >
+              {t("page.plugins.uninstall_confirm_btn", {
+                defaultValue: "Confirm Uninstall",
+              })}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

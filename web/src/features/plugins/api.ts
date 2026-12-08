@@ -10,6 +10,8 @@ import {
   type HookStageSafeMode,
   type PluginActionResult,
   type PluginConfigResponse,
+  type PluginInspectResult,
+  type PluginInstallResponse,
   type PluginPackageVersion,
   type TrustedPublisherRecord,
   type UpgradePreflightReport,
@@ -100,10 +102,11 @@ export async function installFromCatalog(payload: {
   id: string;
   version?: string;
   source_id?: number | string;
+  auto_enable?: boolean;
   stepUpToken?: string;
-}): Promise<void> {
+}): Promise<PluginInstallResponse> {
   const { stepUpToken, ...body } = payload;
-  await request("/api/open/v1/plugins/install-from-catalog", {
+  return request<PluginInstallResponse>("/api/open/v1/plugins/install-from-catalog", {
     method: "POST",
     ...(stepUpToken ? { headers: { "X-UrMail-Step-Up": stepUpToken } } : {}),
     body,
@@ -124,14 +127,29 @@ export async function upgradePluginFromCatalog(
   );
 }
 
+export async function inspectPluginPackage(
+  packageB64: string,
+): Promise<PluginInspectResult> {
+  return request<PluginInspectResult>("/api/open/v1/plugins/inspect", {
+    method: "POST",
+    body: { package_b64: packageB64 },
+  });
+}
+
 export async function uploadPluginPackage(
   packageB64: string,
   stepUpToken: string,
-): Promise<void> {
-  await request("/api/open/v1/plugins", {
+  options?: { auto_enable?: boolean },
+): Promise<PluginInstallResponse> {
+  return request<PluginInstallResponse>("/api/open/v1/plugins", {
     method: "POST",
     headers: { "X-UrMail-Step-Up": stepUpToken },
-    body: { package_b64: packageB64 },
+    body: {
+      package_b64: packageB64,
+      ...(options?.auto_enable !== undefined
+        ? { auto_enable: options.auto_enable }
+        : {}),
+    },
   });
 }
 
@@ -156,11 +174,16 @@ export async function disablePlugin(pid: string): Promise<void> {
 export async function uninstallPlugin(
   pid: string,
   stepUpToken: string,
+  purgeData?: boolean,
 ): Promise<void> {
-  await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}`, {
-    method: "DELETE",
-    headers: { "X-UrMail-Step-Up": stepUpToken },
-  });
+  const query = purgeData ? "?purge_data=true" : "";
+  await request(
+    `/api/open/v1/plugins/${encodeURIComponent(pid)}${query}`,
+    {
+      method: "DELETE",
+      headers: { "X-UrMail-Step-Up": stepUpToken },
+    },
+  );
 }
 
 export async function setPluginAutoUpdate(

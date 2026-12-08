@@ -22,16 +22,15 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
-import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
 import { cn } from "@/lib/utils";
 import { compareSemver } from "@/lib/semver";
 import { formatH23DateTime } from "@/lib/format-h23";
 import {
-  installFromCatalog,
   listCatalogEntriesWithMeta,
   listPlugins,
   syncAllCatalogSources,
 } from "./api";
+import { ExtensionInstallDialog } from "./extension-install-dialog";
 import {
   getCatalogPluginVersion,
   getPluginId,
@@ -67,7 +66,6 @@ export function PluginsCatalogPage() {
   );
   const [pendingInstall, setPendingInstall] =
     useState<CatalogPluginEntry | null>(null);
-  const [installingId, setInstallingId] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -194,36 +192,7 @@ export function PluginsCatalogPage() {
     };
   };
 
-  const handleConfirmInstall = async (stepUpToken: string) => {
-    if (!pendingInstall) return;
-    const entry = pendingInstall;
-    setPendingInstall(null);
-
-    const { isUpgrade, targetVersion } = getEntryStatus(entry);
-    setInstallingId(entry.id);
-    try {
-      await installFromCatalog({
-        id: entry.id,
-        ...(targetVersion !== "-" ? { version: targetVersion } : {}),
-        ...(entry.source_id !== undefined ? { source_id: entry.source_id } : {}),
-        stepUpToken,
-      });
-      toast.success(
-        isUpgrade
-          ? t("page.open_platform.plugins.upgrade_succeeded")
-          : t("page.open_platform.plugins.catalog_install_succeeded", {
-              defaultValue: "Plugin {{name}} installed",
-              name: entry.name || entry.id,
-            }),
-      );
-      setPreviewEntry(null);
-      await loadAll();
-    } catch (err: unknown) {
-      toast.error(errorMessage(err));
-    } finally {
-      setInstallingId(null);
-    }
-  };
+  const pendingStatus = pendingInstall ? getEntryStatus(pendingInstall) : null;
 
   return (
     <div className="space-y-6">
@@ -372,7 +341,6 @@ export function PluginsCatalogPage() {
             const displayName = t(`plugin.${entry.id}.name`, {
               defaultValue: entry.name || entry.id,
             });
-            const isInstalling = installingId === entry.id;
 
             return (
               <div
@@ -459,26 +427,21 @@ export function PluginsCatalogPage() {
                           isInstalled && !isUpgrade ? "outline" : "default"
                         }
                         disabled={
-                          isInstalling ||
                           entry.compatible === false ||
                           (isInstalled && !isUpgrade)
                         }
                         onClick={() => setPendingInstall(entry)}
                       >
                         <Download className="h-3.5 w-3.5 mr-1.5" />
-                        {isInstalling
-                          ? t("page.plugins.installing", {
-                              defaultValue: "Installing…",
+                        {isUpgrade
+                          ? t("page.plugins.upgrade", {
+                              defaultValue: "Upgrade",
                             })
-                          : isUpgrade
-                            ? t("page.plugins.upgrade", {
-                                defaultValue: "Upgrade",
-                              })
-                            : isInstalled
-                              ? t("page.open_platform.plugins.already_installed")
-                              : t("page.plugins.install", {
-                                  defaultValue: "Install",
-                                })}
+                          : isInstalled
+                            ? t("page.open_platform.plugins.already_installed")
+                            : t("page.plugins.install", {
+                                defaultValue: "Install",
+                              })}
                       </Button>
                     ))}
                 </div>
@@ -537,7 +500,6 @@ export function PluginsCatalogPage() {
                   <Button
                     type="button"
                     disabled={
-                      installingId === previewEntry.id ||
                       previewEntry.compatible === false ||
                       (isInstalled && !isUpgrade)
                     }
@@ -704,13 +666,18 @@ export function PluginsCatalogPage() {
         )}
       </DetailDrawer>
 
-      <StepUpDialog
+      <ExtensionInstallDialog
         open={Boolean(pendingInstall)}
         onOpenChange={(open) => {
           if (!open) setPendingInstall(null);
         }}
-        onVerified={(token) => {
-          void handleConfirmInstall(token);
+        mode="catalog"
+        catalogEntry={pendingInstall}
+        isUpgrade={pendingStatus?.isUpgrade}
+        installedVersion={pendingStatus?.installedVer}
+        onSuccess={() => {
+          setPreviewEntry(null);
+          return loadAll();
         }}
       />
     </div>

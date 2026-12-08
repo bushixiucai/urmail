@@ -320,6 +320,16 @@ type OAuthSecretStore interface {
 	SetPluginOAuthCredentials(ctx context.Context, pluginID, oauthClientID, oauthClientSecretEncrypted string) error
 }
 
+// UninstallOptions controls how a plugin is uninstalled.
+type UninstallOptions struct {
+	PurgeData bool `json:"purge_data"`
+}
+
+// PreservedUninstallStore is an optional Store extension supporting purge_data on uninstall.
+type PreservedUninstallStore interface {
+	DeletePluginWithOptions(ctx context.Context, pluginID string, opts UninstallOptions) error
+}
+
 // Store abstracts persistence for plugins.
 type Store interface {
 	UpsertPlugin(ctx context.Context, rec PluginRecord) error
@@ -495,10 +505,18 @@ func (s *Service) ApprovePlugin(ctx context.Context, pluginID string, enable boo
 	return s.store.ApprovePlugin(ctx, pluginID, true, enable)
 }
 
-// UninstallPlugin removes a plugin and cascades to its hooks, UI slots, and tenant bindings.
+// UninstallPlugin removes a plugin while preserving its config and KV data for reinstall.
 func (s *Service) UninstallPlugin(ctx context.Context, pluginID string) error {
+	return s.UninstallPluginWithOptions(ctx, pluginID, UninstallOptions{PurgeData: false})
+}
+
+// UninstallPluginWithOptions removes a plugin, optionally purging its KV data and preserved config.
+func (s *Service) UninstallPluginWithOptions(ctx context.Context, pluginID string, opts UninstallOptions) error {
 	if !pluginIDPattern.MatchString(pluginID) {
 		return fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
+	}
+	if ps, ok := s.store.(PreservedUninstallStore); ok {
+		return ps.DeletePluginWithOptions(ctx, pluginID, opts)
 	}
 	return s.store.DeletePlugin(ctx, pluginID)
 }
@@ -552,6 +570,72 @@ func (s *Service) InstallPackage(ctx context.Context, archiveBytes []byte, allow
 	return s.InstallPackageWithOptions(ctx, archiveBytes, InstallPackageOptions{
 		AllowUnsigned: allowUnsigned,
 	})
+}
+
+// InspectResult holds the pre-install inspection summary of a .urplug archive.
+type InspectResult struct {
+	Manifest         Manifest                      `json:"manifest"`
+	Digest           string                        `json:"digest"`
+	SignatureValid   bool                          `json:"signature_valid"`
+	PublisherTrusted bool                          `json:"publisher_trusted"`
+	Compatibility    contracts.CompatibilityReport `json:"compatibility"`
+	ExistingVersion  string                        `json:"existing_version"`
+	HighRiskScopes   []string                      `json:"high_risk_scopes"`
+	Error            string                        `json:"error,omitempty"`
+}
+
+// InspectPackage unpacks a .urplug archive and verifies its signature, publisher trust,
+// and core compatibility without persisting or installing it.
+func (s *Service) InspectPackage(ctx context.Context, archiveBytes []byte) (InspectResult, error) {
+	pkg, err := UnpackArchive(archiveBytes)
+	if err != nil {
+		return InspectResult{}, err
+	}
+	report := evaluateManifestCompat(s.CoreContracts(), pkg.Manifest)
+	highRisk := pkg.Manifest.HighRiskScopes()
+	if highRisk == nil {
+		highRisk = []string{}
+	}
+
+	res := InspectResult{
+		Manifest:       pkg.Manifest,
+		Digest:         pkg.Digest,
+		Compatibility:  report,
+		HighRiskScopes: highRisk,
+	}
+
+	publisher := strings.TrimSpace(pkg.Manifest.Publisher)
+	vs, vsErr := s.v2()
+	switch {
+	case strings.TrimSpace(pkg.Signature) == "":
+		res.Error = ErrPackageUnsigned.Error()
+	case publisher == "":
+		res.Error = ErrUntrustedPublisher.Error()
+	case vsErr != nil:
+		res.Error = vsErr.Error()
+	default:
+		pubKeyB64, err := s.resolvePublisherKey(ctx, vs, publisher)
+		if err != nil {
+			res.Error = err.Error()
+		} else {
+			res.PublisherTrusted = true
+			if err := VerifyArchiveSignature(pkg, pubKeyB64); err != nil {
+				res.Error = err.Error()
+			} else {
+				res.SignatureValid = true
+			}
+		}
+	}
+
+	if vsErr == nil {
+		if prev, err := vs.GetPluginV2(ctx, pkg.Manifest.ID); err == nil {
+			res.ExistingVersion = strings.TrimSpace(prev.ActiveVersion)
+			if res.ExistingVersion == "" {
+				res.ExistingVersion = strings.TrimSpace(prev.Version)
+			}
+		}
+	}
+	return res, nil
 }
 
 // InstallPackageWithOptions unpacks a .urplug archive, verifies its signature,

@@ -159,7 +159,7 @@ describe("ConsoleLayout", () => {
     expect(header?.textContent).not.toContain("admins.preset_mail_admin");
   });
 
-  it("renders all 6 navigation groups and expandable appearance/plugins items for super_admin", () => {
+  it("renders simplified navigation groups without overview header and accordion appearance/plugins menus for super_admin", () => {
     authState.admin = {
       role_preset: "super_admin",
       is_super_admin: true,
@@ -170,19 +170,41 @@ describe("ConsoleLayout", () => {
 
     renderConsole("/console");
 
+    // Redundant "概览" group header removed; "总览" sits directly at top
+    expect(screen.queryByText("概览")).toBeNull();
+    expect(screen.getAllByText("总览").length).toBeGreaterThan(0);
+
     expect(screen.getByText("邮件服务")).toBeTruthy();
-    expect(screen.getAllByText("外观").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("插件").length).toBeGreaterThan(0);
+    expect(screen.getByText("外观与扩展")).toBeTruthy();
     expect(screen.getByText("基础设施")).toBeTruthy();
     expect(screen.getByText("开发者与安全")).toBeTruthy();
 
+    const appearanceToggle = screen.getByRole("button", { name: "外观" });
+    const pluginsToggle = screen.getByRole("button", { name: "插件" });
+    expect(appearanceToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(pluginsToggle.getAttribute("aria-expanded")).toBe("false");
+
+    // Neither is expanded on /console by default
+    expect(screen.queryByText("主题库")).toBeNull();
+    expect(screen.queryByText("已安装插件")).toBeNull();
+
+    // Expand 外观
+    fireEvent.click(appearanceToggle);
+    expect(appearanceToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(pluginsToggle.getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByText("主题库")).toBeTruthy();
-    expect(screen.getByText("自定义器")).toBeTruthy();
-    expect(screen.getByText("插槽与组件")).toBeTruthy();
+    expect(screen.getByText("主题市场")).toBeTruthy();
+    expect(screen.getByText("自定义外观")).toBeTruthy();
+    expect(screen.getByText("UI 插槽")).toBeTruthy();
+
+    // Clicking 插件 collapses 外观 (accordion)
+    fireEvent.click(pluginsToggle);
+    expect(appearanceToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(pluginsToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.queryByText("主题库")).toBeNull();
     expect(screen.getByText("已安装插件")).toBeTruthy();
-    expect(screen.getByText("插件目录")).toBeTruthy();
-    expect(screen.getByText("目录源与信任")).toBeTruthy();
-    expect(screen.getByText("能力与升级预检")).toBeTruthy();
+    expect(screen.getByText("插件市场")).toBeTruthy();
+    expect(screen.getByText("目录源与治理")).toBeTruthy();
 
     expect(screen.getByText("投递与队列")).toBeTruthy();
     expect(screen.getByText("站点与主机")).toBeTruthy();
@@ -196,6 +218,28 @@ describe("ConsoleLayout", () => {
 
     const workspaceLink = screen.getByRole("link", { name: "工作台" });
     expect(workspaceLink.getAttribute("href")).toBe("/workspace");
+  });
+
+  it("auto-expands only active section and highlights 目录源与治理 on governance route", () => {
+    authState.admin = {
+      role_preset: "super_admin",
+      is_super_admin: true,
+      permissions: [],
+      domain_scope: "all",
+      allowed_domain_ids: [],
+    };
+
+    renderConsole("/console/plugins/governance");
+
+    const appearanceToggle = screen.getByRole("button", { name: "外观" });
+    const pluginsToggle = screen.getByRole("button", { name: "插件" });
+    expect(appearanceToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(pluginsToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.queryByText("主题库")).toBeNull();
+
+    const governanceLink = screen.getByRole("link", { name: "目录源与治理" });
+    expect(governanceLink.getAttribute("href")).toBe("/console/plugins/sources");
+    expect(governanceLink.className).toContain("bg-accent");
   });
 
   it("populates domain selector from domains field and renders plugin attention badge and console menus", async () => {

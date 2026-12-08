@@ -20,6 +20,8 @@ type memoryThemeStore struct {
 	packages          map[string][]ThemePackageRecord
 	assignments       map[string]ThemeAssignmentRecord
 	trustedPublishers map[string]TrustedPublisherRecord
+	options           map[string]json.RawMessage
+	preservedOptions  map[string]json.RawMessage
 	nextPkgID         int64
 }
 
@@ -29,6 +31,8 @@ func newMemoryThemeStore() *memoryThemeStore {
 		packages:          make(map[string][]ThemePackageRecord),
 		assignments:       make(map[string]ThemeAssignmentRecord),
 		trustedPublishers: make(map[string]TrustedPublisherRecord),
+		options:           make(map[string]json.RawMessage),
+		preservedOptions:  make(map[string]json.RawMessage),
 		nextPkgID:         1,
 	}
 }
@@ -122,6 +126,14 @@ func (m *memoryThemeStore) SaveThemePackage(_ context.Context, pkg ThemePackageR
 		InstalledAt:             installedAt,
 		UpdatedAt:               now,
 	}
+	if !exists {
+		if preserved, hasPreserved := m.preservedOptions[pkg.ThemeID]; hasPreserved {
+			if len(preserved) > 0 && string(preserved) != "{}" {
+				m.options[pkg.ThemeID] = append(json.RawMessage(nil), preserved...)
+			}
+			delete(m.preservedOptions, pkg.ThemeID)
+		}
+	}
 	return pkg, nil
 }
 
@@ -164,7 +176,11 @@ func (m *memoryThemeStore) ListThemes(_ context.Context) ([]ThemeRecord, error) 
 	return out, nil
 }
 
-func (m *memoryThemeStore) DeleteTheme(_ context.Context, themeID string) error {
+func (m *memoryThemeStore) DeleteTheme(ctx context.Context, themeID string) error {
+	return m.DeleteThemeWithOptions(ctx, themeID, false)
+}
+
+func (m *memoryThemeStore) DeleteThemeWithOptions(_ context.Context, themeID string, purgeData bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rec, ok := m.themes[themeID]
@@ -174,6 +190,16 @@ func (m *memoryThemeStore) DeleteTheme(_ context.Context, themeID string) error 
 	if rec.IsBuiltin || themeID == BuiltinVellumID {
 		return ErrBuiltinThemeImmutable
 	}
+	if !purgeData {
+		opts := m.options[themeID]
+		if len(opts) == 0 {
+			opts = json.RawMessage(`{}`)
+		}
+		m.preservedOptions[themeID] = append(json.RawMessage(nil), opts...)
+	} else {
+		delete(m.preservedOptions, themeID)
+	}
+	delete(m.options, themeID)
 	delete(m.themes, themeID)
 	delete(m.packages, themeID)
 	for k, a := range m.assignments {
@@ -182,6 +208,36 @@ func (m *memoryThemeStore) DeleteTheme(_ context.Context, themeID string) error 
 		}
 	}
 	return nil
+}
+
+func (m *memoryThemeStore) RollbackTheme(_ context.Context, themeID, targetVersion string) (ThemeRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.themes[themeID]
+	if !ok {
+		return ThemeRecord{}, ErrThemeNotFound
+	}
+	if rec.IsBuiltin || themeID == BuiltinVellumID {
+		return ThemeRecord{}, ErrBuiltinThemeImmutable
+	}
+	for _, pkg := range m.packages[themeID] {
+		if pkg.Version == targetVersion {
+			rec.ActiveVersion = pkg.Version
+			rec.Publisher = pkg.Publisher
+			rec.Manifest = pkg.Manifest
+			if pkg.Manifest.ThemeType != "" {
+				rec.ThemeType = pkg.Manifest.ThemeType
+			}
+			if rec.Status == StatusDisabledIncompatible {
+				rec.Status = StatusStopped
+			}
+			rec.IncompatibleReason = nil
+			rec.UpdatedAt = time.Now().UTC()
+			m.themes[themeID] = rec
+			return rec, nil
+		}
+	}
+	return ThemeRecord{}, ErrPackageNotFound
 }
 
 func (m *memoryThemeStore) DeleteStaleBuiltinTheme(_ context.Context, themeID string) error {
@@ -660,5 +716,67 @@ func TestInstallThemePackageInstallSourceAndRejectDowngrade(t *testing.T) {
 	rec, _ = svc.GetTheme(ctx, "downgrade-theme")
 	if rec.InstallSource != "upload" {
 		t.Fatalf("InstallSource = %q, want upload", rec.InstallSource)
+	}
+}
+
+func TestDeleteThemeWithOptionsAndRollback(t *testing.T) {
+	store := newMemoryThemeStore()
+	svc := NewService(store)
+	svc.SetCoreVersion("1.0.0")
+	ctx := context.Background()
+
+	pubB64, privKey, _ := GeneratePublisherKeypair()
+	store.trustedPublishers["studio"] = TrustedPublisherRecord{Publisher: "studio", PublicKeyB64: pubB64}
+
+	v1 := buildSignedAppTheme(t, "frost", "1.0.0", "studio", "^1.0.0", "^1.0.0", "^1.0.0", privKey)
+	v2 := buildSignedAppTheme(t, "frost", "2.0.0", "studio", "^1.0.0", "^1.0.0", "^1.0.0", privKey)
+	if _, err := svc.InstallPackageWithOptions(ctx, v1, InstallPackageOptions{AllowUnsigned: true, InstallSource: "upload"}); err != nil {
+		t.Fatalf("install v1: %v", err)
+	}
+	if _, err := svc.InstallPackageWithOptions(ctx, v2, InstallPackageOptions{AllowUnsigned: true, InstallSource: "upload"}); err != nil {
+		t.Fatalf("install v2: %v", err)
+	}
+
+	pkgs, err := svc.ListThemePackages(ctx, "frost")
+	if err != nil || len(pkgs) != 2 {
+		t.Fatalf("ListThemePackages = %d, err=%v", len(pkgs), err)
+	}
+
+	rolled, err := svc.RollbackTheme(ctx, "frost", "1.0.0")
+	if err != nil {
+		t.Fatalf("RollbackTheme: %v", err)
+	}
+	if rolled.ActiveVersion != "1.0.0" {
+		t.Fatalf("ActiveVersion = %q, want 1.0.0", rolled.ActiveVersion)
+	}
+
+	store.mu.Lock()
+	store.options["frost"] = json.RawMessage(`{"density":"compact"}`)
+	store.mu.Unlock()
+
+	if err := svc.DeleteThemeWithOptions(ctx, "frost", false); err != nil {
+		t.Fatalf("DeleteThemeWithOptions(false): %v", err)
+	}
+	if _, err := svc.InstallPackageWithOptions(ctx, v1, InstallPackageOptions{AllowUnsigned: true, InstallSource: "upload"}); err != nil {
+		t.Fatalf("reinstall: %v", err)
+	}
+	store.mu.RLock()
+	restored := string(store.options["frost"])
+	store.mu.RUnlock()
+	if restored != `{"density":"compact"}` {
+		t.Fatalf("expected preserved options restored, got %q", restored)
+	}
+
+	if err := svc.DeleteThemeWithOptions(ctx, "frost", true); err != nil {
+		t.Fatalf("DeleteThemeWithOptions(true): %v", err)
+	}
+	if _, err := svc.InstallPackageWithOptions(ctx, v1, InstallPackageOptions{AllowUnsigned: true, InstallSource: "upload"}); err != nil {
+		t.Fatalf("reinstall after purge: %v", err)
+	}
+	store.mu.RLock()
+	afterPurge := string(store.options["frost"])
+	store.mu.RUnlock()
+	if afterPurge != "" {
+		t.Fatalf("expected empty options after purge, got %q", afterPurge)
 	}
 }

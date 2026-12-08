@@ -102,6 +102,26 @@ export interface PluginConfigResponse {
   decryption_reset_required?: boolean;
 }
 
+export interface PluginInspectResult {
+  manifest: ExtendedPluginManifest;
+  publisher?: string;
+  signed?: boolean;
+  signature_valid?: boolean;
+  trusted?: boolean;
+  trust_reason?: string;
+  compatible?: boolean;
+  compatibility_reason?: string;
+  failed_contracts?: FailedContract[];
+  high_risk_scopes?: string[];
+  already_installed?: boolean;
+  installed_version?: string;
+}
+
+export interface PluginInstallResponse {
+  plugin?: ExtendedPluginRecord;
+  package?: PluginPackageVersion;
+}
+
 export const KNOWN_HIGH_RISK_SCOPES = new Set([
   "auth:challenge:respond",
   "mail:send",

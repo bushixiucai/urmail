@@ -321,3 +321,37 @@ export interface CatalogEntryRecord {
   release?: CatalogEntryRelease;
   releases?: CatalogEntryRelease[];
 }
+
+export interface ThemePackageVersion {
+  id?: number;
+  theme_id: string;
+  version: string;
+  digest: string;
+  signature?: string;
+  publisher?: string;
+  installed_at: string;
+  install_source?: string;
+}
+
+export interface ThemeInspectContractFailure {
+  kind: string;
+  id: string;
+  required: string;
+  actual: string;
+}
+
+export interface ThemeInspectResult {
+  id: string;
+  name?: string;
+  version: string;
+  theme_type?: string;
+  publisher?: string;
+  signature?: string;
+  trusted?: boolean;
+  signed?: boolean;
+  compatible?: boolean;
+  warning_untested?: boolean;
+  compatibility_reason?: string;
+  failed_contracts?: ThemeInspectContractFailure[];
+  manifest?: AppearanceThemeSummary["manifest"];
+}

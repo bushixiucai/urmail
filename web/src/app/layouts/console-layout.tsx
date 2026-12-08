@@ -87,6 +87,7 @@ interface NavSubItem {
   icon?: ComponentType<{ className?: string }>;
   permissions?: string[];
   matchPrefix?: boolean;
+  activePaths?: string[];
 }
 
 interface NavItem {
@@ -159,10 +160,10 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
   const [commandOpen, setCommandOpen] = useState(false);
   const [expandedParents, setExpandedParents] = useState<
     Record<string, boolean>
-  >({
-    appearance: true,
-    plugins: true,
-  });
+  >(() => ({
+    appearance: location.pathname.startsWith("/console/appearance"),
+    plugins: location.pathname.startsWith("/console/plugins"),
+  }));
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -174,18 +175,23 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
 
   useEffect(() => {
     if (location.pathname.startsWith("/console/appearance")) {
-      setExpandedParents((prev) =>
-        prev.appearance ? prev : { ...prev, appearance: true },
-      );
+      setExpandedParents({ appearance: true, plugins: false });
     } else if (location.pathname.startsWith("/console/plugins")) {
-      setExpandedParents((prev) =>
-        prev.plugins ? prev : { ...prev, plugins: true },
-      );
+      setExpandedParents({ appearance: false, plugins: true });
     }
   }, [location.pathname]);
 
   const toggleParentExpanded = (id: string) => {
-    setExpandedParents((prev) => ({ ...prev, [id]: !prev[id] }));
+    setExpandedParents((prev) => {
+      const nextOpen = !prev[id];
+      if (!nextOpen) {
+        return { ...prev, [id]: false };
+      }
+      return {
+        appearance: id === "appearance",
+        plugins: id === "plugins",
+      };
+    });
   };
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
@@ -290,7 +296,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
   const rawGroups: NavGroup[] = useMemo(
     () => [
       {
-        title: t("nav.group_overview", { defaultValue: "概览" }),
+        title: "",
         items: [
           {
             name: t("layout.dashboard", { defaultValue: "总览" }),
@@ -336,7 +342,9 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
         ],
       },
       {
-        title: t("nav.group_appearance", { defaultValue: "外观" }),
+        title: t("nav.group_appearance_plugins", {
+          defaultValue: "外观与扩展",
+        }),
         items: [
           {
             id: "appearance",
@@ -351,24 +359,25 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
                 href: "/console/appearance/themes",
               },
               {
+                name: t("nav.appearance_catalog", {
+                  defaultValue: "主题市场",
+                }),
+                href: "/console/appearance/catalog",
+              },
+              {
                 name: t("nav.appearance_customize", {
-                  defaultValue: "自定义器",
+                  defaultValue: "自定义外观",
                 }),
                 href: "/console/appearance/customize",
               },
               {
                 name: t("nav.appearance_slots", {
-                  defaultValue: "插槽与组件",
+                  defaultValue: "UI 插槽",
                 }),
                 href: "/console/appearance/slots",
               },
             ],
           },
-        ],
-      },
-      {
-        title: t("nav.group_plugins", { defaultValue: "插件" }),
-        items: [
           {
             id: "plugins",
             name: t("nav.group_plugins", { defaultValue: "插件" }),
@@ -387,21 +396,19 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
               },
               {
                 name: t("nav.plugins_catalog", {
-                  defaultValue: "插件目录",
+                  defaultValue: "插件市场",
                 }),
                 href: "/console/plugins/catalog",
               },
               {
-                name: t("nav.plugins_sources", {
-                  defaultValue: "目录源与信任",
+                name: t("nav.plugins_sources_governance", {
+                  defaultValue: "目录源与治理",
                 }),
                 href: "/console/plugins/sources",
-              },
-              {
-                name: t("nav.plugins_governance", {
-                  defaultValue: "能力与升级预检",
-                }),
-                href: "/console/plugins/governance",
+                activePaths: [
+                  "/console/plugins/sources",
+                  "/console/plugins/governance",
+                ],
               },
               ...pluginConsoleMenus.map((menu) => ({
                 name: t(menu.labelKey, { defaultValue: menu.pluginName }),
@@ -538,14 +545,18 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
 
   const commandRoutes = useMemo<CommandPaletteRouteItem[]>(() => {
     const list: CommandPaletteRouteItem[] = [];
+    const overviewGroupLabel = t("nav.group_overview", {
+      defaultValue: "概览",
+    });
     for (const group of navGroups) {
+      const groupTitle = group.title || overviewGroupLabel;
       for (const item of group.items) {
         if (item.children && item.children.length > 0) {
           for (const child of item.children) {
             list.push({
               name: child.name,
               href: child.href,
-              group: group.title,
+              group: groupTitle,
               icon: child.icon ?? item.icon,
             });
           }
@@ -553,7 +564,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
           list.push({
             name: item.name,
             href: item.href,
-            group: group.title,
+            group: groupTitle,
             icon: item.icon,
           });
         }
@@ -595,7 +606,11 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
         if (item.children && item.children.length > 0) {
           for (const child of item.children) {
             const childPath = child.href.split("?")[0];
-            if (fullPath === child.href || path === childPath) {
+            if (
+              fullPath === child.href ||
+              path === childPath ||
+              child.activePaths?.some((p) => path === p)
+            ) {
               return {
                 group: group.title,
                 name: child.name,
@@ -669,7 +684,10 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
     if (child.href.includes("?")) {
       return fullPath === child.href;
     }
-    if (location.pathname === childPath) {
+    if (
+      location.pathname === childPath ||
+      child.activePaths?.some((p) => location.pathname === p)
+    ) {
       // If another sibling has a query-string match for fullPath, prefer that sibling
       const hasQuerySiblingMatch = siblings.some(
         (s) => s !== child && s.href.includes("?") && fullPath === s.href,
@@ -678,7 +696,10 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
     }
     if (child.matchPrefix && location.pathname.startsWith(`${childPath}/`)) {
       const hasExactSibling = siblings.some(
-        (s) => s !== child && location.pathname === s.href.split("?")[0],
+        (s) =>
+          s !== child &&
+          (location.pathname === s.href.split("?")[0] ||
+            s.activePaths?.some((p) => location.pathname === p)),
       );
       return !hasExactSibling;
     }
@@ -690,9 +711,9 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
       className="flex-1 min-h-0 overflow-y-auto px-2 py-2.5 space-y-3"
       aria-label={t("layout.admin_console", { defaultValue: "管理控制台" })}
     >
-      {navGroups.map((group) => (
-        <div key={group.title} className="space-y-0.5">
-          {!isCollapsed && (
+      {navGroups.map((group, idx) => (
+        <div key={group.title || `group-${idx}`} className="space-y-0.5">
+          {!isCollapsed && group.title && (
             <div className="px-2.5 py-1 text-[11px] font-semibold text-muted-foreground/75 uppercase tracking-wider">
               {group.title}
             </div>

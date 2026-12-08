@@ -29,10 +29,11 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore {
 }
 
 var (
-	_ Store            = (*PGStore)(nil)
-	_ V2Store          = (*PGStore)(nil)
-	_ CompatStore      = (*PGStore)(nil)
-	_ OAuthSecretStore = (*PGStore)(nil)
+	_ Store                   = (*PGStore)(nil)
+	_ V2Store                 = (*PGStore)(nil)
+	_ CompatStore             = (*PGStore)(nil)
+	_ OAuthSecretStore        = (*PGStore)(nil)
+	_ PreservedUninstallStore = (*PGStore)(nil)
 )
 
 const pluginSelectColumns = `id,
@@ -400,19 +401,90 @@ func (s *PGStore) ApprovePlugin(ctx context.Context, pluginID string, approved, 
 	return rec, nil
 }
 
-// DeletePlugin removes a plugin and cascades to tenant bindings, hooks, and UI slots.
+// DeletePlugin removes a plugin while preserving its config and KV data for reinstall.
 func (s *PGStore) DeletePlugin(ctx context.Context, pluginID string) error {
+	return s.DeletePluginWithOptions(ctx, pluginID, UninstallOptions{PurgeData: false})
+}
+
+// DeletePluginWithOptions removes a plugin, either snapshotting config/domain scope for future
+// reinstall (PurgeData=false) or deleting all KV and preserved config data (PurgeData=true).
+func (s *PGStore) DeletePluginWithOptions(ctx context.Context, pluginID string, opts UninstallOptions) error {
 	if err := s.checkPool(); err != nil {
 		return err
 	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM integration.plugins WHERE id = $1`, pluginID)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if !opts.PurgeData {
+		var configEncrypted, domainScope string
+		err := tx.QueryRow(ctx,
+			`SELECT COALESCE(config_encrypted, ''), COALESCE(NULLIF(domain_scope, ''), 'all')
+			 FROM integration.plugins
+			 WHERE id = $1
+			 FOR UPDATE`,
+			pluginID,
+		).Scan(&configEncrypted, &domainScope)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrPluginNotFound
+		}
+		if err != nil {
+			return err
+		}
+
+		rows, err := tx.Query(ctx,
+			`SELECT domain_id FROM integration.plugin_domain_scopes WHERE plugin_id = $1 ORDER BY domain_id ASC`,
+			pluginID,
+		)
+		if err != nil {
+			return err
+		}
+		domainIDs := []int64{}
+		for rows.Next() {
+			var did int64
+			if err := rows.Scan(&did); err != nil {
+				rows.Close()
+				return err
+			}
+			domainIDs = append(domainIDs, did)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO integration.plugin_preserved_configs (plugin_id, config_encrypted, domain_scope, domain_ids, saved_at)
+			 VALUES ($1, $2, $3, $4, now())
+			 ON CONFLICT (plugin_id) DO UPDATE SET
+			   config_encrypted = EXCLUDED.config_encrypted,
+			   domain_scope = EXCLUDED.domain_scope,
+			   domain_ids = EXCLUDED.domain_ids,
+			   saved_at = now()`,
+			pluginID, configEncrypted, domainScope, domainIDs,
+		); err != nil {
+			return err
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `DELETE FROM integration.plugin_kv WHERE plugin_id = $1`, pluginID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM integration.plugin_preserved_configs WHERE plugin_id = $1`, pluginID); err != nil {
+			return err
+		}
+	}
+
+	tag, err := tx.Exec(ctx, `DELETE FROM integration.plugins WHERE id = $1`, pluginID)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrPluginNotFound
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 // --- V2Store implementation ---
@@ -480,6 +552,10 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 			return PackageRecord{}, err
 		}
 	} else {
+		var existed bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM integration.plugins WHERE id = $1)`, pkg.PluginID).Scan(&existed); err != nil {
+			return PackageRecord{}, err
+		}
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO integration.plugins
 			 (id, version, active_version, image_digest, manifest, publisher, approved_by_operator, enabled, status, auto_update, install_source, installed_at, updated_at)
@@ -495,6 +571,51 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 			pkg.PluginID, pkg.Version, pkg.Digest, manifestBytes, pkg.Publisher, autoUpdateDefault, installSource, installedAt,
 		); err != nil {
 			return PackageRecord{}, err
+		}
+		if !existed {
+			var preservedConfig, preservedScope string
+			var preservedDomainIDs []int64
+			err := tx.QueryRow(ctx,
+				`SELECT config_encrypted, domain_scope, domain_ids
+				 FROM integration.plugin_preserved_configs
+				 WHERE plugin_id = $1`,
+				pkg.PluginID,
+			).Scan(&preservedConfig, &preservedScope, &preservedDomainIDs)
+			if err == nil {
+				if preservedScope == "" {
+					preservedScope = "all"
+				}
+				if _, err := tx.Exec(ctx,
+					`UPDATE integration.plugins
+					 SET config_encrypted = $2,
+					     domain_scope = $3,
+					     updated_at = now()
+					 WHERE id = $1`,
+					pkg.PluginID, preservedConfig, preservedScope,
+				); err != nil {
+					return PackageRecord{}, err
+				}
+				if preservedScope == "selected" && len(preservedDomainIDs) > 0 {
+					for _, did := range preservedDomainIDs {
+						if _, err := tx.Exec(ctx,
+							`INSERT INTO integration.plugin_domain_scopes (plugin_id, domain_id)
+							 VALUES ($1, $2)
+							 ON CONFLICT DO NOTHING`,
+							pkg.PluginID, did,
+						); err != nil {
+							return PackageRecord{}, err
+						}
+					}
+				}
+				if _, err := tx.Exec(ctx,
+					`DELETE FROM integration.plugin_preserved_configs WHERE plugin_id = $1`,
+					pkg.PluginID,
+				); err != nil {
+					return PackageRecord{}, err
+				}
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return PackageRecord{}, err
+			}
 		}
 	}
 

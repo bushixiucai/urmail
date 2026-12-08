@@ -14,7 +14,9 @@ import type {
   CatalogEntryRecord,
   SaveAppearanceDraftResponse,
   SiteIdentity,
+  ThemeInspectResult,
   ThemeOptionsPayload,
+  ThemePackageVersion,
 } from "./types";
 
 export async function getAppearanceSlots(
@@ -202,6 +204,56 @@ export async function upgradeThemeFromCatalog(
       method: "POST",
       ...(stepUpToken ? { headers: { "X-UrMail-Step-Up": stepUpToken } } : {}),
       body: payload,
+    },
+  );
+}
+
+export async function listThemePackages(
+  themeId: string,
+): Promise<ThemePackageVersion[]> {
+  const res = await request<
+    { packages?: ThemePackageVersion[] } | ThemePackageVersion[]
+  >(`/api/open/v1/themes/${encodeURIComponent(themeId)}/packages`, {
+    cache: "no-store",
+  });
+  return Array.isArray(res) ? res : (res?.packages ?? []);
+}
+
+export async function rollbackTheme(
+  themeId: string,
+  version: string,
+  stepUpToken: string,
+): Promise<unknown> {
+  return request(
+    `/api/open/v1/themes/${encodeURIComponent(themeId)}/rollback`,
+    {
+      method: "POST",
+      headers: { "X-UrMail-Step-Up": stepUpToken },
+      body: { version },
+    },
+  );
+}
+
+export async function inspectThemePackage(
+  packageB64: string,
+): Promise<ThemeInspectResult> {
+  return request<ThemeInspectResult>("/api/open/v1/themes/inspect", {
+    method: "POST",
+    body: { package_b64: packageB64 },
+  });
+}
+
+export async function deleteTheme(
+  themeId: string,
+  stepUpToken: string,
+  purgeData?: boolean,
+): Promise<void> {
+  const query = purgeData ? "?purge_data=true" : "";
+  await request(
+    `/api/open/v1/themes/${encodeURIComponent(themeId)}${query}`,
+    {
+      method: "DELETE",
+      headers: { "X-UrMail-Step-Up": stepUpToken },
     },
   );
 }
