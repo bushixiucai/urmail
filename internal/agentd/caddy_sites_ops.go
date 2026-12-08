@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/domain/caddysite"
@@ -184,20 +185,8 @@ func (m *ApplyManager) SiteDeployZip(raw json.RawMessage) (string, string, error
 			return "", "", fmt.Errorf("%w: invalid zip base64: %w", ErrRejected, err)
 		}
 	case strings.TrimSpace(p.ZipPath) != "":
-		cleanZip := filepath.Clean(strings.TrimSpace(p.ZipPath))
 		stagingRoot := filepath.Join(baseDir, ".uploads")
-		if !strings.HasPrefix(cleanZip, stagingRoot+string(filepath.Separator)) &&
-			!strings.HasPrefix(cleanZip, os.TempDir()+string(filepath.Separator)) {
-			return "", "", fmt.Errorf("%w: zip_path outside allowed staging root", ErrRejected)
-		}
-		info, statErr := os.Stat(cleanZip)
-		if statErr != nil {
-			return "", "", fmt.Errorf("stat staged zip: %w", statErr)
-		}
-		if info.Size() > maxSiteZipBytes {
-			return "", "", fmt.Errorf("%w: zip archive exceeds %d bytes", ErrRejected, maxSiteZipBytes)
-		}
-		zipBytes, err = os.ReadFile(cleanZip) // #nosec G304 -- path constrained to stagingRoot/os.TempDir.
+		zipBytes, err = readStagedZipFile(stagingRoot, strings.TrimSpace(p.ZipPath), maxSiteZipBytes)
 		if err != nil {
 			return "", "", err
 		}
@@ -981,4 +970,69 @@ func (m *ApplyManager) CertificateInventory(_ json.RawMessage) (string, string, 
 	})
 	out, _ := json.Marshal(map[string]any{"certificates": items})
 	return string(out), "", nil
+}
+
+// readStagedZipFile reads a staged site zip strictly from stagingRoot,
+// rejecting symlinks at every path component, non-regular files, and oversized
+// archives.
+func readStagedZipFile(stagingRoot, zipPath string, maxBytes int64) ([]byte, error) {
+	cleanRoot := filepath.Clean(stagingRoot)
+	cleanZip := filepath.Clean(zipPath)
+	rel, err := filepath.Rel(cleanRoot, cleanZip)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, fmt.Errorf("%w: zip_path outside allowed staging root", ErrRejected)
+	}
+
+	// Verify baseDir, stagingRoot, and every path component down to cleanZip
+	// are not symlinks.
+	baseDir := filepath.Dir(cleanRoot)
+	for _, dir := range []string{baseDir, cleanRoot} {
+		info, lerr := os.Lstat(dir)
+		if lerr != nil {
+			return nil, fmt.Errorf("stat staged zip: %w", lerr)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("%w: symlinks are forbidden in staging path", ErrRejected)
+		}
+	}
+	curr := cleanRoot
+	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+		if seg == "" || seg == "." {
+			continue
+		}
+		curr = filepath.Join(curr, seg)
+		info, lerr := os.Lstat(curr)
+		if lerr != nil {
+			return nil, fmt.Errorf("stat staged zip: %w", lerr)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("%w: symlinks are forbidden in zip_path (%s)", ErrRejected, seg)
+		}
+	}
+
+	f, err := os.OpenFile(cleanZip, os.O_RDONLY|syscall.O_NOFOLLOW, 0) // #nosec G304 -- path validated under stagingRoot with Lstat and O_NOFOLLOW.
+	if err != nil {
+		return nil, fmt.Errorf("open staged zip: %w", err)
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("stat staged zip: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: zip_path must be a regular file", ErrRejected)
+	}
+	if info.Size() > maxBytes {
+		return nil, fmt.Errorf("%w: zip archive exceeds %d bytes", ErrRejected, maxBytes)
+	}
+
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read staged zip: %w", err)
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%w: zip archive exceeds %d bytes", ErrRejected, maxBytes)
+	}
+	return data, nil
 }

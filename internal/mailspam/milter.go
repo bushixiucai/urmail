@@ -721,19 +721,33 @@ func serveConn(ctx context.Context, conn net.Conn, cfg MilterConfig, h VerdictHa
 	}
 }
 
+const (
+	headerNameFolder = "X-Urmail-Folder"
+	headerNameTags   = "X-Urmail-Tags"
+)
+
 // isVerdictHeader identifies private delivery classifications supplied by us.
 func isVerdictHeader(name string) bool {
-	return strings.EqualFold(name, HeaderNameSpam) || strings.EqualFold(name, HeaderNameScore) || strings.EqualFold(name, mailauth.HeaderName)
+	return strings.EqualFold(name, HeaderNameSpam) ||
+		strings.EqualFold(name, HeaderNameScore) ||
+		strings.EqualFold(name, mailauth.HeaderName) ||
+		strings.EqualFold(name, headerNameFolder) ||
+		strings.EqualFold(name, headerNameTags)
 }
 
 func canonicalVerdictHeader(name string) string {
-	if strings.EqualFold(name, mailauth.HeaderName) {
+	switch {
+	case strings.EqualFold(name, mailauth.HeaderName):
 		return mailauth.HeaderName
-	}
-	if strings.EqualFold(name, HeaderNameSpam) {
+	case strings.EqualFold(name, HeaderNameSpam):
 		return HeaderNameSpam
+	case strings.EqualFold(name, headerNameFolder):
+		return headerNameFolder
+	case strings.EqualFold(name, headerNameTags):
+		return headerNameTags
+	default:
+		return HeaderNameScore
 	}
-	return HeaderNameScore
 }
 
 // macro resolves a macro by name: the message level wins over the

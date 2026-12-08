@@ -1,6 +1,7 @@
 import { formatH23DateTime } from "@/lib/format-h23";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { Button } from "@/components/ui/button";
@@ -37,6 +38,8 @@ export function DomainTransportPanel({
   domain: { id: number; fqdn: string; status: string };
 }) {
   const { t } = useTranslation();
+  const { hasPermission } = useAuth();
+  const canWrite = hasPermission("domains:write");
   const errorMessage = useApiErrorMessage();
   const [snapshot, setPolicy] = useState<(Policy & { source: string }) | null>(
     null,
@@ -128,95 +131,105 @@ export function DomainTransportPanel({
             {t(policy.enabled ? "transport.published" : "transport.disabled")} ·{" "}
             {t(`transport.mode_${policy.mode}`)}
           </p>
-          <div className="flex flex-wrap items-end gap-3">
-            <label className="grid gap-1 text-sm">
-              {t("transport.mode")}
-              <select
-                className="rounded-md border bg-background p-2"
-                value={mode}
-                disabled={busy}
-                onChange={(event) => {
-                  setMode(event.target.value as Policy["mode"]);
-                  setConfirm(false);
-                }}
-              >
-                <option value="testing">{t("transport.mode_testing")}</option>
-                <option value="enforce" disabled={!policy.enabled}>
-                  {t("transport.mode_enforce")}
-                </option>
-                <option value="none" disabled={!policy.enabled}>
-                  {t("transport.mode_none")}
-                </option>
-              </select>
-            </label>
-            <label className="grid gap-1 text-sm">
-              {t("transport.max_age")}
-              <Input
-                className="w-40"
-                type="number"
-                min={300}
-                max={604800}
-                value={age}
-                disabled={busy}
-                onChange={(event) => {
-                  setAge(Number(event.target.value));
-                  setConfirm(false);
-                }}
-              />
-            </label>
-          </div>
-          <p className="text-sm text-muted-foreground">
-            {t("transport.transition_help")}
-          </p>
-          <label className="flex items-start gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="mt-1"
-              checked={confirm}
-              disabled={busy}
-              onChange={(event) => setConfirm(event.target.checked)}
-            />
-            {t("transport.confirm")}
-          </label>
+          {canWrite && (
+            <>
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="grid gap-1 text-sm">
+                  {t("transport.mode")}
+                  <select
+                    className="rounded-md border bg-background p-2"
+                    value={mode}
+                    disabled={busy}
+                    onChange={(event) => {
+                      setMode(event.target.value as Policy["mode"]);
+                      setConfirm(false);
+                    }}
+                  >
+                    <option value="testing">
+                      {t("transport.mode_testing")}
+                    </option>
+                    <option value="enforce" disabled={!policy.enabled}>
+                      {t("transport.mode_enforce")}
+                    </option>
+                    <option value="none" disabled={!policy.enabled}>
+                      {t("transport.mode_none")}
+                    </option>
+                  </select>
+                </label>
+                <label className="grid gap-1 text-sm">
+                  {t("transport.max_age")}
+                  <Input
+                    className="w-40"
+                    type="number"
+                    min={300}
+                    max={604800}
+                    value={age}
+                    disabled={busy}
+                    onChange={(event) => {
+                      setAge(Number(event.target.value));
+                      setConfirm(false);
+                    }}
+                  />
+                </label>
+              </div>
+              <p className="text-sm text-muted-foreground">
+                {t("transport.transition_help")}
+              </p>
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={confirm}
+                  disabled={busy}
+                  onChange={(event) => setConfirm(event.target.checked)}
+                />
+                {t("transport.confirm")}
+              </label>
+            </>
+          )}
           <div className="flex flex-wrap gap-2">
-            <Button
-              disabled={
-                busy ||
-                !confirm ||
-                !Number.isInteger(age) ||
-                age < 300 ||
-                age > 604800
-              }
-              onClick={() =>
-                void action("PUT", "", {
-                  mode,
-                  max_age: age,
-                  version: policy.version,
-                  confirm: true,
-                })
-              }
-            >
-              {t("transport.publish")}
-            </Button>
-            <Button
-              variant="outline"
-              disabled={busy || !policy.enabled}
-              onClick={() => void action("POST", "/observe", {})}
-            >
-              {t("transport.observe")}
-            </Button>
-            <Button
-              variant="outline"
-              disabled={busy || !confirm || policy.mode !== "none"}
-              onClick={() =>
-                void action("DELETE", "", {
-                  version: policy.version,
-                  confirm: true,
-                })
-              }
-            >
-              {t("transport.disable_after_drain")}
-            </Button>
+            {canWrite && (
+              <>
+                <Button
+                  disabled={
+                    busy ||
+                    !confirm ||
+                    !Number.isInteger(age) ||
+                    age < 300 ||
+                    age > 604800
+                  }
+                  onClick={() =>
+                    void action("PUT", "", {
+                      mode,
+                      max_age: age,
+                      version: policy.version,
+                      confirm: true,
+                    })
+                  }
+                >
+                  {t("transport.publish")}
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={busy || !policy.enabled}
+                  onClick={() => void action("POST", "/observe", {})}
+                >
+                  {t("transport.observe")}
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={busy || !confirm || policy.mode !== "none"}
+                  onClick={() =>
+                    void action("DELETE", "", {
+                      version: policy.version,
+                      confirm: true,
+                    })
+                  }
+                >
+                  {t("transport.disable_after_drain")}
+                </Button>
+              </>
+            )}
             <Button
               variant="ghost"
               disabled={busy}

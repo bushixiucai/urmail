@@ -206,8 +206,8 @@ func TestOpenMail_UserTokenIsolation(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	pat := principal.Principal{TenantID: 1, UserID: 50, MailboxID: 10, AuthType: principal.AuthTypePAT}
-	oauth := principal.Principal{TenantID: 1, UserID: 50, MailboxID: 10, AuthType: principal.AuthTypeOAuth}
+	pat := principal.Principal{TenantID: 1, UserID: 50, MailboxID: 10, AuthType: principal.AuthTypePAT, Scopes: []string{"mail:read", "mail:write", "contacts:read", "contacts:write", "calendar:read", "calendar:write"}}
+	oauth := principal.Principal{TenantID: 1, UserID: 50, MailboxID: 10, AuthType: principal.AuthTypeOAuth, Scopes: []string{"mail:read", "mail:write", "contacts:read", "contacts:write", "calendar:read", "calendar:write"}}
 
 	// Own mailbox succeeds for folders, threads, messages, attachments, flags, contacts, calendar.
 	if folders, err := svc.ListFolders(context.Background(), pat, 10); err != nil || len(folders) != 1 {
@@ -256,7 +256,7 @@ func TestOpenMail_AdminAPIKeyDeniedByDefaultUnlessGrantActive(t *testing.T) {
 		t.Fatalf("openmail.New() error = %v", err)
 	}
 
-	adminKey := principal.Principal{TenantID: 1, UserID: 999, AuthType: principal.AuthTypeAPIKey}
+	adminKey := principal.Principal{TenantID: 1, UserID: 999, AuthType: principal.AuthTypeAPIKey, Scopes: []string{"compliance:read"}}
 
 	// Denied by default without active compliance grant.
 	if _, err := svc.GetMessage(context.Background(), adminKey, 10, 200); !errors.Is(err, ErrComplianceGrantRequired) {
@@ -322,5 +322,59 @@ func TestOpenMail_AdminComplianceReadDirectWithoutGrant(t *testing.T) {
 	tr := true
 	if _, err := svc.UpdateFlags(context.Background(), adminSession, 10, 200, FlagsUpdate{Read: &tr}); !errors.Is(err, ErrForbiddenMailboxAccess) {
 		t.Fatalf("expected ErrForbiddenMailboxAccess for admin write, got %v", err)
+	}
+}
+
+func TestOpenMail_PerResourceScopeEnforcement(t *testing.T) {
+	now := time.Unix(1700000000, 0).UTC()
+	grantStore := &stubGrantStore{grants: make(map[int64]grants.Grant)}
+	grantSvc, err := grants.New(grantStore, func() time.Time { return now })
+	if err != nil {
+		t.Fatalf("grants.New() error = %v", err)
+	}
+	svc, err := New(Options{Store: newStubStore(), Authorizer: grantSvc})
+	if err != nil {
+		t.Fatalf("openmail.New() error = %v", err)
+	}
+	ctx := context.Background()
+
+	// PAT with only mail:read cannot write flags, read/write contacts, or read/write calendar.
+	readOnlyPAT := principal.Principal{TenantID: 1, UserID: 50, MailboxID: 10, AuthType: principal.AuthTypePAT, Scopes: []string{"mail:read"}}
+	if _, err := svc.ListMessages(ctx, readOnlyPAT, 10, ListOptions{}); err != nil {
+		t.Fatalf("ListMessages with mail:read failed: %v", err)
+	}
+	tr := true
+	if _, err := svc.UpdateFlags(ctx, readOnlyPAT, 10, 200, FlagsUpdate{Read: &tr}); !errors.Is(err, ErrForbiddenMailboxAccess) {
+		t.Fatalf("UpdateFlags without mail:write expected ErrForbiddenMailboxAccess, got %v", err)
+	}
+	if _, err := svc.ListContacts(ctx, readOnlyPAT, 10, ListOptions{}); !errors.Is(err, ErrForbiddenMailboxAccess) {
+		t.Fatalf("ListContacts without contacts:read expected ErrForbiddenMailboxAccess, got %v", err)
+	}
+	if _, err := svc.CreateContact(ctx, readOnlyPAT, 10, Contact{Name: "Bob", Email: "b@x.com"}); !errors.Is(err, ErrForbiddenMailboxAccess) {
+		t.Fatalf("CreateContact without contacts:write expected ErrForbiddenMailboxAccess, got %v", err)
+	}
+	if _, err := svc.ListCalendarEvents(ctx, readOnlyPAT, 10, ListOptions{}); !errors.Is(err, ErrForbiddenMailboxAccess) {
+		t.Fatalf("ListCalendarEvents without calendar:read expected ErrForbiddenMailboxAccess, got %v", err)
+	}
+	if _, err := svc.CreateCalendarEvent(ctx, readOnlyPAT, 10, CalendarEvent{Title: "Meet", StartAt: now, EndAt: now.Add(time.Hour)}); !errors.Is(err, ErrForbiddenMailboxAccess) {
+		t.Fatalf("CreateCalendarEvent without calendar:write expected ErrForbiddenMailboxAccess, got %v", err)
+	}
+
+	// OAuth with contacts:read cannot read mail or calendar.
+	contactsOAuth := principal.Principal{TenantID: 1, UserID: 50, MailboxID: 10, AuthType: principal.AuthTypeOAuth, Scopes: []string{"contacts:read"}}
+	if _, err := svc.ListContacts(ctx, contactsOAuth, 10, ListOptions{}); err != nil {
+		t.Fatalf("ListContacts with contacts:read failed: %v", err)
+	}
+	if _, err := svc.ListFolders(ctx, contactsOAuth, 10); !errors.Is(err, ErrForbiddenMailboxAccess) {
+		t.Fatalf("ListFolders without mail:read expected ErrForbiddenMailboxAccess, got %v", err)
+	}
+
+	// APIKey without resource or compliance scope is denied even if grant exists.
+	_, _ = grantSvc.RequestAndApprove(ctx, grants.RequestAndApproveParams{
+		TenantID: 1, TargetMailboxID: 10, GrantedToUserID: 999, ApprovedByUserID: 1, Reason: "audit", ExpiresAt: now.Add(time.Hour),
+	})
+	unrelatedKey := principal.Principal{TenantID: 1, UserID: 999, AuthType: principal.AuthTypeAPIKey, Scopes: []string{"domains:read"}}
+	if _, err := svc.GetMessage(ctx, unrelatedKey, 10, 200); !errors.Is(err, ErrForbiddenMailboxAccess) {
+		t.Fatalf("APIKey without mail:read or compliance scope expected ErrForbiddenMailboxAccess, got %v", err)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -310,6 +311,51 @@ func (h *MailboxConnectedAppsHandler) CreateBindToken(c *gin.Context) {
 		return
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Record or refresh explicit user consent in mailbox_plugin_grants for this
+	// authenticated mailbox; preserve any narrower active grant when no explicit
+	// delegated_scopes were passed in the request.
+	var existingAdded bool
+	var existingScopes []string
+	var existingRevokedAt *time.Time
+	grantErr := tx.QueryRow(ctx,
+		`SELECT added_to_workspace, COALESCE(granted_scopes, '{}'), revoked_at
+		   FROM integration.mailbox_plugin_grants
+		  WHERE tenant_id = $1 AND mailbox_id = $2 AND plugin_id = $3`,
+		session.TenantID, session.MailboxID, pluginID,
+	).Scan(&existingAdded, &existingScopes, &existingRevokedAt)
+	if grantErr != nil && !errors.Is(grantErr, pgx.ErrNoRows) {
+		authError(c, http.StatusInternalServerError, "DB_ERROR")
+		return
+	}
+	if grantErr == nil && existingRevokedAt == nil && existingAdded && len(req.DelegatedScopes) == 0 && len(existingScopes) > 0 {
+		narrowed := make([]string, 0, len(granted))
+		for _, s := range granted {
+			if slices.Contains(existingScopes, s) {
+				narrowed = append(narrowed, s)
+			}
+		}
+		granted = narrowed
+	}
+	if len(manifest.DelegatedScopes) > 0 && len(granted) == 0 {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO integration.mailbox_plugin_grants
+		     (tenant_id, mailbox_id, plugin_id, added_to_workspace, granted_scopes, granted_at, revoked_at, updated_at)
+		 VALUES ($1, $2, $3, true, $4, now(), NULL, now())
+		 ON CONFLICT (tenant_id, mailbox_id, plugin_id) DO UPDATE
+		 SET added_to_workspace = true,
+		     granted_scopes     = EXCLUDED.granted_scopes,
+		     granted_at         = now(),
+		     revoked_at         = NULL,
+		     updated_at         = now()`,
+		session.TenantID, session.MailboxID, pluginID, granted,
+	); err != nil {
+		authError(c, http.StatusInternalServerError, "DB_ERROR")
+		return
+	}
 
 	_, err = tx.Exec(ctx,
 		`INSERT INTO integration.plugin_bind_tokens (

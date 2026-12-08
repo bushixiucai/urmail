@@ -149,3 +149,16 @@ func TestSanitizeHTMLStyleDeclarationLevel(t *testing.T) {
 		t.Fatalf("notes: %v", notes)
 	}
 }
+
+func TestSanitizeStyleAttrRejectsBackslashEscapes(t *testing.T) {
+	out, dropped, notes := sanitizeStyleAttr(`color:#111; background-image: \75rl(https://evil.example/x.png); font-family: \65xpression(1)`, SanitizeOptions{})
+	if dropped {
+		t.Fatalf("expected color:#111 to survive, got dropped=true")
+	}
+	if out != "color:#111" {
+		t.Fatalf("out = %q, want %q", out, "color:#111")
+	}
+	if len(notes) != 1 || notes[0] != NoteUnsafeStyleRemoved {
+		t.Fatalf("notes = %v, want [%s]", notes, NoteUnsafeStyleRemoved)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -378,25 +379,15 @@ func TestPluginHostAPI_AuthAndLifecycle(t *testing.T) {
 		t.Fatalf("GET /self/config failed: %d %s", w.Code, w.Body.String())
 	}
 
-	// Bind token create + preview + consume + list + patch + delete.
+	// Bind token create via plugin client_credentials is rejected (403 BIND_TOKEN_USER_AUTH_REQUIRED).
 	reqCreate := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/plugin/v1/bind-tokens", strings.NewReader(`{"ttl_seconds":120}`))
 	reqCreate.Header.Set("Authorization", "Bearer tok-tg")
 	reqCreate.Header.Set("Content-Type", "application/json")
 	reqCreate.Header.Set("X-Urmail-Mailbox-ID", "77")
 	wCreate := httptest.NewRecorder()
 	r.ServeHTTP(wCreate, reqCreate)
-	if wCreate.Code != http.StatusOK {
-		t.Fatalf("create bind-token failed: %d %s", wCreate.Code, wCreate.Body.String())
-	}
-	var created CreateBindTokenResult
-	if err := json.Unmarshal(wCreate.Body.Bytes(), &created); err != nil {
-		t.Fatalf("unmarshal created bind-token: %v", err)
-	}
-	if created.Token == "" || created.ExpiresAt.IsZero() {
-		t.Fatalf("unexpected created bind-token: %+v", created)
-	}
-	if w := doPluginReq(r, http.MethodPost, "/bind-tokens/preview", "tok-tg", map[string]string{"token": created.Token}); w.Code != http.StatusOK {
-		t.Fatalf("preview created failed: %d %s", w.Code, w.Body.String())
+	if wCreate.Code != http.StatusForbidden || !strings.Contains(wCreate.Body.String(), "BIND_TOKEN_USER_AUTH_REQUIRED") {
+		t.Fatalf("expected 403 BIND_TOKEN_USER_AUTH_REQUIRED, got %d %s", wCreate.Code, wCreate.Body.String())
 	}
 	if w := doPluginReq(r, http.MethodPost, "/bind-tokens/preview", "tok-tg", map[string]string{"token": "bind-123"}); w.Code != http.StatusOK {
 		t.Fatalf("preview failed: %d %s", w.Code, w.Body.String())
@@ -519,11 +510,35 @@ func TestPluginHostAPI_ThreeLayerIntersectionAndDenialPaths(t *testing.T) {
 	if w := doPluginReq(r, http.MethodPost, "/mailboxes/7/attachments/links", "tok", map[string]any{"uid": 42}); w.Code != http.StatusOK {
 		t.Fatalf("expected 200 for attachments under full_body policy, got %d", w.Code)
 	}
+	// Write operations require mail:write.
+	if w := doPluginReq(r, http.MethodPost, "/mailboxes/7/messages/42/actions", "tok", map[string]any{"actions": []string{"mark_read"}}); w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for actions without mail:write, got %d", w.Code)
+	}
+	if w := doPluginReq(r, http.MethodPost, "/mailboxes/7/messages/42/move", "tok", map[string]any{"target_folder": "Archive"}); w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for move without mail:write, got %d", w.Code)
+	}
+	// Grant mail:write on plugin config + link + token.
+	store.cfg.ApprovedScopes = append(store.cfg.ApprovedScopes, "mail:write")
+	lw := store.links[1]
+	lw.DelegatedScopes = append(lw.DelegatedScopes, "mail:write")
+	store.links[1] = lw
+	tokIdent := PluginIdentity{
+		PluginID:       "telegram-bot",
+		ApprovedScopes: []string{"mail:read", "mail:write", "mail:send", "ai:summarize"},
+	}
+	r = newTestPluginHostRouter(PluginHostDeps{
+		Authenticator: &stubPluginAuth{tokens: map[string]PluginIdentity{"tok": tokIdent}},
+		Store:         store,
+		Mail:          &stubPluginMailProxy{},
+		AI:            &stubPluginAI{},
+		Approvals:     &stubPluginApprovals{expectedToken: "otp-1", expectedSubject: "tg:1001"},
+		Ops:           &stubPluginOps{},
+	})
 	if w := doPluginReq(r, http.MethodPost, "/mailboxes/7/messages/42/actions", "tok", map[string]any{"actions": []string{"mark_read"}}); w.Code != http.StatusOK {
-		t.Fatalf("expected 200 for actions, got %d", w.Code)
+		t.Fatalf("expected 200 for actions with mail:write, got %d", w.Code)
 	}
 	if w := doPluginReq(r, http.MethodPost, "/mailboxes/7/messages/42/move", "tok", map[string]any{"target_folder": "Archive"}); w.Code != http.StatusOK {
-		t.Fatalf("expected 200 for move, got %d", w.Code)
+		t.Fatalf("expected 200 for move with mail:write, got %d", w.Code)
 	}
 
 	// 5. Even with allow_send policy, missing mail:send in delegated_scopes denies send!
@@ -672,9 +687,9 @@ func TestPluginHostGovernanceIntersection(t *testing.T) {
 		t.Fatalf("expected 403 PLUGIN_NOT_VISIBLE, got %d body=%s", w.Code, w.Body.String())
 	}
 
-	// 2. account_linking=true: legacy link without mailbox_plugin_grants row -> allowed (backward compat)
-	if w := doPluginReq(r, http.MethodGet, "/mailboxes/7/folders", "tok", nil); w.Code != http.StatusOK {
-		t.Fatalf("expected 200 for legacy link without grant row, got %d body=%s", w.Code, w.Body.String())
+	// 2. account_linking=true: link without mailbox_plugin_grants row -> 403 PLUGIN_CONSENT_REQUIRED
+	if w := doPluginReq(r, http.MethodGet, "/mailboxes/7/folders", "tok", nil); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "PLUGIN_CONSENT_REQUIRED") {
+		t.Fatalf("expected 403 PLUGIN_CONSENT_REQUIRED without grant row, got %d body=%s", w.Code, w.Body.String())
 	}
 
 	// 3. account_linking=true: when mailbox_plugin_grants row exists with subset of scopes, enforce intersection
@@ -683,6 +698,9 @@ func TestPluginHostGovernanceIntersection(t *testing.T) {
 		MailboxID:        7,
 		AddedToWorkspace: true,
 		GrantedScopes:    []string{"mail:read"},
+	}
+	if w := doPluginReq(r, http.MethodGet, "/mailboxes/7/folders", "tok", nil); w.Code != http.StatusOK {
+		t.Fatalf("expected 200 with active grant for mail:read, got %d body=%s", w.Code, w.Body.String())
 	}
 	if w := doPluginReq(r, http.MethodPost, "/mailboxes/7/messages/42/summarize", "tok", nil); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "DELEGATED_SCOPE_DENIED") {
 		t.Fatalf("expected 403 DELEGATED_SCOPE_DENIED when grant lacks ai:summarize, got %d body=%s", w.Code, w.Body.String())
@@ -710,5 +728,81 @@ func TestPluginHostGovernanceIntersection(t *testing.T) {
 	}
 	if w := doPluginReq(r, http.MethodGet, "/mailboxes/8/folders", "tok", nil); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "PLUGIN_CONSENT_REVOKED") {
 		t.Fatalf("expected 403 PLUGIN_CONSENT_REVOKED, got %d body=%s", w.Code, w.Body.String())
+	}
+}
+
+type stubCapResolver struct {
+	providers []plugin.CapabilityProviderRecord
+}
+
+func (s *stubCapResolver) ListCapabilityProviders(_ context.Context, _ string, _ int64) ([]plugin.CapabilityProviderRecord, error) {
+	return s.providers, nil
+}
+
+type capRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f capRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestCallCapabilitySanitizesResponseHeaders(t *testing.T) {
+	r := newTestPluginHostRouter(PluginHostDeps{
+		Authenticator: &stubPluginAuth{
+			tokens: map[string]PluginIdentity{
+				"tok": {PluginID: "caller-plug", ApprovedScopes: []string{"cap:call", "capability:ai.summarize"}},
+			},
+		},
+		Store:             newStubPluginHostStore(PluginSelfConfig{}),
+		PluginHostBaseURL: "http://plugin-host.invalid",
+		Capabilities: &stubCapResolver{
+			providers: []plugin.CapabilityProviderRecord{{PluginID: "prov-plug", Enabled: true}},
+		},
+		HTTPClient: &http.Client{
+			Transport: capRoundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				payload, _ := json.Marshal(map[string]any{
+					"status": 200,
+					"headers": map[string]string{
+						"Content-Type":                "text/html; charset=utf-8",
+						"Set-Cookie":                  "sid=evil; Path=/",
+						"Location":                    "https://evil.example/",
+						"Access-Control-Allow-Origin": "*",
+						"Cache-Control":               "no-store",
+					},
+					"body_b64": base64.StdEncoding.EncodeToString([]byte("<h1>hi</h1>")),
+				})
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(bytes.NewReader(payload)),
+				}, nil
+			}),
+		},
+	})
+
+	w := doPluginReq(r, http.MethodGet, "/capabilities/ai.summarize/run", "tok", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("Set-Cookie must not be forwarded, got %q", got)
+	}
+	if got := w.Header().Get("Location"); got != "" {
+		t.Fatalf("Location must not be forwarded, got %q", got)
+	}
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("Access-Control-Allow-Origin must not be forwarded, got %q", got)
+	}
+	if got := w.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("expected allowlisted Cache-Control=no-store, got %q", got)
+	}
+	if got := w.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("expected X-Content-Type-Options=nosniff, got %q", got)
+	}
+	if got := w.Header().Get("Content-Security-Policy"); got != "default-src 'none'; sandbox" {
+		t.Fatalf("expected sandbox CSP, got %q", got)
+	}
+	if got := w.Header().Get("Content-Type"); got != "application/octet-stream" {
+		t.Fatalf("expected coerced Content-Type=application/octet-stream, got %q", got)
+	}
+	if got := w.Header().Get("Content-Disposition"); got != "attachment" {
+		t.Fatalf("expected Content-Disposition=attachment, got %q", got)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io/fs"
 	"math/big"
 	"net/http"
@@ -593,5 +594,96 @@ func TestProductionRegistryHasWave2SiteOps(t *testing.T) {
 		if !reg.Has(op) {
 			t.Fatalf("expected op %q registered in NewProductionRegistry", op)
 		}
+	}
+}
+
+func TestSiteDeployZipPathSecurity(t *testing.T) {
+	m, err := NewTestApplyManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseDir := m.sitesBaseDir()
+	stagingRoot := filepath.Join(baseDir, ".uploads")
+	if err := os.MkdirAll(stagingRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	b64 := buildTestZip(t, []struct {
+		name    string
+		content string
+		mode    fs.FileMode
+	}{
+		{name: "index.html", content: "<h1>staged</h1>"},
+	})
+	zipBytes, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Valid staged zip_path succeeds.
+	validZip := filepath.Join(stagingRoot, "good.zip")
+	if err := os.WriteFile(validZip, zipBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(map[string]any{"site_key": "zip-path-site", "zip_path": validZip})
+	if _, _, err := m.SiteDeployZip(payload); err != nil {
+		t.Fatalf("valid staged zip_path failed: %v", err)
+	}
+
+	// 2. os.TempDir() zip_path is rejected.
+	tmpZip := filepath.Join(os.TempDir(), "urmail-test-outside.zip")
+	if err := os.WriteFile(tmpZip, zipBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(tmpZip)
+	tmpPayload, _ := json.Marshal(map[string]any{"site_key": "zip-path-site", "zip_path": tmpZip})
+	if _, _, err := m.SiteDeployZip(tmpPayload); !errors.Is(err, ErrRejected) {
+		t.Fatalf("expected ErrRejected for os.TempDir() zip_path, got %v", err)
+	}
+
+	// 3. Symlink file inside stagingRoot is rejected.
+	symZip := filepath.Join(stagingRoot, "sym.zip")
+	if err := os.Symlink(validZip, symZip); err != nil {
+		t.Fatal(err)
+	}
+	symPayload, _ := json.Marshal(map[string]any{"site_key": "zip-path-site", "zip_path": symZip})
+	if _, _, err := m.SiteDeployZip(symPayload); !errors.Is(err, ErrRejected) {
+		t.Fatalf("expected ErrRejected for symlink zip_path, got %v", err)
+	}
+
+	// 4. Symlink intermediate directory inside stagingRoot is rejected.
+	realSub := filepath.Join(baseDir, "outside-sub")
+	if err := os.MkdirAll(realSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realSub, "nested.zip"), zipBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	symDir := filepath.Join(stagingRoot, "symdir")
+	if err := os.Symlink(realSub, symDir); err != nil {
+		t.Fatal(err)
+	}
+	symDirPayload, _ := json.Marshal(map[string]any{"site_key": "zip-path-site", "zip_path": filepath.Join(symDir, "nested.zip")})
+	if _, _, err := m.SiteDeployZip(symDirPayload); !errors.Is(err, ErrRejected) {
+		t.Fatalf("expected ErrRejected for symlink dir in zip_path, got %v", err)
+	}
+
+	// 5. Non-regular file (directory) is rejected.
+	dirZip := filepath.Join(stagingRoot, "dir.zip")
+	if err := os.MkdirAll(dirZip, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dirPayload, _ := json.Marshal(map[string]any{"site_key": "zip-path-site", "zip_path": dirZip})
+	if _, _, err := m.SiteDeployZip(dirPayload); !errors.Is(err, ErrRejected) {
+		t.Fatalf("expected ErrRejected for directory zip_path, got %v", err)
+	}
+
+	// 6. Oversized file is rejected by LimitReader/size check.
+	bigZip := filepath.Join(stagingRoot, "big.zip")
+	if err := os.WriteFile(bigZip, make([]byte, 128), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readStagedZipFile(stagingRoot, bigZip, 64); !errors.Is(err, ErrRejected) {
+		t.Fatalf("expected ErrRejected for oversized staged zip, got %v", err)
 	}
 }

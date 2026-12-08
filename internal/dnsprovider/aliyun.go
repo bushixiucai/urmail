@@ -114,12 +114,14 @@ func (a *Aliyun) EnsureTXT(ctx context.Context, zone, name, value string) error 
 	if err := json.Unmarshal(raw, &list); err != nil {
 		return err
 	}
-	if len(list.DomainRecords.Record) > 0 {
-		_, err = a.call(ctx, "UpdateDomainRecord", url.Values{
-			"RecordId": {list.DomainRecords.Record[0].RecordID},
-			"RR":       {rr}, "Type": {"TXT"}, "Value": {value},
-		})
-		return err
+	for _, r := range list.DomainRecords.Record {
+		if strings.EqualFold(r.RR, rr) {
+			_, err = a.call(ctx, "UpdateDomainRecord", url.Values{
+				"RecordId": {r.RecordID},
+				"RR":       {rr}, "Type": {"TXT"}, "Value": {value},
+			})
+			return err
+		}
 	}
 	_, err = a.call(ctx, "AddDomainRecord", url.Values{
 		"DomainName": {zone}, "RR": {rr}, "Type": {"TXT"}, "Value": {value},

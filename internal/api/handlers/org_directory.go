@@ -514,12 +514,20 @@ func (h *OrgDirectoryHandler) DirectoryTree(c *gin.Context) {
 			return
 		}
 		visibleDeptIDs := make(map[int64]struct{})
+		deptMemberCounts := make(map[int64]int)
 		for _, m := range members {
 			for _, dID := range m.DepartmentIDs {
-				visibleDeptIDs[dID] = struct{}{}
+				deptMemberCounts[dID]++
+				if settings.VisibilityPolicy == org.VisibilityDepartment {
+					if m.MailboxID == session.MailboxID {
+						visibleDeptIDs[dID] = struct{}{}
+					}
+				} else {
+					visibleDeptIDs[dID] = struct{}{}
+				}
 			}
 		}
-		tree = filterDepartmentTree(tree, visibleDeptIDs)
+		tree = filterDepartmentTree(tree, visibleDeptIDs, deptMemberCounts)
 	}
 	if tree == nil {
 		tree = []*org.DepartmentNode{}
@@ -527,19 +535,22 @@ func (h *OrgDirectoryHandler) DirectoryTree(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"tree": tree})
 }
 
-func filterDepartmentTree(nodes []*org.DepartmentNode, visibleDeptIDs map[int64]struct{}) []*org.DepartmentNode {
+func filterDepartmentTree(nodes []*org.DepartmentNode, visibleDeptIDs map[int64]struct{}, deptMemberCounts map[int64]int) []*org.DepartmentNode {
 	if len(nodes) == 0 {
 		return nil
 	}
 	out := make([]*org.DepartmentNode, 0, len(nodes))
 	for _, n := range nodes {
-		filteredChildren := filterDepartmentTree(n.Children, visibleDeptIDs)
+		filteredChildren := filterDepartmentTree(n.Children, visibleDeptIDs, deptMemberCounts)
 		_, selfVisible := visibleDeptIDs[n.ID]
 		if !selfVisible && len(filteredChildren) == 0 {
 			continue
 		}
 		cp := *n
 		cp.Children = filteredChildren
+		if deptMemberCounts != nil {
+			cp.MemberCount = deptMemberCounts[n.ID]
+		}
 		out = append(out, &cp)
 	}
 	return out

@@ -105,7 +105,7 @@ func TestMailboxPluginBridgeRPCDomainDenialAndForwarding(t *testing.T) {
 
 	respBytes, _ := json.Marshal(plugingo.HTTPResponse{
 		Status:  http.StatusCreated,
-		Headers: map[string]string{"Content-Type": "application/json", "X-Plugin-Echo": "ok"},
+		Headers: map[string]string{"Content-Type": "application/json", "X-Request-Id": "req-123", "X-Plugin-Echo": "ok", "Set-Cookie": "sid=evil"},
 		BodyB64: base64.StdEncoding.EncodeToString([]byte(`{"saved":true}`)),
 	})
 
@@ -155,8 +155,14 @@ func TestMailboxPluginBridgeRPCDomainDenialAndForwarding(t *testing.T) {
 	if recOK.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d body=%s", recOK.Code, recOK.Body.String())
 	}
-	if recOK.Header().Get("X-Plugin-Echo") != "ok" {
-		t.Fatalf("expected X-Plugin-Echo header, got %q", recOK.Header().Get("X-Plugin-Echo"))
+	if recOK.Header().Get("X-Request-Id") != "req-123" {
+		t.Fatalf("expected allowlisted X-Request-Id header, got %q", recOK.Header().Get("X-Request-Id"))
+	}
+	if recOK.Header().Get("X-Plugin-Echo") != "" {
+		t.Fatalf("expected X-Plugin-Echo header to be stripped, got %q", recOK.Header().Get("X-Plugin-Echo"))
+	}
+	if recOK.Header().Get("Set-Cookie") != "" {
+		t.Fatalf("expected Set-Cookie header to be stripped, got %q", recOK.Header().Get("Set-Cookie"))
 	}
 	if recOK.Body.String() != `{"saved":true}` {
 		t.Fatalf("unexpected body: %s", recOK.Body.String())
@@ -408,5 +414,42 @@ func TestMailboxPluginBridgeGovernanceEnforcement(t *testing.T) {
 	r.ServeHTTP(recRevoked, reqRevoked)
 	if recRevoked.Code != http.StatusForbidden || !strings.Contains(recRevoked.Body.String(), "PLUGIN_CONSENT_REVOKED") {
 		t.Fatalf("expected 403 PLUGIN_CONSENT_REVOKED, got %d body=%s", recRevoked.Code, recRevoked.Body.String())
+	}
+}
+
+func TestSanitizeBridgePluginResponseHeaders(t *testing.T) {
+	rec := httptest.NewRecorder()
+	ct := sanitizeBridgePluginResponseHeaders(map[string]string{
+		"Content-Type":                "image/svg+xml",
+		"Set-Cookie":                  "admin=1; Path=/",
+		"Location":                    "https://evil.example/phish",
+		"Access-Control-Allow-Origin": "*",
+		"Cache-Control":               "private, max-age=60",
+		"Content-Disposition":         "inline; filename=evil.svg",
+	}, rec.Header().Set)
+
+	if ct != "application/octet-stream" {
+		t.Fatalf("expected coerced Content-Type=application/octet-stream, got %q", ct)
+	}
+	if got := rec.Header().Get("Content-Disposition"); got != "attachment" {
+		t.Fatalf("expected Content-Disposition=attachment, got %q", got)
+	}
+	if got := rec.Header().Get("Set-Cookie"); got != "" {
+		t.Fatalf("Set-Cookie must not be forwarded, got %q", got)
+	}
+	if got := rec.Header().Get("Location"); got != "" {
+		t.Fatalf("Location must not be forwarded, got %q", got)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("Access-Control-Allow-Origin must not be forwarded, got %q", got)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "private, max-age=60" {
+		t.Fatalf("expected allowlisted Cache-Control, got %q", got)
+	}
+	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("expected X-Content-Type-Options=nosniff, got %q", got)
+	}
+	if got := rec.Header().Get("Content-Security-Policy"); got != "default-src 'none'; sandbox" {
+		t.Fatalf("expected sandbox CSP, got %q", got)
 	}
 }

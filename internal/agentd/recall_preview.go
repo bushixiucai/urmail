@@ -80,7 +80,7 @@ func (m *ApplyManager) recallExactCopies(ctx context.Context, address, messageID
 	if output == nil {
 		output = runDoveadmOutput
 	}
-	raw, err := output(ctx, "-f", "json", "search", "-u", address, "HEADER", "Message-ID", messageID)
+	raw, err := output(ctx, m.doveadmArgs("-f", "json", "search", "-u", address, "HEADER", "Message-ID", messageID)...)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +91,7 @@ func (m *ApplyManager) recallExactCopies(ctx context.Context, address, messageID
 	if err = json.Unmarshal(raw, &candidates); err != nil || len(candidates) > recall.MaxCopies {
 		return nil, ErrRejected
 	}
-	statusRaw, err := output(ctx, "-f", "json", "mailbox", "status", "-u", address, "guid uidvalidity", "*")
+	statusRaw, err := output(ctx, m.doveadmArgs("-f", "json", "mailbox", "status", "-u", address, "guid uidvalidity", "*")...)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +124,7 @@ func (m *ApplyManager) recallExactCopies(ctx context.Context, address, messageID
 			return nil, ErrRejected
 		}
 		localCopy.UID = uid
-		header, e := output(ctx, "-f", "json", "fetch", "-u", address, "guid hdr.message-id", "mailbox-guid", localCopy.GUID, "uid", strconv.FormatUint(uint64(uid), 10))
+		header, e := output(ctx, m.doveadmArgs("-f", "json", "fetch", "-u", address, "guid hdr.message-id", "mailbox-guid", localCopy.GUID, "uid", strconv.FormatUint(uint64(uid), 10))...)
 		if e != nil {
 			return nil, e
 		}

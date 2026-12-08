@@ -516,7 +516,7 @@ func (s *pgPluginHostControlStore) ReportPluginIncompatible(ctx context.Context,
 	rows, err := tx.Query(ctx,
 		`SELECT DISTINCT stage
 		 FROM integration.plugin_hooks
-		 WHERE plugin_id = $1 AND security_critical = true AND fail_policy = 'closed'`,
+		 WHERE plugin_id = $1 AND security_critical = true AND fail_policy IN ('fail-closed', 'closed')`,
 		pluginID,
 	)
 	if err != nil {

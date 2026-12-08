@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -515,17 +516,7 @@ func (h *MailboxPluginBridgeHandler) forwardToPlugin(c *gin.Context, pluginID st
 	if status <= 0 {
 		status = http.StatusOK
 	}
-	contentType := "application/json"
-	for k, v := range pluginResp.Headers {
-		if strings.EqualFold(k, "Content-Type") && strings.TrimSpace(v) != "" {
-			contentType = v
-			continue
-		}
-		if strings.EqualFold(k, "Content-Length") || strings.EqualFold(k, "Transfer-Encoding") {
-			continue
-		}
-		c.Header(k, v)
-	}
+	contentType := sanitizeBridgePluginResponseHeaders(pluginResp.Headers, c.Header)
 	var respBody []byte
 	if pluginResp.BodyB64 != "" {
 		respBody, err = base64.StdEncoding.DecodeString(pluginResp.BodyB64)
@@ -535,6 +526,49 @@ func (h *MailboxPluginBridgeHandler) forwardToPlugin(c *gin.Context, pluginID st
 		}
 	}
 	c.Data(status, contentType, respBody)
+}
+
+var allowedBridgeResponseHeaders = map[string]string{
+	"cache-control":       "Cache-Control",
+	"content-disposition": "Content-Disposition",
+	"etag":                "ETag",
+	"last-modified":       "Last-Modified",
+	"vary":                "Vary",
+	"x-request-id":        "X-Request-Id",
+}
+
+func sanitizeBridgePluginResponseHeaders(headers map[string]string, setHeader func(k, v string)) string {
+	contentType := "application/json"
+	for k, v := range headers {
+		trimmedVal := strings.TrimSpace(v)
+		if trimmedVal == "" || strings.ContainsAny(trimmedVal, "\r\n") {
+			continue
+		}
+		lower := strings.ToLower(strings.TrimSpace(k))
+		if lower == "content-type" {
+			contentType = trimmedVal
+			continue
+		}
+		if canonical, ok := allowedBridgeResponseHeaders[lower]; ok {
+			setHeader(canonical, trimmedVal)
+		}
+	}
+
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		contentType = "application/octet-stream"
+		setHeader("Content-Disposition", "attachment")
+	} else {
+		switch strings.ToLower(mediaType) {
+		case "text/html", "application/xhtml+xml", "image/svg+xml":
+			contentType = "application/octet-stream"
+			setHeader("Content-Disposition", "attachment")
+		}
+	}
+
+	setHeader("X-Content-Type-Options", "nosniff")
+	setHeader("Content-Security-Policy", "default-src 'none'; sandbox")
+	return contentType
 }
 
 // HandleGenericPluginOAuthCallback handles GET /api/v1/oauth/plugin/:plugin_id/callback

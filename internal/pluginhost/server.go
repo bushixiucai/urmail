@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/url"
 	"path"
@@ -356,7 +357,7 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, match Route
 	}
 }
 
-const pluginUICSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
+const pluginUICSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
 
 func isPluginUIRequest(r *http.Request) bool {
 	return r.URL.Path == "/_plugin-ui" ||
@@ -465,9 +466,8 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request, match RouteMa
 		return
 	}
 
-	for k, v := range resp.Headers {
-		w.Header().Set(k, v)
-	}
+	contentType := sanitizePluginHTTPHeaders(resp.Headers, w.Header().Set)
+	w.Header().Set("Content-Type", contentType)
 	status := resp.Status
 	if status <= 0 {
 		status = http.StatusOK
@@ -481,6 +481,49 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request, match RouteMa
 			_, _ = io.WriteString(w, resp.BodyB64)
 		}
 	}
+}
+
+var allowedPluginHTTPResponseHeaders = map[string]string{
+	"cache-control":       "Cache-Control",
+	"content-disposition": "Content-Disposition",
+	"etag":                "ETag",
+	"last-modified":       "Last-Modified",
+	"vary":                "Vary",
+	"x-request-id":        "X-Request-Id",
+}
+
+func sanitizePluginHTTPHeaders(headers map[string]string, setHeader func(k, v string)) string {
+	contentType := "application/json"
+	for k, v := range headers {
+		trimmedVal := strings.TrimSpace(v)
+		if trimmedVal == "" || strings.ContainsAny(trimmedVal, "\r\n") {
+			continue
+		}
+		lower := strings.ToLower(strings.TrimSpace(k))
+		if lower == "content-type" {
+			contentType = trimmedVal
+			continue
+		}
+		if canonical, ok := allowedPluginHTTPResponseHeaders[lower]; ok {
+			setHeader(canonical, trimmedVal)
+		}
+	}
+
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		contentType = "application/octet-stream"
+		setHeader("Content-Disposition", "attachment")
+	} else {
+		switch strings.ToLower(mediaType) {
+		case "text/html", "application/xhtml+xml", "image/svg+xml":
+			contentType = "application/octet-stream"
+			setHeader("Content-Disposition", "attachment")
+		}
+	}
+
+	setHeader("X-Content-Type-Options", "nosniff")
+	setHeader("Content-Security-Policy", "default-src 'none'; sandbox")
+	return contentType
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

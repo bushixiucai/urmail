@@ -591,3 +591,62 @@ func TestChangePasswordRejectsWrongCurrentPassword(t *testing.T) {
 		t.Fatalf("status = %d, want 401", code)
 	}
 }
+
+func TestStepUpRateLimited(t *testing.T) {
+	resetMFAState()
+	stepUpAttempts = newLoginLimiter()
+	st := newFakeAuthStore()
+	id := st.addUser(t, "stepup@example.test", false, "", nil)
+	st.currentUser = id
+	r := newMFATestRouter(st)
+	r.POST("/api/v1/auth/step-up", func(c *gin.Context) {
+		c.Set(middleware.ContextUserID, id)
+		(&AuthHandler{Store: st}).StepUp(c)
+	})
+
+	for i := 0; i < mfaDisableMaxFailures; i++ {
+		code, _ := postJSON(t, r, "/api/v1/auth/step-up", `{"password":"wrong-password"}`)
+		if code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: status = %d, want 401", i+1, code)
+		}
+	}
+	// Even with correct password, user is now rate limited.
+	code, _ := postJSON(t, r, "/api/v1/auth/step-up", `{"password":"correct-horse"}`)
+	if code != http.StatusTooManyRequests {
+		t.Fatalf("after budget exhausted: status = %d, want 429", code)
+	}
+}
+
+func TestPushMFAStartCap(t *testing.T) {
+	resetMFAState()
+	tok, err := pendingMFATokens.issue(77, "ip|127.0.0.1", 1)
+	if err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+	for i := 0; i < mfaPushMaxCount; i++ {
+		pendingMFATokens.mu.Lock()
+		p := pendingMFATokens.entries[tok]
+		p.LastPushAt = time.Time{}
+		pendingMFATokens.entries[tok] = p
+		pendingMFATokens.mu.Unlock()
+		ok, limited := pendingMFATokens.allowPush(tok, mfaPushMaxCount, mfaPushMinInterval)
+		if !ok || limited {
+			t.Fatalf("push %d: ok=%v limited=%v, want ok=true limited=false", i+1, ok, limited)
+		}
+		// Immediate retry within cooldown must be rate limited.
+		ok2, limited2 := pendingMFATokens.allowPush(tok, mfaPushMaxCount, mfaPushMinInterval)
+		if ok2 || !limited2 {
+			t.Fatalf("cooldown check %d: ok=%v limited=%v, want ok=false limited=true", i+1, ok2, limited2)
+		}
+	}
+	// Exceeding mfaPushMaxCount must stay rate limited even after cooldown.
+	pendingMFATokens.mu.Lock()
+	p := pendingMFATokens.entries[tok]
+	p.LastPushAt = time.Time{}
+	pendingMFATokens.entries[tok] = p
+	pendingMFATokens.mu.Unlock()
+	ok, limited := pendingMFATokens.allowPush(tok, mfaPushMaxCount, mfaPushMinInterval)
+	if ok || !limited {
+		t.Fatalf("over max count: ok=%v limited=%v, want ok=false limited=true", ok, limited)
+	}
+}

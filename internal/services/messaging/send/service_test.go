@@ -121,7 +121,7 @@ func TestSend_MailboxMode(t *testing.T) {
 	}
 	svc, mbSender, txSender, outbox := newTestService(t, dir, stubSuppression{}, time.Unix(1700000000, 0))
 
-	p := principal.Principal{TenantID: 1, UserID: 100, MailboxID: 10, AuthType: principal.AuthTypePAT}
+	p := principal.Principal{TenantID: 1, UserID: 100, MailboxID: 10, AuthType: principal.AuthTypePAT, Scopes: []string{"mail:send"}}
 	res, err := svc.Send(context.Background(), p, Request{
 		From:    "Alice <alice@example.com>",
 		To:      []string{"bob@example.org"},
@@ -149,7 +149,7 @@ func TestSend_MailboxUnauthorizedOtherMailbox(t *testing.T) {
 	}
 	svc, _, _, _ := newTestService(t, dir, stubSuppression{}, time.Unix(1700000000, 0))
 
-	p := principal.Principal{TenantID: 1, UserID: 101, MailboxID: 11, AuthType: principal.AuthTypePAT}
+	p := principal.Principal{TenantID: 1, UserID: 101, MailboxID: 11, AuthType: principal.AuthTypePAT, Scopes: []string{"mail:send"}}
 	_, err := svc.Send(context.Background(), p, Request{
 		From:    "alice@example.com",
 		To:      []string{"bob@example.org"},
@@ -177,7 +177,7 @@ func TestSend_TransactionalModeAndOutbox(t *testing.T) {
 	}
 	svc, mbSender, txSender, outbox := newTestService(t, dir, stubSuppression{}, time.Unix(1700000000, 0))
 
-	p := principal.Principal{TenantID: 1, AuthType: principal.AuthTypeAPIKey}
+	p := principal.Principal{TenantID: 1, AuthType: principal.AuthTypeAPIKey, Scopes: []string{"transactional:send"}}
 	res, err := svc.Send(context.Background(), p, Request{
 		From:    "noreply@example.com",
 		To:      []string{"user@example.org"},
@@ -216,7 +216,7 @@ func TestSend_TransactionalRejectsUnverifiedAndSuppressedAndRateLimit(t *testing
 	}
 	sup := stubSuppression{suppressed: map[string]bool{"blocked@example.org": true}}
 	svc, _, _, _ := newTestService(t, dir, sup, time.Unix(1700000000, 0))
-	p := principal.Principal{TenantID: 1, AuthType: principal.AuthTypeAPIKey}
+	p := principal.Principal{TenantID: 1, AuthType: principal.AuthTypeAPIKey, Scopes: []string{"transactional:send"}}
 
 	// Unverified domain rejected.
 	if _, err := svc.Send(context.Background(), p, Request{
@@ -244,5 +244,56 @@ func TestSend_TransactionalRejectsUnverifiedAndSuppressedAndRateLimit(t *testing
 		From: "alerts@example.com", To: []string{"ok@example.org"}, Subject: "test",
 	}); !errors.Is(err, ErrRateLimitExceeded) {
 		t.Fatalf("expected ErrRateLimitExceeded, got %v", err)
+	}
+}
+
+func TestSend_ScopeAndSessionAuthorization(t *testing.T) {
+	dir := &stubDirectory{
+		mailboxes: map[string]MailboxRecord{
+			"alice@example.com": {ID: 10, TenantID: 1, UserID: 100, Address: "alice@example.com", Active: true},
+		},
+		txSenders: map[string]TransactionalSenderRecord{
+			"noreply@example.com": {
+				ID:             5,
+				TenantID:       1,
+				DomainID:       2,
+				Address:        "noreply@example.com",
+				DomainVerified: true,
+				Enabled:        true,
+			},
+		},
+	}
+	svc, _, _, _ := newTestService(t, dir, stubSuppression{}, time.Unix(1700000000, 0))
+	ctx := context.Background()
+
+	// PAT/OAuth without mail:send cannot send from own mailbox.
+	for _, authType := range []string{principal.AuthTypePAT, principal.AuthTypeOAuth} {
+		p := principal.Principal{TenantID: 1, UserID: 100, MailboxID: 10, AuthType: authType, Scopes: []string{"mail:read"}}
+		if _, err := svc.Send(ctx, p, Request{From: "alice@example.com", To: []string{"bob@example.org"}, Subject: "Hi"}); !errors.Is(err, ErrUnauthorizedSender) {
+			t.Fatalf("%s without mail:send expected ErrUnauthorizedSender, got %v", authType, err)
+		}
+	}
+
+	// APIKey/PAT/OAuth without transactional:send cannot send transactional.
+	for _, p := range []principal.Principal{
+		{TenantID: 1, AuthType: principal.AuthTypeAPIKey, Scopes: []string{"domains:read"}},
+		{TenantID: 1, MailboxID: 10, AuthType: principal.AuthTypePAT, Scopes: []string{"mail:send"}},
+		{TenantID: 1, MailboxID: 10, AuthType: principal.AuthTypeOAuth, Scopes: []string{"mail:send"}},
+	} {
+		if _, err := svc.Send(ctx, p, Request{From: "noreply@example.com", To: []string{"bob@example.org"}, Subject: "Tx"}); !errors.Is(err, ErrUnauthorizedSender) {
+			t.Fatalf("%s without transactional:send expected ErrUnauthorizedSender, got %v", p.AuthType, err)
+		}
+	}
+
+	// Regular non-admin mailbox session cannot send transactional.
+	mailboxSess := principal.Principal{TenantID: 1, MailboxID: 10, SubType: principal.SubTypeMailbox, Role: "mailbox_user", AuthType: principal.AuthTypeSession}
+	if _, err := svc.Send(ctx, mailboxSess, Request{From: "noreply@example.com", To: []string{"bob@example.org"}, Subject: "Tx"}); !errors.Is(err, ErrUnauthorizedSender) {
+		t.Fatalf("mailbox session expected ErrUnauthorizedSender for transactional, got %v", err)
+	}
+
+	// Admin session can send transactional.
+	adminSess := principal.Principal{TenantID: 1, UserID: 1, SubType: principal.SubTypeAdmin, Role: "admin", AuthType: principal.AuthTypeSession}
+	if res, err := svc.Send(ctx, adminSess, Request{From: "noreply@example.com", To: []string{"bob@example.org"}, Subject: "Tx"}); err != nil || res.Mode != ModeTransactional {
+		t.Fatalf("admin session transactional send failed: res=%+v err=%v", res, err)
 	}
 }

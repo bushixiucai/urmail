@@ -26,6 +26,7 @@ import (
 	"time"
 
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
+	extism "github.com/extism/go-sdk"
 
 	"github.com/bushixiucai/urmail/internal/platform/ssrf"
 	"github.com/bushixiucai/urmail/internal/platform/webhooks"
@@ -38,6 +39,7 @@ import (
 	"encoding/json"
 
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
+	extism "github.com/extism/go-sdk"
 )
 
 //go:wasmexport handle_http
@@ -1023,5 +1025,197 @@ func TestCallerCanceledCallDoesNotRecordFailure(t *testing.T) {
 	st = rt.Status()
 	if st.ConsecutiveFailures != 1 {
 		t.Fatalf("expected 1 consecutive failure after real plugin timeout, got %+v", st)
+	}
+}
+
+func TestPluginRuntimeConcurrentCloseAndRelease(t *testing.T) {
+	wasmBytes := buildTestWasm(t, testPluginSource)
+	pkgBytes := buildTestURPlug(t, ManifestV2{
+		ID:      "test-close-race",
+		Version: "1.0.0",
+		Wasm:    WasmConfig{MaxInstances: 4},
+	}, wasmBytes, nil)
+
+	for iter := 0; iter < 5; iter++ {
+		rt, err := NewPluginRuntime(context.Background(), PluginSpec{
+			PluginID:     "test-close-race",
+			Version:      "1.0.0",
+			Enabled:      true,
+			PackageBytes: pkgBytes,
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+		if err != nil {
+			t.Fatalf("NewPluginRuntime: %v", err)
+		}
+
+		// Acquire several instances, then concurrently release them while closing the runtime.
+		insts := make([]*extism.Plugin, 0, 4)
+		for i := 0; i < 4; i++ {
+			inst, acqErr := rt.acquireInstance(context.Background())
+			if acqErr != nil {
+				t.Fatalf("acquireInstance: %v", acqErr)
+			}
+			insts = append(insts, inst)
+		}
+
+		var wg sync.WaitGroup
+		for _, inst := range insts {
+			inst := inst
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				rt.releaseInstance(inst)
+			}()
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = rt.Close(context.Background())
+		}()
+		wg.Wait()
+	}
+}
+
+func TestHostEnvEncryptedKV(t *testing.T) {
+	ctx := context.Background()
+	kv := newMemKVStore()
+	env := &HostEnv{
+		PluginID:                 "plugin-a",
+		ApprovedHostCapabilities: []string{"core:kv@1"},
+		KVStore:                  kv,
+		KVSecretKey:              []byte("0123456789abcdef0123456789abcdef"),
+	}
+
+	// 1. secret: prefix triggers envelope encryption at rest.
+	putRaw, _ := json.Marshal(plugingo.KVPutRequest{
+		Key:      "secret:api_key",
+		ValueB64: base64.StdEncoding.EncodeToString([]byte("sk-super-secret")),
+	})
+	putResp := env.handleKVPut(ctx, putRaw)
+	if !putResp.OK || putResp.Error != "" {
+		t.Fatalf("handleKVPut secret failed: %+v", putResp)
+	}
+	stored, ok, err := kv.Get(ctx, "plugin-a", "secret:api_key")
+	if err != nil || !ok {
+		t.Fatalf("expected stored entry in KVStore, ok=%v err=%v", ok, err)
+	}
+	if !bytes.HasPrefix(stored, []byte(secretKVEnvelopePrefix)) {
+		t.Fatalf("expected %q prefix in stored value, got %q", secretKVEnvelopePrefix, string(stored))
+	}
+	if strings.Contains(string(stored), "sk-super-secret") {
+		t.Fatal("plaintext secret leaked into KVStore")
+	}
+
+	// 2. handleKVGet decrypts transparently.
+	getRaw, _ := json.Marshal(plugingo.KVGetRequest{Key: "secret:api_key"})
+	getResp := env.handleKVGet(ctx, getRaw)
+	if !getResp.Found || getResp.Error != "" {
+		t.Fatalf("handleKVGet secret failed: %+v", getResp)
+	}
+	gotBytes, _ := base64.StdEncoding.DecodeString(getResp.ValueB64)
+	if string(gotBytes) != "sk-super-secret" {
+		t.Fatalf("expected decrypted secret, got %q", string(gotBytes))
+	}
+
+	// 3. Another plugin cannot decrypt plugin-a's ciphertext even with the same master key.
+	_ = kv.Put(ctx, "plugin-b", "secret:api_key", stored, 0)
+	envB := &HostEnv{
+		PluginID:                 "plugin-b",
+		ApprovedHostCapabilities: []string{"core:kv@1"},
+		KVStore:                  kv,
+		KVSecretKey:              []byte("0123456789abcdef0123456789abcdef"),
+	}
+	if respB := envB.handleKVGet(ctx, getRaw); respB.Error == "" {
+		t.Fatalf("expected cross-plugin decryption to fail, got %+v", respB)
+	}
+
+	// 4. "encrypted": true flag also encrypts non-prefixed keys.
+	encPutRaw, _ := json.Marshal(map[string]any{
+		"key":       "custom_secret",
+		"value_b64": base64.StdEncoding.EncodeToString([]byte("flag-secret")),
+		"encrypted": true,
+	})
+	if resp := env.handleKVPut(ctx, encPutRaw); !resp.OK || resp.Error != "" {
+		t.Fatalf("handleKVPut encrypted=true failed: %+v", resp)
+	}
+	encStored, _, _ := kv.Get(ctx, "plugin-a", "custom_secret")
+	if !bytes.HasPrefix(encStored, []byte(secretKVEnvelopePrefix)) {
+		t.Fatalf("expected encrypted envelope for encrypted=true, got %q", string(encStored))
+	}
+	encGetRaw, _ := json.Marshal(plugingo.KVGetRequest{Key: "custom_secret"})
+	if resp := env.handleKVGet(ctx, encGetRaw); !resp.Found || resp.Error != "" {
+		t.Fatalf("handleKVGet encrypted=true failed: %+v", resp)
+	} else if pt, _ := base64.StdEncoding.DecodeString(resp.ValueB64); string(pt) != "flag-secret" {
+		t.Fatalf("expected flag-secret, got %q", string(pt))
+	}
+
+	// 5. Unencrypted keys remain plaintext and legacy plaintext under secret: is still readable.
+	plainPutRaw, _ := json.Marshal(plugingo.KVPutRequest{
+		Key:      "public_cfg",
+		ValueB64: base64.StdEncoding.EncodeToString([]byte("hello")),
+	})
+	if resp := env.handleKVPut(ctx, plainPutRaw); !resp.OK {
+		t.Fatalf("handleKVPut plain failed: %+v", resp)
+	}
+	plainStored, _, _ := kv.Get(ctx, "plugin-a", "public_cfg")
+	if string(plainStored) != "hello" {
+		t.Fatalf("expected plaintext stored for public_cfg, got %q", string(plainStored))
+	}
+	_ = kv.Put(ctx, "plugin-a", "secret:legacy", []byte("legacy-plain"), 0)
+	legGetRaw, _ := json.Marshal(plugingo.KVGetRequest{Key: "secret:legacy"})
+	if resp := env.handleKVGet(ctx, legGetRaw); !resp.Found || resp.Error != "" {
+		t.Fatalf("handleKVGet legacy failed: %+v", resp)
+	} else if pt, _ := base64.StdEncoding.DecodeString(resp.ValueB64); string(pt) != "legacy-plain" {
+		t.Fatalf("expected legacy-plain, got %q", string(pt))
+	}
+}
+
+func TestHostEnvProxySSRFAndTransportReuse(t *testing.T) {
+	env := &HostEnv{
+		ApprovedHosts:            []string{"*"},
+		ApprovedHostCapabilities: []string{"net:http@1"},
+		ProxyURL:                 "http://proxy.internal:3128",
+		SSRFGuard: &ssrf.Guard{
+			LookupIP: func(_ context.Context, _, host string) ([]net.IP, error) {
+				if host == "127.0.0.1" || host == "localhost" {
+					return []net.IP{net.ParseIP("127.0.0.1")}, nil
+				}
+				return []net.IP{net.ParseIP("93.184.216.34")}, nil
+			},
+		},
+	}
+
+	// Even with ProxyURL configured, ValidateURL must reject loopback/private targets.
+	reqBytes, _ := json.Marshal(plugingo.OutboundHTTPRequest{
+		Method: "GET",
+		URL:    "https://127.0.0.1/admin",
+	})
+	resp := env.handleOutboundHTTP(context.Background(), reqBytes)
+	if resp.Error == "" {
+		t.Fatalf("expected SSRF error when ProxyURL is set for private IP, got %+v", resp)
+	}
+
+	// outboundClient and explicitOriginClient must reuse their http.Transport instances.
+	c1, err := env.outboundClient(2 * time.Second)
+	if err != nil {
+		t.Fatalf("outboundClient 1: %v", err)
+	}
+	c2, err := env.outboundClient(5 * time.Second)
+	if err != nil {
+		t.Fatalf("outboundClient 2: %v", err)
+	}
+	if c1.Transport != c2.Transport {
+		t.Fatal("expected outboundClient to reuse cached http.Transport")
+	}
+
+	e1, err := env.explicitOriginClient(2 * time.Second)
+	if err != nil {
+		t.Fatalf("explicitOriginClient 1: %v", err)
+	}
+	e2, err := env.explicitOriginClient(5 * time.Second)
+	if err != nil {
+		t.Fatalf("explicitOriginClient 2: %v", err)
+	}
+	if e1.Transport != e2.Transport {
+		t.Fatal("expected explicitOriginClient to reuse cached http.Transport")
 	}
 }

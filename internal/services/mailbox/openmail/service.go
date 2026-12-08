@@ -192,6 +192,17 @@ func isAdminRole(p principal.Principal) bool {
 	return p.Role == "platform_admin" || p.Role == "admin"
 }
 
+func readScopeForResource(resource string) string {
+	switch {
+	case strings.HasPrefix(resource, "contacts:"):
+		return "contacts:read"
+	case strings.HasPrefix(resource, "calendar:"):
+		return "calendar:read"
+	default:
+		return "mail:read"
+	}
+}
+
 func (s *Service) authorizeRead(ctx context.Context, p principal.Principal, targetMailboxID int64, resource string) error {
 	if p.TenantID <= 0 || targetMailboxID <= 0 {
 		return ErrUnauthorized
@@ -199,14 +210,26 @@ func (s *Service) authorizeRead(ctx context.Context, p principal.Principal, targ
 	if isAdminRole(p) && p.HasScope("compliance:read") {
 		return nil
 	}
+	requiredScope := readScopeForResource(resource)
 
 	switch p.AuthType {
-	case principal.AuthTypePAT, principal.AuthTypeOAuth, principal.AuthTypeSession:
+	case principal.AuthTypePAT, principal.AuthTypeOAuth:
+		if p.MailboxID <= 0 || p.MailboxID != targetMailboxID {
+			return ErrForbiddenMailboxAccess
+		}
+		if !p.HasScope(requiredScope) {
+			return fmt.Errorf("%w: missing required scope %s", ErrForbiddenMailboxAccess, requiredScope)
+		}
+		return nil
+	case principal.AuthTypeSession:
 		if p.MailboxID <= 0 || p.MailboxID != targetMailboxID {
 			return ErrForbiddenMailboxAccess
 		}
 		return nil
 	case principal.AuthTypeAPIKey:
+		if !p.HasScope(requiredScope) && !p.HasScope("compliance:read") && !p.HasScope("compliance:write") {
+			return fmt.Errorf("%w: missing required scope %s", ErrForbiddenMailboxAccess, requiredScope)
+		}
 		if s.authorizer == nil || p.UserID <= 0 {
 			return ErrComplianceGrantRequired
 		}
@@ -219,13 +242,21 @@ func (s *Service) authorizeRead(ctx context.Context, p principal.Principal, targ
 	}
 }
 
-func (s *Service) authorizeWrite(p principal.Principal, targetMailboxID int64) error {
+func (s *Service) authorizeWrite(p principal.Principal, targetMailboxID int64, requiredScope string) error {
 	if p.TenantID <= 0 || targetMailboxID <= 0 {
 		return ErrUnauthorized
 	}
 
 	switch p.AuthType {
-	case principal.AuthTypePAT, principal.AuthTypeOAuth, principal.AuthTypeSession:
+	case principal.AuthTypePAT, principal.AuthTypeOAuth:
+		if p.MailboxID <= 0 || p.MailboxID != targetMailboxID {
+			return ErrForbiddenMailboxAccess
+		}
+		if !p.HasScope(requiredScope) {
+			return fmt.Errorf("%w: missing required scope %s", ErrForbiddenMailboxAccess, requiredScope)
+		}
+		return nil
+	case principal.AuthTypeSession:
 		if p.MailboxID <= 0 || p.MailboxID != targetMailboxID {
 			return ErrForbiddenMailboxAccess
 		}
@@ -314,7 +345,7 @@ func (s *Service) GetAttachment(ctx context.Context, p principal.Principal, mail
 
 // UpdateFlags updates flags on a message in mailboxID.
 func (s *Service) UpdateFlags(ctx context.Context, p principal.Principal, mailboxID, messageID int64, flags FlagsUpdate) (*Message, error) {
-	if err := s.authorizeWrite(p, mailboxID); err != nil {
+	if err := s.authorizeWrite(p, mailboxID, "mail:write"); err != nil {
 		return nil, err
 	}
 	if messageID <= 0 || (flags.Read == nil && flags.Starred == nil && flags.Archive == nil && flags.Spam == nil) {
@@ -328,7 +359,7 @@ func (s *Service) UpdateFlags(ctx context.Context, p principal.Principal, mailbo
 
 // SendMessage submits an outgoing email when a MailProvider is configured.
 func (s *Service) SendMessage(ctx context.Context, p principal.Principal, mailboxID int64, req SendMessageRequest) (*SendMessageResult, error) {
-	if err := s.authorizeWrite(p, mailboxID); err != nil {
+	if err := s.authorizeWrite(p, mailboxID, "mail:send"); err != nil {
 		return nil, err
 	}
 	if s.bridge == nil {
@@ -353,7 +384,7 @@ func (s *Service) ListContacts(ctx context.Context, p principal.Principal, mailb
 
 // CreateContact creates a new contact in mailboxID.
 func (s *Service) CreateContact(ctx context.Context, p principal.Principal, mailboxID int64, c Contact) (Contact, error) {
-	if err := s.authorizeWrite(p, mailboxID); err != nil {
+	if err := s.authorizeWrite(p, mailboxID, "contacts:write"); err != nil {
 		return Contact{}, err
 	}
 	if s.store == nil {
@@ -382,7 +413,7 @@ func (s *Service) ListCalendarEvents(ctx context.Context, p principal.Principal,
 
 // CreateCalendarEvent creates a new calendar event in mailboxID.
 func (s *Service) CreateCalendarEvent(ctx context.Context, p principal.Principal, mailboxID int64, ev CalendarEvent) (CalendarEvent, error) {
-	if err := s.authorizeWrite(p, mailboxID); err != nil {
+	if err := s.authorizeWrite(p, mailboxID, "calendar:write"); err != nil {
 		return CalendarEvent{}, err
 	}
 	if s.store == nil {

@@ -398,6 +398,7 @@ func TestGetMailboxBootstrap(t *testing.T) {
 		ThemeStore:     tStore,
 		PluginStore:    pStore,
 		DomainResolver: &stubThemeDomainResolver{mailboxDomainID: 10, mailboxDomain: "example.com"},
+		SigningKey:     []byte("preview-test-key"),
 	}
 
 	t.Run("requires mailbox session", func(t *testing.T) {
@@ -469,7 +470,35 @@ func TestGetMailboxBootstrap(t *testing.T) {
 	})
 
 	t.Run("preview_theme resolves compatible theme and falls back for incompatible", func(t *testing.T) {
+		signer := &ThemeServeHandler{SigningKey: h.SigningKey}
+		sunsetCookie, _, err := signer.signPreviewCookie("sunset-skin", 42)
+		if err != nil {
+			t.Fatalf("signPreviewCookie: %v", err)
+		}
+		brokenCookie, _, err := signer.signPreviewCookie("broken-skin", 42)
+		if err != nil {
+			t.Fatalf("signPreviewCookie broken: %v", err)
+		}
+
+		// Unsigned / missing cookie must be ignored and fall back to domain theme.
+		reqUnsigned := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/mailbox/theme/bootstrap?preview_theme=sunset-skin", nil)
+		recUnsigned := httptest.NewRecorder()
+		r.ServeHTTP(recUnsigned, reqUnsigned)
+		if recUnsigned.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", recUnsigned.Code)
+		}
+		var unsignedBody struct {
+			Theme theme.ResolvedTheme `json:"theme"`
+		}
+		if err := json.Unmarshal(recUnsigned.Body.Bytes(), &unsignedBody); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if unsignedBody.Theme.ID != "ocean-skin" {
+			t.Fatalf("expected ocean-skin when preview cookie is missing, got %+v", unsignedBody.Theme)
+		}
+
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/mailbox/theme/bootstrap?preview_theme=sunset-skin", nil)
+		req.AddCookie(&http.Cookie{Name: ThemePreviewCookieName, Value: sunsetCookie})
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -491,6 +520,7 @@ func TestGetMailboxBootstrap(t *testing.T) {
 
 		// Incompatible preview theme falls back cleanly to builtin-vellum.
 		reqBad := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/mailbox/theme/bootstrap?preview_theme=broken-skin", nil)
+		reqBad.AddCookie(&http.Cookie{Name: ThemePreviewCookieName, Value: brokenCookie})
 		recBad := httptest.NewRecorder()
 		r.ServeHTTP(recBad, reqBad)
 		if recBad.Code != http.StatusOK {
@@ -697,7 +727,7 @@ func TestProxyPluginUI(t *testing.T) {
 		if capturedURL != "http://plugin-host.invalid/_plugin-ui/ui-demo" {
 			t.Fatalf("unexpected upstream url: %q", capturedURL)
 		}
-		wantCSP := "default-src 'none'; script-src https://mail.example.test/_plugin-ui/ui-demo/ 'unsafe-inline'; style-src https://mail.example.test/_plugin-ui/ui-demo/ https://mail.example.test/_plugin-sdk/ 'unsafe-inline'; img-src https://mail.example.test/_plugin-ui/ui-demo/ data:; font-src https://mail.example.test/_plugin-ui/ui-demo/ data:; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
+		wantCSP := "default-src 'none'; script-src https://mail.example.test/_plugin-ui/ui-demo/ 'unsafe-inline'; style-src https://mail.example.test/_plugin-ui/ui-demo/ https://mail.example.test/_plugin-sdk/ 'unsafe-inline'; img-src https://mail.example.test/_plugin-ui/ui-demo/ data:; font-src https://mail.example.test/_plugin-ui/ui-demo/ data:; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
 		if got := w.Header().Get("Content-Security-Policy"); got != wantCSP {
 			t.Fatalf("CSP = %q, want %q", got, wantCSP)
 		}

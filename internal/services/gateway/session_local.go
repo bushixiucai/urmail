@@ -35,6 +35,8 @@ var (
 	ErrSessionExpired = errors.New("gateway: session expired or revoked")
 	// ErrSessionOriginMismatch is returned when the request origin host does not match the session.
 	ErrSessionOriginMismatch = errors.New("gateway: session origin host mismatch")
+	// ErrSessionMFARequired is returned when console MFA is enforced and the admin session has not completed MFA.
+	ErrSessionMFARequired = errors.New("gateway: admin session mfa verification required")
 )
 
 // AdminSessionRecord represents a locally-resolved panel admin session.
@@ -47,6 +49,7 @@ type AdminSessionRecord struct {
 	DomainScope      string
 	AllowedDomainIDs []int64
 	OriginHost       string
+	MfaVerifiedAt    int64
 	ExpiresAt        time.Time
 	Revoked          bool
 }
@@ -81,12 +84,20 @@ func WithSessionClock(now func() time.Time) LocalSessionOption {
 	}
 }
 
+// WithEnforceConsoleMFA configures whether unverified admin sessions are rejected.
+func WithEnforceConsoleMFA(enforce bool) LocalSessionOption {
+	return func(r *LocalSessionResolver) {
+		r.enforceConsoleMFA = enforce
+	}
+}
+
 // LocalSessionResolver resolves admin and mailbox sessions locally from
 // SessionLookup and produces signed internal Principal tokens.
 type LocalSessionResolver struct {
-	lookup SessionLookup
-	signer principal.Signer
-	now    func() time.Time
+	lookup            SessionLookup
+	signer            principal.Signer
+	now               func() time.Time
+	enforceConsoleMFA bool
 }
 
 // NewLocalSessionResolver constructs a LocalSessionResolver.
@@ -175,6 +186,9 @@ func (r *LocalSessionResolver) resolveAdmin(ctx context.Context, req *http.Reque
 	if !originHostAllowed(req, rec.OriginHost) {
 		return nil, ErrSessionOriginMismatch
 	}
+	if r.enforceConsoleMFA && rec.MfaVerifiedAt == 0 {
+		return nil, ErrSessionMFARequired
+	}
 
 	tenantID := rec.TenantID
 	if tenantID <= 0 {
@@ -238,13 +252,31 @@ func (r *LocalSessionResolver) resolveMailbox(ctx context.Context, req *http.Req
 }
 
 func extractCookieToken(req *http.Request, names ...string) string {
+	https := isHTTPSRequest(req)
 	for _, name := range names {
+		if strings.HasPrefix(name, "__Host-") && !https {
+			continue
+		}
 		c, err := req.Cookie(name)
 		if err == nil && strings.TrimSpace(c.Value) != "" {
 			return strings.TrimSpace(c.Value)
 		}
 	}
 	return ""
+}
+
+func isHTTPSRequest(req *http.Request) bool {
+	if req == nil {
+		return false
+	}
+	if req.TLS != nil {
+		return true
+	}
+	proto := strings.TrimSpace(req.Header.Get("X-Forwarded-Proto"))
+	if idx := strings.Index(proto, ","); idx >= 0 {
+		proto = strings.TrimSpace(proto[:idx])
+	}
+	return strings.EqualFold(proto, "https")
 }
 
 func extractBearerToken(req *http.Request) string {

@@ -30,6 +30,13 @@ const state = vi.hoisted(() => ({
   putResponse: null as unknown,
   puts: [] as unknown[],
   tests: [] as unknown[],
+  permissions: new Set<string>(["backup:manage"]),
+}));
+
+vi.mock("@/app/auth-context", () => ({
+  useAuth: () => ({
+    hasPermission: (perm: string) => state.permissions.has(perm),
+  }),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -623,4 +630,19 @@ it("buildCredentials emits the contract shapes", () => {
     password: "p",
   });
   expect(buildCredentials("s3", draft())).toBeUndefined();
+});
+
+it("hides write controls when backup:manage permission is absent", async () => {
+  state.permissions = new Set();
+  try {
+    render(<BackupOffsiteAdmin />);
+    await screen.findByTestId("backup-status");
+    expect(screen.queryByTestId("backup-save")).toBeNull();
+    expect(screen.queryByTestId("backup-test-connection")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /platform_backup_offsite\.trigger_now/ }),
+    ).toBeNull();
+  } finally {
+    state.permissions = new Set(["backup:manage"]);
+  }
 });

@@ -5,13 +5,16 @@ package admin
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/bushixiucai/urmail/internal/mail/validation"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 )
 
@@ -40,8 +43,9 @@ var (
 	ErrNotFound       = errors.New("provisioning/admin: not found")
 	ErrConflict       = errors.New("provisioning/admin: conflict")
 	ErrETagMismatch   = errors.New("provisioning/admin: etag mismatch")
-	ErrForbidden      = errors.New("provisioning/admin: forbidden")
-	ErrForbiddenScope = errors.New("provisioning/admin: missing required scope")
+	ErrForbidden                = errors.New("provisioning/admin: forbidden")
+	ErrForbiddenScope           = errors.New("provisioning/admin: missing required scope")
+	ErrDNSVerifierNotConfigured = errors.New("provisioning/admin: dns verifier is not configured")
 )
 
 // TenantStatus represents the lifecycle state of a tenant.
@@ -562,17 +566,24 @@ func (s *Service) CreateDomain(ctx context.Context, p principal.Principal, in Cr
 	if isSelectedDomainScope(p) {
 		return Domain{}, fmt.Errorf("%w: domain_scope=selected cannot create domains", ErrForbidden)
 	}
-	fqdn := strings.ToLower(strings.TrimSpace(in.FQDN))
+	fqdn, err := validation.NormalizeDomain(in.FQDN)
+	if err != nil {
+		return Domain{}, fmt.Errorf("%w: invalid fqdn: %v", ErrInvalidInput, err)
+	}
 	mode := strings.TrimSpace(in.Mode)
 	if mode == "" {
 		mode = "delegated"
 	}
-	if fqdn == "" || (mode != "managed" && mode != "delegated") {
+	if mode != "managed" && mode != "delegated" {
 		return Domain{}, fmt.Errorf("%w: valid fqdn and mode (managed|delegated) are required", ErrInvalidInput)
 	}
 	token := strings.TrimSpace(in.VerificationToken)
 	if token == "" {
-		token = fmt.Sprintf("urmail-verify=%s", fqdn)
+		var buf [16]byte
+		if _, err := rand.Read(buf[:]); err != nil {
+			return Domain{}, fmt.Errorf("generate verification token: %w", err)
+		}
+		token = "urmail-verify=" + hex.EncodeToString(buf[:])
 	}
 	now := s.now()
 	return s.store.CreateDomain(ctx, Domain{
@@ -673,13 +684,12 @@ func (s *Service) VerifyDomain(ctx context.Context, p principal.Principal, in Ve
 	if in.ETag != "" && cur.ETag != in.ETag {
 		return Domain{}, ErrETagMismatch
 	}
-	verified := true
-	if s.dnsVerifier != nil {
-		ok, err := s.dnsVerifier.VerifyDomainDNS(ctx, cur.FQDN, cur.VerificationToken)
-		if err != nil {
-			return Domain{}, err
-		}
-		verified = ok
+	if s.dnsVerifier == nil {
+		return Domain{}, ErrDNSVerifierNotConfigured
+	}
+	verified, err := s.dnsVerifier.VerifyDomainDNS(ctx, cur.FQDN, cur.VerificationToken)
+	if err != nil {
+		return Domain{}, err
 	}
 	now := s.now()
 	if verified {
@@ -843,6 +853,13 @@ func (s *Service) DeleteMailbox(ctx context.Context, p principal.Principal, tena
 	if mailboxID <= 0 {
 		return fmt.Errorf("%w: mailbox_id must be positive", ErrInvalidInput)
 	}
+	cur, err := s.store.GetMailbox(ctx, tenantID, mailboxID)
+	if err != nil {
+		return err
+	}
+	if !isDomainAllowed(p, cur.DomainID) {
+		return fmt.Errorf("%w: domain %d outside allowed domain scope", ErrForbidden, cur.DomainID)
+	}
 	return s.store.DeleteMailbox(ctx, tenantID, mailboxID)
 }
 
@@ -868,9 +885,53 @@ func (s *Service) CreateAlias(ctx context.Context, p principal.Principal, in Cre
 	if !isDomainAllowed(p, in.DomainID) {
 		return Alias{}, fmt.Errorf("%w: domain %d outside allowed domain scope", ErrForbidden, in.DomainID)
 	}
-	if _, err := s.store.GetDomain(ctx, in.TenantID, in.DomainID); err != nil {
+	dom, err := s.store.GetDomain(ctx, in.TenantID, in.DomainID)
+	if err != nil {
 		return Alias{}, err
 	}
+	if kind == AliasKindCatchall {
+		if localPart != "" && localPart != "*" {
+			return Alias{}, fmt.Errorf("%w: catch-all local_part must be empty or '*'", ErrInvalidInput)
+		}
+	} else if !validation.IsValidLocalPart(localPart) {
+		return Alias{}, fmt.Errorf("%w: invalid alias local_part", ErrInvalidInput)
+	}
+	normTarget, err := validation.NormalizeEmail(target)
+	if err != nil {
+		return Alias{}, fmt.Errorf("%w: invalid target email", ErrInvalidInput)
+	}
+	target = strings.ToLower(normTarget)
+
+	mailboxes, err := s.listAllMailboxes(ctx, in.TenantID)
+	if err != nil {
+		return Alias{}, err
+	}
+	mailboxAddrs := make(map[string]struct{}, len(mailboxes))
+	for _, mb := range mailboxes {
+		addr := strings.ToLower(strings.TrimSpace(mb.Address))
+		if addr == "" && mb.DomainID == in.DomainID && mb.LocalPart != "" {
+			addr = strings.ToLower(mb.LocalPart + "@" + dom.FQDN)
+		}
+		if addr != "" {
+			mailboxAddrs[addr] = struct{}{}
+		}
+	}
+
+	var sourceAddr string
+	if kind != AliasKindCatchall {
+		sourceAddr = strings.ToLower(localPart + "@" + dom.FQDN)
+		if _, exists := mailboxAddrs[sourceAddr]; exists {
+			return Alias{}, fmt.Errorf("%w: alias %s conflicts with an existing mailbox", ErrConflict, sourceAddr)
+		}
+		if strings.EqualFold(sourceAddr, target) {
+			return Alias{}, fmt.Errorf("%w: alias routing cycle detected", ErrConflict)
+		}
+	}
+
+	if err := s.checkAliasCycle(ctx, in.TenantID, dom.FQDN, kind, sourceAddr, target, mailboxAddrs); err != nil {
+		return Alias{}, err
+	}
+
 	now := s.now()
 	return s.store.CreateAlias(ctx, Alias{
 		TenantID:     in.TenantID,
@@ -884,6 +945,94 @@ func (s *Service) CreateAlias(ctx context.Context, p principal.Principal, in Cre
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	})
+}
+
+func (s *Service) listAllMailboxes(ctx context.Context, tenantID int64) ([]Mailbox, error) {
+	var all []Mailbox
+	var afterID int64
+	for {
+		batch, err := s.store.ListMailboxes(ctx, tenantID, afterID, maxPageLimit)
+		if err != nil {
+			return nil, err
+		}
+		if len(batch) == 0 {
+			return all, nil
+		}
+		all = append(all, batch...)
+		if len(batch) < maxPageLimit {
+			return all, nil
+		}
+		afterID = batch[len(batch)-1].ID
+	}
+}
+
+func (s *Service) checkAliasCycle(ctx context.Context, tenantID int64, domainFQDN string, kind AliasKind, sourceAddr, target string, mailboxAddrs map[string]struct{}) error {
+	domainsByID := make(map[int64]string)
+	var domAfterID int64
+	for {
+		batch, err := s.store.ListDomains(ctx, tenantID, domAfterID, maxPageLimit)
+		if err != nil {
+			return err
+		}
+		for _, d := range batch {
+			domainsByID[d.ID] = strings.ToLower(d.FQDN)
+		}
+		if len(batch) < maxPageLimit {
+			break
+		}
+		domAfterID = batch[len(batch)-1].ID
+	}
+
+	adj := make(map[string][]string)
+	var aliasAfterID int64
+	for {
+		batch, err := s.store.ListAliases(ctx, tenantID, aliasAfterID, maxPageLimit)
+		if err != nil {
+			return err
+		}
+		for _, a := range batch {
+			if !a.Active || a.Kind == AliasKindCatchall {
+				continue
+			}
+			fqdn := domainsByID[a.DomainID]
+			if fqdn == "" {
+				continue
+			}
+			src := strings.ToLower(strings.TrimSpace(a.LocalPart) + "@" + fqdn)
+			dst := strings.ToLower(strings.TrimSpace(a.Target))
+			if src != "" && dst != "" {
+				adj[src] = append(adj[src], dst)
+			}
+		}
+		if len(batch) < maxPageLimit {
+			break
+		}
+		aliasAfterID = batch[len(batch)-1].ID
+	}
+
+	visited := make(map[string]struct{})
+	queue := []string{strings.ToLower(target)}
+	domainSuffix := "@" + strings.ToLower(domainFQDN)
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if _, seen := visited[cur]; seen {
+			continue
+		}
+		visited[cur] = struct{}{}
+		if kind != AliasKindCatchall && cur == sourceAddr {
+			return fmt.Errorf("%w: alias routing cycle detected", ErrConflict)
+		}
+		if kind == AliasKindCatchall && strings.HasSuffix(cur, domainSuffix) {
+			_, isMailbox := mailboxAddrs[cur]
+			_, isAlias := adj[cur]
+			if !isMailbox && !isAlias {
+				return fmt.Errorf("%w: catch-all routing cycle detected", ErrConflict)
+			}
+		}
+		queue = append(queue, adj[cur]...)
+	}
+	return nil
 }
 
 // ListAliases lists aliases for a tenant with cursor pagination.
@@ -961,7 +1110,36 @@ func (s *Service) DeleteAlias(ctx context.Context, p principal.Principal, tenant
 	if aliasID <= 0 {
 		return fmt.Errorf("%w: alias_id must be positive", ErrInvalidInput)
 	}
+	cur, err := s.findAlias(ctx, tenantID, aliasID)
+	if err != nil {
+		return err
+	}
+	if !isDomainAllowed(p, cur.DomainID) {
+		return fmt.Errorf("%w: domain %d outside allowed domain scope", ErrForbidden, cur.DomainID)
+	}
 	return s.store.DeleteAlias(ctx, tenantID, aliasID)
+}
+
+func (s *Service) findAlias(ctx context.Context, tenantID, aliasID int64) (Alias, error) {
+	var curAfter int64
+	for {
+		batch, err := s.store.ListAliases(ctx, tenantID, curAfter, maxPageLimit)
+		if err != nil {
+			return Alias{}, err
+		}
+		if len(batch) == 0 {
+			return Alias{}, ErrNotFound
+		}
+		for _, a := range batch {
+			if a.ID == aliasID {
+				return a, nil
+			}
+		}
+		if len(batch) < maxPageLimit {
+			return Alias{}, ErrNotFound
+		}
+		curAfter = batch[len(batch)-1].ID
+	}
 }
 
 // SyncDirectory reconciles HR/IdP directory entries against mailboxes in a tenant domain.

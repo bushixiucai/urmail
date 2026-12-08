@@ -267,3 +267,171 @@ func TestAdminsHandlerNonSuperCannotModifySuperAdmin(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminsHandlerDomainScopeAndPrivilegeEscalationGuards(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	st := newMemoryAdminStore()
+	// ID 2: subset admin (domains:read, domain 10 only)
+	st.admins[2] = AdminRecord{
+		ID:               2,
+		Email:            "subset@urmail.cn",
+		Status:           "active",
+		RolePreset:       rbac.PresetCustom,
+		Permissions:      []string{rbac.PermDomainsRead},
+		DomainScope:      rbac.DomainScopeSelected,
+		AllowedDomainIDs: []int64{10},
+	}
+	// ID 3: peer with admins:manage
+	st.admins[3] = AdminRecord{
+		ID:               3,
+		Email:            "peer-mgr@urmail.cn",
+		Status:           "active",
+		RolePreset:       rbac.PresetCustom,
+		Permissions:      []string{rbac.PermAdminsManage, rbac.PermDomainsRead},
+		DomainScope:      rbac.DomainScopeSelected,
+		AllowedDomainIDs: []int64{10},
+	}
+	// ID 4: admin with unowned permission (system:manage)
+	st.admins[4] = AdminRecord{
+		ID:               4,
+		Email:            "sys@urmail.cn",
+		Status:           "active",
+		RolePreset:       rbac.PresetCustom,
+		Permissions:      []string{rbac.PermSystemManage},
+		DomainScope:      rbac.DomainScopeSelected,
+		AllowedDomainIDs: []int64{10},
+	}
+	// ID 5: admin with broader domain scope (all)
+	st.admins[5] = AdminRecord{
+		ID:               5,
+		Email:            "alldom@urmail.cn",
+		Status:           "active",
+		RolePreset:       rbac.PresetCustom,
+		Permissions:      []string{rbac.PermDomainsRead},
+		DomainScope:      rbac.DomainScopeAll,
+		AllowedDomainIDs: []int64{},
+	}
+	// ID 6: admin with out-of-scope domain ID (20)
+	st.admins[6] = AdminRecord{
+		ID:               6,
+		Email:            "dom20@urmail.cn",
+		Status:           "active",
+		RolePreset:       rbac.PresetCustom,
+		Permissions:      []string{rbac.PermDomainsRead},
+		DomainScope:      rbac.DomainScopeSelected,
+		AllowedDomainIDs: []int64{10, 20},
+	}
+	st.nextID = 7
+
+	h := &AdminsHandler{Store: st}
+	caller := &middleware.AdminAccess{
+		UserID:           100,
+		IsSuperAdmin:     false,
+		Permissions:      []string{rbac.PermDomainsRead, rbac.PermMailboxesRead},
+		DomainScope:      rbac.DomainScopeSelected,
+		AllowedDomainIDs: []int64{10},
+	}
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextUserID, caller.UserID)
+		c.Set(middleware.ContextAdminAccess, caller)
+		c.Next()
+	})
+	r.POST("/admins", h.Create)
+	r.PATCH("/admins/:id", h.Update)
+	r.POST("/admins/:id/reset-password", h.ResetPassword)
+	r.POST("/admins/:id/reset-mfa", h.ResetMFA)
+	r.POST("/admins/:id/revoke-sessions", h.RevokeSessions)
+	r.DELETE("/admins/:id", h.Delete)
+
+	// 1. Domain-scope breakout on Create: domain_scope=all -> 403
+	bodyAll, _ := json.Marshal(map[string]any{
+		"email":        "breakout-all@urmail.cn",
+		"password":     "StrongPassw0rd!!",
+		"role_preset":  rbac.PresetCustom,
+		"permissions":  []string{rbac.PermDomainsRead},
+		"domain_scope": rbac.DomainScopeAll,
+	})
+	wAll := httptest.NewRecorder()
+	r.ServeHTTP(wAll, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admins", bytes.NewReader(bodyAll)))
+	if wAll.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for domain_scope=all breakout on Create, got %d (%s)", wAll.Code, wAll.Body.String())
+	}
+
+	// 2. Domain-scope breakout on Create: out-of-scope domain ID 20 -> 403
+	bodyOutDom, _ := json.Marshal(map[string]any{
+		"email":              "breakout-20@urmail.cn",
+		"password":           "StrongPassw0rd!!",
+		"role_preset":        rbac.PresetCustom,
+		"permissions":        []string{rbac.PermDomainsRead},
+		"domain_scope":       rbac.DomainScopeSelected,
+		"allowed_domain_ids": []int64{10, 20},
+	})
+	wOutDom := httptest.NewRecorder()
+	r.ServeHTTP(wOutDom, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admins", bytes.NewReader(bodyOutDom)))
+	if wOutDom.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for out-of-scope domain ID on Create, got %d (%s)", wOutDom.Code, wOutDom.Body.String())
+	}
+
+	// 3. In-scope Create succeeds -> 201
+	bodyOK, _ := json.Marshal(map[string]any{
+		"email":              "inscope@urmail.cn",
+		"password":           "StrongPassw0rd!!",
+		"role_preset":        rbac.PresetCustom,
+		"permissions":        []string{rbac.PermDomainsRead},
+		"domain_scope":       rbac.DomainScopeSelected,
+		"allowed_domain_ids": []int64{10},
+	})
+	wOK := httptest.NewRecorder()
+	r.ServeHTTP(wOK, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admins", bytes.NewReader(bodyOK)))
+	if wOK.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for in-scope Create, got %d (%s)", wOK.Code, wOK.Body.String())
+	}
+
+	// 4. Non-super-admin cannot modify targets with admins:manage (3), unowned perms (4), domain_scope=all (5), or out-of-scope domain (6)
+	for _, targetID := range []string{"3", "4", "5", "6"} {
+		for _, tc := range []struct {
+			method string
+			suffix string
+			body   string
+		}{
+			{http.MethodPatch, "", `{"display_name":"Escalated"}`},
+			{http.MethodPost, "/reset-password", `{"password":"StrongPassw0rd!!"}`},
+			{http.MethodPost, "/reset-mfa", ``},
+			{http.MethodPost, "/revoke-sessions", ``},
+			{http.MethodDelete, "", ``},
+		} {
+			req := httptest.NewRequestWithContext(t.Context(), tc.method, "/admins/"+targetID+tc.suffix, bytes.NewReader([]byte(tc.body)))
+			if tc.body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("%s /admins/%s%s: expected 403, got %d (%s)", tc.method, targetID, tc.suffix, w.Code, w.Body.String())
+			}
+		}
+	}
+
+	// 5. Domain-scope breakout on Update of subset target (2) -> 403
+	updBreakout, _ := json.Marshal(map[string]any{
+		"role_preset":        rbac.PresetCustom,
+		"permissions":        []string{rbac.PermDomainsRead},
+		"domain_scope":       rbac.DomainScopeSelected,
+		"allowed_domain_ids": []int64{10, 20},
+	})
+	wUpdBreak := httptest.NewRecorder()
+	r.ServeHTTP(wUpdBreak, httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/admins/2", bytes.NewReader(updBreakout)))
+	if wUpdBreak.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for domain-scope breakout on Update, got %d (%s)", wUpdBreak.Code, wUpdBreak.Body.String())
+	}
+
+	// 6. Modifying subset target (2) with in-scope Update succeeds -> 200
+	updOK, _ := json.Marshal(map[string]any{"display_name": "Updated Subset"})
+	wUpdOK := httptest.NewRecorder()
+	r.ServeHTTP(wUpdOK, httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/admins/2", bytes.NewReader(updOK)))
+	if wUpdOK.Code != http.StatusOK {
+		t.Fatalf("expected 200 for subset target Update, got %d (%s)", wUpdOK.Code, wUpdOK.Body.String())
+	}
+}

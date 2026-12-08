@@ -252,8 +252,16 @@ func (h *AliasHandler) Create(c *gin.Context) {
 	}
 
 	// Validate rule against domainMail
-	existingAliases, _ := q.ListAliasesByTenant(c.Request.Context(), tenantID)
-	existingMailboxes, _ := q.ListMailboxesByTenant(c.Request.Context(), tenantID)
+	existingAliases, err := q.ListAliasesByTenant(c.Request.Context(), tenantID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+		return
+	}
+	existingMailboxes, err := q.ListMailboxesByTenant(c.Request.Context(), tenantID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+		return
+	}
 
 	mailboxAddrs := make([]string, 0, len(existingMailboxes))
 	for _, m := range existingMailboxes {
@@ -559,7 +567,8 @@ type BatchAliasesRequest struct {
 
 // Batch executes enable, disable, or delete across up to 100 authorized aliases.
 func (h *AliasHandler) Batch(c *gin.Context) {
-	q := requestStore[aliasUpdateStore](c, nil)
+	fallback, _ := h.Store.(aliasUpdateStore)
+	q := requestStore[aliasUpdateStore](c, fallback)
 	if q == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "DB_ERROR"}})
 		return
@@ -577,6 +586,38 @@ func (h *AliasHandler) Batch(c *gin.Context) {
 	if req.Action != "enable" && req.Action != "disable" && req.Action != "delete" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS"}})
 		return
+	}
+
+	var (
+		activeRules []domainMail.AliasRule
+		addresses   []string
+	)
+	if req.Action == "enable" {
+		existingAliases, err := q.ListAliasesByTenant(c.Request.Context(), tid)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+			return
+		}
+		existingMailboxes, err := q.ListMailboxesByTenant(c.Request.Context(), tid)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+			return
+		}
+		for _, a := range existingAliases {
+			if a.Active {
+				activeRules = append(activeRules, domainMail.AliasRule{
+					Domain:    a.DomainFqdn,
+					LocalPart: a.LocalPart,
+					Target:    a.Target,
+					Kind:      a.Kind,
+				})
+			}
+		}
+		for _, m := range existingMailboxes {
+			if m.Status != "deleted" {
+				addresses = append(addresses, m.Address)
+			}
+		}
 	}
 
 	var affected int
@@ -597,15 +638,60 @@ func (h *AliasHandler) Batch(c *gin.Context) {
 			return
 		}
 		switch req.Action {
-		case "enable", "disable":
-			active := req.Action == "enable"
+		case "enable":
+			candidate := domainMail.AliasRule{
+				Domain:    existing.DomainFqdn,
+				LocalPart: existing.LocalPart,
+				Target:    existing.Target,
+				Kind:      existing.Kind,
+			}
+			if !existing.Active {
+				candidateRules := make([]domainMail.AliasRule, len(activeRules)+1)
+				copy(candidateRules, activeRules)
+				candidateRules[len(activeRules)] = candidate
+				if domainMail.ValidateAliases(candidateRules, addresses) != nil {
+					skippedIDs = append(skippedIDs, id)
+					continue
+				}
+				if existing.Kind != "catchall" {
+					cycles, err := q.AliasWouldCycle(c.Request.Context(), store.AliasWouldCycleParams{
+						Domain:    existing.DomainFqdn,
+						LocalPart: existing.LocalPart,
+						Target:    existing.Target,
+					})
+					if err != nil {
+						c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR"}})
+						return
+					}
+					if cycles {
+						skippedIDs = append(skippedIDs, id)
+						continue
+					}
+				}
+			}
 			if _, err := q.UpdateAlias(c.Request.Context(), store.UpdateAliasParams{
 				TenantID:  tid,
 				ID:        id,
 				LocalPart: existing.LocalPart,
 				Target:    existing.Target,
 				Kind:      existing.Kind,
-				Active:    active,
+				Active:    true,
+			}); err != nil {
+				skippedIDs = append(skippedIDs, id)
+				continue
+			}
+			if !existing.Active {
+				activeRules = append(activeRules, candidate)
+			}
+			affected++
+		case "disable":
+			if _, err := q.UpdateAlias(c.Request.Context(), store.UpdateAliasParams{
+				TenantID:  tid,
+				ID:        id,
+				LocalPart: existing.LocalPart,
+				Target:    existing.Target,
+				Kind:      existing.Kind,
+				Active:    false,
 			}); err != nil {
 				skippedIDs = append(skippedIDs, id)
 				continue

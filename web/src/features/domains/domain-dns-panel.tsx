@@ -15,6 +15,7 @@ import {
   ShieldAlert,
   Trash2,
 } from "lucide-react";
+import { useAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
@@ -89,6 +90,8 @@ export function DomainDNSPanel({
   onSwitchToOverview?: () => void;
 }) {
   const { t } = useTranslation();
+  const { hasPermission } = useAuth();
+  const canWrite = hasPermission("domains:write");
   const errorMessage = useApiErrorMessage();
   const lifetime = useRef<{ active: boolean; controller: AbortController }>({
     active: true,
@@ -499,7 +502,7 @@ export function DomainDNSPanel({
                       );
                     })}
                   </div>
-                  {plan.kind === "provider" && plan.status === "draft" && (
+                  {canWrite && plan.kind === "provider" && plan.status === "draft" && (
                     <Button
                       type="button"
                       size="sm"
@@ -582,63 +585,65 @@ export function DomainDNSPanel({
                 </table>
               </div>
 
-              <div className="flex flex-wrap gap-2">
-                {plan.status === "draft" && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={busy || isExpired || hasUnresolvedConflicts}
-                    onClick={() => void handleOneClickConfirm(plan)}
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />
-                    {t("page.dns.confirm")}
-                  </Button>
-                )}
-                {["draft", "confirmed"].includes(plan.status) && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => void handleOneClickCancel(plan)}
-                  >
-                    {t("action.cancel")}
-                  </Button>
-                )}
-                {plan.status === "completed" && plan.kind !== "manual" && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => setIntent({ plan, action: "rollback" })}
-                  >
-                    {t("page.dns.rollback")}
-                  </Button>
-                )}
-                {plan.status === "uncertain" && (
-                  <>
+              {canWrite && (
+                <div className="flex flex-wrap gap-2">
+                  {plan.status === "draft" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={busy || isExpired || hasUnresolvedConflicts}
+                      onClick={() => void handleOneClickConfirm(plan)}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />
+                      {t("page.dns.confirm")}
+                    </Button>
+                  )}
+                  {["draft", "confirmed"].includes(plan.status) && (
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
                       disabled={busy}
-                      onClick={() => setIntent({ plan, action: "reconcile" })}
+                      onClick={() => void handleOneClickCancel(plan)}
                     >
-                      {t("page.dns.reconcile")}
+                      {t("action.cancel")}
                     </Button>
+                  )}
+                  {plan.status === "completed" && plan.kind !== "manual" && (
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
                       disabled={busy}
-                      onClick={() => setIntent({ plan, action: "abandon" })}
+                      onClick={() => setIntent({ plan, action: "rollback" })}
                     >
-                      {t("page.dns.abandon")}
+                      {t("page.dns.rollback")}
                     </Button>
-                  </>
-                )}
-              </div>
+                  )}
+                  {plan.status === "uncertain" && (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => setIntent({ plan, action: "reconcile" })}
+                      >
+                        {t("page.dns.reconcile")}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => setIntent({ plan, action: "abandon" })}
+                      >
+                        {t("page.dns.abandon")}
+                      </Button>
+                    </>
+                  )}
+                </div>
+              )}
             </>
           );
 
@@ -714,16 +719,18 @@ export function DomainDNSPanel({
                 })}
               </p>
             </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => void handleOneClickRetry()}
-            >
-              <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
-              {t("page.dns.retry")}
-            </Button>
+            {canWrite && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void handleOneClickRetry()}
+              >
+                <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+                {t("page.dns.retry")}
+              </Button>
+            )}
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -850,7 +857,7 @@ export function DomainDNSPanel({
                       {t("page.dns.credentials")}
                     </h4>
                   </div>
-                  {activeCredentials.length > 0 && (
+                  {canWrite && activeCredentials.length > 0 && (
                     <Button
                       type="button"
                       size="sm"
@@ -877,7 +884,9 @@ export function DomainDNSPanel({
                   </div>
                 )}
 
-                <div className="flex flex-wrap gap-2 pt-1">
+                {canWrite && (
+                  <>
+                    <div className="flex flex-wrap gap-2 pt-1">
                   <Button
                     type="button"
                     size="sm"
@@ -1067,10 +1076,13 @@ export function DomainDNSPanel({
                     </Button>
                   </div>
                 )}
+                  </>
+                )}
               </div>
 
               {/* Step 1: Preview Diff */}
-              <div className="space-y-3 rounded-lg border p-4">
+              {canWrite && (
+                <div className="space-y-3 rounded-lg border p-4">
                 <h4 className="text-sm font-semibold">
                   {t("page.dns.preview")}
                 </h4>
@@ -1101,7 +1113,8 @@ export function DomainDNSPanel({
                   <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
                   {t("page.dns.preview_only")}
                 </Button>
-              </div>
+                </div>
+              )}
 
               {renderPlanList(filteredPlans)}
             </div>
@@ -1149,29 +1162,31 @@ export function DomainDNSPanel({
                     <ShieldAlert className="h-4 w-4 shrink-0 text-amber-500" />
                     <span>{t("page.dns.managed_notice")}</span>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={discovering}
-                      onClick={() => void handleDiscoverManaged()}
-                    >
-                      <Search className="h-3.5 w-3.5 mr-1.5" />
-                      {discovering
-                        ? t("state.loading")
-                        : t("dns.discover.button")}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={handleAddManagedRow}
-                    >
-                      <Plus className="h-3.5 w-3.5 mr-1.5" />
-                      {t("dns.discover.add_row")}
-                    </Button>
-                  </div>
+                  {canWrite && (
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={discovering}
+                        onClick={() => void handleDiscoverManaged()}
+                      >
+                        <Search className="h-3.5 w-3.5 mr-1.5" />
+                        {discovering
+                          ? t("state.loading")
+                          : t("dns.discover.button")}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={handleAddManagedRow}
+                      >
+                        <Plus className="h-3.5 w-3.5 mr-1.5" />
+                        {t("dns.discover.add_row")}
+                      </Button>
+                    </div>
+                  )}
                 </div>
 
                 {managedRecords.length > 0 && (
@@ -1258,16 +1273,18 @@ export function DomainDNSPanel({
                               />
                             </td>
                             <td className="p-1.5 text-right">
-                              <Button
-                                type="button"
-                                size="icon"
-                                variant="ghost"
-                                className="h-7 w-7 text-destructive"
-                                onClick={() => handleRemoveManagedRow(idx)}
-                                aria-label={t("action.delete")}
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </Button>
+                              {canWrite && (
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  className="h-7 w-7 text-destructive"
+                                  onClick={() => handleRemoveManagedRow(idx)}
+                                  aria-label={t("action.delete")}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
                             </td>
                           </tr>
                         ))}
@@ -1276,24 +1293,28 @@ export function DomainDNSPanel({
                   </div>
                 )}
 
-                <label className="flex items-start gap-2 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={reviewedWebsite}
-                    onChange={(e) => setReviewedWebsite(e.target.checked)}
-                    className="mt-0.5"
-                  />
-                  <span>{t("page.dns.website_confirm")}</span>
-                </label>
+                {canWrite && (
+                  <>
+                    <label className="flex items-start gap-2 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={reviewedWebsite}
+                        onChange={(e) => setReviewedWebsite(e.target.checked)}
+                        className="mt-0.5"
+                      />
+                      <span>{t("page.dns.website_confirm")}</span>
+                    </label>
 
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={busy || domainDisabled || !reviewedWebsite}
-                  onClick={() => void handlePreviewManaged()}
-                >
-                  {t("page.dns.preview_only")}
-                </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={busy || domainDisabled || !reviewedWebsite}
+                      onClick={() => void handlePreviewManaged()}
+                    >
+                      {t("page.dns.preview_only")}
+                    </Button>
+                  </>
+                )}
               </div>
 
               {renderPlanList(filteredPlans)}

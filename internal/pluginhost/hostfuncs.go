@@ -5,7 +5,11 @@ package pluginhost
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
@@ -16,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -33,6 +38,8 @@ const (
 	defaultMaxRandomBytes   uint64 = 1 << 20 // 1 MiB
 	defaultOutboundTimeout         = 15 * time.Second
 	defaultGatewayTimeout          = 15 * time.Second
+	secretKVKeyPrefix              = "secret:"
+	secretKVEnvelopePrefix         = "urmail:kvenc:v1:"
 )
 
 // TokenProvider supplies an OAuth Bearer token for a plugin's host_api_call requests.
@@ -162,8 +169,13 @@ type HostEnv struct {
 	MailDialContext          func(ctx context.Context, network, addr string) (net.Conn, error)
 	MailTLSConfig            *tls.Config
 	KVStore                  KVStore
+	KVSecretKey              []byte
 	MaxResponseBytes         int64
 	Logger                   *slog.Logger
+
+	transportMu       sync.Mutex
+	outboundTransport *http.Transport
+	explicitTransport *http.Transport
 }
 
 // HasHostCapability reports whether the given host capability is approved
@@ -224,6 +236,29 @@ func (e *HostEnv) outboundClient(timeout time.Duration) (*http.Client, error) {
 	if e.OutboundClient != nil {
 		return e.OutboundClient, nil
 	}
+	if timeout <= 0 {
+		timeout = defaultOutboundTimeout
+	}
+	transport, err := e.getOutboundTransport()
+	if err != nil {
+		return nil, err
+	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}, nil
+}
+
+func (e *HostEnv) getOutboundTransport() (*http.Transport, error) {
+	e.transportMu.Lock()
+	defer e.transportMu.Unlock()
+	if e.outboundTransport != nil {
+		return e.outboundTransport, nil
+	}
+
 	guard := e.SSRFGuard
 	if guard == nil {
 		guard = &ssrf.Guard{AllowHTTP: e.AllowHTTP}
@@ -237,9 +272,6 @@ func (e *HostEnv) outboundClient(timeout time.Duration) (*http.Client, error) {
 		guard = &cp
 	}
 
-	if timeout <= 0 {
-		timeout = defaultOutboundTimeout
-	}
 	transport := &http.Transport{
 		DialContext:           guard.DialContext,
 		ForceAttemptHTTP2:     true,
@@ -255,13 +287,8 @@ func (e *HostEnv) outboundClient(timeout time.Duration) (*http.Client, error) {
 		}
 		transport.Proxy = http.ProxyURL(proxyParsed)
 	}
-	return &http.Client{
-		Timeout:   timeout,
-		Transport: transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}, nil
+	e.outboundTransport = transport
+	return transport, nil
 }
 
 // BuildHostFunctions constructs the extism:host/user host functions bound to env.
@@ -530,7 +557,8 @@ func (e *HostEnv) handleOutboundHTTP(ctx context.Context, raw []byte) plugingo.O
 	}
 
 	// Validate URL against SSRF guard (checks DNS resolution against private/loopback/link-local IPs).
-	if !explicitAllowed && e.ProxyURL == "" {
+	// Keep active even when ProxyURL is set so proxy-configured hosts still enforce SSRF URL validation.
+	if !explicitAllowed {
 		guard := e.SSRFGuard
 		if guard == nil {
 			guard = &ssrf.Guard{AllowHTTP: e.AllowHTTP}
@@ -668,6 +696,26 @@ func (e *HostEnv) explicitOriginClient(timeout time.Duration) (*http.Client, err
 	if timeout <= 0 {
 		timeout = defaultOutboundTimeout
 	}
+	transport, err := e.getExplicitTransport()
+	if err != nil {
+		return nil, err
+	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}, nil
+}
+
+func (e *HostEnv) getExplicitTransport() (*http.Transport, error) {
+	e.transportMu.Lock()
+	defer e.transportMu.Unlock()
+	if e.explicitTransport != nil {
+		return e.explicitTransport, nil
+	}
+
 	baseDialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -708,20 +756,103 @@ func (e *HostEnv) explicitOriginClient(timeout time.Duration) (*http.Client, err
 		}
 		transport.Proxy = http.ProxyURL(proxyParsed)
 	}
-	return &http.Client{
-		Timeout:   timeout,
-		Transport: transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}, nil
+	e.explicitTransport = transport
+	return transport, nil
+}
+
+func isSecretKVRequest(key string, encrypted bool) bool {
+	return encrypted || strings.HasPrefix(key, secretKVKeyPrefix)
+}
+
+func (e *HostEnv) deriveSecretKVKey() ([]byte, error) {
+	var master []byte
+	if len(e.KVSecretKey) > 0 {
+		master = e.KVSecretKey
+	} else {
+		for _, envName := range []string{
+			"URMAIL_PLUGIN_KV_KEY",
+			"URMAIL_PLUGIN_CONFIG_PEPPER",
+			"URMAIL_API_KEY_PEPPER",
+			"URMAIL_PRINCIPAL_SECRET",
+			"URMAIL_PLUGIN_INTERNAL_SECRET",
+		} {
+			if v := strings.TrimSpace(os.Getenv(envName)); v != "" {
+				master = []byte(v)
+				break
+			}
+		}
+	}
+	if len(master) == 0 {
+		return nil, errors.New("pluginhost: secret kv master key not configured")
+	}
+	mac := hmac.New(sha256.New, master)
+	_, _ = mac.Write([]byte("urmail-plugin-kv-v1\x00"))
+	_, _ = mac.Write([]byte(e.PluginID))
+	return mac.Sum(nil), nil
+}
+
+func (e *HostEnv) encryptKVValue(key string, plaintext []byte) ([]byte, error) {
+	derivedKey, err := e.deriveSecretKVKey()
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(derivedKey)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return nil, fmt.Errorf("pluginhost: generate kv nonce: %w", err)
+	}
+	aad := []byte(e.PluginID + "\x00" + key)
+	combined := gcm.Seal(append([]byte(nil), nonce...), nonce, plaintext, aad)
+	return []byte(secretKVEnvelopePrefix + base64.StdEncoding.EncodeToString(combined)), nil
+}
+
+func (e *HostEnv) decryptKVValue(key string, stored []byte) ([]byte, error) {
+	if !bytes.HasPrefix(stored, []byte(secretKVEnvelopePrefix)) {
+		return stored, nil
+	}
+	derivedKey, err := e.deriveSecretKVKey()
+	if err != nil {
+		return nil, err
+	}
+	raw, err := base64.StdEncoding.DecodeString(string(bytes.TrimPrefix(stored, []byte(secretKVEnvelopePrefix))))
+	if err != nil {
+		return nil, fmt.Errorf("pluginhost: decode encrypted kv value: %w", err)
+	}
+	block, err := aes.NewCipher(derivedKey)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	ns := gcm.NonceSize()
+	if len(raw) < ns {
+		return nil, errors.New("pluginhost: encrypted kv value too short")
+	}
+	aad := []byte(e.PluginID + "\x00" + key)
+	pt, err := gcm.Open(nil, raw[:ns], raw[ns:], aad)
+	if err != nil {
+		return nil, fmt.Errorf("pluginhost: decrypt kv value: %w", err)
+	}
+	return pt, nil
 }
 
 func (e *HostEnv) handleKVGet(ctx context.Context, raw []byte) plugingo.KVGetResponse {
 	if !e.HasHostCapability("core:kv@1") {
 		return plugingo.KVGetResponse{Error: e.hostCapabilityDeniedError("core:kv@1")}
 	}
-	var req plugingo.KVGetRequest
+	var req struct {
+		plugingo.KVGetRequest
+		Encrypted bool `json:"encrypted,omitempty"`
+	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return plugingo.KVGetResponse{Error: "invalid request JSON: " + err.Error()}
 	}
@@ -735,6 +866,12 @@ func (e *HostEnv) handleKVGet(ctx context.Context, raw []byte) plugingo.KVGetRes
 		}
 		if !found {
 			return plugingo.KVGetResponse{Found: false}
+		}
+		if bytes.HasPrefix(val, []byte(secretKVEnvelopePrefix)) {
+			val, err = e.decryptKVValue(req.Key, val)
+			if err != nil {
+				return plugingo.KVGetResponse{Error: err.Error()}
+			}
 		}
 		return plugingo.KVGetResponse{
 			Found:    true,
@@ -758,6 +895,19 @@ func (e *HostEnv) handleKVGet(ctx context.Context, raw []byte) plugingo.KVGetRes
 	}
 	if out.Error == "" {
 		out.Found = true
+		if out.ValueB64 != "" {
+			rawVal, err := base64.StdEncoding.DecodeString(out.ValueB64)
+			if err != nil {
+				return plugingo.KVGetResponse{Error: "invalid value_b64 from kv store: " + err.Error()}
+			}
+			if bytes.HasPrefix(rawVal, []byte(secretKVEnvelopePrefix)) {
+				pt, err := e.decryptKVValue(req.Key, rawVal)
+				if err != nil {
+					return plugingo.KVGetResponse{Error: err.Error()}
+				}
+				out.ValueB64 = base64.StdEncoding.EncodeToString(pt)
+			}
+		}
 	}
 	return out
 }
@@ -766,7 +916,10 @@ func (e *HostEnv) handleKVPut(ctx context.Context, raw []byte) plugingo.KVPutRes
 	if !e.HasHostCapability("core:kv@1") {
 		return plugingo.KVPutResponse{Error: e.hostCapabilityDeniedError("core:kv@1")}
 	}
-	var req plugingo.KVPutRequest
+	var req struct {
+		plugingo.KVPutRequest
+		Encrypted bool `json:"encrypted,omitempty"`
+	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return plugingo.KVPutResponse{Error: "invalid request JSON: " + err.Error()}
 	}
@@ -777,6 +930,12 @@ func (e *HostEnv) handleKVPut(ctx context.Context, raw []byte) plugingo.KVPutRes
 	if err != nil {
 		return plugingo.KVPutResponse{Error: "invalid value_b64: " + err.Error()}
 	}
+	if isSecretKVRequest(req.Key, req.Encrypted) {
+		val, err = e.encryptKVValue(req.Key, val)
+		if err != nil {
+			return plugingo.KVPutResponse{Error: err.Error()}
+		}
+	}
 	if e.KVStore != nil {
 		if err := e.KVStore.Put(ctx, e.PluginID, req.Key, val, req.TTLSeconds); err != nil {
 			return plugingo.KVPutResponse{Error: err.Error()}
@@ -785,7 +944,7 @@ func (e *HostEnv) handleKVPut(ctx context.Context, raw []byte) plugingo.KVPutRes
 	}
 
 	payload, _ := json.Marshal(map[string]any{
-		"value_b64":   req.ValueB64,
+		"value_b64":   base64.StdEncoding.EncodeToString(val),
 		"ttl_seconds": req.TTLSeconds,
 	})
 	apiResp := e.callKVAPI(ctx, http.MethodPut, "/api/plugin/v1/kv/"+url.PathEscape(req.Key), payload)

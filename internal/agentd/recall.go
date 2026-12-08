@@ -128,7 +128,7 @@ func (m *ApplyManager) expungeExact(ctx context.Context, address, messageID stri
 	}
 	// HEADER is a substring search. It only discovers candidates; each full
 	// header must equal the archived identity before a GUID/UID can be deleted.
-	raw, err := output(ctx, "-f", "json", "search", "-u", address, "HEADER", "Message-ID", messageID)
+	raw, err := output(ctx, m.doveadmArgs("-f", "json", "search", "-u", address, "HEADER", "Message-ID", messageID)...)
 	if err != nil {
 		return false, err
 	}
@@ -148,7 +148,7 @@ func (m *ApplyManager) expungeExact(ctx context.Context, address, messageID stri
 		if !mailboxGUID.MatchString(candidate.MailboxGUID) || parseErr != nil || uid == 0 {
 			return false, ErrRejected
 		}
-		args := []string{"-f", "json", "fetch", "-u", address, "hdr.message-id", "mailbox-guid", candidate.MailboxGUID, "uid", strconv.FormatUint(uid, 10)}
+		args := m.doveadmArgs("-f", "json", "fetch", "-u", address, "hdr.message-id", "mailbox-guid", candidate.MailboxGUID, "uid", strconv.FormatUint(uid, 10))
 		header, fetchErr := output(ctx, args...)
 		if fetchErr != nil {
 			return false, fetchErr
@@ -167,7 +167,7 @@ func (m *ApplyManager) expungeExact(ctx context.Context, address, messageID stri
 		if strings.TrimSpace(exact) != messageID {
 			continue
 		}
-		if err = m.run(ctx, "/usr/bin/doveadm", "expunge", "-u", address, "mailbox-guid", candidate.MailboxGUID, "uid", strconv.FormatUint(uid, 10)); err != nil {
+		if err = m.run(ctx, "/usr/bin/doveadm", m.doveadmArgs("expunge", "-u", address, "mailbox-guid", candidate.MailboxGUID, "uid", strconv.FormatUint(uid, 10))...); err != nil {
 			return false, err
 		}
 		found = true
@@ -183,6 +183,16 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 	}
 	return b.Buffer.Write(p)
 }
+func (m *ApplyManager) doveadmArgs(args ...string) []string {
+	if cfgPath := m.dovecotKickConfigPath(); cfgPath != "" {
+		out := make([]string, 0, len(args)+2)
+		out = append(out, "-c", cfgPath)
+		out = append(out, args...)
+		return out
+	}
+	return args
+}
+
 func runDoveadmOutput(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "/usr/bin/doveadm", args...) // #nosec G204 -- fixed doveadm subcommands with checked database identities and GUID/UID selectors.
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "HOME=/root"}

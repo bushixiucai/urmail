@@ -392,6 +392,7 @@ type PluginRuntime struct {
 
 	sem    chan struct{}
 	pool   chan *extism.Plugin
+	poolMu sync.Mutex
 	closed atomic.Bool
 
 	mu                  sync.Mutex
@@ -587,10 +588,14 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 
 // Close shuts down the instance pool and frees compiled WASM resources.
 func (r *PluginRuntime) Close(ctx context.Context) error {
+	r.poolMu.Lock()
 	if !r.closed.CompareAndSwap(false, true) {
+		r.poolMu.Unlock()
 		return nil
 	}
 	close(r.pool)
+	r.poolMu.Unlock()
+
 	for inst := range r.pool {
 		_ = inst.Close(ctx)
 	}
@@ -745,13 +750,17 @@ func (r *PluginRuntime) releaseInstance(inst *extism.Plugin) {
 	if inst == nil {
 		return
 	}
+	r.poolMu.Lock()
 	if r.closed.Load() {
+		r.poolMu.Unlock()
 		_ = inst.Close(context.Background())
 		return
 	}
 	select {
 	case r.pool <- inst:
+		r.poolMu.Unlock()
 	default:
+		r.poolMu.Unlock()
 		_ = inst.Close(context.Background())
 	}
 }

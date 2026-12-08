@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Play, RefreshCw } from "lucide-react";
+import { useAuth } from "@/app/auth-context";
 import { ApiRequestError, request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
@@ -386,8 +387,14 @@ const TEST_DETAIL_COPY: Record<string, string> = {
   "destination not configured": `${ERROR_PREFIX}.test.not_configured`,
 };
 
-export function BackupOffsiteAdmin() {
+export function BackupOffsiteAdmin({
+  canManage,
+}: {
+  canManage?: boolean;
+} = {}) {
   const { t } = useTranslation();
+  const { hasPermission } = useAuth();
+  const canManageBackup = canManage ?? hasPermission("backup:manage");
   const errorMessage = useApiErrorMessage();
 
   const [status, setStatus] = useState<BackupOffsiteStatus | null>(null);
@@ -771,7 +778,7 @@ export function BackupOffsiteAdmin() {
           </p>
         )}
 
-        {status !== null && (
+        {status !== null && canManageBackup && (
           <>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="grid gap-1 text-sm">
@@ -1144,17 +1151,19 @@ export function BackupOffsiteAdmin() {
                 <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
                 {t("action.refresh", { defaultValue: "刷新" })}
               </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={triggering}
-                onClick={() => void handleTriggerBackup()}
-              >
-                <Play className="h-3.5 w-3.5 mr-1.5" />
-                {t(`${ERROR_PREFIX}.trigger_now`, {
-                  defaultValue: "立即执行本地备份",
-                })}
-              </Button>
+              {canManageBackup && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={triggering}
+                  onClick={() => void handleTriggerBackup()}
+                >
+                  <Play className="h-3.5 w-3.5 mr-1.5" />
+                  {t(`${ERROR_PREFIX}.trigger_now`, {
+                    defaultValue: "立即执行本地备份",
+                  })}
+                </Button>
+              )}
             </div>
           </div>
 

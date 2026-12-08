@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -223,6 +224,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			case "authorization_code":
 				pair, err = deps.OAuth.ExchangeAuthorizationCode(c.Request.Context(), oauth.AuthorizationCodeTokenRequest{
 					ClientID:     req.ClientID,
+					ClientSecret: req.ClientSecret,
 					Code:         req.Code,
 					RedirectURI:  req.RedirectURI,
 					CodeVerifier: req.CodeVerifier,
@@ -237,7 +239,9 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			case "refresh_token":
 				pair, err = deps.OAuth.RefreshToken(c.Request.Context(), oauth.RefreshTokenRequest{
 					ClientID:     req.ClientID,
+					ClientSecret: req.ClientSecret,
 					RefreshToken: req.RefreshToken,
+					Scopes:       req.Scopes,
 				})
 			case oauth.GrantDeviceCode:
 				pair, err = deps.OAuth.PollDeviceToken(c.Request.Context(), oauth.DeviceTokenRequest{
@@ -722,6 +726,19 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					}
 				}
 				items = filtered
+			} else if isSelectedDomainAdmin(p) {
+				allowedMailboxes, err := allowedMailboxSetForPrincipal(c.Request.Context(), deps.Admin, p, tenantID)
+				if err != nil {
+					writeDomainError(c, err)
+					return
+				}
+				filtered := make([]*pat.PAT, 0, len(items))
+				for _, item := range items {
+					if item != nil && allowedMailboxes[item.MailboxID] {
+						filtered = append(filtered, item)
+					}
+				}
+				items = filtered
 			}
 			c.JSON(http.StatusOK, gin.H{"pats": mapPATsJSON(items)})
 		})
@@ -804,6 +821,17 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			if userID <= 0 {
 				userID = 1
 			}
+			if isSelectedDomainAdmin(p) {
+				allowedMailboxes, err := allowedMailboxSetForPrincipal(c.Request.Context(), deps.Admin, p, tenantID)
+				if err != nil {
+					writeDomainError(c, err)
+					return
+				}
+				if mailboxID <= 0 || !allowedMailboxes[mailboxID] {
+					writeForbidden(c)
+					return
+				}
+			}
 			expiresAt, err := parseExpiration(req.ExpiresAt, req.ExpiresInDays)
 			if err != nil {
 				problem.Write(c, problem.BadRequest("INVALID_EXPIRES_AT", "Bad Request", err.Error()))
@@ -848,6 +876,33 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				if p.TenantID <= 0 {
 					writeForbidden(c)
 					return
+				}
+				if isSelectedDomainAdmin(p) {
+					allowedMailboxes, listErr := allowedMailboxSetForPrincipal(c.Request.Context(), deps.Admin, p, p.TenantID)
+					if listErr != nil {
+						writeDomainError(c, listErr)
+						return
+					}
+					items, listErr := deps.PATs.List(c.Request.Context(), p.TenantID)
+					if listErr != nil {
+						writeDomainError(c, listErr)
+						return
+					}
+					var target *pat.PAT
+					for _, item := range items {
+						if item != nil && item.ID == id {
+							target = item
+							break
+						}
+					}
+					if target == nil {
+						writeDomainError(c, pat.ErrNotFound)
+						return
+					}
+					if !allowedMailboxes[target.MailboxID] {
+						writeForbidden(c)
+						return
+					}
 				}
 				err = deps.PATs.RevokeForTenant(c.Request.Context(), p.TenantID, id)
 			case "platform_admin":
@@ -3320,152 +3375,9 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 func (s *Service) authenticateOpenAPI(deps *OpenAPIDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		authHeader := strings.TrimSpace(c.GetHeader("Authorization"))
-		const bearerPrefix = "Bearer "
-		if authHeader == "" && deps.SessionResolver != nil && strings.TrimSpace(c.GetHeader("Cookie")) != "" {
-			sp, err := deps.SessionResolver(c.Request.Context(), c.Request)
-			if err != nil || sp == nil {
-				problem.Write(c, problem.Unauthorized("UNAUTHORIZED", "Unauthorized", "invalid or expired session"))
-				c.Abort()
-				return
-			}
-			now := time.Now().UTC()
-			p := *sp
-			if p.IssuedAt == 0 {
-				p.IssuedAt = now.Unix()
-			}
-			if p.ExpiresAt == 0 {
-				p.ExpiresAt = now.Add(principal.DefaultTTL).Unix()
-			}
-			if p.JTI == "" {
-				p.JTI = uuid.NewString()
-			}
-			if s.signer != nil {
-				if signed, err := s.signer.Sign(p); err == nil {
-					c.Request.Header.Set("X-UrMail-Principal", signed)
-				}
-			}
-			ctx := principal.WithContext(c.Request.Context(), p)
-			c.Request = c.Request.WithContext(ctx)
-			c.Next()
-			return
-		}
-		if !strings.HasPrefix(authHeader, bearerPrefix) {
-			problem.Write(c, problem.Unauthorized("UNAUTHORIZED", "Unauthorized", "missing bearer token"))
-			c.Abort()
-			return
-		}
-		rawToken := strings.TrimSpace(strings.TrimPrefix(authHeader, bearerPrefix))
-		if rawToken == "" {
-			problem.Write(c, problem.Unauthorized("UNAUTHORIZED", "Unauthorized", "empty bearer token"))
-			c.Abort()
-			return
-		}
-
-		var p principal.Principal
-		switch {
-		case strings.HasPrefix(rawToken, "urk_"):
-			if deps.APIKeys == nil {
-				problem.Write(c, problem.Unauthorized("UNAUTHORIZED", "Unauthorized", "api key auth unavailable"))
-				c.Abort()
-				return
-			}
-			key, err := deps.APIKeys.Verify(c.Request.Context(), rawToken)
-			if err != nil {
-				problem.Write(c, problem.Unauthorized("INVALID_API_KEY", "Unauthorized", err.Error()))
-				c.Abort()
-				return
-			}
-			if clientIP, parseErr := netip.ParseAddr(c.ClientIP()); parseErr == nil {
-				if !key.IsIPAllowed(clientIP) {
-					problem.Write(c, problem.Forbidden("IP_NOT_ALLOWED", "Forbidden", "client IP not in API key allowlist"))
-					c.Abort()
-					return
-				}
-			}
-			var tenantID int64
-			role := "platform_admin"
-			if key.TenantID != nil {
-				tenantID = *key.TenantID
-				role = "admin"
-			}
-			p = principal.Principal{
-				TenantID: tenantID,
-				UserID:   key.CreatedByUserID,
-				Role:     role,
-				Scopes:   key.Scopes,
-				AuthType: "api_key",
-				JTI:      "urk:" + key.Prefix,
-			}
-			if deps.AdminScopeResolver != nil && key.CreatedByUserID > 0 {
-				isSuperAdmin, domainScope, allowedIDs, resErr := deps.AdminScopeResolver(c.Request.Context(), key.CreatedByUserID)
-				if resErr != nil {
-					problem.Write(c, problem.Unauthorized("INVALID_API_KEY", "Unauthorized", "api key owner inactive or unavailable"))
-					c.Abort()
-					return
-				}
-				p.IsSuperAdmin = isSuperAdmin
-				p.DomainScope = domainScope
-				p.AllowedDomainIDs = allowedIDs
-			}
-
-		case strings.HasPrefix(rawToken, "urp_"):
-			if deps.PATs == nil {
-				problem.Write(c, problem.Unauthorized("UNAUTHORIZED", "Unauthorized", "PAT auth unavailable"))
-				c.Abort()
-				return
-			}
-			tok, err := deps.PATs.Verify(c.Request.Context(), rawToken)
-			if err != nil {
-				problem.Write(c, problem.Unauthorized("INVALID_PAT", "Unauthorized", err.Error()))
-				c.Abort()
-				return
-			}
-			p = principal.Principal{
-				TenantID:  tok.TenantID,
-				UserID:    tok.UserID,
-				MailboxID: tok.MailboxID,
-				Role:      "mailbox_user",
-				Scopes:    tok.Scopes,
-				AuthType:  "pat",
-				JTI:       "urp:" + tok.Prefix,
-			}
-
-		default:
-			var oauthErr error
-			if deps.OAuth != nil {
-				info, err := deps.OAuth.VerifyAccessToken(c.Request.Context(), rawToken)
-				if err == nil {
-					p = principal.Principal{
-						TenantID:         info.TenantID,
-						UserID:           info.UserID,
-						MailboxID:        info.MailboxID,
-						SubType:          info.SubType,
-						AccountProfileID: info.AccountProfileID,
-						IsSuperAdmin:     info.IsSuperAdmin,
-						DomainScope:      info.DomainScope,
-						AllowedDomainIDs: info.AllowedDomainIDs,
-						Role:             "oauth_app",
-						Scopes:           info.Scopes,
-						AuthType:         "oauth",
-						JTI:              "oauth:" + info.ClientID,
-					}
-					break
-				}
-				oauthErr = err
-			}
-			if deps.SessionResolver != nil {
-				sp, serr := deps.SessionResolver(c.Request.Context(), c.Request)
-				if serr == nil && sp != nil {
-					p = *sp
-					break
-				}
-			}
-			if oauthErr != nil {
-				problem.Write(c, problem.Unauthorized("INVALID_TOKEN", "Unauthorized", "invalid or expired token"))
-			} else {
-				problem.Write(c, problem.Unauthorized("UNAUTHORIZED", "Unauthorized", "invalid or expired token"))
-			}
+		p, prob := resolveOpenAPIPrincipal(c, deps)
+		if prob != nil {
+			problem.Write(c, *prob)
 			c.Abort()
 			return
 		}
@@ -3481,8 +3393,7 @@ func (s *Service) authenticateOpenAPI(deps *OpenAPIDeps) gin.HandlerFunc {
 			p.JTI = uuid.NewString()
 		}
 		if s.signer != nil {
-			signed, err := s.signer.Sign(p)
-			if err == nil {
+			if signed, err := s.signer.Sign(p); err == nil {
 				c.Request.Header.Set("X-UrMail-Principal", signed)
 			}
 		}
@@ -3490,6 +3401,198 @@ func (s *Service) authenticateOpenAPI(deps *OpenAPIDeps) gin.HandlerFunc {
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	}
+}
+
+func resolveOpenAPIPrincipal(c *gin.Context, deps *OpenAPIDeps) (principal.Principal, *problem.Problem) {
+	if deps == nil {
+		prob := problem.Unauthorized("UNAUTHORIZED", "Unauthorized", "authentication unavailable")
+		return principal.Principal{}, &prob
+	}
+	authHeader := strings.TrimSpace(c.GetHeader("Authorization"))
+	const bearerPrefix = "Bearer "
+	if authHeader == "" && deps.SessionResolver != nil && strings.TrimSpace(c.GetHeader("Cookie")) != "" {
+		sp, err := deps.SessionResolver(c.Request.Context(), c.Request)
+		if err != nil || sp == nil {
+			prob := problem.Unauthorized("UNAUTHORIZED", "Unauthorized", "invalid or expired session")
+			return principal.Principal{}, &prob
+		}
+		if csrfProb := validateGatewayCSRF(c); csrfProb != nil {
+			return principal.Principal{}, csrfProb
+		}
+		return *sp, nil
+	}
+	if !strings.HasPrefix(authHeader, bearerPrefix) {
+		prob := problem.Unauthorized("UNAUTHORIZED", "Unauthorized", "missing bearer token")
+		return principal.Principal{}, &prob
+	}
+	rawToken := strings.TrimSpace(strings.TrimPrefix(authHeader, bearerPrefix))
+	if rawToken == "" {
+		prob := problem.Unauthorized("UNAUTHORIZED", "Unauthorized", "empty bearer token")
+		return principal.Principal{}, &prob
+	}
+
+	switch {
+	case strings.HasPrefix(rawToken, "urk_"):
+		if deps.APIKeys == nil {
+			prob := problem.Unauthorized("UNAUTHORIZED", "Unauthorized", "api key auth unavailable")
+			return principal.Principal{}, &prob
+		}
+		key, err := deps.APIKeys.Verify(c.Request.Context(), rawToken)
+		if err != nil {
+			prob := problem.Unauthorized("INVALID_API_KEY", "Unauthorized", err.Error())
+			return principal.Principal{}, &prob
+		}
+		if clientIP, parseErr := netip.ParseAddr(c.ClientIP()); parseErr == nil {
+			if !key.IsIPAllowed(clientIP) {
+				prob := problem.Forbidden("IP_NOT_ALLOWED", "Forbidden", "client IP not in API key allowlist")
+				return principal.Principal{}, &prob
+			}
+		}
+		var tenantID int64
+		role := "platform_admin"
+		if key.TenantID != nil {
+			tenantID = *key.TenantID
+			role = "admin"
+		}
+		p := principal.Principal{
+			TenantID: tenantID,
+			UserID:   key.CreatedByUserID,
+			Role:     role,
+			Scopes:   key.Scopes,
+			AuthType: "api_key",
+			JTI:      "urk:" + key.Prefix,
+		}
+		if deps.AdminScopeResolver != nil && key.CreatedByUserID > 0 {
+			isSuperAdmin, domainScope, allowedIDs, resErr := deps.AdminScopeResolver(c.Request.Context(), key.CreatedByUserID)
+			if resErr != nil {
+				prob := problem.Unauthorized("INVALID_API_KEY", "Unauthorized", "api key owner inactive or unavailable")
+				return principal.Principal{}, &prob
+			}
+			p.IsSuperAdmin = isSuperAdmin
+			p.DomainScope = domainScope
+			p.AllowedDomainIDs = allowedIDs
+		}
+		return p, nil
+
+	case strings.HasPrefix(rawToken, "urp_"):
+		if deps.PATs == nil {
+			prob := problem.Unauthorized("UNAUTHORIZED", "Unauthorized", "PAT auth unavailable")
+			return principal.Principal{}, &prob
+		}
+		tok, err := deps.PATs.Verify(c.Request.Context(), rawToken)
+		if err != nil {
+			prob := problem.Unauthorized("INVALID_PAT", "Unauthorized", err.Error())
+			return principal.Principal{}, &prob
+		}
+		return principal.Principal{
+			TenantID:  tok.TenantID,
+			UserID:    tok.UserID,
+			MailboxID: tok.MailboxID,
+			Role:      "mailbox_user",
+			Scopes:    tok.Scopes,
+			AuthType:  "pat",
+			JTI:       "urp:" + tok.Prefix,
+		}, nil
+
+	default:
+		var oauthErr error
+		if deps.OAuth != nil {
+			info, err := deps.OAuth.VerifyAccessToken(c.Request.Context(), rawToken)
+			if err == nil {
+				return principal.Principal{
+					TenantID:         info.TenantID,
+					UserID:           info.UserID,
+					MailboxID:        info.MailboxID,
+					SubType:          info.SubType,
+					AccountProfileID: info.AccountProfileID,
+					IsSuperAdmin:     info.IsSuperAdmin,
+					DomainScope:      info.DomainScope,
+					AllowedDomainIDs: info.AllowedDomainIDs,
+					Role:             "oauth_app",
+					Scopes:           info.Scopes,
+					AuthType:         "oauth",
+					JTI:              "oauth:" + info.ClientID,
+				}, nil
+			}
+			oauthErr = err
+		}
+		if deps.SessionResolver != nil {
+			sp, serr := deps.SessionResolver(c.Request.Context(), c.Request)
+			if serr == nil && sp != nil {
+				return *sp, nil
+			}
+		}
+		if oauthErr != nil {
+			prob := problem.Unauthorized("INVALID_TOKEN", "Unauthorized", "invalid or expired token")
+			return principal.Principal{}, &prob
+		}
+		prob := problem.Unauthorized("UNAUTHORIZED", "Unauthorized", "invalid or expired token")
+		return principal.Principal{}, &prob
+	}
+}
+
+func validateGatewayCSRF(c *gin.Context) *problem.Problem {
+	switch c.Request.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return nil
+	}
+	if strings.EqualFold(strings.TrimSpace(c.GetHeader("Sec-Fetch-Site")), "cross-site") {
+		prob := problem.Forbidden("CSRF_CROSS_SITE_DENIED", "Forbidden", "cross-site request denied")
+		return &prob
+	}
+	reqHost := c.Request.Host
+	if origin := strings.TrimSpace(c.GetHeader("Origin")); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || !strings.EqualFold(u.Host, reqHost) {
+			prob := problem.Forbidden("CSRF_INVALID_ORIGIN", "Forbidden", "invalid request origin")
+			return &prob
+		}
+	} else if referer := strings.TrimSpace(c.GetHeader("Referer")); referer != "" {
+		u, err := url.Parse(referer)
+		if err != nil || !strings.EqualFold(u.Host, reqHost) {
+			prob := problem.Forbidden("CSRF_INVALID_ORIGIN", "Forbidden", "invalid request referer")
+			return &prob
+		}
+	}
+	csrfCookie, err := c.Cookie("urmail_csrf")
+	if err != nil || strings.TrimSpace(csrfCookie) == "" {
+		prob := problem.Forbidden("CSRF_ERROR", "Forbidden", "missing csrf cookie")
+		return &prob
+	}
+	inboundToken := strings.TrimSpace(c.GetHeader("X-CSRF-Token"))
+	if inboundToken == "" || subtle.ConstantTimeCompare([]byte(inboundToken), []byte(csrfCookie)) != 1 {
+		prob := problem.Forbidden("CSRF_INVALID", "Forbidden", "invalid csrf token")
+		return &prob
+	}
+	return nil
+}
+
+func isSelectedDomainAdmin(p principal.Principal) bool {
+	return !p.IsSuperAdmin && strings.EqualFold(strings.TrimSpace(p.DomainScope), "selected")
+}
+
+func allowedMailboxSetForPrincipal(ctx context.Context, adminSvc *admin.Service, p principal.Principal, tenantID int64) (map[int64]bool, error) {
+	if adminSvc == nil {
+		return nil, admin.ErrForbidden
+	}
+	lookupP := p
+	lookupP.Scopes = append(append([]string(nil), p.Scopes...), admin.ScopeMailboxesRead)
+	allowed := make(map[int64]bool)
+	var cursor string
+	for {
+		res, err := adminSvc.ListMailboxes(ctx, lookupP, tenantID, admin.PageRequest{Cursor: cursor, Limit: 200})
+		if err != nil {
+			return nil, err
+		}
+		for _, mb := range res.Items {
+			allowed[mb.ID] = true
+		}
+		if !res.Page.HasMore || res.Page.NextCursor == "" {
+			break
+		}
+		cursor = res.Page.NextCursor
+	}
+	return allowed, nil
 }
 
 func idempotencyMiddleware(store IdempotencyBackend) gin.HandlerFunc {
@@ -3526,62 +3629,11 @@ func (s *Service) tryResolvePrincipal(c *gin.Context) (principal.Principal, bool
 	if s.openAPI == nil {
 		return principal.Principal{}, false
 	}
-	authHeader := strings.TrimSpace(c.GetHeader("Authorization"))
-	const bearerPrefix = "Bearer "
-	if authHeader == "" && s.openAPI.SessionResolver != nil && strings.TrimSpace(c.GetHeader("Cookie")) != "" {
-		if sp, err := s.openAPI.SessionResolver(c.Request.Context(), c.Request); err == nil && sp != nil {
-			return *sp, true
-		}
+	p, prob := resolveOpenAPIPrincipal(c, s.openAPI)
+	if prob != nil {
 		return principal.Principal{}, false
 	}
-	if !strings.HasPrefix(authHeader, bearerPrefix) {
-		return principal.Principal{}, false
-	}
-	rawToken := strings.TrimSpace(strings.TrimPrefix(authHeader, bearerPrefix))
-	if rawToken == "" {
-		return principal.Principal{}, false
-	}
-	switch {
-	case strings.HasPrefix(rawToken, "urk_") && s.openAPI.APIKeys != nil:
-		if key, err := s.openAPI.APIKeys.Verify(c.Request.Context(), rawToken); err == nil {
-			var tid int64
-			role := "platform_admin"
-			if key.TenantID != nil {
-				tid = *key.TenantID
-				role = "admin"
-			}
-			return principal.Principal{TenantID: tid, UserID: key.CreatedByUserID, Role: role, AuthType: "api_key"}, true
-		}
-	case strings.HasPrefix(rawToken, "urp_") && s.openAPI.PATs != nil:
-		if tok, err := s.openAPI.PATs.Verify(c.Request.Context(), rawToken); err == nil {
-			return principal.Principal{TenantID: tok.TenantID, UserID: tok.UserID, MailboxID: tok.MailboxID, Role: "mailbox_user", AuthType: "pat"}, true
-		}
-	default:
-		if s.openAPI.OAuth != nil {
-			if info, err := s.openAPI.OAuth.VerifyAccessToken(c.Request.Context(), rawToken); err == nil {
-				return principal.Principal{
-					TenantID:         info.TenantID,
-					UserID:           info.UserID,
-					MailboxID:        info.MailboxID,
-					SubType:          info.SubType,
-					AccountProfileID: info.AccountProfileID,
-					IsSuperAdmin:     info.IsSuperAdmin,
-					DomainScope:      info.DomainScope,
-					AllowedDomainIDs: info.AllowedDomainIDs,
-					Scopes:           info.Scopes,
-					Role:             "oauth_app",
-					AuthType:         "oauth",
-					JTI:              "oauth:" + info.ClientID,
-				}, true
-			}
-		}
-		if s.openAPI.SessionResolver != nil {
-			if sp, err := s.openAPI.SessionResolver(c.Request.Context(), c.Request); err == nil && sp != nil {
-				return *sp, true
-			}
-		}
-	}
-	return principal.Principal{}, false
+	return p, true
 }
 
 func parseExpiration(expiresAtRaw string, expiresInDays int) (*time.Time, error) {

@@ -503,7 +503,7 @@ func New(opts Options) *gin.Engine {
 			return c.ClientIP(), true
 		}), mailboxNative.CreateSession)
 		mailboxAuthed := v1.Group("/mailbox")
-		mailboxAuthed.Use(middleware.RequireMailboxAuth(mailboxSessionLookup, webmailVault))
+		mailboxAuthed.Use(middleware.RequireMailboxAuth(mailboxSessionLookup, webmailVault), middleware.RequireCSRF())
 		{
 			mailboxAuthed.GET("/me", mailboxNative.Me)
 			mailboxAuthed.GET("/folders", mailboxNative.ListFolders)
@@ -1018,7 +1018,7 @@ func New(opts Options) *gin.Engine {
 			// Platform-level routes removed; console endpoints live under protected /api/v1/*
 
 			// Domains
-			handlers.RegisterAdminCorporateDirectoryRoutes(protected.Group("", middleware.RequirePermission(rbac.PermMailboxesRead, rbac.PermMailboxesWrite)), &handlers.MailboxCorporateDirectoryHandler{Pool: opts.AppPool})
+			handlers.RegisterAdminCorporateDirectoryRoutes(protected, &handlers.MailboxCorporateDirectoryHandler{Pool: opts.AppPool})
 			protected.GET("/dns/credentials", middleware.RequirePermission(rbac.PermDomainsRead, rbac.PermDomainsWrite), platformDNSCredHandler.List)
 			protected.POST("/dns/credentials", middleware.RequirePermission(rbac.PermDomainsWrite), platformDNSCredHandler.Save)
 			protected.DELETE("/dns/credentials/:cred_id", middleware.RequirePermission(rbac.PermDomainsWrite), platformDNSCredHandler.Delete)

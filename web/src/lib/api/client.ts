@@ -354,6 +354,19 @@ export function noteEtagResponse(
   }
 }
 
+export const ADMIN_SESSION_EXPIRED_EVENT = "urmail:admin-session-expired";
+
+function isSessionExpiryExcludedPath(path: string): boolean {
+  const pathname = path.split("?")[0];
+  return (
+    pathname === "/api/v1/auth/login" ||
+    pathname === "/api/v1/auth/unified-login" ||
+    pathname === "/api/v1/auth/mfa/verify" ||
+    pathname === "/unified-login" ||
+    pathname === "/mfa/verify"
+  );
+}
+
 export async function request<T>(
   path: string,
   options: RequestOptions = {},
@@ -405,6 +418,13 @@ export async function request<T>(
     if (fromCache) return payload as T;
 
     if (!response.ok) {
+      if (
+        response.status === 401 &&
+        typeof window !== "undefined" &&
+        !isSessionExpiryExcludedPath(path)
+      ) {
+        window.dispatchEvent(new CustomEvent(ADMIN_SESSION_EXPIRED_EVENT));
+      }
       let parsed: ApiError | null = null;
       try {
         parsed = parseApiErrorPayload(await response.json());

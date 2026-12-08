@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -107,7 +108,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		closePools()
 		return nil, nil, nil, nil, err
 	}
-	adminSvc, err := admin.New(admin.NewPGStore(platformPool))
+	adminSvc, err := admin.New(admin.NewPGStore(platformPool), admin.WithDNSVerifier(netTXTDNSVerifier{}))
 	if err != nil {
 		closePools()
 		return nil, nil, nil, nil, err
@@ -254,7 +255,9 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 
 	sessionResolver := newUrmaildSessionResolver(opts.UrmaildBaseURL)
 	if signer != nil && platformPool != nil {
-		sessionResolver = NewLocalSessionResolver(&pgLocalSessionLookup{pool: platformPool}, signer).Resolve
+		enforceConsoleMFA := strings.EqualFold(strings.TrimSpace(os.Getenv("URMAIL_ENFORCE_CONSOLE_MFA")), "true") ||
+			strings.TrimSpace(os.Getenv("URMAIL_ENFORCE_CONSOLE_MFA")) == "1"
+		sessionResolver = NewLocalSessionResolver(&pgLocalSessionLookup{pool: platformPool}, signer, WithEnforceConsoleMFA(enforceConsoleMFA)).Resolve
 	}
 
 	primaryDomain := strings.TrimSpace(os.Getenv("URMAIL_PRIMARY_DOMAIN"))
@@ -2038,6 +2041,7 @@ func (l *pgLocalSessionLookup) LookupAdminSession(ctx context.Context, tokenHash
 		       ap.permissions,
 		       ap.domain_scope,
 		       COALESCE(s.origin_host, ''),
+		       COALESCE(EXTRACT(EPOCH FROM s.mfa_verified_at)::bigint, 0),
 		       s.expires_at
 		FROM public.sessions s
 		JOIN public.users u ON u.id = s.user_id AND u.status = 'active'
@@ -2054,6 +2058,7 @@ func (l *pgLocalSessionLookup) LookupAdminSession(ctx context.Context, tokenHash
 		&permissions,
 		&rec.DomainScope,
 		&rec.OriginHost,
+		&rec.MfaVerifiedAt,
 		&rec.ExpiresAt,
 	)
 	if err != nil {
@@ -2221,4 +2226,43 @@ func (s *pluginHostAISummarizer) SummarizeMessage(ctx context.Context, mailboxID
 		return PluginSummarizeResult{}, err
 	}
 	return out, nil
+}
+
+type netTXTDNSVerifier struct {
+	lookupTXT func(ctx context.Context, name string) ([]string, error)
+}
+
+func (v netTXTDNSVerifier) VerifyDomainDNS(ctx context.Context, fqdn, token string) (bool, error) {
+	fqdn = strings.TrimSpace(fqdn)
+	token = strings.TrimSpace(token)
+	if fqdn == "" || token == "" {
+		return false, nil
+	}
+	lookup := v.lookupTXT
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupTXT
+	}
+	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var lastErr error
+	for _, name := range []string{"_urmail-verify." + fqdn, fqdn} {
+		records, err := lookup(qCtx, name)
+		if err != nil {
+			var dnsErr *net.DNSError
+			if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+				continue
+			}
+			lastErr = err
+			continue
+		}
+		for _, rec := range records {
+			if strings.TrimSpace(rec) == token {
+				return true, nil
+			}
+		}
+	}
+	if lastErr != nil {
+		return false, lastErr
+	}
+	return false, nil
 }

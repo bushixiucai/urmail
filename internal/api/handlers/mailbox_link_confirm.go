@@ -75,7 +75,7 @@ func (h *MailboxNativeHandler) linkConfirmPage(c *gin.Context, payload linkconfi
 	fullURL := html.EscapeString(payload.URL)
 	c.Header("Cache-Control", "no-store")
 	c.Header("Referrer-Policy", "no-referrer")
-	c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
 	body := `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Confirm external link</title>` +
 		`<style>body{font-family:system-ui,sans-serif;margin:0;background:#faf9f5;color:#1a1a1a}` +
 		`main{max-width:40rem;margin:2rem auto;padding:0 1rem}` +
@@ -84,20 +84,18 @@ func (h *MailboxNativeHandler) linkConfirmPage(c *gin.Context, payload linkconfi
 		`.url{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85rem;word-break:break-all;background:#fff;border:1px solid #ddd;padding:.75rem;border-radius:.5rem}` +
 		`.meta{color:#555;font-size:.9rem}` +
 		`.warn{background:#fff7e6;border:1px solid #f0c36d;padding:.75rem 1rem;border-radius:.5rem;margin:1rem 0}` +
-		`form{display:flex;gap:.75rem;flex-wrap:wrap;margin-top:1.25rem}` +
-		`button{appearance:none;border:0;border-radius:.5rem;padding:.7rem 1.1rem;font:inherit;cursor:pointer}` +
-		`button.primary{background:#1a1a1a;color:#fff}` +
-		`a.cancel{align-self:center;color:#555;text-decoration:none}</style>` +
+		`.actions{display:flex;gap:.75rem;flex-wrap:wrap;margin-top:1.25rem;align-items:center}` +
+		`a.primary{display:inline-block;border:0;border-radius:.5rem;padding:.7rem 1.1rem;font:inherit;text-decoration:none;background:#1a1a1a;color:#fff}` +
+		`.cancel{color:#555}</style>` +
 		`<main><h1>Leave urMail?</h1>` +
 		`<p class="warn">You are about to open a link from an email. Check the domain carefully — attackers often use look-alike characters.</p>` +
 		`<p>Destination domain</p><p class="host" aria-label="` + html.EscapeString(host) + `">` + hostHTML.String() + `</p>` +
 		`<p>Full URL</p><p class="url">` + fullURL + `</p>` +
 		`<p class="meta">From: ` + from + `<br>Subject: ` + subject + `</p>` +
-		`<form method="post" action="` + linkConfirmPath + `">` +
-		`<input type="hidden" name="t" value="` + html.EscapeString(token) + `">` +
-		`<button class="primary" type="submit">Continue to site</button>` +
+		`<div class="actions">` +
+		`<a class="primary" href="` + fullURL + `" rel="noopener noreferrer">Continue to site</a>` +
 		`<span class="cancel">You can close this tab to cancel</span>` +
-		`</form></main></html>`
+		`</div></main></html>`
 	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(body))
 }
 

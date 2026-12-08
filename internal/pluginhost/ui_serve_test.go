@@ -116,7 +116,7 @@ func TestServer_PluginUIServeAndSecurityHeaders(t *testing.T) {
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 
-	wantCSP := "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
+	wantCSP := "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
 	assertSecurityHeaders := func(t *testing.T, h http.Header) {
 		t.Helper()
 		if got := h.Get("Content-Security-Policy"); got != wantCSP {
@@ -223,4 +223,34 @@ func TestServer_PluginUIServeAndSecurityHeaders(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestSanitizePluginHTTPHeaders(t *testing.T) {
+	rec := httptest.NewRecorder()
+	ct := sanitizePluginHTTPHeaders(map[string]string{
+		"Content-Type":                "application/xhtml+xml; charset=utf-8",
+		"Set-Cookie":                  "a=b",
+		"Location":                    "https://evil.example",
+		"Access-Control-Allow-Origin": "*",
+		"ETag":                        `"v1"`,
+	}, rec.Header().Set)
+
+	if ct != "application/octet-stream" {
+		t.Fatalf("expected coerced Content-Type=application/octet-stream, got %q", ct)
+	}
+	if got := rec.Header().Get("Content-Disposition"); got != "attachment" {
+		t.Fatalf("expected Content-Disposition=attachment, got %q", got)
+	}
+	if got := rec.Header().Get("Set-Cookie"); got != "" || rec.Header().Get("Location") != "" || rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("forbidden headers leaked: %+v", rec.Header())
+	}
+	if got := rec.Header().Get("ETag"); got != `"v1"` {
+		t.Fatalf("expected allowlisted ETag, got %q", got)
+	}
+	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("expected nosniff, got %q", got)
+	}
+	if got := rec.Header().Get("Content-Security-Policy"); got != "default-src 'none'; sandbox" {
+		t.Fatalf("expected sandbox CSP, got %q", got)
+	}
 }

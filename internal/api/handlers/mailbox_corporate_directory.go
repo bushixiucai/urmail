@@ -20,6 +20,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -314,6 +315,9 @@ func validateDirectoryContactRequest(req *directoryContactRequest) (string, bool
 
 // GetSettings returns directory enablement status for the tenant administrator.
 func (h *MailboxCorporateDirectoryHandler) GetSettings(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenantID, ok := h.resolveAdminTenant(c)
 	if !ok {
 		return
@@ -343,6 +347,9 @@ func (h *MailboxCorporateDirectoryHandler) GetSettings(c *gin.Context) {
 
 // UpdateSettings allows an admin to enable or disable corporate directory.
 func (h *MailboxCorporateDirectoryHandler) UpdateSettings(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenantID, ok := h.resolveAdminTenant(c)
 	if !ok {
 		return
@@ -380,6 +387,9 @@ func (h *MailboxCorporateDirectoryHandler) UpdateSettings(c *gin.Context) {
 
 // AdminListContacts lists all directory contacts for the tenant.
 func (h *MailboxCorporateDirectoryHandler) AdminListContacts(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenantID, ok := h.resolveAdminTenant(c)
 	if !ok {
 		return
@@ -406,6 +416,9 @@ func (h *MailboxCorporateDirectoryHandler) AdminListContacts(c *gin.Context) {
 
 // AdminCreateContact creates a new directory contact.
 func (h *MailboxCorporateDirectoryHandler) AdminCreateContact(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenantID, ok := h.resolveAdminTenant(c)
 	if !ok {
 		return
@@ -454,6 +467,9 @@ func (h *MailboxCorporateDirectoryHandler) AdminCreateContact(c *gin.Context) {
 
 // AdminUpdateContact updates an existing corporate directory contact.
 func (h *MailboxCorporateDirectoryHandler) AdminUpdateContact(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenantID, ok := h.resolveAdminTenant(c)
 	if !ok {
 		return
@@ -512,6 +528,9 @@ func (h *MailboxCorporateDirectoryHandler) AdminUpdateContact(c *gin.Context) {
 
 // AdminDeleteContact deletes a corporate directory contact.
 func (h *MailboxCorporateDirectoryHandler) AdminDeleteContact(c *gin.Context) {
+	if !requireAllDomainsScope(c) {
+		return
+	}
 	tenantID, ok := h.resolveAdminTenant(c)
 	if !ok {
 		return
@@ -557,16 +576,19 @@ func RegisterMailboxCorporateDirectoryRoutes(group *gin.RouterGroup, h *MailboxC
 
 // RegisterAdminCorporateDirectoryRoutes registers tenant admin management endpoints.
 func RegisterAdminCorporateDirectoryRoutes(group *gin.RouterGroup, h *MailboxCorporateDirectoryHandler) {
-	group.GET("/directory/settings", h.GetSettings)
-	group.PUT("/directory/settings", h.UpdateSettings)
-	group.GET("/corporate-directory/settings", h.GetSettings)
-	group.PUT("/corporate-directory/settings", h.UpdateSettings)
-	group.GET("/directory/contacts", h.AdminListContacts)
-	group.POST("/directory/contacts", h.AdminCreateContact)
-	group.PUT("/directory/contacts/:id", h.AdminUpdateContact)
-	group.DELETE("/directory/contacts/:id", h.AdminDeleteContact)
-	group.GET("/corporate-directory/contacts", h.AdminListContacts)
-	group.POST("/corporate-directory/contacts", h.AdminCreateContact)
-	group.PUT("/corporate-directory/contacts/:id", h.AdminUpdateContact)
-	group.DELETE("/corporate-directory/contacts/:id", h.AdminDeleteContact)
+	readPerm := middleware.RequirePermission(rbac.PermMailboxesRead, rbac.PermMailboxesWrite)
+	writePerm := middleware.RequirePermission(rbac.PermMailboxesWrite)
+
+	group.GET("/directory/settings", readPerm, h.GetSettings)
+	group.PUT("/directory/settings", writePerm, h.UpdateSettings)
+	group.GET("/corporate-directory/settings", readPerm, h.GetSettings)
+	group.PUT("/corporate-directory/settings", writePerm, h.UpdateSettings)
+	group.GET("/directory/contacts", readPerm, h.AdminListContacts)
+	group.POST("/directory/contacts", writePerm, h.AdminCreateContact)
+	group.PUT("/directory/contacts/:id", writePerm, h.AdminUpdateContact)
+	group.DELETE("/directory/contacts/:id", writePerm, h.AdminDeleteContact)
+	group.GET("/corporate-directory/contacts", readPerm, h.AdminListContacts)
+	group.POST("/corporate-directory/contacts", writePerm, h.AdminCreateContact)
+	group.PUT("/corporate-directory/contacts/:id", writePerm, h.AdminUpdateContact)
+	group.DELETE("/corporate-directory/contacts/:id", writePerm, h.AdminDeleteContact)
 }

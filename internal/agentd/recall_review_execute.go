@@ -93,7 +93,7 @@ func (m *ApplyManager) executeReviewedRecall(ctx context.Context, q *store.Queri
 			item.Status = "confirmed_absent"
 			item.Reason = "local_copy_already_absent"
 		default:
-			commandErr := m.run(ctx, "/usr/bin/doveadm", "expunge", "-u", reviewed.Address, "mailbox-guid", localCopy.GUID, "uid", strconv.FormatUint(uint64(localCopy.UID), 10), "guid", localCopy.MessageGUID)
+			commandErr := m.run(ctx, "/usr/bin/doveadm", m.doveadmArgs("expunge", "-u", reviewed.Address, "mailbox-guid", localCopy.GUID, "uid", strconv.FormatUint(uint64(localCopy.UID), 10), "guid", localCopy.MessageGUID)...)
 			remains, checkErr := m.recallCopyPresent(ctx, reviewed.Address, reviewed.MessageID, localCopy)
 			switch {
 			case checkErr == nil && !remains:
@@ -138,7 +138,7 @@ func (m *ApplyManager) recallCopyPresent(ctx context.Context, address, messageID
 	if output == nil {
 		output = runDoveadmOutput
 	}
-	raw, err := output(ctx, "-f", "json", "mailbox", "status", "-u", address, "--", "guid uidvalidity", localCopy.Folder)
+	raw, err := output(ctx, m.doveadmArgs("-f", "json", "mailbox", "status", "-u", address, "--", "guid uidvalidity", localCopy.Folder)...)
 	if err != nil {
 		return false, err
 	}
@@ -162,7 +162,7 @@ func (m *ApplyManager) recallCopyPresent(ctx context.Context, address, messageID
 	if !valid {
 		return false, ErrRejected
 	}
-	raw, err = output(ctx, "-f", "json", "fetch", "-u", address, "guid hdr.message-id", "mailbox-guid", localCopy.GUID, "uid", strconv.FormatUint(uint64(localCopy.UID), 10))
+	raw, err = output(ctx, m.doveadmArgs("-f", "json", "fetch", "-u", address, "guid hdr.message-id", "mailbox-guid", localCopy.GUID, "uid", strconv.FormatUint(uint64(localCopy.UID), 10))...)
 	if err != nil {
 		return false, err
 	}

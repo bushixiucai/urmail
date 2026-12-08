@@ -297,6 +297,11 @@ func (s *Service) checkSuppressions(ctx context.Context, tenantID int64, recipie
 }
 
 func isAuthorizedForMailbox(p principal.Principal, mb MailboxRecord) bool {
+	if p.AuthType == principal.AuthTypePAT || p.AuthType == principal.AuthTypeOAuth {
+		if !p.HasScope("mail:send") {
+			return false
+		}
+	}
 	if p.MailboxID > 0 {
 		return p.MailboxID == mb.ID
 	}
@@ -308,10 +313,13 @@ func isAuthorizedForMailbox(p principal.Principal, mb MailboxRecord) bool {
 
 func isAuthorizedForTransactional(p principal.Principal) bool {
 	switch p.AuthType {
-	case principal.AuthTypeAPIKey, principal.AuthTypeSession:
-		return true
-	case principal.AuthTypePAT, principal.AuthTypeOAuth:
-		return p.HasScope("transactional:send") || p.HasScope("mail:send")
+	case principal.AuthTypeAPIKey, principal.AuthTypePAT, principal.AuthTypeOAuth:
+		return p.HasScope("transactional:send")
+	case principal.AuthTypeSession:
+		return p.SubType == principal.SubTypeAdmin ||
+			p.IsSuperAdmin ||
+			p.Role == "admin" ||
+			p.Role == principal.RolePlatformAdmin
 	default:
 		return false
 	}

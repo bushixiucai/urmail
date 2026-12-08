@@ -126,8 +126,8 @@ func TestHealthcheckBinaryProbe(t *testing.T) {
 
 func TestInboundListenAddrAndHealthcheck(t *testing.T) {
 	t.Setenv("URMAIL_MILTER_LISTEN", "")
-	if got := inboundListenAddr(); got != "0.0.0.0:12302" {
-		t.Fatalf("default inboundListenAddr() = %q, want 0.0.0.0:12302", got)
+	if got := inboundListenAddr(); got != "0.0.0.0:12303" {
+		t.Fatalf("default inboundListenAddr() = %q, want 0.0.0.0:12303", got)
 	}
 	t.Setenv("URMAIL_MILTER_LISTEN", "127.0.0.1:19999")
 	if got := inboundListenAddr(); got != "127.0.0.1:19999" {

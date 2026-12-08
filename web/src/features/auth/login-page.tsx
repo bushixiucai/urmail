@@ -432,7 +432,7 @@ export function LoginPage() {
         return;
       }
 
-      finishLogin(data);
+      await finishLogin(data);
     } catch (err: unknown) {
       if (
         err instanceof ApiRequestError &&
@@ -462,7 +462,7 @@ export function LoginPage() {
         method: "POST",
         body: { mfa_token: mfaToken, code: mfaCode },
       });
-      finishLogin(data);
+      await finishLogin(data);
     } catch (err: unknown) {
       if (err instanceof ApiRequestError) {
         setError(

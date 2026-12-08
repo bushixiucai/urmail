@@ -64,7 +64,7 @@ func (m *HostManager) ExecuteHookPipeline(ctx context.Context, stage string, req
 		}
 	}
 
-	candidates := m.collectHookCandidates(stage, req.Domain)
+	candidates := m.collectHookCandidates(stage, req.Domain, req.Metadata)
 	resp := plugingo.HookPipelineResponse{
 		Action: "allow",
 	}
@@ -159,12 +159,19 @@ func (m *HostManager) ExecuteHookPipeline(ctx context.Context, stage string, req
 	return resp
 }
 
-func (m *HostManager) collectHookCandidates(stage, domain string) []hookCandidate {
+func (m *HostManager) collectHookCandidates(stage, domain string, metadata map[string]any) []hookCandidate {
+	visibleAllowlist, hasVisibleAllowlist := extractVisiblePluginAllowlist(metadata)
+
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
 	var candidates []hookCandidate
 	for pluginID, rt := range m.plugins {
+		if hasVisibleAllowlist {
+			if _, ok := visibleAllowlist[pluginID]; !ok {
+				continue
+			}
+		}
 		if !pluginMatchesDomain(rt.spec, domain) {
 			continue
 		}
@@ -188,6 +195,40 @@ func (m *HostManager) collectHookCandidates(stage, domain string) []hookCandidat
 		return candidates[i].pluginID < candidates[j].pluginID
 	})
 	return candidates
+}
+
+func extractVisiblePluginAllowlist(metadata map[string]any) (map[string]struct{}, bool) {
+	if metadata == nil {
+		return nil, false
+	}
+	raw, exists := metadata["visible_plugin_ids"]
+	if !exists {
+		return nil, false
+	}
+	out := make(map[string]struct{})
+	switch v := raw.(type) {
+	case []string:
+		for _, id := range v {
+			if trimmed := strings.TrimSpace(id); trimmed != "" {
+				out[trimmed] = struct{}{}
+			}
+		}
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				if trimmed := strings.TrimSpace(s); trimmed != "" {
+					out[trimmed] = struct{}{}
+				}
+			}
+		}
+	case string:
+		for _, part := range strings.Split(v, ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				out[trimmed] = struct{}{}
+			}
+		}
+	}
+	return out, true
 }
 
 func pluginMatchesDomain(spec PluginSpec, domain string) bool {

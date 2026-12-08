@@ -66,6 +66,7 @@ services:
     network_mode: host
     extra_hosts:
       - "pg:127.0.0.1"
+      - "urmail-plugin-host:127.0.0.1"
     # 非 root 运行（QA P1-5）：uid=数据目录属主（install 侧需 chown 5000:5000）
     user: "5000:5000"
     group_add:
@@ -234,7 +235,7 @@ services:
       - ${URMAIL_DKIM_KEY_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/config/dkim/keys}:/srv/urmail/dkim/keys:ro
       - ${URMAIL_DATA_ROOT:-./data}/config/postfix:/srv/urmail/config/postfix:ro
 
-  # 入站插件 milter（plugins profile）：仅监听宿主回环 127.0.0.1:12302。
+  # 入站插件 milter（plugins profile）：仅监听宿主回环 127.0.0.1:12303。
   urmail-milter-inbound:
     image: urmail-local:${URMAIL_IMAGE_VERSION:-snapshot}
     logging: *default-logging
@@ -245,7 +246,7 @@ services:
       - default
       - urmail-plugins
     ports:
-      - "127.0.0.1:${URMAIL_INBOUND_MILTER_PORT:-12302}:12302"
+      - "127.0.0.1:${URMAIL_INBOUND_MILTER_PORT:-12303}:12303"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
@@ -254,7 +255,7 @@ services:
       timeout: 5s
       retries: 3
     environment:
-      URMAIL_MILTER_LISTEN: 0.0.0.0:12302
+      URMAIL_MILTER_LISTEN: 0.0.0.0:12303
       URMAIL_PLUGIN_HOST_URL: ${URMAIL_PLUGIN_HOST_URL:-http://urmail-plugin-host:18082}
       URMAIL_PLUGIN_INTERNAL_SECRET: ${URMAIL_PLUGIN_INTERNAL_SECRET:-}
 
@@ -289,6 +290,7 @@ services:
     network_mode: host
     extra_hosts:
       - "pg:127.0.0.1"
+      - "urmail-plugin-host:127.0.0.1"
     depends_on:
       pg:
         condition: service_healthy
@@ -373,9 +375,9 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/config/spool:/var/spool/postfix
       - ${URMAIL_DATA_ROOT:-./data}/config/run:/srv/urmail/config/run
       - ${URMAIL_AGENT_STATE_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/agent-state}:/var/lib/urmail-agent:ro
-      # hold 门（QA 终判③+复审 CONDITION）：只 ro 挂 holds/ 子目录，
+      # hold 门（QA 终判③+复审 CONDITION）：只 ro 挂 maintenance/ 子目录到 /srv/urmail/holds，
       # 绝不把含 master.key/db 的整数据根暴露给 MTA 容器
-      - ${URMAIL_DATA_ROOT:-./data}/holds:/srv/urmail/holds:ro
+      - ${URMAIL_DATA_ROOT:-./data}/maintenance:/srv/urmail/holds:ro
       - ${URMAIL_DATA_ROOT:-./data}/certs:/srv/urmail/data/certs:ro
       - ${URMAIL_DATA_ROOT:-./data}/logs:/var/log/urmail
     healthcheck:
@@ -391,6 +393,7 @@ services:
     network_mode: host
     extra_hosts:
       - "pg:127.0.0.1"
+      - "urmail-plugin-host:127.0.0.1"
     restart: unless-stopped
     environment:
       URMAIL_CONFIG_WATCH: "1"
@@ -406,7 +409,7 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/sieve:/srv/urmail/data/sieve
       - ${URMAIL_DATA_ROOT:-./data}/config/spool:/var/spool/postfix
       - ${URMAIL_AGENT_STATE_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/agent-state}:/var/lib/urmail-agent:ro
-      - ${URMAIL_DATA_ROOT:-./data}/holds:/srv/urmail/holds:ro
+      - ${URMAIL_DATA_ROOT:-./data}/maintenance:/srv/urmail/holds:ro
       - ${URMAIL_DATA_ROOT:-./data}/certs:/srv/urmail/data/certs:ro
       - ${URMAIL_DATA_ROOT:-./data}/logs:/var/log/urmail
     healthcheck:

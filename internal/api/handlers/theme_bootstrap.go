@@ -3,7 +3,10 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -29,7 +32,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
-const defaultPluginUICSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
+const defaultPluginUICSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
 
 // ThemePluginStore abstracts plugin and capability queries needed by ThemeBootstrapHandler.
 type ThemePluginStore interface {
@@ -102,6 +105,7 @@ type ThemeBootstrapHandler struct {
 	AppName           string
 	PrimaryHost       string
 	CoreVersion       string
+	SigningKey        []byte
 }
 
 func (h *ThemeBootstrapHandler) accessStore() plugin.WorkspaceAccessStore {
@@ -304,6 +308,14 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 
 	forceFallback := c.Query("fallback_theme") == "1" || strings.EqualFold(c.Query("fallback_theme"), "true")
 	previewThemeID := strings.TrimSpace(c.Query("preview_theme"))
+	if previewThemeID != "" {
+		rawCookie, err := c.Cookie(ThemePreviewCookieName)
+		if err != nil {
+			previewThemeID = ""
+		} else if verifiedThemeID, ok := h.verifyPreviewCookie(rawCookie); !ok || verifiedThemeID != previewThemeID {
+			previewThemeID = ""
+		}
+	}
 
 	resolved := h.resolveMailboxTheme(ctx, domainID, forceFallback, previewThemeID)
 
@@ -862,7 +874,38 @@ func buildPluginUICSP(c *gin.Context, pluginID string) string {
 	}
 	origin := scheme + "://" + host
 	escapedID := url.PathEscape(pluginID)
-	return "default-src 'none'; script-src " + origin + "/_plugin-ui/" + escapedID + "/ 'unsafe-inline'; style-src " + origin + "/_plugin-ui/" + escapedID + "/ " + origin + "/_plugin-sdk/ 'unsafe-inline'; img-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; font-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
+	return "default-src 'none'; script-src " + origin + "/_plugin-ui/" + escapedID + "/ 'unsafe-inline'; style-src " + origin + "/_plugin-ui/" + escapedID + "/ " + origin + "/_plugin-sdk/ 'unsafe-inline'; img-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; font-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+}
+
+func (h *ThemeBootstrapHandler) verifyPreviewCookie(raw string) (string, bool) {
+	if h == nil || len(h.SigningKey) == 0 {
+		return "", false
+	}
+	keySum := sha256.Sum256(append([]byte("urmail-theme-preview-key:"), h.SigningKey...))
+	parts := strings.Split(strings.TrimSpace(raw), ".")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", false
+	}
+	sigBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil || len(sigBytes) != sha256.Size {
+		return "", false
+	}
+	expectedMAC := computePreviewTokenMAC(keySum[:], parts[0])
+	if !hmac.Equal(sigBytes, expectedMAC) {
+		return "", false
+	}
+	rawJSON, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return "", false
+	}
+	var payload themePreviewTokenPayload
+	if err := json.Unmarshal(rawJSON, &payload); err != nil {
+		return "", false
+	}
+	if strings.TrimSpace(payload.ThemeID) == "" || payload.Exp <= time.Now().UTC().Unix() {
+		return "", false
+	}
+	return payload.ThemeID, true
 }
 
 func isPluginUIStaticSubresource(respContentType, subPath string) bool {

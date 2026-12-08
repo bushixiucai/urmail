@@ -57,6 +57,7 @@ func TestLocalSessionResolver_AdminCookieAndSign(t *testing.T) {
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/meta", nil)
 	req.Host = "mail.example.com"
+	req.Header.Set("X-Forwarded-Proto", "https")
 	req.AddCookie(&http.Cookie{Name: CookieAdminSIDHost, Value: rawToken})
 
 	p, signed, err := resolver.ResolveAndSign(context.Background(), req)
@@ -93,8 +94,16 @@ func TestLocalSessionResolver_MailboxCookieAndBearer(t *testing.T) {
 	}
 	resolver := NewLocalSessionResolver(lookup, nil, WithSessionClock(func() time.Time { return now }))
 
-	// Via __Host-urmail_mail_sid cookie
+	// __Host-urmail_mail_sid must be rejected over plain HTTP.
+	reqHTTP := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/meta", nil)
+	reqHTTP.AddCookie(&http.Cookie{Name: CookieMailSIDHost, Value: rawMailToken})
+	if _, err := resolver.Resolve(context.Background(), reqHTTP); !errors.Is(err, ErrMissingSessionCredentials) {
+		t.Fatalf("expected ErrMissingSessionCredentials for __Host- cookie over HTTP, got %v", err)
+	}
+
+	// Via __Host-urmail_mail_sid cookie over HTTPS
 	reqCookie := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/meta", nil)
+	reqCookie.Header.Set("X-Forwarded-Proto", "https")
 	reqCookie.AddCookie(&http.Cookie{Name: CookieMailSIDHost, Value: rawMailToken})
 	p, err := resolver.Resolve(context.Background(), reqCookie)
 	if err != nil {
@@ -148,5 +157,47 @@ func TestLocalSessionResolver_ExpiredAndOriginMismatch(t *testing.T) {
 	reqMismatch.AddCookie(&http.Cookie{Name: CookieAdminSID, Value: boundToken})
 	if _, err := resolver.Resolve(context.Background(), reqMismatch); !errors.Is(err, ErrSessionOriginMismatch) {
 		t.Fatalf("origin mismatch error = %v, want ErrSessionOriginMismatch", err)
+	}
+}
+
+func TestLocalSessionResolver_EnforceConsoleMFA(t *testing.T) {
+	now := time.Date(2026, 4, 2, 12, 0, 0, 0, time.UTC)
+	unverifiedToken := "admin-no-mfa"
+	verifiedToken := "admin-with-mfa"
+
+	lookup := &stubSessionLookup{
+		admins: map[string]*AdminSessionRecord{
+			HashSessionToken(unverifiedToken): {
+				TenantID:      1,
+				UserID:        10,
+				IsSuperAdmin:  true,
+				ExpiresAt:     now.Add(time.Hour),
+				MfaVerifiedAt: 0,
+			},
+			HashSessionToken(verifiedToken): {
+				TenantID:      1,
+				UserID:        10,
+				IsSuperAdmin:  true,
+				ExpiresAt:     now.Add(time.Hour),
+				MfaVerifiedAt: now.Unix(),
+			},
+		},
+	}
+
+	resolver := NewLocalSessionResolver(lookup, nil, WithSessionClock(func() time.Time { return now }), WithEnforceConsoleMFA(true))
+
+	reqNoMFA := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
+	reqNoMFA.Header.Set("X-Forwarded-Proto", "https")
+	reqNoMFA.AddCookie(&http.Cookie{Name: CookieAdminSIDHost, Value: unverifiedToken})
+	if _, err := resolver.Resolve(context.Background(), reqNoMFA); !errors.Is(err, ErrSessionMFARequired) {
+		t.Fatalf("unverified admin session error = %v, want ErrSessionMFARequired", err)
+	}
+
+	reqMFA := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
+	reqMFA.Header.Set("X-Forwarded-Proto", "https")
+	reqMFA.AddCookie(&http.Cookie{Name: CookieAdminSIDHost, Value: verifiedToken})
+	p, err := resolver.Resolve(context.Background(), reqMFA)
+	if err != nil || p == nil || p.UserID != 10 {
+		t.Fatalf("verified admin session failed: p=%+v err=%v", p, err)
 	}
 }

@@ -262,7 +262,7 @@ func inboundListenAddr() string {
 	if listen := strings.TrimSpace(os.Getenv("URMAIL_MILTER_LISTEN")); listen != "" {
 		return listen
 	}
-	return "0.0.0.0:12302"
+	return "0.0.0.0:12303"
 }
 
 func newInboundServer(listen string, hooks PluginHookInvoker) *mailspam.Server {

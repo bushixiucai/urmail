@@ -440,6 +440,74 @@ func TestNotificationTelemetryCountersTrackEnqueueAndDelivery(t *testing.T) {
 	}
 }
 
+func TestPostClaimPreparationFailureMarksFailed(t *testing.T) {
+	p := notificationDatabase(t)
+	ctx := context.Background()
+	q := store.New(p)
+	box, err := secrets.New([]byte("01234567890123456789012345678901"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	setNotificationChannel(ctx, t, q, box)
+	messages, err := i18n.NewStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var brand, tenant int64
+	if err = p.QueryRow(ctx, "INSERT INTO brands(slug,name) VALUES('prepfail','PrepFail') RETURNING id").Scan(&brand); err != nil {
+		t.Fatal(err)
+	}
+	if err = p.QueryRow(ctx, "INSERT INTO tenants(brand_id,name,slug,status) VALUES($1,'PrepFail','prepfail','active') RETURNING id", brand).Scan(&tenant); err != nil {
+		t.Fatal(err)
+	}
+	// Insert a contact_verification row with missing secret_payload and an
+	// unverified non-verification row, plus a missing template row.
+	if _, err = p.Exec(ctx, "INSERT INTO notification_outbox(tenant_id,kind,message_key,dedupe_key,channel,state,recipient,recipient_verified) VALUES($1,'contact_verification','notification.dns_requires_review','prep-missing-secret','email','pending','u@example.test',false)", tenant); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.Exec(ctx, "INSERT INTO notification_outbox(tenant_id,kind,message_key,dedupe_key,channel,state,recipient,recipient_verified) VALUES($1,'dns_requires_review','notification.dns_requires_review','prep-unverified','email','pending','u2@example.test',false)", tenant); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.Exec(ctx, "INSERT INTO notification_outbox(tenant_id,kind,message_key,dedupe_key,channel,state,recipient,recipient_verified) VALUES($1,'dns_requires_review','notification.nonexistent_template_key','prep-bad-tpl','email','pending','u3@example.test',true)", tenant); err != nil {
+		t.Fatal(err)
+	}
+
+	worker := Worker{Pool: p, Secrets: box, Messages: messages, BaseURL: "https://panel.example.test", Enabled: true, Send: func(context.Context, SMTPConfig, Message) error {
+		t.Fatal("Send must not be called when post-claim preparation fails")
+		return nil
+	}}
+
+	for i := 0; i < 3; i++ {
+		worked, stepErr := worker.Step(ctx)
+		if !worked || stepErr == nil {
+			t.Fatalf("step %d: worked=%v err=%v; want worked=true err!=nil", i, worked, stepErr)
+		}
+	}
+	// No pending rows should remain.
+	if worked, stepErr := worker.Step(ctx); worked || stepErr != nil {
+		t.Fatalf("extra step: worked=%v err=%v; want false, nil", worked, stepErr)
+	}
+
+	for _, tc := range []struct {
+		dedupe string
+		want   string
+	}{
+		{"prep-missing-secret", "verification credential missing"},
+		{"prep-unverified", "notification contact is unverified"},
+		{"prep-bad-tpl", "notification template unavailable"},
+	} {
+		var state string
+		var lastErr pgtype.Text
+		var lease pgtype.Timestamptz
+		if err = p.QueryRow(ctx, "SELECT state, last_error, lease_until FROM notification_outbox WHERE dedupe_key=$1", tc.dedupe).Scan(&state, &lastErr, &lease); err != nil {
+			t.Fatal(err)
+		}
+		if state != "failed" || !lastErr.Valid || lastErr.String != tc.want || lease.Valid {
+			t.Fatalf("%s: state=%q lastErr=%v lease=%v; want failed/%q/NULL", tc.dedupe, state, lastErr, lease, tc.want)
+		}
+	}
+}
+
 // counterValue reads one sample from the default registry without pulling a
 // test-only assertion dependency into the module graph.
 func counterValue(t *testing.T, name string, labels ...string) float64 {

@@ -1,6 +1,7 @@
 import { formatH23DateTime } from "@/lib/format-h23";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { Button } from "@/components/ui/button";
@@ -31,6 +32,8 @@ type Authority = {
 };
 export function DomainAuthorityPanel({ domain }: { domain: Domain }) {
   const { t } = useTranslation();
+  const { hasPermission } = useAuth();
+  const canWrite = hasPermission("domains:write");
   const apiError = useApiErrorMessage();
   const [state, setState] = useState<Authority | null>(null);
   const [busy, setBusy] = useState(false);
@@ -175,8 +178,9 @@ export function DomainAuthorityPanel({ domain }: { domain: Domain }) {
           {manifest}
         </pre>
       )}
-      <form
-        className="grid gap-3"
+      {canWrite && (
+        <form
+          className="grid gap-3"
         onSubmit={(event) => {
           event.preventDefault();
           if (!confirm || busy) return;
@@ -275,6 +279,7 @@ export function DomainAuthorityPanel({ domain }: { domain: Domain }) {
           {t(busy ? "state.loading" : "domain.authority.execute")}
         </Button>
       </form>
+      )}
     </section>
   );
 }

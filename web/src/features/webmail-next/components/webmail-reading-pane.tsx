@@ -298,7 +298,7 @@ function SanitizedHtmlFrame({
   title: string;
   html: string | null;
   paperLight?: boolean;
-  onReady: () => void;
+  onReady?: () => void;
 }) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const [frameHeight, setFrameHeight] = useState(FRAME_MIN_HEIGHT);
@@ -325,7 +325,7 @@ function SanitizedHtmlFrame({
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
   const handleLoad = useCallback(() => {
-    onReady();
+    onReady?.();
     remeasure();
     const doc = frameRef.current?.contentDocument;
     if (!doc) return;
@@ -372,7 +372,7 @@ function SanitizedHtmlFrame({
         return false;
       }
       attach();
-      onReadyRef.current();
+      onReadyRef.current?.();
       return true;
     };
     let pollTimer: number | undefined;
@@ -1388,11 +1388,13 @@ export function WebmailReadingPane({
 
         <div className="flex-1 p-6 space-y-4">
           {sanitizedExtHtml ? (
-            <div
-              data-testid="source-message-html-body"
-              className="prose prose-sm max-w-none text-[var(--vellum-ink)]"
-              dangerouslySetInnerHTML={{ __html: sanitizedExtHtml }}
-            />
+            <div data-testid="source-message-html-body">
+              <SanitizedHtmlFrame
+                title={sourceMessage.subject || "Email Content"}
+                paperLight={mailPaperLight}
+                html={sanitizedExtHtml}
+              />
+            </div>
           ) : (
             <pre
               data-testid="source-message-text-body"

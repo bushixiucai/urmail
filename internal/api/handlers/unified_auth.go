@@ -76,6 +76,15 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 		return
 	}
 
+	ipKey := "unified-ip|" + c.ClientIP()
+	limiterKey := "unified|" + c.ClientIP() + "|" + email
+	reservation, err := loginAttempts.BeginAttempt(limiterKey, ipKey, DefaultLoginBudgets)
+	if err != nil {
+		authError(c, http.StatusTooManyRequests, "RATE_LIMITED")
+		return
+	}
+	defer reservation.Discard()
+
 	ctx := c.Request.Context()
 	authCtx := authScopeContext(c)
 
@@ -108,9 +117,21 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 				}
 			}
 			if !matches {
+				reservation.RecordFailure()
 				recordPlatformAudit(ctx, h.PlatformPool, c, tenantID, 0, "unified_login", "auth", canonical, gin.H{"outcome": "failed", "reason": "INVALID_CREDENTIALS", "mailbox_id": mailboxID})
 				authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
 				return
+			}
+
+			if brand, ok := c.Get(middleware.ContextBrandID); ok {
+				bound, ok := h.Mailbox.Sessions.(interface {
+					BrandTenantMatches(context.Context, int64, int64) bool
+				})
+				if !ok || !bound.BrandTenantMatches(c, tenantID, brand.(int64)) {
+					reservation.RecordFailure()
+					authError(c, http.StatusForbidden, "BRAND_HOST_TENANT_MISMATCH")
+					return
+				}
 			}
 
 			access, adminErr := h.resolveAdminForMailbox(authCtx, mailboxID, canonical)
@@ -122,6 +143,105 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 				return
 			}
 
+			mfaState, mfaErr := h.lookupMailboxMFAState(ctx, tenantID, mailboxID)
+			if mfaErr != nil {
+				authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+				return
+			}
+
+			var adminUser store.GetUserByIDRow
+			if access != nil {
+				if h.Auth == nil || h.Auth.Store == nil {
+					authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+					return
+				}
+				var userErr error
+				adminUser, userErr = h.Auth.Store.GetUserByID(authCtx, access.UserID)
+				if userErr != nil {
+					authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+					return
+				}
+			}
+
+			mailboxMFARequired := mfaState.MfaEnabled
+			adminMFARequired := access != nil && adminUser.MfaEnabled
+			if mailboxMFARequired || adminMFARequired {
+				code := strings.TrimSpace(req.TOTPCode)
+				if code == "" {
+					if access == nil {
+						displayName := h.lookupMailboxDisplayName(authCtx, mailboxID)
+						c.JSON(http.StatusOK, gin.H{
+							"address":                canonical,
+							"user":                   gin.H{"id": mailboxID, "email": canonical, "display_name": displayName, "locale": "zh-CN"},
+							"is_admin":               false,
+							"console_allowed":        false,
+							"mfa_challenge_required": true,
+							"mfa_setup_required":     false,
+							"needs_mailbox_binding":  false,
+						})
+						return
+					}
+					middleware.ClearAdminSessionCookie(c)
+					resp := gin.H{
+						"address": canonical,
+						"user": gin.H{
+							"id":           adminUser.ID,
+							"email":        canonical,
+							"display_name": adminUser.DisplayName.String,
+							"locale":       adminUser.Locale,
+						},
+						"is_admin":               true,
+						"admin":                  access,
+						"needs_mailbox_binding":  false,
+						"console_allowed":        false,
+						"mfa_challenge_required": true,
+						"mfa_setup_required":     false,
+					}
+					if adminMFARequired {
+						limiterKey := "unified|" + c.ClientIP() + "|" + strings.ToLower(adminUser.Email)
+						mfaToken, tokErr := pendingMFATokens.issueForRequest(c, adminUser.ID, limiterKey, adminUser.CredentialVersion)
+						if tokErr != nil {
+							recordPlatformAudit(authCtx, h.PlatformPool, c, 1, adminUser.ID, "unified_login", "auth", canonical, gin.H{"outcome": "failed", "reason": "AUTH_RATE_LIMITED"})
+							authError(c, http.StatusTooManyRequests, "AUTH_RATE_LIMITED")
+							return
+						}
+						resp["mfa_token"] = mfaToken
+					}
+					c.JSON(http.StatusOK, resp)
+					return
+				}
+
+				if mailboxMFARequired {
+					mboxSecret, secOK := h.decryptMFASecret(c, mfaState.MfaSecret, h.Mailbox.Secrets)
+					if !secOK {
+						return
+					}
+					if !validateTOTP(code, mboxSecret) {
+						reservation.RecordFailure()
+						recordPlatformAudit(ctx, h.PlatformPool, c, tenantID, 0, "unified_login", "auth", canonical, gin.H{"outcome": "failed", "reason": "MFA_INVALID_CODE", "mailbox_id": mailboxID})
+						authError(c, http.StatusUnauthorized, "MFA_INVALID_CODE")
+						return
+					}
+				}
+				if adminMFARequired {
+					var authSecrets SecretsBox
+					if h.Auth != nil {
+						authSecrets = h.Auth.Secrets
+					}
+					adminSecret, secOK := h.decryptMFASecret(c, adminUser.MfaSecret, authSecrets)
+					if !secOK {
+						return
+					}
+					if !validateTOTP(code, adminSecret) {
+						reservation.RecordFailure()
+						recordPlatformAudit(authCtx, h.PlatformPool, c, 1, adminUser.ID, "unified_login", "auth", canonical, gin.H{"outcome": "failed", "reason": "MFA_INVALID_CODE"})
+						authError(c, http.StatusUnauthorized, "MFA_INVALID_CODE")
+						return
+					}
+				}
+			}
+
+			reservation.CompleteSuccess()
 			h.revokeInboundSessions(authCtx, c)
 			mboxToken, csrfToken, issued := h.issueWorkspaceSession(c, tenantID, mailboxID, canonical, hash, password)
 			if !issued {
@@ -166,6 +286,7 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 	user, err := h.Auth.Store.GetUserByEmail(authCtx, email)
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, pgx.ErrNoRows) {
 		_, _ = panelPasswordMatches(c, password, dummyPasswordHash)
+		reservation.RecordFailure()
 		recordPlatformAudit(ctx, h.PlatformPool, c, 1, 0, "unified_login", "auth", email, gin.H{"outcome": "failed", "reason": "INVALID_CREDENTIALS"})
 		authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
 		return
@@ -175,6 +296,7 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 		return
 	}
 	if user.Status != "active" {
+		reservation.RecordFailure()
 		recordPlatformAudit(ctx, h.PlatformPool, c, 1, user.ID, "unified_login", "auth", email, gin.H{"outcome": "failed", "reason": "INVALID_CREDENTIALS"})
 		authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
 		return
@@ -184,6 +306,7 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 		return
 	}
 	if !matches {
+		reservation.RecordFailure()
 		recordPlatformAudit(ctx, h.PlatformPool, c, 1, user.ID, "unified_login", "auth", email, gin.H{"outcome": "failed", "reason": "INVALID_CREDENTIALS"})
 		authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
 		return
@@ -212,7 +335,45 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 	h.revokeInboundSessions(authCtx, c)
 	middleware.ClearMailboxSessionCookie(c)
 	clearSieveCookie(c)
+	reservation.CompleteSuccess()
 	h.completeAdminEvaluation(authCtx, c, access, req.TOTPCode, "", "", user.Email, true)
+}
+
+type mailboxMFAStateProvider interface {
+	MailboxMFAState(context.Context, int64, int64) (store.PlatformGetMailboxMFAStateRow, error)
+}
+
+func (h *UnifiedAuthHandler) lookupMailboxMFAState(ctx context.Context, tenantID, mailboxID int64) (store.PlatformGetMailboxMFAStateRow, error) {
+	if h == nil || h.Mailbox == nil {
+		return store.PlatformGetMailboxMFAStateRow{}, nil
+	}
+	if provider, ok := h.Mailbox.Auth.(mailboxMFAStateProvider); ok {
+		return provider.MailboxMFAState(ctx, tenantID, mailboxID)
+	}
+	if h.Mailbox.Pool != nil && mailboxID > 0 {
+		return h.Mailbox.mailboxMFAState(ctx, tenantID, mailboxID)
+	}
+	return store.PlatformGetMailboxMFAStateRow{}, nil
+}
+
+func (h *UnifiedAuthHandler) decryptMFASecret(c *gin.Context, mfaSecret pgtype.Text, fallbackBox SecretsBox) (string, bool) {
+	if !mfaSecret.Valid {
+		return "", true
+	}
+	secret := mfaSecret.String
+	secretsBox := h.Secrets
+	if secretsBox == nil {
+		secretsBox = fallbackBox
+	}
+	if secretsBox != nil {
+		decrypted, decErr := secretsBox.DecryptString(mfaSecret.String)
+		if decErr != nil {
+			authError(c, http.StatusInternalServerError, "INTERNAL_ERROR")
+			return "", false
+		}
+		secret = decrypted
+	}
+	return secret, true
 }
 
 func (h *UnifiedAuthHandler) evaluateBeforeLoginPolicy(

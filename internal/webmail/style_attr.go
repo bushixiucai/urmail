@@ -49,6 +49,10 @@ func sanitizeStyleAttr(val string, opts SanitizeOptions) (string, bool, []string
 	blockedRemote := false
 	kept := make([]string, 0, len(decls))
 	for _, decl := range decls {
+		if strings.ContainsRune(decl, '\\') {
+			dropped = true
+			continue
+		}
 		if !unsafeCSS.MatchString(decl) {
 			kept = append(kept, strings.TrimSpace(decl))
 			continue

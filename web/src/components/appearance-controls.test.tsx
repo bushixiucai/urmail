@@ -1,8 +1,16 @@
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@/app/theme-provider";
 import { AppearanceControls } from "./appearance-controls";
-const state = vi.hoisted(() => ({ setLocale: vi.fn() }));
+const state = vi.hoisted(() => ({
+  setLocale: vi.fn(),
+  hasMailboxSession: false,
+  mailboxToken: null as string | null,
+}));
+vi.mock("@/features/webmail/mailbox-api", () => ({
+  hasMailboxSession: () => state.hasMailboxSession,
+  getMailboxToken: () => state.mailboxToken,
+}));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -12,6 +20,9 @@ vi.mock("@/app/providers", () => ({
 afterEach(() => {
   cleanup();
   state.setLocale.mockClear();
+  state.hasMailboxSession = false;
+  state.mailboxToken = null;
+  vi.unstubAllGlobals();
   localStorage.clear();
   document.documentElement.classList.remove("dark");
 });
@@ -30,4 +41,26 @@ it("exposes native named controls for both languages and all appearance modes", 
   ).toEqual(["system", "light", "dark"]);
   fireEvent.change(theme, { target: { value: "dark" } });
   expect(document.documentElement.classList.contains("dark")).toBe(true);
+});
+
+it("syncs mailbox theme mode for cookie-only sessions without Authorization header", async () => {
+  state.hasMailboxSession = true;
+  state.mailboxToken = null;
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({}), { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+
+  const view = render(
+    <ThemeProvider>
+      <AppearanceControls />
+    </ThemeProvider>,
+  );
+  fireEvent.change(view.getByRole("combobox", { name: "appearance.theme" }), {
+    target: { value: "dark" },
+  });
+
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+  const putInit = (fetchMock.mock.calls[1] as unknown[])[1] as RequestInit;
+  expect((putInit.headers as Record<string, string>).Authorization).toBeUndefined();
 });

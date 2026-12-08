@@ -415,3 +415,96 @@ func TestStdioTransportWithHTTPBackend(t *testing.T) {
 		t.Fatalf("expected msg-1 in search_messages stdio response, got %s", string(encoded))
 	}
 }
+
+func TestMCPServer_WriteToolsRequireWriteScope(t *testing.T) {
+	srv := NewServer(ServerConfig{Backend: &fakeBackend{}})
+
+	readOnly := principal.Principal{
+		SubType:   principal.SubTypeMailbox,
+		MailboxID: 42,
+		Scopes:    []string{"mail:read", "openmail:read"},
+	}
+	resp, err := srv.HandleJSONRPC(context.Background(), readOnly, []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	if err != nil || resp.Error != nil {
+		t.Fatalf("tools/list failed: resp=%+v err=%v", resp, err)
+	}
+	listRes := resp.Result.(ListToolsResult)
+	for _, tool := range listRes.Tools {
+		if tool.Name == ToolCreateDraft || tool.Name == ToolLabelMessage {
+			t.Fatalf("read-only principal should not see write tool %q", tool.Name)
+		}
+	}
+	for _, toolName := range []string{ToolCreateDraft, ToolLabelMessage} {
+		callReq := []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"` + toolName + `","arguments":{}}}`)
+		callResp, err := srv.HandleJSONRPC(context.Background(), readOnly, callReq)
+		if err != nil {
+			t.Fatalf("HandleJSONRPC error: %v", err)
+		}
+		if callResp.Error == nil || callResp.Error.Code != CodeForbidden {
+			t.Fatalf("expected CodeForbidden for %q with read-only scopes, got %+v", toolName, callResp.Error)
+		}
+	}
+
+	draftOnly := principal.Principal{
+		SubType:   principal.SubTypeMailbox,
+		MailboxID: 42,
+		Scopes:    []string{"mail:draft"},
+	}
+	respDraft, err := srv.HandleJSONRPC(context.Background(), draftOnly, []byte(`{"jsonrpc":"2.0","id":3,"method":"tools/list"}`))
+	if err != nil || respDraft.Error != nil {
+		t.Fatalf("tools/list draftOnly failed: resp=%+v err=%v", respDraft, err)
+	}
+	var draftNames []string
+	for _, tool := range respDraft.Result.(ListToolsResult).Tools {
+		draftNames = append(draftNames, tool.Name)
+	}
+	if !slices.Contains(draftNames, ToolCreateDraft) || slices.Contains(draftNames, ToolLabelMessage) {
+		t.Fatalf("mail:draft should see only create_draft, got %v", draftNames)
+	}
+}
+
+func TestFixedWindowSendRateLimiterPrunesExpired(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	limiter := NewFixedWindowSendRateLimiter(2, time.Minute).WithClock(func() time.Time { return now })
+
+	p1 := principal.Principal{MailboxID: 1}
+	p2 := principal.Principal{MailboxID: 2}
+	if ok, _ := limiter.Allow(context.Background(), p1); !ok {
+		t.Fatal("expected p1 allowed")
+	}
+	if ok, _ := limiter.Allow(context.Background(), p2); !ok {
+		t.Fatal("expected p2 allowed")
+	}
+	if len(limiter.buckets) != 2 {
+		t.Fatalf("expected 2 buckets, got %d", len(limiter.buckets))
+	}
+
+	// Advance past window and trigger pruning via a new principal.
+	now = now.Add(2 * time.Minute)
+	p3 := principal.Principal{MailboxID: 3}
+	if ok, _ := limiter.Allow(context.Background(), p3); !ok {
+		t.Fatal("expected p3 allowed")
+	}
+	if len(limiter.buckets) != 1 {
+		t.Fatalf("expected expired buckets pruned leaving 1, got %d", len(limiter.buckets))
+	}
+}
+
+func TestResolveResourceBaseURLValidation(t *testing.T) {
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://mail.example.com/mcp", nil)
+	req.Host = "mail.example.com"
+	req.Header.Set("X-Forwarded-Proto", "javascript")
+	req.Header.Set("X-Forwarded-Host", "evil.example.com/path?x=1")
+
+	got := resolveResourceBaseURL("", req)
+	if got != "http://mail.example.com" {
+		t.Fatalf("resolveResourceBaseURL = %q, want http://mail.example.com", got)
+	}
+
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.Header.Set("X-Forwarded-Host", "proxy.example.com:8443")
+	got2 := resolveResourceBaseURL("", req)
+	if got2 != "https://proxy.example.com:8443" {
+		t.Fatalf("resolveResourceBaseURL = %q, want https://proxy.example.com:8443", got2)
+	}
+}

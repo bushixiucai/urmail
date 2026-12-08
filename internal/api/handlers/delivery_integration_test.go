@@ -19,6 +19,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/agentd"
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -157,5 +158,110 @@ func TestDeliveryHealthUsesFinalRecipientsFreshnessAndExcludesFutureUnknown(t *t
 	}
 	if response = request("/health?window=invalid"); response.Code != 400 {
 		t.Fatal("unbounded health window accepted")
+	}
+}
+
+type mockQueueController struct {
+	fixedQueueReader
+	deleted []string
+}
+
+func (m *mockQueueController) FlushQueue(context.Context, string) error { return nil }
+func (m *mockQueueController) DeleteQueueEntry(_ context.Context, queueID string) error {
+	m.deleted = append(m.deleted, queueID)
+	return nil
+}
+
+func TestDeleteQueueEntryDomainScopeEnforcement(t *testing.T) {
+	platform, app := authIntegrationDatabase(t)
+	ctx := context.Background()
+	scalar := func(query string, args ...any) int64 {
+		t.Helper()
+		var id int64
+		if err := platform.QueryRow(ctx, query, args...).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	brand := scalar("INSERT INTO brands(slug,name) VALUES('delq','DelQ') RETURNING id")
+	user := scalar("INSERT INTO users(email,password_hash) VALUES('delq-admin@example.test','hash') RETURNING id")
+	tenant := scalar("INSERT INTO tenants(brand_id,name,slug,status) VALUES($1,'DelQ','delq','active') RETURNING id", brand)
+	if _, err := platform.Exec(ctx, "INSERT INTO user_tenant_roles(user_id,tenant_id,role) VALUES($1,$2,'owner')", user, tenant); err != nil {
+		t.Fatal(err)
+	}
+	domainA := scalar("INSERT INTO domains(tenant_id,fqdn,status,verified_at,verification_token) VALUES($1,'a.delq.test','active',now(),'owned') RETURNING id", tenant)
+	domainB := scalar("INSERT INTO domains(tenant_id,fqdn,status,verified_at,verification_token) VALUES($1,'b.delq.test','active',now(),'owned') RETURNING id", tenant)
+	if _, err := platform.Exec(ctx, "INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash,quota_bytes,status) VALUES($1,$2,'a','a@a.delq.test','hash',1024,'active')", tenant, domainA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := platform.Exec(ctx, "INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash,quota_bytes,status) VALUES($1,$2,'b','b@b.delq.test','hash',1024,'active')", tenant, domainB); err != nil {
+		t.Fatal(err)
+	}
+
+	q := store.New(platform.Pool)
+	if err := q.PlatformEnsureCollectorCheckpoint(ctx, "node"); err != nil {
+		t.Fatal(err)
+	}
+	arrival := time.Now().UTC().Truncate(time.Second)
+	if err := q.PlatformPutDeliveryQueueContext(ctx, store.PlatformPutDeliveryQueueContextParams{
+		Stream: "node", Instance: "node/postfix", QueueID: "OWNED_A", LifecycleID: "life-a", AuthenticatedMailbox: "a@a.delq.test", StartedAt: timeutil.Micro(arrival),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.PlatformPutDeliveryQueueContext(ctx, store.PlatformPutDeliveryQueueContextParams{
+		Stream: "node", Instance: "node/postfix", QueueID: "OWNED_B", LifecycleID: "life-b", AuthenticatedMailbox: "b@b.delq.test", StartedAt: timeutil.Micro(arrival),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctrl := &mockQueueController{
+		fixedQueueReader: fixedQueueReader{
+			Snapshot: agentd.QueueSnapshot{
+				ObservedAt: arrival,
+				Entries: []agentd.QueueEntry{
+					{QueueID: "OWNED_A", ArrivalTime: arrival.Unix(), Sender: "a@a.delq.test", Recipients: []agentd.QueueRecipient{{Address: "external@remote.test"}}},
+					{QueueID: "OWNED_B", ArrivalTime: arrival.Unix(), Sender: "b@b.delq.test", Recipients: []agentd.QueueRecipient{{Address: "external@remote.test"}}},
+					{QueueID: "FORGED", ArrivalTime: arrival.Unix(), Sender: "a@a.delq.test", Recipients: []agentd.QueueRecipient{{Address: "b@b.delq.test"}}},
+					{QueueID: "MIXED_RCPTS", ArrivalTime: arrival.Unix(), Sender: "outside@remote.test", Recipients: []agentd.QueueRecipient{{Address: "a@a.delq.test"}, {Address: "b@b.delq.test"}}},
+					{QueueID: "ALL_IN_SCOPE", ArrivalTime: arrival.Unix(), Sender: "outside@remote.test", Recipients: []agentd.QueueRecipient{{Address: "a@a.delq.test"}}},
+				},
+			},
+		},
+	}
+
+	handler := &DeliveryHandler{Store: store.New(app.Pool), Platform: q, Queue: ctrl, Stream: "node"}
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextTenantID, tenant)
+		c.Set(middleware.ContextUserID, user)
+		c.Set(middleware.ContextAdminAccess, &middleware.AdminAccess{
+			UserID:           user,
+			IsSuperAdmin:     false,
+			DomainScope:      rbac.DomainScopeSelected,
+			AllowedDomainIDs: []int64{domainA},
+		})
+	})
+	router.Use(middleware.RequireTenantTx(app, zap.NewNop()))
+	router.DELETE("/queue/:queue_id", handler.DeleteQueueEntry)
+
+	cases := []struct {
+		queueID string
+		want    int
+	}{
+		{"OWNED_A", http.StatusOK},
+		{"OWNED_B", http.StatusForbidden},
+		{"FORGED", http.StatusForbidden},
+		{"MIXED_RCPTS", http.StatusForbidden},
+		{"ALL_IN_SCOPE", http.StatusOK},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodDelete, "/queue/"+tc.queueID, nil))
+		if rec.Code != tc.want {
+			t.Fatalf("DELETE /queue/%s status = %d body %s; want %d", tc.queueID, rec.Code, rec.Body.String(), tc.want)
+		}
+	}
+	if len(ctrl.deleted) != 2 || ctrl.deleted[0] != "OWNED_A" || ctrl.deleted[1] != "ALL_IN_SCOPE" {
+		t.Fatalf("unexpected deleted queue IDs: %v", ctrl.deleted)
 	}
 }

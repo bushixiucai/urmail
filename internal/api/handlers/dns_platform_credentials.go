@@ -120,17 +120,12 @@ func (h *PlatformDNSCredentialHandler) Save(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "DNS_CREDENTIAL_INVALID")
 		return
 	}
+	var zoneName string
 	if input.Zone != "" {
-		zoneName, normErr := validation.NormalizeDomain(input.Zone)
+		var normErr error
+		zoneName, normErr = validation.NormalizeDomain(input.Zone)
 		if normErr != nil {
 			authError(c, http.StatusBadRequest, "DNS_CREDENTIAL_INVALID")
-			return
-		}
-		probeCtx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
-		zone, probeErr := manager.Probe(probeCtx, zoneName)
-		cancel()
-		if probeErr != nil || zone.Name != zoneName {
-			authError(c, http.StatusConflict, "DNS_ZONE_UNAVAILABLE")
 			return
 		}
 	}
@@ -152,6 +147,32 @@ func (h *PlatformDNSCredentialHandler) Save(c *gin.Context) {
 	})
 	if err != nil {
 		dnsError(c, err)
+		return
+	}
+	if zoneName != "" {
+		middleware.AfterCommit(c, func() {
+			probeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			zone, probeErr := manager.Probe(probeCtx, zoneName)
+			cancel()
+			if probeErr != nil || zone.Name != zoneName {
+				if h.Store != nil {
+					delCtx, delCancel := context.WithTimeout(context.Background(), 5*time.Second)
+					_ = h.Store.DeletePlatformDNSCredential(delCtx, store.DeletePlatformDNSCredentialParams{
+						TenantID: tenant,
+						ID:       id,
+					})
+					delCancel()
+				}
+				authError(c, http.StatusConflict, "DNS_ZONE_UNAVAILABLE")
+				return
+			}
+			c.JSON(http.StatusCreated, gin.H{
+				"id":       id,
+				"name":     input.Name,
+				"provider": input.Provider,
+				"enabled":  true,
+			})
+		})
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{

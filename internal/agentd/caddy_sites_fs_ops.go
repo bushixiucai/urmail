@@ -369,6 +369,9 @@ func (m *ApplyManager) SiteFSWrite(raw json.RawMessage) (string, string, error) 
 	case "", "utf8":
 		data = []byte(p.Content)
 	case "base64":
+		if int64(len(p.Content)) > maxRequestLineBytes {
+			return "", "", fmt.Errorf("%w: base64 payload exceeds %d-byte request line limit; use staged path upload", ErrRejected, maxRequestLineBytes)
+		}
 		data, err = base64.StdEncoding.DecodeString(p.Content)
 		if err != nil {
 			return "", "", fmt.Errorf("%w: invalid base64 content: %w", ErrRejected, err)

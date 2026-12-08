@@ -8,11 +8,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/platform/ratelimit"
@@ -479,7 +482,8 @@ func TestOpenAPISessionBridgeAndCRUDRoutes(t *testing.T) {
 
 	// 3. POST /api-keys with session cookie -> 201 + plaintext token.
 	reqCreate := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"web-ui-key","scope_level":"platform","scopes":["api_keys:read"]}`))
-	reqCreate.Header.Set("Cookie", "urmail_session=valid")
+	reqCreate.Header.Set("Cookie", "urmail_session=valid; urmail_csrf=csrf123")
+	reqCreate.Header.Set("X-CSRF-Token", "csrf123")
 	reqCreate.Header.Set("Content-Type", "application/json")
 	recCreate := httptest.NewRecorder()
 	svc.Router().ServeHTTP(recCreate, reqCreate)
@@ -847,9 +851,11 @@ func (memPluginBinder) BindClient(_ context.Context, _ int64, pluginID string, _
 }
 
 type memAdminStore struct {
-	nextAlias  int64
-	nextDomain int64
-	domains    []admin.Domain
+	nextAlias   int64
+	nextDomain  int64
+	nextMailbox int64
+	domains     []admin.Domain
+	mailboxes   []admin.Mailbox
 }
 
 func (m *memAdminStore) CreateTenant(_ context.Context, t admin.Tenant) (admin.Tenant, error) {
@@ -895,14 +901,30 @@ func (m *memAdminStore) UpdateDomain(_ context.Context, d admin.Domain, _ string
 	return d, nil
 }
 func (m *memAdminStore) CreateMailbox(_ context.Context, mb admin.Mailbox) (admin.Mailbox, error) {
+	m.nextMailbox++
+	mb.ID = m.nextMailbox
+	m.mailboxes = append(m.mailboxes, mb)
 	return mb, nil
 }
-func (m *memAdminStore) GetMailbox(_ context.Context, _, _ int64) (admin.Mailbox, error) {
+func (m *memAdminStore) GetMailbox(_ context.Context, tenantID, mailboxID int64) (admin.Mailbox, error) {
+	for _, mb := range m.mailboxes {
+		if mb.TenantID == tenantID && mb.ID == mailboxID {
+			return mb, nil
+		}
+	}
 	return admin.Mailbox{}, admin.ErrNotFound
 }
-func (m *memAdminStore) ListMailboxes(_ context.Context, _, _ int64, _ int) ([]admin.Mailbox, error) {
-	//nolint:nilnil // nil grant and nil error indicates no active grant found
-	return nil, nil
+func (m *memAdminStore) ListMailboxes(_ context.Context, tenantID, afterID int64, limit int) ([]admin.Mailbox, error) {
+	var out []admin.Mailbox
+	for _, mb := range m.mailboxes {
+		if mb.TenantID == tenantID && mb.ID > afterID {
+			out = append(out, mb)
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
 }
 func (m *memAdminStore) UpdateMailbox(_ context.Context, mb admin.Mailbox, _ string) (admin.Mailbox, error) {
 	return mb, nil
@@ -1141,7 +1163,8 @@ func TestAPIKeyAntiEscalation(t *testing.T) {
 
 	// 1. Requesting a scope the caller does not hold -> 403.
 	reqEscalate := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"bad-key","scopes":["domains:write"]}`))
-	reqEscalate.Header.Set("Cookie", "urmail_session=valid")
+	reqEscalate.Header.Set("Cookie", "urmail_session=valid; urmail_csrf=csrf123")
+	reqEscalate.Header.Set("X-CSRF-Token", "csrf123")
 	reqEscalate.Header.Set("Content-Type", "application/json")
 	recEscalate := httptest.NewRecorder()
 	svc.Router().ServeHTTP(recEscalate, reqEscalate)
@@ -1152,7 +1175,8 @@ func TestAPIKeyAntiEscalation(t *testing.T) {
 	// 2. Requesting removed multi-tenant scope -> 403 even if held.
 	callerScopes = append(callerScopes, "tenants:read")
 	reqTenant := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"tenant-scope-key","scopes":["tenants:read"]}`))
-	reqTenant.Header.Set("Cookie", "urmail_session=valid")
+	reqTenant.Header.Set("Cookie", "urmail_session=valid; urmail_csrf=csrf123")
+	reqTenant.Header.Set("X-CSRF-Token", "csrf123")
 	reqTenant.Header.Set("Content-Type", "application/json")
 	recTenant := httptest.NewRecorder()
 	svc.Router().ServeHTTP(recTenant, reqTenant)
@@ -1162,7 +1186,8 @@ func TestAPIKeyAntiEscalation(t *testing.T) {
 
 	// 3. Requesting held non-tenant scope -> 201.
 	reqOK := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"ok-key","scopes":["domains:read"]}`))
-	reqOK.Header.Set("Cookie", "urmail_session=valid")
+	reqOK.Header.Set("Cookie", "urmail_session=valid; urmail_csrf=csrf123")
+	reqOK.Header.Set("X-CSRF-Token", "csrf123")
 	reqOK.Header.Set("Content-Type", "application/json")
 	recOK := httptest.NewRecorder()
 	svc.Router().ServeHTTP(recOK, reqOK)
@@ -1394,7 +1419,8 @@ func TestOpenAPIPATScopeValidationAndDomainScopeEnforcement(t *testing.T) {
 	callerRole = "mailbox_user"
 	callerScopes = []string{"pats:write", "mail:read", "domains:write"}
 	reqEmpty := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/pats", strings.NewReader(`{"name":"empty","scopes":[]}`))
-	reqEmpty.Header.Set("Cookie", "urmail_session=valid")
+	reqEmpty.Header.Set("Cookie", "urmail_session=valid; urmail_csrf=csrf123")
+	reqEmpty.Header.Set("X-CSRF-Token", "csrf123")
 	reqEmpty.Header.Set("Content-Type", "application/json")
 	wEmpty := httptest.NewRecorder()
 	svc.Router().ServeHTTP(wEmpty, reqEmpty)
@@ -1404,7 +1430,8 @@ func TestOpenAPIPATScopeValidationAndDomainScopeEnforcement(t *testing.T) {
 
 	// 2. POST /pats: wildcard "*" -> 400 INVALID_SCOPES.
 	reqWild := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/pats", strings.NewReader(`{"name":"wild","scopes":["*"]}`))
-	reqWild.Header.Set("Cookie", "urmail_session=valid")
+	reqWild.Header.Set("Cookie", "urmail_session=valid; urmail_csrf=csrf123")
+	reqWild.Header.Set("X-CSRF-Token", "csrf123")
 	reqWild.Header.Set("Content-Type", "application/json")
 	wWild := httptest.NewRecorder()
 	svc.Router().ServeHTTP(wWild, reqWild)
@@ -1414,7 +1441,8 @@ func TestOpenAPIPATScopeValidationAndDomainScopeEnforcement(t *testing.T) {
 
 	// 3. POST /pats: unheld scope -> 403 FORBIDDEN_SCOPE.
 	reqUnheld := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/pats", strings.NewReader(`{"name":"unheld","scopes":["mail:send"]}`))
-	reqUnheld.Header.Set("Cookie", "urmail_session=valid")
+	reqUnheld.Header.Set("Cookie", "urmail_session=valid; urmail_csrf=csrf123")
+	reqUnheld.Header.Set("X-CSRF-Token", "csrf123")
 	reqUnheld.Header.Set("Content-Type", "application/json")
 	wUnheld := httptest.NewRecorder()
 	svc.Router().ServeHTTP(wUnheld, reqUnheld)
@@ -1424,7 +1452,8 @@ func TestOpenAPIPATScopeValidationAndDomainScopeEnforcement(t *testing.T) {
 
 	// 4. POST /pats: mailbox_user requesting admin scope even if held -> 403 FORBIDDEN_SCOPE.
 	reqAdminScope := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/pats", strings.NewReader(`{"name":"admin-esc","scopes":["domains:write"]}`))
-	reqAdminScope.Header.Set("Cookie", "urmail_session=valid")
+	reqAdminScope.Header.Set("Cookie", "urmail_session=valid; urmail_csrf=csrf123")
+	reqAdminScope.Header.Set("X-CSRF-Token", "csrf123")
 	reqAdminScope.Header.Set("Content-Type", "application/json")
 	wAdminScope := httptest.NewRecorder()
 	svc.Router().ServeHTTP(wAdminScope, reqAdminScope)
@@ -1434,7 +1463,8 @@ func TestOpenAPIPATScopeValidationAndDomainScopeEnforcement(t *testing.T) {
 
 	// 5. POST /pats: mailbox_user requesting held mailbox-safe scope -> 201.
 	reqOK := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/pats", strings.NewReader(`{"name":"ok-pat","scopes":["mail:read"]}`))
-	reqOK.Header.Set("Cookie", "urmail_session=valid")
+	reqOK.Header.Set("Cookie", "urmail_session=valid; urmail_csrf=csrf123")
+	reqOK.Header.Set("X-CSRF-Token", "csrf123")
 	reqOK.Header.Set("Content-Type", "application/json")
 	wOK := httptest.NewRecorder()
 	svc.Router().ServeHTTP(wOK, reqOK)
@@ -1462,5 +1492,320 @@ func TestOpenAPIPATScopeValidationAndDomainScopeEnforcement(t *testing.T) {
 	svc.Router().ServeHTTP(wMB, reqMB)
 	if wMB.Code != http.StatusForbidden {
 		t.Fatalf("POST /mailboxes out-of-scope domain: expected 403, got %d: %s", wMB.Code, wMB.Body.String())
+	}
+}
+
+func TestOpenAPIGatewayCSRF(t *testing.T) {
+	apiKeys, err := apikey.NewService(newMemAPIKeyStore(), "test-pepper")
+	if err != nil {
+		t.Fatalf("apikey.NewService: %v", err)
+	}
+	adminKey, err := apiKeys.Create(context.Background(), apikey.CreateParams{
+		CreatedByUserID: 1,
+		Name:            "csrf-bypass-key",
+		ScopeLevel:      apikey.ScopeLevelPlatform,
+		Scopes:          []string{"api_keys:read", "api_keys:write"},
+	})
+	if err != nil {
+		t.Fatalf("create api key: %v", err)
+	}
+
+	svc, err := New(Options{
+		OpenAPI: &OpenAPIDeps{
+			APIKeys: apiKeys,
+			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
+				return &principal.Principal{
+					TenantID:     1,
+					UserID:       1,
+					IsSuperAdmin: true,
+					Role:         "platform_admin",
+					AuthType:     principal.AuthTypeSession,
+					Scopes:       []string{"api_keys:read", "api_keys:write"},
+				}, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+
+	// 1. Cookie POST without CSRF cookie -> 403 CSRF_ERROR.
+	reqNoCSRF := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"k1","scopes":["api_keys:read"]}`))
+	reqNoCSRF.Header.Set("Cookie", "urmail_session=valid")
+	reqNoCSRF.Header.Set("Content-Type", "application/json")
+	wNoCSRF := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wNoCSRF, reqNoCSRF)
+	if wNoCSRF.Code != http.StatusForbidden {
+		t.Fatalf("missing csrf cookie: got %d, want 403 (%s)", wNoCSRF.Code, wNoCSRF.Body.String())
+	}
+
+	// 2. Cookie POST with mismatched X-CSRF-Token -> 403 CSRF_INVALID.
+	reqMismatch := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"k1","scopes":["api_keys:read"]}`))
+	reqMismatch.Header.Set("Cookie", "urmail_session=valid; urmail_csrf=expected")
+	reqMismatch.Header.Set("X-CSRF-Token", "wrong")
+	reqMismatch.Header.Set("Content-Type", "application/json")
+	wMismatch := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wMismatch, reqMismatch)
+	if wMismatch.Code != http.StatusForbidden {
+		t.Fatalf("mismatched csrf token: got %d, want 403 (%s)", wMismatch.Code, wMismatch.Body.String())
+	}
+
+	// 3. Cookie POST with Sec-Fetch-Site: cross-site -> 403 CSRF_CROSS_SITE_DENIED.
+	reqCross := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"k1","scopes":["api_keys:read"]}`))
+	reqCross.Header.Set("Cookie", "urmail_session=valid; urmail_csrf=expected")
+	reqCross.Header.Set("X-CSRF-Token", "expected")
+	reqCross.Header.Set("Sec-Fetch-Site", "cross-site")
+	reqCross.Header.Set("Content-Type", "application/json")
+	wCross := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wCross, reqCross)
+	if wCross.Code != http.StatusForbidden {
+		t.Fatalf("cross-site sec-fetch-site: got %d, want 403 (%s)", wCross.Code, wCross.Body.String())
+	}
+
+	// 4. Cookie POST with mismatched Origin -> 403 CSRF_INVALID_ORIGIN.
+	reqOrigin := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"k1","scopes":["api_keys:read"]}`))
+	reqOrigin.Host = "mail.example.com"
+	reqOrigin.Header.Set("Origin", "https://evil.example.com")
+	reqOrigin.Header.Set("Cookie", "urmail_session=valid; urmail_csrf=expected")
+	reqOrigin.Header.Set("X-CSRF-Token", "expected")
+	reqOrigin.Header.Set("Content-Type", "application/json")
+	wOrigin := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wOrigin, reqOrigin)
+	if wOrigin.Code != http.StatusForbidden {
+		t.Fatalf("mismatched origin: got %d, want 403 (%s)", wOrigin.Code, wOrigin.Body.String())
+	}
+
+	// 5. Cookie POST with valid double-submit CSRF and same-origin -> 201.
+	reqValid := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"k1","scopes":["api_keys:read"]}`))
+	reqValid.Host = "mail.example.com"
+	reqValid.Header.Set("Origin", "https://mail.example.com")
+	reqValid.Header.Set("Sec-Fetch-Site", "same-origin")
+	reqValid.Header.Set("Cookie", "urmail_session=valid; urmail_csrf=expected")
+	reqValid.Header.Set("X-CSRF-Token", "expected")
+	reqValid.Header.Set("Content-Type", "application/json")
+	wValid := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wValid, reqValid)
+	if wValid.Code != http.StatusCreated {
+		t.Fatalf("valid csrf: got %d, want 201 (%s)", wValid.Code, wValid.Body.String())
+	}
+
+	// 6. Bearer API key POST without CSRF passes through -> 201.
+	reqBearer := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/api-keys", strings.NewReader(`{"name":"k2","scopes":["api_keys:read"]}`))
+	reqBearer.Header.Set("Authorization", "Bearer "+adminKey.Plaintext)
+	reqBearer.Header.Set("Content-Type", "application/json")
+	wBearer := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wBearer, reqBearer)
+	if wBearer.Code != http.StatusCreated {
+		t.Fatalf("bearer csrf bypass: got %d, want 201 (%s)", wBearer.Code, wBearer.Body.String())
+	}
+}
+
+func TestOpenAPIPATSelectedDomainScope(t *testing.T) {
+	ctx := context.Background()
+	adminSvc, err := admin.New(&memAdminStore{})
+	if err != nil {
+		t.Fatalf("admin.New: %v", err)
+	}
+	plat := principal.Principal{TenantID: 1, IsSuperAdmin: true, Role: "platform_admin", Scopes: []string{admin.ScopeDomainsWrite, admin.ScopeMailboxesWrite}}
+	ten := admin.Tenant{ID: 1}
+	d1, err := adminSvc.CreateDomain(ctx, plat, admin.CreateDomainInput{TenantID: ten.ID, FQDN: "d1.example"})
+	if err != nil {
+		t.Fatalf("CreateDomain d1: %v", err)
+	}
+	d2, err := adminSvc.CreateDomain(ctx, plat, admin.CreateDomainInput{TenantID: ten.ID, FQDN: "d2.example"})
+	if err != nil {
+		t.Fatalf("CreateDomain d2: %v", err)
+	}
+	m1, err := adminSvc.CreateMailbox(ctx, plat, admin.CreateMailboxInput{TenantID: ten.ID, DomainID: d1.ID, LocalPart: "a1", QuotaBytes: 100})
+	if err != nil {
+		t.Fatalf("CreateMailbox m1: %v", err)
+	}
+	m2, err := adminSvc.CreateMailbox(ctx, plat, admin.CreateMailboxInput{TenantID: ten.ID, DomainID: d2.ID, LocalPart: "a2", QuotaBytes: 100})
+	if err != nil {
+		t.Fatalf("CreateMailbox m2: %v", err)
+	}
+
+	pats, err := pat.NewService(newMemPATStore(), "test-pepper")
+	if err != nil {
+		t.Fatalf("pat.NewService: %v", err)
+	}
+	p1, err := pats.Create(ctx, pat.CreateParams{TenantID: ten.ID, MailboxID: m1.ID, UserID: 1, Name: "pat-d1", Scopes: []string{"mail:read"}})
+	if err != nil {
+		t.Fatalf("pats.Create p1: %v", err)
+	}
+	p2, err := pats.Create(ctx, pat.CreateParams{TenantID: ten.ID, MailboxID: m2.ID, UserID: 1, Name: "pat-d2", Scopes: []string{"mail:read"}})
+	if err != nil {
+		t.Fatalf("pats.Create p2: %v", err)
+	}
+
+	apiKeys, err := apikey.NewService(newMemAPIKeyStore(), "test-pepper")
+	if err != nil {
+		t.Fatalf("apikey.NewService: %v", err)
+	}
+	scopedKey, err := apiKeys.Create(ctx, apikey.CreateParams{
+		TenantID:        &ten.ID,
+		CreatedByUserID: 77,
+		Name:            "scoped-pat-admin",
+		ScopeLevel:      apikey.ScopeLevelTenant,
+		Scopes:          []string{"pats:read", "pats:write", "domains:read"},
+	})
+	if err != nil {
+		t.Fatalf("apiKeys.Create: %v", err)
+	}
+
+	svc, err := New(Options{
+		OpenAPI: &OpenAPIDeps{
+			APIKeys: apiKeys,
+			PATs:    pats,
+			Admin:   adminSvc,
+			AdminScopeResolver: func(_ context.Context, userID int64) (bool, string, []int64, error) {
+				if userID == 77 {
+					return false, "selected", []int64{d1.ID}, nil
+				}
+				return true, "all", nil, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+
+	// GET /pats only returns pat-d1.
+	reqList := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/open/v1/pats", nil)
+	reqList.Header.Set("Authorization", "Bearer "+scopedKey.Plaintext)
+	wList := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wList, reqList)
+	if wList.Code != http.StatusOK {
+		t.Fatalf("GET /pats: got %d, want 200 (%s)", wList.Code, wList.Body.String())
+	}
+	if !strings.Contains(wList.Body.String(), "pat-d1") || strings.Contains(wList.Body.String(), "pat-d2") {
+		t.Fatalf("GET /pats should only return pat-d1, got: %s", wList.Body.String())
+	}
+
+	// POST /pats for m2 (out-of-scope) -> 403.
+	reqPostOut := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/pats", strings.NewReader(`{"mailbox_id":`+strconv.FormatInt(m2.ID, 10)+`,"name":"bad","scopes":["domains:read"]}`))
+	reqPostOut.Header.Set("Authorization", "Bearer "+scopedKey.Plaintext)
+	reqPostOut.Header.Set("Content-Type", "application/json")
+	wPostOut := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wPostOut, reqPostOut)
+	if wPostOut.Code != http.StatusForbidden {
+		t.Fatalf("POST /pats out-of-scope: got %d, want 403 (%s)", wPostOut.Code, wPostOut.Body.String())
+	}
+
+	// POST /pats for m1 (in-scope) -> 201.
+	reqPostIn := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/pats", strings.NewReader(`{"mailbox_id":`+strconv.FormatInt(m1.ID, 10)+`,"name":"good","scopes":["domains:read"]}`))
+	reqPostIn.Header.Set("Authorization", "Bearer "+scopedKey.Plaintext)
+	reqPostIn.Header.Set("Content-Type", "application/json")
+	wPostIn := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wPostIn, reqPostIn)
+	if wPostIn.Code != http.StatusCreated {
+		t.Fatalf("POST /pats in-scope: got %d, want 201 (%s)", wPostIn.Code, wPostIn.Body.String())
+	}
+
+	// DELETE /pats/:id for p2 (out-of-scope) -> 403.
+	reqDelOut := httptest.NewRequestWithContext(ctx, http.MethodDelete, "/api/open/v1/pats/"+strconv.FormatInt(p2.Token.ID, 10), nil)
+	reqDelOut.Header.Set("Authorization", "Bearer "+scopedKey.Plaintext)
+	wDelOut := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wDelOut, reqDelOut)
+	if wDelOut.Code != http.StatusForbidden {
+		t.Fatalf("DELETE /pats out-of-scope: got %d, want 403 (%s)", wDelOut.Code, wDelOut.Body.String())
+	}
+
+	// DELETE /pats/:id for p1 (in-scope) -> 204.
+	reqDelIn := httptest.NewRequestWithContext(ctx, http.MethodDelete, "/api/open/v1/pats/"+strconv.FormatInt(p1.Token.ID, 10), nil)
+	reqDelIn.Header.Set("Authorization", "Bearer "+scopedKey.Plaintext)
+	wDelIn := httptest.NewRecorder()
+	svc.Router().ServeHTTP(wDelIn, reqDelIn)
+	if wDelIn.Code != http.StatusNoContent {
+		t.Fatalf("DELETE /pats in-scope: got %d, want 204 (%s)", wDelIn.Code, wDelIn.Body.String())
+	}
+}
+
+func TestTryResolvePrincipalUnified(t *testing.T) {
+	ctx := context.Background()
+	apiKeys, err := apikey.NewService(newMemAPIKeyStore(), "test-pepper")
+	if err != nil {
+		t.Fatalf("apikey.NewService: %v", err)
+	}
+	tenant10 := int64(10)
+	keyRes, err := apiKeys.Create(ctx, apikey.CreateParams{
+		TenantID:        &tenant10,
+		CreatedByUserID: 77,
+		Name:            "ip-restricted",
+		ScopeLevel:      apikey.ScopeLevelTenant,
+		Scopes:          []string{"domains:read"},
+		IPAllowlist:     []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")},
+	})
+	if err != nil {
+		t.Fatalf("apiKeys.Create: %v", err)
+	}
+
+	pats, err := pat.NewService(newMemPATStore(), "test-pepper")
+	if err != nil {
+		t.Fatalf("pat.NewService: %v", err)
+	}
+	patRes, err := pats.Create(ctx, pat.CreateParams{
+		TenantID:  10,
+		MailboxID: 100,
+		UserID:    200,
+		Name:      "scoped-pat",
+		Scopes:    []string{"mail:read"},
+	})
+	if err != nil {
+		t.Fatalf("pats.Create: %v", err)
+	}
+
+	adminActive := true
+	svc, err := New(Options{
+		OpenAPI: &OpenAPIDeps{
+			APIKeys: apiKeys,
+			PATs:    pats,
+			AdminScopeResolver: func(_ context.Context, _ int64) (bool, string, []int64, error) {
+				if !adminActive {
+					return false, "", nil, errors.New("inactive")
+				}
+				return false, "selected", []int64{42}, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+
+	// Disallowed IP -> rejected.
+	reqBadIP := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/open/v1/meta", nil)
+	reqBadIP.RemoteAddr = "192.168.1.10:1234"
+	reqBadIP.Header.Set("Authorization", "Bearer "+keyRes.Plaintext)
+	gcBadIP, _ := gin.CreateTestContext(httptest.NewRecorder())
+	gcBadIP.Request = reqBadIP
+	if _, ok := svc.tryResolvePrincipal(gcBadIP); ok {
+		t.Fatalf("expected tryResolvePrincipal to reject disallowed IP")
+	}
+
+	// Allowed IP + active admin -> succeeds with Scopes and DomainScope.
+	reqOK := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/open/v1/meta", nil)
+	reqOK.RemoteAddr = "10.1.2.3:1234"
+	reqOK.Header.Set("Authorization", "Bearer "+keyRes.Plaintext)
+	gcOK, _ := gin.CreateTestContext(httptest.NewRecorder())
+	gcOK.Request = reqOK
+	p, ok := svc.tryResolvePrincipal(gcOK)
+	if !ok || !p.HasScope("domains:read") || p.DomainScope != "selected" || len(p.AllowedDomainIDs) != 1 || p.AllowedDomainIDs[0] != 42 {
+		t.Fatalf("unexpected resolved api_key principal: ok=%v p=%+v", ok, p)
+	}
+
+	// Inactive admin -> rejected.
+	adminActive = false
+	if _, ok := svc.tryResolvePrincipal(gcOK); ok {
+		t.Fatalf("expected tryResolvePrincipal to reject inactive admin")
+	}
+
+	// PAT includes Scopes.
+	reqPAT := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/open/v1/meta", nil)
+	reqPAT.Header.Set("Authorization", "Bearer "+patRes.Plaintext)
+	gcPAT, _ := gin.CreateTestContext(httptest.NewRecorder())
+	gcPAT.Request = reqPAT
+	pPAT, ok := svc.tryResolvePrincipal(gcPAT)
+	if !ok || !pPAT.HasScope("mail:read") {
+		t.Fatalf("expected PAT principal with mail:read scope, got ok=%v p=%+v", ok, pPAT)
 	}
 }

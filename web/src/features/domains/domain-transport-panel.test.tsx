@@ -10,6 +10,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { DomainTransportPanel } from "./domain-transport-panel";
 const api = vi.hoisted(() => vi.fn());
 const errorText = vi.hoisted(() => (error: Error) => error.message);
+const authState = vi.hoisted(() => ({
+  permissions: new Set<string>(["domains:write"]),
+}));
+vi.mock("@/app/auth-context", () => ({
+  useAuth: () => ({
+    hasPermission: (perm: string) => authState.permissions.has(perm),
+  }),
+}));
 vi.mock("@/lib/api/client", () => ({ request: api }));
 vi.mock("@/lib/api/use-api-error-message", () => ({
   useApiErrorMessage: () => errorText,
@@ -114,4 +122,26 @@ it("shows verification requirements without requesting inactive-domain state", (
   render(<DomainTransportPanel domain={{ ...domain, status: "disabled" }} />);
   expect(screen.getByText("transport.domain_required")).toBeTruthy();
   expect(api).not.toHaveBeenCalled();
+});
+it("hides write controls when domains:write is absent", async () => {
+  authState.permissions = new Set();
+  api.mockImplementation(async (path: string) => {
+    if (path.endsWith("/reports")) return { reports: [] };
+    return { enabled: true, version: 1, mode: "testing", dane_enabled: false };
+  });
+  try {
+    render(<DomainTransportPanel domain={domain} />);
+    await screen.findByRole("button", { name: "transport.refresh" });
+    expect(
+      screen.queryByRole("button", { name: "transport.publish" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "transport.observe" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "transport.disable_after_drain" }),
+    ).toBeNull();
+  } finally {
+    authState.permissions = new Set(["domains:write"]);
+  }
 });

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"slices"
@@ -647,17 +648,7 @@ func (h *pluginHostHandler) callCapability(c *gin.Context) {
 	if status <= 0 {
 		status = http.StatusOK
 	}
-	contentType := "application/json"
-	for k, v := range pluginResp.Headers {
-		if strings.EqualFold(k, "Content-Type") && strings.TrimSpace(v) != "" {
-			contentType = v
-			continue
-		}
-		if strings.EqualFold(k, "Content-Length") || strings.EqualFold(k, "Transfer-Encoding") {
-			continue
-		}
-		c.Header(k, v)
-	}
+	contentType := sanitizePluginResponseHeaders(pluginResp.Headers, c.Header)
 	var respBody []byte
 	if pluginResp.BodyB64 != "" {
 		respBody, err = base64.StdEncoding.DecodeString(pluginResp.BodyB64)
@@ -669,99 +660,55 @@ func (h *pluginHostHandler) callCapability(c *gin.Context) {
 	c.Data(status, contentType, respBody)
 }
 
-func (h *pluginHostHandler) createBindToken(c *gin.Context) {
-	ident, _ := pluginIdentityFromContext(c)
-	var req CreateBindTokenRequest
-	if c.Request.Body != nil {
-		if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
-			problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
-			return
-		}
-	}
-	if req.MailboxID <= 0 {
-		rawID := strings.TrimSpace(c.GetHeader("X-Urmail-Mailbox-ID"))
-		if rawID == "" {
-			rawID = strings.TrimSpace(c.GetHeader("X-Mailbox-ID"))
-		}
-		if rawID != "" {
-			parsed, err := strconv.ParseInt(rawID, 10, 64)
-			if err != nil || parsed <= 0 {
-				problem.Write(c, problem.BadRequest("INVALID_MAILBOX_ID", "Bad Request", "invalid X-Urmail-Mailbox-ID"))
-				return
-			}
-			req.MailboxID = parsed
-		}
-	}
-	if req.MailboxID <= 0 {
-		problem.Write(c, problem.BadRequest("INVALID_MAILBOX_ID", "Bad Request", "mailbox_id is required"))
-		return
-	}
-	if req.TTLSeconds <= 0 {
-		req.TTLSeconds = 300
-	} else if req.TTLSeconds > 3600 {
-		req.TTLSeconds = 3600
-	}
+var allowedPluginResponseHeaders = map[string]string{
+	"cache-control":       "Cache-Control",
+	"content-disposition": "Content-Disposition",
+	"etag":                "ETag",
+	"last-modified":       "Last-Modified",
+	"vary":                "Vary",
+	"x-request-id":        "X-Request-Id",
+}
 
-	if h.deps.Store == nil {
-		problem.Write(c, problem.New(http.StatusServiceUnavailable, "STORE_UNAVAILABLE", "Service Unavailable", "plugin store unavailable"))
-		return
-	}
-
-	ctx := c.Request.Context()
-	gov := h.deps.Governance
-	if gov == nil {
-		if g, ok := h.deps.Store.(PluginWorkspaceGovernanceStore); ok {
-			gov = g
+func sanitizePluginResponseHeaders(headers map[string]string, setHeader func(k, v string)) string {
+	contentType := "application/json"
+	for k, v := range headers {
+		trimmedVal := strings.TrimSpace(v)
+		if trimmedVal == "" || strings.ContainsAny(trimmedVal, "\r\n") {
+			continue
 		}
-	}
-	if gov != nil {
-		visible, err := gov.IsPluginVisibleToMailbox(ctx, ident.PluginID, req.MailboxID)
-		if err != nil {
-			writePluginStoreError(c, err)
-			return
+		lower := strings.ToLower(strings.TrimSpace(k))
+		if lower == "content-type" {
+			contentType = trimmedVal
+			continue
 		}
-		if !visible {
-			problem.Write(c, problem.Forbidden("PLUGIN_NOT_VISIBLE", "Forbidden", "plugin is not visible to mailbox"))
-			return
-		}
-		accountLinking, delegatedScopes, err := gov.GetPluginAccountLinkingPolicy(ctx, ident.PluginID)
-		if err != nil {
-			writePluginStoreError(c, err)
-			return
-		}
-		if !accountLinking {
-			problem.Write(c, problem.BadRequest("PLUGIN_ACCOUNT_LINKING_UNSUPPORTED", "Bad Request", "plugin does not support account linking"))
-			return
-		}
-		grant, hasGrant, err := gov.GetMailboxPluginGrant(ctx, ident.PluginID, req.MailboxID)
-		if err != nil {
-			writePluginStoreError(c, err)
-			return
-		}
-		if hasGrant && grant.RevokedAt != nil {
-			problem.Write(c, problem.Forbidden("PLUGIN_CONSENT_REVOKED", "Forbidden", "mailbox plugin consent has been revoked"))
-			return
-		}
-		if len(req.DelegatedScopes) == 0 {
-			req.DelegatedScopes = slices.Clone(delegatedScopes)
-		} else {
-			filtered := make([]string, 0, len(req.DelegatedScopes))
-			for _, s := range req.DelegatedScopes {
-				s = strings.TrimSpace(s)
-				if s != "" && slices.Contains(delegatedScopes, s) && !slices.Contains(filtered, s) {
-					filtered = append(filtered, s)
-				}
-			}
-			req.DelegatedScopes = filtered
+		if canonical, ok := allowedPluginResponseHeaders[lower]; ok {
+			setHeader(canonical, trimmedVal)
 		}
 	}
 
-	res, err := h.deps.Store.CreateBindToken(ctx, ident.PluginID, req)
+	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
-		writePluginStoreError(c, err)
-		return
+		contentType = "application/octet-stream"
+		setHeader("Content-Disposition", "attachment")
+	} else {
+		switch strings.ToLower(mediaType) {
+		case "text/html", "application/xhtml+xml", "image/svg+xml":
+			contentType = "application/octet-stream"
+			setHeader("Content-Disposition", "attachment")
+		}
 	}
-	c.JSON(http.StatusOK, res)
+
+	setHeader("X-Content-Type-Options", "nosniff")
+	setHeader("Content-Security-Policy", "default-src 'none'; sandbox")
+	return contentType
+}
+
+func (h *pluginHostHandler) createBindToken(c *gin.Context) {
+	problem.Write(c, problem.Forbidden(
+		"BIND_TOKEN_USER_AUTH_REQUIRED",
+		"Forbidden",
+		"bind tokens must be issued by user-authenticated /api/v1/mailbox/connected-apps/:plugin_id/bind-token",
+	))
 }
 
 func (h *pluginHostHandler) previewBindToken(c *gin.Context) {
@@ -963,17 +910,13 @@ func (h *pluginHostHandler) authorizeMailboxOperation(
 				problem.Write(c, problem.Forbidden("DELEGATED_SCOPE_DENIED", "Forbidden", "user did not delegate scope: "+requiredScope))
 				return false
 			}
-			// Backward-compatible rule: if a legacy plugin_account_links row exists and NO
-			// mailbox_plugin_grants row exists yet, allow; otherwise enforce granted_scopes.
-			if hasGrant {
-				if !grant.AddedToWorkspace {
-					problem.Write(c, problem.Forbidden("PLUGIN_CONSENT_REQUIRED", "Forbidden", "mailbox plugin consent required"))
-					return false
-				}
-				if !slices.Contains(grant.GrantedScopes, requiredScope) {
-					problem.Write(c, problem.Forbidden("DELEGATED_SCOPE_DENIED", "Forbidden", "user did not grant scope: "+requiredScope))
-					return false
-				}
+			if !hasGrant || !grant.AddedToWorkspace {
+				problem.Write(c, problem.Forbidden("PLUGIN_CONSENT_REQUIRED", "Forbidden", "mailbox plugin consent required"))
+				return false
+			}
+			if !slices.Contains(grant.GrantedScopes, requiredScope) {
+				problem.Write(c, problem.Forbidden("DELEGATED_SCOPE_DENIED", "Forbidden", "user did not grant scope: "+requiredScope))
+				return false
 			}
 			return h.checkContentPolicy(c, ident.PluginID, link.ContentPolicy, minPolicy)
 		}
@@ -1168,7 +1111,7 @@ func (h *pluginHostHandler) messageActions(c *gin.Context) {
 		problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
 		return
 	}
-	if !h.authorizeMailboxOperation(c, ident, mailboxID, "mail:read", ContentPolicyNotifyOnly) {
+	if !h.authorizeMailboxOperation(c, ident, mailboxID, "mail:write", ContentPolicyNotifyOnly) {
 		return
 	}
 	if h.deps.Mail == nil {
@@ -1198,7 +1141,7 @@ func (h *pluginHostHandler) batchMessageActions(c *gin.Context) {
 		problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
 		return
 	}
-	if !h.authorizeMailboxOperation(c, ident, mailboxID, "mail:read", ContentPolicyNotifyOnly) {
+	if !h.authorizeMailboxOperation(c, ident, mailboxID, "mail:write", ContentPolicyNotifyOnly) {
 		return
 	}
 	if h.deps.Mail == nil {
@@ -1232,7 +1175,7 @@ func (h *pluginHostHandler) moveMessage(c *gin.Context) {
 		problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
 		return
 	}
-	if !h.authorizeMailboxOperation(c, ident, mailboxID, "mail:read", ContentPolicyNotifyOnly) {
+	if !h.authorizeMailboxOperation(c, ident, mailboxID, "mail:write", ContentPolicyNotifyOnly) {
 		return
 	}
 	if h.deps.Mail == nil {
@@ -1345,7 +1288,7 @@ func (h *pluginHostHandler) updateMailboxPreferences(c *gin.Context) {
 		problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
 		return
 	}
-	if !h.authorizeMailboxOperation(c, ident, mailboxID, "mail:read", ContentPolicyNotifyOnly) {
+	if !h.authorizeMailboxOperation(c, ident, mailboxID, "mail:write", ContentPolicyNotifyOnly) {
 		return
 	}
 	if h.deps.Mail == nil {

@@ -50,7 +50,19 @@ func NewWebDAVStore(uri *url.URL, creds WebDAVCredentials) (OffsiteStore, error)
 	default: // webdavs or https
 		scheme = "https"
 	}
-	return &webdavStore{client: http.DefaultClient, scheme: scheme, host: uri.Host, root: strings.Trim(uri.Path, "/"), creds: creds}, nil
+	client := &http.Client{
+		Timeout: 5 * time.Minute,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return fmt.Errorf("webdav: too many redirects")
+			}
+			if !strings.EqualFold(req.URL.Host, uri.Host) {
+				return fmt.Errorf("webdav: cross-host redirect to %q blocked", req.URL.Host)
+			}
+			return nil
+		},
+	}
+	return &webdavStore{client: client, scheme: scheme, host: uri.Host, root: strings.Trim(uri.Path, "/"), creds: creds}, nil
 }
 
 // objectURL builds the request URL for one object below the configured root.

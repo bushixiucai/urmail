@@ -106,9 +106,9 @@ main() {
     # while bash may still be reading it (undefined behaviour). Re-exec from
     # a private copy in TMPDIR before entering the gated section.
     if [ "${URMAIL_UPGRADE_EXECED:-}" != "1" ]; then
-        exec_copy="${TMPDIR:-/tmp}/upgrade-exec-$(id -u).sh"
+        exec_copy=$(mktemp "${TMPDIR:-/tmp}/upgrade-exec.XXXXXX")
         cp "$0" "$exec_copy"
-        chmod 0755 "$exec_copy"
+        chmod 0700 "$exec_copy"
         export URMAIL_UPGRADE_EXECED=1
         exec bash "$exec_copy" "${UPGRADE_ARGS[@]}"
     fi

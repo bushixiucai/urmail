@@ -1,7 +1,6 @@
 import { Suspense, useEffect, useState } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient, purgeClientSessionCaches } from "@/lib/query-client";
-import { clearAuth } from "@/lib/api/client";
 import {
   BrowserRouter,
   Outlet,
@@ -368,7 +367,7 @@ function MailAliasRoute() {
 }
 
 function WorkspaceGuard() {
-  const { isAuthenticated, isLoading, user } = useAuth();
+  const { isAuthenticated, isLoading, user, logout } = useAuth();
   const { t } = useTranslation();
   const [identityMismatch, setIdentityMismatch] = useState(false);
 
@@ -402,8 +401,8 @@ function WorkspaceGuard() {
             : "";
         if (mbAddress && mbAddress !== authEmail) {
           clearMailboxSession({ silent: true });
-          clearAuth({ keepMailbox: false });
           purgeClientSessionCaches();
+          void logout();
           setIdentityMismatch(true);
         }
       })
@@ -414,7 +413,7 @@ function WorkspaceGuard() {
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, authEmail, hasSession]);
+  }, [isAuthenticated, authEmail, hasSession, logout]);
 
   if (identityMismatch) {
     return <Navigate to="/login" replace />;

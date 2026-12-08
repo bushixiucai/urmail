@@ -289,6 +289,13 @@ func (m *memStore) UpdateNote(_ context.Context, note Note, recordRevision bool)
 	if !ok || existing.TenantID != note.TenantID {
 		return nil, ErrNotFound
 	}
+	expectedVersion := note.Version
+	if recordRevision {
+		expectedVersion = note.Version - 1
+	}
+	if existing.Version != expectedVersion {
+		return nil, ErrConflict
+	}
 	now := time.Now().UTC()
 	note.UpdatedAt = now
 	m.notes[note.ID] = note
@@ -781,22 +788,22 @@ func TestUpdateAndDeleteNoteSpace(t *testing.T) {
 
 	// Non-owner cannot rename or delete personal space
 	newName := "Hijacked"
-	if _, err := svc.UpdateNoteSpace(ctx, 1, 20, space.ID, UpdateNoteSpaceInput{Name: &newName}); !errors.Is(err, ErrForbidden) {
+	if _, err := svc.UpdateNoteSpace(ctx, 1, 20, space.ID, false, UpdateNoteSpaceInput{Name: &newName}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("expected ErrForbidden on non-owner rename, got %v", err)
 	}
-	if err := svc.DeleteNoteSpace(ctx, 1, 20, space.ID); !errors.Is(err, ErrForbidden) {
+	if err := svc.DeleteNoteSpace(ctx, 1, 20, space.ID, false); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("expected ErrForbidden on non-owner delete, got %v", err)
 	}
 
 	// Empty name rejected
 	blank := "   "
-	if _, err := svc.UpdateNoteSpace(ctx, 1, 10, space.ID, UpdateNoteSpaceInput{Name: &blank}); !errors.Is(err, ErrInvalidInput) {
+	if _, err := svc.UpdateNoteSpace(ctx, 1, 10, space.ID, false, UpdateNoteSpaceInput{Name: &blank}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("expected ErrInvalidInput on blank name, got %v", err)
 	}
 
 	// Owner can rename
 	renamed := "Renamed Space"
-	updated, err := svc.UpdateNoteSpace(ctx, 1, 10, space.ID, UpdateNoteSpaceInput{Name: &renamed})
+	updated, err := svc.UpdateNoteSpace(ctx, 1, 10, space.ID, false, UpdateNoteSpaceInput{Name: &renamed})
 	if err != nil {
 		t.Fatalf("UpdateNoteSpace: %v", err)
 	}
@@ -805,10 +812,68 @@ func TestUpdateAndDeleteNoteSpace(t *testing.T) {
 	}
 
 	// Owner can delete
-	if err := svc.DeleteNoteSpace(ctx, 1, 10, space.ID); err != nil {
+	if err := svc.DeleteNoteSpace(ctx, 1, 10, space.ID, false); err != nil {
 		t.Fatalf("DeleteNoteSpace: %v", err)
 	}
-	if err := svc.DeleteNoteSpace(ctx, 1, 10, space.ID); !errors.Is(err, ErrNotFound) {
+	if err := svc.DeleteNoteSpace(ctx, 1, 10, space.ID, false); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected ErrNotFound after delete, got %v", err)
+	}
+
+	// Team space: non-owner member cannot rename/delete, but console admin can.
+	teamSpace, err := svc.CreateNoteSpace(ctx, CreateNoteSpaceInput{
+		TenantID:       1,
+		OwnerMailboxID: 10,
+		Name:           "Team Space",
+		Visibility:     ScopeTeam,
+	})
+	if err != nil {
+		t.Fatalf("CreateNoteSpace team: %v", err)
+	}
+	if _, err := svc.UpdateNoteSpace(ctx, 1, 20, teamSpace.ID, false, UpdateNoteSpaceInput{Name: &newName}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden on non-owner team space rename, got %v", err)
+	}
+	if err := svc.DeleteNoteSpace(ctx, 1, 20, teamSpace.ID, false); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden on non-owner team space delete, got %v", err)
+	}
+	adminRenamed := "Admin Renamed"
+	updatedByAdmin, err := svc.UpdateNoteSpace(ctx, 1, 20, teamSpace.ID, true, UpdateNoteSpaceInput{Name: &adminRenamed})
+	if err != nil || updatedByAdmin.Name != adminRenamed {
+		t.Fatalf("admin UpdateNoteSpace: %v %+v", err, updatedByAdmin)
+	}
+	if err := svc.DeleteNoteSpace(ctx, 1, 20, teamSpace.ID, true); err != nil {
+		t.Fatalf("admin DeleteNoteSpace: %v", err)
+	}
+}
+
+func TestUpdateNoteOptimisticLockConflict(t *testing.T) {
+	ctx := context.Background()
+	st := newMemStore()
+	st.addActiveMailbox(1, 10)
+	svc := NewService(st)
+
+	space, err := svc.CreateNoteSpace(ctx, CreateNoteSpaceInput{
+		TenantID: 1, OwnerMailboxID: 10, Name: "Space", Visibility: ScopePersonal,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	note, err := svc.CreateNote(ctx, CreateNoteInput{
+		TenantID: 1, SpaceID: space.ID, AuthorMailboxID: 10, Title: "V1", ContentMD: "body",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate concurrent modification bumping version in store.
+	st.mu.Lock()
+	cur := st.notes[note.ID]
+	cur.Version = 2
+	st.notes[note.ID] = cur
+	st.mu.Unlock()
+
+	note.Title = "Stale Update"
+	note.Version = 2 // caller read v1 and incremented to v2, so expectedVersion=1 != 2
+	if _, err := st.UpdateNote(ctx, *note, true); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict on stale version, got %v", err)
 	}
 }

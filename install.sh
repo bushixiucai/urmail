@@ -433,7 +433,7 @@ if [ "$DRY_RUN" = 1 ]; then
 else
     [ -d compose ] && chmod -R a+rX compose || true
     install -d -o 5000 -g 5000 -m 0750 "$DATA_ROOT"
-    for d in db mail config holds archive agent-run \
+    for d in db mail config holds archive cache/extmail agent-run \
              sieve caddy-admin caddy-data caddy-config dkim dkim/keys; do
         install -d -o 5000 -g 5000 -m 0750 "$DATA_ROOT/$d"
     done
@@ -443,13 +443,13 @@ else
     for d in backup maintenance; do
         install -d -o 0 -g 0 -m 0700 "$DATA_ROOT/$d"
     done
-    for d in config/spool config/postfix config/dovecot config/dovecot-run; do
+    for d in config/spool config/postfix config/dovecot config/dovecot-run sites logs/caddy; do
         install -d -o 0 -g 0 -m 0755 "$DATA_ROOT/$d"
     done
     for d in config/caddy certs certs/panel certs/mail certs/domains acme agent-state; do
         install -d -o 5000 -g 5000 -m 0755 "$DATA_ROOT/$d"
     done
-    install -d -o 65534 -g 65534 -m 0750 "$DATA_ROOT/prometheus"
+    install -d -o 65534 -g 65534 -m 0750 "$DATA_ROOT/prometheus" "$DATA_ROOT/alertmanager"
     install -d -o 472 -g 472 -m 0750 "$DATA_ROOT/grafana"
 
     if [ ! -s "$DATA_ROOT/config/master.key" ]; then
@@ -497,13 +497,13 @@ fi
 
 # ---- 8. build, start & wait for health -----------------------------------
 if [ "${MEM_MIB:-0}" -lt 1024 ]; then
-    run "build urmaild image (low-RAM mode)" env \
+    run "build urmaild and caddy images (low-RAM mode)" env \
         COMPOSE_BAKE=false \
         COMPOSE_BUILD_NODE_OPTIONS=--max-old-space-size=1024 \
         COMPOSE_BUILD_GOMAXPROCS=1 \
-        docker compose build urmaild
+        docker compose build urmaild caddy
 else
-    run "build urmaild image" docker compose build urmaild
+    run "build urmaild and caddy images" docker compose build urmaild caddy
 fi
 run "start compose stack" docker compose up -d
 

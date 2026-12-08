@@ -562,10 +562,12 @@ func (e *HostEnv) handleMailSMTPSend(ctx context.Context, raw []byte) plugingo.S
 	defer func() { _ = client.Close() }()
 
 	if mode == "starttls" {
-		if ok, _ := client.Extension("STARTTLS"); ok {
-			if err := client.StartTLS(tlsCfg); err != nil {
-				return plugingo.SMTPSendResponse{Error: fmt.Sprintf("smtp starttls: %v", err)}
-			}
+		ok, _ := client.Extension("STARTTLS")
+		if !ok {
+			return plugingo.SMTPSendResponse{Error: "smtp server does not advertise STARTTLS"}
+		}
+		if err := client.StartTLS(tlsCfg); err != nil {
+			return plugingo.SMTPSendResponse{Error: fmt.Sprintf("smtp starttls: %v", err)}
 		}
 	}
 
@@ -625,7 +627,13 @@ type hostSMTPXOAuth2Auth struct {
 	token string
 }
 
-func (a *hostSMTPXOAuth2Auth) Start(_ *smtp.ServerInfo) (string, []byte, error) {
+func (a *hostSMTPXOAuth2Auth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	if server == nil || !server.TLS {
+		return "", nil, errors.New("unencrypted connection")
+	}
+	if strings.ContainsAny(a.user, "\r\n\x00") || strings.ContainsAny(a.token, "\r\n\x00") {
+		return "", nil, errors.New("smtp xoauth2 credential contains forbidden control character")
+	}
 	ir := fmt.Sprintf("user=%s\x01auth=Bearer %s\x01\x01", a.user, a.token)
 	return "XOAUTH2", []byte(ir), nil
 }
@@ -671,7 +679,11 @@ func (e *HostEnv) openHostIMAP(ctx context.Context, req plugingo.IMAPOpRequest, 
 		return nil, err
 	}
 
-	if mode == "starttls" && ic.hasCap("STARTTLS") {
+	if mode == "starttls" {
+		if !ic.hasCap("STARTTLS") {
+			_ = ic.Close()
+			return nil, errors.New("imap server does not advertise STARTTLS")
+		}
 		if _, err := ic.cmd("STARTTLS"); err != nil {
 			_ = ic.Close()
 			return nil, err
@@ -690,19 +702,38 @@ func (e *HostEnv) openHostIMAP(ctx context.Context, req plugingo.IMAPOpRequest, 
 
 	authMethod := strings.ToLower(strings.TrimSpace(req.AuthMethod))
 	if authMethod == "xoauth2" || (authMethod == "" && req.AccessToken != "") {
+		if strings.ContainsAny(req.Username, "\r\n\x00") || strings.ContainsAny(req.AccessToken, "\r\n\x00") {
+			_ = ic.Close()
+			return nil, errors.New("imap credential contains forbidden control character")
+		}
 		ir := fmt.Sprintf("user=%s\x01auth=Bearer %s\x01\x01", req.Username, req.AccessToken)
 		if _, err := ic.cmd("AUTHENTICATE XOAUTH2 " + base64.StdEncoding.EncodeToString([]byte(ir))); err != nil {
 			_ = ic.Close()
 			return nil, err
 		}
 	} else {
-		if _, err := ic.cmd("LOGIN " + quoteHostIMAPString(req.Username) + " " + quoteHostIMAPString(req.Password)); err != nil {
+		qUser, err := quoteHostIMAPString(req.Username)
+		if err != nil {
+			_ = ic.Close()
+			return nil, err
+		}
+		qPass, err := quoteHostIMAPString(req.Password)
+		if err != nil {
+			_ = ic.Close()
+			return nil, err
+		}
+		if _, err := ic.cmd("LOGIN " + qUser + " " + qPass); err != nil {
 			_ = ic.Close()
 			return nil, err
 		}
 	}
 	return ic, nil
 }
+
+const (
+	maxIMAPLiteralBytes  = 16 << 20 // 16 MiB per IMAP literal
+	maxIMAPResponseBytes = 32 << 20 // 32 MiB total per IMAP command response
+)
 
 type hostIMAPConn struct {
 	rawConn net.Conn
@@ -787,10 +818,15 @@ func (c *hostIMAPConn) cmd(command string) ([]string, error) {
 	}
 
 	var lines []string
+	var totalBytes int
 	for {
 		line, err := c.readLine()
 		if err != nil {
 			return lines, fmt.Errorf("imap read %s: %w", tag, err)
+		}
+		totalBytes += len(line)
+		if totalBytes > maxIMAPResponseBytes {
+			return nil, fmt.Errorf("imap response exceeded limit of %d bytes", maxIMAPResponseBytes)
 		}
 		if strings.HasPrefix(line, tag+" ") {
 			rest := strings.TrimSpace(line[len(tag)+1:])
@@ -802,15 +838,26 @@ func (c *hostIMAPConn) cmd(command string) ([]string, error) {
 		}
 		lines = append(lines, line)
 		if litLen, ok := parseHostTrailingLiteralSize(line); ok {
+			if litLen > maxIMAPLiteralBytes {
+				return nil, fmt.Errorf("imap literal too large: %d bytes (max %d)", litLen, maxIMAPLiteralBytes)
+			}
+			if totalBytes+litLen > maxIMAPResponseBytes {
+				return nil, fmt.Errorf("imap response exceeded limit of %d bytes", maxIMAPResponseBytes)
+			}
 			buf := make([]byte, litLen)
 			_ = c.rawConn.SetReadDeadline(time.Now().Add(c.timeout))
 			if _, err := io.ReadFull(c.r, buf); err != nil {
 				return nil, fmt.Errorf("imap literal read: %w", err)
 			}
+			totalBytes += litLen
 			lines = append(lines, string(buf))
 			tail, err := c.readLine()
 			if err != nil {
 				return nil, fmt.Errorf("imap literal tail: %w", err)
+			}
+			totalBytes += len(tail)
+			if totalBytes > maxIMAPResponseBytes {
+				return nil, fmt.Errorf("imap response exceeded limit of %d bytes", maxIMAPResponseBytes)
 			}
 			if tail != "" {
 				lines = append(lines, tail)
@@ -827,7 +874,11 @@ type hostIMAPStatus struct {
 }
 
 func (c *hostIMAPConn) status(folder string) (hostIMAPStatus, error) {
-	lines, err := c.cmd(fmt.Sprintf("STATUS %s (UIDVALIDITY UIDNEXT MESSAGES UNSEEN)", quoteHostIMAPString(folder)))
+	qFolder, err := quoteHostIMAPString(folder)
+	if err != nil {
+		return hostIMAPStatus{}, err
+	}
+	lines, err := c.cmd(fmt.Sprintf("STATUS %s (UIDVALIDITY UIDNEXT MESSAGES UNSEEN)", qFolder))
 	if err != nil {
 		return hostIMAPStatus{}, err
 	}
@@ -875,7 +926,11 @@ type hostIMAPSelect struct {
 }
 
 func (c *hostIMAPConn) selectFolder(folder string) (hostIMAPSelect, error) {
-	lines, err := c.cmd("SELECT " + quoteHostIMAPString(folder))
+	qFolder, err := quoteHostIMAPString(folder)
+	if err != nil {
+		return hostIMAPSelect{}, err
+	}
+	lines, err := c.cmd("SELECT " + qFolder)
 	if err != nil {
 		return hostIMAPSelect{}, err
 	}
@@ -1196,10 +1251,13 @@ func (c *hostIMAPConn) uidFetchFull(uid uint32) (*hostIMAPFetched, error) {
 	return &msgs[0], nil
 }
 
-func quoteHostIMAPString(s string) string {
+func quoteHostIMAPString(s string) (string, error) {
+	if strings.ContainsAny(s, "\r\n\x00") {
+		return "", errors.New("imap string contains forbidden control character")
+	}
 	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `"`, `\"`)
-	return `"` + s + `"`
+	return `"` + s + `"`, nil
 }
 
 func joinHostUIDSet(uids []uint32) string {

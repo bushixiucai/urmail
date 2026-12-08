@@ -5,10 +5,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"strings"
 )
+
+// ErrConflict indicates an optimistic-locking version mismatch on update.
+var ErrConflict = errors.New("workspace: conflict")
 
 // Service implements business logic and strict scope-based authorization
 // for workspace tasks, note spaces, notes, revisions, comments, and attachments.
@@ -356,7 +360,8 @@ func (s *Service) ListNoteSpaces(ctx context.Context, tenantID, callerMailboxID 
 }
 
 // UpdateNoteSpace renames an authorized note space.
-func (s *Service) UpdateNoteSpace(ctx context.Context, tenantID, callerMailboxID, spaceID int64, in UpdateNoteSpaceInput) (*NoteSpace, error) {
+// Only the space owner or a console admin may rename a note space.
+func (s *Service) UpdateNoteSpace(ctx context.Context, tenantID, callerMailboxID, spaceID int64, isAdmin bool, in UpdateNoteSpaceInput) (*NoteSpace, error) {
 	if tenantID <= 0 || callerMailboxID <= 0 {
 		return nil, ErrForbidden
 	}
@@ -367,8 +372,8 @@ func (s *Service) UpdateNoteSpace(ctx context.Context, tenantID, callerMailboxID
 	if err != nil {
 		return nil, err
 	}
-	if err := s.authorizeScope(ctx, tenantID, callerMailboxID, space.Visibility, space.ScopeID, space.OwnerMailboxID); err != nil {
-		return nil, err
+	if !isAdmin && space.OwnerMailboxID != callerMailboxID {
+		return nil, ErrForbidden
 	}
 	if in.Name != nil {
 		trimmed := strings.TrimSpace(*in.Name)
@@ -381,7 +386,8 @@ func (s *Service) UpdateNoteSpace(ctx context.Context, tenantID, callerMailboxID
 }
 
 // DeleteNoteSpace deletes an authorized note space (and its notes via cascade).
-func (s *Service) DeleteNoteSpace(ctx context.Context, tenantID, callerMailboxID, spaceID int64) error {
+// Only the space owner or a console admin may delete a note space.
+func (s *Service) DeleteNoteSpace(ctx context.Context, tenantID, callerMailboxID, spaceID int64, isAdmin bool) error {
 	if tenantID <= 0 || callerMailboxID <= 0 {
 		return ErrForbidden
 	}
@@ -392,8 +398,8 @@ func (s *Service) DeleteNoteSpace(ctx context.Context, tenantID, callerMailboxID
 	if err != nil {
 		return err
 	}
-	if err := s.authorizeScope(ctx, tenantID, callerMailboxID, space.Visibility, space.ScopeID, space.OwnerMailboxID); err != nil {
-		return err
+	if !isAdmin && space.OwnerMailboxID != callerMailboxID {
+		return ErrForbidden
 	}
 	return s.store.DeleteNoteSpace(ctx, tenantID, spaceID)
 }

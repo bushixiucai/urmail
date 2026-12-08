@@ -134,11 +134,12 @@ type SendRateLimiter interface {
 // FixedWindowSendRateLimiter is an in-memory fixed-window rate limiter keyed
 // by principal identity.
 type FixedWindowSendRateLimiter struct {
-	mu      sync.Mutex
-	max     int
-	window  time.Duration
-	now     func() time.Time
-	buckets map[string]*sendBucket
+	mu         sync.Mutex
+	max        int
+	window     time.Duration
+	now        func() time.Time
+	buckets    map[string]*sendBucket
+	lastPruned time.Time
 }
 
 type sendBucket struct {
@@ -180,6 +181,15 @@ func (l *FixedWindowSendRateLimiter) Allow(_ context.Context, p principal.Princi
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+
+	if l.lastPruned.IsZero() || !now.Before(l.lastPruned.Add(l.window)) {
+		for k, bucket := range l.buckets {
+			if !now.Before(bucket.resetAt) {
+				delete(l.buckets, k)
+			}
+		}
+		l.lastPruned = now
+	}
 
 	b, ok := l.buckets[key]
 	if !ok || !now.Before(b.resetAt) {

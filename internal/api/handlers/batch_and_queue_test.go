@@ -316,8 +316,8 @@ func TestAliasBatch(t *testing.T) {
 	newStore := func() *fakeBatchAliasStore {
 		return &fakeBatchAliasStore{
 			aliases: map[int64]store.GetAliasByIDRow{
-				1: {ID: 1, DomainID: 10, LocalPart: "sales", Target: "a@alpha.test", Kind: "forward"},
-				2: {ID: 2, DomainID: 20, LocalPart: "info", Target: "b@beta.test", Kind: "forward"},
+				1: {ID: 1, DomainID: 10, DomainFqdn: "alpha.test", LocalPart: "sales", Target: "a@alpha.test", Kind: "forward"},
+				2: {ID: 2, DomainID: 20, DomainFqdn: "beta.test", LocalPart: "info", Target: "b@beta.test", Kind: "forward"},
 			},
 		}
 	}
@@ -412,8 +412,8 @@ func TestDeliveryFlushQueueAndDeleteQueueEntry(t *testing.T) {
 	}
 	snap := agentd.QueueSnapshot{
 		Entries: []agentd.QueueEntry{
-			{QueueID: "Q_ALLOW", Sender: "user@allowed.test"},
-			{QueueID: "Q_OTHER", Sender: "user@other.test"},
+			{QueueID: "Q_ALLOW", Sender: "user@allowed.test", Recipients: []agentd.QueueRecipient{{Address: "rcpt@allowed.test"}}},
+			{QueueID: "Q_OTHER", Sender: "user@other.test", Recipients: []agentd.QueueRecipient{{Address: "rcpt@other.test"}}},
 		},
 	}
 

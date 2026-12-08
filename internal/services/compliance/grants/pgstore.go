@@ -147,6 +147,98 @@ func (s *PGStore) FindActiveGrant(ctx context.Context, tenantID, targetMailboxID
 	return &out, nil
 }
 
+// CreateGrantAndAudit inserts a grant and appends its audit entry in a single transaction.
+func (s *PGStore) CreateGrantAndAudit(ctx context.Context, g Grant, entry AuditEntry) (Grant, error) {
+	var out Grant
+	err := s.withTenantTx(ctx, g.TenantID, g.ApprovedByUserID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx,
+			`INSERT INTO compliance.mailbox_read_grants
+			 (tenant_id, target_mailbox_id, granted_to_user_id, approved_by_user_id,
+			  reason, expires_at, revoked_at, created_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			 RETURNING id, tenant_id, target_mailbox_id, granted_to_user_id, approved_by_user_id,
+			           reason, expires_at, revoked_at, created_at`,
+			g.TenantID,
+			g.TargetMailboxID,
+			g.GrantedToUserID,
+			g.ApprovedByUserID,
+			g.Reason,
+			g.ExpiresAt,
+			g.RevokedAt,
+			g.CreatedAt,
+		).Scan(
+			&out.ID,
+			&out.TenantID,
+			&out.TargetMailboxID,
+			&out.GrantedToUserID,
+			&out.ApprovedByUserID,
+			&out.Reason,
+			&out.ExpiresAt,
+			&out.RevokedAt,
+			&out.CreatedAt,
+		); err != nil {
+			return err
+		}
+		entry.GrantID = out.ID
+		entry.TargetMailboxID = out.TargetMailboxID
+		_, err := tx.Exec(ctx,
+			`INSERT INTO compliance.read_audit_log
+			 (tenant_id, grant_id, target_mailbox_id, actor_user_id, action,
+			  resource, allowed, reason, created_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+			entry.TenantID,
+			entry.GrantID,
+			entry.TargetMailboxID,
+			entry.ActorUserID,
+			entry.Action,
+			entry.Resource,
+			entry.Allowed,
+			entry.Reason,
+			entry.CreatedAt,
+		)
+		return err
+	})
+	return out, err
+}
+
+// RevokeGrantAndAudit revokes a grant and appends its audit entry (with TargetMailboxID) atomically.
+func (s *PGStore) RevokeGrantAndAudit(ctx context.Context, tenantID, grantID int64, revokedAt time.Time, entry AuditEntry) error {
+	return s.withTenantTx(ctx, tenantID, entry.ActorUserID, func(tx pgx.Tx) error {
+		var targetMailboxID int64
+		err := tx.QueryRow(ctx,
+			`UPDATE compliance.mailbox_read_grants
+			 SET revoked_at = $3
+			 WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL
+			 RETURNING target_mailbox_id`,
+			tenantID, grantID, revokedAt,
+		).Scan(&targetMailboxID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrGrantNotFound
+		}
+		if err != nil {
+			return err
+		}
+		entry.GrantID = grantID
+		entry.TargetMailboxID = targetMailboxID
+		_, err = tx.Exec(ctx,
+			`INSERT INTO compliance.read_audit_log
+			 (tenant_id, grant_id, target_mailbox_id, actor_user_id, action,
+			  resource, allowed, reason, created_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+			entry.TenantID,
+			entry.GrantID,
+			entry.TargetMailboxID,
+			entry.ActorUserID,
+			entry.Action,
+			entry.Resource,
+			entry.Allowed,
+			entry.Reason,
+			entry.CreatedAt,
+		)
+		return err
+	})
+}
+
 // AppendAudit appends an audit entry into compliance.read_audit_log.
 func (s *PGStore) AppendAudit(ctx context.Context, entry AuditEntry) error {
 	return s.withTenantTx(ctx, entry.TenantID, entry.ActorUserID, func(tx pgx.Tx) error {

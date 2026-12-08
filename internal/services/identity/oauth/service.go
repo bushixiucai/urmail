@@ -323,6 +323,20 @@ type Store interface {
 // MetadataFetcher fetches a Client ID Metadata Document from an HTTPS URL.
 type MetadataFetcher func(ctx context.Context, metadataURL string) (*ClientMetadataDocument, error)
 
+// AdminProfileSnapshot represents the live RBAC status of an admin user.
+type AdminProfileSnapshot struct {
+	Active           bool
+	IsSuperAdmin     bool
+	DomainScope      string
+	AllowedDomainIDs []int64
+	Permissions      []string
+}
+
+// AdminProfileResolver resolves live admin RBAC status for a user ID.
+type AdminProfileResolver interface {
+	ResolveAdminProfile(ctx context.Context, userID int64) (AdminProfileSnapshot, error)
+}
+
 // Service implements OAuth 2.1 authorization, token issuance, rotation, registration, and revocation.
 type Service struct {
 	store           Store
@@ -330,6 +344,7 @@ type Service struct {
 	policy          Policy
 	now             func() time.Time
 	metadataFetcher MetadataFetcher
+	adminResolver   AdminProfileResolver
 }
 
 // Option configures optional Service behavior.
@@ -356,6 +371,16 @@ func WithMetadataFetcher(fetcher MetadataFetcher) Option {
 	return func(s *Service) {
 		if fetcher != nil {
 			s.metadataFetcher = fetcher
+		}
+	}
+}
+
+// WithAdminProfileResolver configures live admin status/scope re-resolution
+// during VerifyAccessToken and RefreshToken.
+func WithAdminProfileResolver(resolver AdminProfileResolver) Option {
+	return func(s *Service) {
+		if resolver != nil {
+			s.adminResolver = resolver
 		}
 	}
 }
@@ -878,11 +903,31 @@ func (s *Service) RefreshToken(ctx context.Context, req RefreshTokenRequest) (*T
 		}
 	}
 
+	subType, _ := normalizeSubType(tok.SubType)
+	isSuperAdmin := tok.IsSuperAdmin
+	domainScope := tok.DomainScope
+	allowedDomainIDs := tok.AllowedDomainIDs
+	if subType == SubTypeAdmin && tok.UserID > 0 && s.adminResolver != nil {
+		snap, err := s.adminResolver.ResolveAdminProfile(ctx, tok.UserID)
+		if err != nil {
+			return nil, err
+		}
+		if !snap.Active {
+			return nil, ErrInvalidGrant
+		}
+		isSuperAdmin = snap.IsSuperAdmin
+		domainScope = normalizeAdminDomainScope(subType, snap.IsSuperAdmin, snap.DomainScope)
+		allowedDomainIDs = slices.Clone(snap.AllowedDomainIDs)
+		scopes = filterScopesByAllowedSet(scopes, allowedAdminScopeSet(snap.IsSuperAdmin, snap.Permissions))
+		if len(scopes) == 0 && len(tok.Scopes) > 0 {
+			return nil, ErrInvalidScope
+		}
+	}
+
 	if err := s.store.MarkTokenRotated(ctx, tok.ID, now); err != nil {
 		return nil, err
 	}
 
-	subType, _ := normalizeSubType(tok.SubType)
 	return s.issueTokenPair(ctx, tokenIssueParams{
 		ClientID:         client.ClientID,
 		TenantID:         tok.TenantID,
@@ -891,9 +936,9 @@ func (s *Service) RefreshToken(ctx context.Context, req RefreshTokenRequest) (*T
 		MailboxID:        tok.MailboxID,
 		AccountProfileID: tok.AccountProfileID,
 		DeviceID:         tok.DeviceID,
-		IsSuperAdmin:     tok.IsSuperAdmin,
-		DomainScope:      tok.DomainScope,
-		AllowedDomainIDs: tok.AllowedDomainIDs,
+		IsSuperAdmin:     isSuperAdmin,
+		DomainScope:      domainScope,
+		AllowedDomainIDs: allowedDomainIDs,
 		Scopes:           scopes,
 		FamilyID:         tok.FamilyID,
 		WithRefresh:      true,
@@ -921,8 +966,29 @@ func (s *Service) VerifyAccessToken(ctx context.Context, rawAccessToken string) 
 	if !now.Before(rec.ExpiresAt) {
 		return nil, ErrTokenExpired
 	}
+	if _, err := s.loadActiveClient(ctx, rec.ClientID); err != nil {
+		return nil, err
+	}
 
 	subType, _ := normalizeSubType(rec.SubType)
+	isSuperAdmin := rec.IsSuperAdmin
+	domainScope := rec.DomainScope
+	allowedDomainIDs := append([]int64(nil), rec.AllowedDomainIDs...)
+	scopes := append([]string(nil), rec.Scopes...)
+	if subType == SubTypeAdmin && rec.UserID > 0 && s.adminResolver != nil {
+		snap, err := s.adminResolver.ResolveAdminProfile(ctx, rec.UserID)
+		if err != nil {
+			return nil, err
+		}
+		if !snap.Active {
+			return nil, ErrTokenRevoked
+		}
+		isSuperAdmin = snap.IsSuperAdmin
+		domainScope = normalizeAdminDomainScope(subType, snap.IsSuperAdmin, snap.DomainScope)
+		allowedDomainIDs = slices.Clone(snap.AllowedDomainIDs)
+		scopes = filterScopesByAllowedSet(scopes, allowedAdminScopeSet(snap.IsSuperAdmin, snap.Permissions))
+	}
+
 	return &AccessTokenInfo{
 		ClientID:         rec.ClientID,
 		TenantID:         rec.TenantID,
@@ -931,10 +997,10 @@ func (s *Service) VerifyAccessToken(ctx context.Context, rawAccessToken string) 
 		MailboxID:        rec.MailboxID,
 		AccountProfileID: rec.AccountProfileID,
 		DeviceID:         rec.DeviceID,
-		IsSuperAdmin:     rec.IsSuperAdmin,
-		DomainScope:      rec.DomainScope,
-		AllowedDomainIDs: append([]int64(nil), rec.AllowedDomainIDs...),
-		Scopes:           append([]string(nil), rec.Scopes...),
+		IsSuperAdmin:     isSuperAdmin,
+		DomainScope:      domainScope,
+		AllowedDomainIDs: allowedDomainIDs,
+		Scopes:           scopes,
 		ExpiresAt:        rec.ExpiresAt,
 	}, nil
 }
@@ -955,6 +1021,19 @@ func (s *Service) RevokeToken(ctx context.Context, rawToken string) error {
 		return s.store.RevokeTokenByHash(ctx, tokenHash, now)
 	}
 	return s.store.RevokeTokenByHash(ctx, tokenHash, now)
+}
+
+func filterScopesByAllowedSet(scopes []string, allowed map[string]struct{}) []string {
+	if len(scopes) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(scopes))
+	for _, sc := range scopes {
+		if _, ok := allowed[sc]; ok {
+			out = append(out, sc)
+		}
+	}
+	return out
 }
 
 func (s *Service) loadActiveClient(ctx context.Context, clientID string) (*ClientRecord, error) {

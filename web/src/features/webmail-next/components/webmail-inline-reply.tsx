@@ -21,6 +21,7 @@ import {
 } from "./webmail-editor-tiptap";
 import { useDismissable } from "../hooks/use-dismissable";
 import { Button } from "@/components/ui/button";
+import { openStandaloneCompose } from "@/features/webmail/mailbox-standalone-compose";
 import {
   hasMailboxSession,
   listMailboxIdentities,
@@ -246,39 +247,50 @@ export function WebmailInlineReply({
     in_reply_to: inReplyTo,
   };
 
+  const inFlightSaveRef = useRef<Promise<unknown>>(Promise.resolve());
+
+  const enqueueSave = <T,>(task: () => Promise<T>): Promise<T> => {
+    const next = inFlightSaveRef.current.then(
+      () => task(),
+      () => task(),
+    );
+    inFlightSaveRef.current = next.catch(() => undefined);
+    return next;
+  };
+
   const hasDirtyBody =
     text !== initialText || html !== initialHtml || attachments.length > 0;
   useEffect(() => {
     if (!hasMailboxSession() || submissionLocked || !hasDirtyBody) return;
     const timer = window.setTimeout(() => {
       setIsSavingDraft(true);
-      void saveDraft({
-        from: from || undefined,
-        to,
-        cc,
-        bcc,
-        subject,
-        text,
-        html: html || undefined,
-        attachments: attachments.length > 0 ? attachments : undefined,
-        in_reply_to: inReplyTo,
-        uid: savedDraft.current?.uid,
-        uid_validity: savedDraft.current?.uid_validity,
+      void enqueueSave(async () => {
+        const saved = await saveDraft({
+          from: from || undefined,
+          to,
+          cc,
+          bcc,
+          subject,
+          text,
+          html: html || undefined,
+          attachments: attachments.length > 0 ? attachments : undefined,
+          in_reply_to: inReplyTo,
+          uid: savedDraft.current?.uid,
+          uid_validity: savedDraft.current?.uid_validity,
+        });
+        if (
+          saved.saved &&
+          saved.uid &&
+          saved.uid_validity &&
+          saved.name_enc
+        ) {
+          savedDraft.current = {
+            uid: saved.uid,
+            uid_validity: saved.uid_validity,
+            folder_enc: saved.name_enc,
+          };
+        }
       })
-        .then((saved) => {
-          if (
-            saved.saved &&
-            saved.uid &&
-            saved.uid_validity &&
-            saved.name_enc
-          ) {
-            savedDraft.current = {
-              uid: saved.uid,
-              uid_validity: saved.uid_validity,
-              folder_enc: saved.name_enc,
-            };
-          }
-        })
         .catch(() => {
           // silent autosave failure; explicit send/save still surfaces errors
         })
@@ -300,21 +312,22 @@ export function WebmailInlineReply({
     submissionLocked,
     hasDirtyBody,
   ]);
-  const persistDraft = async (): Promise<MessageRef> => {
-    const saved = await saveDraft({
-      ...outgoing,
-      uid: savedDraft.current?.uid,
-      uid_validity: savedDraft.current?.uid_validity,
+  const persistDraft = (): Promise<MessageRef> =>
+    enqueueSave(async () => {
+      const saved = await saveDraft({
+        ...outgoing,
+        uid: savedDraft.current?.uid,
+        uid_validity: savedDraft.current?.uid_validity,
+      });
+      if (!saved.saved || !saved.uid || !saved.uid_validity || !saved.name_enc)
+        throw new Error(t("webmail_next.send_failed"));
+      savedDraft.current = {
+        uid: saved.uid,
+        uid_validity: saved.uid_validity,
+        folder_enc: saved.name_enc,
+      };
+      return savedDraft.current;
     });
-    if (!saved.saved || !saved.uid || !saved.uid_validity || !saved.name_enc)
-      throw new Error(t("webmail_next.send_failed"));
-    savedDraft.current = {
-      uid: saved.uid,
-      uid_validity: saved.uid_validity,
-      folder_enc: saved.name_enc,
-    };
-    return savedDraft.current;
-  };
 
   const handleSend = async () => {
     if (to.length === 0 || sending || pendingScheduleId != null) return;
@@ -389,10 +402,13 @@ export function WebmailInlineReply({
   };
 
   const handlePopOutWindow = () => {
-    const params = new URLSearchParams();
-    if (to.length) params.set("to", to.join(","));
-    if (subject) params.set("subject", subject);
-    window.open(`/webmail/compose?${params.toString()}`, "_blank", "noopener");
+    openStandaloneCompose({
+      to: to.length ? to.join(",") : undefined,
+      subject: subject || undefined,
+      body: text || undefined,
+      folder: savedDraft.current?.folder_enc,
+      uid: savedDraft.current?.uid,
+    });
   };
 
   return (

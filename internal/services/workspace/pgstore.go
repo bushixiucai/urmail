@@ -562,6 +562,10 @@ func (s *PGStore) UpdateNote(ctx context.Context, note Note, recordRevision bool
 	if err != nil {
 		return nil, err
 	}
+	expectedVersion := note.Version
+	if recordRevision {
+		expectedVersion = note.Version - 1
+	}
 	err = s.withTx(ctx, note.TenantID, func(tx pgx.Tx) error {
 		row := tx.QueryRow(ctx,
 			`UPDATE workspace.notes
@@ -572,7 +576,7 @@ func (s *PGStore) UpdateNote(ctx context.Context, note Note, recordRevision bool
 				 linked_task_ids = $5,
 				 linked_message_refs = $6::jsonb,
 				 updated_at = now()
-			 WHERE tenant_id = $7 AND id = $8
+			 WHERE tenant_id = $7 AND id = $8 AND version = $9
 			 RETURNING `+noteSelectCols,
 			note.Title,
 			note.ContentMD,
@@ -582,10 +586,18 @@ func (s *PGStore) UpdateNote(ctx context.Context, note Note, recordRevision bool
 			string(refsJSON),
 			note.TenantID,
 			note.ID,
+			expectedVersion,
 		)
 		var scanErr error
 		out, scanErr = scanNote(row)
 		if scanErr != nil {
+			if errors.Is(scanErr, pgx.ErrNoRows) {
+				var exists bool
+				if chkErr := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM workspace.notes WHERE tenant_id = $1 AND id = $2)`, note.TenantID, note.ID).Scan(&exists); chkErr == nil && exists {
+					return ErrConflict
+				}
+				return ErrNotFound
+			}
 			return scanErr
 		}
 		if recordRevision {

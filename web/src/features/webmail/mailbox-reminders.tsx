@@ -7,7 +7,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { Bell, Calendar, Clock, RefreshCw, X } from "lucide-react";
-import { getMailboxToken } from "./mailbox-api";
+import { getMailboxAddress } from "./mailbox-api";
 import { Button } from "@/components/ui/button";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import {
@@ -20,7 +20,7 @@ function useReminderFeed() {
   const { t, i18n } = useTranslation();
   const cache = useQueryClient();
   const apiError = useApiErrorMessage();
-  const queryKey = ["mailbox-reminders", getMailboxToken()] as const;
+  const queryKey = ["mailbox-reminders", getMailboxAddress()] as const;
   const [pending, setPending] = useState<number[]>([]);
   const [error, setError] = useState("");
 

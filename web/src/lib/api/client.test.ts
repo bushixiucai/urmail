@@ -290,4 +290,36 @@ describe("request timeout (FE-006)", () => {
       vi.useRealTimers();
     }
   });
+
+  it("emits urmail:admin-session-expired on 401 except for login/mfa endpoints", async () => {
+    const expiredEvents: Event[] = [];
+    const listener = (ev: Event) => expiredEvents.push(ev);
+    window.addEventListener("urmail:admin-session-expired", listener);
+    try {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          new Response(JSON.stringify({ error: { code: "UNAUTHORIZED" } }), {
+            status: 401,
+          }),
+        ),
+      );
+
+      await expect(request("/api/v1/domains")).rejects.toThrow();
+      expect(expiredEvents).toHaveLength(1);
+
+      await expect(
+        request("/api/v1/auth/login", { method: "POST" }),
+      ).rejects.toThrow();
+      await expect(
+        request("/api/v1/auth/unified-login", { method: "POST" }),
+      ).rejects.toThrow();
+      await expect(
+        request("/api/v1/auth/mfa/verify", { method: "POST" }),
+      ).rejects.toThrow();
+      expect(expiredEvents).toHaveLength(1);
+    } finally {
+      window.removeEventListener("urmail:admin-session-expired", listener);
+    }
+  });
 });

@@ -9,6 +9,15 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { SsoSection } from "./sso-section";
 
 const mockRequest = vi.fn();
+const authState = vi.hoisted(() => ({
+  permissions: new Set<string>(["sso:write"]),
+}));
+
+vi.mock("@/app/auth-context", () => ({
+  useAuth: () => ({
+    hasPermission: (perm: string) => authState.permissions.has(perm),
+  }),
+}));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -99,5 +108,23 @@ describe("SsoSection", () => {
     fetchSpy.mockRestore();
     createObjUrl.mockRestore();
     revokeObjUrl.mockRestore();
+  });
+
+  it("hides create, sync, and delete controls when sso:write is absent", async () => {
+    authState.permissions = new Set(["sso:read"]);
+    try {
+      render(<SsoSection />);
+      await screen.findByText("Okta SAML");
+      expect(screen.queryByText("page.open_platform.sso.create")).toBeNull();
+      expect(screen.queryByText("page.open_platform.sso.sync_now")).toBeNull();
+      expect(
+        screen.getByText("page.open_platform.sso.saml_metadata"),
+      ).toBeTruthy();
+      expect(
+        screen.getByText("page.open_platform.sso.sync_runs"),
+      ).toBeTruthy();
+    } finally {
+      authState.permissions = new Set(["sso:write"]);
+    }
   });
 });

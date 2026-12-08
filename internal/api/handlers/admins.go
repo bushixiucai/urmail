@@ -212,7 +212,7 @@ func (h *AdminsHandler) Create(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !callerMayGrant(c, isSuper, perms) {
+	if !callerMayGrant(c, isSuper, perms, domainScope, domainIDs) {
 		authError(c, http.StatusForbidden, "PRIVILEGE_ESCALATION_DENIED")
 		return
 	}
@@ -319,7 +319,7 @@ func (h *AdminsHandler) Update(c *gin.Context) {
 		if !valid {
 			return
 		}
-		if !callerMayGrant(c, isSuper, perms) {
+		if !callerMayGrant(c, isSuper, perms, domainScope, domainIDs) {
 			authError(c, http.StatusForbidden, "PRIVILEGE_ESCALATION_DENIED")
 			return
 		}
@@ -555,7 +555,7 @@ func normalizeAdminRBAC(c *gin.Context, rawPreset string, rawSuper bool, rawPerm
 	return
 }
 
-func callerMayGrant(c *gin.Context, targetSuper bool, targetPerms []string) bool {
+func callerMayGrant(c *gin.Context, targetSuper bool, targetPerms []string, targetDomainScope string, targetDomainIDs []int64) bool {
 	access := middleware.GetAdminAccess(c)
 	if access == nil {
 		return true
@@ -574,6 +574,21 @@ func callerMayGrant(c *gin.Context, targetSuper bool, targetPerms []string) bool
 			return false
 		}
 	}
+	return domainScopeSubset(access, targetDomainScope, targetDomainIDs)
+}
+
+func domainScopeSubset(access *middleware.AdminAccess, targetScope string, targetDomainIDs []int64) bool {
+	if access == nil || access.IsSuperAdmin || access.DomainScope != rbac.DomainScopeSelected {
+		return true
+	}
+	if targetScope != rbac.DomainScopeSelected {
+		return false
+	}
+	for _, id := range targetDomainIDs {
+		if !slices.Contains(access.AllowedDomainIDs, id) {
+			return false
+		}
+	}
 	return true
 }
 
@@ -588,10 +603,24 @@ func (h *AdminsHandler) callerMayModifyTargetAdmin(c *gin.Context, targetID int6
 		return false
 	}
 	for _, a := range admins {
-		if a.ID == targetID && a.IsSuperAdmin {
+		if a.ID != targetID {
+			continue
+		}
+		if a.IsSuperAdmin || rbac.HasPermission(false, a.Permissions, rbac.PermAdminsManage) {
 			authError(c, http.StatusForbidden, "FORBIDDEN")
 			return false
 		}
+		for _, perm := range a.Permissions {
+			if !rbac.HasPermission(false, access.Permissions, perm) {
+				authError(c, http.StatusForbidden, "FORBIDDEN")
+				return false
+			}
+		}
+		if !domainScopeSubset(access, a.DomainScope, a.AllowedDomainIDs) {
+			authError(c, http.StatusForbidden, "FORBIDDEN")
+			return false
+		}
+		return true
 	}
 	return true
 }

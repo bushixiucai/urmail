@@ -9,6 +9,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { getSessionToken, request } from "@/lib/api/client";
+import { useAuth } from "@/app/auth-context";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
 import { Badge } from "@/components/ui/badge";
@@ -53,6 +54,8 @@ import type { LdapSyncRun, SsoProvider } from "./types";
 
 export function SsoSection() {
   const { t } = useTranslation();
+  const { hasPermission } = useAuth();
+  const canWrite = hasPermission("sso:write");
   const errorMessage = useApiErrorMessage();
 
   const [providers, setProviders] = useState<SsoProvider[]>([]);
@@ -252,14 +255,16 @@ export function SsoSection() {
               />
               {t("action.refresh")}
             </Button>
-            <Button
-              size="sm"
-              className="h-8 gap-1.5 text-xs"
-              onClick={() => setCreateOpen(true)}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {t("page.open_platform.sso.create")}
-            </Button>
+            {canWrite && (
+              <Button
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                onClick={() => setCreateOpen(true)}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t("page.open_platform.sso.create")}
+              </Button>
+            )}
           </div>
         </CardHeader>
         <CardContent>
@@ -345,15 +350,17 @@ export function SsoSection() {
                       )}
                       {provider.protocol === "ldap" && (
                         <>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-7 text-xs gap-1"
-                            onClick={() => void handleSyncLdap(provider)}
-                          >
-                            <RefreshCw className="h-3 w-3" />
-                            {t("page.open_platform.sso.sync_now")}
-                          </Button>
+                          {canWrite && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-7 text-xs gap-1"
+                              onClick={() => void handleSyncLdap(provider)}
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                              {t("page.open_platform.sso.sync_now")}
+                            </Button>
+                          )}
                           <Button
                             variant="ghost"
                             size="sm"
@@ -365,14 +372,16 @@ export function SsoSection() {
                           </Button>
                         </>
                       )}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-7 text-xs text-destructive hover:text-destructive"
-                        onClick={() => setDeleteTarget(provider)}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
+                      {canWrite && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 text-xs text-destructive hover:text-destructive"
+                          onClick={() => setDeleteTarget(provider)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}

@@ -2,18 +2,23 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { useI18nLocale } from "@/app/providers";
 import { useThemeMode, type ThemeMode } from "@/app/theme-provider";
-import { getMailboxToken } from "@/features/webmail/mailbox-api";
+import {
+  getMailboxToken,
+  hasMailboxSession,
+} from "@/features/webmail/mailbox-api";
 import { getCSRFToken } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 
 async function syncMailboxThemeMode(nextMode: ThemeMode): Promise<void> {
   if (typeof fetch !== "function") return;
-  const token = getMailboxToken();
-  if (!token) return;
+  if (!hasMailboxSession()) return;
   const headers: Record<string, string> = {
     Accept: "application/json",
-    Authorization: `Bearer ${token}`,
   };
+  const token = getMailboxToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
   let existing: Record<string, unknown> = {};
   try {
     const res = await fetch("/api/v1/mailbox/preferences/appearance", {

@@ -28,6 +28,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"time"
 )
 
 // Milter protocol command bytes.
@@ -66,8 +67,11 @@ const (
 )
 
 const (
-	protoVersion = 6
-	maxPacket    = 1 << 21 // 2 MiB: bounded headers per message
+	protoVersion       = 6
+	maxPacket          = 1 << 21 // 2 MiB: bounded headers per message
+	maxFromHeaders     = 64
+	maxConcurrentConns = 1024
+	defaultIdleTimeout = 5 * time.Minute
 )
 
 // DebugLog receives per-packet traces when set. Production leaves it nil;
@@ -149,8 +153,9 @@ func splitNUL(payload []byte) []string {
 
 // session is one connection's mutable state.
 type session struct {
-	login       string
-	fromHeaders []string
+	login        string
+	fromHeaders  []string
+	fromOverflow bool
 }
 
 // handlePacket advances the session for one command and reports the response
@@ -188,6 +193,7 @@ func (s *session) handlePacket(h Handler, pkt []byte, w io.Writer) (response byt
 		// MAIL starts a new message even when the previous message completed
 		// normally on the same SMTP connection. Its auth macro arrives first.
 		s.fromHeaders = nil
+		s.fromOverflow = false
 		return resContinue, false, nil
 	case cmdRcpt:
 		return resContinue, false, nil
@@ -195,14 +201,21 @@ func (s *session) handlePacket(h Handler, pkt []byte, w io.Writer) (response byt
 		fields := splitNUL(payload)
 		debugf("header fields=%q", fields)
 		if len(fields) >= 1 && strings.EqualFold(fields[0], "From") {
-			value := ""
-			if len(fields) >= 2 {
-				value = fields[1]
+			if len(s.fromHeaders) >= maxFromHeaders {
+				s.fromOverflow = true
+			} else {
+				value := ""
+				if len(fields) >= 2 {
+					value = fields[1]
+				}
+				s.fromHeaders = append(s.fromHeaders, value)
 			}
-			s.fromHeaders = append(s.fromHeaders, value)
 		}
 		return resContinue, false, nil
 	case cmdEOH:
+		if s.fromOverflow {
+			return resReject, false, nil
+		}
 		reject, reason := h.Authorize(s.login, s.fromHeaders)
 		debugf("EOH login=%q froms=%q reject=%v reason=%q", s.login, s.fromHeaders, reject, reason)
 		if reject {
@@ -226,6 +239,7 @@ func (s *session) handlePacket(h Handler, pkt []byte, w io.Writer) (response byt
 func (s *session) reset() {
 	s.login = ""
 	s.fromHeaders = nil
+	s.fromOverflow = false
 }
 
 // serveConn runs one connection to completion.
@@ -233,15 +247,18 @@ func serveConn(conn net.Conn, h Handler) error {
 	defer func() { _ = conn.Close() }()
 	s := &session{}
 	for {
+		_ = conn.SetReadDeadline(time.Now().Add(defaultIdleTimeout))
 		pkt, err := packet(conn)
 		if err != nil {
 			return err
 		}
+		_ = conn.SetWriteDeadline(time.Now().Add(defaultIdleTimeout))
 		response, done, err := s.handlePacket(h, pkt, conn)
 		if err != nil {
 			return err
 		}
 		if response != 0 {
+			_ = conn.SetWriteDeadline(time.Now().Add(defaultIdleTimeout))
 			if err := writeResponse(conn, response); err != nil {
 				return err
 			}
@@ -254,13 +271,27 @@ func serveConn(conn net.Conn, h Handler) error {
 
 // Serve accepts connections on l until l is closed.
 func Serve(l net.Listener, h Handler) error {
+	return serveWithLimit(l, h, maxConcurrentConns)
+}
+
+func serveWithLimit(l net.Listener, h Handler, maxConns int) error {
+	if maxConns <= 0 {
+		maxConns = maxConcurrentConns
+	}
+	sem := make(chan struct{}, maxConns)
 	for {
 		conn, err := l.Accept()
 		if err != nil {
 			return err
 		}
-		go func() {
-			_ = serveConn(conn, h)
-		}()
+		select {
+		case sem <- struct{}{}:
+			go func() {
+				defer func() { <-sem }()
+				_ = serveConn(conn, h)
+			}()
+		default:
+			_ = conn.Close()
+		}
 	}
 }

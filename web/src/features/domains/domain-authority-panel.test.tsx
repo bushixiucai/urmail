@@ -9,6 +9,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { DomainAuthorityPanel } from "./domain-authority-panel";
 const api = vi.hoisted(() => vi.fn());
 const errorMessage = () => "authority-error";
+const authState = vi.hoisted(() => ({
+  permissions: new Set<string>(["domains:write"]),
+}));
+vi.mock("@/app/auth-context", () => ({
+  useAuth: () => ({
+    hasPermission: (perm: string) => authState.permissions.has(perm),
+  }),
+}));
 vi.mock("@/lib/api/client", () => ({ request: api }));
 vi.mock("@/lib/api/use-api-error-message", () => ({
   useApiErrorMessage: () => errorMessage,
@@ -71,4 +79,26 @@ it("does not offer authoritative changes for delegated DNS", () => {
   );
   expect(view.container.textContent).toBe("");
   expect(api).not.toHaveBeenCalled();
+});
+it("hides authority mutation form when domains:write is absent", async () => {
+  authState.permissions = new Set();
+  api.mockResolvedValue({ phase: "unprepared", ds: [], ready: false });
+  try {
+    render(
+      <DomainAuthorityPanel
+        domain={{
+          id: 7,
+          fqdn: "example.test",
+          mode: "managed",
+          status: "active",
+        }}
+      />,
+    );
+    await screen.findByRole("button", { name: "domain.authority.refresh" });
+    expect(
+      screen.queryByRole("button", { name: "domain.authority.execute" }),
+    ).toBeNull();
+  } finally {
+    authState.permissions = new Set(["domains:write"]);
+  }
 });

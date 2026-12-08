@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -112,8 +113,10 @@ func resolveResourceBaseURL(configured string, r *http.Request) string {
 		if idx := strings.IndexByte(proto, ','); idx >= 0 {
 			proto = strings.TrimSpace(proto[:idx])
 		}
-		if proto != "" {
-			scheme = proto
+		if strings.EqualFold(proto, "https") {
+			scheme = "https"
+		} else if strings.EqualFold(proto, "http") {
+			scheme = "http"
 		}
 	}
 
@@ -122,13 +125,29 @@ func resolveResourceBaseURL(configured string, r *http.Request) string {
 		if idx := strings.IndexByte(host, ','); idx >= 0 {
 			host = strings.TrimSpace(host[:idx])
 		}
+		if !isValidResourceHost(host) {
+			host = ""
+		}
 	}
 	if host == "" {
-		host = strings.TrimSpace(r.Host)
+		if candidate := strings.TrimSpace(r.Host); isValidResourceHost(candidate) {
+			host = candidate
+		}
 	}
 	if host == "" {
 		host = "localhost"
 	}
 
 	return scheme + "://" + host
+}
+
+func isValidResourceHost(host string) bool {
+	if host == "" || strings.ContainsAny(host, " \t\r\n\v\f/\\@?#") {
+		return false
+	}
+	u, err := url.Parse("http://" + host)
+	if err != nil || u.Host != host || u.User != nil || u.Hostname() == "" {
+		return false
+	}
+	return true
 }

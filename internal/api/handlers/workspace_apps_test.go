@@ -707,3 +707,79 @@ func TestWorkspaceAppsHandlerRecentNotes(t *testing.T) {
 		t.Fatalf("expected 2 notes for recent=2, got %d", len(recentResp.Notes))
 	}
 }
+
+func TestWorkspaceAppsNoteSpaceOwnershipAndNoteConflictHTTP(t *testing.T) {
+	st := newStubWorkspaceStore()
+	h := &WorkspaceAppsHandler{Service: workspace.NewService(st)}
+
+	newRouter := func(mailboxID int64, admin bool) *gin.Engine {
+		gin.SetMode(gin.TestMode)
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: mailboxID})
+			if admin {
+				c.Set(middleware.ContextAdminAccess, &middleware.AdminAccess{UserID: 99, IsSuperAdmin: true})
+			}
+			c.Next()
+		})
+		h.RegisterMailboxRoutes(r.Group("/api/v1/mailbox"))
+		return r
+	}
+
+	rOwner := newRouter(10, false)
+	rOther := newRouter(20, false)
+	rAdmin := newRouter(20, true)
+
+	// Owner creates a team note space.
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/mailbox/workspace/note-spaces", bytes.NewBufferString(`{"name":"Team","visibility":"team"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	rOwner.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create space status=%d body=%s", w.Code, w.Body.String())
+	}
+	var spResp struct {
+		Space workspace.NoteSpace `json:"space"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &spResp)
+
+	// Non-owner non-admin cannot PATCH or DELETE the team space.
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPatch, fmt.Sprintf("/api/v1/mailbox/workspace/note-spaces/%d", spResp.Space.ID), bytes.NewBufferString(`{"name":"Hijack"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	rOther.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("non-owner PATCH status=%d; want 403", w.Code)
+	}
+
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodDelete, fmt.Sprintf("/api/v1/mailbox/workspace/note-spaces/%d", spResp.Space.ID), nil)
+	w = httptest.NewRecorder()
+	rOther.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("non-owner DELETE status=%d; want 403", w.Code)
+	}
+
+	// Console admin can PATCH and DELETE the team space.
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPatch, fmt.Sprintf("/api/v1/mailbox/workspace/note-spaces/%d", spResp.Space.ID), bytes.NewBufferString(`{"name":"AdminRenamed"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	rAdmin.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin PATCH status=%d body=%s; want 200", w.Code, w.Body.String())
+	}
+
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodDelete, fmt.Sprintf("/api/v1/mailbox/workspace/note-spaces/%d", spResp.Space.ID), nil)
+	w = httptest.NewRecorder()
+	rAdmin.ServeHTTP(w, req)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("admin DELETE status=%d; want 204", w.Code)
+	}
+
+	// writeWorkspaceError maps ErrConflict to 409 Conflict.
+	w = httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	writeWorkspaceError(c, workspace.ErrConflict)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("writeWorkspaceError(ErrConflict) status=%d; want 409", w.Code)
+	}
+}

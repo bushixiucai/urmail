@@ -115,7 +115,7 @@ func (h *DNSPlanHandler) SaveCredential(c *gin.Context) {
 		}
 	}
 	if proof.AutoVerify && h.Service != nil && h.Service.AfterChange != nil {
-		h.Service.AfterChange()
+		middleware.AfterCommit(c, h.Service.AfterChange)
 	}
 	c.Status(http.StatusNoContent)
 }

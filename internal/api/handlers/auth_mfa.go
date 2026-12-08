@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -39,7 +40,17 @@ const (
 	// mfaRecoveryCodeCount is how many one-time recovery codes are issued
 	// when MFA is enabled.
 	mfaRecoveryCodeCount = 10
+	// mfaPushMaxCount caps push MFA initiations per pending mfa_token.
+	mfaPushMaxCount = 3
+	// mfaPushMinInterval enforces a minimum cooldown between push MFA requests.
+	mfaPushMinInterval = 15 * time.Second
 )
+
+var stepUpAttempts = newLoginLimiter()
+
+func stepUpKey(userID int64) string {
+	return "stepup|" + strconv.FormatInt(userID, 10)
+}
 
 // pendingMFALogin is a first-factor-authenticated login awaiting its second
 // factor.
@@ -52,6 +63,8 @@ type pendingMFALogin struct {
 	LimiterKey        string
 	ExpiresAt         time.Time
 	Attempts          int
+	PushCount         int
+	LastPushAt        time.Time
 }
 
 // mfaTokenStore holds pending MFA logins in memory, keyed by a one-time
@@ -147,6 +160,27 @@ func (s *mfaTokenStore) peek(token string) (pendingMFALogin, bool) {
 		return pendingMFALogin{}, false
 	}
 	return p, true
+}
+
+// allowPush enforces per-token push initiation count and frequency caps.
+func (s *mfaTokenStore) allowPush(token string, maxCount int, minInterval time.Duration) (ok bool, rateLimited bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, exists := s.entries[token]
+	now := s.now()
+	if !exists || !now.Before(p.ExpiresAt) || p.Attempts >= mfaMaxVerifyAttempts {
+		return false, false
+	}
+	if maxCount > 0 && p.PushCount >= maxCount {
+		return false, true
+	}
+	if minInterval > 0 && !p.LastPushAt.IsZero() && now.Before(p.LastPushAt.Add(minInterval)) {
+		return false, true
+	}
+	p.PushCount++
+	p.LastPushAt = now
+	s.entries[token] = p
+	return true, false
 }
 
 // take atomically consumes the token. Every token grants at most one session.
@@ -562,6 +596,21 @@ func (h *AuthHandler) StepUp(c *gin.Context) {
 		return
 	}
 
+	attemptKey := stepUpKey(userID)
+	ipKey := "ip|" + c.ClientIP()
+	reservation, err := stepUpAttempts.BeginAttempt(attemptKey, ipKey, LimiterBudgets{
+		IdentityMaxFailures: mfaDisableMaxFailures,
+		IPMaxFailures:       loginMaxIPFailures,
+		Window:              loginWindow,
+	})
+	if err != nil {
+		c.JSON(http.StatusTooManyRequests, gin.H{
+			"error": gin.H{"code": "AUTH_RATE_LIMITED", "message": "auth.rate_limited"},
+		})
+		return
+	}
+	defer reservation.Discard()
+
 	var authMethod string
 	var mfaRecommended bool
 	if user.MfaEnabled {
@@ -572,6 +621,7 @@ func (h *AuthHandler) StepUp(c *gin.Context) {
 		}
 		secret, err := h.decryptMFA(user.MfaSecret.String)
 		if err != nil || !totp.Validate(code, secret) {
+			reservation.RecordFailure()
 			authError(c, http.StatusUnauthorized, "MFA_INVALID_CODE")
 			return
 		}
@@ -582,12 +632,14 @@ func (h *AuthHandler) StepUp(c *gin.Context) {
 			return
 		}
 		if !panelpassword.Verify(req.Password, user.PasswordHash) {
+			reservation.RecordFailure()
 			authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
 			return
 		}
 		authMethod = "password_fallback"
 		mfaRecommended = true
 	}
+	reservation.CompleteSuccess()
 
 	tok, err := randomHexToken()
 	if err != nil {
@@ -751,6 +803,17 @@ func (h *AuthHandler) PushMFAStart(c *gin.Context) {
 	user, err := h.Store.GetUserByID(authScopeContext(c), pending.UserID)
 	if err != nil {
 		authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
+		return
+	}
+	allowed, rateLimited := pendingMFATokens.allowPush(req.MFAToken, mfaPushMaxCount, mfaPushMinInterval)
+	if !allowed {
+		if rateLimited {
+			c.JSON(http.StatusTooManyRequests, gin.H{
+				"error": gin.H{"code": "AUTH_RATE_LIMITED", "message": "auth.rate_limited"},
+			})
+			return
+		}
+		authError(c, http.StatusBadRequest, "MFA_TOKEN_INVALID")
 		return
 	}
 	ch, plainToken, err := h.Approval.CreateChallenge(c.Request.Context(), "login_mfa", pending.UserID, req.MFAToken, middleware.OriginHost(c.Request.Host), c.ClientIP(), c.Request.UserAgent())

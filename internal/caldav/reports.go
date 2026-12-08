@@ -87,12 +87,15 @@ func (s *Server) propfindCalendar(w http.ResponseWriter, r *http.Request, p appc
 	writeXML(w, http.StatusMultiStatus, b.String())
 }
 
+const maxMultigetHrefs = 500
+
 // reportReq is the parsed body of one REPORT request.
 type reportReq struct {
 	kind       string
 	hrefs      []string
 	token      string
 	limit      int
+	hasLimit   bool
 	props      map[string]bool
 	rangeStart *time.Time
 	rangeEnd   *time.Time
@@ -152,8 +155,11 @@ func parseReport(body io.Reader) reportReq {
 				case "href":
 					req.hrefs = append(req.hrefs, value)
 				case "nresults":
+					req.hasLimit = true
 					if n, cerr := strconv.Atoi(value); cerr == nil {
 						req.limit = n
+					} else {
+						req.limit = 0
 					}
 				}
 				capture = false
@@ -220,6 +226,10 @@ func response404(b *strings.Builder, href string) {
 
 // calendarMultiget returns the named resources with data or 404 each.
 func (s *Server) calendarMultiget(w http.ResponseWriter, r *http.Request, p appcollab.Principal, req reportReq) {
+	if len(req.hrefs) > maxMultigetHrefs {
+		http.Error(w, "too many hrefs", http.StatusBadRequest)
+		return
+	}
 	var b strings.Builder
 	b.WriteString(xmlHeader)
 	b.WriteString(`<D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">` + "\n")
@@ -258,6 +268,10 @@ type syncResult struct {
 // resource id, and deduplication by href keeps only the newest change
 // per resource.
 func (s *Server) syncCollection(w http.ResponseWriter, r *http.Request, p appcollab.Principal, req reportReq) {
+	if req.hasLimit && req.limit <= 0 {
+		http.Error(w, "invalid nresults", http.StatusBadRequest)
+		return
+	}
 	epoch := int64(1)
 	if source, found := s.Store.(interface {
 		RestoreEpoch(context.Context) (int64, error)

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"net/smtp"
 	"strings"
 	"testing"
 	"time"
@@ -730,5 +731,170 @@ func TestMailIMAPFetchHeadersBeforeUnix(t *testing.T) {
 	}
 	if resp.Total != 10789 {
 		t.Fatalf("expected Total=10789, got %d", resp.Total)
+	}
+}
+
+func TestQuoteHostIMAPStringRejectsControlChars(t *testing.T) {
+	q, err := quoteHostIMAPString(`INBOX\"test`)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if q != `"INBOX\\\"test"` {
+		t.Fatalf("unexpected quoted output: %s", q)
+	}
+
+	for _, bad := range []string{"foo\rbar", "foo\nbar", "foo\x00bar", "INBOX\r\nLOGOUT"} {
+		if _, err := quoteHostIMAPString(bad); err == nil {
+			t.Fatalf("expected error for control char in %q", bad)
+		}
+	}
+}
+
+func TestIMAPLiteralAndResponseSizeCaps(t *testing.T) {
+	// Case 1: literal larger than maxIMAPLiteralBytes must be rejected before allocating.
+	c1, s1 := net.Pipe()
+	go func() {
+		defer func() { _ = s1.Close() }()
+		r := bufio.NewReader(s1)
+		_, _ = r.ReadString('\n')
+		_, _ = fmt.Fprintf(s1, "* 1 FETCH (BODY[] {%d}\r\n", maxIMAPLiteralBytes+1)
+	}()
+	ic1 := newHostIMAPConn(c1, 2*time.Second)
+	_, err := ic1.cmd("UID FETCH 1 BODY.PEEK[]")
+	_ = ic1.Close()
+	if err == nil || !strings.Contains(err.Error(), "literal too large") {
+		t.Fatalf("expected literal too large error, got: %v", err)
+	}
+
+	// Case 2: cumulative response bytes larger than maxIMAPResponseBytes must be rejected.
+	c2, s2 := net.Pipe()
+	go func() {
+		defer func() { _ = s2.Close() }()
+		r := bufio.NewReader(s2)
+		_, _ = r.ReadString('\n')
+		// Two 16 MiB literals + line overhead exceeds 32 MiB maxIMAPResponseBytes.
+		chunk := strings.Repeat("A", 16<<20)
+		_, _ = fmt.Fprintf(s2, "* 1 FETCH (BODY[1] {%d}\r\n%s\r\n", len(chunk), chunk)
+		_, _ = fmt.Fprintf(s2, "* 2 FETCH (BODY[2] {%d}\r\n", len(chunk))
+	}()
+	ic2 := newHostIMAPConn(c2, 5*time.Second)
+	_, err = ic2.cmd("UID FETCH 1,2 BODY.PEEK[]")
+	_ = ic2.Close()
+	if err == nil || !strings.Contains(err.Error(), "exceeded limit") {
+		t.Fatalf("expected response exceeded limit error, got: %v", err)
+	}
+}
+
+func TestSTARTTLSFailClosedAndXOAuth2RequiresTLS(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. hostSMTPXOAuth2Auth.Start must reject non-TLS connections.
+	auth := &hostSMTPXOAuth2Auth{user: "alice@example.com", token: "tok"}
+	if _, _, err := auth.Start(nil); err == nil {
+		t.Fatal("expected error when ServerInfo is nil")
+	}
+	if _, _, err := auth.Start(&smtp.ServerInfo{TLS: false}); err == nil {
+		t.Fatal("expected error when ServerInfo.TLS is false")
+	}
+	if mech, ir, err := auth.Start(&smtp.ServerInfo{TLS: true}); err != nil || mech != "XOAUTH2" || len(ir) == 0 {
+		t.Fatalf("expected XOAUTH2 success with TLS=true, got mech=%q len=%d err=%v", mech, len(ir), err)
+	}
+
+	// 2. SMTP starttls must fail closed when server does not advertise STARTTLS.
+	smtpEnv := &HostEnv{
+		ApprovedHosts:            []string{"smtp.example.com"},
+		ApprovedHostCapabilities: []string{"net:imap_smtp@1"},
+		SSRFGuard: &ssrf.Guard{
+			LookupIP: func(_ context.Context, _, _ string) ([]net.IP, error) {
+				return []net.IP{net.ParseIP("93.184.216.34")}, nil
+			},
+		},
+		MailDialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			c, s := net.Pipe()
+			go func(conn net.Conn) {
+				defer func() { _ = conn.Close() }()
+				r := bufio.NewReader(conn)
+				_, _ = fmt.Fprintf(conn, "220 smtp.example.com ESMTP\r\n")
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					upper := strings.ToUpper(strings.TrimSpace(line))
+					switch {
+					case strings.HasPrefix(upper, "EHLO "):
+						_, _ = fmt.Fprintf(conn, "250-smtp.example.com\r\n250 AUTH PLAIN\r\n")
+					case strings.HasPrefix(upper, "QUIT"):
+						_, _ = fmt.Fprintf(conn, "221 Bye\r\n")
+						return
+					default:
+						_, _ = fmt.Fprintf(conn, "500 unexpected\r\n")
+					}
+				}
+			}(s)
+			return c, nil
+		},
+	}
+	smtpRaw, _ := json.Marshal(plugingo.SMTPSendRequest{
+		Host:          "smtp.example.com",
+		Port:          587,
+		TLSMode:       "starttls",
+		Username:      "alice@example.com",
+		Password:      "pw",
+		From:          "alice@example.com",
+		To:            []string{"bob@example.com"},
+		RawMessageB64: base64.StdEncoding.EncodeToString([]byte("Subject: hi\r\n\r\nhello")),
+	})
+	smtpResp := smtpEnv.handleMailSMTPSend(ctx, smtpRaw)
+	if smtpResp.OK || !strings.Contains(smtpResp.Error, "does not advertise STARTTLS") {
+		t.Fatalf("expected SMTP STARTTLS fail-closed error, got %+v", smtpResp)
+	}
+
+	// 3. IMAP starttls must fail closed when server does not advertise STARTTLS.
+	imapEnv := &HostEnv{
+		ApprovedHosts:            []string{"imap.example.com"},
+		ApprovedHostCapabilities: []string{"net:imap_smtp@1"},
+		SSRFGuard: &ssrf.Guard{
+			LookupIP: func(_ context.Context, _, _ string) ([]net.IP, error) {
+				return []net.IP{net.ParseIP("93.184.216.34")}, nil
+			},
+		},
+		MailDialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			c, s := net.Pipe()
+			go func(conn net.Conn) {
+				defer func() { _ = conn.Close() }()
+				r := bufio.NewReader(conn)
+				_, _ = fmt.Fprintf(conn, "* OK Mock IMAP Ready\r\n")
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					parts := strings.SplitN(strings.TrimRight(line, "\r\n"), " ", 2)
+					if len(parts) < 2 {
+						continue
+					}
+					tag, cmd := parts[0], strings.ToUpper(parts[1])
+					if cmd == "CAPABILITY" {
+						_, _ = fmt.Fprintf(conn, "* CAPABILITY IMAP4rev1 AUTH=PLAIN\r\n%s OK CAPABILITY\r\n", tag)
+					} else {
+						_, _ = fmt.Fprintf(conn, "%s OK\r\n", tag)
+					}
+				}
+			}(s)
+			return c, nil
+		},
+	}
+	imapRaw, _ := json.Marshal(plugingo.IMAPOpRequest{
+		Host:     "imap.example.com",
+		Port:     143,
+		TLSMode:  "starttls",
+		Username: "alice@example.com",
+		Password: "pw",
+		Op:       "list_folders",
+	})
+	imapResp := imapEnv.handleMailIMAPOp(ctx, imapRaw)
+	if imapResp.OK || !strings.Contains(imapResp.Error, "does not advertise STARTTLS") {
+		t.Fatalf("expected IMAP STARTTLS fail-closed error, got %+v", imapResp)
 	}
 }

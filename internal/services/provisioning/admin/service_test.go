@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -586,7 +587,8 @@ func TestSelectedDomainScopeEnforcement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateAlias al1: %v", err)
 	}
-	if _, err := svc.CreateAlias(ctx, fullAdmin, CreateAliasInput{TenantID: ten.ID, DomainID: d2.ID, LocalPart: "s2", Target: "a2@d2.example", Kind: AliasKindAlias, Active: true}); err != nil {
+	al2, err := svc.CreateAlias(ctx, fullAdmin, CreateAliasInput{TenantID: ten.ID, DomainID: d2.ID, LocalPart: "s2", Target: "a2@d2.example", Kind: AliasKindAlias, Active: true})
+	if err != nil {
 		t.Fatalf("CreateAlias al2: %v", err)
 	}
 
@@ -635,6 +637,12 @@ func TestSelectedDomainScopeEnforcement(t *testing.T) {
 	if _, err := svc.UpdateMailbox(ctx, scoped, UpdateMailboxInput{TenantID: ten.ID, MailboxID: m2.ID, DisplayName: &newName, ETag: m2.ETag}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("UpdateMailbox out-of-scope err = %v, want ErrForbidden", err)
 	}
+	if err := svc.DeleteMailbox(ctx, scoped, ten.ID, m2.ID); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("DeleteMailbox out-of-scope err = %v, want ErrForbidden", err)
+	}
+	if err := svc.DeleteAlias(ctx, scoped, ten.ID, al2.ID); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("DeleteAlias out-of-scope err = %v, want ErrForbidden", err)
+	}
 
 	// In-scope domain operations succeed.
 	if _, err := svc.VerifyDomain(ctx, scoped, VerifyDomainInput{TenantID: ten.ID, DomainID: d1.ID}); err != nil {
@@ -645,5 +653,69 @@ func TestSelectedDomainScopeEnforcement(t *testing.T) {
 	}
 	if _, err := svc.CreateAlias(ctx, scoped, CreateAliasInput{TenantID: ten.ID, DomainID: d1.ID, LocalPart: "inscope-al", Target: "a1@d1.example", Kind: AliasKindAlias}); err != nil {
 		t.Fatalf("CreateAlias in-scope failed: %v", err)
+	}
+	if err := svc.DeleteMailbox(ctx, scoped, ten.ID, m1.ID); err != nil {
+		t.Fatalf("DeleteMailbox in-scope failed: %v", err)
+	}
+	if err := svc.DeleteAlias(ctx, scoped, ten.ID, al1.ID); err != nil {
+		t.Fatalf("DeleteAlias in-scope failed: %v", err)
+	}
+}
+
+func TestVerifyDomainFailsClosedWithoutVerifier(t *testing.T) {
+	ctx := context.Background()
+	svc, err := New(newMemStore())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	plat := platformPrincipal(ScopeTenantsWrite)
+	ten, err := svc.CreateTenant(ctx, plat, CreateTenantInput{BrandID: 1, Name: "Corp", Slug: "corp-noverify", QuotaBytes: 10000})
+	if err != nil {
+		t.Fatalf("CreateTenant: %v", err)
+	}
+	tp := tenantPrincipal(ten.ID, ScopeDomainsWrite)
+	dom, err := svc.CreateDomain(ctx, tp, CreateDomainInput{TenantID: ten.ID, FQDN: "noverify.example"})
+	if err != nil {
+		t.Fatalf("CreateDomain: %v", err)
+	}
+	if _, err := svc.VerifyDomain(ctx, tp, VerifyDomainInput{TenantID: ten.ID, DomainID: dom.ID}); !errors.Is(err, ErrDNSVerifierNotConfigured) {
+		t.Fatalf("VerifyDomain without verifier err = %v, want ErrDNSVerifierNotConfigured", err)
+	}
+}
+
+func TestCreateDomainTokenAndNormalization(t *testing.T) {
+	ctx := context.Background()
+	svc, err := New(newMemStore(), WithDNSVerifier(stubDNSVerifier{ok: true}))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	plat := platformPrincipal(ScopeTenantsWrite)
+	ten, err := svc.CreateTenant(ctx, plat, CreateTenantInput{BrandID: 1, Name: "Corp", Slug: "corp-norm", QuotaBytes: 10000})
+	if err != nil {
+		t.Fatalf("CreateTenant: %v", err)
+	}
+	tp := tenantPrincipal(ten.ID, ScopeDomainsWrite)
+
+	d1, err := svc.CreateDomain(ctx, tp, CreateDomainInput{TenantID: ten.ID, FQDN: "  EXAMPLE.COM. "})
+	if err != nil {
+		t.Fatalf("CreateDomain d1: %v", err)
+	}
+	if d1.FQDN != "example.com" {
+		t.Fatalf("normalized FQDN = %q, want %q", d1.FQDN, "example.com")
+	}
+	if !strings.HasPrefix(d1.VerificationToken, "urmail-verify=") || len(d1.VerificationToken) != len("urmail-verify=")+32 {
+		t.Fatalf("unexpected verification token format: %q", d1.VerificationToken)
+	}
+
+	d2, err := svc.CreateDomain(ctx, tp, CreateDomainInput{TenantID: ten.ID, FQDN: "example.org"})
+	if err != nil {
+		t.Fatalf("CreateDomain d2: %v", err)
+	}
+	if d1.VerificationToken == d2.VerificationToken {
+		t.Fatalf("expected distinct CSPRNG verification tokens, got %q", d1.VerificationToken)
+	}
+
+	if _, err := svc.CreateDomain(ctx, tp, CreateDomainInput{TenantID: ten.ID, FQDN: "invalid domain!"}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for invalid domain, got %v", err)
 	}
 }

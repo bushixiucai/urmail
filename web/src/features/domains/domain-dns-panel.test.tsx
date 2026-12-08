@@ -11,6 +11,12 @@ const state = vi.hoisted(() => ({
   request: vi.fn(),
   error: () => "safe-error",
   t: (key: string) => key,
+  permissions: new Set<string>(["domains:write"]),
+}));
+vi.mock("@/app/auth-context", () => ({
+  useAuth: () => ({
+    hasPermission: (perm: string) => state.permissions.has(perm),
+  }),
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: state.t }) }));
 vi.mock("@/lib/api/use-api-error-message", () => ({
@@ -158,5 +164,23 @@ describe("explicit DNS execution boundaries", () => {
     });
     await Promise.resolve();
     expect(screen.queryByText("foreign.example.test")).toBeNull();
+  });
+
+  it("hides DNS write controls when domains:write is absent", async () => {
+    state.permissions = new Set();
+    state.request.mockImplementation(async (path: string) => {
+      if (path.endsWith("/plans")) return { plans: [draft] };
+      if (path.endsWith("/credentials")) return { credentials: [] };
+      return { tasks: [] };
+    });
+    try {
+      render(<DomainDNSPanel domain={domain} />);
+      await screen.findByText("page.dns.state.draft");
+      expect(screen.queryByText("page.dns.confirm")).toBeNull();
+      expect(screen.queryByText("page.dns.probe_save")).toBeNull();
+      expect(screen.queryByText("page.dns.preview_only")).toBeNull();
+    } finally {
+      state.permissions = new Set(["domains:write"]);
+    }
   });
 });

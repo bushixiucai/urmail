@@ -28,11 +28,14 @@ import (
 )
 
 type stubUnifiedMailboxAuth struct {
-	tenantID  int64
-	mailboxID int64
-	address   string
-	hash      string
-	err       error
+	tenantID      int64
+	mailboxID     int64
+	address       string
+	hash          string
+	err           error
+	mfaEnabled    bool
+	mfaSecret     pgtype.Text
+	mfaStateErr   error
 }
 
 func (s *stubUnifiedMailboxAuth) Lookup(_ context.Context, addr string) (int64, int64, string, string, error) {
@@ -45,9 +48,27 @@ func (s *stubUnifiedMailboxAuth) Lookup(_ context.Context, addr string) (int64, 
 	return s.tenantID, s.mailboxID, s.address, s.hash, nil
 }
 
+func (s *stubUnifiedMailboxAuth) MailboxMFAState(_ context.Context, _, _ int64) (store.PlatformGetMailboxMFAStateRow, error) {
+	if s.mfaStateErr != nil {
+		return store.PlatformGetMailboxMFAStateRow{}, s.mfaStateErr
+	}
+	return store.PlatformGetMailboxMFAStateRow{
+		MfaEnabled: s.mfaEnabled,
+		MfaSecret:  s.mfaSecret,
+	}, nil
+}
+
 type stubUnifiedMailboxSessions struct {
-	created int
-	revoked []string
+	created           int
+	revoked           []string
+	brandMatchAllowed *bool
+}
+
+func (s *stubUnifiedMailboxSessions) BrandTenantMatches(_ context.Context, _, _ int64) bool {
+	if s.brandMatchAllowed != nil {
+		return *s.brandMatchAllowed
+	}
+	return true
 }
 
 func (s *stubUnifiedMailboxSessions) Create(_ context.Context, tokenHash, address, _ string, _ bool) (webmail.Session, error) {
@@ -228,11 +249,12 @@ func TestUnifiedLogin(t *testing.T) {
 				20: {UserID: 5, MailboxID: 20, RolePreset: rbac.PresetSuperAdmin, IsSuperAdmin: true, Permissions: rbac.AllPermissions(), DomainScope: rbac.DomainScopeAll},
 			},
 		}
+		sessions := &stubUnifiedMailboxSessions{}
 		h := &UnifiedAuthHandler{
 			Auth: &AuthHandler{Store: authStore, AdminStore: adminStore},
 			Mailbox: &MailboxNativeHandler{
 				Auth:     &stubUnifiedMailboxAuth{tenantID: 1, mailboxID: 20, address: "admin@example.com", hash: mboxHash},
-				Sessions: &stubUnifiedMailboxSessions{},
+				Sessions: sessions,
 				Vault:    webmail.NewMemoryVault(),
 			},
 			AdminStore: adminStore,
@@ -240,7 +262,7 @@ func TestUnifiedLogin(t *testing.T) {
 		r := gin.New()
 		h.RegisterRoutes(r)
 
-		// Without TOTP -> mfa_challenge_required
+		// Without TOTP -> mfa_challenge_required, NO workspace session issued
 		body1, _ := json.Marshal(map[string]string{
 			"email":    "admin@example.com",
 			"password": "correct-horse-battery",
@@ -257,8 +279,21 @@ func TestUnifiedLogin(t *testing.T) {
 		if resp1["is_admin"] != true || resp1["mfa_challenge_required"] != true || resp1["console_allowed"] != false {
 			t.Fatalf("expected mfa_challenge_required, got %v", resp1)
 		}
+		if sessions.created != 0 {
+			t.Fatalf("expected 0 mailbox sessions before MFA completes, got %d", sessions.created)
+		}
+		if _, hasToken := resp1["mailbox_token"]; hasToken {
+			t.Fatalf("expected no mailbox_token before MFA completes, got %v", resp1)
+		}
+		for _, ck := range w1.Result().Cookies() {
+			if ck.Name == middleware.MailboxSessionCookieHost || ck.Name == middleware.MailboxSessionCookieFallback {
+				if ck.Value != "" && ck.MaxAge >= 0 {
+					t.Fatalf("expected no mailbox session cookie before MFA completes, got %+v", ck)
+				}
+			}
+		}
 
-		// With valid TOTP -> console_allowed
+		// With valid TOTP -> console_allowed and workspace session issued
 		code, err := totp.GenerateCode(totpKey.Secret(), time.Now())
 		if err != nil {
 			t.Fatalf("generate totp code: %v", err)
@@ -277,8 +312,142 @@ func TestUnifiedLogin(t *testing.T) {
 		}
 		var resp2 map[string]any
 		_ = json.Unmarshal(w2.Body.Bytes(), &resp2)
-		if resp2["console_allowed"] != true || len(authStore.mfaVerified) != 1 {
-			t.Fatalf("expected console_allowed=true and MFA-verified session, got %v", resp2)
+		if resp2["console_allowed"] != true || len(authStore.mfaVerified) != 1 || sessions.created != 1 {
+			t.Fatalf("expected console_allowed=true, MFA-verified session, and 1 mailbox session, got resp=%v created=%d", resp2, sessions.created)
+		}
+	})
+
+	t.Run("mailbox MFA enabled blocks workspace session until valid TOTP", func(t *testing.T) {
+		sessions := &stubUnifiedMailboxSessions{}
+		h := &UnifiedAuthHandler{
+			Mailbox: &MailboxNativeHandler{
+				Auth: &stubUnifiedMailboxAuth{
+					tenantID:   1,
+					mailboxID:  30,
+					address:    "mfa-member@example.com",
+					hash:       mboxHash,
+					mfaEnabled: true,
+					mfaSecret:  pgtype.Text{String: totpKey.Secret(), Valid: true},
+				},
+				Sessions: sessions,
+				Vault:    webmail.NewMemoryVault(),
+			},
+			AdminStore: &stubUnifiedAdminStore{},
+		}
+		r := gin.New()
+		h.RegisterRoutes(r)
+
+		// Password-only -> mfa_challenge_required, NO workspace session
+		body1, _ := json.Marshal(map[string]string{
+			"email":    "mfa-member@example.com",
+			"password": "correct-horse-battery",
+		})
+		req1 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/unified-login", bytes.NewReader(body1))
+		req1.Header.Set("Content-Type", "application/json")
+		w1 := httptest.NewRecorder()
+		r.ServeHTTP(w1, req1)
+		if w1.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", w1.Code, w1.Body.String())
+		}
+		var resp1 map[string]any
+		_ = json.Unmarshal(w1.Body.Bytes(), &resp1)
+		if resp1["mfa_challenge_required"] != true {
+			t.Fatalf("expected mfa_challenge_required=true, got %v", resp1)
+		}
+		if sessions.created != 0 {
+			t.Fatalf("expected 0 mailbox sessions on password-only login with mailbox MFA, got %d", sessions.created)
+		}
+		if _, hasToken := resp1["mailbox_token"]; hasToken {
+			t.Fatalf("expected no mailbox_token on password-only login with mailbox MFA, got %v", resp1)
+		}
+
+		// Invalid TOTP -> 401 MFA_INVALID_CODE, NO workspace session
+		bodyBad, _ := json.Marshal(map[string]string{
+			"email":     "mfa-member@example.com",
+			"password":  "correct-horse-battery",
+			"totp_code": "000000",
+		})
+		reqBad := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/unified-login", bytes.NewReader(bodyBad))
+		reqBad.Header.Set("Content-Type", "application/json")
+		wBad := httptest.NewRecorder()
+		r.ServeHTTP(wBad, reqBad)
+		if wBad.Code != http.StatusUnauthorized || sessions.created != 0 {
+			t.Fatalf("expected 401 and 0 sessions on invalid TOTP, got %d created=%d", wBad.Code, sessions.created)
+		}
+
+		// Valid TOTP -> 200 and workspace session issued
+		code, err := totp.GenerateCode(totpKey.Secret(), time.Now())
+		if err != nil {
+			t.Fatalf("generate totp code: %v", err)
+		}
+		body2, _ := json.Marshal(map[string]string{
+			"email":     "mfa-member@example.com",
+			"password":  "correct-horse-battery",
+			"totp_code": code,
+		})
+		req2 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/unified-login", bytes.NewReader(body2))
+		req2.Header.Set("Content-Type", "application/json")
+		w2 := httptest.NewRecorder()
+		r.ServeHTTP(w2, req2)
+		if w2.Code != http.StatusOK || sessions.created != 1 {
+			t.Fatalf("expected 200 and 1 session on valid TOTP, got %d created=%d body=%s", w2.Code, sessions.created, w2.Body.String())
+		}
+	})
+
+	t.Run("brand tenant mismatch and loginAttempts lockout block login", func(t *testing.T) {
+		origLoginAttempts := loginAttempts
+		loginAttempts = newLoginLimiter()
+		t.Cleanup(func() { loginAttempts = origLoginAttempts })
+
+		brandFalse := false
+		sessions := &stubUnifiedMailboxSessions{brandMatchAllowed: &brandFalse}
+		h := &UnifiedAuthHandler{
+			Mailbox: &MailboxNativeHandler{
+				Auth:     &stubUnifiedMailboxAuth{tenantID: 1, mailboxID: 10, address: "brand@example.com", hash: mboxHash},
+				Sessions: sessions,
+				Vault:    webmail.NewMemoryVault(),
+			},
+			AdminStore: &stubUnifiedAdminStore{},
+		}
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			c.Set(middleware.ContextBrandID, int64(99))
+			c.Next()
+		})
+		h.RegisterRoutes(r)
+
+		body, _ := json.Marshal(map[string]string{
+			"email":    "brand@example.com",
+			"password": "correct-horse-battery",
+		})
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/unified-login", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden || sessions.created != 0 {
+			t.Fatalf("expected 403 BRAND_HOST_TENANT_MISMATCH and 0 sessions, got %d (%s)", w.Code, w.Body.String())
+		}
+
+		// Repeated bad passwords trigger loginAttempts 429 RATE_LIMITED
+		sessions.brandMatchAllowed = nil
+		badBody, _ := json.Marshal(map[string]string{
+			"email":    "brand@example.com",
+			"password": "wrong-password",
+		})
+		var lastCode int
+		for i := 0; i < 10; i++ {
+			reqFail := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/unified-login", bytes.NewReader(badBody))
+			reqFail.Header.Set("Content-Type", "application/json")
+			reqFail.RemoteAddr = "198.51.100.77:12345"
+			wFail := httptest.NewRecorder()
+			r.ServeHTTP(wFail, reqFail)
+			lastCode = wFail.Code
+			if lastCode == http.StatusTooManyRequests {
+				break
+			}
+		}
+		if lastCode != http.StatusTooManyRequests {
+			t.Fatalf("expected 429 RATE_LIMITED after repeated failures, got %d", lastCode)
 		}
 	})
 

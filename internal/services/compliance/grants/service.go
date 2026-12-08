@@ -63,6 +63,10 @@ type Authorizer interface {
 	AuthorizeRead(ctx context.Context, tenantID, targetMailboxID, actorUserID int64, resource string) (*Grant, error)
 }
 
+type transactionalStore interface {
+	CreateGrantAndAudit(ctx context.Context, g Grant, entry AuditEntry) (Grant, error)
+	RevokeGrantAndAudit(ctx context.Context, tenantID, grantID int64, revokedAt time.Time, entry AuditEntry) error
+}
 // Store abstracts persistence for compliance grants and append-only audit logs.
 type Store interface {
 	CreateGrant(ctx context.Context, g Grant) (Grant, error)
@@ -105,7 +109,7 @@ func (s *Service) RequestAndApprove(ctx context.Context, params RequestAndApprov
 		return Grant{}, fmt.Errorf("%w: expires_at must be in the future", ErrInvalidInput)
 	}
 
-	created, err := s.store.CreateGrant(ctx, Grant{
+	grant := Grant{
 		TenantID:         params.TenantID,
 		TargetMailboxID:  params.TargetMailboxID,
 		GrantedToUserID:  params.GrantedToUserID,
@@ -113,14 +117,9 @@ func (s *Service) RequestAndApprove(ctx context.Context, params RequestAndApprov
 		Reason:           reason,
 		ExpiresAt:        params.ExpiresAt.UTC(),
 		CreatedAt:        now,
-	})
-	if err != nil {
-		return Grant{}, err
 	}
-
-	if err := s.store.AppendAudit(ctx, AuditEntry{
+	audit := AuditEntry{
 		TenantID:        params.TenantID,
-		GrantID:         created.ID,
 		TargetMailboxID: params.TargetMailboxID,
 		ActorUserID:     params.ApprovedByUserID,
 		Action:          "grant.approved",
@@ -128,7 +127,17 @@ func (s *Service) RequestAndApprove(ctx context.Context, params RequestAndApprov
 		Allowed:         true,
 		Reason:          reason,
 		CreatedAt:       now,
-	}); err != nil {
+	}
+	if txStore, ok := s.store.(transactionalStore); ok {
+		return txStore.CreateGrantAndAudit(ctx, grant, audit)
+	}
+
+	created, err := s.store.CreateGrant(ctx, grant)
+	if err != nil {
+		return Grant{}, err
+	}
+	audit.GrantID = created.ID
+	if err := s.store.AppendAudit(ctx, audit); err != nil {
 		return Grant{}, fmt.Errorf("%w: %w", ErrAuditFailed, err)
 	}
 
@@ -141,10 +150,7 @@ func (s *Service) Revoke(ctx context.Context, tenantID, grantID, actorUserID int
 		return fmt.Errorf("%w: tenant, grant, and actor IDs must be positive", ErrInvalidInput)
 	}
 	now := s.now().UTC()
-	if err := s.store.RevokeGrant(ctx, tenantID, grantID, now); err != nil {
-		return err
-	}
-	if err := s.store.AppendAudit(ctx, AuditEntry{
+	audit := AuditEntry{
 		TenantID:    tenantID,
 		GrantID:     grantID,
 		ActorUserID: actorUserID,
@@ -153,7 +159,14 @@ func (s *Service) Revoke(ctx context.Context, tenantID, grantID, actorUserID int
 		Allowed:     true,
 		Reason:      strings.TrimSpace(reason),
 		CreatedAt:   now,
-	}); err != nil {
+	}
+	if txStore, ok := s.store.(transactionalStore); ok {
+		return txStore.RevokeGrantAndAudit(ctx, tenantID, grantID, now, audit)
+	}
+	if err := s.store.RevokeGrant(ctx, tenantID, grantID, now); err != nil {
+		return err
+	}
+	if err := s.store.AppendAudit(ctx, audit); err != nil {
 		return fmt.Errorf("%w: %w", ErrAuditFailed, err)
 	}
 	return nil

@@ -92,6 +92,8 @@ func writeWorkspaceError(c *gin.Context, err error) {
 		authError(c, http.StatusForbidden, "FORBIDDEN")
 	case errors.Is(err, workspace.ErrNotFound):
 		authError(c, http.StatusNotFound, "NOT_FOUND")
+	case errors.Is(err, workspace.ErrConflict):
+		authError(c, http.StatusConflict, "CONFLICT")
 	case errors.Is(err, workspace.ErrAttachmentTooLarge):
 		authError(c, http.StatusRequestEntityTooLarge, "ATTACHMENT_TOO_LARGE")
 	case errors.Is(err, workspace.ErrUnsupportedAttachment):
@@ -425,7 +427,9 @@ func (h *WorkspaceAppsHandler) UpdateNoteSpace(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	space, err := svc.UpdateNoteSpace(c.Request.Context(), sess.TenantID, sess.MailboxID, spaceID, workspace.UpdateNoteSpaceInput{
+	access := middleware.GetAdminAccess(c)
+	isAdmin := access != nil && access.UserID > 0
+	space, err := svc.UpdateNoteSpace(c.Request.Context(), sess.TenantID, sess.MailboxID, spaceID, isAdmin, workspace.UpdateNoteSpaceInput{
 		Name: req.Name,
 	})
 	if err != nil {
@@ -451,7 +455,9 @@ func (h *WorkspaceAppsHandler) DeleteNoteSpace(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	if err := svc.DeleteNoteSpace(c.Request.Context(), sess.TenantID, sess.MailboxID, spaceID); err != nil {
+	access := middleware.GetAdminAccess(c)
+	isAdmin := access != nil && access.UserID > 0
+	if err := svc.DeleteNoteSpace(c.Request.Context(), sess.TenantID, sess.MailboxID, spaceID, isAdmin); err != nil {
 		writeWorkspaceError(c, err)
 		return
 	}

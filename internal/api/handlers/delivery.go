@@ -166,14 +166,10 @@ func (h *DeliveryHandler) QueueForTenant(c *gin.Context) {
 	c.JSON(http.StatusOK, snapshot)
 }
 
-func filterQueueByDomainScope(c *gin.Context, platform *store.Queries, tenantID int64, entries []agentd.QueueEntry) []agentd.QueueEntry {
-	access := middleware.GetAdminAccess(c)
-	if access == nil || access.IsSuperAdmin || access.DomainScope != rbac.DomainScopeSelected || platform == nil {
-		return entries
-	}
+func allowedQueueDomainFQDNs(c *gin.Context, platform *store.Queries, tenantID int64) (map[string]struct{}, error) {
 	domains, err := platform.ListDomainsByTenant(platformCtx(c), tenantID)
 	if err != nil {
-		return []agentd.QueueEntry{}
+		return nil, err
 	}
 	allowedFQDNs := make(map[string]struct{})
 	for _, d := range domains {
@@ -181,23 +177,36 @@ func filterQueueByDomainScope(c *gin.Context, platform *store.Queries, tenantID 
 			allowedFQDNs[strings.ToLower(d.Fqdn)] = struct{}{}
 		}
 	}
-	addrInScope := func(addr string) bool {
-		at := strings.LastIndexByte(addr, '@')
-		if at < 0 {
-			return false
-		}
-		_, ok := allowedFQDNs[strings.ToLower(addr[at+1:])]
-		return ok
+	return allowedFQDNs, nil
+}
+
+func addrInFQDNSet(addr string, allowedFQDNs map[string]struct{}) bool {
+	at := strings.LastIndexByte(addr, '@')
+	if at < 0 {
+		return false
+	}
+	_, ok := allowedFQDNs[strings.ToLower(addr[at+1:])]
+	return ok
+}
+
+func filterQueueByDomainScope(c *gin.Context, platform *store.Queries, tenantID int64, entries []agentd.QueueEntry) []agentd.QueueEntry {
+	access := middleware.GetAdminAccess(c)
+	if access == nil || access.IsSuperAdmin || access.DomainScope != rbac.DomainScopeSelected || platform == nil {
+		return entries
+	}
+	allowedFQDNs, err := allowedQueueDomainFQDNs(c, platform, tenantID)
+	if err != nil {
+		return []agentd.QueueEntry{}
 	}
 	filtered := make([]agentd.QueueEntry, 0, len(entries))
 	for _, entry := range entries {
-		if addrInScope(entry.Sender) {
+		if addrInFQDNSet(entry.Sender, allowedFQDNs) {
 			filtered = append(filtered, entry)
 			continue
 		}
 		var rcpts []agentd.QueueRecipient
 		for _, r := range entry.Recipients {
-			if addrInScope(r.Address) {
+			if addrInFQDNSet(r.Address, allowedFQDNs) {
 				rcpts = append(rcpts, r)
 			}
 		}
@@ -302,7 +311,7 @@ func (h *DeliveryHandler) DeleteQueueEntry(c *gin.Context) {
 	}
 	access := middleware.GetAdminAccess(c)
 	if access != nil && !access.IsSuperAdmin && access.DomainScope == rbac.DomainScopeSelected {
-		if !h.queueEntryInScope(c, tenantID, queueID) {
+		if !h.queueEntryDeletableInScope(c, tenantID, queueID) {
 			return
 		}
 	}
@@ -338,6 +347,75 @@ func (h *DeliveryHandler) queueEntryInScope(c *gin.Context, tenantID int64, queu
 	visible := filterQueueByDomainScope(c, h.Platform, tenantID, snap.Entries)
 	for _, entry := range visible {
 		if entry.QueueID == queueID {
+			return true
+		}
+	}
+	authError(c, http.StatusForbidden, "DOMAIN_SCOPE_FORBIDDEN")
+	return false
+}
+
+// queueEntryDeletableInScope enforces stricter ownership for destructive queue
+// deletion: either verified authenticated sender ownership in an allowed domain,
+// or every envelope recipient belonging to the admin's allowed domains.
+func (h *DeliveryHandler) queueEntryDeletableInScope(c *gin.Context, tenantID int64, queueID string) bool {
+	if h.Queue == nil || h.Platform == nil {
+		authError(c, http.StatusServiceUnavailable, "QUEUE_UNAVAILABLE")
+		return false
+	}
+	snap, err := h.Queue.QueueSnapshot(c.Request.Context())
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "QUEUE_UNAVAILABLE")
+		return false
+	}
+	var target *agentd.QueueEntry
+	for i := range snap.Entries {
+		if snap.Entries[i].QueueID == queueID {
+			target = &snap.Entries[i]
+			break
+		}
+	}
+	if target == nil {
+		authError(c, http.StatusForbidden, "DOMAIN_SCOPE_FORBIDDEN")
+		return false
+	}
+	allowedFQDNs, err := allowedQueueDomainFQDNs(c, h.Platform, tenantID)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "QUEUE_UNAVAILABLE")
+		return false
+	}
+	owner, ownerErr := h.Platform.PlatformQueueAuthenticatedTenant(c.Request.Context(), store.PlatformQueueAuthenticatedTenantParams{
+		Stream:   h.Stream,
+		Instance: h.Stream + "/postfix",
+		QueueID:  target.QueueID,
+		Column4:  timeutil.Micro(time.Unix(target.ArrivalTime, 0)),
+	})
+	if ownerErr != nil && !errors.Is(ownerErr, pgx.ErrNoRows) {
+		authError(c, http.StatusServiceUnavailable, "QUEUE_UNAVAILABLE")
+		return false
+	}
+	if ownerErr == nil && owner == tenantID {
+		qctx, ctxErr := h.Platform.PlatformGetDeliveryQueueContext(c.Request.Context(), store.PlatformGetDeliveryQueueContextParams{
+			Stream:   h.Stream,
+			Instance: h.Stream + "/postfix",
+			QueueID:  target.QueueID,
+		})
+		if ctxErr != nil && !errors.Is(ctxErr, pgx.ErrNoRows) {
+			authError(c, http.StatusServiceUnavailable, "QUEUE_UNAVAILABLE")
+			return false
+		}
+		if ctxErr == nil && addrInFQDNSet(qctx.AuthenticatedMailbox, allowedFQDNs) {
+			return true
+		}
+	}
+	if len(target.Recipients) > 0 {
+		allInScope := true
+		for _, r := range target.Recipients {
+			if !addrInFQDNSet(r.Address, allowedFQDNs) {
+				allInScope = false
+				break
+			}
+		}
+		if allInScope {
 			return true
 		}
 	}

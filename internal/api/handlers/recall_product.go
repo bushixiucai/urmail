@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	recall "github.com/bushixiucai/urmail/internal/domain/recall"
 	"github.com/bushixiucai/urmail/internal/store"
 )
@@ -33,7 +34,7 @@ type RecallReviewer interface {
 
 // RegisterRecallProductRoutes reuses the authenticated tenant/CSRF transaction group.
 func RegisterRecallProductRoutes(group *gin.RouterGroup, h *RecallHandler) {
-	group.POST("/compliance/recalls/preview", middleware.RequirePermission("archive:manage"), h.Preview)
+	group.POST("/compliance/recalls/preview", middleware.RequirePermission(rbac.PermSystemManage), h.Preview)
 }
 func recallPrincipal(c *gin.Context) (int64, int64, bool) {
 	tenant, tok := middleware.GetTenantID(c)

@@ -111,6 +111,7 @@ func TestOpenMail_WithProviderBridge(t *testing.T) {
 		MailboxID: 10,
 		SubType:   principal.SubTypeMailbox,
 		AuthType:  principal.AuthTypePAT,
+		Scopes:    []string{"mail:read", "mail:write", "mail:send"},
 	}
 
 	folders, err := svc.ListFolders(context.Background(), p, 10)

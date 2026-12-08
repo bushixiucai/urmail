@@ -3,6 +3,7 @@ package backupauto
 import (
 	"bytes"
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -225,4 +226,28 @@ func waitForTCPOpen(t *testing.T, hostPort int) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	t.Fatalf("container port %d never opened", hostPort)
+}
+
+func TestWebDAVStoreBlocksCrossHostRedirect(t *testing.T) {
+	otherSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer otherSrv.Close()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, otherSrv.URL+"/stolen", http.StatusFound)
+	}))
+	defer srv.Close()
+
+	u, err := url.Parse(srv.URL + "/backups")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	st, err := NewWebDAVStore(u, WebDAVCredentials{Username: "u", Password: "p"})
+	if err != nil {
+		t.Fatalf("NewWebDAVStore: %v", err)
+	}
+	if err := st.Download(context.Background(), "snap.tar", io.Discard); err == nil || !strings.Contains(err.Error(), "cross-host redirect") {
+		t.Fatalf("expected cross-host redirect error, got %v", err)
+	}
 }

@@ -79,29 +79,42 @@ func (w *Worker) Step(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	finishFailed := func(cause error) (bool, error) {
+		if _, saveErr := q.PlatformFinishEmailNotification(ctx, store.PlatformFinishEmailNotificationParams{
+			ID:      item.ID,
+			Fence:   item.Fence,
+			Column3: "failed",
+			Column4: sanitizeDeliveryError(cause),
+		}); saveErr != nil {
+			notificationDeliveries.WithLabelValues("email", item.Kind, "unfinished").Inc()
+			return true, saveErr
+		}
+		notificationDeliveries.WithLabelValues("email", item.Kind, outcome("failed")).Inc()
+		return true, cause
+	}
 	var params map[string]any
 	if json.Unmarshal(item.Params, &params) != nil {
-		return true, errors.New("notification parameters invalid")
+		return finishFailed(errors.New("notification parameters invalid"))
 	}
 	if item.Kind == "contact_verification" {
 		if !item.SecretPayload.Valid {
-			return true, errors.New("verification credential missing")
+			return finishFailed(errors.New("verification credential missing"))
 		}
 		token, decryptErr := w.Secrets.DecryptString(item.SecretPayload.String)
 		if decryptErr != nil {
-			return true, errors.New("verification credential unavailable")
+			return finishFailed(errors.New("verification credential unavailable"))
 		}
 		params["url"] = strings.TrimRight(w.BaseURL, "/") + "/register/verify#token=" + url.QueryEscape(token)
 	} else if !item.RecipientVerified {
-		return true, errors.New("notification contact is unverified")
+		return finishFailed(errors.New("notification contact is unverified"))
 	}
 	catalog, err := w.notificationCatalog(ctx, q, item)
 	if err != nil {
-		return true, err
+		return finishFailed(err)
 	}
 	body := catalog.Lookup(item.MessageKey, params)
 	if body == item.MessageKey {
-		return true, errors.New("notification template unavailable")
+		return finishFailed(errors.New("notification template unavailable"))
 	}
 	send := w.Send
 	if send == nil {
@@ -132,6 +145,8 @@ func outcome(state string) string {
 		return "sent"
 	case "uncertain":
 		return "uncertain"
+	case "failed":
+		return "failed"
 	default:
 		return "retrying"
 	}

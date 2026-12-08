@@ -8,6 +8,7 @@ import {
   ReactNode,
 } from "react";
 import {
+  ADMIN_SESSION_EXPIRED_EVENT,
   ApiRequestError,
   clearAuth,
   getSessionToken,
@@ -16,6 +17,7 @@ import {
   setSessionToken,
 } from "@/lib/api/client";
 import { publishAuthSync, subscribeAuthSync } from "@/lib/auth-sync";
+import { purgeClientSessionCaches } from "@/lib/query-client";
 
 export interface User {
   id: number;
@@ -84,6 +86,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const authEpochRef = useRef(0);
   const lastRefreshAtRef = useRef(0);
 
+  const clearAdminSessionState = useCallback(() => {
+    authEpochRef.current += 1;
+    clearAuth({ keepMailbox: true });
+    purgeClientSessionCaches();
+    setSessionUnavailable(false);
+    setUser(null);
+    setTenants([]);
+    setCurrentTenant(null);
+    setAdmin(null);
+    setIsAdmin(false);
+    setIsAuthenticated(false);
+    setIsLoading(false);
+  }, []);
+
   const fetchAuthMe = useCallback(async () => {
     const epoch = authEpochRef.current;
     lastRefreshAtRef.current = Date.now();
@@ -114,6 +130,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         (error.status === 401 || error.status === 403)
       ) {
         clearAuth({ keepMailbox: true });
+        purgeClientSessionCaches();
         setUser(null);
         setTenants([]);
         setCurrentTenant(null);
@@ -142,29 +159,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (type === "admin:login") {
         void refresh();
       } else if (type === "admin:logout") {
-        authEpochRef.current += 1;
-        clearAuth({ keepMailbox: true });
-        setSessionUnavailable(false);
-        setUser(null);
-        setTenants([]);
-        setCurrentTenant(null);
-        setAdmin(null);
-        setIsAdmin(false);
-        setIsAuthenticated(false);
-        setIsLoading(false);
+        clearAdminSessionState();
       }
     });
+    const onSessionExpired = () => {
+      clearAdminSessionState();
+    };
     const onVisibilityChange = () => {
       if (document.visibilityState !== "visible") return;
       if (Date.now() - lastRefreshAtRef.current < 5000) return;
       void refresh();
     };
+    window.addEventListener(ADMIN_SESSION_EXPIRED_EVENT, onSessionExpired);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       unsub();
+      window.removeEventListener(ADMIN_SESSION_EXPIRED_EVENT, onSessionExpired);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [refresh]);
+  }, [clearAdminSessionState, refresh]);
 
   const login = (
     token: string,
@@ -194,24 +207,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     publishAuthSync("admin:login");
   };
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
     try {
       await request("/api/v1/auth/logout", { method: "POST" });
     } catch {
       // Ignore error on logout
     } finally {
-      authEpochRef.current += 1;
-      clearAuth({ keepMailbox: true });
-      setSessionUnavailable(false);
-      setUser(null);
-      setTenants([]);
-      setCurrentTenant(null);
-      setAdmin(null);
-      setIsAdmin(false);
-      setIsAuthenticated(false);
+      clearAdminSessionState();
       publishAuthSync("admin:logout");
     }
-  };
+  }, [clearAdminSessionState]);
 
   const isSuperAdmin = Boolean(admin?.is_super_admin);
   const domainScope: "all" | "selected" = admin?.domain_scope ?? "all";

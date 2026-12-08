@@ -108,6 +108,20 @@ func TestOffsiteDestinationLifecycle(t *testing.T) {
 		t.Fatal("disable must preserve the stored credential ciphertext")
 	}
 
+	// Re-enabling the same destination type without resending credentials
+	// must succeed and preserve the stored credential ciphertext.
+	w = callOffsite(ctx, t, r, http.MethodPut, `{"type":"s3","bucket":"gen","endpoint":"http://minio.internal:9000","enabled":true}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"enabled":true`) || !strings.Contains(w.Body.String(), `"has_credentials":true`) {
+		t.Fatalf("re-enable same type without credentials %d %s", w.Code, w.Body.String())
+	}
+	raw, err = q.PlatformGetSetting(ctx, backupauto.DestinationSettingsKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw.Value), "enc:v1:") {
+		t.Fatal("re-enable must preserve the stored credential ciphertext")
+	}
+
 	// Enabling without credentials is rejected: it would store a broken
 	// destination.
 	w = callOffsite(ctx, t, r, http.MethodPut, `{"type":"sftp","endpoint":"host:22","enabled":true}`)

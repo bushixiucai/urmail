@@ -137,6 +137,8 @@ func vCardPropertyPresent(name string, contact collab.Contact, uid string) bool 
 	return ok
 }
 
+const maxMultigetHrefs = 500
+
 // reportMultiget answers carddav:addressbook-multiget. Each href is resolved
 // inside the authenticated mailbox; foreign hrefs fail closed as 404.
 func (h *Handler) reportMultiget(w http.ResponseWriter, raw []byte, r *http.Request, p principal) {
@@ -147,6 +149,10 @@ func (h *Handler) reportMultiget(w http.ResponseWriter, raw []byte, r *http.Requ
 	}
 	if len(req.Hrefs) == 0 {
 		http.Error(w, "multiget requires hrefs", http.StatusBadRequest)
+		return
+	}
+	if len(req.Hrefs) > maxMultigetHrefs {
+		http.Error(w, "too many hrefs", http.StatusBadRequest)
 		return
 	}
 	m := newMultistatus()
@@ -196,6 +202,15 @@ func (h *Handler) reportSync(w http.ResponseWriter, raw []byte, r *http.Request,
 	var req syncCollectionReq
 	if err := parseBody(raw, &req); err != nil {
 		http.Error(w, "bad report body", http.StatusBadRequest)
+		return
+	}
+	var limitProbe struct {
+		Limit *struct {
+			NResults *int `xml:"nresults"`
+		} `xml:"limit"`
+	}
+	if err := parseBody(raw, &limitProbe); err == nil && limitProbe.Limit != nil && limitProbe.Limit.NResults != nil && *limitProbe.Limit.NResults <= 0 {
+		http.Error(w, "invalid nresults", http.StatusBadRequest)
 		return
 	}
 	epoch, epochErr := h.restoreEpoch(r.Context())

@@ -234,7 +234,7 @@ func (s *Server) toolCatalog() []registeredTool {
 				},
 			},
 			allowed: func(p principal.Principal) bool {
-				return p.HasScope("mail:write") || p.HasScope("mail:draft") || p.HasScope("mail:read") || p.HasScope("openmail:read")
+				return p.HasScope("mail:write") || p.HasScope("mail:draft")
 			},
 			invoke: s.invokeCreateDraft,
 		},
@@ -253,7 +253,7 @@ func (s *Server) toolCatalog() []registeredTool {
 				},
 			},
 			allowed: func(p principal.Principal) bool {
-				return p.HasScope("mail:write") || p.HasScope("mail:read") || p.HasScope("openmail:read")
+				return p.HasScope("mail:write")
 			},
 			invoke: s.invokeLabelMessage,
 		},

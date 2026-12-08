@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/bushixiucai/urmail/internal/agentd"
 	"github.com/bushixiucai/urmail/internal/backupauto"
@@ -65,7 +66,7 @@ func (i offsiteDestinationInput) toDestination() backupauto.Destination {
 func (h *BackupOffsiteAdminHandler) loadDestination(c *gin.Context) (backupauto.Destination, bool, error) {
 	q := requestStore(c, h.Store)
 	row, err := q.PlatformGetSetting(c.Request.Context(), backupauto.DestinationSettingsKey)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
 		return backupauto.Destination{}, false, nil
 	}
 	if err != nil {
@@ -316,19 +317,20 @@ func (h *BackupOffsiteAdminHandler) Put(c *gin.Context) {
 			return
 		}
 		destination.Credentials = cipher
-	case input.Enabled:
-		// Enabling without credentials would produce a broken destination.
-		authError(c, 400, "INVALID_PARAMS")
-		return
 	default:
-		// Disabled update without credentials: preserve the stored blob.
+		// Update without inline credentials: preserve the stored blob when
+		// the destination type is unchanged; enabling without stored
+		// credentials for this type would produce a broken destination.
 		saved, configured, err := h.loadDestination(c)
 		if err != nil {
 			authError(c, 500, "DB_ERROR")
 			return
 		}
-		if configured && saved.Type == destination.Type {
+		if configured && saved.Type == destination.Type && saved.Credentials != "" {
 			destination.Credentials = saved.Credentials
+		} else if input.Enabled {
+			authError(c, 400, "INVALID_PARAMS")
+			return
 		}
 	}
 	value, err := json.Marshal(destination)
