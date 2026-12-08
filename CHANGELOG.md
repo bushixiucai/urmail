@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-09
+
+### 修复
+- **Dovecot Master-User 全局 ACL 授权修复**：修复启用 `acl` 插件时 Master-User 会话因缺少全局 ACL 授权导致 `SELECT INBOX` 被拒并引发邮件列表 `502 IMAP_UNAVAILABLE` 的问题；启用 Master-User 时自动在 `conf.d/urmail-global-acls` 写入 `* user=<masterName> lrwstipekxa`。
+
+### 文档
+- **双语 README 重构**：重新设计现代极简风格英文主 [README.md](README.md) 并新增简体中文 [README.zh-CN.md](README.zh-CN.md)（含核心能力矩阵、Mermaid 架构图、官方扩展索引与折叠部署配置）。
+
 ## [1.1.0] - 2026-12-09
 
 ### 新增与架构升级
