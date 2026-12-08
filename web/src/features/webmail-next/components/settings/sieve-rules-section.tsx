@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import {
   getMailboxRules,
   saveMailboxRules,
@@ -408,12 +411,14 @@ export function SieveRulesSection({
         {!loading && !isLegacyReadOnly && (
           <div className="flex items-center gap-2">
             {localRules.length > 0 && (
-              <button
+              <Button
                 data-testid="btn-apply-rules-inbox"
                 type="button"
+                variant="outline"
+                size="sm"
                 disabled={applying || saving}
                 onClick={handleApplyExisting}
-                className="px-3 py-1.5 border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)] text-xs font-medium rounded-md hover:bg-[var(--vellum-ground)] transition-colors flex items-center gap-1.5 disabled:opacity-50"
+                className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)] text-xs font-medium hover:bg-[var(--vellum-ground)] gap-1.5"
               >
                 <Play className="w-3.5 h-3.5" />
                 <span>
@@ -421,17 +426,18 @@ export function SieveRulesSection({
                     ? t("settings.rules.applying", "Applying...")
                     : t("settings.rules.apply_inbox", "Run on Inbox")}
                 </span>
-              </button>
+              </Button>
             )}
-            <button
+            <Button
               data-testid="btn-new-rule"
               type="button"
+              size="sm"
               onClick={() => setShowNewForm(!showNewForm)}
-              className="px-3 py-1.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-md shadow-sm hover:brightness-105 transition-all flex items-center gap-1"
+              className="h-8 px-3 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold shadow-sm gap-1"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>{t("settings.rules.new_rule", "Add Filter")}</span>
-            </button>
+            </Button>
           </div>
         )}
       </div>
@@ -485,10 +491,12 @@ export function SieveRulesSection({
 
               {rulesData?.legacy_source_preview && (
                 <div>
-                  <button
+                  <Button
                     type="button"
+                    variant="link"
+                    size="sm"
                     onClick={() => setShowLegacySource((v) => !v)}
-                    className="text-xs underline text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                    className="h-auto p-0 text-xs underline text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
                   >
                     {showLegacySource
                       ? t(
@@ -499,7 +507,7 @@ export function SieveRulesSection({
                           "settings.rules.show_legacy_source",
                           "Preview current script",
                         )}
-                  </button>
+                  </Button>
                   {showLegacySource && (
                     <pre className="mt-2 p-2.5 rounded border border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-[11px] font-mono overflow-x-auto max-h-40">
                       {rulesData.legacy_source_preview}
@@ -509,27 +517,30 @@ export function SieveRulesSection({
               )}
 
               <div className="flex flex-wrap gap-2">
-                <button
+                <Button
                   data-testid="btn-takeover-parsed"
                   type="button"
+                  size="sm"
                   disabled={takingOver}
                   onClick={() => handleTakeover(true)}
-                  className="px-3 py-1.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-md disabled:opacity-50"
+                  className="h-8 px-3 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold"
                 >
                   {t(
                     "settings.rules.takeover_parsed",
                     "Import supported rules & take over",
                   )}
-                </button>
-                <button
+                </Button>
+                <Button
                   data-testid="btn-takeover-fresh"
                   type="button"
+                  variant="outline"
+                  size="sm"
                   disabled={takingOver}
                   onClick={() => handleTakeover(false)}
-                  className="px-3 py-1.5 border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)] text-xs font-medium rounded-md disabled:opacity-50"
+                  className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)] text-xs font-medium"
                 >
                   {t("settings.rules.takeover_fresh", "Start fresh")}
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -667,7 +678,7 @@ export function SieveRulesSection({
                     )}
 
                     {cond.header !== "has_attachment" ? (
-                      <input
+                      <Input
                         data-testid={`input-cond-value-${cIdx}`}
                         type={cond.header === "size" ? "number" : "text"}
                         value={cond.value}
@@ -683,7 +694,7 @@ export function SieveRulesSection({
                               )
                         }
                         required
-                        className="sm:col-span-5 h-8 px-2.5 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+                        className="sm:col-span-5 h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
                       />
                     ) : (
                       <span className="sm:col-span-8 text-xs text-[var(--vellum-ink-secondary)] px-1">
@@ -695,8 +706,10 @@ export function SieveRulesSection({
                     )}
 
                     {(draftRule.conditions?.length || 0) > 1 && (
-                      <button
+                      <Button
                         type="button"
+                        size="icon"
+                        variant="ghost"
                         onClick={() =>
                           setDraftRule({
                             ...draftRule,
@@ -705,18 +718,20 @@ export function SieveRulesSection({
                             ),
                           })
                         }
-                        className="sm:col-span-1 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
+                        className="sm:col-span-1 h-7 w-7 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
                         aria-label={t("common.delete", "Delete")}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      </Button>
                     )}
                   </div>
                 ))}
 
-                <button
+                <Button
                   data-testid="btn-add-condition"
                   type="button"
+                  variant="link"
+                  size="sm"
                   onClick={() =>
                     setDraftRule({
                       ...draftRule,
@@ -726,10 +741,10 @@ export function SieveRulesSection({
                       ],
                     })
                   }
-                  className="text-xs text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] underline"
+                  className="h-auto p-0 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] underline"
                 >
                   + {t("settings.rules.add_condition", "Add condition")}
-                </button>
+                </Button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[var(--vellum-border)]">
@@ -825,18 +840,20 @@ export function SieveRulesSection({
                         lbl.keyword,
                       );
                       return (
-                        <button
+                        <Button
                           key={lbl.id}
                           type="button"
+                          size="sm"
+                          variant="outline"
                           onClick={() => toggleDraftLabel(lbl.keyword)}
-                          className={`px-2 py-0.5 rounded-full text-[11px] border transition-colors ${
+                          className={`h-auto px-2 py-0.5 rounded-full text-[11px] transition-colors ${
                             active
                               ? "bg-[var(--vellum-row-selected)] border-[var(--vellum-border-strong)] font-semibold text-[var(--vellum-ink)]"
-                              : "bg-[var(--vellum-surface)] border-[var(--vellum-border)] text-[var(--vellum-ink-secondary)]"
+                              : "bg-[var(--vellum-surface)] border-[var(--vellum-border)] font-normal text-[var(--vellum-ink-secondary)]"
                           }`}
                         >
                           {lbl.name}
-                        </button>
+                        </Button>
                       );
                     })}
                   </div>
@@ -845,40 +862,34 @@ export function SieveRulesSection({
 
               <div className="flex flex-wrap items-center gap-4">
                 <label className="flex items-center gap-1.5 text-xs text-[var(--vellum-ink-emphasis)] cursor-pointer">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={Boolean(draftRule.mark_read)}
-                    onChange={(e) =>
+                    onCheckedChange={(checked) =>
                       setDraftRule({
                         ...draftRule,
-                        mark_read: e.target.checked,
+                        mark_read: checked === true,
                       })
                     }
-                    className="rounded border-[var(--vellum-border-strong)]"
                   />
                   <span>{t("settings.rules.mark_read", "Mark as read")}</span>
                 </label>
 
                 <label className="flex items-center gap-1.5 text-xs text-[var(--vellum-ink-emphasis)] cursor-pointer">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={Boolean(draftRule.star)}
-                    onChange={(e) =>
-                      setDraftRule({ ...draftRule, star: e.target.checked })
+                    onCheckedChange={(checked) =>
+                      setDraftRule({ ...draftRule, star: checked === true })
                     }
-                    className="rounded border-[var(--vellum-border-strong)]"
                   />
                   <span>{t("settings.rules.star", "Star message")}</span>
                 </label>
 
                 <label className="flex items-center gap-1.5 text-xs text-[var(--vellum-ink-emphasis)] cursor-pointer">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={Boolean(draftRule.continue)}
-                    onChange={(e) =>
-                      setDraftRule({ ...draftRule, continue: e.target.checked })
+                    onCheckedChange={(checked) =>
+                      setDraftRule({ ...draftRule, continue: checked === true })
                     }
-                    className="rounded border-[var(--vellum-border-strong)]"
                   />
                   <span>
                     {t(
@@ -890,22 +901,25 @@ export function SieveRulesSection({
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="sm"
                   onClick={() => setShowNewForm(false)}
-                  className="px-3 py-1.5 text-xs text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                  className="h-8 px-3 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
                 >
                   {t("common.cancel", "Cancel")}
-                </button>
-                <button
+                </Button>
+                <Button
                   data-testid="btn-save-new-rule"
                   type="submit"
+                  size="sm"
                   disabled={saving}
-                  className="px-3 py-1.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded shadow-sm flex items-center gap-1 disabled:opacity-50"
+                  className="h-8 px-3 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold shadow-sm gap-1"
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>{t("settings.rules.save_rule", "Save Rule")}</span>
-                </button>
+                </Button>
               </div>
             </form>
           )}
@@ -1008,10 +1022,12 @@ export function SieveRulesSection({
 
                     {!isLegacyReadOnly && (
                       <div className="flex items-center gap-1 shrink-0">
-                        <button
+                        <Button
                           type="button"
+                          size="sm"
+                          variant="ghost"
                           onClick={() => handleToggleRuleDisabled(idx)}
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold tracking-wider transition-colors ${
+                          className={`h-auto px-2 py-0.5 rounded text-[10px] font-bold tracking-wider transition-colors ${
                             rule.disabled
                               ? "bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)]"
                               : "bg-[var(--vellum-success-fill)] text-[var(--vellum-success-text)]"
@@ -1023,37 +1039,43 @@ export function SieveRulesSection({
                           }
                         >
                           {rule.disabled ? "DISABLED" : "ACTIVE"}
-                        </button>
-                        <button
+                        </Button>
+                        <Button
                           type="button"
+                          size="icon"
+                          variant="ghost"
                           disabled={idx === 0}
                           onClick={() => handleMoveRule(idx, -1)}
-                          className="p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] disabled:opacity-30"
+                          className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
                           aria-label={t("settings.rules.move_up", "Move up")}
                         >
                           <ArrowUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
+                        </Button>
+                        <Button
                           type="button"
+                          size="icon"
+                          variant="ghost"
                           disabled={idx === localRules.length - 1}
                           onClick={() => handleMoveRule(idx, 1)}
-                          className="p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] disabled:opacity-30"
+                          className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
                           aria-label={t(
                             "settings.rules.move_down",
                             "Move down",
                           )}
                         >
                           <ArrowDown className="w-3.5 h-3.5" />
-                        </button>
-                        <button
+                        </Button>
+                        <Button
                           data-testid={`btn-delete-rule-${idx}`}
                           type="button"
+                          size="icon"
+                          variant="ghost"
                           onClick={() => handleDeleteRule(idx)}
-                          className="p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)] transition-colors"
+                          className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
                           aria-label={t("common.delete", "Delete")}
                         >
                           <Trash2 className="w-4 h-4" />
-                        </button>
+                        </Button>
                       </div>
                     )}
                   </div>

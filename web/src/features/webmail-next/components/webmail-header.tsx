@@ -30,6 +30,8 @@ import {
   WebmailAdvancedSearchPopover,
   type AdvancedSearchParams,
 } from "./search/webmail-advanced-search-popover";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import type {
   MailboxFolder,
   MailboxLabel,
@@ -130,16 +132,18 @@ export function WebmailHeader({
           embeddedInWorkspace ? "w-auto" : "w-56 max-md:w-auto"
         }`}
       >
-        <button
+        <Button
           data-testid="rail-toggle-button"
           type="button"
+          variant="ghost"
+          size="icon"
           onClick={onToggleRail}
-          className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface-muted)] hover:text-[var(--vellum-ink)] transition-colors"
+          className="h-8 w-8 p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface-muted)] hover:text-[var(--vellum-ink)] transition-colors"
           aria-label={t("webmail_next.toggle_navigation")}
           title={t("webmail_next.toggle_navigation")}
         >
           <PanelLeft className="w-5 h-5" />
-        </button>
+        </Button>
         {!embeddedInWorkspace && (
           <div className="flex items-center gap-2 font-bold text-base text-[var(--vellum-ink)] tracking-tight min-w-0">
             <div className="w-2 h-2 rounded-full bg-[var(--vellum-ink)] shrink-0" />
@@ -153,7 +157,7 @@ export function WebmailHeader({
       <div className="flex-1 min-w-0 max-w-xl mx-4 max-md:mx-1.5 relative">
         <div className="relative flex w-full min-w-0 items-center">
           <Search className="w-4 h-4 text-[var(--vellum-ink-secondary)] absolute left-3 max-md:left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
+          <Input
             ref={searchInputRef}
             data-testid="webmail-search-input"
             type="text"
@@ -166,7 +170,7 @@ export function WebmailHeader({
               }
             }}
             placeholder={t("webmail.header.search_placeholder")}
-            className={`w-full min-w-0 h-8 pl-9 max-md:pl-8 bg-[var(--vellum-surface-muted)] rounded-full text-xs text-[var(--vellum-ink)] border border-transparent focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus:outline-none transition-all ${
+            className={`w-full min-w-0 h-8 pl-9 max-md:pl-8 bg-[var(--vellum-surface-muted)] rounded-full text-xs text-[var(--vellum-ink)] border border-transparent shadow-none focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus-visible:ring-0 transition-all ${
               searchQuery.length > 0 && onOpenAdvancedSearch
                 ? "pr-16"
                 : onOpenAdvancedSearch || searchQuery.length > 0
@@ -175,9 +179,11 @@ export function WebmailHeader({
             }`}
           />
           {searchQuery.length > 0 && (
-            <button
+            <Button
               data-testid="webmail-search-clear-btn"
               type="button"
+              variant="ghost"
+              size="icon"
               onClick={() => {
                 onSearchChange("");
                 searchInputRef.current?.focus();
@@ -189,7 +195,7 @@ export function WebmailHeader({
               title={t("webmail_next.clear_search", "Clear search")}
             >
               <X className="w-3.5 h-3.5" />
-            </button>
+            </Button>
           )}
           {onOpenAdvancedSearch && (
             <button
@@ -225,9 +231,11 @@ export function WebmailHeader({
 
       <div className="flex items-center gap-2 max-md:gap-0.5 shrink-0">
         {onRefresh && (
-          <button
+          <Button
             data-testid="webmail-refresh-btn"
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={onRefresh}
             disabled={isRefreshing}
             className={`flex items-center justify-center min-w-11 min-h-11 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface-muted)] hover:text-[var(--vellum-ink)] transition-colors ${
@@ -237,7 +245,7 @@ export function WebmailHeader({
             title={t("webmail_next.refresh")}
           >
             <RefreshCw className="w-4 h-4" />
-          </button>
+          </Button>
         )}
         <div className="relative" ref={densityRef}>
           <button
@@ -263,13 +271,14 @@ export function WebmailHeader({
               className="absolute right-0 top-8 z-40 min-w-36 bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-md shadow-lg py-1"
             >
               {(Object.keys(densityLabel) as DensityMode[]).map((mode) => (
-                <button
+                <Button
                   key={mode}
                   type="button"
+                  variant="ghost"
                   role="menuitemradio"
                   aria-checked={density === mode}
                   data-testid={`webmail-density-${mode}`}
-                  className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
+                  className="w-full h-auto rounded-none font-normal flex items-center justify-between gap-3 px-3 py-1.5 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
                   onClick={() => {
                     onSetDensity(mode);
                     setDensityOpen(false);
@@ -277,17 +286,19 @@ export function WebmailHeader({
                 >
                   <span>{densityLabel[mode]}</span>
                   {density === mode && <Check className="w-3.5 h-3.5" />}
-                </button>
+                </Button>
               ))}
             </div>
           )}
         </div>
         {onToggleDesktopLayout && (
-          <button
+          <Button
             data-testid="webmail-layout-toggle-btn"
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={onToggleDesktopLayout}
-            className="max-lg:hidden flex items-center justify-center min-w-11 min-h-11 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface-muted)] hover:text-[var(--vellum-ink)] transition-colors"
+            className="max-md:hidden flex items-center justify-center min-w-11 min-h-11 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface-muted)] hover:text-[var(--vellum-ink)] transition-colors"
             aria-label={t("webmail_next.toggle_layout", "Switch Layout")}
             title={t("webmail_next.toggle_layout", "Switch Layout")}
           >
@@ -296,12 +307,14 @@ export function WebmailHeader({
             ) : (
               <Columns3 className="w-4 h-4" />
             )}
-          </button>
+          </Button>
         )}
         {!embeddedInWorkspace && onToggleTheme && (
-          <button
+          <Button
             data-testid="webmail-theme-toggle-btn"
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={onToggleTheme}
             className="flex items-center justify-center min-w-11 min-h-11 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface-muted)] hover:text-[var(--vellum-ink)] transition-colors"
             aria-label={t("webmail_next.toggle_theme", "Toggle Theme")}
@@ -312,7 +325,7 @@ export function WebmailHeader({
             ) : (
               <Moon className="w-4 h-4" />
             )}
-          </button>
+          </Button>
         )}
         {onOpenCalendar && (
           <WebmailReminderBell onOpenCalendar={onOpenCalendar} />
@@ -341,11 +354,12 @@ export function WebmailHeader({
                 className="absolute right-0 top-11 z-40 min-w-44 bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-md shadow-lg py-1"
               >
                 {!embeddedInWorkspace && onOpenContacts && (
-                  <button
+                  <Button
                     data-testid="webmail-more-contacts"
                     type="button"
+                    variant="ghost"
                     role="menuitem"
-                    className="w-full flex items-center gap-2 px-3 h-11 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
+                    className="w-full rounded-none justify-start font-normal flex items-center gap-2 px-3 h-11 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
                     onClick={() => {
                       setMoreOpen(false);
                       onOpenContacts();
@@ -353,14 +367,15 @@ export function WebmailHeader({
                   >
                     <BookUser className="w-4 h-4" />
                     <span>{t("contacts.title")}</span>
-                  </button>
+                  </Button>
                 )}
                 {!embeddedInWorkspace && onOpenSettings && (
-                  <button
+                  <Button
                     data-testid="webmail-more-settings"
                     type="button"
+                    variant="ghost"
                     role="menuitem"
-                    className="w-full flex items-center gap-2 px-3 h-11 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
+                    className="w-full rounded-none justify-start font-normal flex items-center gap-2 px-3 h-11 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
                     onClick={() => {
                       setMoreOpen(false);
                       onOpenSettings();
@@ -368,14 +383,15 @@ export function WebmailHeader({
                   >
                     <Settings className="w-4 h-4" />
                     <span>{t("webmail_next.settings")}</span>
-                  </button>
+                  </Button>
                 )}
                 {onOpenCommands && (
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
                     role="menuitem"
                     data-testid="webmail-more-commands"
-                    className="w-full flex items-center gap-2 px-3 h-11 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
+                    className="w-full rounded-none justify-start font-normal flex items-center gap-2 px-3 h-11 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
                     onClick={() => {
                       setMoreOpen(false);
                       onOpenCommands();
@@ -383,14 +399,15 @@ export function WebmailHeader({
                   >
                     <Sparkles className="w-4 h-4" />
                     <span>{t("page.webmail.ai_copilot")}</span>
-                  </button>
+                  </Button>
                 )}
                 {!embeddedInWorkspace && onLogout && (
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
                     role="menuitem"
                     data-testid="webmail-more-logout"
-                    className="w-full flex items-center gap-2 px-3 h-11 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
+                    className="w-full rounded-none justify-start font-normal flex items-center gap-2 px-3 h-11 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
                     onClick={() => {
                       setMoreOpen(false);
                       onLogout();
@@ -398,7 +415,7 @@ export function WebmailHeader({
                   >
                     <LogOut className="w-4 h-4" />
                     <span>{t("webmail_next.logout")}</span>
-                  </button>
+                  </Button>
                 )}
               </div>
             )}

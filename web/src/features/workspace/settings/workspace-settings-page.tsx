@@ -28,6 +28,18 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
 import { mailboxRequest } from "@/features/webmail/mailbox-api";
 import {
   useWebmailPreferences,
@@ -283,49 +295,59 @@ export function WorkspaceSettingsPage() {
       >
         <div className="mb-2 md:mb-4 flex items-center gap-2 px-1 md:px-2">
           <SettingsIcon className="h-4 w-4 text-muted-foreground" />
-          <h1 className="text-sm font-semibold text-foreground">
+          <span className="text-sm font-semibold text-foreground">
             {t("workspace.settings.title")}
-          </h1>
+          </span>
         </div>
 
         {/* Mobile compact tab selector (< md) */}
         <div className="md:hidden">
-          <select
-            data-testid="workspace-settings-mobile-select"
-            aria-label={t("workspace.settings.title")}
-            value={activeTab}
-            onChange={(e) => setActiveTab(e.target.value)}
-            className="h-9 w-full rounded-md border border-input bg-background px-3 text-xs font-medium text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-          >
-            <optgroup label={t("workspace.settings.group_account")}>
-              {accountGroup.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label={t("workspace.settings.group_mail")}>
-              {mailGroup.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
-              ))}
-            </optgroup>
-            {pluginGroup.length > 0 && (
-              <optgroup label={t("workspace.settings.group_plugins")}>
-                {pluginGroup.map((item) => (
-                  <option key={item.id} value={item.id}>
+          <Select value={activeTab} onValueChange={setActiveTab}>
+            <SelectTrigger
+              data-testid="workspace-settings-mobile-select"
+              aria-label={t("workspace.settings.title")}
+              className="h-9 w-full text-xs font-medium"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectLabel>
+                  {t("workspace.settings.group_account")}
+                </SelectLabel>
+                {accountGroup.map((item) => (
+                  <SelectItem key={item.id} value={item.id}>
                     {item.label}
-                  </option>
+                  </SelectItem>
                 ))}
-              </optgroup>
-            )}
-          </select>
+              </SelectGroup>
+              <SelectGroup>
+                <SelectLabel>{t("workspace.settings.group_mail")}</SelectLabel>
+                {mailGroup.map((item) => (
+                  <SelectItem key={item.id} value={item.id}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+              {pluginGroup.length > 0 && (
+                <SelectGroup>
+                  <SelectLabel>
+                    {t("workspace.settings.group_plugins")}
+                  </SelectLabel>
+                  {pluginGroup.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              )}
+            </SelectContent>
+          </Select>
         </div>
 
         <nav className="hidden md:block space-y-5">
           <div>
-            <div className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <div className="mb-1.5 px-2 text-[11px] font-semibold text-muted-foreground">
               {t("workspace.settings.group_account")}
             </div>
             <div className="space-y-0.5">
@@ -354,7 +376,7 @@ export function WorkspaceSettingsPage() {
           </div>
 
           <div>
-            <div className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <div className="mb-1.5 px-2 text-[11px] font-semibold text-muted-foreground">
               {t("workspace.settings.group_mail")}
             </div>
             <div className="space-y-0.5">
@@ -384,7 +406,7 @@ export function WorkspaceSettingsPage() {
 
           {pluginGroup.length > 0 && (
             <div>
-              <div className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <div className="mb-1.5 px-2 text-[11px] font-semibold text-muted-foreground">
                 {t("workspace.settings.group_plugins")}
               </div>
               <div className="space-y-0.5">
@@ -418,15 +440,20 @@ export function WorkspaceSettingsPage() {
       {/* Right content panel */}
       <div
         data-testid="workspace-settings-content"
-        className="flex-1 overflow-y-auto p-6"
+        className="flex-1 overflow-y-auto p-4 md:p-6"
       >
-        <div className="mx-auto max-w-3xl">
+        <div className="mx-auto max-w-3xl space-y-6">
+          <WorkspacePageHeader
+            title={t("workspace.settings.title")}
+            compact
+            className="px-0 py-0 pb-3 md:px-0"
+          />
           <Suspense
             key={activeTab}
             fallback={
               <div className="space-y-3 py-4">
-                <div className="h-5 w-40 rounded bg-muted animate-pulse" />
-                <div className="h-28 w-full rounded bg-muted animate-pulse" />
+                <Skeleton className="h-5 w-40" />
+                <Skeleton className="h-28 w-full" />
               </div>
             }
           >
@@ -548,26 +575,32 @@ export function WorkspaceSettingsPage() {
                       );
                     })()}
 
-                  <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
-                    {t("webmail_next.mark_read")}
-                    <select
+                  <div className="grid min-w-0 gap-1.5">
+                    <Label className="text-xs text-muted-foreground">
+                      {t("webmail_next.mark_read")}
+                    </Label>
+                    <Select
                       value={readMarkDelay}
-                      onChange={(e) =>
-                        setReadMarkDelay(e.target.value as ReadMarkDelay)
+                      onValueChange={(value) =>
+                        setReadMarkDelay(value as ReadMarkDelay)
                       }
-                      className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <option value="5s">
-                        {t("page.webmail.read_timer_5s")}
-                      </option>
-                      <option value="instant">
-                        {t("page.webmail.read_timer_immediate")}
-                      </option>
-                      <option value="manual">
-                        {t("page.webmail.read_timer_manual")}
-                      </option>
-                    </select>
-                  </label>
+                      <SelectTrigger className="h-9 w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="5s">
+                          {t("page.webmail.read_timer_5s")}
+                        </SelectItem>
+                        <SelectItem value="instant">
+                          {t("page.webmail.read_timer_immediate")}
+                        </SelectItem>
+                        <SelectItem value="manual">
+                          {t("page.webmail.read_timer_manual")}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
               </section>
             )}

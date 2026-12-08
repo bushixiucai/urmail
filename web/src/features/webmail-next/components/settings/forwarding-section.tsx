@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import {
   getMailboxRules,
   saveMailboxRules,
@@ -260,7 +263,7 @@ export function ForwardingSection() {
             </div>
 
             <form onSubmit={handleAddTarget} className="flex gap-2">
-              <input
+              <Input
                 data-testid="input-new-forwarding-target"
                 type="email"
                 value={newTargetEmail}
@@ -269,17 +272,18 @@ export function ForwardingSection() {
                   "settings.forwarding.target_placeholder",
                   "backup@example.com",
                 )}
-                className="flex-1 h-8 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
+                className="flex-1 h-8 px-3 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
               />
-              <button
+              <Button
                 data-testid="btn-add-forwarding-target"
                 type="submit"
+                size="sm"
                 disabled={addingTarget || !newTargetEmail.trim()}
-                className="px-3 h-8 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-md disabled:opacity-50 flex items-center gap-1"
+                className="px-3 h-8 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold gap-1"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{t("settings.forwarding.add_target", "Add")}</span>
-              </button>
+              </Button>
             </form>
 
             {targets.length > 0 && (
@@ -340,28 +344,32 @@ export function ForwardingSection() {
 
                       <div className="flex items-center gap-1.5 shrink-0">
                         {item.verified && (
-                          <button
+                          <Button
                             type="button"
+                            size="sm"
+                            variant="outline"
                             onClick={() => setTarget(item.target_email)}
-                            className="px-2 py-1 text-[11px] rounded border border-[var(--vellum-border-strong)] hover:bg-[var(--vellum-ground)]"
+                            className="h-auto px-2 py-1 text-[11px] font-normal border-[var(--vellum-border-strong)] hover:bg-[var(--vellum-ground)]"
                           >
                             {t("settings.forwarding.use_target", "Use")}
-                          </button>
+                          </Button>
                         )}
-                        <button
+                        <Button
                           type="button"
+                          size="icon"
+                          variant="ghost"
                           onClick={() => handleDeleteTarget(item.id)}
-                          className="p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
+                          className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
                           aria-label={t("common.delete", "Delete")}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        </Button>
                       </div>
                     </div>
 
                     {!item.verified && (
                       <div className="flex items-center gap-2 pt-1">
-                        <input
+                        <Input
                           type="text"
                           inputMode="numeric"
                           maxLength={6}
@@ -376,16 +384,17 @@ export function ForwardingSection() {
                             "settings.forwarding.code_placeholder",
                             "6-digit code",
                           )}
-                          className="w-32 h-7 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] tabular-nums"
+                          className="w-32 h-7 px-2 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] tabular-nums"
                         />
-                        <button
+                        <Button
                           type="button"
+                          size="sm"
                           disabled={verifyingEmail === item.target_email}
                           onClick={() => handleVerifyTarget(item.target_email)}
-                          className="px-2.5 h-7 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded disabled:opacity-50"
+                          className="px-2.5 h-7 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold"
                         >
                           {t("settings.forwarding.verify_btn", "Verify")}
-                        </button>
+                        </Button>
                       </div>
                     )}
                   </div>
@@ -460,7 +469,7 @@ export function ForwardingSection() {
                     "Forward Inbound Mail To",
                   )}
                 </label>
-                <input
+                <Input
                   data-testid="input-forwarding-target"
                   type="email"
                   value={target}
@@ -469,19 +478,18 @@ export function ForwardingSection() {
                     "settings.forwarding.forward_placeholder",
                     "colleague@example.com",
                   )}
-                  className="w-full h-9 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
+                  className="h-9 px-3 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
                 />
               </div>
 
               {/* Keep Copy Checkbox */}
               <div className="flex items-start gap-2 pt-1">
-                <input
+                <Checkbox
                   data-testid="checkbox-keep-copy"
-                  type="checkbox"
                   id="keep-copy-checkbox"
                   checked={keepCopy}
-                  onChange={(e) => setKeepCopy(e.target.checked)}
-                  className="mt-0.5 rounded border-[var(--vellum-border-strong)] text-[var(--brand-primary)] focus:ring-[var(--brand-primary)]"
+                  onCheckedChange={(checked) => setKeepCopy(checked === true)}
+                  className="mt-0.5"
                 />
                 <label
                   htmlFor="keep-copy-checkbox"
@@ -503,11 +511,12 @@ export function ForwardingSection() {
               </div>
             </div>
 
-            <button
+            <Button
               data-testid="btn-save-forwarding"
               type="submit"
+              size="sm"
               disabled={saving}
-              className="px-4 py-2 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-md shadow-sm hover:brightness-105 active:brightness-95 disabled:opacity-50 transition-all flex items-center gap-1.5"
+              className="h-9 px-4 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
             >
               <Save className="w-3.5 h-3.5" />
               <span>
@@ -515,7 +524,7 @@ export function ForwardingSection() {
                   ? t("common.saving", "Saving...")
                   : t("settings.forwarding.save_btn", "Save Forwarding Rule")}
               </span>
-            </button>
+            </Button>
           </form>
         </div>
       )}
@@ -546,24 +555,28 @@ export function ForwardingSection() {
             </p>
 
             <div className="flex justify-end gap-2 pt-2">
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="sm"
                 onClick={() => setShowConfirmModal(false)}
-                className="px-3 py-1.5 text-xs text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded border border-[var(--vellum-border)]"
+                className="h-8 px-3 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] border-[var(--vellum-border)]"
               >
                 {t("common.cancel", "Cancel")}
-              </button>
-              <button
+              </Button>
+              <Button
                 data-testid="btn-confirm-forwarding-hijack"
                 type="button"
+                variant="destructive"
+                size="sm"
                 onClick={() => void executeSave()}
-                className="px-3 py-1.5 text-xs bg-[var(--vellum-danger-strong)] text-white font-semibold rounded shadow-sm hover:bg-[var(--vellum-danger-strong-hover)]"
+                className="h-8 px-3 text-xs bg-[var(--vellum-danger-strong)] text-white font-semibold shadow-sm hover:bg-[var(--vellum-danger-strong-hover)]"
               >
                 {t(
                   "settings.forwarding.confirm_btn",
                   "I Trust This Address & Enable",
                 )}
-              </button>
+              </Button>
             </div>
           </div>
         </div>

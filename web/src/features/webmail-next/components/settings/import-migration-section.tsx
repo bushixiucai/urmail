@@ -1,6 +1,8 @@
 import { useContext, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { QueryClientContext } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   previewPeopleImport,
   commitPeopleImport,
@@ -173,20 +175,24 @@ export function ImportMigrationSection() {
           {t("settings.import.export_title", "Export Mailbox Data")}
         </h4>
         <div className="flex flex-wrap gap-2">
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             onClick={() =>
               void exportFile("/contacts/export.vcf", "contacts.vcf")
             }
-            className="px-3 py-1.5 border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs rounded-md hover:bg-[var(--vellum-ground)] flex items-center gap-1.5"
+            className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs font-normal hover:bg-[var(--vellum-ground)] gap-1.5"
           >
             <Download className="w-3.5 h-3.5" />
             <span>
               {t("settings.import.export_vcf", "Export Contacts (.vcf)")}
             </span>
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             onClick={() => {
               const now = new Date();
               const start = new Date(now.getFullYear() - 1, 0, 1).toISOString();
@@ -196,13 +202,13 @@ export function ImportMigrationSection() {
                 "calendar.ics",
               );
             }}
-            className="px-3 py-1.5 border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs rounded-md hover:bg-[var(--vellum-ground)] flex items-center gap-1.5"
+            className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs font-normal hover:bg-[var(--vellum-ground)] gap-1.5"
           >
             <Download className="w-3.5 h-3.5" />
             <span>
               {t("settings.import.export_ics", "Export Calendar (.ics)")}
             </span>
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -257,12 +263,12 @@ export function ImportMigrationSection() {
           </div>
         </div>
 
-        <input
+        <Input
           disabled={busy}
           type="file"
           accept=".vcf,.csv,.ics,text/vcard,text/csv,text/calendar"
           onChange={handleFileChange}
-          className="block w-full text-xs text-[var(--vellum-ink-secondary)]"
+          className="h-auto py-1.5 text-xs text-[var(--vellum-ink-secondary)]"
         />
 
         {preview && (
@@ -293,33 +299,42 @@ export function ImportMigrationSection() {
         )}
 
         <div className="flex items-center gap-2">
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             disabled={busy || !content.trim()}
             onClick={handlePreview}
-            className="px-3 py-1.5 border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs font-medium rounded-md disabled:opacity-50"
+            className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs font-medium"
           >
             {t("settings.import.preview_btn", "Preview")}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            size="sm"
             disabled={
               busy || !preview?.valid || !preview.digest || preview.committed
             }
             onClick={handleCommit}
-            className="px-3 py-1.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-md disabled:opacity-50"
+            className="h-8 px-3 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold"
           >
             {t("settings.import.commit_btn", "Import Now")}
-          </button>
+          </Button>
         </div>
       </div>
 
       {historyFailed && (
         <p role="status">
           {t("settings.import.err_history")}{" "}
-          <button type="button" onClick={() => void loadHistory()}>
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            onClick={() => void loadHistory()}
+            className="h-auto p-0 text-xs"
+          >
             {t("action.retry")}
-          </button>
+          </Button>
         </p>
       )}
       {history.length > 0 && (

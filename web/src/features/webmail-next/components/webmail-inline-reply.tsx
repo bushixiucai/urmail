@@ -20,6 +20,7 @@ import {
   type WebmailEditorApi,
 } from "./webmail-editor-tiptap";
 import { useDismissable } from "../hooks/use-dismissable";
+import { Button } from "@/components/ui/button";
 import {
   hasMailboxSession,
   listMailboxIdentities,
@@ -432,8 +433,10 @@ export function WebmailInlineReply({
           </span>
         </div>
         <div className="flex items-center gap-1 shrink-0">
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             data-testid="inline-reply-popout-dock"
             onClick={() =>
               onPopOutDock({
@@ -449,21 +452,23 @@ export function WebmailInlineReply({
                 draftSource: savedDraft.current ?? undefined,
               })
             }
-            className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+            className="h-7 w-7 p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
             title={t("webmail_next.popout_dock", "Pop out to dock")}
             aria-label={t("webmail_next.popout_dock", "Pop out to dock")}
           >
             <Maximize2 className="w-3.5 h-3.5" />
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={handlePopOutWindow}
-            className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+            className="h-7 w-7 p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
             title={t("webmail_next.popout_window", "Open in new window")}
             aria-label={t("webmail_next.popout_window", "Open in new window")}
           >
             <ExternalLink className="w-3.5 h-3.5" />
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -480,22 +485,26 @@ export function WebmailInlineReply({
           />
           <div className="absolute right-0 top-1.5 flex items-center gap-2 text-xs text-[var(--vellum-ink-secondary)]">
             {!showCc && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
                 onClick={() => setShowCc(true)}
-                className="hover:text-[var(--vellum-ink)]"
+                className="h-auto px-1 py-0 text-xs font-normal hover:bg-transparent hover:text-[var(--vellum-ink)]"
               >
                 Cc
-              </button>
+              </Button>
             )}
             {!showBcc && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
                 onClick={() => setShowBcc(true)}
-                className="hover:text-[var(--vellum-ink)]"
+                className="h-auto px-1 py-0 text-xs font-normal hover:bg-transparent hover:text-[var(--vellum-ink)]"
               >
                 Bcc
-              </button>
+              </Button>
             )}
           </div>
         </div>
@@ -543,19 +552,21 @@ export function WebmailInlineReply({
               className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-xs text-[var(--vellum-ink)]"
             >
               <span className="truncate max-w-[160px]">{att.filename}</span>
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon"
                 onClick={() =>
                   setAttachments((prev) => prev.filter((_, i) => i !== idx))
                 }
-                className="hover:text-[var(--vellum-danger-strong)]"
+                className="h-4 w-4 p-0 hover:bg-transparent hover:text-[var(--vellum-danger-strong)]"
                 aria-label={t(
                   "webmail_next.remove_attachment",
                   "Remove attachment",
                 )}
               >
                 <X className="w-3 h-3" />
-              </button>
+              </Button>
             </span>
           ))}
         </div>
@@ -570,21 +581,24 @@ export function WebmailInlineReply({
       <div className="px-4 py-2 border-t border-[var(--vellum-border)] bg-[var(--vellum-ground)] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 relative">
           {pendingScheduleId != null ? (
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               data-testid="inline-reply-undo-button"
               onClick={() => void handleUndo()}
-              className="px-3 py-1.5 rounded-md bg-[var(--vellum-warning-fill)] border border-[var(--vellum-warning-border)] text-xs font-medium text-[var(--vellum-warning-text)] tabular-nums"
+              className="h-auto px-3 py-1.5 rounded-md bg-[var(--vellum-warning-fill)] border-[var(--vellum-warning-border)] hover:bg-[var(--vellum-warning-fill)] text-xs font-medium text-[var(--vellum-warning-text)] tabular-nums"
             >
               {t("webmail_next.undo_send", "Undo")} ({countdown}s)
-            </button>
+            </Button>
           ) : (
-            <button
+            <Button
               type="button"
+              size="sm"
               data-testid="inline-reply-send-button"
               disabled={sending || to.length === 0}
               onClick={() => void handleSend()}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold disabled:opacity-50"
+              className="h-auto flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] text-xs font-semibold disabled:opacity-50"
             >
               <Send className="w-3.5 h-3.5" />
               <span>
@@ -592,7 +606,7 @@ export function WebmailInlineReply({
                   ? t("webmail_next.send_retry")
                   : t("webmail_next.send", "Send")}
               </span>
-            </button>
+            </Button>
           )}
 
           {snippets.length > 0 && (
@@ -610,11 +624,12 @@ export function WebmailInlineReply({
               {snippetsOpen && (
                 <div className="absolute bottom-8 left-0 z-30 w-56 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-lg py-1">
                   {snippets.map((s) => (
-                    <button
+                    <Button
                       key={s.id}
                       type="button"
+                      variant="ghost"
                       onClick={() => insertSnippet(s)}
-                      className="w-full text-left px-3 py-1.5 text-xs hover:bg-[var(--vellum-surface-muted)]"
+                      className="w-full h-auto rounded-none flex-col items-start text-left px-3 py-1.5 text-xs font-normal hover:bg-[var(--vellum-surface-muted)]"
                     >
                       <div className="font-medium text-[var(--vellum-ink)] truncate">
                         {s.title}
@@ -622,7 +637,7 @@ export function WebmailInlineReply({
                       <div className="text-[var(--vellum-ink-secondary)] truncate">
                         /{s.shortcut}
                       </div>
-                    </button>
+                    </Button>
                   ))}
                 </div>
               )}
@@ -654,8 +669,10 @@ export function WebmailInlineReply({
           )}
         </div>
 
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon"
           data-testid="inline-reply-discard-button"
           disabled={submissionLocked}
           onClick={async () => {
@@ -674,12 +691,12 @@ export function WebmailInlineReply({
             }
             if (mounted.current) onDiscard();
           }}
-          className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-strong)] hover:bg-[var(--vellum-row-hover)]"
+          className="h-7 w-7 p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-strong)] hover:bg-[var(--vellum-row-hover)]"
           title={t("webmail_next.discard_draft", "Discard")}
           aria-label={t("webmail_next.discard_draft", "Discard")}
         >
           <Trash2 className="w-4 h-4" />
-        </button>
+        </Button>
       </div>
     </div>
   );

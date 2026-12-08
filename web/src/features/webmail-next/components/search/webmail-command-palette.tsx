@@ -13,6 +13,8 @@ import {
   X,
 } from "lucide-react";
 import type { MailboxLabel } from "@/features/webmail/mailbox-api";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 interface WebmailCommandPaletteProps {
   open: boolean;
@@ -147,7 +149,7 @@ export function WebmailCommandPalette({
       <div className="w-full max-w-xl rounded-xl border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] shadow-2xl overflow-hidden">
         <div className="flex items-center gap-2 px-4 h-12 border-b border-[var(--vellum-border)]">
           <Search className="w-4 h-4 text-[var(--vellum-ink-secondary)] shrink-0" />
-          <input
+          <Input
             ref={inputRef}
             data-testid="command-palette-input"
             type="text"
@@ -186,25 +188,28 @@ export function WebmailCommandPalette({
               "webmail_next.cmd_search_placeholder",
               "Search mail or type a command...",
             )}
-            className="flex-1 bg-transparent text-sm text-[var(--vellum-ink)] focus:outline-none"
+            className="flex-1 h-auto border-0 shadow-none px-0 py-0 bg-transparent text-sm text-[var(--vellum-ink)] focus-visible:ring-0"
           />
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={onClose}
-            className="p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+            className="h-7 w-7 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
             aria-label={t("common.close", "Close")}
           >
             <X className="w-4 h-4" />
-          </button>
+          </Button>
         </div>
 
         <div className="p-3 space-y-3 max-h-96 overflow-y-auto">
           {trimmedQuery && (
-            <button
+            <Button
               type="button"
+              variant="ghost"
               data-active={activeIndex === 0 ? "true" : undefined}
               onClick={handleSubmit}
-              className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] ${
+              className={`w-full h-auto justify-between px-3 py-2 rounded-lg text-xs font-normal text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] ${
                 activeIndex === 0
                   ? "bg-[var(--vellum-row-hover)] ring-1 ring-[var(--vellum-border-strong)]"
                   : "bg-[var(--vellum-surface-muted)]"
@@ -215,36 +220,38 @@ export function WebmailCommandPalette({
                 <strong>{trimmedQuery}</strong>
               </span>
               <CornerDownLeft className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
-            </button>
+            </Button>
           )}
 
           <div className="flex flex-wrap gap-1.5">
             {["from:", "has:attachment", "filename:pdf", "is:unread"].map(
               (tok) => (
-                <button
+                <Button
                   key={tok}
                   type="button"
+                  variant="outline"
                   onClick={() =>
                     setQuery((q) => (q ? `${q.trim()} ${tok}` : tok))
                   }
-                  className="px-2 py-0.5 rounded-full border border-[var(--vellum-border)] text-xs text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
+                  className="h-auto px-2 py-0.5 rounded-full border-[var(--vellum-border)] bg-transparent text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
                 >
                   {tok}
-                </button>
+                </Button>
               ),
             )}
             {labels.map((l) => (
-              <button
+              <Button
                 key={l.id}
                 type="button"
+                variant="ghost"
                 onClick={() => {
                   onApplySearch(`label:${l.keyword}`);
                   onClose();
                 }}
-                className={`px-2 py-0.5 rounded-full text-xs font-medium vellum-label-chip-${l.color_idx % 8}`}
+                className={`h-auto px-2 py-0.5 rounded-full text-xs font-medium vellum-label-chip-${l.color_idx % 8}`}
               >
                 {l.name}
-              </button>
+              </Button>
             ))}
           </div>
 
@@ -254,12 +261,13 @@ export function WebmailCommandPalette({
               const itemIdx = trimmedQuery ? idx + 1 : idx;
               const isActive = activeIndex === itemIdx;
               return (
-                <button
+                <Button
                   key={act.id}
                   type="button"
+                  variant="ghost"
                   data-active={isActive ? "true" : undefined}
                   onClick={act.run}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] ${
+                  className={`w-full h-auto justify-start gap-2.5 px-3 py-2 rounded-lg text-xs font-normal text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] ${
                     isActive
                       ? "bg-[var(--vellum-row-hover)] ring-1 ring-[var(--vellum-border-strong)]"
                       : ""
@@ -267,7 +275,7 @@ export function WebmailCommandPalette({
                 >
                   <Icon className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
                   <span>{act.label}</span>
-                </button>
+                </Button>
               );
             })}
           </div>

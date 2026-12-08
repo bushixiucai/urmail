@@ -567,6 +567,18 @@ export function WebmailNextWorkbench({
   // B2-3：移动端且用户从未显式选过密度时，默认抬到 comfortable（行高
   // 52px 触控达标 ≥44px）；显式设置优先于视口默认，桌面端不受影响。
   const isMobileViewport = useIsMobileViewport();
+  const [isCompactRailViewport, setIsCompactRailViewport] = useState(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return false;
+    return window.matchMedia("(max-width: 1023px)").matches;
+  });
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const media = window.matchMedia("(max-width: 1023px)");
+    const apply = () => setIsCompactRailViewport(media.matches);
+    apply();
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, []);
   const effectiveDensity =
     isMobileViewport && !hasExplicitDensity ? "comfortable" : density;
   // B2-3: keep the <html> density class in sync with the effective density
@@ -1957,7 +1969,7 @@ export function WebmailNextWorkbench({
 
   const [mobileFoldersOpen, setMobileFoldersOpen] = useState(false);
   const toggleRail = () =>
-    isMobileViewport
+    isCompactRailViewport
       ? setMobileFoldersOpen((previous) => !previous)
       : setIsRailCollapsed((previous) => !previous);
   const listValidity = messageListData?.uid_validity;
@@ -3894,7 +3906,11 @@ export function WebmailNextWorkbench({
       )}
 
       {/* 2. Main Workbench Area: App Rail + 3-pane responsive layout */}
-      <div className="flex-1 flex overflow-hidden relative pb-14 md:pb-0">
+      <div
+        className={`flex-1 flex overflow-hidden relative ${
+          !embeddedInWorkspace ? "pb-14 md:pb-0" : ""
+        }`}
+      >
         {!embeddedInWorkspace && (
           <WebmailAppRail
             activeModule={activeModule}
@@ -3953,24 +3969,24 @@ export function WebmailNextWorkbench({
           />
         ) : (
           <>
-            {mobileFoldersOpen && isMobileViewport && (
+            {mobileFoldersOpen && isCompactRailViewport && (
               <button
                 type="button"
                 aria-label={t("action.close")}
                 onClick={() => setMobileFoldersOpen(false)}
-                className="absolute inset-0 z-30 bg-black/20 md:hidden"
+                className="absolute inset-0 z-30 bg-black/20 lg:hidden"
               />
             )}
-            {/* Pane 1: Navigation Rail (220px or 64px collapsed; hidden on mobile 375px if message selected) */}
+            {/* Pane 1: Navigation Rail (220px or 64px collapsed; drawer on < lg, persistent on >= lg) */}
             <div
               className={
-                mobileFoldersOpen && isMobileViewport
+                mobileFoldersOpen && isCompactRailViewport
                   ? "absolute left-0 inset-y-0 z-40 flex overflow-y-auto"
-                  : `hidden h-full shrink-0 ${selectedUid ? "lg:flex" : "md:flex"}`
+                  : "hidden lg:flex h-full shrink-0"
               }
             >
               <WebmailNavigationRail
-                isCollapsed={!isMobileViewport && isRailCollapsed}
+                isCollapsed={!isCompactRailViewport && isRailCollapsed}
                 activeFolder={activeFolder}
                 onSelectFolder={(f) => {
                   userNavigatedFolderRef.current = true;
@@ -5303,7 +5319,7 @@ export function WebmailNextWorkbench({
                   md.bcc,
                 );
               }}
-              className="h-9 px-3 rounded-t-lg bg-[var(--vellum-ink)] text-white text-xs font-medium shadow-lg max-w-[180px] truncate"
+              className="h-9 px-3 rounded-t-lg bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] text-xs font-medium shadow-lg max-w-[180px] truncate"
             >
               {md.subject || t("webmail_next.compose")}
             </button>
@@ -5454,7 +5470,7 @@ export function WebmailNextWorkbench({
               <button
                 type="button"
                 data-testid="permanent-delete-confirm"
-                className="text-xs px-3 py-1.5 bg-[var(--vellum-ink)] text-white rounded"
+                className="text-xs px-3 py-1.5 bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] rounded"
                 onClick={() => void confirmPermanentDelete()}
               >
                 {t("webmail_next.permanent_delete_confirm")}

@@ -2,7 +2,15 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bell, Download, Repeat, Send, Trash2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -480,29 +488,34 @@ export function CalendarEventModal({
             {/* Calendar selector & All-day */}
             <div className="grid gap-3 sm:grid-cols-2 items-end">
               {calendars.length > 0 && (
-                <label className="grid gap-1 text-xs font-medium text-[var(--vellum-ink)]">
-                  {t("webmail_next.calendar_belong")}
-                  <select
-                    aria-label={t("webmail_next.calendar_belong")}
-                    value={calendarId}
+                <div className="grid gap-1 text-xs font-medium text-[var(--vellum-ink)]">
+                  <span>{t("webmail_next.calendar_belong")}</span>
+                  <Select
+                    value={String(calendarId)}
                     disabled={Boolean(occurrenceId)}
-                    onChange={(e) => setCalendarId(Number(e.target.value))}
-                    className="h-9 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-2.5 text-xs disabled:opacity-60"
+                    onValueChange={(val) => setCalendarId(Number(val))}
                   >
-                    {calendars.map((cal) => (
-                      <option key={cal.id} value={cal.id}>
-                        {cal.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    <SelectTrigger
+                      aria-label={t("webmail_next.calendar_belong")}
+                      className="h-9 border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-2.5 text-xs"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {calendars.map((cal) => (
+                        <SelectItem key={cal.id} value={String(cal.id)}>
+                          {cal.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               )}
 
               <label className="flex h-9 items-center gap-2 text-xs font-medium text-[var(--vellum-ink)] cursor-pointer">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={allDay}
-                  onChange={(e) => toggleAllDay(e.target.checked)}
+                  onCheckedChange={(checked) => toggleAllDay(checked === true)}
                 />
                 <span>{t("people.all_day")}</span>
               </label>
@@ -551,44 +564,55 @@ export function CalendarEventModal({
                 </datalist>
               </label>
 
-              <label className="grid gap-1 text-xs font-medium text-[var(--vellum-ink)]">
-                {t("people.event_status")}
-                <select
-                  aria-label={t("people.event_status")}
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value)}
-                  className="h-9 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-2.5 text-xs"
-                >
-                  {(["confirmed", "tentative", "cancelled"] as const).map(
-                    (st) => (
-                      <option key={st} value={st}>
-                        {t(EVENT_STATUS_KEY[st])}
-                      </option>
-                    ),
-                  )}
-                </select>
-              </label>
+              <div className="grid gap-1 text-xs font-medium text-[var(--vellum-ink)]">
+                <span>{t("people.event_status")}</span>
+                <Select value={status} onValueChange={setStatus}>
+                  <SelectTrigger
+                    aria-label={t("people.event_status")}
+                    className="h-9 border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-2.5 text-xs"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(["confirmed", "tentative", "cancelled"] as const).map(
+                      (st) => (
+                        <SelectItem key={st} value={st}>
+                          {t(EVENT_STATUS_KEY[st])}
+                        </SelectItem>
+                      ),
+                    )}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
 
             {/* Conditional DST Disambiguation (shown only on ambiguous/DST conflict) */}
             {showDstPrompt && (
-              <label
+              <div
                 data-testid="dst-disambiguation-field"
                 className="grid gap-1 rounded-lg border border-[var(--vellum-warning-border)] bg-[var(--vellum-warning-fill)] p-3 text-xs font-medium text-[var(--vellum-warning-text)]"
               >
-                {t("people.repeated_time")}
-                <select
-                  aria-label={t("people.repeated_time")}
+                <span>{t("people.repeated_time")}</span>
+                <Select
                   value={disambiguation}
-                  onChange={(e) =>
-                    setDisambiguation(e.target.value as "earlier" | "later")
+                  onValueChange={(val) =>
+                    setDisambiguation(val as "earlier" | "later")
                   }
-                  className="h-8 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-2 text-xs text-[var(--vellum-ink)]"
                 >
-                  <option value="earlier">{t("people.earlier")}</option>
-                  <option value="later">{t("people.later")}</option>
-                </select>
-              </label>
+                  <SelectTrigger
+                    aria-label={t("people.repeated_time")}
+                    className="h-8 border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-2 text-xs text-[var(--vellum-ink)]"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="earlier">
+                      {t("people.earlier")}
+                    </SelectItem>
+                    <SelectItem value="later">{t("people.later")}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             )}
 
             {/* Full RRULE Recurrence Editor */}
@@ -656,20 +680,22 @@ export function CalendarEventModal({
                     {WEEKDAYS.map((wd) => {
                       const active = rruleState.byDay.includes(wd);
                       return (
-                        <button
+                        <Button
                           key={wd}
                           type="button"
+                          size="sm"
+                          variant={active ? "default" : "outline"}
                           data-testid={`rrule-weekday-${wd}`}
                           aria-pressed={active}
                           onClick={() => toggleWeekday(wd)}
-                          className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                          className={`h-7 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                             active
-                              ? "border-[var(--vellum-cta)] bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)]"
+                              ? "border-[var(--vellum-cta)] bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
                               : "border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
                           }`}
                         >
                           {t(WEEKDAY_LABEL_KEY[wd])}
-                        </button>
+                        </Button>
                       );
                     })}
                   </div>
@@ -677,36 +703,41 @@ export function CalendarEventModal({
 
                 {rruleState.freq && rruleState.freq !== "CUSTOM" && (
                   <div className="grid gap-3 sm:grid-cols-2 items-end">
-                    <label className="grid gap-1 text-xs font-medium">
-                      {t("webmail_next.calendar_repeat_end")}
-                      <select
-                        aria-label={t("webmail_next.calendar_repeat_end")}
+                    <div className="grid gap-1 text-xs font-medium">
+                      <span>{t("webmail_next.calendar_repeat_end")}</span>
+                      <Select
                         value={rruleState.endMode}
-                        onChange={(e) =>
+                        onValueChange={(val) =>
                           setRruleState((prev) => ({
                             ...prev,
-                            endMode: e.target.value as
-                              "never" | "until" | "count",
+                            endMode: val as "never" | "until" | "count",
                             untilDate:
-                              e.target.value === "until" && !prev.untilDate
+                              val === "until" && !prev.untilDate
                                 ? startInput.slice(0, 10) ||
                                   formatLocalDateKey(new Date())
                                 : prev.untilDate,
                           }))
                         }
-                        className="h-8 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-2 text-xs"
                       >
-                        <option value="never">
-                          {t("webmail_next.calendar_repeat_never")}
-                        </option>
-                        <option value="until">
-                          {t("webmail_next.calendar_repeat_until")}
-                        </option>
-                        <option value="count">
-                          {t("webmail_next.calendar_repeat_count")}
-                        </option>
-                      </select>
-                    </label>
+                        <SelectTrigger
+                          aria-label={t("webmail_next.calendar_repeat_end")}
+                          className="h-8 border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-2 text-xs"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="never">
+                            {t("webmail_next.calendar_repeat_never")}
+                          </SelectItem>
+                          <SelectItem value="until">
+                            {t("webmail_next.calendar_repeat_until")}
+                          </SelectItem>
+                          <SelectItem value="count">
+                            {t("webmail_next.calendar_repeat_count")}
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
 
                     {rruleState.endMode === "until" && (
                       <Input
@@ -759,10 +790,11 @@ export function CalendarEventModal({
                   rruleState.isCustom,
                 ) && (
                   <label className="flex items-start gap-2 text-xs text-[var(--vellum-ink-secondary)] cursor-pointer">
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       checked={clearExceptions}
-                      onChange={(e) => setClearExceptions(e.target.checked)}
+                      onCheckedChange={(checked) =>
+                        setClearExceptions(checked === true)
+                      }
                     />
                     <span>{t("people.clear_exceptions")}</span>
                   </label>
@@ -789,46 +821,52 @@ export function CalendarEventModal({
                   <span>{t("webmail_next.calendar_reminders")}</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  <button
+                  <Button
                     type="button"
+                    size="sm"
+                    variant={reminders.length === 0 ? "default" : "outline"}
                     aria-pressed={reminders.length === 0}
                     onClick={() => setReminders([])}
-                    className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    className={`h-7 rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
                       reminders.length === 0
-                        ? "border-[var(--vellum-cta)] bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)]"
+                        ? "border-[var(--vellum-cta)] bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
                         : "border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
                     }`}
                   >
                     {t("webmail_next.calendar_reminder_none")}
-                  </button>
+                  </Button>
                   {REMINDER_PRESETS.map((preset) => {
                     const active = reminders.includes(preset.value);
                     return (
-                      <button
+                      <Button
                         key={preset.value}
                         type="button"
+                        size="sm"
+                        variant={active ? "default" : "outline"}
                         aria-pressed={active}
                         onClick={() => toggleReminderPreset(preset.value)}
-                        className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                        className={`h-7 rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
                           active
-                            ? "border-[var(--vellum-cta)] bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)]"
+                            ? "border-[var(--vellum-cta)] bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
                             : "border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
                         }`}
                       >
                         {t(preset.labelKey)}
-                      </button>
+                      </Button>
                     );
                   })}
                   {nonPresetReminders.map((val) => (
-                    <button
+                    <Button
                       key={val}
                       type="button"
+                      size="sm"
+                      variant="default"
                       aria-pressed={true}
                       onClick={() => toggleReminderPreset(val)}
-                      className="rounded-full border border-[var(--vellum-cta)] bg-[var(--vellum-cta)] px-2.5 py-1 text-xs font-medium text-[var(--vellum-cta-foreground)]"
+                      className="h-7 rounded-full border border-[var(--vellum-cta)] bg-[var(--vellum-cta)] px-2.5 py-1 text-xs font-medium text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
                     >
                       {t("reminders.minutes", { number: val })}
-                    </button>
+                    </Button>
                   ))}
                 </div>
                 <div className="flex items-center gap-2 pt-1">
@@ -1020,10 +1058,9 @@ export function CalendarEventModal({
 
           {!occurrenceId && Boolean(activeEvent?.attendees?.length) && (
             <label className="flex items-center gap-2 text-xs text-[var(--vellum-ink)]">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={notifyCancel}
-                onChange={(e) => setNotifyCancel(e.target.checked)}
+                onCheckedChange={(checked) => setNotifyCancel(checked === true)}
               />
               <span>{t("people.notify_cancel")}</span>
             </label>

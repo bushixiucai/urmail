@@ -10,6 +10,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import type { MailboxAIAssistResponse } from "@/features/webmail/mailbox-api";
+import { Button } from "@/components/ui/button";
 
 export interface WebmailStructuredSummaryProps {
   response: MailboxAIAssistResponse | null;
@@ -154,16 +155,18 @@ export function WebmailStructuredSummary({
               {t("webmail_next.ai_cache_hit")}
             </span>
           )}
-          <button
+          <Button
             data-testid="btn-dismiss-summary"
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={onDismiss}
-            className="p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded hover:bg-black/5 transition-colors"
+            className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded hover:bg-black/5 transition-colors"
             aria-label={t("webmail_next.ai_dismiss")}
             title={t("webmail_next.ai_dismiss")}
           >
             <X className="w-4 h-4" />
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -189,13 +192,15 @@ export function WebmailStructuredSummary({
             <span>{t("page.webmail.ai_generating")}</span>
           </div>
           {onCancel && (
-            <button
+            <Button
               type="button"
+              variant="link"
+              size="sm"
               onClick={onCancel}
-              className="text-xs text-[var(--vellum-danger-strong)] hover:underline font-medium"
+              className="h-auto p-0 text-xs text-[var(--vellum-danger-strong)] hover:underline font-medium"
             >
               {t("page.webmail.ai_cancel")}
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -208,14 +213,16 @@ export function WebmailStructuredSummary({
         >
           <span>{error}</span>
           {onRetry && (
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               onClick={onRetry}
-              className="px-2.5 py-1 bg-[var(--vellum-surface)] border border-[var(--vellum-danger-strong)]/30 text-[var(--vellum-danger-strong)] rounded hover:bg-[var(--vellum-danger-fill-soft)] font-medium flex items-center gap-1 transition-colors"
+              className="h-auto px-2.5 py-1 bg-[var(--vellum-surface)] border-[var(--vellum-danger-strong)]/30 text-[var(--vellum-danger-strong)] rounded hover:bg-[var(--vellum-danger-fill-soft)] hover:text-[var(--vellum-danger-strong)] text-xs font-medium flex items-center gap-1 transition-colors"
             >
               <RotateCcw className="w-3 h-3" />
               <span>{t("webmail_next.ai_retry")}</span>
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -362,44 +369,52 @@ export function WebmailStructuredSummary({
           {/* 6. Refine Chips Row */}
           <div className="pt-3 border-t border-[var(--vellum-border)] flex flex-wrap items-center gap-2">
             {onRefineStandard && (
-              <button
+              <Button
                 data-testid="chip-refine-standard"
                 type="button"
+                variant="outline"
+                size="sm"
                 onClick={onRefineStandard}
-                className="h-6 px-2.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] border border-[var(--vellum-border)] rounded-full text-xs text-[var(--vellum-ink)] font-medium transition-colors"
+                className="h-6 px-2.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] border-[var(--vellum-border)] rounded-full text-xs text-[var(--vellum-ink)] font-medium transition-colors"
               >
                 {t("webmail_next.ai_refine_standard")}
-              </button>
+              </Button>
             )}
             {onRefineShorter && (
-              <button
+              <Button
                 data-testid="chip-refine-shorter"
                 type="button"
+                variant="outline"
+                size="sm"
                 onClick={onRefineShorter}
-                className="h-6 px-2.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] border border-[var(--vellum-border)] rounded-full text-xs text-[var(--vellum-ink)] font-medium transition-colors"
+                className="h-6 px-2.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] border-[var(--vellum-border)] rounded-full text-xs text-[var(--vellum-ink)] font-medium transition-colors"
               >
                 {t("webmail_next.ai_refine_shorter")}
-              </button>
+              </Button>
             )}
             {onRefineTodos && (
-              <button
+              <Button
                 data-testid="chip-refine-todos"
                 type="button"
+                variant="outline"
+                size="sm"
                 onClick={onRefineTodos}
-                className="h-6 px-2.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] border border-[var(--vellum-border)] rounded-full text-xs text-[var(--vellum-ink)] font-medium transition-colors"
+                className="h-6 px-2.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] border-[var(--vellum-border)] rounded-full text-xs text-[var(--vellum-ink)] font-medium transition-colors"
               >
                 {t("webmail_next.ai_refine_todos")}
-              </button>
+              </Button>
             )}
             {onRefineTranslate && (
-              <button
+              <Button
                 data-testid="chip-refine-translate"
                 type="button"
+                variant="outline"
+                size="sm"
                 onClick={onRefineTranslate}
-                className="h-6 px-2.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] border border-[var(--vellum-border)] rounded-full text-xs text-[var(--vellum-ink)] font-medium transition-colors"
+                className="h-6 px-2.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] border-[var(--vellum-border)] rounded-full text-xs text-[var(--vellum-ink)] font-medium transition-colors"
               >
                 {t("webmail_next.ai_refine_translate")}
-              </button>
+              </Button>
             )}
           </div>
         </div>

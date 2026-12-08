@@ -23,17 +23,34 @@ import {
   Calendar,
   CheckSquare,
   FileText,
+  Globe,
   HelpCircle,
   Home,
   LogOut,
   Mail,
+  Monitor,
   Moon,
   MoreHorizontal,
   Settings,
   Sun,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
-import { useOptionalThemeMode } from "@/app/theme-provider";
+import { useI18nLocale } from "@/app/providers";
+import { useOptionalThemeMode, type ThemeMode } from "@/app/theme-provider";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useToast } from "@/components/ui/toast";
 import { getCSRFToken } from "@/lib/api/client";
 import {
@@ -46,6 +63,7 @@ import {
   deleteMailboxSession,
   getMailboxAddress,
   getMailboxToken,
+  hasMailboxSession,
 } from "@/features/webmail/mailbox-api";
 import { purgeClientSessionCaches } from "@/lib/query-client";
 import {
@@ -161,6 +179,7 @@ function userInitials(email: string, displayName?: string): string {
 
 export function WorkspaceShell() {
   const { t } = useTranslation();
+  const { locale, setLocale } = useI18nLocale();
   const auth = useOptionalAuth();
   const themeCtx = useOptionalThemeMode();
   const { dismiss: dismissToasts } = useToast();
@@ -185,8 +204,7 @@ export function WorkspaceShell() {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const userMenuRef = useRef<HTMLDivElement>(null);
-  const userMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
   const mobileMenuRef = useRef<HTMLDivElement>(null);
   const mobileMenuBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -301,6 +319,9 @@ export function WorkspaceShell() {
   useEffect(() => {
     dismissToasts();
     setMobileMenuOpen(false);
+    if (mainRef.current) {
+      mainRef.current.scrollTop = 0;
+    }
   }, [location.pathname, dismissToasts]);
 
   useEffect(() => {
@@ -328,32 +349,6 @@ export function WorkspaceShell() {
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [mobileMenuOpen]);
-
-  useEffect(() => {
-    if (!userMenuOpen) return;
-    const handlePointerDown = (e: MouseEvent) => {
-      const target = e.target as Node | null;
-      if (
-        target &&
-        !userMenuRef.current?.contains(target) &&
-        !userMenuBtnRef.current?.contains(target)
-      ) {
-        setUserMenuOpen(false);
-      }
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setUserMenuOpen(false);
-        userMenuBtnRef.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [userMenuOpen]);
 
   const effectiveBrand = useMemo(() => {
     if (!brand || (!themeIdentity?.site_name && !themeIdentity?.logo_url)) {
@@ -402,38 +397,61 @@ export function WorkspaceShell() {
   };
 
   const resolvedTheme = themeCtx?.resolvedTheme ?? "light";
+  const themeMode = themeCtx?.mode ?? "system";
   const colorModeLocked = Boolean(themeOptions?.color_mode_locked);
-  const handleToggleTheme = () => {
+  const ThemeModeIcon =
+    themeMode === "system" ? Monitor : resolvedTheme === "dark" ? Sun : Moon;
+
+  const applyAndPersistThemeMode = (nextMode: ThemeMode) => {
     if (colorModeLocked || !themeCtx) return;
-    const nextMode = resolvedTheme === "dark" ? "light" : "dark";
     themeCtx.setMode(nextMode);
     setUserPreferences((prev) =>
-      prev ? { ...prev, theme_mode: nextMode } : { theme_mode: nextMode },
+      prev ? { ...prev, theme_mode: nextMode } : undefined,
     );
-    const token = getMailboxToken();
-    if (typeof fetch === "function" && token) {
+    if (
+      typeof fetch === "function" &&
+      userPreferences &&
+      (hasMailboxSession() || Boolean(auth?.isAuthenticated))
+    ) {
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
         Accept: "application/json",
-        Authorization: `Bearer ${token}`,
       };
+      const token = getMailboxToken();
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
       const csrf = getCSRFToken();
       if (csrf) headers["X-CSRF-Token"] = csrf;
+      const payload: Record<string, unknown> = {
+        theme_mode: nextMode,
+      };
+      if (userPreferences.theme_id !== undefined) {
+        payload.theme_id = userPreferences.theme_id;
+      }
+      if (userPreferences.density !== undefined) {
+        payload.density = userPreferences.density;
+      }
+      if (userPreferences.split_mode !== undefined) {
+        payload.split_mode = userPreferences.split_mode;
+      }
+      if (userPreferences.mail_paper_light !== undefined) {
+        payload.mail_paper_light = userPreferences.mail_paper_light;
+      }
       void fetch("/api/v1/mailbox/preferences/appearance", {
         method: "PUT",
         credentials: "include",
         headers,
-        body: JSON.stringify({
-          theme_id: userPreferences?.theme_id ?? "",
-          theme_mode: nextMode,
-          density: userPreferences?.density ?? "compact",
-          split_mode: userPreferences?.split_mode ?? "vertical",
-          mail_paper_light: userPreferences?.mail_paper_light ?? true,
-        }),
+        body: JSON.stringify(payload),
       }).catch(() => {
         // localStorage already persisted the choice.
       });
     }
+  };
+
+  const handleToggleTheme = () => {
+    const nextMode: ThemeMode = resolvedTheme === "dark" ? "light" : "dark";
+    applyAndPersistThemeMode(nextMode);
   };
 
   const themeContextValue = useMemo<WorkspaceThemeContextValue>(
@@ -454,15 +472,24 @@ export function WorkspaceShell() {
   );
 
   const isSettingsActive = location.pathname.startsWith("/workspace/settings");
+  const isMobileMoreActive =
+    location.pathname.startsWith("/workspace/contacts") ||
+    location.pathname.startsWith("/workspace/directory") ||
+    location.pathname.startsWith("/workspace/apps") ||
+    isSettingsActive;
 
   return (
     <WorkspaceThemeContext.Provider value={themeContextValue}>
-      <div className="flex h-screen w-screen flex-col md:flex-row overflow-hidden bg-background text-foreground">
+      <div
+        data-radius={themeOptions?.radius ?? "standard"}
+        data-font-stack={themeOptions?.font_stack ?? "system"}
+        className="vellum-shell flex h-dvh w-full flex-col md:flex-row overflow-hidden bg-background text-foreground"
+      >
         <BrandAppearance brand={effectiveBrand} applyTitle={false} />
 
         <aside
           data-testid="workspace-app-rail"
-          className="hidden md:flex w-[68px] shrink-0 border-r border-border bg-muted/30 flex-col items-center justify-between py-3 select-none z-40"
+          className="hidden md:flex w-[68px] shrink-0 border-r border-border bg-muted/30 flex-col items-center justify-between py-3 overflow-y-auto overflow-x-hidden select-none z-40"
         >
           <div className="flex flex-col items-center gap-1.5 w-full px-1">
             <Link
@@ -553,65 +580,126 @@ export function WorkspaceShell() {
               )}
             </button>
 
-            <div className="relative mt-1">
-              <button
-                ref={userMenuBtnRef}
-                type="button"
-                data-testid="workspace-user-menu-btn"
-                onClick={() => setUserMenuOpen((prev) => !prev)}
-                aria-haspopup="menu"
-                aria-expanded={userMenuOpen}
-                aria-label={userEmail || t("workspace.nav.account_menu")}
-                title={userEmail || t("workspace.nav.account_menu")}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-primary/15 text-primary text-xs font-semibold hover:bg-primary/25 transition-colors"
-              >
-                {userInitials(userEmail, auth?.user?.display_name)}
-              </button>
-
-              {userMenuOpen && (
-                <div
-                  ref={userMenuRef}
-                  role="menu"
-                  data-testid="workspace-user-menu"
-                  className="absolute bottom-0 left-full ml-2 z-50 w-56 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg py-1.5"
-                >
-                  {userEmail && (
-                    <div className="px-3 py-2 border-b border-border">
-                      <div
-                        data-testid="workspace-user-email"
-                        className="text-xs font-medium text-foreground truncate"
-                      >
-                        {userEmail}
-                      </div>
-                    </div>
-                  )}
-                  <Link
-                    to="/webmail/help"
-                    role="menuitem"
-                    data-testid="workspace-user-help"
-                    onClick={() => setUserMenuOpen(false)}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
-                  >
-                    <HelpCircle className="h-3.5 w-3.5 text-muted-foreground" />
-                    <span>{t("workspace.nav.help")}</span>
-                  </Link>
+            <div className="mt-1">
+              <DropdownMenu open={userMenuOpen} onOpenChange={setUserMenuOpen}>
+                <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    role="menuitem"
+                    data-testid="workspace-user-menu-btn"
+                    aria-label={userEmail || t("workspace.nav.account_menu")}
+                    title={userEmail || t("workspace.nav.account_menu")}
+                    className="flex h-9 w-9 items-center justify-center rounded-full bg-primary/15 text-primary text-xs font-semibold hover:bg-primary/25 transition-colors"
+                  >
+                    {userInitials(userEmail, auth?.user?.display_name)}
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  side="right"
+                  align="end"
+                  sideOffset={8}
+                  data-testid="workspace-user-menu"
+                  className="w-56"
+                >
+                  {userEmail && (
+                    <>
+                      <DropdownMenuLabel className="font-normal">
+                        <div
+                          data-testid="workspace-user-email"
+                          className="text-xs font-medium text-foreground truncate"
+                        >
+                          {userEmail}
+                        </div>
+                      </DropdownMenuLabel>
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
+                  <DropdownMenuGroup>
+                    <DropdownMenuSub>
+                      <DropdownMenuSubTrigger>
+                        <Globe className="h-3.5 w-3.5 text-muted-foreground" />
+                        <span className="flex-1">
+                          {t("appearance.language")}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">
+                          {locale === "en" ? "EN" : "中文"}
+                        </span>
+                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent>
+                        <DropdownMenuRadioGroup
+                          value={locale}
+                          onValueChange={(value) => setLocale(value)}
+                        >
+                          <DropdownMenuRadioItem value="zh-CN">
+                            简体中文
+                          </DropdownMenuRadioItem>
+                          <DropdownMenuRadioItem value="en">
+                            English
+                          </DropdownMenuRadioItem>
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+
+                    <DropdownMenuSub>
+                      <DropdownMenuSubTrigger disabled={colorModeLocked}>
+                        <ThemeModeIcon className="h-3.5 w-3.5 text-muted-foreground" />
+                        <span className="flex-1">{t("appearance.theme")}</span>
+                        <span className="text-[11px] text-muted-foreground">
+                          {themeMode === "system"
+                            ? t("appearance.system")
+                            : themeMode === "dark"
+                              ? t("appearance.dark")
+                              : t("appearance.light")}
+                        </span>
+                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent>
+                        <DropdownMenuRadioGroup
+                          value={themeMode}
+                          onValueChange={(value) =>
+                            applyAndPersistThemeMode(value as ThemeMode)
+                          }
+                        >
+                          <DropdownMenuRadioItem value="light">
+                            {t("appearance.light")}
+                          </DropdownMenuRadioItem>
+                          <DropdownMenuRadioItem value="dark">
+                            {t("appearance.dark")}
+                          </DropdownMenuRadioItem>
+                          <DropdownMenuRadioItem value="system">
+                            {t("appearance.system")}
+                          </DropdownMenuRadioItem>
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem asChild>
+                    <Link
+                      to="/webmail/help"
+                      data-testid="workspace-user-help"
+                      className="flex w-full items-center gap-2 text-xs"
+                    >
+                      <HelpCircle className="h-3.5 w-3.5 text-muted-foreground" />
+                      <span>{t("workspace.nav.help")}</span>
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
                     data-testid="workspace-sign-out"
-                    onClick={() => void handleSignOut()}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-xs text-destructive hover:bg-destructive/10 transition-colors"
+                    onSelect={() => void handleSignOut()}
+                    className="flex w-full items-center gap-2 text-xs text-destructive focus:bg-destructive/10 focus:text-destructive"
                   >
                     <LogOut className="h-3.5 w-3.5" />
                     <span>{t("workspace.nav.sign_out")}</span>
-                  </button>
-                </div>
-              )}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </div>
         </aside>
 
-        <main className="flex min-w-0 min-h-0 flex-1 flex-col overflow-auto">
+        <main
+          ref={mainRef}
+          className="flex min-w-0 min-h-0 flex-1 flex-col overflow-auto"
+        >
           <Outlet />
         </main>
 
@@ -655,7 +743,12 @@ export function WorkspaceShell() {
               aria-haspopup="menu"
               aria-expanded={mobileMenuOpen}
               aria-label={t("workspace.nav.account_menu")}
-              className="flex flex-col items-center justify-center gap-0.5 rounded-md px-2 py-1 text-[10px] leading-tight font-medium text-muted-foreground hover:text-foreground transition-colors"
+              className={[
+                "flex flex-col items-center justify-center gap-0.5 rounded-md px-2 py-1 text-[10px] leading-tight font-medium transition-colors",
+                isMobileMoreActive
+                  ? "text-primary font-semibold"
+                  : "text-muted-foreground hover:text-foreground",
+              ].join(" ")}
             >
               <MoreHorizontal className="h-4 w-4 shrink-0" />
               <span className="truncate">
@@ -668,7 +761,7 @@ export function WorkspaceShell() {
                 ref={mobileMenuRef}
                 role="menu"
                 data-testid="workspace-mobile-menu"
-                className="absolute bottom-full right-1 mb-2 z-50 w-56 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg py-1.5"
+                className="absolute bottom-full right-1 mb-2 z-50 w-60 max-h-[70dvh] overflow-y-auto rounded-lg border border-border bg-popover text-popover-foreground shadow-lg py-1.5"
               >
                 {userEmail && (
                   <div className="px-3 py-2 border-b border-border">
@@ -712,23 +805,77 @@ export function WorkspaceShell() {
                     <span>{t("workspace.nav.console")}</span>
                   </Link>
                 )}
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={colorModeLocked}
-                  onClick={() => {
-                    handleToggleTheme();
-                    setMobileMenuOpen(false);
-                  }}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted disabled:opacity-40 transition-colors"
-                >
-                  {resolvedTheme === "dark" ? (
-                    <Sun className="h-3.5 w-3.5 text-muted-foreground" />
-                  ) : (
-                    <Moon className="h-3.5 w-3.5 text-muted-foreground" />
-                  )}
-                  <span>{t("workspace.nav.toggle_theme")}</span>
-                </button>
+                <div className="my-1 border-t border-border px-3 py-1.5">
+                  <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                    <Globe className="h-3 w-3" />
+                    <span>{t("appearance.language")}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={locale === "zh-CN"}
+                      onClick={() => {
+                        setLocale("zh-CN");
+                        setMobileMenuOpen(false);
+                      }}
+                      className={[
+                        "rounded px-2 py-1 text-xs transition-colors",
+                        locale === "zh-CN"
+                          ? "bg-accent text-accent-foreground font-medium"
+                          : "text-foreground hover:bg-muted",
+                      ].join(" ")}
+                    >
+                      简体中文
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={locale === "en"}
+                      onClick={() => {
+                        setLocale("en");
+                        setMobileMenuOpen(false);
+                      }}
+                      className={[
+                        "rounded px-2 py-1 text-xs transition-colors",
+                        locale === "en"
+                          ? "bg-accent text-accent-foreground font-medium"
+                          : "text-foreground hover:bg-muted",
+                      ].join(" ")}
+                    >
+                      English
+                    </button>
+                  </div>
+                </div>
+                <div className="my-1 border-t border-border px-3 py-1.5">
+                  <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                    <ThemeModeIcon className="h-3 w-3" />
+                    <span>{t("appearance.theme")}</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(["light", "dark", "system"] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={themeMode === m}
+                        disabled={colorModeLocked}
+                        onClick={() => {
+                          applyAndPersistThemeMode(m);
+                          setMobileMenuOpen(false);
+                        }}
+                        className={[
+                          "rounded px-1.5 py-1 text-[11px] transition-colors disabled:opacity-40",
+                          themeMode === m
+                            ? "bg-accent text-accent-foreground font-medium"
+                            : "text-foreground hover:bg-muted",
+                        ].join(" ")}
+                      >
+                        {t(`appearance.${m}`)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <Link
                   to="/webmail/help"
                   role="menuitem"

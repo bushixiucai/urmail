@@ -12,6 +12,8 @@ import {
   Trash2,
   Zap,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { formatH23DateTime } from "@/lib/format-h23";
 import { WEBMAIL_EXTENSIONS_REFRESH_EVENT } from "@/features/webmail-next/extensions/registry";
 import {
@@ -401,11 +403,12 @@ export function MailSourceAccountsSection({
           </p>
         </div>
         {!showForm && (
-          <button
+          <Button
             type="button"
+            size="sm"
             data-testid="btn-add-external-account"
             onClick={openAddForm}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[var(--vellum-cta)] px-3 py-1.5 text-xs font-medium text-[var(--vellum-cta-foreground)] hover:brightness-105 transition-all"
+            className="h-8 gap-1.5 bg-[var(--vellum-cta)] px-3 text-xs font-medium text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
           >
             <MailPlus className="w-3.5 h-3.5" />
             <span>
@@ -414,7 +417,7 @@ export function MailSourceAccountsSection({
                 "Add External Account",
               )}
             </span>
-          </button>
+          </Button>
         )}
       </div>
 
@@ -425,12 +428,14 @@ export function MailSourceAccountsSection({
           </div>
           <div className="flex flex-wrap gap-2">
             {status.google_oauth_enabled && (
-              <button
+              <Button
                 type="button"
+                size="sm"
+                variant="outline"
                 data-testid="btn-oauth-gmail"
                 disabled={oauthStarting !== null}
                 onClick={() => void handleStartOAuth("gmail")}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] px-3 py-1.5 text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] disabled:opacity-50"
+                className="h-8 gap-1.5 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] px-3 text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
               >
                 {oauthStarting === "gmail" ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -443,15 +448,17 @@ export function MailSourceAccountsSection({
                     "Connect Gmail (OAuth)",
                   )}
                 </span>
-              </button>
+              </Button>
             )}
             {status.msgraph_oauth_enabled && (
-              <button
+              <Button
                 type="button"
+                size="sm"
+                variant="outline"
                 data-testid="btn-oauth-msgraph"
                 disabled={oauthStarting !== null}
                 onClick={() => void handleStartOAuth("msgraph")}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] px-3 py-1.5 text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] disabled:opacity-50"
+                className="h-8 gap-1.5 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] px-3 text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
               >
                 {oauthStarting === "msgraph" ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -464,7 +471,7 @@ export function MailSourceAccountsSection({
                     "Connect Microsoft / Outlook (OAuth)",
                   )}
                 </span>
-              </button>
+              </Button>
             )}
           </div>
         </div>
@@ -506,16 +513,18 @@ export function MailSourceAccountsSection({
                     "Bind IMAP / SMTP Account",
                   )}
             </h3>
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="sm"
               onClick={() => {
                 setShowForm(false);
                 setEditingAccount(null);
               }}
-              className="text-xs text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+              className="h-auto p-0 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:bg-transparent hover:text-[var(--vellum-ink)]"
             >
               {t("webmail_next.cancel", "Cancel")}
-            </button>
+            </Button>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -541,7 +550,7 @@ export function MailSourceAccountsSection({
               <span>
                 {t("webmail_next.external_mail.email", "Email Address")}
               </span>
-              <input
+              <Input
                 data-testid="external-email-input"
                 type="email"
                 value={form.email}
@@ -549,7 +558,7 @@ export function MailSourceAccountsSection({
                   setForm((prev) => ({ ...prev, email: e.target.value }))
                 }
                 placeholder="name@example.com"
-                className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+                className="h-8 bg-background px-2.5 text-xs text-foreground"
                 required
               />
             </label>
@@ -561,14 +570,14 @@ export function MailSourceAccountsSection({
                   "Display Name (optional)",
                 )}
               </span>
-              <input
+              <Input
                 data-testid="external-display-name-input"
                 type="text"
                 value={form.displayName}
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, displayName: e.target.value }))
                 }
-                className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+                className="h-8 bg-background px-2.5 text-xs text-foreground"
               />
             </label>
 
@@ -579,7 +588,7 @@ export function MailSourceAccountsSection({
                   "Password / Auth Code",
                 )}
               </span>
-              <input
+              <Input
                 data-testid="external-password-input"
                 type="password"
                 value={form.password}
@@ -594,7 +603,7 @@ export function MailSourceAccountsSection({
                       )
                     : ""
                 }
-                className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+                className="h-8 bg-background px-2.5 text-xs text-foreground"
               />
             </label>
           </div>
@@ -610,28 +619,28 @@ export function MailSourceAccountsSection({
               <span>
                 {t("webmail_next.external_mail.imap_host", "IMAP Host")}
               </span>
-              <input
+              <Input
                 data-testid="external-imap-host-input"
                 type="text"
                 value={form.imapHost}
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, imapHost: e.target.value }))
                 }
-                className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+                className="h-8 bg-background px-2.5 text-xs text-foreground"
               />
             </label>
             <label className="grid gap-1 text-xs text-[var(--vellum-ink-secondary)]">
               <span>
                 {t("webmail_next.external_mail.imap_port", "IMAP Port")}
               </span>
-              <input
+              <Input
                 data-testid="external-imap-port-input"
                 type="number"
                 value={form.imapPort}
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, imapPort: e.target.value }))
                 }
-                className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+                className="h-8 bg-background px-2.5 text-xs text-foreground"
               />
             </label>
             <label className="grid gap-1 text-xs text-[var(--vellum-ink-secondary)]">
@@ -661,28 +670,28 @@ export function MailSourceAccountsSection({
               <span>
                 {t("webmail_next.external_mail.smtp_host", "SMTP Host")}
               </span>
-              <input
+              <Input
                 data-testid="external-smtp-host-input"
                 type="text"
                 value={form.smtpHost}
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, smtpHost: e.target.value }))
                 }
-                className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+                className="h-8 bg-background px-2.5 text-xs text-foreground"
               />
             </label>
             <label className="grid gap-1 text-xs text-[var(--vellum-ink-secondary)]">
               <span>
                 {t("webmail_next.external_mail.smtp_port", "SMTP Port")}
               </span>
-              <input
+              <Input
                 data-testid="external-smtp-port-input"
                 type="number"
                 value={form.smtpPort}
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, smtpPort: e.target.value }))
                 }
-                className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+                className="h-8 bg-background px-2.5 text-xs text-foreground"
               />
             </label>
             <label className="grid gap-1 text-xs text-[var(--vellum-ink-secondary)]">
@@ -736,12 +745,14 @@ export function MailSourceAccountsSection({
           )}
 
           <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-            <button
+            <Button
               type="button"
+              size="sm"
+              variant="outline"
               data-testid="btn-test-external-connection"
               disabled={testing || saving}
               onClick={() => void handleTestConnection()}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] px-3 py-1.5 text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] disabled:opacity-50"
+              className="h-8 gap-1.5 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] px-3 text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
             >
               {testing ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -754,12 +765,13 @@ export function MailSourceAccountsSection({
                   "Test Connection",
                 )}
               </span>
-            </button>
-            <button
+            </Button>
+            <Button
               type="submit"
+              size="sm"
               data-testid="btn-save-external-account"
               disabled={saving || testing}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[var(--vellum-cta)] px-3 py-1.5 text-xs font-medium text-[var(--vellum-cta-foreground)] hover:brightness-105 disabled:opacity-50"
+              className="h-8 gap-1.5 bg-[var(--vellum-cta)] px-3 text-xs font-medium text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
             >
               {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <span>
@@ -770,7 +782,7 @@ export function MailSourceAccountsSection({
                       "Link Account",
                     )}
               </span>
-            </button>
+            </Button>
           </div>
         </form>
       )}
@@ -871,12 +883,14 @@ export function MailSourceAccountsSection({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                  <button
+                  <Button
                     type="button"
+                    size="sm"
+                    variant="outline"
                     data-testid={`btn-sync-external-${acct.id}`}
                     disabled={isSyncing}
                     onClick={() => void handleSync(acct.id)}
-                    className="inline-flex items-center gap-1 rounded border border-[var(--vellum-border)] px-2 py-1 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] disabled:opacity-50"
+                    className="h-auto gap-1 border-[var(--vellum-border)] px-2 py-1 text-xs font-normal text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
                   >
                     <RefreshCw
                       className={`w-3.5 h-3.5 ${isSyncing ? "animate-spin" : ""}`}
@@ -884,63 +898,73 @@ export function MailSourceAccountsSection({
                     <span>
                       {t("webmail_next.external_mail.sync_now", "Sync")}
                     </span>
-                  </button>
+                  </Button>
 
                   {isOAuthAccount ? (
-                    <button
+                    <Button
                       type="button"
+                      size="sm"
+                      variant="outline"
                       data-testid={`btn-reauth-external-${acct.id}`}
                       onClick={() =>
                         void handleStartOAuth(
                           acct.provider as "gmail" | "msgraph",
                         )
                       }
-                      className="inline-flex items-center gap-1 rounded border border-[var(--vellum-border)] px-2 py-1 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                      className="h-auto gap-1 border-[var(--vellum-border)] px-2 py-1 text-xs font-normal text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       <span>
                         {t("webmail_next.external_mail.reauth", "Re-auth")}
                       </span>
-                    </button>
+                    </Button>
                   ) : (
-                    <button
+                    <Button
                       type="button"
+                      size="sm"
+                      variant="outline"
                       data-testid={`btn-edit-external-${acct.id}`}
                       onClick={() => openEditForm(acct)}
-                      className="inline-flex items-center gap-1 rounded border border-[var(--vellum-border)] px-2 py-1 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                      className="h-auto gap-1 border-[var(--vellum-border)] px-2 py-1 text-xs font-normal text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                       <span>
                         {t("webmail_next.external_mail.edit", "Edit")}
                       </span>
-                    </button>
+                    </Button>
                   )}
 
                   {confirmDeleteId === acct.id ? (
                     <div className="inline-flex items-center gap-1">
-                      <button
+                      <Button
                         type="button"
+                        size="sm"
+                        variant="destructive"
                         data-testid={`btn-confirm-disconnect-${acct.id}`}
                         disabled={deletingId === acct.id}
                         onClick={() => void handleDelete(acct.id)}
-                        className="rounded bg-red-600 px-2 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                        className="h-auto px-2 py-1 text-xs font-medium"
                       >
                         {t("webmail_next.external_mail.confirm", "Confirm")}
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type="button"
+                        size="sm"
+                        variant="outline"
                         onClick={() => setConfirmDeleteId(null)}
-                        className="rounded border border-[var(--vellum-border)] px-2 py-1 text-xs text-[var(--vellum-ink-secondary)]"
+                        className="h-auto border-[var(--vellum-border)] px-2 py-1 text-xs font-normal text-[var(--vellum-ink-secondary)]"
                       >
                         {t("webmail_next.cancel", "Cancel")}
-                      </button>
+                      </Button>
                     </div>
                   ) : (
-                    <button
+                    <Button
                       type="button"
+                      size="sm"
+                      variant="outline"
                       data-testid={`btn-disconnect-external-${acct.id}`}
                       onClick={() => setConfirmDeleteId(acct.id)}
-                      className="inline-flex items-center gap-1 rounded border border-[var(--vellum-border)] px-2 py-1 text-xs text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill)]"
+                      className="h-auto gap-1 border-[var(--vellum-border)] px-2 py-1 text-xs font-normal text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill)] hover:text-[var(--vellum-danger-text)]"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>
@@ -949,7 +973,7 @@ export function MailSourceAccountsSection({
                           "Disconnect",
                         )}
                       </span>
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>

@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   changeMailboxPassword,
   clearMailboxSession,
@@ -227,18 +229,20 @@ export function AccountSecuritySection() {
               {t("settings.security.current_password", "Current Password")}
             </label>
             <div className="relative">
-              <input
+              <Input
                 data-testid="input-old-password"
                 type={showOldPassword ? "text" : "password"}
                 value={oldPassword}
                 onChange={(e) => setOldPassword(e.target.value)}
                 required
-                className="w-full h-9 px-3 pr-9 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)] focus:ring-1 focus:ring-[var(--brand-primary)]"
+                className="h-9 px-3 pr-9 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
               />
-              <button
+              <Button
                 type="button"
+                size="icon"
+                variant="ghost"
                 onClick={() => setShowOldPassword((prev) => !prev)}
-                className="absolute right-2.5 top-2.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                className="h-6 w-6 absolute right-1.5 top-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
                 title={t(
                   "settings.security.toggle_visibility",
                   "Toggle visibility",
@@ -253,7 +257,7 @@ export function AccountSecuritySection() {
                 ) : (
                   <Eye className="w-4 h-4" />
                 )}
-              </button>
+              </Button>
             </div>
           </div>
 
@@ -263,18 +267,20 @@ export function AccountSecuritySection() {
               {t("settings.security.new_password", "New Password")}
             </label>
             <div className="relative">
-              <input
+              <Input
                 data-testid="input-new-password"
                 type={showNewPassword ? "text" : "password"}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 required
-                className="w-full h-9 px-3 pr-9 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)] focus:ring-1 focus:ring-[var(--brand-primary)]"
+                className="h-9 px-3 pr-9 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
               />
-              <button
+              <Button
                 type="button"
+                size="icon"
+                variant="ghost"
                 onClick={() => setShowNewPassword((prev) => !prev)}
-                className="absolute right-2.5 top-2.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                className="h-6 w-6 absolute right-1.5 top-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
                 title={t(
                   "settings.security.toggle_visibility",
                   "Toggle visibility",
@@ -289,7 +295,7 @@ export function AccountSecuritySection() {
                 ) : (
                   <Eye className="w-4 h-4" />
                 )}
-              </button>
+              </Button>
             </div>
 
             {/* Password strength bar */}
@@ -333,21 +339,22 @@ export function AccountSecuritySection() {
             <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
               {t("settings.security.confirm_password", "Confirm New Password")}
             </label>
-            <input
+            <Input
               data-testid="input-confirm-password"
               type="password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               required
-              className="w-full h-9 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)] focus:ring-1 focus:ring-[var(--brand-primary)]"
+              className="h-9 px-3 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
             />
           </div>
 
-          <button
+          <Button
             data-testid="btn-change-password"
             type="submit"
+            size="sm"
             disabled={submitting}
-            className="px-4 py-2 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-md shadow-sm hover:brightness-105 active:brightness-95 disabled:opacity-50 transition-all flex items-center gap-1.5"
+            className="h-9 px-4 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
           >
             <Shield className="w-3.5 h-3.5" />
             <span>
@@ -355,7 +362,7 @@ export function AccountSecuritySection() {
                 ? t("common.saving", "Saving...")
                 : t("settings.security.update_btn", "Update Password")}
             </span>
-          </button>
+          </Button>
         </form>
       )}
 
@@ -418,23 +425,26 @@ export function AccountSecuritySection() {
                 </code>
               ))}
             </div>
-            <button
+            <Button
               type="button"
+              size="sm"
+              variant="outline"
               onClick={() =>
                 void navigator.clipboard?.writeText(mfaRecoveryCodes.join("\n"))
               }
-              className="px-2.5 py-1 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] inline-flex items-center gap-1"
+              className="h-auto px-2.5 py-1 text-xs font-normal border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] gap-1"
             >
               <Copy className="w-3 h-3" />
               <span>{t("settings.security.copy_codes", "Copy codes")}</span>
-            </button>
+            </Button>
           </div>
         )}
 
         {!mfaEnabled && !mfaEnrollSecret && (
-          <button
+          <Button
             data-testid="btn-enroll-mailbox-mfa"
             type="button"
+            size="sm"
             disabled={mfaBusy}
             onClick={async () => {
               try {
@@ -449,10 +459,10 @@ export function AccountSecuritySection() {
                 setMfaBusy(false);
               }
             }}
-            className="px-3 py-1.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-md disabled:opacity-50"
+            className="h-8 px-3 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold"
           >
             {t("settings.security.mfa_enroll_btn", "Enable 2FA")}
-          </button>
+          </Button>
         )}
 
         {!mfaEnabled && mfaEnrollSecret && (
@@ -471,17 +481,18 @@ export function AccountSecuritySection() {
               )}
             </div>
             <div className="flex items-center gap-2">
-              <input
+              <Input
                 type="text"
                 inputMode="numeric"
                 maxLength={6}
                 value={mfaVerifyCode}
                 onChange={(e) => setMfaVerifyCode(e.target.value)}
                 placeholder="123456"
-                className="w-32 h-8 px-2.5 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] tabular-nums"
+                className="w-32 h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] tabular-nums"
               />
-              <button
+              <Button
                 type="button"
+                size="sm"
                 disabled={mfaBusy || !mfaVerifyCode.trim()}
                 onClick={async () => {
                   try {
@@ -504,10 +515,10 @@ export function AccountSecuritySection() {
                     setMfaBusy(false);
                   }
                 }}
-                className="px-3 h-8 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded disabled:opacity-50"
+                className="px-3 h-8 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold"
               >
                 {t("settings.security.mfa_verify_btn", "Verify & Activate")}
-              </button>
+              </Button>
             </div>
           </div>
         )}
@@ -524,7 +535,7 @@ export function AccountSecuritySection() {
               )}
             </div>
             <div className="flex items-center gap-2">
-              <input
+              <Input
                 type="text"
                 value={mfaDisableCode}
                 onChange={(e) => setMfaDisableCode(e.target.value)}
@@ -532,10 +543,12 @@ export function AccountSecuritySection() {
                   "settings.security.mfa_disable_ph",
                   "6-digit code or recovery code",
                 )}
-                className="flex-1 max-w-xs h-8 px-2.5 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] tabular-nums"
+                className="flex-1 max-w-xs h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] tabular-nums"
               />
-              <button
+              <Button
                 type="button"
+                size="sm"
+                variant="outline"
                 disabled={mfaBusy || !mfaDisableCode.trim()}
                 onClick={async () => {
                   try {
@@ -554,10 +567,10 @@ export function AccountSecuritySection() {
                     setMfaBusy(false);
                   }
                 }}
-                className="px-3 h-8 border border-[var(--vellum-danger-border)] text-[var(--vellum-danger-text)] text-xs font-semibold rounded disabled:opacity-50"
+                className="px-3 h-8 border-[var(--vellum-danger-border)] text-[var(--vellum-danger-text)] text-xs font-semibold hover:bg-[var(--vellum-danger-fill-soft)] hover:text-[var(--vellum-danger-text)]"
               >
                 {t("settings.security.mfa_disable_btn", "Disable 2FA")}
-              </button>
+              </Button>
             </div>
           </div>
         )}
@@ -598,16 +611,18 @@ export function AccountSecuritySection() {
               <code className="flex-1 px-2 py-1 rounded bg-[var(--vellum-surface)] font-mono text-xs select-all break-all">
                 {newAppSecret}
               </code>
-              <button
+              <Button
                 type="button"
+                size="sm"
+                variant="outline"
                 onClick={() =>
                   void navigator.clipboard?.writeText(newAppSecret)
                 }
-                className="px-2.5 py-1 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] inline-flex items-center gap-1"
+                className="h-auto px-2.5 py-1 text-xs font-normal border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] gap-1"
               >
                 <Copy className="w-3 h-3" />
                 <span>{t("common.copy", "Copy")}</span>
-              </button>
+              </Button>
             </div>
           </div>
         )}
@@ -633,7 +648,7 @@ export function AccountSecuritySection() {
           }}
           className="flex gap-2"
         >
-          <input
+          <Input
             data-testid="input-app-password-name"
             type="text"
             value={appName}
@@ -642,17 +657,18 @@ export function AccountSecuritySection() {
               "settings.security.app_pw_name_ph",
               "Device name (e.g. Mac Mail)",
             )}
-            className="flex-1 h-8 px-2.5 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+            className="flex-1 h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
           />
-          <button
+          <Button
             data-testid="btn-create-app-password"
             type="submit"
+            size="sm"
             disabled={appBusy || !appName.trim()}
-            className="px-3 h-8 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded flex items-center gap-1 disabled:opacity-50"
+            className="px-3 h-8 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold gap-1"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{t("settings.security.app_pw_create", "Generate")}</span>
-          </button>
+          </Button>
         </form>
 
         {appPasswords.length > 0 && (
@@ -684,17 +700,19 @@ export function AccountSecuritySection() {
                   </div>
                 </div>
                 {!ap.revoked_at && (
-                  <button
+                  <Button
                     type="button"
+                    size="icon"
+                    variant="ghost"
                     onClick={async () => {
                       await revokeMailboxAppPassword(ap.id);
                       await loadSecurityExtras();
                     }}
-                    className="p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
+                    className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
                     aria-label={t("settings.security.app_pw_revoke", "Revoke")}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  </Button>
                 )}
               </div>
             ))}

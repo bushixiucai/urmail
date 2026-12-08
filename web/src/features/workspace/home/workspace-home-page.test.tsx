@@ -457,15 +457,15 @@ describe("WorkspaceHomePage", () => {
 
     const checkbox = screen.getByTestId(
       "home-task-checkbox-1",
-    ) as HTMLInputElement;
-    expect(checkbox.checked).toBe(false);
+    ) as HTMLButtonElement;
+    expect(checkbox.getAttribute("aria-checked")).toBe("false");
 
     fireEvent.click(checkbox);
 
     await waitFor(() => {
       expect(toastMock.error).toHaveBeenCalledWith("workspace.home.load_error");
     });
-    expect(checkbox.checked).toBe(false);
+    expect(checkbox.getAttribute("aria-checked")).toBe("false");
     expect(checkbox.disabled).toBe(false);
   });
 });

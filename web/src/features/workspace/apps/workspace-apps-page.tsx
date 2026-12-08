@@ -34,6 +34,7 @@ import {
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
+import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
 import {
   getMailboxAddress,
   mailboxRequest,
@@ -346,32 +347,29 @@ export function WorkspaceAppsPage() {
   return (
     <div
       data-testid="workspace-apps-view"
-      className="flex flex-1 flex-col gap-6 overflow-auto p-6"
+      className="flex flex-1 flex-col gap-6 overflow-auto p-4 md:p-6"
     >
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">
-            {t("workspace.apps.title")}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {t("workspace.apps.desc")}
-          </p>
-        </div>
-
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={appsQuery.isFetching}
-          onClick={() => appsQuery.refetch()}
-          data-testid="workspace-apps-refresh-btn"
-        >
-          <RefreshCw
-            className={`mr-1.5 h-4 w-4 ${appsQuery.isFetching ? "animate-spin" : ""}`}
-          />
-          {t("workspace.apps.refresh")}
-        </Button>
-      </div>
+      <WorkspacePageHeader
+        title={t("workspace.apps.title")}
+        subtitle={t("workspace.apps.desc")}
+        borderless
+        className="px-0 py-0 md:px-0"
+        actions={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={appsQuery.isFetching}
+            onClick={() => appsQuery.refetch()}
+            data-testid="workspace-apps-refresh-btn"
+          >
+            <RefreshCw
+              className={`mr-1.5 h-4 w-4 ${appsQuery.isFetching ? "animate-spin" : ""}`}
+            />
+            {t("workspace.apps.refresh")}
+          </Button>
+        }
+      />
 
       {appsQuery.isLoading ? (
         <div
@@ -441,7 +439,7 @@ export function WorkspaceAppsPage() {
                         {displayName}
                       </CardTitle>
                       {(app.publisher || app.version) && (
-                        <p className="truncate text-xs text-muted-foreground">
+                        <p className="truncate text-xs tabular-nums text-muted-foreground">
                           {app.publisher
                             ? `${app.publisher}${app.version ? " · " : ""}`
                             : ""}
@@ -601,7 +599,7 @@ function ConsentScopeDialog({
         </DialogHeader>
 
         <div className="space-y-3 py-2">
-          <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          <div className="text-xs font-medium text-muted-foreground">
             {t("workspace.apps.consent.requested_scopes")}
           </div>
           {scopes.length > 0 ? (

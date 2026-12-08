@@ -11,12 +11,14 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  MoreHorizontal,
   PanelLeft,
   Plus,
   Search,
   Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -25,6 +27,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
@@ -877,29 +885,35 @@ export function WebmailCalendarWorkspace({
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] px-3 py-2 shrink-0 min-w-0">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           {!hideBackToMail && (
-            <button
+            <Button
               type="button"
+              size="sm"
+              variant="outline"
               data-testid="btn-calendar-back-to-mail"
               onClick={onBackToMail}
-              className="flex items-center gap-1.5 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-2.5 py-1.5 text-xs font-medium text-[var(--vellum-ink)] transition-colors hover:bg-[var(--vellum-row-hover)]"
+              className="h-8 gap-1.5 border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-2.5 text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>{t("people.back_to_mail")}</span>
-            </button>
+            </Button>
           )}
 
-          <button
+          <Button
             type="button"
+            size="icon"
+            variant="outline"
             aria-label={t("webmail_next.calendar_my_calendars")}
             onClick={() => setSidebarOpen((o) => !o)}
-            className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] md:hidden"
+            className="h-8 w-8 border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] md:hidden"
           >
             <PanelLeft className="h-4 w-4" />
-          </button>
+          </Button>
 
-          <div className="hidden sm:flex items-center gap-1.5 px-1 text-sm font-semibold text-[var(--vellum-ink)]">
+          <div className="hidden sm:flex items-center gap-1.5 px-1 text-[var(--vellum-ink)]">
             <CalendarIcon className="h-4 w-4 text-[var(--vellum-ai-accent-strong)]" />
-            <span>{t("webmail_next.calendar_title")}</span>
+            <h1 className="text-base font-semibold tracking-tight">
+              {t("webmail_next.calendar_title")}
+            </h1>
           </div>
 
           <div className="flex items-center gap-1">
@@ -912,24 +926,28 @@ export function WebmailCalendarWorkspace({
             >
               {t("webmail_next.calendar_today")}
             </Button>
-            <button
+            <Button
               type="button"
+              size="icon"
+              variant="outline"
               data-testid="btn-calendar-prev"
               aria-label={t("page.webmail.prev_page")}
               onClick={() => navigateStep(-1)}
-              className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
+              className="h-8 w-8 border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
             >
               <ChevronLeft className="h-4 w-4" />
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              size="icon"
+              variant="outline"
               data-testid="btn-calendar-next"
               aria-label={t("page.webmail.next_page")}
               onClick={() => navigateStep(1)}
-              className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
+              className="h-8 w-8 border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
             >
               <ChevronRight className="h-4 w-4" />
-            </button>
+            </Button>
           </div>
 
           <h2
@@ -940,9 +958,9 @@ export function WebmailCalendarWorkspace({
           </h2>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
           {/* Search */}
-          <div className="relative w-32 xl:w-44">
+          <div className="relative w-28 sm:w-32 xl:w-44">
             <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--vellum-ink-secondary)]" />
             <Input
               type="search"
@@ -963,32 +981,34 @@ export function WebmailCalendarWorkspace({
             {VIEW_MODES.map((item) => {
               const active = view === item.id;
               return (
-                <button
+                <Button
                   key={item.id}
                   type="button"
+                  size="sm"
+                  variant={active ? "default" : "ghost"}
                   role="tab"
                   aria-selected={active}
                   data-testid={`calendar-view-tab-${item.id}`}
                   onClick={() => setView(item.id)}
-                  className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                  className={`h-7 rounded-md px-2 sm:px-2.5 py-1 text-xs font-medium transition-colors ${
                     active
-                      ? "bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] shadow-2xs"
-                      : "text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                      ? "bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] shadow-2xs hover:bg-[var(--vellum-cta-hover)]"
+                      : "text-[var(--vellum-ink-secondary)] hover:bg-transparent hover:text-[var(--vellum-ink)]"
                   }`}
                 >
                   {t(item.labelKey)}
-                </button>
+                </Button>
               );
             })}
           </div>
 
-          {/* Import / Export / New Event */}
+          {/* Import / Export (hidden on < sm, collapsed into dropdown) */}
           <Button
             type="button"
             size="sm"
             variant="outline"
             onClick={() => setImportOpen(true)}
-            className="h-8 border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-2.5 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+            className="hidden sm:inline-flex h-8 border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-2.5 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
           >
             <Upload className="mr-1.5 h-3.5 w-3.5" />
             <span className="hidden lg:inline">
@@ -1001,7 +1021,7 @@ export function WebmailCalendarWorkspace({
             size="sm"
             variant="outline"
             onClick={() => void handleExportICS()}
-            className="h-8 border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-2.5 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+            className="hidden sm:inline-flex h-8 border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-2.5 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
           >
             <Download className="mr-1.5 h-3.5 w-3.5" />
             <span className="hidden lg:inline">
@@ -1009,10 +1029,36 @@ export function WebmailCalendarWorkspace({
             </span>
           </Button>
 
+          {/* Compact mobile Import/Export dropdown (< sm) */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                size="icon"
+                variant="outline"
+                aria-label={t("workspace.nav.more")}
+                className="h-8 w-8 border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] sm:hidden"
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={() => setImportOpen(true)}>
+                <Upload className="mr-2 h-3.5 w-3.5" />
+                {t("webmail_next.calendar_import_btn")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void handleExportICS()}>
+                <Download className="mr-2 h-3.5 w-3.5" />
+                {t("webmail_next.calendar_export_ics")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
           <Button
             type="button"
             size="sm"
             data-testid="btn-calendar-new-event"
+            aria-label={t("webmail_next.calendar_new_event")}
             onClick={() =>
               setModalTarget({
                 mode: "create",
@@ -1037,10 +1083,12 @@ export function WebmailCalendarWorkspace({
                 defaultCalendarId,
               })
             }
-            className="h-8 bg-[var(--vellum-cta)] px-3 text-xs font-medium text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
+            className="h-8 bg-[var(--vellum-cta)] px-2.5 sm:px-3 text-xs font-medium text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
           >
-            <Plus className="mr-1.5 h-3.5 w-3.5" />
-            <span>{t("webmail_next.calendar_new_event")}</span>
+            <Plus className="h-3.5 w-3.5 sm:mr-1.5" />
+            <span className="hidden sm:inline">
+              {t("webmail_next.calendar_new_event")}
+            </span>
           </Button>
         </div>
       </header>
@@ -1079,6 +1127,7 @@ export function WebmailCalendarWorkspace({
             onWeekStartsOnChange={handleWeekStartsOnChange}
             eventDateKeys={eventDateKeys}
             busy={busy}
+            onClose={() => setSidebarOpen(false)}
           />
         )}
 
@@ -1201,11 +1250,11 @@ export function WebmailCalendarWorkspace({
                 </DialogDescription>
               </DialogHeader>
               <label className="flex items-center gap-2 text-xs text-[var(--vellum-ink)]">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={notifyCancelOnDelete}
-                  onChange={(e) => setNotifyCancelOnDelete(e.target.checked)}
-                  className="accent-primary"
+                  onCheckedChange={(checked) =>
+                    setNotifyCancelOnDelete(checked === true)
+                  }
                 />
                 <span>{t("people.notify_cancel")}</span>
               </label>

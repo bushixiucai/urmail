@@ -4,6 +4,7 @@ import { X, Paperclip, Calendar, User, Folder, FileText } from "lucide-react";
 import { getFolderDisplayName } from "../../lib/folder-names";
 import type { MailboxFolder } from "@/features/webmail/mailbox-api";
 import type { AdvancedSearchParams } from "./webmail-advanced-search-popover";
+import { Button } from "@/components/ui/button";
 
 interface WebmailSearchFilterChipsProps {
   params: AdvancedSearchParams;
@@ -126,26 +127,29 @@ export function WebmailSearchFilterChips({
         >
           {chip.icon}
           <span className="truncate max-w-[200px]">{chip.label}</span>
-          <button
+          <Button
             data-testid={`btn-remove-chip-${chip.key}`}
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={() => onRemoveParam(chip.key)}
-            className="p-0.5 rounded-full hover:bg-[var(--vellum-border-subtle)] text-[var(--vellum-ink-secondary)]"
+            className="h-4 w-4 p-0.5 rounded-full hover:bg-[var(--vellum-border-subtle)] text-[var(--vellum-ink-secondary)]"
             aria-label={t("search.remove_chip", { value: chip.label })}
           >
             <X className="w-3 h-3" />
-          </button>
+          </Button>
         </div>
       ))}
 
-      <button
+      <Button
         data-testid="btn-clear-all-chips"
         type="button"
+        variant="link"
         onClick={onClearAll}
-        className="text-xs text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-strong)] underline ml-2 cursor-pointer"
+        className="h-auto p-0 text-xs text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-strong)] underline ml-2 cursor-pointer"
       >
         {t("search.clear_all", "Clear all")}
-      </button>
+      </Button>
     </div>
   );
 }

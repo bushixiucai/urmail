@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   listMailboxSnippets,
   createMailboxSnippet,
@@ -141,7 +143,7 @@ export function SnippetsSection() {
             <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
               {t("settings.snippets.field_title", "Title")}
             </label>
-            <input
+            <Input
               data-testid="input-snippet-title"
               type="text"
               value={title}
@@ -151,20 +153,20 @@ export function SnippetsSection() {
                 "e.g. Support Follow-up",
               )}
               required
-              className="w-full h-8 px-2.5 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+              className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
             />
           </div>
           <div>
             <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
               {t("settings.snippets.field_shortcut", "Shortcut (optional)")}
             </label>
-            <input
+            <Input
               data-testid="input-snippet-shortcut"
               type="text"
               value={shortcut}
               onChange={(e) => setShortcut(e.target.value)}
               placeholder="/followup"
-              className="w-full h-8 px-2.5 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+              className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
             />
           </div>
         </div>
@@ -189,19 +191,22 @@ export function SnippetsSection() {
 
         <div className="flex items-center justify-end gap-2">
           {editingId != null && (
-            <button
+            <Button
               type="button"
+              size="sm"
+              variant="ghost"
               onClick={resetForm}
-              className="px-3 py-1.5 text-xs text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+              className="h-8 px-3 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
             >
               {t("common.cancel", "Cancel")}
-            </button>
+            </Button>
           )}
-          <button
+          <Button
             data-testid="btn-save-snippet"
             type="submit"
+            size="sm"
             disabled={saving}
-            className="px-3 py-1.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded shadow-sm flex items-center gap-1.5 disabled:opacity-50"
+            className="h-8 px-3 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
           >
             {editingId != null ? (
               <Save className="w-3.5 h-3.5" />
@@ -213,7 +218,7 @@ export function SnippetsSection() {
                 ? t("settings.snippets.update_btn", "Update Snippet")
                 : t("settings.snippets.create_btn", "Add Snippet")}
             </span>
-          </button>
+          </Button>
         </div>
       </form>
 
@@ -249,27 +254,31 @@ export function SnippetsSection() {
                 </p>
               </div>
               <div className="flex items-center gap-1 shrink-0">
-                <button
+                <Button
                   type="button"
+                  size="icon"
+                  variant="ghost"
                   onClick={() => {
                     setEditingId(item.id);
                     setTitle(item.title);
                     setShortcut(item.shortcut || "");
                     setContent(item.content);
                   }}
-                  className="p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                  className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
                   aria-label={t("action.edit", "Edit")}
                 >
                   <Pencil className="w-3.5 h-3.5" />
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
+                  size="icon"
+                  variant="ghost"
                   onClick={() => handleDelete(item.id)}
-                  className="p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
+                  className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
                   aria-label={t("common.delete", "Delete")}
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                </Button>
               </div>
             </div>
           ))}

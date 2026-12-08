@@ -9,6 +9,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { AlertCircle, BookUser, CheckCircle2, Menu } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import {
   listCorporateContacts,
@@ -585,28 +586,31 @@ function ContactsWorkspaceInner({
       data-testid="webmail-contacts-workspace"
       className="flex-1 h-full flex flex-col overflow-hidden bg-[var(--vellum-ground)]"
     >
-      {/* Mobile Header Bar (< md) */}
-      <header className="md:hidden h-11 px-3 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center justify-between gap-2 shrink-0">
-        <button
+      {/* Mobile & Tablet Header Bar (< lg) */}
+      <header className="lg:hidden h-11 px-3 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center justify-between gap-2 shrink-0">
+        <Button
           type="button"
+          size="icon"
+          variant="ghost"
           data-testid="btn-mobile-contacts-sidebar"
           onClick={() => setMobileSidebarOpen(true)}
           aria-label={t("webmail_next.toggle_navigation")}
-          className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
+          className="h-8 w-8 p-1.5 text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
         >
           <Menu className="w-4 h-4" />
-        </button>
+        </Button>
         <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--vellum-ink)]">
           <BookUser className="w-4 h-4 text-[var(--vellum-ink-secondary)]" />
           <span>{t("contacts.title")}</span>
         </div>
-        <button
+        <Button
           type="button"
+          size="sm"
           onClick={handleNewContact}
-          className="px-2.5 py-1 rounded bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
+          className="h-7 px-2.5 py-1 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
         >
           {t("webmail_next.contacts_add")}
-        </button>
+        </Button>
       </header>
 
       {/* Status Notice / Error Strip */}
@@ -621,13 +625,15 @@ function ContactsWorkspaceInner({
                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                 <span>{error}</span>
               </span>
-              <button
+              <Button
                 type="button"
+                variant="link"
+                size="sm"
                 onClick={() => setError(null)}
-                className="underline"
+                className="h-auto p-0 text-xs text-current underline"
               >
                 {t("action.close")}
-              </button>
+              </Button>
             </div>
           ) : (
             <div
@@ -639,13 +645,15 @@ function ContactsWorkspaceInner({
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                 <span>{notice}</span>
               </span>
-              <button
+              <Button
                 type="button"
+                variant="link"
+                size="sm"
                 onClick={() => setNotice(null)}
-                className="underline"
+                className="h-auto p-0 text-xs text-current underline"
               >
                 {t("action.close")}
-              </button>
+              </Button>
             </div>
           )}
         </div>
@@ -658,7 +666,7 @@ function ContactsWorkspaceInner({
             type="button"
             aria-label={t("action.close")}
             onClick={() => setMobileSidebarOpen(false)}
-            className="fixed inset-0 z-30 bg-black/30 md:hidden"
+            className="fixed inset-0 z-40 bg-black/30 lg:hidden"
           />
         )}
 

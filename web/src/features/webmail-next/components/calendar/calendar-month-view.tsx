@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Repeat, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   addDaysLocal,
   type CalendarOccurrence,
@@ -221,9 +222,10 @@ export function CalendarMonthView({
                   style={{ gridAutoRows: "20px" }}
                 >
                   {visibleSpans.map((bar) => (
-                    <button
+                    <Button
                       key={`${bar.occ.key}-w${weekIdx}`}
                       type="button"
+                      variant="ghost"
                       draggable
                       data-testid={`month-event-${bar.occ.event.id}`}
                       onDragStart={(e) => {
@@ -243,7 +245,7 @@ export function CalendarMonthView({
                         e.stopPropagation();
                         onDoubleClickOccurrence?.(bar.occ);
                       }}
-                      className={`pointer-events-auto mx-0.5 flex h-5 items-center gap-1 px-1.5 text-left text-[11px] font-medium text-white truncate transition-opacity hover:opacity-90 ${
+                      className={`pointer-events-auto mx-0.5 flex h-5 justify-start items-center gap-1 px-1.5 py-0 text-left text-[11px] font-medium text-white truncate transition-opacity hover:opacity-90 hover:text-white ${
                         bar.continuesLeft ? "rounded-l-none" : "rounded-l"
                       } ${bar.continuesRight ? "rounded-r-none" : "rounded-r"}`}
                       style={{
@@ -263,7 +265,7 @@ export function CalendarMonthView({
                       {bar.occ.isRecurring && (
                         <Repeat className="h-2.5 w-2.5 shrink-0 opacity-80" />
                       )}
-                    </button>
+                    </Button>
                   ))}
                 </div>
               )}
@@ -342,9 +344,10 @@ export function CalendarMonthView({
 
                     <div className="flex flex-1 flex-col gap-1 overflow-hidden">
                       {visible.map((occ) => (
-                        <button
+                        <Button
                           key={occ.key}
                           type="button"
+                          variant="ghost"
                           draggable
                           data-testid={`month-event-${occ.event.id}`}
                           onDragStart={(e) => {
@@ -364,7 +367,7 @@ export function CalendarMonthView({
                             e.stopPropagation();
                             onDoubleClickOccurrence?.(occ);
                           }}
-                          className="group flex w-full items-center gap-1 rounded border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-1.5 py-0.5 text-left text-[11px] leading-tight text-[var(--vellum-ink)] transition-opacity hover:opacity-90"
+                          className="group flex h-auto w-full justify-start items-center gap-1 rounded border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-1.5 py-0.5 text-left text-[11px] font-normal leading-tight text-[var(--vellum-ink)] transition-opacity hover:bg-[var(--vellum-surface)] hover:opacity-90"
                           style={{
                             borderLeftWidth: "3px",
                             borderLeftColor: occ.color,
@@ -379,12 +382,13 @@ export function CalendarMonthView({
                           {occ.isRecurring && (
                             <Repeat className="h-2.5 w-2.5 shrink-0 opacity-75" />
                           )}
-                        </button>
+                        </Button>
                       ))}
 
                       {hiddenCount > 0 && (
-                        <button
+                        <Button
                           type="button"
+                          variant="ghost"
                           data-testid={`month-more-${key}`}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -392,12 +396,12 @@ export function CalendarMonthView({
                               prev === key ? null : key,
                             );
                           }}
-                          className="w-full rounded px-1.5 py-0.5 text-left text-[11px] font-medium text-[var(--vellum-ai-accent-strong)] hover:bg-[var(--vellum-row-hover)]"
+                          className="h-auto w-full justify-start rounded px-1.5 py-0.5 text-left text-[11px] font-medium text-[var(--vellum-ai-accent-strong)] hover:bg-[var(--vellum-row-hover)]"
                         >
                           {t("webmail_next.calendar_more_events", {
                             count: hiddenCount,
                           })}
-                        </button>
+                        </Button>
                       )}
                     </div>
 
@@ -415,20 +419,23 @@ export function CalendarMonthView({
                               day: "numeric",
                             })}
                           </span>
-                          <button
+                          <Button
                             type="button"
+                            size="icon"
+                            variant="ghost"
                             aria-label={t("action.close")}
                             onClick={() => setMorePopoverDayKey(null)}
-                            className="rounded p-0.5 text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
+                            className="h-5 w-5 rounded p-0.5 text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
                           >
                             <X className="h-3 w-3" />
-                          </button>
+                          </Button>
                         </div>
                         <div className="flex max-h-40 flex-col gap-1 overflow-y-auto">
                           {allDayEvents.map((occ) => (
-                            <button
+                            <Button
                               key={occ.key}
                               type="button"
+                              variant="ghost"
                               onClick={() => {
                                 setMorePopoverDayKey(null);
                                 onSelectOccurrence(occ);
@@ -437,7 +444,7 @@ export function CalendarMonthView({
                                 setMorePopoverDayKey(null);
                                 onDoubleClickOccurrence?.(occ);
                               }}
-                              className="flex w-full items-center gap-1 rounded border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-1.5 py-1 text-left text-[11px] text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                              className="flex h-auto w-full justify-start items-center gap-1 rounded border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-1.5 py-1 text-left text-[11px] font-normal text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
                               style={{
                                 borderLeftWidth: "3px",
                                 borderLeftColor: occ.color,
@@ -451,7 +458,7 @@ export function CalendarMonthView({
                               <span className="min-w-0 flex-1 truncate font-medium">
                                 {occ.summary}
                               </span>
-                            </button>
+                            </Button>
                           ))}
                         </div>
                       </div>

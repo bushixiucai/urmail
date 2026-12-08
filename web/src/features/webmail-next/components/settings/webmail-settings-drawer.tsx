@@ -27,6 +27,8 @@ import {
   Settings as SettingsIcon,
 } from "lucide-react";
 import type { ReadMarkDelay } from "../../use-webmail-preferences";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import type { ThemeMode } from "@/app/theme-provider";
 import type { ThemeUserChoice } from "../../theme-tokens";
 import { AppearanceControls } from "@/components/appearance-controls";
@@ -138,6 +140,8 @@ interface WebmailSettingsDrawerProps {
   userChoice?: ThemeUserChoice;
   selectedThemeId?: string | null;
   onSelectTheme?: (themeId: string | null) => void;
+  mailPaperLight?: boolean;
+  onMailPaperLightChange?: (next: boolean) => void;
 }
 
 export function WebmailSettingsDrawer({
@@ -155,9 +159,37 @@ export function WebmailSettingsDrawer({
   userChoice,
   selectedThemeId,
   onSelectTheme,
+  mailPaperLight,
+  onMailPaperLightChange,
 }: WebmailSettingsDrawerProps) {
   const { t } = useTranslation();
   const aiCaps = useMailboxAICapabilities(isOpen);
+  const [localPaperLight, setLocalPaperLight] = useState<boolean>(() => {
+    if (typeof mailPaperLight === "boolean") return mailPaperLight;
+    try {
+      const stored = window.localStorage.getItem("urmail.webmail.paper_light");
+      return stored === null ? true : stored === "1";
+    } catch {
+      return true;
+    }
+  });
+  const effectivePaperLight =
+    typeof mailPaperLight === "boolean" ? mailPaperLight : localPaperLight;
+  const handleTogglePaperLight = (next: boolean) => {
+    setLocalPaperLight(next);
+    if (onMailPaperLightChange) {
+      onMailPaperLightChange(next);
+    } else {
+      try {
+        window.localStorage.setItem(
+          "urmail.webmail.paper_light",
+          next ? "1" : "0",
+        );
+      } catch {
+        // ignore storage errors
+      }
+    }
+  };
   const { extensions: queriedExtensions } = useActiveWebmailExtensions(
     isOpen && propExtensions === undefined,
   );
@@ -345,16 +377,18 @@ export function WebmailSettingsDrawer({
             <SettingsIcon className="w-5 h-5 text-[var(--vellum-ink-secondary)]" />
             <span>{t("settings.drawer_title", "Mailbox Settings")}</span>
           </div>
-          <button
+          <Button
             data-testid="btn-close-settings-drawer"
             type="button"
+            size="icon"
+            variant="ghost"
             onClick={onClose}
-            className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-border)] hover:text-[var(--vellum-ink)] transition-colors"
+            className="h-8 w-8 p-1.5 text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-border)] hover:text-[var(--vellum-ink)]"
             aria-label={t("webmail_next.close")}
             title={t("webmail_next.close")}
           >
             <X className="w-5 h-5" />
-          </button>
+          </Button>
         </div>
 
         {/* Body: Left Subnav + Right Content Container */}
@@ -368,15 +402,17 @@ export function WebmailSettingsDrawer({
               const Icon = item.icon;
               const isActive = activeTab === item.key;
               return (
-                <button
+                <Button
                   key={item.key}
                   data-testid={`settings-nav-${item.key}`}
                   type="button"
+                  variant="ghost"
+                  size="sm"
                   onClick={() => setActiveTab(item.key)}
-                  className={`w-full flex items-center gap-2 px-3 py-2 rounded-md text-xs transition-colors shrink-0 ${
+                  className={`h-auto w-full justify-start gap-2 px-3 py-2 text-xs transition-colors shrink-0 ${
                     isActive
-                      ? "bg-[var(--vellum-row-selected)] text-[var(--vellum-ink)] font-semibold shadow-xs"
-                      : "text-[var(--vellum-ink-emphasis)] hover:bg-[var(--vellum-border)]/60 hover:text-[var(--vellum-ink)]"
+                      ? "bg-[var(--vellum-row-selected)] text-[var(--vellum-ink)] font-semibold shadow-xs hover:bg-[var(--vellum-row-selected)]"
+                      : "font-normal text-[var(--vellum-ink-emphasis)] hover:bg-[var(--vellum-border)]/60 hover:text-[var(--vellum-ink)]"
                   }`}
                 >
                   <Icon
@@ -387,7 +423,7 @@ export function WebmailSettingsDrawer({
                     }`}
                   />
                   <span className="truncate">{item.label}</span>
-                </button>
+                </Button>
               );
             })}
           </nav>
@@ -466,6 +502,28 @@ export function WebmailSettingsDrawer({
                       colorModeLocked={colorModeLocked}
                       colorModeDefault={colorModeDefault}
                     />
+                    <label
+                      data-testid="settings-mail-paper-light-toggle"
+                      className="flex items-center justify-between gap-3 rounded-md border border-input bg-background px-3 py-2.5 text-xs cursor-pointer"
+                    >
+                      <div className="space-y-0.5">
+                        <div className="font-medium text-foreground">
+                          {t("webmail_next.mail_paper_light_guard")}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">
+                          {effectivePaperLight
+                            ? t("webmail_next.mail_paper_light_short")
+                            : t("webmail_next.mail_paper_dark_short")}
+                        </div>
+                      </div>
+                      <Checkbox
+                        checked={effectivePaperLight}
+                        onCheckedChange={(checked) =>
+                          handleTogglePaperLight(checked === true)
+                        }
+                        aria-label={t("webmail_next.mail_paper_light_guard")}
+                      />
+                    </label>
                     {colorModeLocked && (
                       <p
                         data-testid="color-mode-locked-hint"
@@ -502,15 +560,16 @@ export function WebmailSettingsDrawer({
                               })}
                             </div>
                             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                              <button
+                              <Button
                                 type="button"
+                                variant="outline"
                                 data-testid="theme-option-default"
                                 aria-pressed={!effectiveThemeId}
                                 onClick={() => onSelectTheme?.(null)}
-                                className={`flex flex-col items-start gap-0.5 rounded-md border px-3 py-2 text-left text-xs transition-colors ${
+                                className={`h-auto flex-col items-start justify-start gap-0.5 px-3 py-2 text-left text-xs transition-colors ${
                                   !effectiveThemeId
                                     ? "border-[var(--vellum-ink)] bg-[var(--vellum-row-hover)] font-medium text-[var(--vellum-ink)]"
-                                    : "border-input bg-background text-foreground hover:bg-muted/50"
+                                    : "border-input bg-background font-normal text-foreground hover:bg-muted/50"
                                 }`}
                               >
                                 <span>
@@ -521,23 +580,24 @@ export function WebmailSettingsDrawer({
                                     },
                                   )}
                                 </span>
-                              </button>
+                              </Button>
                               {skinThemes.map((themeItem) => {
                                 const isActive =
                                   effectiveThemeId === themeItem.id;
                                 return (
-                                  <button
+                                  <Button
                                     key={themeItem.id}
                                     type="button"
+                                    variant="outline"
                                     data-testid={`theme-option-${themeItem.id}`}
                                     aria-pressed={isActive}
                                     onClick={() =>
                                       onSelectTheme?.(themeItem.id)
                                     }
-                                    className={`flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-left text-xs transition-colors ${
+                                    className={`h-auto items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors ${
                                       isActive
                                         ? "border-[var(--vellum-ink)] bg-[var(--vellum-row-hover)] font-medium text-[var(--vellum-ink)]"
-                                        : "border-input bg-background text-foreground hover:bg-muted/50"
+                                        : "border-input bg-background font-normal text-foreground hover:bg-muted/50"
                                     }`}
                                   >
                                     <span className="truncate">
@@ -552,7 +612,7 @@ export function WebmailSettingsDrawer({
                                         }}
                                       />
                                     )}
-                                  </button>
+                                  </Button>
                                 );
                               })}
                             </div>

@@ -21,6 +21,7 @@ import {
 import { useOptionalAuth } from "@/app/auth-context";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Card,
   CardContent,
@@ -538,7 +539,7 @@ export function WorkspaceHomePage() {
                 ) : foldersQuery.isError ? (
                   <span className="text-sm text-destructive">—</span>
                 ) : (
-                  <p className="text-2xl font-semibold text-foreground">
+                  <p className="text-2xl font-semibold tabular-nums text-foreground">
                     {unreadMailCount}
                   </p>
                 )}
@@ -567,7 +568,7 @@ export function WorkspaceHomePage() {
                 ) : eventsQuery.isError ? (
                   <span className="text-sm text-destructive">—</span>
                 ) : (
-                  <p className="text-2xl font-semibold text-foreground">
+                  <p className="text-2xl font-semibold tabular-nums text-foreground">
                     {todayEventsCount}
                   </p>
                 )}
@@ -597,7 +598,7 @@ export function WorkspaceHomePage() {
                   <span className="text-sm text-destructive">—</span>
                 ) : (
                   <div className="flex items-center gap-2">
-                    <p className="text-2xl font-semibold text-foreground">
+                    <p className="text-2xl font-semibold tabular-nums text-foreground">
                       {openTasksCount}
                     </p>
                     {overdueTasksCount > 0 && (
@@ -638,7 +639,7 @@ export function WorkspaceHomePage() {
                   <span className="text-sm text-destructive">—</span>
                 ) : quotaQuery.data && quotaQuery.data.quota_bytes > 0 ? (
                   <div>
-                    <p className="truncate text-lg font-semibold text-foreground">
+                    <p className="truncate text-lg font-semibold tabular-nums text-foreground">
                       {Math.min(
                         100,
                         Math.round(
@@ -649,7 +650,7 @@ export function WorkspaceHomePage() {
                       )}
                       %
                     </p>
-                    <p className="truncate text-xs text-muted-foreground">
+                    <p className="truncate text-xs tabular-nums text-muted-foreground">
                       {formatBytes(quotaQuery.data.used_bytes)} /{" "}
                       {formatBytes(quotaQuery.data.quota_bytes)}
                     </p>
@@ -660,7 +661,7 @@ export function WorkspaceHomePage() {
                       {t("workspace.home.kpi_storage_unlimited")}
                     </p>
                     {quotaQuery.data && (
-                      <p className="truncate text-xs text-muted-foreground">
+                      <p className="truncate text-xs tabular-nums text-muted-foreground">
                         {formatBytes(quotaQuery.data.used_bytes)}
                       </p>
                     )}
@@ -743,7 +744,7 @@ export function WorkspaceHomePage() {
                               </p>
                             </div>
                           </div>
-                          <span className="shrink-0 text-xs text-muted-foreground">
+                          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                             {formatMessageTime(
                               msg.date ||
                                 msg.received_date ||
@@ -829,16 +830,14 @@ export function WorkspaceHomePage() {
                         className="flex items-center justify-between gap-3 py-2.5"
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             aria-label={task.title}
                             data-testid={`home-task-checkbox-${task.id}`}
                             checked={completingTaskId === task.id}
                             disabled={completingTaskId === task.id}
-                            onChange={() =>
+                            onCheckedChange={() =>
                               completeTaskMutation.mutate(task.id)
                             }
-                            className="h-4 w-4 shrink-0 rounded border-border text-primary focus:ring-ring"
                           />
                           <Link
                             to="/workspace/tasks"
@@ -918,7 +917,7 @@ export function WorkspaceHomePage() {
                             <Badge variant="secondary">{note.spaceName}</Badge>
                           )}
                         </div>
-                        <span className="shrink-0 text-xs text-muted-foreground">
+                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                           {formatH23Date(note.updated_at)}
                         </span>
                       </Link>
@@ -970,7 +969,7 @@ export function WorkspaceHomePage() {
                         <p className="truncate text-sm font-medium text-foreground">
                           {ev.summary}
                         </p>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
+                        <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
                           {formatEventDayLabel(ev.starts_at)} ·{" "}
                           {formatH23TimeShort(ev.starts_at)} –{" "}
                           {formatH23TimeShort(ev.ends_at)}

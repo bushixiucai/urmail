@@ -47,7 +47,7 @@ export function WorkspaceContactsPage({
       data-testid="workspace-contacts-page"
       className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background"
     >
-      <div className="flex items-center gap-2 border-b border-border bg-card px-6 py-2.5 shrink-0">
+      <div className="flex items-center gap-2 border-b border-border bg-card px-4 md:px-6 py-2.5 shrink-0">
         <div
           role="tablist"
           aria-label={t("workspace.nav.contacts")}

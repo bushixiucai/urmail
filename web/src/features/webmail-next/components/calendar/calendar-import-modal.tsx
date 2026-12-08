@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import {
   Dialog,
@@ -205,22 +206,32 @@ export function CalendarImportModal({
               </div>
             )}
 
-            <label className="grid gap-1 text-xs font-medium">
-              {t("people.duplicates")}
-              <select
-                aria-label={t("people.duplicates")}
+            <div className="grid gap-1 text-xs font-medium">
+              <span>{t("people.duplicates")}</span>
+              <Select
                 disabled={busy}
                 value={mode}
-                onChange={(e) => {
-                  setMode(e.target.value as "skip" | "keep_both");
+                onValueChange={(val) => {
+                  setMode(val as "skip" | "keep_both");
                   resetPreview();
                 }}
-                className="h-9 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-2.5 text-xs"
               >
-                <option value="skip">{t("people.skip_duplicates")}</option>
-                <option value="keep_both">{t("people.keep_both")}</option>
-              </select>
-            </label>
+                <SelectTrigger
+                  aria-label={t("people.duplicates")}
+                  className="h-9 border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-2.5 text-xs"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="skip">
+                    {t("people.skip_duplicates")}
+                  </SelectItem>
+                  <SelectItem value="keep_both">
+                    {t("people.keep_both")}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
 
             <label className="grid gap-1 text-xs font-medium">
               {t("people.import_file")}
@@ -318,12 +329,11 @@ export function CalendarImportModal({
                   ))}
                 </ul>
               )}
-              <label className="flex items-start gap-2 text-xs">
-                <input
-                  type="checkbox"
+              <label className="flex items-start gap-2 text-xs cursor-pointer">
+                <Checkbox
                   checked={confirmed}
                   disabled={busy}
-                  onChange={(e) => setConfirmed(e.target.checked)}
+                  onCheckedChange={(checked) => setConfirmed(checked === true)}
                 />
                 <span>
                   {t(

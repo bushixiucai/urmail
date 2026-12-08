@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
 import { mailboxRequest } from "@/features/webmail/mailbox-api";
 import { cn } from "@/lib/utils";
 
@@ -221,10 +222,10 @@ export function OrgDirectoryView() {
       className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background lg:flex-row"
     >
       {/* Left panel: Department Tree + Group Filter */}
-      <aside className="w-full shrink-0 border-b border-border bg-muted/20 p-4 overflow-y-auto lg:w-72 lg:border-b-0 lg:border-r">
+      <aside className="max-h-60 w-full shrink-0 border-b border-border bg-muted/20 p-4 overflow-y-auto lg:max-h-none lg:w-72 lg:border-b-0 lg:border-r">
         <div className="space-y-5">
           <div>
-            <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-muted-foreground">
               <FolderTree className="h-3.5 w-3.5" />
               <span>
                 {t("workspace.directory.departments", {
@@ -271,7 +272,10 @@ export function OrgDirectoryView() {
                   >
                     <span className="truncate">{dept.name}</span>
                     {typeof dept.member_count === "number" && (
-                      <Badge variant="secondary" className="text-[10px] ml-2">
+                      <Badge
+                        variant="secondary"
+                        className="ml-2 text-[10px] tabular-nums"
+                      >
                         {dept.member_count}
                       </Badge>
                     )}
@@ -282,7 +286,7 @@ export function OrgDirectoryView() {
           </div>
 
           <div>
-            <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-muted-foreground">
               <Users className="h-3.5 w-3.5" />
               <span>
                 {t("workspace.directory.groups", { defaultValue: "协作群组" })}
@@ -315,7 +319,10 @@ export function OrgDirectoryView() {
                   >
                     <span className="truncate">{group.name}</span>
                     {typeof group.member_count === "number" && (
-                      <Badge variant="secondary" className="text-[10px] ml-2">
+                      <Badge
+                        variant="secondary"
+                        className="ml-2 text-[10px] tabular-nums"
+                      >
                         {group.member_count}
                       </Badge>
                     )}
@@ -329,20 +336,14 @@ export function OrgDirectoryView() {
 
       {/* Right panel: Search + Colleague Cards */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="border-b border-border px-6 py-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h1 className="text-lg font-semibold text-foreground">
-                {t("workspace.directory.title", {
-                  defaultValue: "组织通讯录",
-                })}
-              </h1>
-              <p className="text-xs text-muted-foreground">
-                {t("workspace.directory.subtitle", {
-                  defaultValue: "按部门或群组查找同事，快速发信或指派任务。",
-                })}
-              </p>
-            </div>
+        <WorkspacePageHeader
+          title={t("workspace.directory.title", {
+            defaultValue: "组织通讯录",
+          })}
+          subtitle={t("workspace.directory.subtitle", {
+            defaultValue: "按部门或群组查找同事，快速发信或指派任务。",
+          })}
+          actions={
             <div className="relative w-full sm:w-72">
               <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
@@ -354,8 +355,8 @@ export function OrgDirectoryView() {
                 className="pl-8"
               />
             </div>
-          </div>
-        </div>
+          }
+        />
 
         <div className="flex-1 overflow-y-auto p-6">
           {membersError ? (

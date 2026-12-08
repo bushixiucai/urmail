@@ -38,6 +38,8 @@ import {
   type MailSourceFolder,
 } from "../extensions/types";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import type {
   MailboxFolder,
   MailboxLabel,
@@ -304,12 +306,12 @@ export function WebmailNavigationRail({
   };
 
   const itemClass = (active: boolean, hasMenu = false) =>
-    `w-full flex items-center gap-3 px-3 py-2 rounded-md text-xs transition-colors ${
+    `w-full h-auto justify-start flex items-center gap-3 px-3 py-2 rounded-md text-xs transition-colors ${
       hasMenu && !isCollapsed ? "group-hover:pr-7 group-focus-within:pr-7" : ""
     } ${
       active
         ? "bg-[var(--vellum-row-selected)] text-[var(--vellum-ink)] font-semibold"
-        : "text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+        : "font-normal text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
     }`;
 
   const folderMenuHandlers = (
@@ -348,11 +350,13 @@ export function WebmailNavigationRail({
   ) =>
     !isCollapsed &&
     (!system || onFolderAction) && (
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="icon"
         aria-haspopup="menu"
         aria-label={t("webmail_next.folder_menu_label", { folder: name })}
-        className="absolute right-1.5 top-1/2 -translate-y-1/2 shrink-0 rounded p-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-[var(--vellum-row-active)]"
+        className="absolute right-1.5 top-1/2 -translate-y-1/2 h-5 w-5 shrink-0 rounded p-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-[var(--vellum-row-active)]"
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
           setFolderMenu({
@@ -366,7 +370,7 @@ export function WebmailNavigationRail({
         }}
       >
         <MoreHorizontal className="w-4 h-4" />
-      </button>
+      </Button>
     );
 
   const dropHandlers = (folderEnc: string) =>
@@ -441,11 +445,11 @@ export function WebmailNavigationRail({
       }`}
     >
       <div className="p-3 pb-0 w-full shrink-0">
-        <button
+        <Button
           data-testid="webmail-compose-button"
           type="button"
           onClick={onCompose}
-          className={`w-full flex items-center justify-center gap-2 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] font-medium rounded-lg hover:brightness-105 active:brightness-95 transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:outline-offset-2 ${
+          className={`w-full flex items-center justify-center gap-2 bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] font-medium rounded-lg hover:brightness-105 active:brightness-95 transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:outline-offset-2 ${
             isCollapsed ? "h-10 px-0" : "h-10 px-4"
           }`}
           aria-label={t("webmail_next.compose")}
@@ -456,15 +460,16 @@ export function WebmailNavigationRail({
               {t("webmail_next.compose")}
             </span>
           )}
-        </button>
+        </Button>
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-3 w-full">
         <nav className="mt-4 space-y-0.5 w-full">
           {mailSourcesEnabled && mailSourceAccounts.length > 0 && (
-            <button
+            <Button
               data-testid="nav-folder-unified-inbox"
               type="button"
+              variant="ghost"
               onClick={() => onSelectFolder(UNIFIED_INBOX_VIEW)}
               aria-current={
                 activeFolder === UNIFIED_INBOX_VIEW ? "page" : undefined
@@ -478,7 +483,7 @@ export function WebmailNavigationRail({
                   {t("webmail_next.unified_inbox", "All Inboxes")}
                 </span>
               )}
-            </button>
+            </Button>
           )}
           {resolved.map((item) => {
             const folder = item.folder;
@@ -493,9 +498,10 @@ export function WebmailNavigationRail({
                 className="group relative flex items-center"
                 key={item.testId}
               >
-                <button
+                <Button
                   data-testid={`nav-folder-${item.testId}`}
                   type="button"
+                  variant="ghost"
                   onClick={() => onSelectFolder(folder.name_enc)}
                   aria-current={isActive ? "page" : undefined}
                   className={itemClass(isActive, hasMenu)}
@@ -531,7 +537,7 @@ export function WebmailNavigationRail({
                       )}
                     </div>
                   )}
-                </button>
+                </Button>
                 {moreFolderActions(
                   folder,
                   t(item.labelKey),
@@ -542,9 +548,10 @@ export function WebmailNavigationRail({
             );
           })}
 
-          <button
+          <Button
             data-testid="nav-folder-scheduled"
             type="button"
+            variant="ghost"
             onClick={() => onSelectFolder(SCHEDULED_VIEW)}
             className={itemClass(activeFolder === SCHEDULED_VIEW)}
             title={t("webmail_next.scheduled")}
@@ -553,11 +560,12 @@ export function WebmailNavigationRail({
             {!isCollapsed && (
               <span className="truncate">{t("webmail_next.scheduled")}</span>
             )}
-          </button>
+          </Button>
 
-          <button
+          <Button
             data-testid="nav-folder-snoozed"
             type="button"
+            variant="ghost"
             onClick={() => onSelectFolder(SNOOZED_VIEW)}
             className={itemClass(activeFolder === SNOOZED_VIEW)}
             title={t("webmail_next.folder_snoozed", "Snoozed")}
@@ -568,7 +576,7 @@ export function WebmailNavigationRail({
                 {t("webmail_next.folder_snoozed", "Snoozed")}
               </span>
             )}
-          </button>
+          </Button>
         </nav>
 
         {(custom.length > 0 || (onCreateFolder && !isCollapsed)) && (
@@ -581,7 +589,7 @@ export function WebmailNavigationRail({
             <div className="space-y-0.5 w-full">
               {custom.map((folder) =>
                 renaming?.nameEnc === folder.name_enc ? (
-                  <input
+                  <Input
                     key={folder.name_enc}
                     data-testid="folder-rename-input"
                     autoFocus
@@ -592,7 +600,7 @@ export function WebmailNavigationRail({
                       if (event.key === "Enter") void submitRename();
                       if (event.key === "Escape") setRenaming(null);
                     }}
-                    className="w-full px-2 py-1.5 rounded-md border border-[var(--vellum-border-strong)] text-xs bg-[var(--vellum-surface)]"
+                    className="w-full h-auto px-2 py-1.5 rounded-md border-[var(--vellum-border-strong)] text-xs bg-[var(--vellum-surface)] shadow-none"
                     aria-label={t("webmail_next.rename_folder")}
                   />
                 ) : (
@@ -600,9 +608,10 @@ export function WebmailNavigationRail({
                     className="group relative flex items-center"
                     key={folder.name_enc}
                   >
-                    <button
+                    <Button
                       data-testid={`nav-folder-${folder.name_enc}`}
                       type="button"
+                      variant="ghost"
                       onClick={() => onSelectFolder(folder.name_enc)}
                       {...folderMenuHandlers(folder, folder.name)}
                       className={itemClass(
@@ -631,7 +640,7 @@ export function WebmailNavigationRail({
                           )}
                         </div>
                       )}
-                    </button>
+                    </Button>
                     {moreFolderActions(folder, folder.name)}
                   </div>
                 ),
@@ -642,7 +651,7 @@ export function WebmailNavigationRail({
             {onCreateFolder && !isCollapsed && (
               <div className="pt-0.5">
                 {createOpen ? (
-                  <input
+                  <Input
                     data-testid="folder-create-input"
                     autoFocus
                     value={createName}
@@ -657,23 +666,24 @@ export function WebmailNavigationRail({
                         setCreateName("");
                       }
                     }}
-                    className="w-full px-2 py-1.5 rounded-md border border-[var(--vellum-border-strong)] text-xs bg-[var(--vellum-surface)]"
+                    className="w-full h-auto px-2 py-1.5 rounded-md border-[var(--vellum-border-strong)] text-xs bg-[var(--vellum-surface)] shadow-none"
                   />
                 ) : (
-                  <button
+                  <Button
                     data-testid="folder-create-button"
                     type="button"
+                    variant="ghost"
                     onClick={() => {
                       setCreateName("");
                       setCreateOpen(true);
                     }}
-                    className="w-full flex items-center gap-2 px-3 py-2 rounded-md text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
+                    className="w-full h-auto justify-start flex items-center gap-2 px-3 py-2 rounded-md text-xs font-normal text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
                   >
                     <FolderPlus className="w-4 h-4 shrink-0" />
                     <span className="truncate">
                       {t("webmail_next.new_folder")}
                     </span>
-                  </button>
+                  </Button>
                 )}
               </div>
             )}
@@ -689,16 +699,18 @@ export function WebmailNavigationRail({
                   <span>{t("webmail_next.labels_title", "Labels")}</span>
                 </span>
                 {onCreateLabel && (
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="icon"
                     data-testid="label-create-toggle"
                     onClick={() => setLabelFormOpen((o) => !o)}
-                    className="p-0.5 rounded hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
+                    className="h-5 w-5 p-0.5 rounded hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
                     title={t("webmail_next.label_new", "New label")}
                     aria-label={t("webmail_next.label_new", "New label")}
                   >
                     <Plus className="w-3.5 h-3.5" />
-                  </button>
+                  </Button>
                 )}
               </div>
 
@@ -714,21 +726,23 @@ export function WebmailNavigationRail({
                     setLabelFormOpen(false);
                   }}
                 >
-                  <input
+                  <Input
                     type="text"
                     value={newLabelName}
                     onChange={(e) => setNewLabelName(e.target.value)}
                     placeholder={t("webmail_next.label_name_ph", "Label name")}
-                    className="w-full h-7 px-2 rounded border border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-xs text-[var(--vellum-ink)] focus:outline-none focus:border-[var(--brand-primary)]"
+                    className="w-full h-7 px-2 rounded border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-xs text-[var(--vellum-ink)] shadow-none focus-visible:ring-0 focus:border-[var(--brand-primary)]"
                   />
                   <div className="flex items-center justify-between gap-1">
                     <div className="flex items-center gap-1">
                       {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
-                        <button
+                        <Button
                           key={idx}
                           type="button"
+                          variant="ghost"
+                          size="icon"
                           onClick={() => setNewLabelColor(idx)}
-                          className={`w-3.5 h-3.5 rounded-full vellum-label-dot-${idx} ${
+                          className={`w-3.5 h-3.5 p-0 rounded-full vellum-label-dot-${idx} ${
                             newLabelColor === idx
                               ? "ring-2 ring-offset-1 ring-[var(--vellum-ink)]"
                               : ""
@@ -737,12 +751,13 @@ export function WebmailNavigationRail({
                         />
                       ))}
                     </div>
-                    <button
+                    <Button
                       type="submit"
-                      className="px-2 py-0.5 rounded bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-medium"
+                      size="sm"
+                      className="h-auto px-2 py-0.5 rounded bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] text-xs font-medium"
                     >
                       {t("webmail_next.label_add", "Add")}
-                    </button>
+                    </Button>
                   </div>
                 </form>
               )}
@@ -764,21 +779,23 @@ export function WebmailNavigationRail({
                       setEditingLabelId(null);
                     }}
                   >
-                    <input
+                    <Input
                       type="text"
                       value={editingLabelName}
                       onChange={(e) => setEditingLabelName(e.target.value)}
                       aria-label={t("webmail_next.label_name_ph", "Label name")}
-                      className="w-full h-7 px-2 rounded border border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-xs text-[var(--vellum-ink)] focus:outline-none focus:border-[var(--brand-primary)]"
+                      className="w-full h-7 px-2 rounded border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-xs text-[var(--vellum-ink)] shadow-none focus-visible:ring-0 focus:border-[var(--brand-primary)]"
                     />
                     <div className="flex items-center justify-between gap-1">
                       <div className="flex items-center gap-1">
                         {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
-                          <button
+                          <Button
                             key={idx}
                             type="button"
+                            variant="ghost"
+                            size="icon"
                             onClick={() => setEditingLabelColor(idx)}
-                            className={`w-3.5 h-3.5 rounded-full vellum-label-dot-${idx} ${
+                            className={`w-3.5 h-3.5 p-0 rounded-full vellum-label-dot-${idx} ${
                               editingLabelColor === idx
                                 ? "ring-2 ring-offset-1 ring-[var(--vellum-ink)]"
                                 : ""
@@ -788,19 +805,22 @@ export function WebmailNavigationRail({
                         ))}
                       </div>
                       <div className="flex items-center gap-1">
-                        <button
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="sm"
                           onClick={() => setEditingLabelId(null)}
-                          className="px-1.5 py-0.5 rounded text-xs text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                          className="h-auto px-1.5 py-0.5 rounded text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
                         >
                           {t("action.cancel")}
-                        </button>
-                        <button
+                        </Button>
+                        <Button
                           type="submit"
-                          className="px-2 py-0.5 rounded bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-medium"
+                          size="sm"
+                          className="h-auto px-2 py-0.5 rounded bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] text-xs font-medium"
                         >
                           {t("action.save", "Save")}
-                        </button>
+                        </Button>
                       </div>
                     </div>
                   </form>
@@ -822,8 +842,10 @@ export function WebmailNavigationRail({
                     </span>
                     <span className="flex items-center gap-0.5 shrink-0">
                       {onUpdateLabel && (
-                        <button
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="icon"
                           data-testid={`label-edit-${label.id}`}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -831,28 +853,30 @@ export function WebmailNavigationRail({
                             setEditingLabelName(label.name);
                             setEditingLabelColor(label.color_idx % 8);
                           }}
-                          className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 p-0.5 rounded hover:text-[var(--vellum-ink)]"
+                          className="h-4 w-4 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 p-0.5 rounded hover:text-[var(--vellum-ink)]"
                           aria-label={t(
                             "webmail_next.label_edit",
                             "Edit label",
                           )}
                         >
                           <Pencil className="w-3 h-3" />
-                        </button>
+                        </Button>
                       )}
                       {onDeleteLabel && (
-                        <button
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="icon"
                           data-testid={`label-delete-${label.id}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             setPendingDeleteLabel(label);
                           }}
-                          className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 p-0.5 rounded hover:text-[var(--vellum-danger-strong)]"
+                          className="h-4 w-4 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 p-0.5 rounded hover:text-[var(--vellum-danger-strong)]"
                           aria-label={t("webmail_next.delete", "Delete")}
                         >
                           <X className="w-3 h-3" />
-                        </button>
+                        </Button>
                       )}
                     </span>
                   </div>
@@ -874,11 +898,13 @@ export function WebmailNavigationRail({
                     t("webmail_next.mail_sources_title", "Connected Mailboxes")}
                 </span>
                 {mailSourceCanAdd && onOpenMailSourceSettings && (
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="icon"
                     data-testid="btn-nav-add-mail-source"
                     onClick={onOpenMailSourceSettings}
-                    className="p-0.5 rounded hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
+                    className="h-5 w-5 p-0.5 rounded hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
                     title={t("webmail_next.mail_source_add", "Add Mailbox")}
                     aria-label={t(
                       "webmail_next.mail_source_add",
@@ -886,7 +912,7 @@ export function WebmailNavigationRail({
                     )}
                   >
                     <Plus className="w-3.5 h-3.5" />
-                  </button>
+                  </Button>
                 )}
               </div>
 
@@ -967,9 +993,10 @@ export function WebmailNavigationRail({
                     );
                     const isActive = activeFolder === key;
                     return (
-                      <button
+                      <Button
                         key={key}
                         type="button"
+                        variant="ghost"
                         data-testid={`nav-mail-source-folder-${acct.id}-${item.folder.id}`}
                         onClick={() => onSelectFolder(key)}
                         aria-current={isActive ? "page" : undefined}
@@ -985,7 +1012,7 @@ export function WebmailNavigationRail({
                             {item.folder.unreadCount}
                           </span>
                         )}
-                      </button>
+                      </Button>
                     );
                   };
                   const catsOpen = Boolean(
@@ -995,8 +1022,9 @@ export function WebmailNavigationRail({
                   return (
                     <div key={accountComposite} className="space-y-0.5">
                       <div className="group flex items-center gap-0.5 rounded-md hover:bg-[var(--vellum-row-hover)] transition-colors">
-                        <button
+                        <Button
                           type="button"
+                          variant="ghost"
                           data-testid={`nav-mail-source-account-${acct.id}`}
                           onClick={() => {
                             const nextOpen = !isOpen;
@@ -1008,7 +1036,7 @@ export function WebmailNavigationRail({
                               onLoadMailSourceFolders?.(acct.sourceId, acct.id);
                             }
                           }}
-                          className="flex-1 min-w-0 flex items-center gap-1.5 px-2 py-1.5 text-xs text-[var(--vellum-ink-secondary)] group-hover:text-[var(--vellum-ink)]"
+                          className="flex-1 h-auto justify-start min-w-0 flex items-center gap-1.5 px-2 py-1.5 text-xs font-normal hover:bg-transparent text-[var(--vellum-ink-secondary)] group-hover:text-[var(--vellum-ink)]"
                           title={healthTooltip}
                         >
                           {isOpen ? (
@@ -1035,17 +1063,19 @@ export function WebmailNavigationRail({
                               {collapsedUnread}
                             </span>
                           )}
-                        </button>
+                        </Button>
                         {onSyncMailSourceAccount && (
-                          <button
+                          <Button
                             type="button"
+                            variant="ghost"
+                            size="icon"
                             data-testid={`btn-nav-sync-mail-source-${acct.id}`}
                             onClick={(e) => {
                               e.stopPropagation();
                               onSyncMailSourceAccount(acct.sourceId, acct.id);
                             }}
                             disabled={isSyncing}
-                            className={`p-1 mr-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] transition-opacity ${
+                            className={`h-5 w-5 p-1 mr-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] transition-opacity ${
                               isSyncing
                                 ? "opacity-100"
                                 : "opacity-0 group-hover:opacity-100 focus:opacity-100"
@@ -1062,7 +1092,7 @@ export function WebmailNavigationRail({
                             <RefreshCw
                               className={`w-3 h-3 ${isSyncing ? "animate-spin" : ""}`}
                             />
-                          </button>
+                          </Button>
                         )}
                       </div>
 
@@ -1076,8 +1106,9 @@ export function WebmailNavigationRail({
                           )}
                           {organized.categories.length > 0 && (
                             <div className="pt-1 mt-1 border-t border-[var(--vellum-border-subtle)] space-y-0.5">
-                              <button
+                              <Button
                                 type="button"
+                                variant="ghost"
                                 data-testid={`btn-nav-mail-source-categories-${acct.id}`}
                                 onClick={() =>
                                   setExpandedCategories((prev) => ({
@@ -1085,7 +1116,7 @@ export function WebmailNavigationRail({
                                     [accountComposite]: !catsOpen,
                                   }))
                                 }
-                                className="w-full flex items-center gap-1.5 px-2 py-1 rounded text-[11px] font-medium text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
+                                className="w-full h-auto justify-start flex items-center gap-1.5 px-2 py-1 rounded text-[11px] font-medium text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
                               >
                                 {catsOpen ? (
                                   <ChevronDown className="w-3 h-3 shrink-0" />
@@ -1099,7 +1130,7 @@ export function WebmailNavigationRail({
                                     "Categories",
                                   )}
                                 </span>
-                              </button>
+                              </Button>
                               {catsOpen && (
                                 <div className="pl-2 space-y-0.5">
                                   {organized.categories.map(renderFolderButton)}
@@ -1116,17 +1147,18 @@ export function WebmailNavigationRail({
             </div>
           ) : mailSourceCanAdd && onOpenMailSourceSettings ? (
             <div className="mt-4 pt-3 border-t border-[var(--vellum-border)]">
-              <button
+              <Button
                 type="button"
+                variant="ghost"
                 data-testid="btn-nav-add-mail-source"
                 onClick={onOpenMailSourceSettings}
-                className="w-full flex items-center gap-2 px-3 py-2 rounded-md text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] transition-colors"
+                className="w-full h-auto justify-start flex items-center gap-2 px-3 py-2 rounded-md text-xs font-normal text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] transition-colors"
               >
                 <MailPlus className="w-4 h-4 shrink-0" />
                 <span className="truncate">
                   {t("webmail_next.mail_source_add", "Add Mailbox")}
                 </span>
-              </button>
+              </Button>
             </div>
           ) : null)}
       </div>

@@ -21,6 +21,9 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import type { CorporateContact } from "@/features/webmail/mailbox-api";
 import type {
@@ -186,14 +189,16 @@ export function ContactsDetailPane({
 
   const renderMobileBack = () =>
     onBackMobile ? (
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="sm"
         onClick={onBackMobile}
-        className="md:hidden mb-3 inline-flex items-center gap-1.5 text-xs text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+        className="md:hidden mb-3 h-auto p-0 gap-1.5 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:bg-transparent hover:text-[var(--vellum-ink)]"
       >
         <ArrowLeft className="w-3.5 h-3.5" />
         <span>{t("webmail_next.back_to_list")}</span>
-      </button>
+      </Button>
     ) : null;
 
   // 1. Edit / Create Personal Contact Form
@@ -216,22 +221,25 @@ export function ContactsDetailPane({
                 : t("webmail_next.contacts_add")}
             </h2>
             <div className="flex items-center gap-2">
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="sm"
                 data-testid="btn-cancel-contact-edit"
                 onClick={onCancelEdit}
-                className="px-3 py-1.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
+                className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
               >
                 {t("action.cancel")}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="submit"
+                size="sm"
                 data-testid="btn-save-contact"
                 disabled={busy}
-                className="px-3.5 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground font-semibold disabled:opacity-50"
+                className="h-8 px-3.5 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
               >
                 {t("action.save")}
-              </button>
+              </Button>
             </div>
           </div>
 
@@ -266,16 +274,18 @@ export function ContactsDetailPane({
                   />
                 </label>
                 {draft.photo && (
-                  <button
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="sm"
                     data-testid="btn-clear-contact-photo"
                     onClick={() =>
                       onChangeDraft((prev) => ({ ...prev, photo: "" }))
                     }
-                    className="px-2.5 py-1 rounded-md border border-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill-soft)]"
+                    className="h-auto px-2.5 py-1 border-[var(--vellum-border)] text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill-soft)]"
                   >
                     {t("webmail_next.contacts_photo_clear")}
-                  </button>
+                  </Button>
                 )}
               </div>
               {avatarError && (
@@ -292,7 +302,7 @@ export function ContactsDetailPane({
               <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
                 {t("webmail_next.contacts_display_name")}
               </label>
-              <input
+              <Input
                 data-testid="input-contact-display-name"
                 type="text"
                 value={draft.display_name}
@@ -302,14 +312,14 @@ export function ContactsDetailPane({
                     display_name: e.target.value,
                   }))
                 }
-                className="w-full h-8 px-2.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
               />
             </div>
             <div>
               <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
                 {t("people.given_name")}
               </label>
-              <input
+              <Input
                 data-testid="input-contact-given-name"
                 type="text"
                 value={draft.given_name}
@@ -319,14 +329,14 @@ export function ContactsDetailPane({
                     given_name: e.target.value,
                   }))
                 }
-                className="w-full h-8 px-2.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
               />
             </div>
             <div>
               <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
                 {t("people.family_name")}
               </label>
-              <input
+              <Input
                 data-testid="input-contact-family-name"
                 type="text"
                 value={draft.family_name}
@@ -336,14 +346,14 @@ export function ContactsDetailPane({
                     family_name: e.target.value,
                   }))
                 }
-                className="w-full h-8 px-2.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
               />
             </div>
             <div>
               <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
                 {t("webmail_next.contacts_org")}
               </label>
-              <input
+              <Input
                 data-testid="input-contact-org"
                 type="text"
                 value={draft.organization || ""}
@@ -353,14 +363,14 @@ export function ContactsDetailPane({
                     organization: e.target.value,
                   }))
                 }
-                className="w-full h-8 px-2.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
               />
             </div>
             <div>
               <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
                 {t("webmail_next.contacts_dept")}
               </label>
-              <input
+              <Input
                 data-testid="input-contact-dept"
                 type="text"
                 value={draft.department || ""}
@@ -370,14 +380,14 @@ export function ContactsDetailPane({
                     department: e.target.value,
                   }))
                 }
-                className="w-full h-8 px-2.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
               />
             </div>
             <div>
               <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
                 {t("webmail_next.contacts_job_title")}
               </label>
-              <input
+              <Input
                 data-testid="input-contact-job-title"
                 type="text"
                 value={draft.job_title || ""}
@@ -387,14 +397,14 @@ export function ContactsDetailPane({
                     job_title: e.target.value,
                   }))
                 }
-                className="w-full h-8 px-2.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
               />
             </div>
             <div>
               <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
                 {t("webmail_next.contacts_birthday")}
               </label>
-              <input
+              <Input
                 data-testid="input-contact-birthday"
                 type="date"
                 value={draft.birthday || ""}
@@ -404,7 +414,7 @@ export function ContactsDetailPane({
                     birthday: e.target.value,
                   }))
                 }
-                className="w-full h-8 px-2.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
               />
             </div>
           </div>
@@ -415,8 +425,10 @@ export function ContactsDetailPane({
               <span className="font-semibold text-[var(--vellum-ink)]">
                 {t("webmail_next.contacts_emails")}
               </span>
-              <button
+              <Button
                 type="button"
+                variant="link"
+                size="sm"
                 data-testid="btn-add-email-row"
                 onClick={() =>
                   onChangeDraft((prev) => ({
@@ -424,11 +436,11 @@ export function ContactsDetailPane({
                     emails: [...prev.emails, { address: "", label: "work" }],
                   }))
                 }
-                className="inline-flex items-center gap-1 text-[var(--vellum-ai-accent-strong)] hover:underline"
+                className="h-auto p-0 gap-1 text-xs font-normal text-[var(--vellum-ai-accent-strong)]"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{t("webmail_next.contacts_add_email")}</span>
-              </button>
+              </Button>
             </div>
             {draft.emails.map((item, idx) => (
               <div key={idx} className="flex items-center gap-2">
@@ -454,7 +466,7 @@ export function ContactsDetailPane({
                     {t("webmail_next.contacts_label_other")}
                   </option>
                 </select>
-                <input
+                <Input
                   data-testid={`input-contact-email-${idx}`}
                   type="email"
                   value={item.address}
@@ -467,10 +479,12 @@ export function ContactsDetailPane({
                       ),
                     }))
                   }
-                  className="flex-1 h-8 px-2.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                  className="flex-1 h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
                 />
-                <button
+                <Button
                   type="button"
+                  size="icon"
+                  variant="ghost"
                   aria-label={t("action.delete")}
                   onClick={() =>
                     onChangeDraft((prev) => ({
@@ -478,10 +492,10 @@ export function ContactsDetailPane({
                       emails: prev.emails.filter((_, i) => i !== idx),
                     }))
                   }
-                  className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill-soft)]"
+                  className="h-7 w-7 p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill-soft)]"
                 >
                   <X className="w-3.5 h-3.5" />
-                </button>
+                </Button>
               </div>
             ))}
           </div>
@@ -492,8 +506,10 @@ export function ContactsDetailPane({
               <span className="font-semibold text-[var(--vellum-ink)]">
                 {t("webmail_next.contacts_phones")}
               </span>
-              <button
+              <Button
                 type="button"
+                variant="link"
+                size="sm"
                 data-testid="btn-add-phone-row"
                 onClick={() =>
                   onChangeDraft((prev) => ({
@@ -501,11 +517,11 @@ export function ContactsDetailPane({
                     phones: [...prev.phones, { number: "", label: "mobile" }],
                   }))
                 }
-                className="inline-flex items-center gap-1 text-[var(--vellum-ai-accent-strong)] hover:underline"
+                className="h-auto p-0 gap-1 text-xs font-normal text-[var(--vellum-ai-accent-strong)]"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{t("webmail_next.contacts_add_phone")}</span>
-              </button>
+              </Button>
             </div>
             {draft.phones.map((item, idx) => (
               <div key={idx} className="flex items-center gap-2">
@@ -534,7 +550,7 @@ export function ContactsDetailPane({
                     {t("webmail_next.contacts_label_other")}
                   </option>
                 </select>
-                <input
+                <Input
                   data-testid={`input-contact-phone-${idx}`}
                   type="tel"
                   value={item.number}
@@ -546,10 +562,12 @@ export function ContactsDetailPane({
                       ),
                     }))
                   }
-                  className="flex-1 h-8 px-2.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                  className="flex-1 h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
                 />
-                <button
+                <Button
                   type="button"
+                  size="icon"
+                  variant="ghost"
                   aria-label={t("action.delete")}
                   onClick={() =>
                     onChangeDraft((prev) => ({
@@ -557,10 +575,10 @@ export function ContactsDetailPane({
                       phones: prev.phones.filter((_, i) => i !== idx),
                     }))
                   }
-                  className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill-soft)]"
+                  className="h-7 w-7 p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill-soft)]"
                 >
                   <X className="w-3.5 h-3.5" />
-                </button>
+                </Button>
               </div>
             ))}
           </div>
@@ -571,8 +589,10 @@ export function ContactsDetailPane({
               <span className="font-semibold text-[var(--vellum-ink)]">
                 {t("webmail_next.contacts_addresses")}
               </span>
-              <button
+              <Button
                 type="button"
+                variant="link"
+                size="sm"
                 data-testid="btn-add-address-row"
                 onClick={() =>
                   onChangeDraft((prev) => ({
@@ -590,11 +610,11 @@ export function ContactsDetailPane({
                     ],
                   }))
                 }
-                className="inline-flex items-center gap-1 text-[var(--vellum-ai-accent-strong)] hover:underline"
+                className="h-auto p-0 gap-1 text-xs font-normal text-[var(--vellum-ai-accent-strong)]"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{t("webmail_next.contacts_add_address")}</span>
-              </button>
+              </Button>
             </div>
             {(draft.addresses || []).map((addr, idx) => (
               <div
@@ -624,8 +644,10 @@ export function ContactsDetailPane({
                       {t("webmail_next.contacts_label_other")}
                     </option>
                   </select>
-                  <button
+                  <Button
                     type="button"
+                    size="icon"
+                    variant="ghost"
                     aria-label={t("action.delete")}
                     onClick={() =>
                       onChangeDraft((prev) => ({
@@ -635,12 +657,12 @@ export function ContactsDetailPane({
                         ),
                       }))
                     }
-                    className="p-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
+                    className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
                   >
                     <X className="w-3.5 h-3.5" />
-                  </button>
+                  </Button>
                 </div>
-                <input
+                <Input
                   type="text"
                   placeholder={t("webmail_next.contacts_street")}
                   value={addr.street || ""}
@@ -652,10 +674,10 @@ export function ContactsDetailPane({
                       ),
                     }))
                   }
-                  className="w-full h-8 px-2.5 rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
+                  className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
                 />
                 <div className="grid grid-cols-2 gap-2">
-                  <input
+                  <Input
                     type="text"
                     placeholder={t("webmail_next.contacts_city")}
                     value={addr.city || ""}
@@ -667,9 +689,9 @@ export function ContactsDetailPane({
                         ),
                       }))
                     }
-                    className="h-8 px-2.5 rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
+                    className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
                   />
-                  <input
+                  <Input
                     type="text"
                     placeholder={t("webmail_next.contacts_region")}
                     value={addr.region || ""}
@@ -681,9 +703,9 @@ export function ContactsDetailPane({
                         ),
                       }))
                     }
-                    className="h-8 px-2.5 rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
+                    className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
                   />
-                  <input
+                  <Input
                     type="text"
                     placeholder={t("webmail_next.contacts_postal_code")}
                     value={addr.postal_code || ""}
@@ -695,9 +717,9 @@ export function ContactsDetailPane({
                         ),
                       }))
                     }
-                    className="h-8 px-2.5 rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
+                    className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
                   />
-                  <input
+                  <Input
                     type="text"
                     placeholder={t("webmail_next.contacts_country")}
                     value={addr.country || ""}
@@ -709,7 +731,7 @@ export function ContactsDetailPane({
                         ),
                       }))
                     }
-                    className="h-8 px-2.5 rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
+                    className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
                   />
                 </div>
               </div>
@@ -901,19 +923,22 @@ export function ContactsDetailPane({
             </div>
             <div className="flex items-center gap-2">
               {onDismissDuplicate && (
-                <button
+                <Button
                   type="button"
+                  variant="outline"
+                  size="sm"
                   data-testid="btn-dismiss-duplicate"
                   disabled={busy}
                   onClick={() => onDismissDuplicate(activeDuplicateCluster)}
-                  className="px-3 py-1.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink-secondary)] inline-flex items-center gap-1.5"
+                  className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-xs text-[var(--vellum-ink-secondary)] gap-1.5"
                 >
                   <EyeOff className="w-3.5 h-3.5" />
                   <span>{t("webmail_next.contacts_duplicate_dismiss")}</span>
-                </button>
+                </Button>
               )}
-              <button
+              <Button
                 type="button"
+                size="sm"
                 data-testid="btn-merge-duplicates"
                 disabled={
                   busy || !primaryMergeId || secondaryIdsList.length === 0
@@ -929,11 +954,11 @@ export function ContactsDetailPane({
                       : {}),
                   });
                 }}
-                className="px-3.5 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                className="h-8 px-3.5 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold gap-1.5"
               >
                 <Merge className="w-3.5 h-3.5" />
                 <span>{t("webmail_next.contacts_merge")}</span>
-              </button>
+              </Button>
             </div>
           </div>
 
@@ -1009,14 +1034,13 @@ export function ContactsDetailPane({
                     </label>
                     {!isPrimary && (
                       <label className="inline-flex items-center gap-1.5 cursor-pointer text-[var(--vellum-ink-secondary)]">
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={isIncludedSecondary}
-                          onChange={(e) => {
-                            const checked = e.target.checked;
+                          onCheckedChange={(checked) => {
+                            const on = checked === true;
                             setSecondaryMergeIds((prev) => {
                               const next = new Set(prev);
-                              if (checked) next.add(c.id);
+                              if (on) next.add(c.id);
                               else next.delete(c.id);
                               return next;
                             });
@@ -1187,35 +1211,40 @@ export function ContactsDetailPane({
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    <button
+                    <Button
                       type="button"
+                      size="sm"
                       data-testid={`btn-recent-add-${r.id}`}
                       onClick={() => onAddRecentToContacts(r)}
-                      className="px-2.5 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground font-medium inline-flex items-center gap-1"
+                      className="h-auto px-2.5 py-1.5 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-medium gap-1"
                     >
                       <UserPlus className="w-3.5 h-3.5" />
                       <span>{t("webmail_next.add_contact")}</span>
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
+                      size="sm"
+                      variant="outline"
                       data-testid={`btn-recent-compose-${r.id}`}
                       onClick={() => onComposeTo(r.email)}
-                      className="px-2.5 py-1.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink)] inline-flex items-center gap-1"
+                      className="h-auto px-2.5 py-1.5 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-xs font-normal text-[var(--vellum-ink)] gap-1"
                     >
                       <Mail className="w-3.5 h-3.5" />
                       <span>{t("webmail_next.contacts_compose")}</span>
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
+                      size="icon"
+                      variant="outline"
                       data-testid={`btn-recent-remove-${r.id}`}
                       disabled={busy}
                       onClick={() => void onRemoveRecent(r.id)}
                       title={t("webmail_next.contacts_recent_remove")}
                       aria-label={t("webmail_next.contacts_recent_remove")}
-                      className="p-1.5 rounded-md border border-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill-soft)]"
+                      className="h-7 w-7 p-1.5 border-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill-soft)]"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    </Button>
                   </div>
                 </div>
               ))}
@@ -1268,37 +1297,42 @@ export function ContactsDetailPane({
 
             <div className="flex flex-wrap items-center gap-2">
               {primaryEmail && (
-                <button
+                <Button
                   type="button"
+                  size="sm"
                   data-testid="btn-corp-compose"
                   onClick={() => onComposeTo(primaryEmail)}
-                  className="px-3 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground font-semibold inline-flex items-center gap-1.5"
+                  className="h-8 px-3 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold gap-1.5"
                 >
                   <Mail className="w-3.5 h-3.5" />
                   <span>{t("webmail_next.contacts_compose")}</span>
-                </button>
+                </Button>
               )}
               {primaryEmail && onViewCorrespondence && (
-                <button
+                <Button
                   type="button"
+                  size="sm"
+                  variant="outline"
                   data-testid="btn-corp-correspondence"
                   onClick={() => onViewCorrespondence(primaryEmail)}
-                  className="px-3 py-1.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink)] inline-flex items-center gap-1.5"
+                  className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-xs font-normal text-[var(--vellum-ink)] gap-1.5"
                 >
                   <History className="w-3.5 h-3.5" />
                   <span>{t("webmail_next.contacts_view_correspondence")}</span>
-                </button>
+                </Button>
               )}
-              <button
+              <Button
                 type="button"
+                size="sm"
+                variant="outline"
                 data-testid="btn-corp-save-copy"
                 disabled={busy}
                 onClick={() => void onSaveCopyFromCorporate(selectedCorp)}
-                className="px-3 py-1.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink)] inline-flex items-center gap-1.5"
+                className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] hover:bg-[var(--vellum-row-hover)] text-xs font-normal text-[var(--vellum-ink)] gap-1.5"
               >
                 <UserPlus className="w-3.5 h-3.5" />
                 <span>{t("contacts.save_btn")}</span>
-              </button>
+              </Button>
             </div>
           </div>
 
@@ -1324,15 +1358,17 @@ export function ContactsDetailPane({
                       {formatFieldLabel(em.type)}
                     </span>
                   )}
-                  <button
+                  <Button
                     type="button"
+                    size="icon"
+                    variant="ghost"
                     onClick={() => copyText(em.address)}
                     aria-label={t("action.copy")}
                     title={t("action.copy")}
-                    className="p-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                    className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
                   >
                     <Copy className="w-3.5 h-3.5" />
-                  </button>
+                  </Button>
                 </div>
               </div>
             ))}
@@ -1356,15 +1392,17 @@ export function ContactsDetailPane({
                       {formatFieldLabel(ph.type)}
                     </span>
                   )}
-                  <button
+                  <Button
                     type="button"
+                    size="icon"
+                    variant="ghost"
                     onClick={() => copyText(ph.number)}
                     aria-label={t("action.copy")}
                     title={t("action.copy")}
-                    className="p-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                    className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
                   >
                     <Copy className="w-3.5 h-3.5" />
-                  </button>
+                  </Button>
                 </div>
               </div>
             ))}
@@ -1423,14 +1461,16 @@ export function ContactsDetailPane({
                 {contactGroups.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     {contactGroups.map((g) => (
-                      <button
+                      <Button
                         key={g.id}
                         type="button"
+                        size="sm"
+                        variant="outline"
                         onClick={() => onSelectGroupFilter(g.id)}
-                        className="px-2 py-0.5 rounded-full text-[11px] bg-[var(--vellum-surface-muted)] border border-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                        className="h-auto px-2 py-0.5 rounded-full text-[11px] font-normal bg-[var(--vellum-surface-muted)] border-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
                       >
                         {g.name}
-                      </button>
+                      </Button>
                     ))}
                   </div>
                 )}
@@ -1439,56 +1479,65 @@ export function ContactsDetailPane({
 
             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
               {primaryEmail && (
-                <button
+                <Button
                   type="button"
+                  size="sm"
                   data-testid="btn-detail-compose"
                   onClick={() => onComposeTo(primaryEmail)}
-                  className="px-3 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground font-semibold inline-flex items-center gap-1.5"
+                  className="h-8 px-3 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold gap-1.5"
                 >
                   <Mail className="w-3.5 h-3.5" />
                   <span>{t("webmail_next.contacts_compose")}</span>
-                </button>
+                </Button>
               )}
               {primaryEmail && onViewCorrespondence && (
-                <button
+                <Button
                   type="button"
+                  size="sm"
+                  variant="outline"
                   data-testid="btn-detail-correspondence"
                   onClick={() => onViewCorrespondence(primaryEmail)}
-                  className="px-3 py-1.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink)] inline-flex items-center gap-1.5"
+                  className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-xs font-normal text-[var(--vellum-ink)] gap-1.5"
                 >
                   <History className="w-3.5 h-3.5" />
                   <span>{t("webmail_next.contacts_view_correspondence")}</span>
-                </button>
+                </Button>
               )}
               {onExportSingleVcf && (
-                <button
+                <Button
                   type="button"
+                  size="sm"
+                  variant="outline"
                   data-testid="btn-detail-export-vcf"
                   onClick={() => onExportSingleVcf(selectedContact)}
-                  className="px-2.5 py-1.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink)] inline-flex items-center gap-1"
+                  className="h-8 px-2.5 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-xs font-normal text-[var(--vellum-ink)] gap-1"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>{t("webmail_next.contacts_export_vcf_short")}</span>
-                </button>
+                </Button>
               )}
-              <button
+              <Button
                 type="button"
+                size="sm"
+                variant="outline"
                 data-testid="btn-detail-edit"
                 onClick={() => onStartEdit(selectedContact)}
-                className="px-2.5 py-1.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink)] inline-flex items-center gap-1"
+                className="h-8 px-2.5 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-xs font-normal text-[var(--vellum-ink)] gap-1"
               >
                 <Edit3 className="w-3.5 h-3.5" />
                 <span>{t("action.edit")}</span>
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
+                size="sm"
+                variant="outline"
                 data-testid="btn-detail-delete"
                 onClick={() => setConfirmDelete(true)}
-                className="px-2.5 py-1.5 rounded-md border border-[var(--vellum-danger-border)] text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill-soft)] inline-flex items-center gap-1"
+                className="h-8 px-2.5 border-[var(--vellum-danger-border)] text-xs font-normal text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill-soft)] hover:text-[var(--vellum-danger-text)] gap-1"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>{t("action.delete")}</span>
-              </button>
+              </Button>
             </div>
           </div>
 
@@ -1504,25 +1553,29 @@ export function ContactsDetailPane({
                 {t("people.delete_contact_help")}
               </p>
               <div className="flex justify-end gap-2">
-                <button
+                <Button
                   type="button"
+                  size="sm"
+                  variant="ghost"
                   onClick={() => setConfirmDelete(false)}
-                  className="px-2.5 py-1 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface)]"
+                  className="h-auto px-2.5 py-1 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface)]"
                 >
                   {t("action.cancel")}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
+                  size="sm"
+                  variant="destructive"
                   data-testid="btn-confirm-delete-contact"
                   disabled={busy}
                   onClick={async () => {
                     await onDeleteContact(selectedContact);
                     setConfirmDelete(false);
                   }}
-                  className="px-2.5 py-1 rounded bg-destructive hover:bg-destructive/90 text-destructive-foreground font-semibold"
+                  className="h-auto px-2.5 py-1 text-xs font-semibold"
                 >
                   {t("action.confirm")}
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -1554,16 +1607,18 @@ export function ContactsDetailPane({
                         {formatFieldLabel(em.label)}
                       </span>
                     )}
-                    <button
+                    <Button
                       type="button"
+                      size="icon"
+                      variant="ghost"
                       data-testid={`btn-copy-email-${idx}`}
                       onClick={() => copyText(em.address)}
                       aria-label={t("action.copy")}
                       title={t("action.copy")}
-                      className="p-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                      className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
                     >
                       <Copy className="w-3.5 h-3.5" />
-                    </button>
+                    </Button>
                   </div>
                 </div>
               ))}
@@ -1593,16 +1648,18 @@ export function ContactsDetailPane({
                         {formatFieldLabel(ph.label)}
                       </span>
                     )}
-                    <button
+                    <Button
                       type="button"
+                      size="icon"
+                      variant="ghost"
                       data-testid={`btn-copy-phone-${idx}`}
                       onClick={() => copyText(ph.number)}
                       aria-label={t("action.copy")}
                       title={t("action.copy")}
-                      className="p-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                      className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
                     >
                       <Copy className="w-3.5 h-3.5" />
-                    </button>
+                    </Button>
                   </div>
                 </div>
               ))}

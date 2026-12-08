@@ -17,6 +17,8 @@ import {
   type MailboxAIAssistResponse,
 } from "@/features/webmail/mailbox-api";
 import { computeTextDiff } from "../../utils/text-diff";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 export interface ComposeAIVersion {
   id: string;
@@ -195,14 +197,16 @@ export function WebmailComposeAICompanion({
               count: versions.length,
             })}
           </span>
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={onClose}
             aria-label={t("webmail_next.close")}
-            className="p-1 hover:bg-[var(--vellum-border)] rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] transition-colors"
+            className="h-6 w-6 p-1 hover:bg-[var(--vellum-border)] rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] transition-colors"
           >
             <X className="w-3.5 h-3.5" />
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -243,12 +247,13 @@ export function WebmailComposeAICompanion({
               </div>
             </div>
             <div className="flex items-center gap-2 pt-1">
-              <button
+              <Button
                 type="button"
+                size="sm"
                 data-testid="btn-ai-consent-retry"
                 onClick={() => handleGenerate(lastInstruction)}
                 disabled={isLoading}
-                className="px-2.5 py-1 bg-[var(--vellum-ai-accent)] hover:bg-[var(--vellum-ai-accent-strong)] text-white rounded font-medium flex items-center gap-1 transition-colors disabled:opacity-50"
+                className="h-auto px-2.5 py-1 bg-[var(--vellum-ai-accent)] hover:bg-[var(--vellum-ai-accent-strong)] text-white rounded text-xs font-medium flex items-center gap-1 transition-colors disabled:opacity-50"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>
@@ -257,14 +262,16 @@ export function WebmailComposeAICompanion({
                     "Re-authorize and Retry",
                   )}
                 </span>
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
                 onClick={() => setIsConsentStale(false)}
-                className="px-2 py-1 text-[var(--vellum-warning-text)] hover:underline"
+                className="h-auto px-2 py-1 text-xs font-normal text-[var(--vellum-warning-text)] hover:underline hover:bg-transparent"
               >
                 {t("common.cancel", "Cancel")}
-              </button>
+              </Button>
             </div>
           </div>
         )}
@@ -278,17 +285,18 @@ export function WebmailComposeAICompanion({
               {t("webmail_next.ai_unconfigured_prompt")}
             </p>
             {onOpenAISettings && (
-              <button
+              <Button
                 type="button"
+                size="sm"
                 data-testid="btn-go-to-settings"
                 onClick={() => {
                   setShowUnconfigured(false);
                   onOpenAISettings();
                 }}
-                className="px-3 py-1 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] rounded text-xs font-medium hover:bg-[var(--vellum-cta-hover)] transition-colors"
+                className="h-auto px-3 py-1 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] rounded text-xs font-medium hover:bg-[var(--vellum-cta-hover)] transition-colors"
               >
                 {t("webmail_next.ai_go_to_settings")}
-              </button>
+              </Button>
             )}
           </div>
         )}
@@ -323,16 +331,18 @@ export function WebmailComposeAICompanion({
                       <span>{t("webmail_next.ai_current_version_badge")}</span>
                     </span>
                   ) : (
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="sm"
                       data-testid={`btn-rollback-${ver.id}`}
                       disabled={isLoading}
                       onClick={() => handleRollbackClick(idx)}
-                      className="text-[12px] font-medium text-[var(--vellum-cta)] hover:text-[var(--vellum-ink-hover)] hover:bg-[var(--vellum-row-selected)] px-2 py-0.5 rounded flex items-center gap-1 transition-colors disabled:opacity-50"
+                      className="h-auto text-[12px] font-medium text-[var(--vellum-cta)] hover:text-[var(--vellum-ink-hover)] hover:bg-[var(--vellum-row-selected)] px-2 py-0.5 rounded flex items-center gap-1 transition-colors disabled:opacity-50"
                     >
                       <RotateCcw className="w-3 h-3" />
                       <span>{t("webmail_next.ai_rollback_btn")}</span>
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>
@@ -435,82 +445,92 @@ export function WebmailComposeAICompanion({
       <div className="p-3 border-t border-[var(--vellum-border)] bg-[var(--vellum-ground)] space-y-2 shrink-0">
         {/* Preset Chips */}
         <div className="flex items-center gap-1.5 flex-wrap">
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             data-testid="chip-formal"
             disabled={isLoading}
             onClick={() => handleChipClick(t("webmail_next.ai_chip_formal"))}
-            className="px-2 py-0.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-border)] border border-[var(--vellum-border)] rounded text-[12px] text-[var(--vellum-ink)] transition-colors disabled:opacity-50"
+            className="h-auto px-2 py-0.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-border)] border-[var(--vellum-border)] rounded text-[12px] font-normal text-[var(--vellum-ink)] transition-colors disabled:opacity-50"
           >
             {t("webmail_next.ai_chip_formal")}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             data-testid="chip-concise"
             disabled={isLoading}
             onClick={() => handleChipClick(t("webmail_next.ai_chip_concise"))}
-            className="px-2 py-0.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-border)] border border-[var(--vellum-border)] rounded text-[12px] text-[var(--vellum-ink)] transition-colors disabled:opacity-50"
+            className="h-auto px-2 py-0.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-border)] border-[var(--vellum-border)] rounded text-[12px] font-normal text-[var(--vellum-ink)] transition-colors disabled:opacity-50"
           >
             {t("webmail_next.ai_chip_concise")}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             data-testid="chip-friendly"
             disabled={isLoading}
             onClick={() => handleChipClick(t("webmail_next.ai_chip_friendly"))}
-            className="px-2 py-0.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-border)] border border-[var(--vellum-border)] rounded text-[12px] text-[var(--vellum-ink)] transition-colors disabled:opacity-50"
+            className="h-auto px-2 py-0.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-border)] border-[var(--vellum-border)] rounded text-[12px] font-normal text-[var(--vellum-ink)] transition-colors disabled:opacity-50"
           >
             {t("webmail_next.ai_chip_friendly")}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             data-testid="chip-translate-en"
             disabled={isLoading}
             onClick={() =>
               handleChipClick(t("webmail_next.ai_chip_translate_en"))
             }
-            className="px-2 py-0.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-border)] border border-[var(--vellum-border)] rounded text-[12px] text-[var(--vellum-ink)] transition-colors disabled:opacity-50"
+            className="h-auto px-2 py-0.5 bg-[var(--vellum-surface)] hover:bg-[var(--vellum-border)] border-[var(--vellum-border)] rounded text-[12px] font-normal text-[var(--vellum-ink)] transition-colors disabled:opacity-50"
           >
             {t("webmail_next.ai_chip_translate_en")}
-          </button>
+          </Button>
         </div>
 
         {/* Natural Language Follow-up Instruction */}
         <form onSubmit={handleSubmit} className="flex items-center gap-1.5">
-          <input
+          <Input
             data-testid="compose-ai-instruction-input"
             type="text"
             value={instruction}
             onChange={(e) => setInstruction(e.target.value)}
             placeholder={t("webmail_next.ai_instruction_placeholder")}
             disabled={isLoading}
-            className="flex-1 min-w-0 px-2.5 py-1 text-xs bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded text-[var(--vellum-ink)] outline-none focus:border-[var(--brand-primary)] disabled:opacity-50"
+            className="flex-1 min-w-0 h-auto px-2.5 py-1 text-xs bg-[var(--vellum-surface)] border-[var(--vellum-border)] rounded text-[var(--vellum-ink)] shadow-none focus-visible:ring-0 focus:border-[var(--brand-primary)] disabled:opacity-50"
           />
-          <button
+          <Button
             type="submit"
+            size="icon"
             data-testid="btn-submit-instruction"
             disabled={isLoading || !instruction.trim()}
-            className="p-1.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] rounded hover:bg-[var(--vellum-cta-hover)] disabled:opacity-50 transition-colors shrink-0"
+            className="h-7 w-7 p-1.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] rounded hover:bg-[var(--vellum-cta-hover)] disabled:opacity-50 transition-colors shrink-0"
           >
             {isLoading ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <Send className="w-3.5 h-3.5" />
             )}
-          </button>
+          </Button>
         </form>
 
         {/* Apply Button */}
-        <button
+        <Button
           type="button"
+          size="sm"
           data-testid="btn-apply-draft"
           onClick={() => onApply(activeVersion)}
           disabled={isLoading}
-          className="w-full py-1.5 bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-ink-hover)] text-xs font-semibold rounded shadow-sm flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+          className="w-full h-auto py-1.5 bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-ink-hover)] text-xs font-semibold rounded shadow-sm flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
         >
           <Check className="w-3.5 h-3.5" />
           <span>{t("webmail_next.ai_apply_draft_btn")}</span>
-        </button>
+        </Button>
       </div>
     </aside>
   );

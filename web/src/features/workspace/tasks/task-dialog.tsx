@@ -12,6 +12,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Select,
   SelectContent,
@@ -164,12 +166,12 @@ export function TaskDialog({
           )}
 
           <div className="space-y-1.5">
-            <label
+            <Label
               htmlFor="task-title-input"
               className="text-xs font-medium text-foreground"
             >
               {t("workspace.tasks.field.title")}
-            </label>
+            </Label>
             <Input
               id="task-title-input"
               data-testid="task-title-input"
@@ -184,28 +186,28 @@ export function TaskDialog({
           </div>
 
           <div className="space-y-1.5">
-            <label
+            <Label
               htmlFor="task-description-input"
               className="text-xs font-medium text-foreground"
             >
               {t("workspace.tasks.field.description")}
-            </label>
-            <textarea
+            </Label>
+            <Textarea
               id="task-description-input"
               data-testid="task-description-input"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={3}
               placeholder={t("workspace.tasks.field.description_placeholder")}
-              className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+              className="min-h-0"
             />
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-foreground">
+              <Label className="text-xs font-medium text-foreground">
                 {t("workspace.tasks.field.status")}
-              </label>
+              </Label>
               <Select
                 value={status}
                 onValueChange={(v) => setStatus(v as TaskStatus)}
@@ -231,9 +233,9 @@ export function TaskDialog({
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-foreground">
+              <Label className="text-xs font-medium text-foreground">
                 {t("workspace.tasks.field.priority")}
-              </label>
+              </Label>
               <Select
                 value={priority}
                 onValueChange={(v) => setPriority(v as TaskPriority)}
@@ -261,12 +263,12 @@ export function TaskDialog({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <label
+              <Label
                 htmlFor="task-due-input"
                 className="text-xs font-medium text-foreground"
               >
                 {t("workspace.tasks.field.due_date")}
-              </label>
+              </Label>
               <Input
                 id="task-due-input"
                 data-testid="task-due-input"
@@ -277,9 +279,9 @@ export function TaskDialog({
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-foreground">
+              <Label className="text-xs font-medium text-foreground">
                 {t("workspace.tasks.field.scope")}
-              </label>
+              </Label>
               <Select
                 value={scopeType}
                 onValueChange={(v) => setScopeType(v as TaskScopeType)}
@@ -306,12 +308,12 @@ export function TaskDialog({
           </div>
 
           <div className="space-y-1.5">
-            <label
+            <Label
               htmlFor="task-assignee-input"
               className="text-xs font-medium text-foreground"
             >
               {t("workspace.tasks.field.assignee")}
-            </label>
+            </Label>
             <Input
               id="task-assignee-input"
               data-testid="task-assignee-input"

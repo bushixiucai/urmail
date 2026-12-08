@@ -33,8 +33,19 @@ const themeState = {
   setMode: vi.fn(),
 };
 
+const localeState = {
+  locale: "en",
+  setLocale: vi.fn((next: string) => {
+    localeState.locale = next;
+  }),
+};
+
 vi.mock("@/app/auth-context", () => ({
   useOptionalAuth: () => authState,
+}));
+
+vi.mock("@/app/providers", () => ({
+  useI18nLocale: () => localeState,
 }));
 
 vi.mock("@/app/theme-provider", () => ({
@@ -56,6 +67,8 @@ beforeEach(() => {
   themeState.resolvedTheme = "light";
   themeState.setMode.mockReset();
   authState.logout.mockReset();
+  localeState.locale = "en";
+  localeState.setLocale.mockClear();
 });
 
 afterEach(() => {
@@ -66,7 +79,7 @@ afterEach(() => {
 });
 
 describe("WorkspaceShell", () => {
-  it("renders single-shell rail without outer top bar and hides Admin Console for regular members", () => {
+  it("renders single-shell rail without outer top bar and hides Admin Console for regular members", async () => {
     render(
       <MemoryRouter initialEntries={["/workspace/mail"]}>
         <Routes>
@@ -113,8 +126,12 @@ describe("WorkspaceShell", () => {
 
     // Open user popover to verify email, help, and sign out
     expect(screen.queryByTestId("workspace-user-menu")).toBeNull();
-    fireEvent.click(screen.getByTestId("workspace-user-menu-btn"));
-    expect(screen.getByTestId("workspace-user-menu")).toBeTruthy();
+    fireEvent.keyDown(screen.getByTestId("workspace-user-menu-btn"), {
+      key: "Enter",
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("workspace-user-menu")).toBeTruthy();
+    });
     expect(screen.getByTestId("workspace-user-email").textContent).toBe(
       "member@acme.test",
     );
@@ -216,7 +233,12 @@ describe("WorkspaceShell", () => {
         </MemoryRouter>,
       );
 
-      fireEvent.click(screen.getByTestId("workspace-user-menu-btn"));
+      fireEvent.keyDown(screen.getByTestId("workspace-user-menu-btn"), {
+        key: "Enter",
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId("workspace-sign-out")).toBeTruthy();
+      });
       fireEvent.click(screen.getByTestId("workspace-sign-out"));
 
       await waitFor(() => {
@@ -269,6 +291,28 @@ describe("WorkspaceShell", () => {
     );
     expect(screen.getByTestId("workspace-nav-home").className).not.toContain(
       "bg-accent",
+    );
+  });
+
+  it("applies vellum-shell class, radius/font-stack attributes, and highlights mobile More button on secondary routes", () => {
+    const { container } = render(
+      <MemoryRouter initialEntries={["/workspace/settings"]}>
+        <Routes>
+          <Route path="/workspace" element={<WorkspaceShell />}>
+            <Route path="settings" element={<div>Settings View</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const root = container.querySelector(".vellum-shell");
+    expect(root).toBeTruthy();
+    expect(root?.getAttribute("data-radius")).toBe("standard");
+    expect(root?.getAttribute("data-font-stack")).toBe("system");
+    expect(root?.className).toContain("h-dvh");
+    expect(root?.className).toContain("w-full");
+    expect(screen.getByTestId("workspace-mobile-more-btn").className).toContain(
+      "text-primary",
     );
   });
 });

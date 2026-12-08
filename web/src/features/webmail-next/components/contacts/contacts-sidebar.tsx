@@ -17,6 +17,8 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import type { PeopleGroup } from "@/features/webmail/mailbox-people-api";
 import type { ContactsViewMode } from "./contact-utils";
@@ -109,61 +111,68 @@ export function ContactsSidebar({
       data-testid="contacts-sidebar"
       className={`${
         mobileOpen
-          ? "fixed inset-y-0 left-0 z-40 flex shadow-xl"
-          : "hidden md:flex"
+          ? "fixed inset-y-0 left-0 z-50 flex shadow-xl"
+          : "hidden lg:static lg:flex"
       } w-[220px] shrink-0 flex-col border-r border-[var(--vellum-border)] bg-[var(--vellum-ground)] overflow-y-auto`}
     >
       <div className="p-3 space-y-2 border-b border-[var(--vellum-border)]">
         {(!hideBackToMail || (mobileOpen && onCloseMobile)) && (
           <div className="flex items-center justify-between gap-1">
             {!hideBackToMail && (
-              <button
+              <Button
                 type="button"
+                size="sm"
+                variant="ghost"
                 data-testid="btn-contacts-back-to-mail"
                 onClick={onBackToMail}
-                className="px-2 py-1 rounded-md text-xs font-medium text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] flex items-center gap-1.5"
+                className="h-auto px-2 py-1 text-xs font-medium text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] gap-1.5"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>{t("people.back_to_mail")}</span>
-              </button>
+              </Button>
             )}
             {mobileOpen && onCloseMobile && (
-              <button
+              <Button
                 type="button"
+                size="icon"
+                variant="ghost"
                 onClick={onCloseMobile}
                 aria-label={t("action.close")}
-                className="md:hidden p-1 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] ml-auto"
+                className="lg:hidden h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] ml-auto"
               >
                 <X className="w-4 h-4" />
-              </button>
+              </Button>
             )}
           </div>
         )}
 
-        <button
+        <Button
           type="button"
+          size="sm"
           data-testid="btn-new-contact"
           onClick={() => {
             onNewContact();
             onCloseMobile?.();
           }}
-          className="w-full h-8 px-3 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold flex items-center justify-center gap-1.5 shadow-xs transition-colors"
+          className="w-full h-8 px-3 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold gap-1.5 shadow-xs"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>{t("webmail_next.contacts_add")}</span>
-        </button>
+        </Button>
       </div>
 
       {/* Views */}
       <nav className="p-2 space-y-0.5" aria-label={t("contacts.title")}>
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
           data-testid="sidebar-view-all"
           onClick={() => {
             onSelectView("all", null);
             onCloseMobile?.();
           }}
-          className={navItemClass(view === "all")}
+          className={`h-auto font-normal ${navItemClass(view === "all")}`}
         >
           <span className="flex items-center gap-2 min-w-0">
             <Users className="w-3.5 h-3.5 shrink-0" />
@@ -176,16 +185,18 @@ export function ContactsSidebar({
             {allCount}
             {allCountHasMore ? "+" : ""}
           </span>
-        </button>
+        </Button>
 
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
           data-testid="sidebar-view-recent"
           onClick={() => {
             onSelectView("recent", null);
             onCloseMobile?.();
           }}
-          className={navItemClass(view === "recent")}
+          className={`h-auto font-normal ${navItemClass(view === "recent")}`}
         >
           <span className="flex items-center gap-2 min-w-0">
             <Clock className="w-3.5 h-3.5 shrink-0" />
@@ -196,16 +207,18 @@ export function ContactsSidebar({
           <span className="text-[11px] tabular-nums text-[var(--vellum-ink-muted)]">
             {recentCount}
           </span>
-        </button>
+        </Button>
 
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
           data-testid="sidebar-view-duplicates"
           onClick={() => {
             onSelectView("duplicates", null);
             onCloseMobile?.();
           }}
-          className={navItemClass(view === "duplicates")}
+          className={`h-auto font-normal ${navItemClass(view === "duplicates")}`}
         >
           <span className="flex items-center gap-2 min-w-0">
             <CopyCheck className="w-3.5 h-3.5 shrink-0" />
@@ -221,17 +234,19 @@ export function ContactsSidebar({
               {duplicateCount}
             </span>
           )}
-        </button>
+        </Button>
 
         {corpEnabled && (
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             data-testid="sidebar-view-corporate"
             onClick={() => {
               onSelectView("corporate", null);
               onCloseMobile?.();
             }}
-            className={navItemClass(view === "corporate")}
+            className={`h-auto font-normal ${navItemClass(view === "corporate")}`}
           >
             <span className="flex items-center gap-2 min-w-0">
               <Building2 className="w-3.5 h-3.5 shrink-0" />
@@ -239,7 +254,7 @@ export function ContactsSidebar({
                 {t("webmail_next.contacts_corporate")}
               </span>
             </span>
-          </button>
+          </Button>
         )}
       </nav>
 
@@ -249,16 +264,18 @@ export function ContactsSidebar({
           <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--vellum-ink-muted)]">
             {t("webmail_next.contacts_groups")}
           </span>
-          <button
+          <Button
             type="button"
+            size="icon"
+            variant="ghost"
             data-testid="btn-toggle-create-group"
             onClick={() => setCreatingGroup((prev) => !prev)}
             title={t("people.create_group")}
             aria-label={t("people.create_group")}
-            className="p-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+            className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
           >
             <FolderPlus className="w-3.5 h-3.5" />
-          </button>
+          </Button>
         </div>
 
         {creatingGroup && (
@@ -267,34 +284,37 @@ export function ContactsSidebar({
             data-testid="create-group-form"
             className="px-1 space-y-1.5"
           >
-            <input
+            <Input
               data-testid="input-new-group-name"
               type="text"
               value={newGroupName}
               onChange={(e) => setNewGroupName(e.target.value)}
               placeholder={t("people.group_name")}
               autoFocus
-              className="w-full h-7 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
+              className="h-7 px-2 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
             />
             <div className="flex items-center justify-end gap-1">
-              <button
+              <Button
                 type="button"
+                size="sm"
+                variant="ghost"
                 onClick={() => {
                   setCreatingGroup(false);
                   setNewGroupName("");
                 }}
-                className="px-2 py-0.5 text-[11px] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] rounded"
+                className="h-auto px-2 py-0.5 text-[11px] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
               >
                 {t("action.cancel")}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="submit"
+                size="sm"
                 data-testid="btn-submit-create-group"
                 disabled={busy || !newGroupName.trim()}
-                className="px-2 py-0.5 text-[11px] font-semibold rounded bg-primary hover:bg-primary/90 text-primary-foreground disabled:opacity-50"
+                className="h-auto px-2 py-0.5 text-[11px] font-semibold bg-primary hover:bg-primary/90 text-primary-foreground"
               >
                 {t("action.create")}
-              </button>
+              </Button>
             </div>
           </form>
         )}
@@ -312,31 +332,35 @@ export function ContactsSidebar({
                   onSubmit={(e) => void handleRenameSubmit(e, group.id)}
                   className="px-1 py-1 flex items-center gap-1"
                 >
-                  <input
+                  <Input
                     data-testid={`input-rename-group-${group.id}`}
                     type="text"
                     value={renameValue}
                     onChange={(e) => setRenameValue(e.target.value)}
                     aria-label={t("webmail_next.contacts_group_rename")}
                     autoFocus
-                    className="flex-1 min-w-0 h-7 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
+                    className="flex-1 min-w-0 h-7 px-2 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
                   />
-                  <button
+                  <Button
                     type="submit"
+                    size="icon"
+                    variant="ghost"
                     data-testid={`btn-save-rename-group-${group.id}`}
                     aria-label={t("action.save")}
-                    className="p-1 rounded text-[var(--vellum-success-text)] hover:bg-[var(--vellum-success-fill)]"
+                    className="h-6 w-6 p-1 text-[var(--vellum-success-text)] hover:bg-[var(--vellum-success-fill)]"
                   >
                     <Check className="w-3.5 h-3.5" />
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
+                    size="icon"
+                    variant="ghost"
                     onClick={() => setRenamingGroupId(null)}
                     aria-label={t("action.cancel")}
-                    className="p-1 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
+                    className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
                   >
                     <X className="w-3.5 h-3.5" />
-                  </button>
+                  </Button>
                 </form>
               );
             }
@@ -352,25 +376,29 @@ export function ContactsSidebar({
                     {group.name}
                   </div>
                   <div className="flex items-center justify-end gap-1">
-                    <button
+                    <Button
                       type="button"
+                      size="sm"
+                      variant="ghost"
                       onClick={() => setConfirmDeleteGroupId(null)}
-                      className="px-1.5 py-0.5 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface)]"
+                      className="h-auto px-1.5 py-0.5 text-[11px] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface)]"
                     >
                       {t("action.cancel")}
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
+                      size="sm"
+                      variant="destructive"
                       data-testid={`btn-confirm-delete-group-${group.id}`}
                       disabled={busy}
                       onClick={async () => {
                         await onDeleteGroup(group.id);
                         setConfirmDeleteGroupId(null);
                       }}
-                      className="px-1.5 py-0.5 rounded bg-destructive hover:bg-destructive/90 text-destructive-foreground font-semibold"
+                      className="h-auto px-1.5 py-0.5 text-[11px] font-semibold"
                     >
                       {t("action.delete")}
-                    </button>
+                    </Button>
                   </div>
                 </div>
               );
@@ -385,38 +413,44 @@ export function ContactsSidebar({
                     : "hover:bg-[var(--vellum-row-hover)]"
                 }`}
               >
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="sm"
                   data-testid={`sidebar-group-${group.id}`}
                   onClick={() => {
                     onSelectView("group", group.id);
                     onCloseMobile?.();
                   }}
-                  className={`flex-1 min-w-0 px-2.5 py-1.5 text-xs flex items-center justify-between gap-1 text-left ${
+                  className={`h-auto flex-1 min-w-0 px-2.5 py-1.5 text-xs flex items-center justify-between gap-1 text-left hover:bg-transparent ${
                     isActive
                       ? "font-semibold text-[var(--vellum-ink)]"
-                      : "text-[var(--vellum-ink-secondary)] group-hover:text-[var(--vellum-ink)]"
+                      : "font-normal text-[var(--vellum-ink-secondary)] group-hover:text-[var(--vellum-ink)]"
                   }`}
                 >
                   <span className="truncate">{group.name}</span>
                   <span className="text-[11px] tabular-nums text-[var(--vellum-ink-muted)] shrink-0">
                     {group.count ?? 0}
                   </span>
-                </button>
+                </Button>
                 {onExportGroupVcf && (
-                  <button
+                  <Button
                     type="button"
+                    size="icon"
+                    variant="ghost"
                     data-testid={`btn-export-group-${group.id}`}
                     onClick={() => onExportGroupVcf(group)}
                     title={t("webmail_next.contacts_export_group_vcf")}
                     aria-label={t("webmail_next.contacts_export_group_vcf")}
-                    className="opacity-100 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 p-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                    className="h-5 w-5 opacity-100 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
                   >
                     <Download className="w-3 h-3" />
-                  </button>
+                  </Button>
                 )}
-                <button
+                <Button
                   type="button"
+                  size="icon"
+                  variant="ghost"
                   data-testid={`btn-rename-group-${group.id}`}
                   onClick={() => {
                     setConfirmDeleteGroupId(null);
@@ -425,12 +459,14 @@ export function ContactsSidebar({
                   }}
                   title={t("webmail_next.contacts_group_rename")}
                   aria-label={t("webmail_next.contacts_group_rename")}
-                  className="opacity-100 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 p-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                  className="h-5 w-5 opacity-100 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
                 >
                   <Pencil className="w-3 h-3" />
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
+                  size="icon"
+                  variant="ghost"
                   data-testid={`btn-delete-group-${group.id}`}
                   onClick={() => {
                     setRenamingGroupId(null);
@@ -438,10 +474,10 @@ export function ContactsSidebar({
                   }}
                   title={t("people.delete_group")}
                   aria-label={t("people.delete_group")}
-                  className="opacity-100 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 p-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-strong)]"
+                  className="h-5 w-5 opacity-100 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-strong)]"
                 >
                   <Trash2 className="w-3 h-3" />
-                </button>
+                </Button>
               </div>
             );
           })}
@@ -453,37 +489,43 @@ export function ContactsSidebar({
         <div className="px-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--vellum-ink-muted)]">
           {t("webmail_next.contacts_import_export")}
         </div>
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
           data-testid="btn-contacts-import"
           onClick={onOpenImport}
-          className="w-full px-2.5 py-1.5 rounded-md text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] flex items-center gap-2 text-left"
+          className="h-auto w-full px-2.5 py-1.5 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] justify-start gap-2"
         >
           <Upload className="w-3.5 h-3.5 shrink-0" />
           <span className="truncate">
             {t("webmail_next.contacts_import_btn")}
           </span>
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
           data-testid="btn-contacts-export-vcf"
           onClick={onExportVcf}
-          className="w-full px-2.5 py-1.5 rounded-md text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] flex items-center gap-2 text-left"
+          className="h-auto w-full px-2.5 py-1.5 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] justify-start gap-2"
         >
           <Download className="w-3.5 h-3.5 shrink-0" />
           <span className="truncate">{t("people.export_contacts")}</span>
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
           data-testid="btn-contacts-export-csv"
           onClick={onExportCsv}
-          className="w-full px-2.5 py-1.5 rounded-md text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] flex items-center gap-2 text-left"
+          className="h-auto w-full px-2.5 py-1.5 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] justify-start gap-2"
         >
           <Download className="w-3.5 h-3.5 shrink-0" />
           <span className="truncate">
             {t("webmail_next.contacts_export_csv")}
           </span>
-        </button>
+        </Button>
 
         {/* CardDAV Sync URL Card */}
         <div
@@ -495,8 +537,10 @@ export function ContactsSidebar({
               <RefreshCw className="w-3 h-3 text-[var(--vellum-ink-secondary)]" />
               <span>{t("webmail_next.contacts_carddav_title")}</span>
             </span>
-            <button
+            <Button
               type="button"
+              size="icon"
+              variant="ghost"
               data-testid="btn-copy-carddav-url"
               onClick={() => {
                 const origin =
@@ -507,10 +551,10 @@ export function ContactsSidebar({
               }}
               aria-label={t("action.copy")}
               title={t("action.copy")}
-              className="p-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+              className="h-5 w-5 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
             >
               <Copy className="w-3 h-3" />
-            </button>
+            </Button>
           </div>
           <div className="text-[10px] font-mono text-[var(--vellum-ink-secondary)] truncate select-all">
             {typeof window !== "undefined"

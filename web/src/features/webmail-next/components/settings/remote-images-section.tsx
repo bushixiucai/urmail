@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   getMailboxSettings,
   saveMailboxSettings,
@@ -224,9 +226,10 @@ export function RemoteImagesSection({
           </div>
 
           {/* Accessible Switch */}
-          <button
+          <Button
             data-testid="switch-allow-remote-images"
             type="button"
+            variant="ghost"
             role="switch"
             aria-checked={isEnabled}
             aria-labelledby="remote-images-switch-label"
@@ -238,12 +241,12 @@ export function RemoteImagesSection({
                 handleToggle();
               }
             }}
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden focus:ring-2 focus:ring-[var(--brand-primary)] focus:ring-offset-2 ${
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent p-0 transition-colors duration-200 ease-in-out focus:outline-hidden focus:ring-2 focus:ring-[var(--brand-primary)] focus:ring-offset-2 ${
               loading || saving ? "opacity-50 cursor-not-allowed" : ""
             } ${
               isEnabled
-                ? "bg-[var(--vellum-cta)]"
-                : "bg-[var(--vellum-border-strong)]"
+                ? "bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta)]"
+                : "bg-[var(--vellum-border-strong)] hover:bg-[var(--vellum-border-strong)]"
             }`}
           >
             <span
@@ -251,7 +254,7 @@ export function RemoteImagesSection({
                 isEnabled ? "translate-x-5" : "translate-x-0"
               }`}
             />
-          </button>
+          </Button>
         </div>
 
         {/* State feedback indicators */}
@@ -367,7 +370,7 @@ export function RemoteImagesSection({
           }}
           className="flex flex-wrap gap-2"
         >
-          <input
+          <Input
             data-testid="input-sender-rule"
             type="text"
             value={ruleValue}
@@ -376,7 +379,7 @@ export function RemoteImagesSection({
               "settings.privacy.sender_rule_placeholder",
               "sender@example.com or example.com",
             )}
-            className="flex-1 min-w-[180px] h-8 px-2.5 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+            className="flex-1 min-w-[180px] h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
           />
           <select
             value={ruleList}
@@ -390,14 +393,15 @@ export function RemoteImagesSection({
               {t("settings.privacy.rule_deny", "Block")}
             </option>
           </select>
-          <button
+          <Button
             type="submit"
+            size="sm"
             disabled={savingSenderRule || !ruleValue.trim()}
-            className="px-3 h-8 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded flex items-center gap-1 disabled:opacity-50"
+            className="px-3 h-8 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold gap-1"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{t("settings.privacy.add_rule", "Add")}</span>
-          </button>
+          </Button>
         </form>
 
         {senderRules.length > 0 && (
@@ -424,8 +428,10 @@ export function RemoteImagesSection({
                     <span className="truncate font-mono">{target}</span>
                   </div>
                   {rule.scope === "mailbox" && (
-                    <button
+                    <Button
                       type="button"
+                      size="icon"
+                      variant="ghost"
                       onClick={async () => {
                         await deleteSenderRule({
                           ...(rule.address
@@ -438,11 +444,11 @@ export function RemoteImagesSection({
                         }));
                         setSenderRules(refreshed.rules || []);
                       }}
-                      className="p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
+                      className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
                       aria-label={t("common.delete", "Delete")}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    </Button>
                   )}
                 </div>
               );

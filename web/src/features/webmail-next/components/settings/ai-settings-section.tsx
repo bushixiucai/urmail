@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import {
   fetchMailboxAISettings,
   updateMailboxAISettings,
@@ -221,16 +224,18 @@ export function AiSettingsSection() {
             )}
           </p>
         </div>
-        <button
+        <Button
           type="button"
+          size="icon"
+          variant="ghost"
           onClick={loadAll}
           disabled={loading || saving}
-          className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-border)] transition-colors"
+          className="h-7 w-7 p-1.5 text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-border)]"
           title={t("common.refresh", "Refresh")}
           aria-label={t("common.refresh", "Refresh")}
         >
           <RefreshCw className="w-4 h-4" />
-        </button>
+        </Button>
       </div>
 
       {/* Alerts */}
@@ -298,15 +303,13 @@ export function AiSettingsSection() {
       ) : (
         <div className="p-4 rounded-xl border border-[var(--vellum-border)] bg-[var(--vellum-surface)] space-y-4">
           <label className="flex items-center gap-3 cursor-pointer select-none">
-            <input
-              type="checkbox"
+            <Checkbox
               data-testid="checkbox-use-custom-ai"
               checked={useCustom}
-              onChange={(e) => {
-                setUseCustom(e.target.checked);
+              onCheckedChange={(checked) => {
+                setUseCustom(checked === true);
                 setSuccess(false);
               }}
-              className="h-4 w-4 rounded border-gray-300 text-[var(--vellum-cta)] focus:ring-[var(--brand-primary)] accent-[var(--vellum-cta)]"
             />
             <div>
               <span className="text-sm font-medium text-[var(--vellum-ink)]">
@@ -374,7 +377,7 @@ export function AiSettingsSection() {
                   >
                     {t("page.webmail.ai_endpoint", "API Endpoint")}
                   </label>
-                  <input
+                  <Input
                     id="ai-endpoint-input"
                     data-testid="input-ai-endpoint"
                     type="url"
@@ -388,10 +391,10 @@ export function AiSettingsSection() {
                       setEndpoint(e.target.value);
                       setSuccess(false);
                     }}
-                    className={`h-9 w-full rounded-md border px-3 text-xs text-[var(--vellum-ink)] bg-[var(--vellum-surface)] focus:outline-hidden focus:ring-1 ${
+                    className={`h-9 px-3 text-xs text-[var(--vellum-ink)] bg-[var(--vellum-surface)] ${
                       endpointError
-                        ? "border-[var(--vellum-danger-ring)] focus:ring-[var(--vellum-danger-ring)]"
-                        : "border-[var(--vellum-border)] focus:ring-[var(--brand-primary)]"
+                        ? "border-[var(--vellum-danger-ring)] focus-visible:ring-[var(--vellum-danger-ring)]"
+                        : "border-[var(--vellum-border)]"
                     }`}
                   />
                   {endpointError && (
@@ -421,18 +424,20 @@ export function AiSettingsSection() {
                           )}
                         </span>
                       </div>
-                      <button
+                      <Button
                         type="button"
+                        size="sm"
+                        variant="ghost"
                         data-testid="btn-clear-ai-key"
                         onClick={handleClearKey}
-                        className="px-2.5 py-1 text-xs font-semibold rounded text-[var(--vellum-color-danger)] hover:bg-[var(--vellum-danger-fill)] transition-colors"
+                        className="h-auto px-2.5 py-1 text-xs font-semibold text-[var(--vellum-color-danger)] hover:bg-[var(--vellum-danger-fill)] hover:text-[var(--vellum-color-danger)]"
                       >
                         {t("settings.ai.clear_key_btn", "Clear Key")}
-                      </button>
+                      </Button>
                     </div>
                   ) : (
                     <div className="relative">
-                      <input
+                      <Input
                         data-testid="input-ai-api-key"
                         type={showKey ? "text" : "password"}
                         autoComplete="new-password"
@@ -443,12 +448,14 @@ export function AiSettingsSection() {
                           setClearApiKey(false);
                           setSuccess(false);
                         }}
-                        className="h-9 w-full rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] pl-3 pr-9 font-mono text-xs text-[var(--vellum-ink)] focus:outline-hidden focus:ring-1 focus:ring-[var(--brand-primary)]"
+                        className="h-9 border-[var(--vellum-border)] bg-[var(--vellum-surface)] pl-3 pr-9 font-mono text-xs text-[var(--vellum-ink)]"
                       />
-                      <button
+                      <Button
                         type="button"
+                        size="icon"
+                        variant="ghost"
                         onClick={() => setShowKey(!showKey)}
-                        className="absolute right-2.5 top-2 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                        className="h-6 w-6 absolute right-1.5 top-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
                         aria-label={showKey ? "Hide key" : "Show key"}
                       >
                         {showKey ? (
@@ -456,7 +463,7 @@ export function AiSettingsSection() {
                         ) : (
                           <Eye className="w-4 h-4" />
                         )}
-                      </button>
+                      </Button>
                     </div>
                   )}
                 </div>
@@ -477,12 +484,14 @@ export function AiSettingsSection() {
                           {t("page.webmail.ai_model_label", "Model Name")}
                         </label>
                         {availableModels.length > 0 && (
-                          <button
+                          <Button
                             type="button"
+                            variant="link"
+                            size="sm"
                             onClick={() =>
                               setManualModelInput(!manualModelInput)
                             }
-                            className="text-[11px] text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:underline"
+                            className="h-auto p-0 text-[11px] font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
                           >
                             {manualModelInput
                               ? t(
@@ -490,7 +499,7 @@ export function AiSettingsSection() {
                                   "Select from list",
                                 )
                               : t("settings.ai.manual_input", "Manual input")}
-                          </button>
+                          </Button>
                         )}
                       </div>
                       {availableModels.length > 0 && !manualModelInput ? (
@@ -514,7 +523,7 @@ export function AiSettingsSection() {
                           ))}
                         </select>
                       ) : (
-                        <input
+                        <Input
                           id="ai-model-input"
                           data-testid="input-ai-model"
                           list="ai-models-datalist"
@@ -527,7 +536,7 @@ export function AiSettingsSection() {
                             setModel(e.target.value);
                             setSuccess(false);
                           }}
-                          className="h-9 w-full rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-3 font-mono text-xs text-[var(--vellum-ink)] focus:outline-hidden focus:ring-1 focus:ring-[var(--brand-primary)]"
+                          className="h-9 border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-3 font-mono text-xs text-[var(--vellum-ink)]"
                         />
                       )}
                       <datalist id="ai-models-datalist">
@@ -537,12 +546,14 @@ export function AiSettingsSection() {
                       </datalist>
                     </div>
 
-                    <button
+                    <Button
                       type="button"
+                      size="sm"
+                      variant="outline"
                       data-testid="btn-test-ai-models"
                       onClick={handleTestConnection}
                       disabled={testing}
-                      className="h-9 px-3 rounded-md bg-[var(--vellum-ground)] border border-[var(--vellum-border)] hover:bg-[var(--vellum-border)] text-xs font-medium text-[var(--vellum-ink)] flex items-center gap-1.5 transition-colors disabled:opacity-50 shrink-0"
+                      className="h-9 px-3 bg-[var(--vellum-ground)] border-[var(--vellum-border)] hover:bg-[var(--vellum-border)] text-xs font-medium text-[var(--vellum-ink)] gap-1.5 shrink-0"
                     >
                       <Sparkles className="w-3.5 h-3.5 text-[var(--vellum-ai-accent)]" />
                       <span>
@@ -550,7 +561,7 @@ export function AiSettingsSection() {
                           ? t("settings.ai.testing_connection", "Testing...")
                           : t("settings.ai.test_connection", "Test Connection")}
                       </span>
-                    </button>
+                    </Button>
                   </div>
 
                   {testResult && (
@@ -589,19 +600,21 @@ export function AiSettingsSection() {
               {t("settings.ai.budget_title", "AI Quota & Privacy")}
             </h4>
           </div>
-          <button
+          <Button
             type="button"
+            size="sm"
+            variant="outline"
             onClick={async () => {
               const next = !cloudConsented;
               await grantMailboxAIConsent(next);
               setCloudConsented(next);
             }}
-            className="text-[11px] px-2.5 py-1 rounded-full border border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)] hover:bg-[var(--vellum-border)]/40"
+            className="h-auto text-[11px] font-normal px-2.5 py-1 rounded-full border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)] hover:bg-[var(--vellum-border)]/40"
           >
             {cloudConsented
               ? t("settings.ai.cloud_consent_granted", "Cloud Consent: Granted")
               : t("settings.ai.cloud_consent_grant", "Grant Cloud Consent")}
-          </button>
+          </Button>
         </div>
 
         {aiSettings?.quota ? (
@@ -640,12 +653,13 @@ export function AiSettingsSection() {
 
       {/* Footer Actions */}
       <div className="flex justify-end pt-2">
-        <button
+        <Button
           type="button"
+          size="sm"
           data-testid="btn-save-ai-settings"
           onClick={handleSave}
           disabled={saving || Boolean(endpointError)}
-          className="h-9 px-5 bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-md flex items-center gap-1.5 transition-colors disabled:opacity-50"
+          className="h-9 px-5 bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] text-xs font-semibold gap-1.5"
         >
           {saving ? (
             <>
@@ -655,7 +669,7 @@ export function AiSettingsSection() {
           ) : (
             <span>{t("settings.ai.save_btn", "Save Settings")}</span>
           )}
-        </button>
+        </Button>
       </div>
     </div>
   );

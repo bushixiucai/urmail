@@ -10,6 +10,7 @@ import {
   ImagePlus,
   Mail,
   MessageSquare,
+  PanelLeft,
   Pencil,
   Plus,
   RotateCcw,
@@ -30,6 +31,7 @@ import {
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import {
   Select,
@@ -38,6 +40,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import {
@@ -96,8 +99,11 @@ export function NotesPage() {
   const [draftMessageRefs, setDraftMessageRefs] = useState<LinkedMessageRef[]>(
     [],
   );
-  const [editorMode, setEditorMode] = useState<EditorMode>("split");
+  const [editorMode, setEditorMode] = useState<EditorMode>(() =>
+    typeof window !== "undefined" && window.innerWidth < 768 ? "edit" : "split",
+  );
   const [sidePanel, setSidePanel] = useState<SidePanel>("none");
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   // Link inputs
   const [linkTaskInput, setLinkTaskInput] = useState("");
@@ -471,166 +477,217 @@ export function NotesPage() {
     setShowLinkEmailInput(false);
   };
 
+  const sidebarBody = (
+    <>
+      <div className="flex items-center justify-between border-b border-border px-3 py-2.5">
+        <span className="text-xs font-semibold text-muted-foreground">
+          {t("workspace.notes.spaces_title")}
+        </span>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          data-testid="notes-new-space-btn"
+          onClick={() => setSpaceDialogOpen(true)}
+          className="h-7 gap-1 px-2 text-xs"
+        >
+          <FolderPlus className="h-3.5 w-3.5" />
+          {t("workspace.notes.action.new_space")}
+        </Button>
+      </div>
+
+      <div
+        data-testid="notes-spaces-list"
+        className="max-h-48 space-y-0.5 overflow-auto border-b border-border p-2"
+      >
+        {loadingSpaces ? (
+          <p className="px-2 py-1 text-xs text-muted-foreground">
+            {t("workspace.notes.loading_spaces")}
+          </p>
+        ) : spaces.length === 0 ? (
+          <p className="px-2 py-1 text-xs text-muted-foreground">
+            {t("workspace.notes.empty_spaces")}
+          </p>
+        ) : (
+          spaces.map((space) => {
+            const active = space.id === selectedSpaceId;
+            return (
+              <div
+                key={space.id}
+                className={`group flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-xs transition-colors ${
+                  active
+                    ? "bg-accent text-accent-foreground font-medium"
+                    : "text-foreground hover:bg-muted"
+                }`}
+              >
+                <button
+                  type="button"
+                  data-testid={`note-space-item-${space.id}`}
+                  onClick={() => setSelectedSpaceId(space.id)}
+                  className="flex min-w-0 flex-1 items-center justify-between text-left"
+                >
+                  <span className="truncate">{space.name}</span>
+                  <Badge
+                    variant="outline"
+                    className="ml-2 shrink-0 text-[10px]"
+                  >
+                    {t(`workspace.notes.visibility.${space.visibility}`)}
+                  </Badge>
+                </button>
+                <button
+                  type="button"
+                  data-testid={`note-space-rename-${space.id}`}
+                  aria-label={t("workspace.notes.action.rename_space")}
+                  title={t("workspace.notes.action.rename_space")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setRenameSpaceTarget(space);
+                    setRenameSpaceName(space.name);
+                  }}
+                  className="shrink-0 rounded p-1 text-muted-foreground opacity-100 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 hover:bg-background hover:text-foreground transition-opacity"
+                >
+                  <Pencil className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  data-testid={`note-space-delete-${space.id}`}
+                  aria-label={t("workspace.notes.action.delete_space")}
+                  title={t("workspace.notes.action.delete_space")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDeleteSpaceTarget(space);
+                  }}
+                  className="shrink-0 rounded p-1 text-muted-foreground opacity-100 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 hover:bg-background hover:text-destructive transition-opacity"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      <div className="flex items-center justify-between border-b border-border px-3 py-2">
+        <span className="text-xs font-semibold text-muted-foreground">
+          {t("workspace.notes.notes_list_title")}
+        </span>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          data-testid="notes-new-note-btn"
+          disabled={!selectedSpaceId || creatingNote}
+          onClick={() => void handleCreateNote()}
+          className="h-7 gap-1 px-2 text-xs"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          {t("workspace.notes.action.new_note")}
+        </Button>
+      </div>
+
+      <div
+        data-testid="notes-list"
+        className="flex-1 space-y-1 overflow-auto p-2"
+      >
+        {loadingNotes ? (
+          <p className="px-2 py-2 text-xs text-muted-foreground">
+            {t("workspace.notes.loading_notes")}
+          </p>
+        ) : notes.length === 0 ? (
+          <p className="px-2 py-2 text-xs text-muted-foreground">
+            {t("workspace.notes.empty_notes")}
+          </p>
+        ) : (
+          notes.map((note) => {
+            const active = note.id === selectedNoteId;
+            return (
+              <button
+                key={note.id}
+                type="button"
+                data-testid={`note-item-${note.id}`}
+                onClick={() => {
+                  handleSelectNote(note);
+                  setMobileSidebarOpen(false);
+                }}
+                className={`flex w-full flex-col gap-0.5 rounded-md px-2.5 py-2 text-left transition-colors ${
+                  active
+                    ? "bg-accent text-accent-foreground"
+                    : "hover:bg-muted text-foreground"
+                }`}
+              >
+                <span className="truncate text-sm font-medium">
+                  {note.title || t("workspace.notes.untitled")}
+                </span>
+                <span className="truncate text-[11px] tabular-nums text-muted-foreground">
+                  v{note.version}
+                </span>
+              </button>
+            );
+          })
+        )}
+      </div>
+    </>
+  );
+
   return (
     <div
       data-testid="workspace-notes-page"
-      className="flex h-full min-h-0 flex-1 overflow-hidden bg-background text-foreground"
+      className="relative flex h-full min-h-0 flex-1 overflow-hidden bg-background text-foreground"
     >
-      {/* Left Sidebar: Spaces & Notes */}
+      <h1 className="sr-only">{t("workspace.nav.notes")}</h1>
+
+      {/* Left Sidebar: Spaces & Notes (desktop) */}
       <aside
         data-testid="notes-sidebar"
-        className="flex w-72 shrink-0 flex-col border-r border-border bg-muted/20"
+        className="hidden md:flex w-72 shrink-0 flex-col border-r border-border bg-muted/20"
       >
-        <div className="flex items-center justify-between border-b border-border px-3 py-2.5">
-          <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            {t("workspace.notes.spaces_title")}
-          </span>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            data-testid="notes-new-space-btn"
-            onClick={() => setSpaceDialogOpen(true)}
-            className="h-7 gap-1 px-2 text-xs"
-          >
-            <FolderPlus className="h-3.5 w-3.5" />
-            {t("workspace.notes.action.new_space")}
-          </Button>
-        </div>
-
-        <div
-          data-testid="notes-spaces-list"
-          className="max-h-48 space-y-0.5 overflow-auto border-b border-border p-2"
-        >
-          {loadingSpaces ? (
-            <p className="px-2 py-1 text-xs text-muted-foreground">
-              {t("workspace.notes.loading_spaces")}
-            </p>
-          ) : spaces.length === 0 ? (
-            <p className="px-2 py-1 text-xs text-muted-foreground">
-              {t("workspace.notes.empty_spaces")}
-            </p>
-          ) : (
-            spaces.map((space) => {
-              const active = space.id === selectedSpaceId;
-              return (
-                <div
-                  key={space.id}
-                  className={`group flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-xs transition-colors ${
-                    active
-                      ? "bg-accent text-accent-foreground font-medium"
-                      : "text-foreground hover:bg-muted"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    data-testid={`note-space-item-${space.id}`}
-                    onClick={() => setSelectedSpaceId(space.id)}
-                    className="flex min-w-0 flex-1 items-center justify-between text-left"
-                  >
-                    <span className="truncate">{space.name}</span>
-                    <Badge
-                      variant="outline"
-                      className="ml-2 shrink-0 text-[10px]"
-                    >
-                      {t(`workspace.notes.visibility.${space.visibility}`)}
-                    </Badge>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid={`note-space-rename-${space.id}`}
-                    aria-label={t("workspace.notes.action.rename_space")}
-                    title={t("workspace.notes.action.rename_space")}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setRenameSpaceTarget(space);
-                      setRenameSpaceName(space.name);
-                    }}
-                    className="shrink-0 rounded p-1 text-muted-foreground opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-background hover:text-foreground transition-opacity"
-                  >
-                    <Pencil className="h-3 w-3" />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid={`note-space-delete-${space.id}`}
-                    aria-label={t("workspace.notes.action.delete_space")}
-                    title={t("workspace.notes.action.delete_space")}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setDeleteSpaceTarget(space);
-                    }}
-                    className="shrink-0 rounded p-1 text-muted-foreground opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-background hover:text-destructive transition-opacity"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        <div className="flex items-center justify-between border-b border-border px-3 py-2">
-          <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            {t("workspace.notes.notes_list_title")}
-          </span>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            data-testid="notes-new-note-btn"
-            disabled={!selectedSpaceId || creatingNote}
-            onClick={() => void handleCreateNote()}
-            className="h-7 gap-1 px-2 text-xs"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {t("workspace.notes.action.new_note")}
-          </Button>
-        </div>
-
-        <div
-          data-testid="notes-list"
-          className="flex-1 space-y-1 overflow-auto p-2"
-        >
-          {loadingNotes ? (
-            <p className="px-2 py-2 text-xs text-muted-foreground">
-              {t("workspace.notes.loading_notes")}
-            </p>
-          ) : notes.length === 0 ? (
-            <p className="px-2 py-2 text-xs text-muted-foreground">
-              {t("workspace.notes.empty_notes")}
-            </p>
-          ) : (
-            notes.map((note) => {
-              const active = note.id === selectedNoteId;
-              return (
-                <button
-                  key={note.id}
-                  type="button"
-                  data-testid={`note-item-${note.id}`}
-                  onClick={() => handleSelectNote(note)}
-                  className={`flex w-full flex-col gap-0.5 rounded-md px-2.5 py-2 text-left transition-colors ${
-                    active
-                      ? "bg-accent text-accent-foreground"
-                      : "hover:bg-muted text-foreground"
-                  }`}
-                >
-                  <span className="truncate text-sm font-medium">
-                    {note.title || t("workspace.notes.untitled")}
-                  </span>
-                  <span className="truncate text-[11px] text-muted-foreground">
-                    v{note.version}
-                  </span>
-                </button>
-              );
-            })
-          )}
-        </div>
+        {sidebarBody}
       </aside>
+
+      {/* Mobile Sidebar Drawer (< md) */}
+      {mobileSidebarOpen && (
+        <div
+          className="fixed inset-0 z-40 flex md:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t("workspace.notes.spaces_title")}
+        >
+          <div
+            className="fixed inset-0 bg-black/30"
+            onClick={() => setMobileSidebarOpen(false)}
+          />
+          <aside className="relative z-50 flex h-full w-72 max-w-[85vw] flex-col border-r border-border bg-background shadow-lg">
+            <div className="flex items-center justify-end border-b border-border px-2 py-1.5">
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                aria-label={t("action.close")}
+                onClick={() => setMobileSidebarOpen(false)}
+                className="h-7 w-7"
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+            {sidebarBody}
+          </aside>
+        </div>
+      )}
 
       {/* Main Editor + Preview Pane */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {!selectedNote ? (
-          <div className="flex flex-1 items-center justify-center p-6">
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setMobileSidebarOpen(true)}
+              className="md:hidden gap-1.5"
+            >
+              <PanelLeft className="h-4 w-4" />
+              {t("workspace.notes.spaces_title")}
+            </Button>
             <EmptyState
               icon={<FileText className="h-5 w-5" />}
               title={t("workspace.notes.empty_selection_title")}
@@ -655,6 +712,16 @@ export function NotesPage() {
             {/* Note Header Toolbar */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2.5">
               <div className="flex min-w-0 flex-1 items-center gap-2">
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  aria-label={t("workspace.notes.spaces_title")}
+                  onClick={() => setMobileSidebarOpen(true)}
+                  className="md:hidden h-8 w-8 shrink-0"
+                >
+                  <PanelLeft className="h-4 w-4" />
+                </Button>
                 <Input
                   data-testid="note-title-input"
                   value={draftTitle}
@@ -662,7 +729,10 @@ export function NotesPage() {
                   placeholder={t("workspace.notes.title_placeholder")}
                   className="h-8 min-w-0 flex-1 max-w-md border-transparent bg-transparent px-2 text-base font-semibold hover:border-input focus:border-input"
                 />
-                <Badge variant="secondary" className="shrink-0 text-[11px]">
+                <Badge
+                  variant="secondary"
+                  className="shrink-0 text-[11px] tabular-nums"
+                >
                   v{selectedNote.version}
                 </Badge>
               </div>
@@ -911,13 +981,13 @@ export function NotesPage() {
                     editorMode === "split" ? "border-r border-border" : ""
                   }`}
                 >
-                  <textarea
+                  <Textarea
                     ref={textareaRef}
                     data-testid="note-markdown-editor"
                     value={draftContent}
                     onChange={(e) => setDraftContent(e.target.value)}
                     placeholder={t("workspace.notes.editor_placeholder")}
-                    className="h-full w-full flex-1 resize-none bg-background p-4 font-mono text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+                    className="h-full w-full flex-1 resize-none rounded-none border-0 bg-background p-4 font-mono text-sm leading-relaxed text-foreground shadow-none placeholder:text-muted-foreground focus-visible:ring-0"
                   />
                 </div>
               )}
@@ -940,140 +1010,149 @@ export function NotesPage() {
 
       {/* Right Panel: Revision History or Comments */}
       {selectedNote && sidePanel !== "none" && (
-        <aside
-          data-testid={`notes-panel-${sidePanel}`}
-          className="flex w-80 shrink-0 flex-col border-l border-border bg-card"
-        >
-          <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2.5">
-            <span className="min-w-0 flex-1 truncate text-xs font-semibold uppercase tracking-wide text-foreground">
-              {sidePanel === "revisions"
-                ? t("workspace.notes.revisions.title")
-                : t("workspace.notes.comments.title")}
-            </span>
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              aria-label={t("action.close")}
-              onClick={() => setSidePanel("none")}
-              className="h-7 w-7"
-            >
-              <X className="h-3.5 w-3.5" />
-            </Button>
-          </div>
-
-          {sidePanel === "revisions" ? (
-            <div className="flex-1 space-y-2 overflow-auto p-3">
-              {loadingRevisions ? (
-                <p className="text-xs text-muted-foreground">
-                  {t("workspace.notes.revisions.loading")}
-                </p>
-              ) : revisions.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  {t("workspace.notes.revisions.empty")}
-                </p>
-              ) : (
-                revisions.map((rev) => (
-                  <div
-                    key={rev.id}
-                    data-testid={`note-revision-${rev.id}`}
-                    className="rounded-md border border-border bg-background p-2.5 space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <Badge variant="secondary" className="text-[11px]">
-                        v{rev.version}
-                      </Badge>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        data-testid={`note-restore-revision-${rev.id}`}
-                        onClick={() => void handleRestoreRevision(rev.id)}
-                        className="h-6 gap-1 px-2 text-[11px]"
-                      >
-                        <RotateCcw className="h-3 w-3" />
-                        {t("workspace.notes.revisions.restore")}
-                      </Button>
-                    </div>
-                    <p className="truncate text-xs font-medium text-foreground">
-                      {rev.title}
-                    </p>
-                    {rev.editor_email && (
-                      <p className="truncate text-[11px] text-muted-foreground">
-                        {rev.editor_email}
-                      </p>
-                    )}
-                  </div>
-                ))
-              )}
+        <>
+          <div
+            className="fixed inset-0 z-30 bg-black/20 xl:hidden"
+            onClick={() => setSidePanel("none")}
+          />
+          <aside
+            data-testid={`notes-panel-${sidePanel}`}
+            className="fixed inset-y-0 right-0 z-40 flex w-80 max-w-[85vw] shrink-0 flex-col border-l border-border bg-card shadow-lg xl:static xl:z-auto xl:shadow-none"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2.5">
+              <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
+                {sidePanel === "revisions"
+                  ? t("workspace.notes.revisions.title")
+                  : t("workspace.notes.comments.title")}
+              </span>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                aria-label={t("action.close")}
+                onClick={() => setSidePanel("none")}
+                className="h-7 w-7"
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
             </div>
-          ) : (
-            <div className="flex min-h-0 flex-1 flex-col">
+
+            {sidePanel === "revisions" ? (
               <div className="flex-1 space-y-2 overflow-auto p-3">
-                {loadingComments ? (
+                {loadingRevisions ? (
                   <p className="text-xs text-muted-foreground">
-                    {t("workspace.notes.comments.loading")}
+                    {t("workspace.notes.revisions.loading")}
                   </p>
-                ) : comments.length === 0 ? (
+                ) : revisions.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    {t("workspace.notes.comments.empty")}
+                    {t("workspace.notes.revisions.empty")}
                   </p>
                 ) : (
-                  comments.map((comment) => (
+                  revisions.map((rev) => (
                     <div
-                      key={comment.id}
-                      data-testid={`note-comment-${comment.id}`}
-                      className="rounded-md border border-border bg-background p-2.5 space-y-1"
+                      key={rev.id}
+                      data-testid={`note-revision-${rev.id}`}
+                      className="rounded-md border border-border bg-background p-2.5 space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-[11px] font-medium text-muted-foreground">
-                          {comment.author_email ||
-                            t("workspace.notes.comments.anonymous")}
-                        </span>
+                        <Badge
+                          variant="secondary"
+                          className="text-[11px] tabular-nums"
+                        >
+                          v{rev.version}
+                        </Badge>
                         <Button
                           type="button"
-                          size="icon"
-                          variant="ghost"
-                          data-testid={`note-comment-delete-${comment.id}`}
-                          aria-label={t("action.delete")}
-                          onClick={() => void handleDeleteComment(comment.id)}
-                          className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                          size="sm"
+                          variant="outline"
+                          data-testid={`note-restore-revision-${rev.id}`}
+                          onClick={() => void handleRestoreRevision(rev.id)}
+                          className="h-6 gap-1 px-2 text-[11px]"
                         >
-                          <Trash2 className="h-3 w-3" />
+                          <RotateCcw className="h-3 w-3" />
+                          {t("workspace.notes.revisions.restore")}
                         </Button>
                       </div>
-                      <p className="whitespace-pre-wrap text-xs text-foreground">
-                        {comment.body}
+                      <p className="truncate text-xs font-medium text-foreground">
+                        {rev.title}
                       </p>
+                      {rev.editor_email && (
+                        <p className="truncate text-[11px] text-muted-foreground">
+                          {rev.editor_email}
+                        </p>
+                      )}
                     </div>
                   ))
                 )}
               </div>
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col">
+                <div className="flex-1 space-y-2 overflow-auto p-3">
+                  {loadingComments ? (
+                    <p className="text-xs text-muted-foreground">
+                      {t("workspace.notes.comments.loading")}
+                    </p>
+                  ) : comments.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      {t("workspace.notes.comments.empty")}
+                    </p>
+                  ) : (
+                    comments.map((comment) => (
+                      <div
+                        key={comment.id}
+                        data-testid={`note-comment-${comment.id}`}
+                        className="rounded-md border border-border bg-background p-2.5 space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-[11px] font-medium text-muted-foreground">
+                            {comment.author_email ||
+                              t("workspace.notes.comments.anonymous")}
+                          </span>
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            data-testid={`note-comment-delete-${comment.id}`}
+                            aria-label={t("action.delete")}
+                            onClick={() => void handleDeleteComment(comment.id)}
+                            className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </Button>
+                        </div>
+                        <p className="whitespace-pre-wrap text-xs text-foreground">
+                          {comment.body}
+                        </p>
+                      </div>
+                    ))
+                  )}
+                </div>
 
-              <form
-                onSubmit={(e) => void handleAddComment(e)}
-                className="flex items-center gap-1.5 border-t border-border p-3"
-              >
-                <Input
-                  data-testid="note-comment-input"
-                  value={commentBody}
-                  onChange={(e) => setCommentBody(e.target.value)}
-                  placeholder={t("workspace.notes.comments.placeholder")}
-                  className="h-8 flex-1 text-xs"
-                />
-                <Button
-                  type="submit"
-                  size="icon"
-                  data-testid="note-comment-submit"
-                  aria-label={t("workspace.notes.comments.send")}
-                  className="h-8 w-8 shrink-0"
+                <form
+                  onSubmit={(e) => void handleAddComment(e)}
+                  className="flex items-center gap-1.5 border-t border-border p-3"
                 >
-                  <Send className="h-3.5 w-3.5" />
-                </Button>
-              </form>
-            </div>
-          )}
-        </aside>
+                  <Input
+                    data-testid="note-comment-input"
+                    value={commentBody}
+                    onChange={(e) => setCommentBody(e.target.value)}
+                    placeholder={t("workspace.notes.comments.placeholder")}
+                    className="h-8 flex-1 text-xs"
+                  />
+                  <Button
+                    type="submit"
+                    size="icon"
+                    data-testid="note-comment-submit"
+                    aria-label={t("workspace.notes.comments.send")}
+                    className="h-8 w-8 shrink-0"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                  </Button>
+                </form>
+              </div>
+            )}
+          </aside>
+        </>
       )}
 
       {/* Create Note Space Dialog */}
@@ -1094,12 +1173,12 @@ export function NotesPage() {
             className="space-y-4"
           >
             <div className="space-y-1.5">
-              <label
+              <Label
                 htmlFor="note-space-name"
                 className="text-xs font-medium text-foreground"
               >
                 {t("workspace.notes.space_dialog.name")}
-              </label>
+              </Label>
               <Input
                 id="note-space-name"
                 data-testid="note-space-name-input"
@@ -1111,9 +1190,9 @@ export function NotesPage() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-foreground">
+              <Label className="text-xs font-medium text-foreground">
                 {t("workspace.notes.space_dialog.visibility")}
-              </label>
+              </Label>
               <Select
                 value={newSpaceVisibility}
                 onValueChange={(v) =>
@@ -1181,12 +1260,12 @@ export function NotesPage() {
             className="space-y-4"
           >
             <div className="space-y-1.5">
-              <label
+              <Label
                 htmlFor="note-space-rename-input"
                 className="text-xs font-medium text-foreground"
               >
                 {t("workspace.notes.space_dialog.name")}
-              </label>
+              </Label>
               <Input
                 id="note-space-rename-input"
                 data-testid="note-space-rename-input"

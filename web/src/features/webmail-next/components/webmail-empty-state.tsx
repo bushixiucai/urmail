@@ -3,6 +3,7 @@
 // （ink-secondary）─ 标题 14px/600 ink mt-3 ─ 说明 12px/16 ink-secondary
 // max-w 32ch 居中 mt-1 ─ 主按钮 h-8 px-3 rounded-md（有动作时）mt-4。
 import type { LucideIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 export function WebmailEmptyState({
   icon: Icon,
@@ -34,13 +35,14 @@ export function WebmailEmptyState({
         {description}
       </p>
       {actionLabel && onAction && (
-        <button
+        <Button
           type="button"
+          size="sm"
           onClick={onAction}
           className="mt-4 h-8 px-3 rounded-md bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-medium hover:bg-[var(--vellum-cta-hover)] hover:opacity-90 transition-opacity"
         >
           {actionLabel}
-        </button>
+        </Button>
       )}
     </div>
   );

@@ -38,6 +38,7 @@ import {
 } from "./webmail-row-context-menu";
 import { useMessageThreading } from "../hooks/use-message-threading";
 import { useDelayedFlag } from "../hooks/use-delayed-flag";
+import { Button } from "@/components/ui/button";
 import { useDismissable } from "../hooks/use-dismissable";
 import { MailListSkeleton, SkeletonRow } from "./webmail-skeleton";
 import { WebmailEmptyState } from "./webmail-empty-state";
@@ -1079,14 +1080,16 @@ export function WebmailMessageList({
           className="flex items-center justify-between gap-2 px-3 py-1 text-xs"
         >
           {t("webmail_next.list_catchup_failed")}
-          <button
+          <Button
             type="button"
+            variant="link"
+            size="sm"
             disabled={isRefreshing}
             onClick={onRefresh}
-            className="underline"
+            className="h-auto p-0 text-xs underline"
           >
             {t("action.retry")}
-          </button>
+          </Button>
         </div>
       )}
       {cursorReset && (
@@ -1101,11 +1104,13 @@ export function WebmailMessageList({
         !snapshot &&
         onSelectMatching &&
         (isCrossFolder || (totalCount ?? 0) > selectedRows.length) && (
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             data-testid="select-matching"
             disabled={bulkBusy}
-            className="px-3 py-2 text-left text-xs underline bg-[var(--vellum-surface-muted)]"
+            className="h-auto justify-start rounded-none px-3 py-2 text-left text-xs font-normal underline bg-[var(--vellum-surface-muted)]"
             onClick={async () => {
               const frozen = await onSelectMatching();
               if (frozen?.count) setSnapshot(frozen);
@@ -1117,7 +1122,7 @@ export function WebmailMessageList({
                 : "webmail_next.select_matching_count",
               { count: totalMessages ?? totalCount },
             )}
-          </button>
+          </Button>
         )}
       {count > 0 ? (
         <div
@@ -1129,11 +1134,13 @@ export function WebmailMessageList({
           className="h-10 px-3 border-b border-[var(--vellum-border)] bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] flex items-center justify-between text-xs shrink-0 max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-20 max-md:border-b-0 max-md:border-t"
         >
           <div className="flex items-center gap-2">
-            <button
+            <Button
               data-testid="select-all-button"
               type="button"
+              variant="ghost"
+              size="icon"
               onClick={handleToggleSelectAll}
-              className="p-1.5 rounded hover:bg-[var(--vellum-cta-foreground)]/10"
+              className="h-7 w-7 p-1.5 rounded text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-foreground)]/10 hover:text-[var(--vellum-cta-foreground)]"
               aria-label={
                 isAllSelected
                   ? t("webmail_next.deselect_all")
@@ -1145,7 +1152,7 @@ export function WebmailMessageList({
               ) : (
                 <Square className="w-3.5 h-3.5" />
               )}
-            </button>
+            </Button>
             <span data-testid="bulk-selected-label">
               {conversationMode === "indexed" && !snapshot
                 ? t("webmail_next.conversation_selection", {
@@ -1164,51 +1171,61 @@ export function WebmailMessageList({
             {loadedLabel}
           </span>
           <div className="flex items-center gap-1">
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon"
               data-testid="bulk-archive"
-              className="p-1.5 rounded hover:bg-[var(--vellum-cta-foreground)]/10"
+              className="h-7 w-7 p-1.5 rounded text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-foreground)]/10 hover:text-[var(--vellum-cta-foreground)]"
               aria-label={t("webmail_next.bulk_archive")}
               onClick={() => runBulk("archive", onBulkArchive)}
             >
               <Archive className="w-3.5 h-3.5" />
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="ghost"
+              size="icon"
               data-testid="bulk-trash"
-              className="p-1.5 rounded hover:bg-[var(--vellum-cta-foreground)]/10"
+              className="h-7 w-7 p-1.5 rounded text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-foreground)]/10 hover:text-[var(--vellum-cta-foreground)]"
               aria-label={t("webmail_next.bulk_trash")}
               onClick={() => runBulk("trash", onBulkTrash)}
             >
               <Trash2 className="w-3.5 h-3.5" />
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="ghost"
+              size="icon"
               data-testid="bulk-read"
-              className="p-1.5 rounded hover:bg-[var(--vellum-cta-foreground)]/10"
+              className="h-7 w-7 p-1.5 rounded text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-foreground)]/10 hover:text-[var(--vellum-cta-foreground)]"
               aria-label={t("webmail_next.bulk_read")}
               onClick={() => runBulk("read", onBulkRead)}
             >
               <MailOpen className="w-3.5 h-3.5" />
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="ghost"
+              size="icon"
               data-testid="bulk-unread"
-              className="p-1.5 rounded hover:bg-[var(--vellum-cta-foreground)]/10"
+              className="h-7 w-7 p-1.5 rounded text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-foreground)]/10 hover:text-[var(--vellum-cta-foreground)]"
               aria-label={t("webmail_next.bulk_unread")}
               onClick={() => runBulk("unread", onBulkUnread)}
             >
               <Mail className="w-3.5 h-3.5" />
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="ghost"
+              size="icon"
               data-testid="bulk-star"
-              className="p-1.5 rounded hover:bg-[var(--vellum-cta-foreground)]/10"
+              className="h-7 w-7 p-1.5 rounded text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-foreground)]/10 hover:text-[var(--vellum-cta-foreground)]"
               aria-label={t("webmail_next.bulk_star")}
               onClick={() => runBulk("star", onBulkStar)}
             >
               <Star className="w-3.5 h-3.5" />
-            </button>
+            </Button>
             <div className="relative" ref={bulkMoveRef}>
               <button
                 ref={bulkMoveButtonRef}
@@ -1237,10 +1254,11 @@ export function WebmailMessageList({
                         ),
                     )
                     .map((folder) => (
-                      <button
+                      <Button
                         key={folder.name_enc}
                         type="button"
-                        className="block w-full text-left px-3 py-1.5 hover:bg-[var(--vellum-surface-muted)]"
+                        variant="ghost"
+                        className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs hover:bg-[var(--vellum-surface-muted)]"
                         onClick={() => {
                           if (!runSelection("move", folder)) {
                             onBulkMove?.(selectedList, folder.name);
@@ -1250,7 +1268,7 @@ export function WebmailMessageList({
                         }}
                       >
                         {folder.displayName ?? decodeFolderName(folder.name)}
-                      </button>
+                      </Button>
                     ))}
                 </div>
               )}
@@ -1274,10 +1292,11 @@ export function WebmailMessageList({
                     className="absolute right-0 top-7 z-20 min-w-40 bg-[var(--vellum-surface)] text-[var(--vellum-ink)] border border-[var(--vellum-border)] rounded shadow-lg py-1"
                   >
                     {labels.map((lbl) => (
-                      <button
+                      <Button
                         key={lbl.id}
                         type="button"
-                        className="w-full flex items-center gap-2 text-left px-3 py-1.5 hover:bg-[var(--vellum-surface-muted)]"
+                        variant="ghost"
+                        className="w-full h-auto rounded-none justify-start font-normal flex items-center gap-2 text-left px-3 py-1.5 text-xs hover:bg-[var(--vellum-surface-muted)]"
                         onClick={() => {
                           onBulkLabel(selectedList, lbl.keyword);
                           clearSelection();
@@ -1288,7 +1307,7 @@ export function WebmailMessageList({
                           className={`w-2 h-2 rounded-full shrink-0 vellum-label-dot-${lbl.color_idx % 8}`}
                         />
                         <span className="truncate">{lbl.name}</span>
-                      </button>
+                      </Button>
                     ))}
                   </div>
                 )}
@@ -1346,10 +1365,11 @@ export function WebmailMessageList({
                         },
                       },
                     ].map((opt) => (
-                      <button
+                      <Button
                         key={opt.label}
                         type="button"
-                        className="block w-full text-left px-3 py-1.5 hover:bg-[var(--vellum-surface-muted)]"
+                        variant="ghost"
+                        className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs hover:bg-[var(--vellum-surface-muted)]"
                         onClick={() => {
                           onBulkSnooze(selectedList, opt.at().toISOString());
                           clearSelection();
@@ -1357,7 +1377,7 @@ export function WebmailMessageList({
                         }}
                       >
                         {opt.label}
-                      </button>
+                      </Button>
                     ))}
                   </div>
                 )}
@@ -1368,11 +1388,13 @@ export function WebmailMessageList({
       ) : (
         <div className="@container/list-header min-h-10 px-3 py-1 gap-x-2 gap-y-1 border-b border-[var(--vellum-border)] bg-[var(--vellum-ground)]/70 flex flex-wrap items-center justify-between text-xs text-[var(--vellum-ink-secondary)] shrink-0">
           <div className="flex flex-auto basis-max max-w-full flex-wrap items-center gap-x-2 gap-y-1">
-            <button
+            <Button
               data-testid="select-all-button"
               type="button"
+              variant="ghost"
+              size="icon"
               onClick={handleToggleSelectAll}
-              className="p-1.5 rounded hover:bg-[var(--vellum-border)] hover:text-[var(--vellum-ink)] transition-colors"
+              className="h-7 w-7 p-1.5 rounded hover:bg-[var(--vellum-border)] hover:text-[var(--vellum-ink)] transition-colors"
               aria-label={
                 isAllSelected
                   ? t("webmail_next.deselect_all")
@@ -1384,7 +1406,7 @@ export function WebmailMessageList({
               ) : (
                 <Square className="w-3.5 h-3.5" />
               )}
-            </button>
+            </Button>
             <span
               data-testid="folder-name-header"
               className="max-w-full font-semibold text-[var(--vellum-ink)] [overflow-wrap:anywhere]"
@@ -1406,16 +1428,18 @@ export function WebmailMessageList({
 
           <div className="ml-auto flex items-center gap-1.5 shrink-0">
             {onOpenFilters && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon"
                 data-testid="list-filter-button"
                 onClick={onOpenFilters}
-                className="rounded p-1 hover:bg-[var(--vellum-border)]"
+                className="h-6 w-6 rounded p-1 hover:bg-[var(--vellum-border)]"
                 aria-label={t("webmail_next.advanced_filter")}
                 title={t("webmail_next.advanced_filter")}
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" />
-              </button>
+              </Button>
             )}
             <select
               data-testid="sort-toggle-button"
@@ -1444,17 +1468,19 @@ export function WebmailMessageList({
             </select>
 
             {onRefresh && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon"
                 onClick={onRefresh}
                 disabled={isRefreshing}
-                className={`touch-target p-1.5 rounded hover:bg-[var(--vellum-border)] hover:text-[var(--vellum-ink)] ${
+                className={`h-7 w-7 touch-target p-1.5 rounded hover:bg-[var(--vellum-border)] hover:text-[var(--vellum-ink)] ${
                   isRefreshing ? "animate-spin" : ""
                 }`}
                 aria-label={t("webmail_next.refresh")}
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-              </button>
+              </Button>
             )}
           </div>
         </div>
@@ -1495,13 +1521,15 @@ export function WebmailMessageList({
                 </span>
               </p>
               {onRefresh && (
-                <button
+                <Button
                   type="button"
+                  variant="outline"
+                  size="sm"
                   onClick={onRefresh}
-                  className="px-3 py-1 rounded border border-[var(--vellum-border)] text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)] transition-colors"
+                  className="h-auto px-3 py-1 rounded border-[var(--vellum-border)] text-xs font-normal text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)] transition-colors"
                 >
                   <span>{t("action.retry")}</span>
-                </button>
+                </Button>
               )}
             </div>
           ) : isInitialLoading ? (
@@ -1597,16 +1625,18 @@ export function WebmailMessageList({
                 )}
               </p>
             )}
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="sm"
               data-testid="list-load-more"
-              className="rounded px-3 py-1.5 text-xs hover:bg-[var(--vellum-row-hover)]"
+              className="h-auto rounded px-3 py-1.5 text-xs font-normal hover:bg-[var(--vellum-row-hover)]"
               onClick={onNearEnd}
             >
               {t(
                 nextPageFailed ? "action.retry" : "webmail_next.list_more_rows",
               )}
-            </button>
+            </Button>
           </div>
         )}
         {isLoadingMore && (
@@ -1675,9 +1705,11 @@ export function WebmailMessageList({
                 },
               },
             ].map((opt) => (
-              <button
+              <Button
                 key={opt.label}
                 type="button"
+                variant="ghost"
+                className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
                 onClick={() => {
                   onSnoozeRow(
                     quickRowMenu.uid,
@@ -1686,19 +1718,20 @@ export function WebmailMessageList({
                   );
                   setQuickRowMenu(null);
                 }}
-                className="w-full text-left px-3 py-1.5 text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
               >
                 {opt.label}
-              </button>
+              </Button>
             ))}
           {quickRowMenu.type === "label" &&
             onToggleRowLabel &&
             labels.map((lbl) => {
               const active = (quickRowMenu.flags ?? []).includes(lbl.keyword);
               return (
-                <button
+                <Button
                   key={lbl.id}
                   type="button"
+                  variant="ghost"
+                  className="w-full h-auto rounded-none font-normal px-3 py-1.5 text-xs flex items-center justify-between gap-2 text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
                   onClick={() => {
                     onToggleRowLabel(
                       quickRowMenu.uid,
@@ -1708,7 +1741,6 @@ export function WebmailMessageList({
                     );
                     setQuickRowMenu(null);
                   }}
-                  className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <span
@@ -1717,7 +1749,7 @@ export function WebmailMessageList({
                     <span className="truncate">{lbl.name}</span>
                   </span>
                   {active && <span className="text-[10px]">✓</span>}
-                </button>
+                </Button>
               );
             })}
         </div>
@@ -1860,11 +1892,13 @@ export function ExternalMailListView({
       <div className="px-3 py-2 border-b border-[var(--vellum-border)] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           {hasBatchActions && items.length > 0 && (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon"
               data-testid="btn-ext-select-all"
               onClick={toggleSelectAll}
-              className="p-1 rounded hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink-secondary)] shrink-0"
+              className="h-6 w-6 p-1 rounded hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink-secondary)] shrink-0"
               title={
                 allSelected
                   ? t("webmail_next.deselect_all", "Deselect all")
@@ -1881,7 +1915,7 @@ export function ExternalMailListView({
               ) : (
                 <Square className="w-4 h-4" />
               )}
-            </button>
+            </Button>
           )}
           <h2 className="text-sm font-semibold text-[var(--vellum-ink)] truncate">
             {title}
@@ -1895,47 +1929,53 @@ export function ExternalMailListView({
 
         <div className="flex items-center gap-1 shrink-0">
           {onToggleUnreadOnly && (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="sm"
               data-testid="btn-ext-filter-unread"
               onClick={onToggleUnreadOnly}
-              className={`px-2 py-1 rounded text-[11px] font-medium transition-colors ${
+              className={`h-auto px-2 py-1 rounded text-[11px] font-medium transition-colors ${
                 unreadOnly
-                  ? "bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)]"
+                  ? "bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-ink)] hover:text-[var(--vellum-cta-foreground)]"
                   : "text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
               }`}
             >
               {t("webmail_next.external_mail.filter_unread", "Unread")}
-            </button>
+            </Button>
           )}
           {onToggleStarredOnly && (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="sm"
               data-testid="btn-ext-filter-starred"
               onClick={onToggleStarredOnly}
-              className={`px-2 py-1 rounded text-[11px] font-medium transition-colors ${
+              className={`h-auto px-2 py-1 rounded text-[11px] font-medium transition-colors ${
                 starredOnly
-                  ? "bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)]"
+                  ? "bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-ink)] hover:text-[var(--vellum-cta-foreground)]"
                   : "text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
               }`}
             >
               {t("webmail_next.external_mail.filter_starred", "Starred")}
-            </button>
+            </Button>
           )}
           {onRefresh && (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon"
               data-testid="btn-refresh-external-list"
               onClick={onRefresh}
               disabled={isRefreshing}
-              className="p-1.5 rounded hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink-secondary)] disabled:opacity-50"
+              className="h-7 w-7 p-1.5 rounded hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink-secondary)] disabled:opacity-50"
               title={t("webmail_next.refresh", "Refresh")}
               aria-label={t("webmail_next.refresh", "Refresh")}
             >
               <RefreshCw
                 className={`w-4 h-4 ${isRefreshing ? "animate-spin" : ""}`}
               />
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -1974,18 +2014,20 @@ export function ExternalMailListView({
             )}
           </div>
           {onSync && (
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               data-testid="btn-ext-sync-account"
               onClick={onSync}
               disabled={isSyncing}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--vellum-border-strong)] text-[11px] font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] disabled:opacity-50 shrink-0"
+              className="h-auto inline-flex items-center gap-1 px-2 py-0.5 rounded border-[var(--vellum-border-strong)] bg-transparent text-[11px] font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] disabled:opacity-50 shrink-0"
             >
               <RefreshCw
                 className={`w-3 h-3 ${isSyncing ? "animate-spin" : ""}`}
               />
               {t("webmail_next.external_mail.sync_button", "Sync")}
-            </button>
+            </Button>
           )}
           {(isSyncing || isLoadingMore) && (
             <div className="absolute inset-x-0 bottom-0 h-0.5 bg-[var(--vellum-border-subtle)] overflow-hidden">
@@ -2009,63 +2051,73 @@ export function ExternalMailListView({
           <div className="flex items-center gap-1">
             {onBatchRead && (
               <>
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="sm"
                   data-testid="btn-ext-batch-read"
                   onClick={() => {
                     onBatchRead(selectedItems, true);
                     setSelectedKeys(new Set());
                   }}
-                  className="px-2 py-1 rounded text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                  className="h-auto px-2 py-1 rounded text-xs font-normal text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
                 >
                   {t("webmail_next.mark_read", "Mark read")}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="sm"
                   data-testid="btn-ext-batch-unread"
                   onClick={() => {
                     onBatchRead(selectedItems, false);
                     setSelectedKeys(new Set());
                   }}
-                  className="px-2 py-1 rounded text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                  className="h-auto px-2 py-1 rounded text-xs font-normal text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
                 >
                   {t("webmail_next.mark_unread", "Mark unread")}
-                </button>
+                </Button>
               </>
             )}
             {onBatchStar && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
                 data-testid="btn-ext-batch-star"
                 onClick={() => {
                   onBatchStar(selectedItems, true);
                   setSelectedKeys(new Set());
                 }}
-                className="px-2 py-1 rounded text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                className="h-auto px-2 py-1 rounded text-xs font-normal text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
               >
                 {t("webmail_next.starred", "Star")}
-              </button>
+              </Button>
             )}
             {onBatchDelete && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
                 data-testid="btn-ext-batch-delete"
                 onClick={() => {
                   onBatchDelete(selectedItems);
                   setSelectedKeys(new Set());
                 }}
-                className="px-2 py-1 rounded text-xs text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill)]"
+                className="h-auto px-2 py-1 rounded text-xs font-normal text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill)] hover:text-[var(--vellum-danger-text)]"
               >
                 {t("webmail_next.delete", "Delete")}
-              </button>
+              </Button>
             )}
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="sm"
               onClick={() => setSelectedKeys(new Set())}
-              className="px-2 py-1 rounded text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
+              className="h-auto px-2 py-1 rounded text-xs font-normal text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
             >
               {t("common.cancel", "Cancel")}
-            </button>
+            </Button>
           </div>
         </div>
       )}
@@ -2087,13 +2139,15 @@ export function ExternalMailListView({
             </span>
           </div>
           {onOpenMailSourceSettings && (
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               onClick={onOpenMailSourceSettings}
-              className="px-2 py-0.5 rounded border border-amber-500/40 font-medium hover:bg-amber-500/20 shrink-0"
+              className="h-auto px-2 py-0.5 rounded border-amber-500/40 bg-transparent text-xs font-medium hover:bg-amber-500/20 shrink-0"
             >
               {t("webmail_next.external_mail.manage_accounts", "Manage")}
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -2111,14 +2165,16 @@ export function ExternalMailListView({
                     chip.id === "native" ? "native" : chip.label,
                   );
             return (
-              <button
+              <Button
                 key={chip.id}
                 type="button"
+                variant="ghost"
+                size="sm"
                 data-testid={`unified-chip-${chip.id}`}
                 onClick={chip.onClick}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
+                className={`h-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
                   chip.active
-                    ? "bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)]"
+                    ? "bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-ink)] hover:text-[var(--vellum-cta-foreground)]"
                     : "bg-[var(--vellum-surface)] text-[var(--vellum-ink-secondary)] border border-[var(--vellum-border)] hover:text-[var(--vellum-ink)]"
                 }`}
               >
@@ -2132,7 +2188,7 @@ export function ExternalMailListView({
                   />
                 )}
                 <span>{chip.label}</span>
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -2147,13 +2203,15 @@ export function ExternalMailListView({
               {loadError.message}
             </p>
             {onRefresh && (
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="sm"
                 onClick={onRefresh}
-                className="px-3 py-1.5 rounded border border-[var(--vellum-border-strong)] text-xs text-[var(--vellum-ink)]"
+                className="h-auto px-3 py-1.5 rounded border-[var(--vellum-border-strong)] text-xs font-normal text-[var(--vellum-ink)]"
               >
                 {t("webmail_next.retry", "Retry")}
-              </button>
+              </Button>
             )}
           </div>
         ) : items.length === 0 ? (
@@ -2216,14 +2274,16 @@ export function ExternalMailListView({
                     }`}
                   >
                     {hasBatchActions && (
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="icon"
                         data-testid={`btn-ext-select-${item.key}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           toggleSelectKey(item.key);
                         }}
-                        className={`mt-0.5 p-0.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] shrink-0 transition-opacity ${
+                        className={`mt-0.5 h-5 w-5 p-0.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] shrink-0 transition-opacity ${
                           isChecked || selectedKeys.size > 0
                             ? "opacity-100"
                             : "opacity-0 group-hover:opacity-100 focus:opacity-100"
@@ -2235,7 +2295,7 @@ export function ExternalMailListView({
                         ) : (
                           <Square className="w-3.5 h-3.5" />
                         )}
-                      </button>
+                      </Button>
                     )}
 
                     <div className="min-w-0 flex-1 flex flex-col gap-0.5">
@@ -2299,14 +2359,16 @@ export function ExternalMailListView({
                         </div>
 
                         <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0">
-                          <button
+                          <Button
                             type="button"
+                            variant="ghost"
+                            size="icon"
                             data-testid={`btn-ext-star-${item.key}`}
                             onClick={(e) => {
                               e.stopPropagation();
                               onToggleStar(item);
                             }}
-                            className="p-1 rounded hover:bg-[var(--vellum-border)]/60 text-[var(--vellum-ink-secondary)]"
+                            className="h-6 w-6 p-1 rounded hover:bg-[var(--vellum-border)]/60 text-[var(--vellum-ink-secondary)]"
                             title={
                               item.isStarred
                                 ? t("webmail_next.starred")
@@ -2320,15 +2382,17 @@ export function ExternalMailListView({
                                   : ""
                               }`}
                             />
-                          </button>
-                          <button
+                          </Button>
+                          <Button
                             type="button"
+                            variant="ghost"
+                            size="icon"
                             data-testid={`btn-ext-read-${item.key}`}
                             onClick={(e) => {
                               e.stopPropagation();
                               onToggleRead(item);
                             }}
-                            className="p-1 rounded hover:bg-[var(--vellum-border)]/60 text-[var(--vellum-ink-secondary)]"
+                            className="h-6 w-6 p-1 rounded hover:bg-[var(--vellum-border)]/60 text-[var(--vellum-ink-secondary)]"
                             title={
                               item.isUnread
                                 ? t("webmail_next.mark_read")
@@ -2340,19 +2404,21 @@ export function ExternalMailListView({
                             ) : (
                               <Mail className="w-3.5 h-3.5" />
                             )}
-                          </button>
-                          <button
+                          </Button>
+                          <Button
                             type="button"
+                            variant="ghost"
+                            size="icon"
                             data-testid={`btn-ext-delete-${item.key}`}
                             onClick={(e) => {
                               e.stopPropagation();
                               onDeleteItem(item);
                             }}
-                            className="p-1 rounded hover:bg-[var(--vellum-danger-fill)] text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
+                            className="h-6 w-6 p-1 rounded hover:bg-[var(--vellum-danger-fill)] text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
                             title={t("webmail_next.delete")}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          </Button>
                         </div>
                       </div>
                     </div>
@@ -2363,12 +2429,14 @@ export function ExternalMailListView({
 
             {hasMore && onLoadMore && (
               <div className="p-3 text-center border-t border-[var(--vellum-border-subtle)]">
-                <button
+                <Button
                   type="button"
+                  variant="outline"
+                  size="sm"
                   data-testid="btn-ext-load-more"
                   onClick={onLoadMore}
                   disabled={isLoadingMore}
-                  className="px-3 py-1.5 rounded-md border border-[var(--vellum-border-strong)] text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] disabled:opacity-50"
+                  className="h-auto px-3 py-1.5 rounded-md border-[var(--vellum-border-strong)] text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] disabled:opacity-50"
                 >
                   {isLoadingMore
                     ? t("webmail_next.loading_more", "Loading...")
@@ -2383,7 +2451,7 @@ export function ExternalMailListView({
                           },
                         )
                       : t("webmail_next.load_more", "Load more")}
-                </button>
+                </Button>
               </div>
             )}
           </>

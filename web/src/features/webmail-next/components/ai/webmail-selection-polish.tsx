@@ -15,6 +15,7 @@ import {
   type MailboxAIChange,
   type MailboxAIAssistResponse,
 } from "@/features/webmail/mailbox-api";
+import { Button } from "@/components/ui/button";
 
 export interface WebmailSelectionPolishProps {
   selectedText: string;
@@ -168,12 +169,14 @@ export function WebmailSelectionPolish({
           data-testid="selection-polish-capsule"
           className="h-7 px-3 bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] rounded-[14px] shadow-[0_4px_14px_rgba(0,0,0,0.22)] flex items-center gap-2 text-xs select-none animate-in fade-in zoom-in-95 duration-150"
         >
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             data-testid="btn-selection-polish"
             disabled={isLoading}
             onClick={handlePolish}
-            className="flex items-center gap-1.5 font-medium hover:text-[var(--vellum-ai-accent-strong)] transition-colors disabled:opacity-50"
+            className="h-auto px-0 py-0 bg-transparent hover:bg-transparent text-[var(--vellum-cta-foreground)] flex items-center gap-1.5 text-xs font-medium hover:text-[var(--vellum-ai-accent-strong)] transition-colors disabled:opacity-50"
           >
             {isLoading ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -181,17 +184,19 @@ export function WebmailSelectionPolish({
               <Sparkles className="w-3.5 h-3.5 text-[var(--vellum-ai-accent)]" />
             )}
             <span>{t("webmail_next.ai_selection_polish_btn")}</span>
-          </button>
+          </Button>
           <span className="text-[var(--vellum-cta-foreground)]/40">|</span>
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             data-testid="btn-selection-diff-preview"
             disabled={isLoading}
             onClick={handlePolish}
-            className="text-[12px] text-[var(--vellum-cta-foreground)]/80 hover:text-[var(--vellum-cta-foreground)] transition-colors"
+            className="h-auto px-0 py-0 bg-transparent hover:bg-transparent font-normal text-[12px] text-[var(--vellum-cta-foreground)]/80 hover:text-[var(--vellum-cta-foreground)] transition-colors"
           >
             {t("webmail_next.ai_selection_polish_diff")}
-          </button>
+          </Button>
         </div>
       )}
 
@@ -208,24 +213,27 @@ export function WebmailSelectionPolish({
             </span>
             <div className="flex items-center gap-1.5">
               {revisedText !== null && (
-                <button
+                <Button
                   type="button"
+                  size="sm"
                   data-testid="btn-apply-polish"
                   onClick={handleApply}
-                  className="px-2 py-0.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] rounded text-[12px] font-semibold hover:bg-[var(--vellum-cta-hover)] flex items-center gap-1 transition-colors"
+                  className="h-auto px-2 py-0.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] rounded text-[12px] font-semibold hover:bg-[var(--vellum-cta-hover)] flex items-center gap-1 transition-colors"
                 >
                   <Check className="w-3 h-3" />
                   <span>{t("webmail_next.ai_apply_replace_btn")}</span>
-                </button>
+                </Button>
               )}
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon"
                 onClick={onClose}
                 aria-label={t("webmail_next.close")}
-                className="p-1 hover:bg-[var(--vellum-border)] rounded text-[var(--vellum-ink-secondary)]"
+                className="h-6 w-6 p-1 hover:bg-[var(--vellum-border)] rounded text-[var(--vellum-ink-secondary)]"
               >
                 <X className="w-3.5 h-3.5" />
-              </button>
+              </Button>
             </div>
           </div>
 
@@ -236,17 +244,18 @@ export function WebmailSelectionPolish({
                 {t("webmail_next.ai_unconfigured_prompt")}
               </p>
               {onOpenAISettings && (
-                <button
+                <Button
                   type="button"
+                  size="sm"
                   data-testid="btn-go-to-settings"
                   onClick={() => {
                     onClose();
                     onOpenAISettings();
                   }}
-                  className="px-3 py-1 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] rounded text-xs font-medium hover:bg-[var(--vellum-cta-hover)] transition-colors"
+                  className="h-auto px-3 py-1 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] rounded text-xs font-medium hover:bg-[var(--vellum-cta-hover)] transition-colors"
                 >
                   {t("webmail_next.ai_go_to_settings")}
-                </button>
+                </Button>
               )}
             </div>
           )}
@@ -270,16 +279,17 @@ export function WebmailSelectionPolish({
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <button
+                <Button
                   type="button"
+                  size="sm"
                   data-testid="btn-polish-consent-retry"
                   onClick={() => void handlePolish()}
                   disabled={isLoading}
-                  className="px-2.5 py-1 bg-[var(--vellum-ai-accent)] hover:bg-[var(--vellum-ai-accent-strong)] text-white rounded font-medium flex items-center gap-1 transition-colors disabled:opacity-50"
+                  className="h-auto px-2.5 py-1 bg-[var(--vellum-ai-accent)] hover:bg-[var(--vellum-ai-accent-strong)] text-white rounded text-xs font-medium flex items-center gap-1 transition-colors disabled:opacity-50"
                 >
                   <RotateCcw className="w-3 h-3" />
                   <span>{t("webmail_next.ai_consent_reauthorize_btn")}</span>
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -295,16 +305,18 @@ export function WebmailSelectionPolish({
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                 <span className="flex-1">{errorNotice}</span>
               </div>
-              <button
+              <Button
                 type="button"
+                variant="destructive"
+                size="sm"
                 data-testid="btn-polish-retry"
                 onClick={() => void handlePolish()}
                 disabled={isLoading}
-                className="px-2.5 py-1 bg-[var(--vellum-danger-strong)] hover:bg-[var(--vellum-danger-strong-hover)] text-white rounded font-medium flex items-center gap-1 transition-colors disabled:opacity-50"
+                className="h-auto px-2.5 py-1 bg-[var(--vellum-danger-strong)] hover:bg-[var(--vellum-danger-strong-hover)] text-white rounded text-xs font-medium flex items-center gap-1 transition-colors disabled:opacity-50"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>{t("webmail_next.ai_retry")}</span>
-              </button>
+              </Button>
             </div>
           )}
 

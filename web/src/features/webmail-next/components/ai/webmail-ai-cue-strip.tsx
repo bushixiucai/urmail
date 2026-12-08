@@ -1,5 +1,6 @@
 import { Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
 
 interface WebmailAICueStripProps {
   onTriggerSummary: () => void;
@@ -32,15 +33,16 @@ export function WebmailAICueStrip({
         </span>
       </div>
       <div className="flex items-center gap-2">
-        <button
+        <Button
           data-testid="btn-trigger-summary"
           type="button"
+          size="sm"
           onClick={onTriggerSummary}
           disabled={isLoading}
           className="h-7 px-3 bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] disabled:opacity-50 text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-md flex items-center gap-1.5 transition-colors"
         >
           <span>{t("webmail_next.ai_cue_trigger_btn")}</span>
-        </button>
+        </Button>
       </div>
     </div>
   );

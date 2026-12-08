@@ -77,7 +77,7 @@ describe("AiSettingsSection", () => {
     });
 
     const checkbox = screen.getByTestId("checkbox-use-custom-ai");
-    expect((checkbox as HTMLInputElement).checked).toBe(false);
+    expect(checkbox.getAttribute("aria-checked")).toBe("false");
 
     // BYOK fields should be hidden initially
     expect(screen.queryByTestId("select-ai-provider")).toBeNull();
@@ -108,9 +108,8 @@ describe("AiSettingsSection", () => {
 
     // Checkbox is checked
     expect(
-      (screen.getByTestId("checkbox-use-custom-ai") as HTMLInputElement)
-        .checked,
-    ).toBe(true);
+      screen.getByTestId("checkbox-use-custom-ai").getAttribute("aria-checked"),
+    ).toBe("true");
 
     // Form inputs are visible
     expect(screen.getByTestId("select-ai-provider")).toBeTruthy();

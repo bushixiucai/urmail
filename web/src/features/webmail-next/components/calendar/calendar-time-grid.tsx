@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Repeat } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   addDaysLocal,
   buildLocalDateFromDayAndMinutes,
@@ -331,401 +332,423 @@ export function CalendarTimeGrid({
       data-testid={
         days.length === 1 ? "calendar-day-view" : "calendar-week-view"
       }
-      className="flex flex-1 flex-col overflow-hidden bg-[var(--vellum-ground)]"
+      className="flex flex-1 flex-col overflow-x-auto overflow-y-hidden bg-[var(--vellum-ground)]"
     >
-      {/* Column Day Headers + All-Day Strip */}
-      <div className="shrink-0 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)]">
-        <div className="flex">
-          <div className="w-14 shrink-0 border-r border-[var(--vellum-border)]" />
-          <div
-            className="grid flex-1"
-            style={{
-              gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`,
-            }}
-          >
-            {days.map((day) => {
-              const key = formatLocalDateKey(day);
-              const isToday = isSameLocalDay(day, today);
-              return (
-                <div
-                  key={key}
-                  className="border-r border-[var(--vellum-border)] last:border-r-0 px-2 py-2 text-center"
-                >
-                  <span
-                    className={`inline-flex items-center justify-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                      isToday
-                        ? "bg-[var(--vellum-ai-accent-strong)] text-white"
-                        : "text-[var(--vellum-ink)]"
+      <div
+        className={`flex flex-1 flex-col overflow-hidden ${
+          days.length > 1 ? "min-w-[640px]" : ""
+        }`}
+      >
+        {/* Column Day Headers + All-Day Strip */}
+        <div className="shrink-0 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)]">
+          <div className="flex">
+            <div className="w-14 shrink-0 border-r border-[var(--vellum-border)]" />
+            <div
+              className="grid flex-1"
+              style={{
+                gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`,
+              }}
+            >
+              {days.map((day) => {
+                const key = formatLocalDateKey(day);
+                const isToday = isSameLocalDay(day, today);
+                return (
+                  <div
+                    key={key}
+                    className="border-r border-[var(--vellum-border)] last:border-r-0 px-2 py-2 text-center"
+                  >
+                    <span
+                      className={`inline-flex items-center justify-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                        isToday
+                          ? "bg-[var(--vellum-ai-accent-strong)] text-white"
+                          : "text-[var(--vellum-ink)]"
+                      }`}
+                    >
+                      {formatDayHeading(day)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* All-day strip (always interactive) */}
+          <div className="flex border-t border-[var(--vellum-border)] bg-[var(--vellum-ground)]">
+            <div className="flex w-14 shrink-0 items-center justify-end border-r border-[var(--vellum-border)] pr-2 text-[10px] font-medium text-[var(--vellum-ink-secondary)]">
+              {t("people.all_day")}
+            </div>
+            <div
+              className="grid flex-1"
+              style={{
+                gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`,
+              }}
+            >
+              {days.map((day) => {
+                const key = formatLocalDateKey(day);
+                const dayStart = startOfDayLocal(day).getTime();
+                const dayEnd = addDaysLocal(startOfDayLocal(day), 1).getTime();
+                const dayAllDay = allDayOccurrences.filter(
+                  (occ) => occ.startMs < dayEnd && occ.endMs > dayStart,
+                );
+                const isDropTarget = allDayDragOverKey === key;
+                return (
+                  <div
+                    key={key}
+                    data-testid={`allday-cell-${key}`}
+                    onClick={() => onCreateAllDay?.(day)}
+                    onDragOver={(e) => {
+                      if (!draggedAllDay) return;
+                      e.preventDefault();
+                      if (allDayDragOverKey !== key) setAllDayDragOverKey(key);
+                    }}
+                    onDragLeave={() => {
+                      if (allDayDragOverKey === key) setAllDayDragOverKey(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setAllDayDragOverKey(null);
+                      if (!draggedAllDay) return;
+                      const origStartDay = startOfDayLocal(
+                        new Date(draggedAllDay.startMs),
+                      );
+                      const deltaDays = diffCalendarDays(origStartDay, day);
+                      const targetOcc = draggedAllDay;
+                      setDraggedAllDay(null);
+                      if (deltaDays === 0) return;
+                      const deltaMs = deltaDays * 86400000;
+                      onRescheduleOccurrence(
+                        targetOcc,
+                        targetOcc.startMs + deltaMs,
+                        targetOcc.endMs + deltaMs,
+                      );
+                    }}
+                    className={`flex min-h-[28px] cursor-pointer flex-col gap-1 border-r border-[var(--vellum-border)] last:border-r-0 p-1 transition-colors ${
+                      isDropTarget
+                        ? "bg-[var(--vellum-ai-accent-soft)]"
+                        : "hover:bg-[var(--vellum-row-hover)]"
                     }`}
                   >
-                    {formatDayHeading(day)}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* All-day strip (always interactive) */}
-        <div className="flex border-t border-[var(--vellum-border)] bg-[var(--vellum-ground)]">
-          <div className="flex w-14 shrink-0 items-center justify-end border-r border-[var(--vellum-border)] pr-2 text-[10px] font-medium text-[var(--vellum-ink-secondary)]">
-            {t("people.all_day")}
-          </div>
-          <div
-            className="grid flex-1"
-            style={{
-              gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`,
-            }}
-          >
-            {days.map((day) => {
-              const key = formatLocalDateKey(day);
-              const dayStart = startOfDayLocal(day).getTime();
-              const dayEnd = addDaysLocal(startOfDayLocal(day), 1).getTime();
-              const dayAllDay = allDayOccurrences.filter(
-                (occ) => occ.startMs < dayEnd && occ.endMs > dayStart,
-              );
-              const isDropTarget = allDayDragOverKey === key;
-              return (
-                <div
-                  key={key}
-                  data-testid={`allday-cell-${key}`}
-                  onClick={() => onCreateAllDay?.(day)}
-                  onDragOver={(e) => {
-                    if (!draggedAllDay) return;
-                    e.preventDefault();
-                    if (allDayDragOverKey !== key) setAllDayDragOverKey(key);
-                  }}
-                  onDragLeave={() => {
-                    if (allDayDragOverKey === key) setAllDayDragOverKey(null);
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setAllDayDragOverKey(null);
-                    if (!draggedAllDay) return;
-                    const origStartDay = startOfDayLocal(
-                      new Date(draggedAllDay.startMs),
-                    );
-                    const deltaDays = diffCalendarDays(origStartDay, day);
-                    const targetOcc = draggedAllDay;
-                    setDraggedAllDay(null);
-                    if (deltaDays === 0) return;
-                    const deltaMs = deltaDays * 86400000;
-                    onRescheduleOccurrence(
-                      targetOcc,
-                      targetOcc.startMs + deltaMs,
-                      targetOcc.endMs + deltaMs,
-                    );
-                  }}
-                  className={`flex min-h-[28px] cursor-pointer flex-col gap-1 border-r border-[var(--vellum-border)] last:border-r-0 p-1 transition-colors ${
-                    isDropTarget
-                      ? "bg-[var(--vellum-ai-accent-soft)]"
-                      : "hover:bg-[var(--vellum-row-hover)]"
-                  }`}
-                >
-                  {dayAllDay.map((occ) => (
-                    <button
-                      key={occ.key}
-                      type="button"
-                      draggable
-                      data-testid={`allday-event-${occ.event.id}`}
-                      onDragStart={(e) => {
-                        e.stopPropagation();
-                        setDraggedAllDay(occ);
-                        e.dataTransfer?.setData("text/plain", occ.key);
-                      }}
-                      onDragEnd={() => {
-                        setDraggedAllDay(null);
-                        setAllDayDragOverKey(null);
-                      }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectOccurrence(occ);
-                      }}
-                      onDoubleClick={(e) => {
-                        e.stopPropagation();
-                        onDoubleClickOccurrence?.(occ);
-                      }}
-                      className="flex w-full items-center gap-1 rounded px-1.5 py-0.5 text-left text-[11px] font-medium text-white truncate"
-                      style={{ backgroundColor: occ.color }}
-                    >
-                      <span className="truncate">{occ.summary}</span>
-                    </button>
-                  ))}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      {/* Scrollable 24-hour Timeline */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto">
-        <div className="flex relative" style={{ height: `${TOTAL_HEIGHT}px` }}>
-          {/* Hour gutter */}
-          <div className="w-14 shrink-0 border-r border-[var(--vellum-border)] bg-[var(--vellum-ground)] select-none">
-            {Array.from({ length: 24 }, (_, hour) => (
-              <div
-                key={hour}
-                className="relative pr-2 text-right text-[10px] font-mono text-[var(--vellum-ink-secondary)]"
-                style={{ height: `${HOUR_HEIGHT}px` }}
-              >
-                <span className="-top-2 relative">{formatHourLabel(hour)}</span>
-              </div>
-            ))}
-          </div>
-
-          {/* Day columns */}
-          <div
-            ref={columnsRef}
-            className="grid flex-1 relative"
-            style={{
-              gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`,
-            }}
-          >
-            {days.map((day, dayIndex) => {
-              const key = formatLocalDateKey(day);
-              const dayStart = startOfDayLocal(day).getTime();
-              const dayEnd = addDaysLocal(startOfDayLocal(day), 1).getTime();
-              const isToday = isSameLocalDay(day, today);
-
-              const dayItems = timedOccurrences.filter(
-                (occ) => occ.startMs < dayEnd && occ.endMs > dayStart,
-              );
-              const blocks = layoutTimedOccurrences(dayItems, dayStart, dayEnd);
-
-              return (
-                <div
-                  key={key}
-                  data-testid={`timegrid-day-${key}`}
-                  onPointerDown={(e) => {
-                    if ((e.button ?? 0) !== 0) return;
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const relY =
-                      rect.height > 0
-                        ? Math.max(
-                            0,
-                            Math.min(rect.height, (e.clientY ?? 0) - rect.top),
-                          )
-                        : HOUR_HEIGHT * 9;
-                    const minutes = snapMinutes(
-                      (relY / (rect.height || TOTAL_HEIGHT)) * 1440,
-                      15,
-                    );
-                    setActiveInteraction({
-                      kind: "create",
-                      dayIndex,
-                      startY: e.clientY ?? 0,
-                      anchorMinutes: Math.min(1425, minutes),
-                      currentMinutes: Math.min(1440, minutes + 60),
-                      moved: false,
-                    });
-                  }}
-                  className="relative border-r border-[var(--vellum-border)] last:border-r-0 select-none"
-                >
-                  {/* Hour grid hairlines */}
-                  {Array.from({ length: 24 }, (_, hour) => (
-                    <div
-                      key={hour}
-                      className="border-b border-[var(--vellum-border-subtle)]"
-                      style={{ height: `${HOUR_HEIGHT}px` }}
-                    />
-                  ))}
-
-                  {/* Current time accent hairline */}
-                  {isToday && (
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute left-0 right-0 z-20 flex items-center"
-                      style={{ top: `${currentTimePct}%` }}
-                    >
-                      <span className="-ml-1 h-2 w-2 rounded-full bg-[var(--vellum-ai-accent-strong)]" />
-                      <span className="h-[1.5px] flex-1 bg-[var(--vellum-ai-accent-strong)]" />
-                    </div>
-                  )}
-
-                  {/* Drag-to-create preview */}
-                  {interaction?.kind === "create" &&
-                    interaction.moved &&
-                    interaction.dayIndex === dayIndex && (
-                      <div
-                        className="pointer-events-none absolute left-1 right-1 z-20 rounded-md border border-dashed border-[var(--vellum-ai-accent-strong)] bg-[var(--vellum-ai-accent-soft)]/70"
-                        style={{
-                          top: `${(Math.min(interaction.anchorMinutes, interaction.currentMinutes) / 1440) * 100}%`,
-                          height: `${(Math.max(15, Math.abs(interaction.currentMinutes - interaction.anchorMinutes)) / 1440) * 100}%`,
-                        }}
-                      />
-                    )}
-
-                  {/* Ghost preview when moving onto this day */}
-                  {interaction?.kind === "move" &&
-                    interaction.moved &&
-                    interaction.previewDayIndex === dayIndex && (
-                      <div
-                        className="pointer-events-none absolute left-1 right-1 z-30 rounded-md border-2 border-dashed border-[var(--vellum-ai-accent-strong)] bg-[var(--vellum-ai-accent-soft)]/80 px-1.5 py-0.5 text-[11px] font-medium text-[var(--vellum-ink)]"
-                        style={{
-                          top: `${(interaction.previewStartMinutes / 1440) * 100}%`,
-                          height: `${(Math.max(15, interaction.durationMinutes) / 1440) * 100}%`,
-                        }}
-                      >
-                        {interaction.occ.summary}
-                      </div>
-                    )}
-
-                  {/* Event blocks */}
-                  {blocks.map((block) => {
-                    const { occurrence: occ } = block;
-                    const isBeingResizedBottom =
-                      interaction?.kind === "resize" &&
-                      interaction.occ.key === occ.key;
-                    const isBeingResizedTop =
-                      interaction?.kind === "resize-top" &&
-                      interaction.occ.key === occ.key;
-                    const isBeingMoved =
-                      interaction?.kind === "move" &&
-                      interaction.moved &&
-                      interaction.occ.key === occ.key;
-
-                    const effectiveTopPct = isBeingResizedTop
-                      ? (interaction.previewStartMinutes / 1440) * 100
-                      : block.topPct;
-                    const effectiveHeightPct = isBeingResizedBottom
-                      ? ((interaction.previewEndMinutes -
-                          interaction.startMinutes) /
-                          1440) *
-                        100
-                      : isBeingResizedTop
-                        ? ((interaction.endMinutes -
-                            interaction.previewStartMinutes) /
-                            1440) *
-                          100
-                        : block.heightPct;
-
-                    const widthPct = 100 / block.colCount;
-                    const leftPct = block.colIndex * widthPct;
-
-                    const segmentOffsetMinutes = Math.round(
-                      (occ.startMs - dayStart) / 60000,
-                    );
-                    const origStartMinutes = Math.max(0, segmentOffsetMinutes);
-                    const dragOffsetFromOccStartMinutes =
-                      origStartMinutes - segmentOffsetMinutes;
-                    const origEndMinutes = Math.min(
-                      1440,
-                      Math.max(
-                        origStartMinutes + 15,
-                        Math.round((occ.endMs - dayStart) / 60000),
-                      ),
-                    );
-
-                    return (
-                      <div
+                    {dayAllDay.map((occ) => (
+                      <Button
                         key={occ.key}
-                        data-testid={`timegrid-event-${occ.event.id}`}
+                        type="button"
+                        variant="ghost"
+                        draggable
+                        data-testid={`allday-event-${occ.event.id}`}
+                        onDragStart={(e) => {
+                          e.stopPropagation();
+                          setDraggedAllDay(occ);
+                          e.dataTransfer?.setData("text/plain", occ.key);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedAllDay(null);
+                          setAllDayDragOverKey(null);
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectOccurrence(occ);
+                        }}
                         onDoubleClick={(e) => {
                           e.stopPropagation();
                           onDoubleClickOccurrence?.(occ);
                         }}
-                        onPointerDown={(e) => {
-                          if ((e.button ?? 0) !== 0) return;
-                          e.stopPropagation();
-                          setActiveInteraction({
-                            kind: "move",
-                            occ,
-                            startX: e.clientX ?? 0,
-                            startY: e.clientY ?? 0,
-                            origDayIndex: dayIndex,
-                            origStartMinutes,
-                            dragOffsetFromOccStartMinutes,
-                            durationMinutes: Math.max(
-                              15,
-                              Math.round((occ.endMs - occ.startMs) / 60000),
-                            ),
-                            moved: false,
-                            previewDayIndex: dayIndex,
-                            previewStartMinutes: origStartMinutes,
-                          });
-                        }}
-                        className={`group absolute z-10 flex flex-col justify-between overflow-hidden rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-1.5 py-0.5 text-left shadow-2xs transition-opacity cursor-grab active:cursor-grabbing ${
-                          isBeingMoved ? "opacity-40" : "hover:shadow-sm"
-                        }`}
-                        style={{
-                          top: `${effectiveTopPct}%`,
-                          height: `${effectiveHeightPct}%`,
-                          left: `calc(${leftPct}% + 2px)`,
-                          width: `calc(${widthPct}% - 4px)`,
-                          borderLeftWidth: "3px",
-                          borderLeftColor: occ.color,
-                        }}
+                        className="h-auto w-full justify-start rounded px-1.5 py-0.5 text-left text-[11px] font-medium text-white truncate hover:opacity-90 hover:text-white"
+                        style={{ backgroundColor: occ.color }}
                       >
-                        {/* Top 15m snap resize handle */}
+                        <span className="truncate">{occ.summary}</span>
+                      </Button>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Scrollable 24-hour Timeline */}
+        <div ref={scrollRef} className="flex-1 overflow-y-auto">
+          <div
+            className="flex relative"
+            style={{ height: `${TOTAL_HEIGHT}px` }}
+          >
+            {/* Hour gutter */}
+            <div className="w-14 shrink-0 border-r border-[var(--vellum-border)] bg-[var(--vellum-ground)] select-none">
+              {Array.from({ length: 24 }, (_, hour) => (
+                <div
+                  key={hour}
+                  className="relative pr-2 text-right text-[10px] font-mono text-[var(--vellum-ink-secondary)]"
+                  style={{ height: `${HOUR_HEIGHT}px` }}
+                >
+                  <span className="-top-2 relative">
+                    {formatHourLabel(hour)}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* Day columns */}
+            <div
+              ref={columnsRef}
+              className="grid flex-1 relative"
+              style={{
+                gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`,
+              }}
+            >
+              {days.map((day, dayIndex) => {
+                const key = formatLocalDateKey(day);
+                const dayStart = startOfDayLocal(day).getTime();
+                const dayEnd = addDaysLocal(startOfDayLocal(day), 1).getTime();
+                const isToday = isSameLocalDay(day, today);
+
+                const dayItems = timedOccurrences.filter(
+                  (occ) => occ.startMs < dayEnd && occ.endMs > dayStart,
+                );
+                const blocks = layoutTimedOccurrences(
+                  dayItems,
+                  dayStart,
+                  dayEnd,
+                );
+
+                return (
+                  <div
+                    key={key}
+                    data-testid={`timegrid-day-${key}`}
+                    onPointerDown={(e) => {
+                      if ((e.button ?? 0) !== 0) return;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const relY =
+                        rect.height > 0
+                          ? Math.max(
+                              0,
+                              Math.min(
+                                rect.height,
+                                (e.clientY ?? 0) - rect.top,
+                              ),
+                            )
+                          : HOUR_HEIGHT * 9;
+                      const minutes = snapMinutes(
+                        (relY / (rect.height || TOTAL_HEIGHT)) * 1440,
+                        15,
+                      );
+                      setActiveInteraction({
+                        kind: "create",
+                        dayIndex,
+                        startY: e.clientY ?? 0,
+                        anchorMinutes: Math.min(1425, minutes),
+                        currentMinutes: Math.min(1440, minutes + 60),
+                        moved: false,
+                      });
+                    }}
+                    className="relative border-r border-[var(--vellum-border)] last:border-r-0 select-none"
+                  >
+                    {/* Hour grid hairlines */}
+                    {Array.from({ length: 24 }, (_, hour) => (
+                      <div
+                        key={hour}
+                        className="border-b border-[var(--vellum-border-subtle)]"
+                        style={{ height: `${HOUR_HEIGHT}px` }}
+                      />
+                    ))}
+
+                    {/* Current time accent hairline */}
+                    {isToday && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-0 right-0 z-20 flex items-center"
+                        style={{ top: `${currentTimePct}%` }}
+                      >
+                        <span className="-ml-1 h-2 w-2 rounded-full bg-[var(--vellum-ai-accent-strong)]" />
+                        <span className="h-[1.5px] flex-1 bg-[var(--vellum-ai-accent-strong)]" />
+                      </div>
+                    )}
+
+                    {/* Drag-to-create preview */}
+                    {interaction?.kind === "create" &&
+                      interaction.moved &&
+                      interaction.dayIndex === dayIndex && (
                         <div
-                          data-testid={`event-resize-top-handle-${occ.event.id}`}
+                          className="pointer-events-none absolute left-1 right-1 z-20 rounded-md border border-dashed border-[var(--vellum-ai-accent-strong)] bg-[var(--vellum-ai-accent-soft)]/70"
+                          style={{
+                            top: `${(Math.min(interaction.anchorMinutes, interaction.currentMinutes) / 1440) * 100}%`,
+                            height: `${(Math.max(15, Math.abs(interaction.currentMinutes - interaction.anchorMinutes)) / 1440) * 100}%`,
+                          }}
+                        />
+                      )}
+
+                    {/* Ghost preview when moving onto this day */}
+                    {interaction?.kind === "move" &&
+                      interaction.moved &&
+                      interaction.previewDayIndex === dayIndex && (
+                        <div
+                          className="pointer-events-none absolute left-1 right-1 z-30 rounded-md border-2 border-dashed border-[var(--vellum-ai-accent-strong)] bg-[var(--vellum-ai-accent-soft)]/80 px-1.5 py-0.5 text-[11px] font-medium text-[var(--vellum-ink)]"
+                          style={{
+                            top: `${(interaction.previewStartMinutes / 1440) * 100}%`,
+                            height: `${(Math.max(15, interaction.durationMinutes) / 1440) * 100}%`,
+                          }}
+                        >
+                          {interaction.occ.summary}
+                        </div>
+                      )}
+
+                    {/* Event blocks */}
+                    {blocks.map((block) => {
+                      const { occurrence: occ } = block;
+                      const isBeingResizedBottom =
+                        interaction?.kind === "resize" &&
+                        interaction.occ.key === occ.key;
+                      const isBeingResizedTop =
+                        interaction?.kind === "resize-top" &&
+                        interaction.occ.key === occ.key;
+                      const isBeingMoved =
+                        interaction?.kind === "move" &&
+                        interaction.moved &&
+                        interaction.occ.key === occ.key;
+
+                      const effectiveTopPct = isBeingResizedTop
+                        ? (interaction.previewStartMinutes / 1440) * 100
+                        : block.topPct;
+                      const effectiveHeightPct = isBeingResizedBottom
+                        ? ((interaction.previewEndMinutes -
+                            interaction.startMinutes) /
+                            1440) *
+                          100
+                        : isBeingResizedTop
+                          ? ((interaction.endMinutes -
+                              interaction.previewStartMinutes) /
+                              1440) *
+                            100
+                          : block.heightPct;
+
+                      const widthPct = 100 / block.colCount;
+                      const leftPct = block.colIndex * widthPct;
+
+                      const segmentOffsetMinutes = Math.round(
+                        (occ.startMs - dayStart) / 60000,
+                      );
+                      const origStartMinutes = Math.max(
+                        0,
+                        segmentOffsetMinutes,
+                      );
+                      const dragOffsetFromOccStartMinutes =
+                        origStartMinutes - segmentOffsetMinutes;
+                      const origEndMinutes = Math.min(
+                        1440,
+                        Math.max(
+                          origStartMinutes + 15,
+                          Math.round((occ.endMs - dayStart) / 60000),
+                        ),
+                      );
+
+                      return (
+                        <div
+                          key={occ.key}
+                          data-testid={`timegrid-event-${occ.event.id}`}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            onDoubleClickOccurrence?.(occ);
+                          }}
                           onPointerDown={(e) => {
                             if ((e.button ?? 0) !== 0) return;
                             e.stopPropagation();
                             setActiveInteraction({
-                              kind: "resize-top",
+                              kind: "move",
                               occ,
-                              day,
+                              startX: e.clientX ?? 0,
                               startY: e.clientY ?? 0,
+                              origDayIndex: dayIndex,
                               origStartMinutes,
-                              endMinutes: origEndMinutes,
+                              dragOffsetFromOccStartMinutes,
+                              durationMinutes: Math.max(
+                                15,
+                                Math.round((occ.endMs - occ.startMs) / 60000),
+                              ),
                               moved: false,
+                              previewDayIndex: dayIndex,
                               previewStartMinutes: origStartMinutes,
                             });
                           }}
-                          className="h-2 w-full shrink-0 cursor-ns-resize rounded-t opacity-60 sm:opacity-0 sm:group-hover:opacity-100 flex items-center justify-center"
+                          className={`group absolute z-10 flex flex-col justify-between overflow-hidden rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-1.5 py-0.5 text-left shadow-2xs transition-opacity cursor-grab active:cursor-grabbing ${
+                            isBeingMoved ? "opacity-40" : "hover:shadow-sm"
+                          }`}
+                          style={{
+                            top: `${effectiveTopPct}%`,
+                            height: `${effectiveHeightPct}%`,
+                            left: `calc(${leftPct}% + 2px)`,
+                            width: `calc(${widthPct}% - 4px)`,
+                            borderLeftWidth: "3px",
+                            borderLeftColor: occ.color,
+                          }}
                         >
-                          <span className="h-0.5 w-6 rounded-full bg-[var(--vellum-border-strong)]" />
-                        </div>
+                          {/* Top 15m snap resize handle */}
+                          <div
+                            data-testid={`event-resize-top-handle-${occ.event.id}`}
+                            onPointerDown={(e) => {
+                              if ((e.button ?? 0) !== 0) return;
+                              e.stopPropagation();
+                              setActiveInteraction({
+                                kind: "resize-top",
+                                occ,
+                                day,
+                                startY: e.clientY ?? 0,
+                                origStartMinutes,
+                                endMinutes: origEndMinutes,
+                                moved: false,
+                                previewStartMinutes: origStartMinutes,
+                              });
+                            }}
+                            className="h-2 w-full shrink-0 cursor-ns-resize rounded-t opacity-60 sm:opacity-0 sm:group-hover:opacity-100 flex items-center justify-center"
+                          >
+                            <span className="h-0.5 w-6 rounded-full bg-[var(--vellum-border-strong)]" />
+                          </div>
 
-                        <div className="min-w-0 flex-1 overflow-hidden">
-                          <div className="flex items-center gap-1">
-                            <span className="truncate text-[11px] font-semibold text-[var(--vellum-ink)]">
-                              {occ.summary}
-                            </span>
-                            {occ.isRecurring && (
-                              <Repeat className="h-2.5 w-2.5 shrink-0 text-[var(--vellum-ink-secondary)]" />
+                          <div className="min-w-0 flex-1 overflow-hidden">
+                            <div className="flex items-center gap-1">
+                              <span className="truncate text-[11px] font-semibold text-[var(--vellum-ink)]">
+                                {occ.summary}
+                              </span>
+                              {occ.isRecurring && (
+                                <Repeat className="h-2.5 w-2.5 shrink-0 text-[var(--vellum-ink-secondary)]" />
+                              )}
+                            </div>
+                            <div className="truncate font-mono text-[10px] text-[var(--vellum-ink-secondary)]">
+                              {formatTimeShort(occ.startMs)} –{" "}
+                              {formatTimeShort(occ.endMs)}
+                            </div>
+                            {occ.location && (
+                              <div className="truncate text-[10px] text-[var(--vellum-ink-secondary)]">
+                                {occ.location}
+                              </div>
                             )}
                           </div>
-                          <div className="truncate font-mono text-[10px] text-[var(--vellum-ink-secondary)]">
-                            {formatTimeShort(occ.startMs)} –{" "}
-                            {formatTimeShort(occ.endMs)}
-                          </div>
-                          {occ.location && (
-                            <div className="truncate text-[10px] text-[var(--vellum-ink-secondary)]">
-                              {occ.location}
-                            </div>
-                          )}
-                        </div>
 
-                        {/* Bottom 15m snap resize handle */}
-                        <div
-                          data-testid={`event-resize-handle-${occ.event.id}`}
-                          onPointerDown={(e) => {
-                            if ((e.button ?? 0) !== 0) return;
-                            e.stopPropagation();
-                            setActiveInteraction({
-                              kind: "resize",
-                              occ,
-                              day,
-                              startY: e.clientY ?? 0,
-                              startMinutes: origStartMinutes,
-                              origEndMinutes,
-                              moved: false,
-                              previewEndMinutes: origEndMinutes,
-                            });
-                          }}
-                          className="h-2 w-full shrink-0 cursor-ns-resize rounded-b opacity-60 sm:opacity-0 sm:group-hover:opacity-100 flex items-center justify-center"
-                        >
-                          <span className="h-0.5 w-6 rounded-full bg-[var(--vellum-border-strong)]" />
+                          {/* Bottom 15m snap resize handle */}
+                          <div
+                            data-testid={`event-resize-handle-${occ.event.id}`}
+                            onPointerDown={(e) => {
+                              if ((e.button ?? 0) !== 0) return;
+                              e.stopPropagation();
+                              setActiveInteraction({
+                                kind: "resize",
+                                occ,
+                                day,
+                                startY: e.clientY ?? 0,
+                                startMinutes: origStartMinutes,
+                                origEndMinutes,
+                                moved: false,
+                                previewEndMinutes: origEndMinutes,
+                              });
+                            }}
+                            className="h-2 w-full shrink-0 cursor-ns-resize rounded-b opacity-60 sm:opacity-0 sm:group-hover:opacity-100 flex items-center justify-center"
+                          >
+                            <span className="h-0.5 w-6 rounded-full bg-[var(--vellum-border-strong)]" />
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              );
-            })}
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>

@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import {
   getMailboxRules,
   saveMailboxRules,
@@ -219,12 +222,10 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
           >
             {/* Indefinite Toggle */}
             <label className="flex items-center gap-2 text-xs text-[var(--vellum-ink-emphasis)] cursor-pointer">
-              <input
+              <Checkbox
                 data-testid="checkbox-vacation-indefinite"
-                type="checkbox"
                 checked={indefinite}
-                onChange={(e) => setIndefinite(e.target.checked)}
-                className="rounded border-[var(--vellum-border-strong)]"
+                onCheckedChange={(checked) => setIndefinite(checked === true)}
               />
               <span>
                 {t(
@@ -244,12 +245,12 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
                       {t("settings.vacation.start_date", "Start Date")}
                     </span>
                   </label>
-                  <input
+                  <Input
                     data-testid="input-vacation-from"
                     type="date"
                     value={from}
                     onChange={(e) => setFrom(e.target.value)}
-                    className="w-full h-9 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
+                    className="h-9 px-3 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
                   />
                 </div>
 
@@ -258,12 +259,12 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
                     <Calendar className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
                     <span>{t("settings.vacation.end_date", "End Date")}</span>
                   </label>
-                  <input
+                  <Input
                     data-testid="input-vacation-until"
                     type="date"
                     value={until}
                     onChange={(e) => setUntil(e.target.value)}
-                    className="w-full h-9 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
+                    className="h-9 px-3 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
                   />
                 </div>
               </div>
@@ -274,7 +275,7 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
               <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
                 {t("settings.vacation.subject", "Response Subject")}
               </label>
-              <input
+              <Input
                 data-testid="input-vacation-subject"
                 type="text"
                 value={subject}
@@ -283,7 +284,7 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
                   "settings.vacation.default_subject",
                   "Out of Office: Thank you for your email",
                 )}
-                className="w-full h-9 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
+                className="h-9 px-3 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
               />
             </div>
 
@@ -316,14 +317,14 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
                   )}
                 </span>
               </label>
-              <input
+              <Input
                 data-testid="input-vacation-days"
                 type="number"
                 min={1}
                 max={30}
                 value={days}
                 onChange={(e) => setDays(Number(e.target.value))}
-                className="w-24 h-9 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)] tabular-nums"
+                className="w-24 h-9 px-3 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] tabular-nums"
               />
               <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1">
                 {t(
@@ -334,11 +335,12 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
             </div>
           </div>
 
-          <button
+          <Button
             data-testid="btn-save-vacation"
             type="submit"
+            size="sm"
             disabled={saving}
-            className="px-4 py-2 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-md shadow-sm hover:brightness-105 active:brightness-95 disabled:opacity-50 transition-all flex items-center gap-1.5"
+            className="h-9 px-4 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
           >
             <Save className="w-3.5 h-3.5" />
             <span>
@@ -346,7 +348,7 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
                 ? t("common.saving", "Saving...")
                 : t("settings.vacation.save_btn", "Save Vacation Settings")}
             </span>
-          </button>
+          </Button>
         </form>
       )}
     </div>

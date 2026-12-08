@@ -212,7 +212,10 @@ export function MarkdownPreview({ content, emptyText }: MarkdownPreviewProps) {
       }
       const key = `ul-${blocks.length}`;
       blocks.push(
-        <ul key={key} className="my-2 list-disc space-y-1 pl-5 text-sm">
+        <ul
+          key={key}
+          className="my-2 list-disc space-y-1 pl-5 text-sm leading-relaxed"
+        >
           {items.map((item, idx) => (
             <li key={`${key}-${idx}`}>{renderInline(item, `${key}-${idx}`)}</li>
           ))}
@@ -230,7 +233,10 @@ export function MarkdownPreview({ content, emptyText }: MarkdownPreviewProps) {
       }
       const key = `ol-${blocks.length}`;
       blocks.push(
-        <ol key={key} className="my-2 list-decimal space-y-1 pl-5 text-sm">
+        <ol
+          key={key}
+          className="my-2 list-decimal space-y-1 pl-5 text-sm leading-relaxed"
+        >
           {items.map((item, idx) => (
             <li key={`${key}-${idx}`}>{renderInline(item, `${key}-${idx}`)}</li>
           ))}

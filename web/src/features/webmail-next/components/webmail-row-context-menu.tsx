@@ -17,6 +17,7 @@ import type {
   BulkAction,
 } from "../hooks/use-mailbox-bulk-actions";
 import { decodeFolderName, sameMailbox } from "../lib/folder-names";
+import { Button } from "@/components/ui/button";
 
 export interface ContextMenuFolder {
   name: string;
@@ -162,7 +163,7 @@ export function WebmailRowContextMenu({
   };
 
   const itemClass =
-    "w-full flex items-center gap-2.5 px-3 h-8 text-left text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)] disabled:opacity-40 disabled:pointer-events-none";
+    "w-full justify-start flex items-center gap-2.5 px-3 h-8 rounded-none font-normal text-left text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)] disabled:opacity-40 disabled:pointer-events-none";
 
   const item = (
     label: string,
@@ -171,8 +172,9 @@ export function WebmailRowContextMenu({
     testId?: string,
     extraClass = "",
   ) => (
-    <button
+    <Button
       type="button"
+      variant="ghost"
       role="menuitem"
       data-testid={testId}
       className={`${itemClass} ${extraClass}`}
@@ -180,7 +182,7 @@ export function WebmailRowContextMenu({
     >
       {icon}
       <span className="truncate">{label}</span>
-    </button>
+    </Button>
   );
 
   return createPortal(
@@ -299,8 +301,9 @@ export function WebmailRowContextMenu({
         role="separator"
       />
       <div className="relative">
-        <button
+        <Button
           type="button"
+          variant="ghost"
           role="menuitem"
           aria-haspopup="menu"
           aria-expanded={moveOpen}
@@ -324,7 +327,7 @@ export function WebmailRowContextMenu({
           <FolderInput className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
           <span className="truncate flex-1">{moveLabel}</span>
           <ChevronRight className="w-3 h-3 text-[var(--vellum-ink-secondary)]" />
-        </button>
+        </Button>
         {moveOpen && (
           <div
             role="menu"
@@ -348,9 +351,10 @@ export function WebmailRowContextMenu({
               </div>
             )}
             {destinations.map((folder) => (
-              <button
+              <Button
                 key={folder.name_enc}
                 type="button"
+                variant="ghost"
                 role="menuitem"
                 data-testid={`ctx-move-${folder.name_enc}`}
                 className={itemClass}
@@ -367,7 +371,7 @@ export function WebmailRowContextMenu({
                 <span className="truncate">
                   {folder.displayName ?? decodeFolderName(folder.name)}
                 </span>
-              </button>
+              </Button>
             ))}
           </div>
         )}

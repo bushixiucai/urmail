@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, CheckCircle2, Upload } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
@@ -302,13 +304,13 @@ export function ContactsImportDialog({
             <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
               {t("people.import_file")}
             </label>
-            <input
+            <Input
               data-testid="contacts-import-file"
               type="file"
               disabled={busy}
               accept=".vcf,.csv,text/vcard,text/csv"
               onChange={handleFileChange}
-              className="block w-full text-xs text-[var(--vellum-ink-secondary)]"
+              className="h-auto py-1.5 text-xs text-[var(--vellum-ink-secondary)]"
             />
             <p className="mt-1 text-[11px] text-[var(--vellum-ink-muted)]">
               {t("webmail_next.contacts_import_file_hint")}
@@ -390,25 +392,30 @@ export function ContactsImportDialog({
         </div>
 
         <DialogFooter className="px-5 py-3 border-t border-[var(--vellum-border)] bg-[var(--vellum-ground)] flex-row items-center justify-end gap-2">
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             data-testid="contacts-import-cancel-btn"
             onClick={resetAndClose}
-            className="px-3 py-1.5 rounded-md text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
+            className="h-8 px-3 text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
           >
             {t("action.cancel")}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             data-testid="contacts-import-preview-btn"
             disabled={busy || !content.trim()}
             onClick={() => void handlePreview()}
-            className="px-3 py-1.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] disabled:opacity-50"
+            className="h-8 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] px-3 text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
           >
             {t("people.preview_import")}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            size="sm"
             data-testid="contacts-import-commit-btn"
             disabled={
               busy ||
@@ -418,10 +425,10 @@ export function ContactsImportDialog({
               !confirmed
             }
             onClick={() => void handleCommit()}
-            className="px-3 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold disabled:opacity-50"
+            className="h-8 bg-primary hover:bg-primary/90 px-3 text-primary-foreground text-xs font-semibold"
           >
             {t("people.commit_import")}
-          </button>
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

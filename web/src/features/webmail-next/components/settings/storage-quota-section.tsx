@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
 import { getMailboxQuota } from "@/features/webmail/mailbox-api";
 import {
   HardDrive,
@@ -75,15 +76,17 @@ export function StorageQuotaSection() {
             )}
           </p>
         </div>
-        <button
+        <Button
           type="button"
+          size="icon"
+          variant="ghost"
           onClick={fetchQuota}
           disabled={loading}
-          className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface-muted)] hover:text-[var(--vellum-ink)] transition-colors"
+          className="h-7 w-7 p-1.5 text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface-muted)] hover:text-[var(--vellum-ink)]"
           title={t("common.refresh", "Refresh")}
         >
           <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
-        </button>
+        </Button>
       </div>
 
       {error ? (
