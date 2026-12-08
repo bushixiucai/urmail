@@ -1541,6 +1541,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					"was_enabled_before_incompat": pl.WasEnabledBeforeIncompat,
 					"domain_scope":                pl.DomainScope,
 					"auto_update":                 pl.AutoUpdate,
+					"install_source":              pl.InstallSource,
 					"warning_untested":            pl.WarningUntested,
 					"installed_at":                pl.InstalledAt,
 					"updated_at":                  pl.UpdatedAt,
