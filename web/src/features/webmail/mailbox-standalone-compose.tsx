@@ -75,6 +75,7 @@ export function MailboxStandaloneCompose() {
   const [isDirty, setIsDirty] = useState(false);
   const [open, setOpen] = useState(true);
   const controllerRef = useRef<ComposeControllerHandle>(null);
+  const closingRef = useRef(false);
 
   // Unload warning when draft has unsaved changes or active edits
   useEffect(() => {
@@ -146,12 +147,14 @@ export function MailboxStandaloneCompose() {
   }, [sessionReady, searchParams]);
 
   const closeOrNavigateBack = () => {
+    if (closingRef.current) return;
+    closingRef.current = true;
     if (window.opener) {
       window.close();
     } else if (window.history.length > 1) {
       navigate(-1);
     } else {
-      navigate("/workspace/mail");
+      navigate("/workspace/mail", { replace: true });
     }
   };
 

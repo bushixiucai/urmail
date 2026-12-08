@@ -596,7 +596,7 @@ export function LoginPage() {
                 <Button
                   type="button"
                   className="w-full"
-                  onClick={() => window.location.assign("/workspace")}
+                  onClick={() => navigate("/workspace", { replace: true })}
                 >
                   {t("login.mfa_setup_workspace_cta")}
                   <ArrowRight className="h-4 w-4 ml-2" />

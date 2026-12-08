@@ -440,7 +440,10 @@ else
     for d in config/run logs; do
         install -d -o 5000 -g 5001 -m 0750 "$DATA_ROOT/$d"
     done
-    for d in backup maintenance config/spool config/postfix config/dovecot config/dovecot-run; do
+    for d in backup maintenance; do
+        install -d -o 0 -g 0 -m 0700 "$DATA_ROOT/$d"
+    done
+    for d in config/spool config/postfix config/dovecot config/dovecot-run; do
         install -d -o 0 -g 0 -m 0755 "$DATA_ROOT/$d"
     done
     for d in config/caddy certs certs/panel certs/mail certs/domains acme agent-state; do
