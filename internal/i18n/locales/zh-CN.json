@@ -746,6 +746,8 @@
   "console.account.title": "个人账号与安全",
   "console.batch.delete_confirm": "确定删除选中的 {{count}} 项吗？",
   "console.batch.done": "已批量处理 {{count}} 项",
+  "console.batch.enter": "批量选择",
+  "console.batch.exit": "退出批量",
   "console.breadcrumb.aria": "面包屑导航",
   "console.breadcrumb.detail": "详情",
   "console.command.assets": "匹配的域名与邮箱",

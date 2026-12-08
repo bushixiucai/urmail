@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -45,6 +46,8 @@ import {
   ackSafeMode,
   disablePlugin,
   enablePlugin,
+  invalidateConsolePluginQueries,
+  isPluginNeedsAttention,
   listCatalogUpdates,
   listPlugins,
   listSafeMode,
@@ -94,6 +97,7 @@ type StepUpAction =
 export function PluginsInstalledPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const errorMessage = useApiErrorMessage();
   const errorMessageRef = useRef(errorMessage);
   errorMessageRef.current = errorMessage;
@@ -115,6 +119,7 @@ export function PluginsInstalledPage() {
 
   const [uploadOpen, setUploadOpen] = useState(false);
 
+  const [batchMode, setBatchMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [batchOperating, setBatchOperating] = useState(false);
 
@@ -158,6 +163,13 @@ export function PluginsInstalledPage() {
     }
   }, []);
 
+  const refreshAfterMutation = useCallback(async () => {
+    await Promise.all([
+      loadAll(),
+      invalidateConsolePluginQueries(queryClient),
+    ]);
+  }, [loadAll, queryClient]);
+
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
@@ -172,16 +184,6 @@ export function PluginsInstalledPage() {
     return map;
   }, [catalogUpdates]);
 
-  const needsAttention = useCallback((p: ExtendedPluginRecord) => {
-    return Boolean(
-      p.last_error ||
-        p.incompatible_reason ||
-        p.permission_diff ||
-        p.status === "degraded" ||
-        p.approved_by_operator === false,
-    );
-  }, []);
-
   const counts = useMemo(() => {
     let running = 0;
     let disabled = 0;
@@ -192,7 +194,7 @@ export function PluginsInstalledPage() {
       if (p.enabled && p.status === "running") running += 1;
       if (!p.enabled) disabled += 1;
       if (updateMap.has(pid)) updateAvailable += 1;
-      if (needsAttention(p)) attention += 1;
+      if (isPluginNeedsAttention(p)) attention += 1;
     }
     return {
       all: plugins.length,
@@ -201,7 +203,7 @@ export function PluginsInstalledPage() {
       updateAvailable,
       attention,
     };
-  }, [plugins, updateMap, needsAttention]);
+  }, [plugins, updateMap]);
 
   const filteredPlugins = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -232,11 +234,11 @@ export function PluginsInstalledPage() {
         return updateMap.has(pid);
       }
       if (statusFilter === "attention") {
-        return needsAttention(p);
+        return isPluginNeedsAttention(p);
       }
       return true;
     });
-  }, [plugins, search, statusFilter, updateMap, needsAttention, t]);
+  }, [plugins, search, statusFilter, updateMap, t]);
 
   const handleToggleEnable = async (plugin: ExtendedPluginRecord) => {
     const pid = getPluginId(plugin);
@@ -248,7 +250,7 @@ export function PluginsInstalledPage() {
             defaultValue: "Plugin disabled",
           }),
         );
-        await loadAll();
+        await refreshAfterMutation();
       } catch (err: unknown) {
         toast.error(errorMessage(err));
       }
@@ -289,7 +291,7 @@ export function PluginsInstalledPage() {
     try {
       await setPluginAutoUpdate(pid, next);
       toast.success(t("page.open_platform.plugins.auto_update_saved"));
-      await loadAll();
+      await refreshAfterMutation();
     } catch (err: unknown) {
       toast.error(errorMessage(err));
     } finally {
@@ -345,7 +347,7 @@ export function PluginsInstalledPage() {
     try {
       await restorePlugin(pid);
       toast.success(t("page.open_platform.plugins.restore_succeeded"));
-      await loadAll();
+      await refreshAfterMutation();
     } catch (err: unknown) {
       toast.error(errorMessage(err));
     } finally {
@@ -416,6 +418,7 @@ export function PluginsInstalledPage() {
     }
     setBatchOperating(false);
     setSelectedIds(new Set());
+    setBatchMode(false);
     if (failed === 0) {
       toast.success(
         t("page.plugins.batch_disable_succeeded", {
@@ -432,7 +435,7 @@ export function PluginsInstalledPage() {
         }),
       );
     }
-    await loadAll();
+    await refreshAfterMutation();
   };
 
   const handleStepUpVerified = async (stepUpToken: string) => {
@@ -443,7 +446,7 @@ export function PluginsInstalledPage() {
     if (action.kind === "enable") {
       try {
         await enablePlugin(getPluginId(action.plugin), stepUpToken);
-        await loadAll();
+        await refreshAfterMutation();
       } catch (err: unknown) {
         toast.error(errorMessage(err));
       }
@@ -454,7 +457,7 @@ export function PluginsInstalledPage() {
           approved_hosts: action.approvedHosts,
         });
         toast.success(t("page.open_platform.plugins.approve_succeeded"));
-        await loadAll();
+        await refreshAfterMutation();
       } catch (err: unknown) {
         toast.error(errorMessage(err));
       }
@@ -477,7 +480,7 @@ export function PluginsInstalledPage() {
                 defaultValue: "Plugin deleted",
               }),
         );
-        await loadAll();
+        await refreshAfterMutation();
       } catch (err: unknown) {
         toast.error(errorMessage(err));
       }
@@ -506,6 +509,7 @@ export function PluginsInstalledPage() {
       }
       setBatchOperating(false);
       setSelectedIds(new Set());
+      setBatchMode(false);
       if (failed === 0) {
         toast.success(
           t("page.plugins.batch_enable_succeeded", {
@@ -522,7 +526,7 @@ export function PluginsInstalledPage() {
           }),
         );
       }
-      await loadAll();
+      await refreshAfterMutation();
     } else if (action.kind === "upgrade_all") {
       setBatchOperating(true);
       let succeeded = 0;
@@ -552,7 +556,7 @@ export function PluginsInstalledPage() {
           }),
         );
       }
-      await loadAll();
+      await refreshAfterMutation();
     } else if (action.kind === "ack_safe_mode") {
       try {
         await ackSafeMode(action.stage, stepUpToken);
@@ -561,7 +565,7 @@ export function PluginsInstalledPage() {
             stage: action.stage,
           }),
         );
-        await loadAll();
+        await refreshAfterMutation();
       } catch (err: unknown) {
         toast.error(errorMessage(err));
       }
@@ -571,7 +575,7 @@ export function PluginsInstalledPage() {
       try {
         await restorePlugin(pid, { approveExpanded: true, stepUpToken });
         toast.success(t("page.open_platform.plugins.restore_succeeded"));
-        await loadAll();
+        await refreshAfterMutation();
       } catch (err: unknown) {
         toast.error(errorMessage(err));
       } finally {
@@ -583,7 +587,7 @@ export function PluginsInstalledPage() {
       try {
         await upgradePluginFromCatalog(pid, stepUpToken);
         toast.success(t("page.open_platform.plugins.upgrade_succeeded"));
-        await loadAll();
+        await refreshAfterMutation();
       } catch (err: unknown) {
         toast.error(errorMessage(err));
       } finally {
@@ -779,6 +783,28 @@ export function PluginsInstalledPage() {
             })}
           </div>
         }
+        actions={
+          canWritePlugins ? (
+            <Button
+              type="button"
+              variant={batchMode ? "secondary" : "outline"}
+              size="sm"
+              className="h-8 shrink-0"
+              onClick={() => {
+                if (batchMode) {
+                  setSelectedIds(new Set());
+                  setBatchMode(false);
+                } else {
+                  setBatchMode(true);
+                }
+              }}
+            >
+              {batchMode
+                ? t("console.batch.exit", { defaultValue: "退出批量" })
+                : t("console.batch.enter", { defaultValue: "批量选择" })}
+            </Button>
+          ) : undefined
+        }
         onRefresh={() => void loadAll()}
         refreshing={loading}
         hasActiveFilters={Boolean(search) || statusFilter !== "all"}
@@ -818,7 +844,7 @@ export function PluginsInstalledPage() {
         />
       ) : (
         <div className="space-y-3">
-          {canWritePlugins && selectedIds.size > 0 && (
+          {canWritePlugins && batchMode && selectedIds.size > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3.5 py-2 text-xs">
               <span className="font-medium text-foreground">
                 {t("page.plugins.batch_selected_count", {
@@ -882,7 +908,7 @@ export function PluginsInstalledPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  {canWritePlugins && (
+                  {canWritePlugins && batchMode && (
                     <TableHead className="w-10">
                       <Checkbox
                         checked={
@@ -933,7 +959,7 @@ export function PluginsInstalledPage() {
 
                 return (
                   <TableRow key={pid} className="align-top">
-                    {canWritePlugins && (
+                    {canWritePlugins && batchMode && (
                       <TableCell className="py-3.5">
                         <Checkbox
                           checked={selectedIds.has(pid)}
@@ -1042,47 +1068,36 @@ export function PluginsInstalledPage() {
                         </div>
                       )}
 
-                      <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-muted-foreground">
-                        <Link
-                          to={`/console/plugins/${encodeURIComponent(pid)}?tab=settings`}
-                          className="hover:text-foreground hover:underline"
-                        >
-                          {t("page.plugins.link_settings", {
-                            defaultValue: "Settings",
-                          })}
-                        </Link>
-                        {canWritePlugins && (
-                          <>
-                            <span aria-hidden="true">|</span>
-                            <button
-                              type="button"
-                              onClick={() => void handleToggleEnable(plugin)}
-                              className="hover:text-foreground hover:underline cursor-pointer"
-                            >
-                              {plugin.enabled
-                                ? t("page.plugins.action_disable", {
-                                    defaultValue: "Disable",
-                                  })
-                                : t("page.plugins.action_enable", {
-                                    defaultValue: "Enable",
-                                  })}
-                            </button>
-                            <span aria-hidden="true">|</span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPurgeData(false);
-                                setUninstallTarget(plugin);
-                              }}
-                              className="text-destructive hover:underline cursor-pointer"
-                            >
-                              {t("page.plugins.action_delete", {
-                                defaultValue: "Delete",
-                              })}
-                            </button>
-                          </>
-                        )}
-                      </div>
+                      {canWritePlugins && (
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-muted-foreground">
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleEnable(plugin)}
+                            className="hover:text-foreground hover:underline cursor-pointer"
+                          >
+                            {plugin.enabled
+                              ? t("page.plugins.action_disable", {
+                                  defaultValue: "Disable",
+                                })
+                              : t("page.plugins.action_enable", {
+                                  defaultValue: "Enable",
+                                })}
+                          </button>
+                          <span aria-hidden="true">|</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPurgeData(false);
+                              setUninstallTarget(plugin);
+                            }}
+                            className="text-destructive hover:underline cursor-pointer"
+                          >
+                            {t("page.plugins.action_delete", {
+                              defaultValue: "Delete",
+                            })}
+                          </button>
+                        </div>
+                      )}
                     </TableCell>
 
                     <TableCell className="py-3.5">
@@ -1148,7 +1163,7 @@ export function PluginsInstalledPage() {
         open={uploadOpen}
         onOpenChange={setUploadOpen}
         mode="upload"
-        onSuccess={() => loadAll()}
+        onSuccess={() => refreshAfterMutation()}
       />
 
       {/* Safe Uninstall Confirmation Dialog */}

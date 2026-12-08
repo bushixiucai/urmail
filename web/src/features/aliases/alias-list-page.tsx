@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ColumnDef, type RowSelectionState } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
-import { Plus, Share2, Trash2 } from "lucide-react";
+import { ListChecks, Plus, Share2, Trash2 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import { useOptionalConsoleDomain } from "@/app/console-context";
 import { request } from "@/lib/api/client";
@@ -82,7 +82,17 @@ export function AliasListPage() {
   );
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [page, setPage] = useState(1);
+  const [batchMode, setBatchMode] = useState(false);
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
+
+  const toggleBatchMode = () => {
+    if (batchMode) {
+      setRowSelection({});
+      setBatchMode(false);
+    } else {
+      setBatchMode(true);
+    }
+  };
 
   // Drawer state (create or edit)
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -220,6 +230,7 @@ export function AliasListPage() {
       ),
     onSuccess: (res) => {
       setRowSelection({});
+      setBatchMode(false);
       setBatchDeleteIds(null);
       toast.success(
         t("console.batch.done", {
@@ -416,6 +427,22 @@ export function AliasListPage() {
         }}
         onRefresh={() => void refetch()}
         refreshing={isFetching}
+        actions={
+          canWrite ? (
+            <Button
+              type="button"
+              variant={batchMode ? "secondary" : "outline"}
+              size="sm"
+              className="h-8 shrink-0"
+              onClick={toggleBatchMode}
+            >
+              <ListChecks className="h-3.5 w-3.5 mr-1.5" />
+              {batchMode
+                ? t("console.batch.exit", { defaultValue: "退出批量" })
+                : t("console.batch.enter", { defaultValue: "批量选择" })}
+            </Button>
+          ) : undefined
+        }
         filters={
           <>
             {domains.length > 1 && (
@@ -482,7 +509,7 @@ export function AliasListPage() {
         loading={isLoading}
         emptyIcon={<Share2 className="h-5 w-5" />}
         emptyTitle={t("page.aliases.empty")}
-        enableRowSelection={canWrite}
+        enableRowSelection={canWrite && batchMode}
         rowSelection={rowSelection}
         onRowSelectionChange={setRowSelection}
         bulkActions={(selected) => {

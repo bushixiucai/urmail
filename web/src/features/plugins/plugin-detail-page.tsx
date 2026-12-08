@@ -1,4 +1,5 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -54,6 +55,7 @@ import {
   disablePlugin,
   enablePlugin,
   getPluginConfig,
+  invalidateConsolePluginQueries,
   listCatalogUpdates,
   listDomains,
   listPluginPackages,
@@ -99,6 +101,7 @@ export function PluginDetailPage() {
   const pluginIdParam = rawId ? decodeURIComponent(rawId) : "";
   const [searchParams, setSearchParams] = useSearchParams();
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const errorMessage = useApiErrorMessage();
   const errorMessageRef = useRef(errorMessage);
   errorMessageRef.current = errorMessage;
@@ -265,6 +268,17 @@ export function PluginDetailPage() {
     return slots.filter((s) => s.slot === "console.plugin.settings@1");
   }, [plugin]);
 
+  const refreshAfterMutation = useCallback(
+    async (includePackages = false) => {
+      await Promise.all([
+        loadPlugin(),
+        ...(includePackages ? [loadPackages()] : []),
+        invalidateConsolePluginQueries(queryClient),
+      ]);
+    },
+    [loadPlugin, loadPackages, queryClient],
+  );
+
   const handleToggleEnable = async () => {
     if (!plugin) return;
     const pid = getPluginId(plugin);
@@ -276,7 +290,7 @@ export function PluginDetailPage() {
             defaultValue: "Plugin disabled",
           }),
         );
-        await loadPlugin();
+        await refreshAfterMutation();
       } catch (err: unknown) {
         toast.error(errorMessage(err));
       }
@@ -313,7 +327,7 @@ export function PluginDetailPage() {
     if (action.kind === "enable") {
       try {
         await enablePlugin(pid, stepUpToken);
-        await loadPlugin();
+        await refreshAfterMutation();
       } catch (err: unknown) {
         toast.error(errorMessage(err));
       }
@@ -324,7 +338,7 @@ export function PluginDetailPage() {
           approved_hosts: action.approvedHosts,
         });
         toast.success(t("page.open_platform.plugins.approve_succeeded"));
-        await loadPlugin();
+        await refreshAfterMutation();
       } catch (err: unknown) {
         toast.error(errorMessage(err));
       }
@@ -333,7 +347,7 @@ export function PluginDetailPage() {
       try {
         await restorePlugin(pid, { approveExpanded: true, stepUpToken });
         toast.success(t("page.open_platform.plugins.restore_succeeded"));
-        await loadPlugin();
+        await refreshAfterMutation();
       } catch (err: unknown) {
         toast.error(errorMessage(err));
       } finally {
@@ -344,7 +358,7 @@ export function PluginDetailPage() {
       try {
         await upgradePluginFromCatalog(pid, stepUpToken);
         toast.success(t("page.open_platform.plugins.upgrade_succeeded"));
-        await Promise.all([loadPlugin(), loadPackages()]);
+        await refreshAfterMutation(true);
       } catch (err: unknown) {
         toast.error(errorMessage(err));
       } finally {
@@ -359,7 +373,7 @@ export function PluginDetailPage() {
     try {
       await setPluginAutoUpdate(pid, next);
       toast.success(t("page.open_platform.plugins.auto_update_saved"));
-      await loadPlugin();
+      await refreshAfterMutation();
     } catch (err: unknown) {
       toast.error(errorMessage(err));
     }
@@ -400,7 +414,7 @@ export function PluginDetailPage() {
     try {
       await savePluginConfig(getPluginId(plugin), configDraft);
       toast.success(t("page.open_platform.plugins.config_saved"));
-      await loadPlugin();
+      await refreshAfterMutation();
     } catch (err: unknown) {
       toast.error(errorMessage(err));
     } finally {
@@ -418,7 +432,7 @@ export function PluginDetailPage() {
         domainScope === "selected" ? selectedDomainIds : [],
       );
       toast.success(t("page.open_platform.plugins.domain_scope_saved"));
-      await loadPlugin();
+      await refreshAfterMutation();
     } catch (err: unknown) {
       toast.error(errorMessage(err));
     } finally {
@@ -439,7 +453,7 @@ export function PluginDetailPage() {
       toast.success(
         t("page.open_platform.plugins.rollback_succeeded", { version }),
       );
-      await Promise.all([loadPlugin(), loadPackages()]);
+      await refreshAfterMutation(true);
     } catch (err: unknown) {
       toast.error(errorMessage(err));
     } finally {
@@ -457,7 +471,7 @@ export function PluginDetailPage() {
     try {
       await restorePlugin(getPluginId(plugin));
       toast.success(t("page.open_platform.plugins.restore_succeeded"));
-      await loadPlugin();
+      await refreshAfterMutation();
     } catch (err: unknown) {
       toast.error(errorMessage(err));
     } finally {

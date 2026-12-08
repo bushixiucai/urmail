@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ColumnDef, type RowSelectionState } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
-import { HardDrive, KeyRound, Mail, Plus, Power, Trash2 } from "lucide-react";
+import { HardDrive, KeyRound, ListChecks, Mail, Plus, Power, Trash2 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import { useOptionalConsoleDomain } from "@/app/console-context";
 import { request } from "@/lib/api/client";
@@ -88,7 +88,17 @@ export function MailboxListPage() {
   );
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [page, setPage] = useState(1);
+  const [batchMode, setBatchMode] = useState(false);
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
+
+  const toggleBatchMode = () => {
+    if (batchMode) {
+      setRowSelection({});
+      setBatchMode(false);
+    } else {
+      setBatchMode(true);
+    }
+  };
 
   // Create dialog state
   const [createOpen, setCreateOpen] = useState(false);
@@ -264,6 +274,7 @@ export function MailboxListPage() {
       ),
     onSuccess: (res) => {
       setRowSelection({});
+      setBatchMode(false);
       setBatchQuotaIds(null);
       setBatchDeleteIds(null);
       toast.success(
@@ -510,6 +521,22 @@ export function MailboxListPage() {
         }}
         onRefresh={() => void refetch()}
         refreshing={isFetching}
+        actions={
+          canWrite ? (
+            <Button
+              type="button"
+              variant={batchMode ? "secondary" : "outline"}
+              size="sm"
+              className="h-8 shrink-0"
+              onClick={toggleBatchMode}
+            >
+              <ListChecks className="h-3.5 w-3.5 mr-1.5" />
+              {batchMode
+                ? t("console.batch.exit", { defaultValue: "退出批量" })
+                : t("console.batch.enter", { defaultValue: "批量选择" })}
+            </Button>
+          ) : undefined
+        }
         filters={
           <>
             {domains.length > 1 && (
@@ -576,7 +603,7 @@ export function MailboxListPage() {
         loading={isLoading}
         emptyIcon={<Mail className="h-5 w-5" />}
         emptyTitle={t("page.mailboxes.empty")}
-        enableRowSelection={canWrite}
+        enableRowSelection={canWrite && batchMode}
         rowSelection={rowSelection}
         onRowSelectionChange={setRowSelection}
         bulkActions={(selected) => {

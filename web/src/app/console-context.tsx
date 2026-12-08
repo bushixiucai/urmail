@@ -9,6 +9,7 @@ import {
 } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useOptionalAuth } from "@/app/auth-context";
+import { isPluginNeedsAttention } from "@/features/plugins/api";
 import { request } from "@/lib/api/client";
 import type { PaginatedResponse } from "@/lib/query/keys";
 
@@ -57,6 +58,10 @@ interface ConsolePluginItem {
   plugin_id?: string;
   enabled?: boolean;
   status?: string;
+  last_error?: string;
+  incompatible_reason?: unknown;
+  permission_diff?: unknown;
+  approved_by_operator?: boolean;
   console_menus?: RawConsoleMenuManifest[];
   manifest?: {
     id?: string;
@@ -155,7 +160,8 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     queryFn: async ({ signal }) => {
       try {
         return await request<
-          { updates?: Array<{ id?: string }> } | Array<{ id?: string }>
+          | { updates?: Array<{ id?: string; kind?: string }> }
+          | Array<{ id?: string; kind?: string }>
         >("/api/open/v1/plugins/catalog-updates", { signal });
       } catch {
         return [];
@@ -173,7 +179,7 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
       : [];
   }, [pluginsResponse]);
 
-  const updatesList = useMemo<Array<{ id?: string }>>(() => {
+  const updatesList = useMemo<Array<{ id?: string; kind?: string }>>(() => {
     if (Array.isArray(catalogUpdatesResponse)) return catalogUpdatesResponse;
     return Array.isArray(catalogUpdatesResponse?.updates)
       ? catalogUpdatesResponse.updates
@@ -181,18 +187,24 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
   }, [catalogUpdatesResponse]);
 
   const pluginAttentionCount = useMemo(() => {
+    const installedPluginIds = new Set<string>();
     const attentionIds = new Set<string>();
     for (const p of pluginsList) {
-      if (
-        p.status === "disabled_incompatible" ||
-        p.status === "pending_reapproval"
-      ) {
-        const pid = String(p.plugin_id ?? p.manifest?.id ?? p.id ?? "");
-        if (pid) attentionIds.add(pid);
+      const pid = String(p.plugin_id ?? p.manifest?.id ?? p.id ?? "");
+      if (!pid) continue;
+      installedPluginIds.add(pid);
+      if (isPluginNeedsAttention(p)) {
+        attentionIds.add(pid);
       }
     }
     for (const u of updatesList) {
-      if (u?.id) attentionIds.add(String(u.id));
+      if (
+        u?.id &&
+        (u.kind === "plugin" || !u.kind) &&
+        installedPluginIds.has(String(u.id))
+      ) {
+        attentionIds.add(String(u.id));
+      }
     }
     return attentionIds.size;
   }, [pluginsList, updatesList]);

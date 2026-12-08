@@ -292,6 +292,21 @@ describe("Console Primitives", () => {
       fireEvent.click(screen.getByRole("button", { name: "取消选择" }));
       expect(screen.queryByRole("button", { name: "批量操作" })).toBeNull();
     });
+
+    it("hides selection checkboxes when enableRowSelection is false", () => {
+      render(
+        <DataTable
+          columns={columns}
+          data={[
+            { id: "1", name: "alpha.example" },
+            { id: "2", name: "beta.example" },
+          ]}
+          getRowId={(row) => row.id}
+        />,
+      );
+
+      expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    });
   });
 
   describe("FilterBar", () => {
@@ -327,6 +342,29 @@ describe("Console Primitives", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "刷新" }));
       expect(onRefresh).toHaveBeenCalledTimes(1);
+    });
+
+    it("renders optional actions next to refresh button", () => {
+      const onAction = vi.fn();
+      const onRefresh = vi.fn();
+
+      render(
+        <FilterBar
+          onRefresh={onRefresh}
+          actions={
+            <button type="button" onClick={onAction}>
+              批量选择
+            </button>
+          }
+        />,
+      );
+
+      const actionBtn = screen.getByRole("button", { name: "批量选择" });
+      const refreshBtn = screen.getByRole("button", { name: "刷新" });
+      expect(actionBtn.parentElement).toBe(refreshBtn.parentElement);
+
+      fireEvent.click(actionBtn);
+      expect(onAction).toHaveBeenCalledTimes(1);
     });
   });
 

@@ -11,6 +11,7 @@ interface FilterBarProps {
   searchPlaceholder?: string;
   debounceMs?: number;
   filters?: ReactNode;
+  actions?: ReactNode;
   onRefresh?: () => void;
   refreshing?: boolean;
   onReset?: () => void;
@@ -24,6 +25,7 @@ export function FilterBar({
   searchPlaceholder,
   debounceMs = 250,
   filters,
+  actions,
   onRefresh,
   refreshing = false,
   onReset,
@@ -96,20 +98,28 @@ export function FilterBar({
         )}
       </div>
 
-      {onRefresh && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-8 shrink-0"
-          disabled={refreshing}
-          onClick={onRefresh}
-        >
-          <RefreshCw
-            className={cn("h-3.5 w-3.5 mr-1.5", refreshing && "animate-spin")}
-          />
-          {t("action.refresh", { defaultValue: "刷新" })}
-        </Button>
+      {(actions || onRefresh) && (
+        <div className="flex items-center gap-2 shrink-0">
+          {actions}
+          {onRefresh && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 shrink-0"
+              disabled={refreshing}
+              onClick={onRefresh}
+            >
+              <RefreshCw
+                className={cn(
+                  "h-3.5 w-3.5 mr-1.5",
+                  refreshing && "animate-spin",
+                )}
+              />
+              {t("action.refresh", { defaultValue: "刷新" })}
+            </Button>
+          )}
+        </div>
       )}
     </div>
   );

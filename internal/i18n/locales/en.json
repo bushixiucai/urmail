@@ -746,6 +746,8 @@
   "console.account.title": "Account & Security",
   "console.batch.delete_confirm": "Delete {{count}} selected items?",
   "console.batch.done": "Processed {{count}} items",
+  "console.batch.enter": "Batch select",
+  "console.batch.exit": "Done",
   "console.breadcrumb.aria": "Breadcrumb",
   "console.breadcrumb.detail": "Detail",
   "console.command.assets": "Matching Domains & Mailboxes",

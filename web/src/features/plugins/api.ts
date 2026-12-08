@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { request } from "@/lib/api/client";
 import {
   extractCatalogPluginEntries,
@@ -16,6 +17,37 @@ import {
   type TrustedPublisherRecord,
   type UpgradePreflightReport,
 } from "./types";
+
+export interface PluginAttentionFields {
+  last_error?: string;
+  incompatible_reason?: unknown;
+  permission_diff?: unknown;
+  status?: string;
+  approved_by_operator?: boolean;
+}
+
+export function isPluginNeedsAttention(p: PluginAttentionFields): boolean {
+  return Boolean(
+    p.last_error ||
+      p.incompatible_reason ||
+      p.permission_diff ||
+      p.status === "degraded" ||
+      p.status === "disabled_incompatible" ||
+      p.status === "pending_reapproval" ||
+      p.approved_by_operator === false,
+  );
+}
+
+export async function invalidateConsolePluginQueries(
+  queryClient: QueryClient,
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["console", "context-plugins"] }),
+    queryClient.invalidateQueries({
+      queryKey: ["console", "context-plugin-updates"],
+    }),
+  ]);
+}
 
 export async function listPlugins(): Promise<{
   plugins: ExtendedPluginRecord[];

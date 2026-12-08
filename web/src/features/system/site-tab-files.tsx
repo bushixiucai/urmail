@@ -12,6 +12,7 @@ import {
   FolderPlus,
   History,
   Image as ImageIcon,
+  ListChecks,
   Pencil,
   RefreshCw,
   RotateCcw,
@@ -91,7 +92,17 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
   const [entries, setEntries] = useState<SiteFSEntry[]>([]);
   const [siteFileCount, setSiteFileCount] = useState(0);
   const [siteTotalBytes, setSiteTotalBytes] = useState(0);
+  const [batchMode, setBatchMode] = useState(false);
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
+
+  const toggleBatchMode = () => {
+    if (batchMode) {
+      setSelectedPaths([]);
+      setBatchMode(false);
+    } else {
+      setBatchMode(true);
+    }
+  };
   const [loading, setLoading] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -288,12 +299,15 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
     }
   };
 
-  const handleDeletePaths = async (paths: string[]) => {
+  const handleDeletePaths = async (paths: string[], exitBatch = false) => {
     if (paths.length === 0) return;
     setErrorText(null);
     try {
       await fsDelete(siteId, paths);
       setFeedback(t("site_workbench.files_deleted", { count: paths.length }));
+      if (exitBatch) {
+        setBatchMode(false);
+      }
       await loadDir(currentDir);
     } catch (err) {
       setErrorText(errorMessage(err));
@@ -316,6 +330,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
         );
       }
       setTransferModal(null);
+      setBatchMode(false);
       await loadDir(currentDir);
     } catch (err) {
       setErrorText(errorMessage(err));
@@ -333,6 +348,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
     try {
       await fsCompress(siteId, selectedPaths, outPath);
       setCompressOpen(false);
+      setBatchMode(false);
       setFeedback(t("site_workbench.files_compressed", { path: outPath }));
       await loadDir(currentDir);
     } catch (err) {
@@ -461,6 +477,17 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
               {t("site_workbench.files_download_all")}
             </a>
             <Button
+              type="button"
+              variant={batchMode ? "secondary" : "outline"}
+              size="sm"
+              onClick={toggleBatchMode}
+            >
+              <ListChecks className="mr-1 h-3.5 w-3.5" />
+              {batchMode
+                ? t("console.batch.exit", { defaultValue: "退出批量" })
+                : t("console.batch.enter", { defaultValue: "批量选择" })}
+            </Button>
+            <Button
               variant="ghost"
               size="sm"
               disabled={loading}
@@ -498,7 +525,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
               })}
             </div>
 
-            {selectedPaths.length > 0 && (
+            {batchMode && selectedPaths.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
                 <Badge variant="secondary">
                   {t("site_workbench.files_selected_count", {
@@ -541,7 +568,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                 <Button
                   size="sm"
                   variant="destructive"
-                  onClick={() => void handleDeletePaths(selectedPaths)}
+                  onClick={() => void handleDeletePaths(selectedPaths, true)}
                 >
                   <Trash2 className="mr-1 h-3 w-3" />
                   {t("site_workbench.files_batch_delete")}
@@ -553,17 +580,19 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-10">
-                  <Checkbox
-                    checked={
-                      entries.length > 0 &&
-                      selectedPaths.length === entries.length
-                    }
-                    onCheckedChange={(v) =>
-                      setSelectedPaths(v ? entries.map((e) => e.path) : [])
-                    }
-                  />
-                </TableHead>
+                {batchMode && (
+                  <TableHead className="w-10">
+                    <Checkbox
+                      checked={
+                        entries.length > 0 &&
+                        selectedPaths.length === entries.length
+                      }
+                      onCheckedChange={(v) =>
+                        setSelectedPaths(v ? entries.map((e) => e.path) : [])
+                      }
+                    />
+                  </TableHead>
+                )}
                 <TableHead>{t("site_workbench.files_col_name")}</TableHead>
                 <TableHead>{t("site_workbench.files_col_size")}</TableHead>
                 <TableHead>{t("site_workbench.files_col_mtime")}</TableHead>
@@ -576,7 +605,7 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
               {entries.length === 0 ? (
                 <TableRow>
                   <TableCell
-                    colSpan={5}
+                    colSpan={batchMode ? 5 : 4}
                     className="py-8 text-center text-sm text-muted-foreground"
                   >
                     {t("site_workbench.files_empty")}
@@ -588,18 +617,20 @@ export function SiteTabFiles({ siteId, siteKey }: Props) {
                   const isZip = entry.name.toLowerCase().endsWith(".zip");
                   return (
                     <TableRow key={entry.path}>
-                      <TableCell>
-                        <Checkbox
-                          checked={checked}
-                          onCheckedChange={(v) =>
-                            setSelectedPaths((prev) =>
-                              v
-                                ? [...prev, entry.path]
-                                : prev.filter((p) => p !== entry.path),
-                            )
-                          }
-                        />
-                      </TableCell>
+                      {batchMode && (
+                        <TableCell>
+                          <Checkbox
+                            checked={checked}
+                            onCheckedChange={(v) =>
+                              setSelectedPaths((prev) =>
+                                v
+                                  ? [...prev, entry.path]
+                                  : prev.filter((p) => p !== entry.path),
+                              )
+                            }
+                          />
+                        </TableCell>
+                      )}
                       <TableCell>
                         <button
                           type="button"

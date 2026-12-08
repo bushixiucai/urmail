@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -26,6 +27,7 @@ import { cn } from "@/lib/utils";
 import { compareSemver } from "@/lib/semver";
 import { formatH23DateTime } from "@/lib/format-h23";
 import {
+  invalidateConsolePluginQueries,
   listCatalogEntriesWithMeta,
   listPlugins,
   syncAllCatalogSources,
@@ -41,6 +43,7 @@ import {
 
 export function PluginsCatalogPage() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const errorMessage = useApiErrorMessage();
   const errorMessageRef = useRef(errorMessage);
   errorMessageRef.current = errorMessage;
@@ -102,7 +105,10 @@ export function PluginsCatalogPage() {
           failed: res.failed,
         }),
       );
-      await loadAll();
+      await Promise.all([
+        loadAll(),
+        invalidateConsolePluginQueries(queryClient),
+      ]);
     } catch (err: unknown) {
       toast.error(errorMessage(err));
     } finally {
@@ -675,9 +681,12 @@ export function PluginsCatalogPage() {
         catalogEntry={pendingInstall}
         isUpgrade={pendingStatus?.isUpgrade}
         installedVersion={pendingStatus?.installedVer}
-        onSuccess={() => {
+        onSuccess={async () => {
           setPreviewEntry(null);
-          return loadAll();
+          await Promise.all([
+            loadAll(),
+            invalidateConsolePluginQueries(queryClient),
+          ]);
         }}
       />
     </div>

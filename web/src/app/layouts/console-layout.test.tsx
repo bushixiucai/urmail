@@ -297,7 +297,15 @@ describe("ConsoleLayout", () => {
       }
       if (url === "/api/open/v1/plugins/catalog-updates") {
         return {
-          updates: [{ id: "urmail-ai", release: { version: "1.2.0" } }],
+          updates: [
+            { id: "urmail-ai", kind: "plugin", release: { version: "1.2.0" } },
+            { id: "frost", kind: "theme", release: { version: "2.0.0" } },
+            {
+              id: "uninstalled-plugin",
+              kind: "plugin",
+              release: { version: "1.0.0" },
+            },
+          ],
         };
       }
       return {};
@@ -311,6 +319,65 @@ describe("ConsoleLayout", () => {
       expect(screen.getByLabelText("2 项插件待处理")).toBeTruthy();
     });
     expect(screen.queryByText("plugins.urmail_ai.secret")).toBeNull();
+  });
+
+  it("ignores theme and uninstalled updates in pluginAttentionCount and counts degraded/error/unapproved plugins", async () => {
+    authState.admin = {
+      role_preset: "super_admin",
+      is_super_admin: true,
+      permissions: [],
+      domain_scope: "all",
+      allowed_domain_ids: [],
+    };
+
+    vi.mocked(request).mockImplementation(async (url: string) => {
+      if (url === "/api/open/v1/plugins") {
+        return {
+          plugins: [
+            {
+              id: "healthy-plugin",
+              enabled: true,
+              status: "running",
+              approved_by_operator: true,
+            },
+            {
+              id: "degraded-plugin",
+              enabled: true,
+              status: "degraded",
+            },
+            {
+              id: "errored-plugin",
+              enabled: true,
+              status: "running",
+              last_error: "hook timeout",
+            },
+            {
+              id: "unapproved-plugin",
+              enabled: false,
+              status: "stopped",
+              approved_by_operator: false,
+            },
+          ],
+        };
+      }
+      if (url === "/api/open/v1/plugins/catalog-updates") {
+        return {
+          updates: [
+            { id: "frost", kind: "theme", release: { version: "1.1.0" } },
+            { id: "not-installed", kind: "plugin", release: { version: "1.0.0" } },
+            // Already counted via degraded-plugin above; must not double-count
+            { id: "degraded-plugin", kind: "plugin", release: { version: "2.0.0" } },
+          ],
+        };
+      }
+      return {};
+    });
+
+    renderConsole("/console/plugins");
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("3 项插件待处理")).toBeTruthy();
+    });
   });
 
   it("renders system health indicator and global domain selector when domains load", async () => {
