@@ -126,7 +126,7 @@ func (h *ThemeServeHandler) ServeWebmailAppTheme(c *gin.Context, next gin.Handle
 	}
 
 	reqPath := c.Request.URL.Path
-	if !isWebmailServePath(reqPath) {
+	if !isWorkspaceThemeServePath(reqPath) {
 		callNext(false)
 		return
 	}
@@ -135,7 +135,7 @@ func (h *ThemeServeHandler) ServeWebmailAppTheme(c *gin.Context, next gin.Handle
 		return
 	}
 
-	subPath := strings.TrimPrefix(strings.TrimPrefix(reqPath, "/webmail"), "/")
+	subPath := strings.TrimPrefix(strings.TrimPrefix(reqPath, "/workspace"), "/")
 	if hasPluginUIPathTraversal(subPath) || hasPluginUIPathTraversal(c.Request.URL.RawPath) || hasPluginUIPathTraversal(c.Request.RequestURI) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PATH", "message": "error.INVALID_PATH"}})
 		return
@@ -332,11 +332,11 @@ func (h *ThemeServeHandler) CreatePreviewSession(c *gin.Context) {
 		return
 	}
 
-	//nolint:gosec // G124: Secure tracks request TLS; cookie is HttpOnly, SameSite=Lax, and scoped to /webmail.
+	//nolint:gosec // G124: Secure tracks request TLS; cookie is HttpOnly, SameSite=Lax, and scoped to /workspace.
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     ThemePreviewCookieName,
 		Value:    cookieVal,
-		Path:     "/webmail",
+		Path:     "/workspace",
 		MaxAge:   int(themePreviewTTL.Seconds()),
 		Secure:   middleware.IsHTTPSRequest(c),
 		HttpOnly: true,
@@ -346,7 +346,7 @@ func (h *ThemeServeHandler) CreatePreviewSession(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"theme_id":    themeID,
 		"theme_type":  themeType,
-		"preview_url": "/webmail/",
+		"preview_url": "/workspace/?preview_theme=" + themeID,
 		"expires_at":  expiresAt.UTC().Format(time.RFC3339),
 	})
 }
@@ -434,8 +434,14 @@ func resolveActiveThemeAssignment(ctx context.Context, tStore theme.Store, domai
 	return theme.ThemeAssignmentRecord{}, false, err
 }
 
-func isWebmailServePath(p string) bool {
-	return p == "/webmail" || strings.HasPrefix(p, "/webmail/")
+func isWorkspaceThemeServePath(p string) bool {
+	if strings.HasPrefix(p, "/console") ||
+		strings.HasPrefix(p, "/login") ||
+		strings.HasPrefix(p, "/api/") ||
+		strings.HasPrefix(p, "/_plugin-ui/") {
+		return false
+	}
+	return p == "/workspace" || strings.HasPrefix(p, "/workspace/")
 }
 
 func themeETagMatches(header, etag string) bool {

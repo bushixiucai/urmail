@@ -7,6 +7,7 @@ import type {
   AppearanceSettingsResponse,
   AppearanceThemeSummary,
   CatalogEntryRecord,
+  SaveAppearanceDraftResponse,
   SiteIdentity,
   ThemeOptionsPayload,
 } from "./types";
@@ -47,11 +48,17 @@ export async function saveAppearanceDraft(payload: {
   options_draft?: ThemeOptionsPayload;
   user_choice_enabled?: boolean;
   user_choice_theme_ids?: string[];
-}): Promise<AppearanceSettingsRecord> {
-  return request("/api/v1/console/appearance/draft", {
+}): Promise<SaveAppearanceDraftResponse> {
+  const res = await request<
+    SaveAppearanceDraftResponse | AppearanceSettingsRecord
+  >("/api/v1/console/appearance/draft", {
     method: "PUT",
     body: payload,
   });
+  if (res && typeof res === "object" && "settings" in res && res.settings) {
+    return res;
+  }
+  return { settings: res as AppearanceSettingsRecord };
 }
 
 export async function publishAppearance(payload: {
@@ -124,13 +131,35 @@ export async function listCatalogThemes(): Promise<
   });
 }
 
-export async function installThemeFromCatalog(payload: {
-  id: string;
-  version?: string;
-  source_id?: number | string;
-}): Promise<unknown> {
+export async function installThemeFromCatalog(
+  payload: {
+    id: string;
+    version?: string;
+    source_id?: number | string;
+  },
+  stepUpToken?: string,
+): Promise<unknown> {
   return request("/api/open/v1/themes/install-from-catalog", {
     method: "POST",
+    ...(stepUpToken ? { headers: { "X-UrMail-Step-Up": stepUpToken } } : {}),
     body: payload,
   });
+}
+
+export async function upgradeThemeFromCatalog(
+  payload: {
+    id: string;
+    version?: string;
+    source_id?: number | string;
+  },
+  stepUpToken?: string,
+): Promise<unknown> {
+  return request(
+    `/api/open/v1/themes/${encodeURIComponent(payload.id)}/upgrade-from-catalog`,
+    {
+      method: "POST",
+      ...(stepUpToken ? { headers: { "X-UrMail-Step-Up": stepUpToken } } : {}),
+      body: payload,
+    },
+  );
 }

@@ -250,6 +250,16 @@ func (s *PGStore) PublishAppearance(ctx context.Context, scope string, domainID 
 		return AppearanceSettingsRecord{}, err
 	}
 
+	if rec.ThemeID != "" {
+		if _, err := tx.Exec(ctx,
+			`UPDATE integration.themes
+			 SET status = 'running', updated_at = now()
+			 WHERE id = $1`,
+			rec.ThemeID); err != nil {
+			return AppearanceSettingsRecord{}, err
+		}
+	}
+
 	// Promote all theme_options drafts for this scope/domain.
 	if scope == ScopePlatform {
 		if _, err := tx.Exec(ctx,

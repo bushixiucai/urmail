@@ -681,6 +681,43 @@ describe("LoginPage Telegram Push MFA", () => {
     expect(await screen.findByText("Welcome to Acme Mail")).toBeTruthy();
   });
 
+  it("handles object login_tagline, login_background.value, and identity fields without crashing", async () => {
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === "/api/v1/themes/public/login-skin") {
+        return new Response(
+          JSON.stringify({
+            login_tagline: { "zh-CN": "欢迎使用团队工作台", en: "Welcome Team" },
+            login_background: {
+              type: "image",
+              value: "/api/v1/appearance/assets/bg.png",
+            },
+            identity: {
+              site_name: "Team Mail",
+              primary_color_light: "#0f766e",
+              primary_color_dark: "#14b8a6",
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    const { container } = render(
+      <MemoryRouter>
+        <LoginPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("欢迎使用团队工作台")).toBeTruthy();
+    expect(screen.getByText("Team Mail")).toBeTruthy();
+    const shell = container.querySelector(".vellum-shell") as HTMLElement;
+    expect(shell.style.backgroundImage).toContain(
+      "/api/v1/appearance/assets/bg.png",
+    );
+  });
+
   it("supports safe ?next=/workspace/* and /webmail/oauth/authorize* and rejects external URLs", async () => {
     const fetcher = vi.fn(async (url: string) => {
       if (url === "/api/v1/auth/unified-login") {

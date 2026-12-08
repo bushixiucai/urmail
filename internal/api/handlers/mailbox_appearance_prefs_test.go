@@ -448,4 +448,22 @@ func TestGetMailboxBootstrap_AppliesUserSelectedSkin(t *testing.T) {
 	if body.UserPreferences.ThemeID != "sunset-skin" || body.UserPreferences.Density != "comfortable" {
 		t.Fatalf("unexpected user_preferences: %+v", body.UserPreferences)
 	}
+
+	// Verify split_mode: "none" is accepted and persisted.
+	noneReq := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/v1/mailbox/preferences/appearance", strings.NewReader(`{"split_mode":"none"}`))
+	noneReq.Header.Set("Content-Type", "application/json")
+	noneRec := httptest.NewRecorder()
+	r.ServeHTTP(noneRec, noneReq)
+	if noneRec.Code != http.StatusOK {
+		t.Fatalf("PUT split_mode=none = %d: %s", noneRec.Code, noneRec.Body.String())
+	}
+	var noneResp struct {
+		Preferences theme.UserAppearancePrefs `json:"preferences"`
+	}
+	if err := json.Unmarshal(noneRec.Body.Bytes(), &noneResp); err != nil {
+		t.Fatalf("unmarshal split_mode=none: %v", err)
+	}
+	if noneResp.Preferences.SplitMode != "none" {
+		t.Fatalf("expected split_mode=none, got %q", noneResp.Preferences.SplitMode)
+	}
 }

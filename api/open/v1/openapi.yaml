@@ -1520,6 +1520,21 @@ paths:
         "200":
           description: Plugin upgraded from catalog
 
+  /themes/{id}/upgrade-from-catalog:
+    post:
+      operationId: upgradeThemeFromCatalog
+      summary: Download and install a compatible theme update from catalog or bundled packages (platform admin)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Theme upgraded from catalog
+
   /plugins/{id}/domain-scope:
     put:
       operationId: setPluginDomainScope

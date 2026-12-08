@@ -120,6 +120,13 @@ export interface AppearanceSettingsResponse {
     identity: SiteIdentity;
     options: ThemeOptionsPayload;
   };
+  tokens?: Record<string, unknown>;
+  theme_tokens?: Record<string, unknown>;
+}
+
+export interface SaveAppearanceDraftResponse {
+  settings: AppearanceSettingsRecord;
+  theme_options?: ThemeOptionsRecord;
 }
 
 export interface AppearanceAssetUploadResult {

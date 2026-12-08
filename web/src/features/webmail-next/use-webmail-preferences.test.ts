@@ -152,4 +152,35 @@ describe("useWebmailPreferences", () => {
     expect(result.current.selectedThemeId).toBe("sunset-skin");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("unwraps data.preferences from GET /api/v1/mailbox/preferences/appearance on mount", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        preferences: {
+          theme_id: "frost",
+          density: "comfortable",
+          split_mode: "horizontal",
+          mail_paper_light: false,
+        },
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(mailboxApi, "getMailboxToken").mockReturnValue("tok-mount");
+
+    const { result } = renderHook(
+      () => useWebmailPreferences({ fetchOnMount: true }),
+      { wrapper },
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(result.current.selectedThemeId).toBe("frost");
+    expect(result.current.density).toBe("comfortable");
+    expect(result.current.splitMode).toBe("horizontal");
+    expect(result.current.mailPaperLight).toBe(false);
+  });
 });

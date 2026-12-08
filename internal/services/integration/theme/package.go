@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -301,6 +302,8 @@ func validateTokensJSON(raw []byte) error {
 	return err
 }
 
+var forbiddenSVGPattern = regexp.MustCompile(`(?i)(on[a-z]+\s*=|<foreignobject|javascript:|<iframe|<embed|<object|<animate)`)
+
 func validateSkinDistFile(rel string, data []byte) error {
 	ext := strings.ToLower(path.Ext(rel))
 	switch ext {
@@ -309,6 +312,9 @@ func validateSkinDistFile(rel string, data []byte) error {
 	}
 	if bytes.Contains(bytes.ToLower(data), []byte("<script")) {
 		return fmt.Errorf("%w: <script> tag found in %q", ErrSkinScriptForbidden, rel)
+	}
+	if ext == ".svg" && forbiddenSVGPattern.Match(data) {
+		return fmt.Errorf("%w: forbidden active content in SVG %q", ErrSkinScriptForbidden, rel)
 	}
 	if _, ok := allowedSkinAssetExts[ext]; !ok {
 		return fmt.Errorf("%w: skin dist/ file %q has disallowed extension %q (only CSS/image/font assets allowed)", ErrInvalidPackage, rel, ext)

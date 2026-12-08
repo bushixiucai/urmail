@@ -143,7 +143,7 @@ export function ThemeDetailDrawer({
         { method: "POST" },
       );
       window.open(
-        `/workspace/mail?preview_theme=${encodeURIComponent(theme.id)}`,
+        `/workspace/?preview_theme=${encodeURIComponent(theme.id)}`,
         "_blank",
         "noopener",
       );

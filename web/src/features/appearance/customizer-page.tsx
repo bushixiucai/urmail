@@ -59,6 +59,7 @@ import {
   DEFAULT_PRIMARY_COLOR_DARK,
   DEFAULT_PRIMARY_COLOR_LIGHT,
   type AppearanceScope,
+  AppearanceSettingsRecord,
   AppearanceSettingsResponse,
   AppearanceThemeSummary,
   ColorModeDefault,
@@ -322,7 +323,11 @@ export function CustomizerPage() {
       setLoading(true);
       setLoadError(null);
       try {
-        const res = await getAppearanceSettings(targetScope, domainId);
+        const res = await getAppearanceSettings(
+          targetScope,
+          domainId,
+          themeQueryParam || undefined,
+        );
         setSettingsRes(res);
         const serverThemeId =
           res.settings.draft_theme_id ||
@@ -337,6 +342,17 @@ export function CustomizerPage() {
         setOptionsDraft(
           res.theme_options.options_draft ?? res.theme_options.options ?? {},
         );
+        const loadedTokens = res.tokens ?? res.theme_tokens;
+        if (
+          loadedTokens &&
+          typeof loadedTokens === "object" &&
+          !Array.isArray(loadedTokens)
+        ) {
+          setThemeTokensById((prev) => ({
+            ...prev,
+            [activeThemeId]: loadedTokens,
+          }));
+        }
         setUserChoiceEnabled(Boolean(res.settings.user_choice_enabled));
         setUserChoiceThemeIds(res.settings.user_choice_theme_ids ?? []);
         setIsDirty(
@@ -373,39 +389,54 @@ export function CustomizerPage() {
       : undefined;
   }, [selectedTheme]);
 
-  useEffect(() => {
-    if (!draftThemeId || draftThemeId === "builtin-vellum") return;
-    if (inlineThemeTokens || themeTokensById[draftThemeId]) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const res = await request<{
-          theme?: { tokens?: Record<string, unknown> };
-        }>(
-          `/api/v1/mailbox/theme/bootstrap?preview_theme=${encodeURIComponent(draftThemeId)}`,
-          { cache: "no-store" },
-        );
-        if (
-          !cancelled &&
-          res?.theme?.tokens &&
-          typeof res.theme.tokens === "object" &&
-          !Array.isArray(res.theme.tokens)
-        ) {
-          setThemeTokensById((prev) => ({
-            ...prev,
-            [draftThemeId]: res.theme!.tokens!,
-          }));
-        }
-      } catch {
-        // Ignore if mailbox preview bootstrap is unavailable
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [draftThemeId, inlineThemeTokens, themeTokensById]);
-
   const activeThemeTokens = inlineThemeTokens ?? themeTokensById[draftThemeId];
+
+  const handleThemeChange = async (nextThemeId: string) => {
+    setDraftThemeId(nextThemeId);
+    setIsDirty(true);
+    if (scope === "domain" && !selectedDomainId) return;
+    try {
+      const res = await getAppearanceSettings(
+        scope,
+        selectedDomainId,
+        nextThemeId,
+      );
+      setOptionsDraft(
+        res.theme_options?.options_draft ??
+          res.theme_options?.options ??
+          res.effective?.options ??
+          {},
+      );
+      setSettingsRes((prev) =>
+        prev
+          ? {
+              ...prev,
+              theme_options: res.theme_options,
+              platform_options: res.platform_options,
+            }
+          : res,
+      );
+      const loadedTokens = res.tokens ?? res.theme_tokens;
+      if (
+        loadedTokens &&
+        typeof loadedTokens === "object" &&
+        !Array.isArray(loadedTokens)
+      ) {
+        setThemeTokensById((prev) => ({
+          ...prev,
+          [nextThemeId]: loadedTokens,
+        }));
+      }
+    } catch (err) {
+      toast({
+        variant: "destructive",
+        title: t("appearance.customizer.load_theme_failed", {
+          defaultValue: "Failed to load theme options",
+        }),
+        description: errorMessage(err),
+      });
+    }
+  };
 
   const skinThemes = useMemo(
     () => themes.filter((item) => item.theme_type === "skin"),
@@ -549,7 +580,7 @@ export function CustomizerPage() {
   const handleSaveDraft = async (): Promise<number | undefined> => {
     setSaving(true);
     try {
-      const saved = await saveAppearanceDraft({
+      const savedRes = await saveAppearanceDraft({
         scope,
         domain_id: scope === "domain" ? selectedDomainId : null,
         theme_id: draftThemeId,
@@ -558,12 +589,26 @@ export function CustomizerPage() {
         user_choice_enabled: userChoiceEnabled,
         user_choice_theme_ids: userChoiceThemeIds,
       });
+      const savedSettings =
+        savedRes &&
+        typeof savedRes === "object" &&
+        "settings" in savedRes &&
+        savedRes.settings
+          ? savedRes.settings
+          : (savedRes as unknown as AppearanceSettingsRecord);
+      const savedThemeOptions =
+        savedRes && typeof savedRes === "object" && "theme_options" in savedRes
+          ? savedRes.theme_options
+          : undefined;
       setIsDirty(false);
       setSettingsRes((prev) =>
         prev
           ? {
               ...prev,
-              settings: saved,
+              settings: savedSettings,
+              ...(savedThemeOptions
+                ? { theme_options: savedThemeOptions }
+                : {}),
             }
           : prev,
       );
@@ -573,7 +618,7 @@ export function CustomizerPage() {
           defaultValue: "Draft saved",
         }),
       });
-      return saved.revision;
+      return savedSettings.revision;
     } catch (err) {
       toast({
         variant: "destructive",
@@ -1013,6 +1058,21 @@ export function CustomizerPage() {
                       updateIdentityField("primary_color_light", e.target.value)
                     }
                   />
+                  {Boolean(identityDraft.primary_color_light) && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-9 px-2 text-xs text-muted-foreground shrink-0"
+                      onClick={() =>
+                        updateIdentityField("primary_color_light", "")
+                      }
+                    >
+                      {t("appearance.customizer.reset_to_theme_default", {
+                        defaultValue: "Reset to theme default",
+                      })}
+                    </Button>
+                  )}
                 </div>
               </div>
 
@@ -1080,6 +1140,21 @@ export function CustomizerPage() {
                       updateIdentityField("primary_color_dark", e.target.value)
                     }
                   />
+                  {Boolean(identityDraft.primary_color_dark) && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-9 px-2 text-xs text-muted-foreground shrink-0"
+                      onClick={() =>
+                        updateIdentityField("primary_color_dark", "")
+                      }
+                    >
+                      {t("appearance.customizer.reset_to_theme_default", {
+                        defaultValue: "Reset to theme default",
+                      })}
+                    </Button>
+                  )}
                 </div>
               </div>
 
@@ -1222,8 +1297,7 @@ export function CustomizerPage() {
                 <Select
                   value={draftThemeId}
                   onValueChange={(val) => {
-                    setDraftThemeId(val);
-                    setIsDirty(true);
+                    void handleThemeChange(val);
                   }}
                 >
                   <SelectTrigger

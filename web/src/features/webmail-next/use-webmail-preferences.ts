@@ -5,6 +5,7 @@ import {
   getMailboxAddress,
   getMailboxToken,
 } from "@/features/webmail/mailbox-api";
+import { getCSRFToken } from "@/lib/api/client";
 import type { DensityMode, SplitViewMode } from "./types";
 
 export type VellumThemeMode = ThemeMode;
@@ -99,6 +100,10 @@ function buildAuthHeaders(jsonBody = false): Record<string, string> {
   const token = getMailboxToken();
   if (token) {
     headers.Authorization = `Bearer ${token}`;
+  }
+  const csrf = getCSRFToken();
+  if (csrf) {
+    headers["X-CSRF-Token"] = csrf;
   }
   return headers;
 }
@@ -260,9 +265,19 @@ export function useWebmailPreferences(options?: UseWebmailPreferencesOptions) {
     })
       .then(async (res) => {
         if (!res || !res.ok || cancelled) return;
-        const data = (await res.json()) as UserAppearanceSyncPayload | null;
-        if (!cancelled && data) {
-          hydrateFromServer(data);
+        const data = (await res.json()) as
+          | UserAppearanceSyncPayload
+          | { preferences?: UserAppearanceSyncPayload | null }
+          | null;
+        if (!cancelled && data && typeof data === "object") {
+          const prefs: UserAppearanceSyncPayload | null | undefined =
+            "preferences" in data
+              ? (data as { preferences?: UserAppearanceSyncPayload | null })
+                  .preferences
+              : (data as UserAppearanceSyncPayload);
+          if (prefs) {
+            hydrateFromServer(prefs);
+          }
         }
       })
       .catch(() => {

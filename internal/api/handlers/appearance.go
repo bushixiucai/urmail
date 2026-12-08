@@ -240,6 +240,9 @@ func (h *AppearanceHandler) GetSettings(c *gin.Context) {
 	if scope == theme.ScopeDomain {
 		targetThemeID = effectiveSettingsThemeID(settings, platformThemeID)
 	}
+	if requestedThemeID := strings.TrimSpace(c.Query("theme_id")); requestedThemeID != "" {
+		targetThemeID = requestedThemeID
+	}
 
 	platformOptions, err := aStore.GetThemeOptions(ctx, theme.ScopePlatform, nil, targetThemeID)
 	if err != nil {
@@ -255,15 +258,21 @@ func (h *AppearanceHandler) GetSettings(c *gin.Context) {
 		}
 	}
 
-	var baseOpts theme.ThemeOptionsPayload
+	var builtinOpts, manifestOpts theme.ThemeOptionsPayload
 	if b, ok := theme.GetBuiltinTheme(targetThemeID); ok && len(b.DefaultOptions) > 0 {
-		_ = json.Unmarshal(b.DefaultOptions, &baseOpts)
+		_ = json.Unmarshal(b.DefaultOptions, &builtinOpts)
 	}
+	tSvc, tStore := h.themeServiceAndStore()
+	if rec, lookupErr := h.lookupTheme(ctx, tSvc, tStore, targetThemeID); lookupErr == nil {
+		manifestOpts = rec.Manifest.DefaultOptionsPayload()
+	}
+	resolvedTokens := resolveThemeTokensJSON(ctx, tSvc, tStore, targetThemeID)
+
 	effIdentity := platformBaseline.Identity
-	effOptions := theme.MergeThemeOptions(baseOpts, platformOptions.Options)
+	effOptions := theme.MergeThemeOptions(builtinOpts, manifestOpts, platformOptions.Options)
 	if scope == theme.ScopeDomain {
 		effIdentity = theme.MergeSiteIdentity(platformBaseline.Identity, settings.Identity)
-		effOptions = theme.MergeThemeOptions(baseOpts, platformOptions.Options, themeOptions.Options)
+		effOptions = theme.MergeThemeOptions(builtinOpts, manifestOpts, platformOptions.Options, themeOptions.Options)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -271,12 +280,35 @@ func (h *AppearanceHandler) GetSettings(c *gin.Context) {
 		"platform_baseline": platformBaseline,
 		"theme_options":     themeOptions,
 		"platform_options":  platformOptions,
+		"tokens":            resolvedTokens,
 		"effective": gin.H{
 			"theme_id": targetThemeID,
 			"identity": effIdentity,
 			"options":  effOptions,
+			"tokens":   resolvedTokens,
 		},
 	})
+}
+
+func resolveThemeTokensJSON(ctx context.Context, tSvc *theme.Service, tStore theme.Store, themeID string) json.RawMessage {
+	if b, ok := theme.GetBuiltinTheme(themeID); ok {
+		return theme.NormalizeThemeTokensJSON(b.TokensJSON)
+	}
+	if tSvc != nil {
+		if resolved, err := tSvc.ResolveThemeForDomain(ctx, 0, false); err == nil && resolved.ID == themeID && len(resolved.Tokens) > 0 {
+			return theme.NormalizeThemeTokensJSON(resolved.Tokens)
+		}
+	}
+	if tStore != nil {
+		if rec, err := tStore.GetTheme(ctx, themeID); err == nil && !rec.IsBuiltin && rec.ActiveVersion != "" {
+			if pkg, pkgErr := tStore.GetThemePackage(ctx, rec.ID, rec.ActiveVersion); pkgErr == nil && len(pkg.PackageBytes) > 0 {
+				if unpacked, unpackErr := theme.UnpackThemeArchive(pkg.PackageBytes); unpackErr == nil && len(unpacked.TokensJSON) > 0 {
+					return theme.NormalizeThemeTokensJSON(unpacked.TokensJSON)
+				}
+			}
+		}
+	}
+	return theme.NormalizeThemeTokensJSON(nil)
 }
 
 func effectiveSettingsThemeID(rec theme.AppearanceSettingsRecord, fallback string) string {

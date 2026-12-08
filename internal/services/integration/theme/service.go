@@ -105,11 +105,26 @@ type TrustedPublisherRecord struct {
 	RevokedAt    *time.Time `json:"revoked_at,omitempty"`
 }
 
-// BootReconcileResult summarizes actions taken by ReconcileBootCompatibility.
+// CompatReconcileHooks provides optional callbacks for alerting and audit logging
+// during theme boot compatibility reconciliation.
+type CompatReconcileHooks interface {
+	UpsertAlert(ctx context.Context, alertKey, severity, summary string, details any) error
+	ResolveAlert(ctx context.Context, alertKey string) error
+	WriteAuditLog(ctx context.Context, action, targetID string, details any) error
+}
+
+// CompatAutoUpdateHooks is an optional extension of CompatReconcileHooks that
+// fetches compatible updates for themes with auto_update enabled during boot reconciliation.
+type CompatAutoUpdateHooks interface {
+	FindAndFetchCompatibleUpdate(ctx context.Context, t ThemeRecord, core contracts.CoreContracts) (archiveBytes []byte, newVersion string, found bool, err error)
+}
+
+// BootReconcileResult summarizes actions taken by ReconcileBootCompatibility / ReconcileThemes.
 type BootReconcileResult struct {
 	CheckedCount int      `json:"checked_count"`
 	DisabledIDs  []string `json:"disabled_ids,omitempty"`
 	RestoredIDs  []string `json:"restored_ids,omitempty"`
+	AutoUpgraded []string `json:"auto_upgraded,omitempty"`
 }
 
 // Store abstracts persistence for themes, versioned packages, assignments, and trusted publishers.
@@ -173,11 +188,17 @@ func BuiltinVellumManifest() ThemeManifest {
 		Description:   "Built-in urMail Vellum webmail theme",
 		License:       "AGPL-3.0",
 		Compatibility: &ThemeCompatibilityManifest{
-			WebmailAPI:    "^1.0.0",
+			WebmailAPI:    "^1.1.0",
 			ThemeSDK:      "^1.0.0",
 			UrmailVersion: "*",
 		},
 		SupportedUISlots: []string{
+			"workspace.app@1",
+			"workspace.sidebar.nav@1",
+			"workspace.mail.message.toolbar@1",
+			"workspace.mail.message.banner@1",
+			"workspace.mail.compose.toolbar@1",
+			"workspace.settings.nav@1",
 			"webmail.sidebar.nav@1",
 			"webmail.message.toolbar@1",
 			"webmail.message.banner@1",
@@ -275,6 +296,10 @@ func (s *Service) InstallPackage(ctx context.Context, archiveBytes []byte, allow
 	if s == nil || s.store == nil {
 		return ThemePackageRecord{}, ErrNilStore
 	}
+	return s.installPackageWithCore(ctx, archiveBytes, allowUnsigned, s.CoreContracts())
+}
+
+func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byte, allowUnsigned bool, core contracts.CoreContracts) (ThemePackageRecord, error) {
 	pkg, err := UnpackThemeArchive(archiveBytes)
 	if err != nil {
 		return ThemePackageRecord{}, err
@@ -297,7 +322,6 @@ func (s *Service) InstallPackage(ctx context.Context, archiveBytes []byte, allow
 		}
 	}
 
-	core := s.CoreContracts()
 	report := evaluateThemeCompat(core, pkg.Manifest)
 	if !report.Compatible {
 		return ThemePackageRecord{}, &ThemeCompatibilityError{
@@ -546,6 +570,11 @@ func (s *Service) buildResolvedTheme(ctx context.Context, rec ThemeRecord, fallb
 			}
 		}
 	}
+	if len(defaultOptions) == 0 && len(rec.Manifest.DefaultOptions) > 0 {
+		if raw, err := json.Marshal(rec.Manifest.DefaultOptions); err == nil {
+			defaultOptions = raw
+		}
+	}
 
 	cfg := json.RawMessage(`{}`)
 	if trimmed := bytes.TrimSpace([]byte(rec.ConfigEncrypted)); len(trimmed) > 0 {
@@ -573,15 +602,21 @@ func (s *Service) buildResolvedTheme(ctx context.Context, rec ThemeRecord, fallb
 	}
 }
 
-// ReconcileBootCompatibility implements Check 2 for themes:
-//   - Evaluates active/assigned themes against core; incompatible ones are marked
-//     status='disabled_incompatible', was_active_before_incompat=true, and
-//     incompatible_reason=<json>, while any assignments pointing to them fall
-//     back to builtin-vellum.
+// ReconcileBootCompatibility implements Check 2 for themes without external hooks.
+func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts.CoreContracts) (BootReconcileResult, error) {
+	return s.ReconcileThemes(ctx, core, nil)
+}
+
+// ReconcileThemes implements Check 2 for themes with optional alert/audit/auto-update hooks:
+//   - Evaluates active/assigned themes against core; if auto_update is enabled and a
+//     compatible update without permission/capability expansion is available, upgrades in place.
+//   - Otherwise incompatible active/assigned themes are marked status='disabled_incompatible',
+//     was_active_before_incompat=true, and incompatible_reason=<json>, while assignments
+//     fall back to builtin-vellum, emitting an operational alert and audit log.
 //   - On core downgrade/rollback, themes with status='disabled_incompatible' and
 //     was_active_before_incompat=true that become compatible again are restored
 //     to status='running' with was_active_before_incompat=false.
-func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts.CoreContracts) (BootReconcileResult, error) {
+func (s *Service) ReconcileThemes(ctx context.Context, core contracts.CoreContracts, hooks CompatReconcileHooks) (BootReconcileResult, error) {
 	if s == nil || s.store == nil {
 		return BootReconcileResult{}, ErrNilStore
 	}
@@ -615,6 +650,31 @@ func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts
 		report := evaluateThemeCompat(core, t.Manifest)
 
 		if isActiveOrAssigned && !report.Compatible {
+			if t.AutoUpdate && hooks != nil {
+				if auHooks, ok := hooks.(CompatAutoUpdateHooks); ok {
+					archiveBytes, newVersion, found, fetchErr := auHooks.FindAndFetchCompatibleUpdate(ctx, t, core)
+					if fetchErr == nil && found && len(archiveBytes) > 0 {
+						if unpacked, unpackErr := UnpackThemeArchive(archiveBytes); unpackErr == nil &&
+							!themeHasCapabilityOrPermissionExpansion(t.Manifest, unpacked.Manifest) {
+							if _, instErr := s.installPackageWithCore(ctx, archiveBytes, false, core); instErr == nil {
+								if _, stateErr := s.store.SetThemeCompatState(
+									ctx, t.ID, StatusRunning, nil, core.UrmailVersion, false,
+								); stateErr == nil {
+									res.AutoUpgraded = append(res.AutoUpgraded, t.ID)
+									_ = hooks.ResolveAlert(ctx, "theme_incompatible:"+t.ID)
+									_ = hooks.WriteAuditLog(ctx, "theme.auto_upgraded", t.ID, map[string]any{
+										"from_version": t.ActiveVersion,
+										"to_version":   newVersion,
+										"core_version": core.UrmailVersion,
+									})
+									continue
+								}
+							}
+						}
+					}
+				}
+			}
+
 			repCopy := report
 			if _, err := s.store.SetThemeCompatState(
 				ctx,
@@ -632,6 +692,17 @@ func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts
 				}
 			}
 			res.DisabledIDs = append(res.DisabledIDs, t.ID)
+			if hooks != nil {
+				_ = hooks.UpsertAlert(ctx, "theme_incompatible:"+t.ID, "warning",
+					fmt.Sprintf("Theme %s (%s) disabled: incompatible with core %s", t.ID, t.ActiveVersion, core.UrmailVersion),
+					report,
+				)
+				_ = hooks.WriteAuditLog(ctx, "theme.auto_disabled_incompatible", t.ID, map[string]any{
+					"version":          t.ActiveVersion,
+					"core_version":     core.UrmailVersion,
+					"failed_contracts": report.FailedContracts,
+				})
+			}
 			continue
 		}
 
@@ -647,6 +718,13 @@ func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts
 				return res, err
 			}
 			res.RestoredIDs = append(res.RestoredIDs, t.ID)
+			if hooks != nil {
+				_ = hooks.ResolveAlert(ctx, "theme_incompatible:"+t.ID)
+				_ = hooks.WriteAuditLog(ctx, "theme.auto_restored_compatible", t.ID, map[string]any{
+					"version":      t.ActiveVersion,
+					"core_version": core.UrmailVersion,
+				})
+			}
 			continue
 		}
 
@@ -667,7 +745,30 @@ func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts
 
 	slices.Sort(res.DisabledIDs)
 	slices.Sort(res.RestoredIDs)
+	slices.Sort(res.AutoUpgraded)
 	return res, nil
+}
+
+func themeHasCapabilityOrPermissionExpansion(prev, next ThemeManifest) bool {
+	prevCaps := make(map[string]struct{}, len(prev.SupportedCapabilities))
+	for _, c := range prev.SupportedCapabilities {
+		prevCaps[c] = struct{}{}
+	}
+	for _, c := range next.SupportedCapabilities {
+		if _, ok := prevCaps[c]; !ok {
+			return true
+		}
+	}
+	prevCSP := make(map[string]struct{}, len(prev.CSPConnectSrc))
+	for _, s := range prev.CSPConnectSrc {
+		prevCSP[s] = struct{}{}
+	}
+	for _, s := range next.CSPConnectSrc {
+		if _, ok := prevCSP[s]; !ok {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) annotateWarningUntested(rec *ThemeRecord) {
@@ -676,6 +777,10 @@ func (s *Service) annotateWarningUntested(rec *ThemeRecord) {
 	}
 	if b, ok := GetBuiltinTheme(rec.ID); ok && len(b.DefaultOptions) > 0 {
 		rec.DefaultOptions = slices.Clone(b.DefaultOptions)
+	} else if len(rec.DefaultOptions) == 0 && len(rec.Manifest.DefaultOptions) > 0 {
+		if raw, err := json.Marshal(rec.Manifest.DefaultOptions); err == nil {
+			rec.DefaultOptions = raw
+		}
 	}
 	if rec.Manifest.Compatibility == nil {
 		return

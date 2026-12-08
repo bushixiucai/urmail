@@ -11,10 +11,13 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/bushixiucai/urmail/internal/api/handlers"
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
+	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
 type upgradeCheckStore interface {
@@ -22,11 +25,28 @@ type upgradeCheckStore interface {
 	ListPackages(ctx context.Context, pluginID string) ([]plugin.PackageRecord, error)
 }
 
+type upgradeCheckThemeStore interface {
+	ListThemes(ctx context.Context) ([]theme.ThemeRecord, error)
+	ListThemePackages(ctx context.Context, themeID string) ([]theme.ThemePackageRecord, error)
+}
+
 func runUpgradeCheck(ctx context.Context, args []string) error {
-	return runUpgradeCheckWithStore(ctx, args, os.Stdout, nil)
+	return runUpgradeCheckWithDeps(ctx, args, os.Stdout, nil, nil, nil, "")
 }
 
 func runUpgradeCheckWithStore(ctx context.Context, args []string, out io.Writer, store upgradeCheckStore) error {
+	return runUpgradeCheckWithDeps(ctx, args, out, store, nil, nil, "")
+}
+
+func runUpgradeCheckWithDeps(
+	ctx context.Context,
+	args []string,
+	out io.Writer,
+	store upgradeCheckStore,
+	themeStore upgradeCheckThemeStore,
+	cat handlers.UpgradeCheckCatalogUpdater,
+	bundledDir string,
+) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -75,9 +95,21 @@ func runUpgradeCheckWithStore(ctx context.Context, args []string, out io.Writer,
 		}
 		defer pool.Close()
 		store = plugin.NewPGStore(pool.Pool)
+		if themeStore == nil {
+			themeStore = theme.NewPGStore(pool.Pool)
+		}
+		if cat == nil {
+			cat = catalog.NewService(catalog.NewPGStore(pool.Pool), nil)
+		}
+	}
+	if strings.TrimSpace(bundledDir) == "" {
+		bundledDir = strings.TrimSpace(os.Getenv("URMAIL_BUILTIN_PLUGINS_DIR"))
+	}
+	if strings.TrimSpace(bundledDir) == "" {
+		bundledDir = catalog.DefaultBundledDir
 	}
 
-	report, err := evaluateUpgradePreflight(ctx, store, targetCore)
+	report, err := handlers.RunUpgradePreflightWithCatalogAndThemes(ctx, store, themeStore, cat, bundledDir, targetCore)
 	if err != nil {
 		return err
 	}
@@ -111,54 +143,29 @@ func runUpgradeCheckWithStore(ctx context.Context, args []string, out io.Writer,
 			_, _ = fmt.Fprintf(out, "  - %s: %s -> %s\n", item.PluginID, item.Version, item.AvailableVersion)
 		}
 	}
+	if len(report.ThemeCompatible) > 0 || len(report.ThemeWillDisable) > 0 || len(report.ThemeAvailableUpdates) > 0 {
+		_, _ = fmt.Fprintf(out, "Compatible themes: %d\n", len(report.ThemeCompatible))
+		_, _ = fmt.Fprintf(out, "Themes will disable: %d\n", len(report.ThemeWillDisable))
+		if len(report.ThemeWillDisable) > 0 {
+			tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+			_, _ = fmt.Fprintln(tw, "THEME_ID\tVERSION\tSTATUS\tFAILED_CONTRACTS")
+			for _, item := range report.ThemeWillDisable {
+				failed := make([]string, 0, len(item.Report.FailedContracts))
+				for _, fc := range item.Report.FailedContracts {
+					failed = append(failed, fmt.Sprintf("%s:%s(req=%s,act=%s)", fc.Kind, fc.ID, fc.Required, fc.Actual))
+				}
+				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", item.ThemeID, item.Version, item.CurrentStatus, strings.Join(failed, ", "))
+			}
+			if err := tw.Flush(); err != nil {
+				return err
+			}
+		}
+		if len(report.ThemeAvailableUpdates) > 0 {
+			_, _ = fmt.Fprintf(out, "Available compatible theme updates: %d\n", len(report.ThemeAvailableUpdates))
+			for _, item := range report.ThemeAvailableUpdates {
+				_, _ = fmt.Fprintf(out, "  - %s: %s -> %s\n", item.ThemeID, item.Version, item.AvailableVersion)
+			}
+		}
+	}
 	return nil
-}
-
-func evaluateUpgradePreflight(ctx context.Context, store upgradeCheckStore, targetCore contracts.CoreContracts) (plugin.UpgradePreflightReport, error) {
-	plugins, err := store.ListPlugins(ctx)
-	if err != nil {
-		return plugin.UpgradePreflightReport{}, err
-	}
-
-	out := plugin.UpgradePreflightReport{
-		TargetVersion: targetCore.UrmailVersion,
-	}
-	for _, p := range plugins {
-		compatIn := p.Manifest.EffectiveCompatibility()
-		if strings.TrimSpace(compatIn.UrmailVersion) == "" {
-			compatIn.UrmailVersion = "*"
-		}
-		rep := contracts.EvaluatePlugin(targetCore, compatIn)
-		item := plugin.UpgradePreflightItem{
-			PluginID:      p.ID,
-			Version:       p.Version,
-			CurrentStatus: p.Status,
-			Report:        rep,
-		}
-		if rep.Compatible {
-			out.Compatible = append(out.Compatible, item)
-			continue
-		}
-
-		out.WillDisable = append(out.WillDisable, item)
-		pkgs, err := store.ListPackages(ctx, p.ID)
-		if err != nil {
-			continue
-		}
-		for _, pkg := range pkgs {
-			if pkg.Version == p.Version {
-				continue
-			}
-			pkgIn := pkg.Manifest.EffectiveCompatibility()
-			if strings.TrimSpace(pkgIn.UrmailVersion) == "" {
-				pkgIn.UrmailVersion = "*"
-			}
-			if contracts.EvaluatePlugin(targetCore, pkgIn).Compatible {
-				item.AvailableVersion = pkg.Version
-				out.AvailableUpdates = append(out.AvailableUpdates, item)
-				break
-			}
-		}
-	}
-	return out, nil
 }

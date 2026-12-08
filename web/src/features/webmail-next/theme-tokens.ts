@@ -169,6 +169,43 @@ export function applySkinTokensToDocument(
   return writeThemeStyleElement(light, dark, styleId);
 }
 
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const normalized = hex.trim();
+  const match6 = /^#([0-9a-fA-F]{6})$/.exec(normalized);
+  if (match6) {
+    const intVal = Number.parseInt(match6[1], 16);
+    return [(intVal >> 16) & 255, (intVal >> 8) & 255, intVal & 255];
+  }
+  const match3 = /^#([0-9a-fA-F]{3})$/.exec(normalized);
+  if (match3) {
+    return [
+      Number.parseInt(match3[1][0] + match3[1][0], 16),
+      Number.parseInt(match3[1][1] + match3[1][1], 16),
+      Number.parseInt(match3[1][2] + match3[1][2], 16),
+    ];
+  }
+  return null;
+}
+
+function hexToSoftRgba(hex: string, alpha: number): string | null {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return null;
+  return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
+}
+
+function adjustHexLuminance(hex: string, factor: number): string | null {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return null;
+  const adjusted = rgb.map((c) => {
+    const next =
+      factor >= 0 ? c + (255 - c) * factor : c * (1 + factor);
+    return Math.max(0, Math.min(255, Math.round(next)))
+      .toString(16)
+      .padStart(2, "0");
+  });
+  return `#${adjusted.join("")}`;
+}
+
 export function applyThemeBootstrapTokens(
   tokens: unknown,
   identity?: ThemeBootstrapIdentity | null,
@@ -180,12 +217,20 @@ export function applyThemeBootstrapTokens(
 
   const { light, dark } = sanitizeSkinTokens(tokens);
   const lightPrimary = sanitizeTokenValue(identity?.primary_color_light);
-  if (lightPrimary !== null && !light["--brand-primary"]) {
+  if (lightPrimary !== null) {
     light["--brand-primary"] = lightPrimary;
+    const soft = hexToSoftRgba(lightPrimary, 0.12);
+    if (soft) light["--vellum-brand-soft"] = soft;
+    const strong = adjustHexLuminance(lightPrimary, -0.18);
+    if (strong) light["--vellum-brand-strong"] = strong;
   }
   const darkPrimary = sanitizeTokenValue(identity?.primary_color_dark);
-  if (darkPrimary !== null && !dark["--brand-primary"]) {
+  if (darkPrimary !== null) {
     dark["--brand-primary"] = darkPrimary;
+    const soft = hexToSoftRgba(darkPrimary, 0.18);
+    if (soft) dark["--vellum-brand-soft"] = soft;
+    const strong = adjustHexLuminance(darkPrimary, 0.22);
+    if (strong) dark["--vellum-brand-strong"] = strong;
   }
 
   return writeThemeStyleElement(light, dark, styleId);

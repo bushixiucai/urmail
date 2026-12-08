@@ -410,13 +410,13 @@ func MergeThemeOptions(layers ...ThemeOptionsPayload) ThemeOptionsPayload {
 		out.ColorModeDefault = "system"
 	}
 	if out.DensityDefault == "" {
-		out.DensityDefault = "compact"
+		out.DensityDefault = "comfortable"
 	}
 	if out.Layout.Sidebar == "" {
 		out.Layout.Sidebar = "full"
 	}
 	if out.Layout.ListRow == "" {
-		out.Layout.ListRow = "compact"
+		out.Layout.ListRow = "two_line"
 	}
 	if out.Layout.ReadingPane == "" {
 		out.Layout.ReadingPane = "flat"

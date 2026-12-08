@@ -326,6 +326,16 @@ func (s *PGStore) DeleteTheme(ctx context.Context, themeID string) error {
 		return ErrBuiltinThemeImmutable
 	}
 
+	if _, err := tx.Exec(ctx,
+		`UPDATE integration.appearance_settings
+		 SET theme_id = CASE WHEN theme_id = $1 THEN 'builtin-vellum' ELSE theme_id END,
+		     draft_theme_id = CASE WHEN draft_theme_id = $1 THEN 'builtin-vellum' ELSE draft_theme_id END,
+		     user_choice_theme_ids = array_remove(user_choice_theme_ids, $1),
+		     updated_at = now()
+		 WHERE theme_id = $1 OR draft_theme_id = $1 OR $1 = ANY(user_choice_theme_ids)`,
+		themeID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM integration.themes WHERE id = $1`, themeID); err != nil {
 		return err
 	}

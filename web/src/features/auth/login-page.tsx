@@ -69,16 +69,51 @@ type PushPollResponse =
   | ({ status: "approved" } & LoginResponse);
 
 interface PublicLoginBackground {
-  type?: "solid" | "gradient" | "image";
+  type?: "solid" | "gradient" | "image" | "none";
+  value?: string;
   color?: string;
   gradient?: string;
   image_url?: string;
 }
 
-interface PublicLoginSkin {
+interface PublicLoginIdentity {
+  site_name?: string;
+  logo_url?: string;
+  primary_color_light?: string;
+  primary_color_dark?: string;
+}
+
+interface LoginSkinResponse {
   login_background?: PublicLoginBackground | string | null;
-  login_tagline?: string | null;
+  login_tagline?: Record<string, string> | string | null;
   primary_color?: string | null;
+  identity?: PublicLoginIdentity | null;
+}
+
+function resolveLoginTagline(
+  raw: LoginSkinResponse["login_tagline"],
+  language?: string,
+): string | null {
+  if (typeof raw === "string") {
+    return raw.trim() || null;
+  }
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const candidates = [language, "zh-CN", "en"].filter(
+      (k): k is string => Boolean(k),
+    );
+    for (const key of candidates) {
+      const val = raw[key];
+      if (typeof val === "string" && val.trim()) {
+        return val.trim();
+      }
+    }
+    for (const val of Object.values(raw)) {
+      if (typeof val === "string" && val.trim()) {
+        return val.trim();
+      }
+    }
+  }
+  return null;
 }
 
 const SAFE_HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
@@ -124,7 +159,7 @@ export function LoginPage() {
   const navigate = useNavigate();
   const publicStatus = usePublicStatus();
   const brand = usePublicBrand();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { login } = useAuth();
   const { setLocale } = useI18nLocale();
   const [email, setEmail] = useState("");
@@ -140,7 +175,7 @@ export function LoginPage() {
   const [pushChallengeId, setPushChallengeId] = useState<string | null>(null);
   const [pushSecondsLeft, setPushSecondsLeft] = useState(0);
   const [pushStarting, setPushStarting] = useState(false);
-  const [loginSkin, setLoginSkin] = useState<PublicLoginSkin | null>(null);
+  const [loginSkin, setLoginSkin] = useState<LoginSkinResponse | null>(null);
   const finishLoginRef = useRef<(data: LoginResponse) => void>(() => {});
 
   const [params] = useSearchParams();
@@ -154,7 +189,7 @@ export function LoginPage() {
     })
       .then(async (res) => {
         if (!res || !res.ok || cancelled) return;
-        const data = (await res.json()) as PublicLoginSkin | null;
+        const data = (await res.json()) as LoginSkinResponse | null;
         if (!cancelled && data && typeof data === "object") {
           setLoginSkin(data);
         }
@@ -169,12 +204,15 @@ export function LoginPage() {
 
   useEffect(() => {
     if (typeof document !== "undefined") {
-      const name = brand?.name?.trim() || t("workspace.context.brand_default");
+      const name =
+        loginSkin?.identity?.site_name?.trim() ||
+        brand?.name?.trim() ||
+        t("workspace.context.brand_default");
       if (name) {
         document.title = name;
       }
     }
-  }, [brand?.name, t]);
+  }, [brand?.name, loginSkin?.identity?.site_name, t]);
 
   const persistSession = (data: LoginResponse) => {
     clearMailboxSession({ silent: true });
@@ -410,28 +448,50 @@ export function LoginPage() {
   const bg = loginSkin?.login_background;
   if (typeof bg === "string") {
     if (isSafeCssColorOrGradient(bg)) {
-      shellStyle.background = bg;
+      shellStyle.background = bg.trim();
     }
   } else if (bg && typeof bg === "object") {
-    if (bg.type === "solid" && isSafeCssColorOrGradient(bg.color)) {
-      shellStyle.backgroundColor = bg.color;
-    } else if (
-      bg.type === "gradient" &&
-      isSafeCssColorOrGradient(bg.gradient)
-    ) {
-      shellStyle.backgroundImage = bg.gradient;
-    } else if (bg.type === "image" && isSafeSameOriginImageUrl(bg.image_url)) {
-      shellStyle.backgroundImage = `url("${bg.image_url}")`;
-      shellStyle.backgroundSize = "cover";
-      shellStyle.backgroundPosition = "center";
+    if (bg.type === "solid") {
+      const val = bg.value ?? bg.color;
+      if (isSafeCssColorOrGradient(val)) {
+        shellStyle.backgroundColor = val.trim();
+      }
+    } else if (bg.type === "gradient") {
+      const val = bg.value ?? bg.gradient;
+      if (isSafeCssColorOrGradient(val)) {
+        shellStyle.backgroundImage = val.trim();
+      }
+    } else if (bg.type === "image") {
+      const val = bg.value ?? bg.image_url;
+      if (isSafeSameOriginImageUrl(val)) {
+        shellStyle.backgroundImage = `url("${val.trim()}")`;
+        shellStyle.backgroundSize = "cover";
+        shellStyle.backgroundPosition = "center";
+      }
     }
   }
-  const skinPrimary = loginSkin?.primary_color?.trim();
+  const isDarkMode =
+    typeof document !== "undefined" &&
+    document.documentElement.classList.contains("dark");
+  const rawPrimary = isDarkMode
+    ? loginSkin?.identity?.primary_color_dark ||
+      loginSkin?.identity?.primary_color_light ||
+      loginSkin?.primary_color
+    : loginSkin?.identity?.primary_color_light ||
+      loginSkin?.identity?.primary_color_dark ||
+      loginSkin?.primary_color;
+  const skinPrimary = typeof rawPrimary === "string" ? rawPrimary.trim() : "";
   if (skinPrimary && SAFE_HEX_COLOR_RE.test(skinPrimary)) {
     (shellStyle as Record<string, string>)["--brand-primary"] = skinPrimary;
     (shellStyle as Record<string, string>)["--primary"] = skinPrimary;
   }
-  const loginTagline = loginSkin?.login_tagline?.trim() || t("login.subtitle");
+  const loginTagline =
+    resolveLoginTagline(loginSkin?.login_tagline, i18n?.language) ||
+    t("login.subtitle");
+  const effectiveSiteName =
+    loginSkin?.identity?.site_name?.trim() || brand?.name?.trim() || "urMail";
+  const effectiveLogoUrl =
+    safeBrandURL(loginSkin?.identity?.logo_url) || safeBrandURL(brand?.logo_url);
 
   return (
     <div
@@ -441,19 +501,19 @@ export function LoginPage() {
       <BrandAppearance brand={brand} />
       <Card className="w-full max-w-md shadow-lg border-border">
         <CardHeader className="space-y-1 text-center">
-          {safeBrandURL(brand?.logo_url) ? (
+          {effectiveLogoUrl ? (
             <img
-              src={safeBrandURL(brand?.logo_url)}
-              alt={brand?.name ?? ""}
+              src={effectiveLogoUrl}
+              alt={effectiveSiteName}
               className="mx-auto mb-2 h-12 max-w-full object-contain"
             />
           ) : (
             <div className="h-12 w-12 rounded-xl bg-primary text-primary-foreground mx-auto flex items-center justify-center font-bold text-xl mb-2">
-              {brand?.name?.charAt(0) ?? "U"}
+              {effectiveSiteName.charAt(0) || "U"}
             </div>
           )}
           <CardTitle className="text-2xl font-bold">
-            {brand?.name ?? "urMail"}
+            {effectiveSiteName}
           </CardTitle>
           <CardDescription>{loginTagline}</CardDescription>
         </CardHeader>

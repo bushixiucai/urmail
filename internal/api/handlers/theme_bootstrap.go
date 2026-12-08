@@ -51,18 +51,20 @@ type ThemeBrandResolver interface {
 
 // ThemeBootstrapUISlot represents a declarative plugin UI slot filtered for the active mailbox domain.
 type ThemeBootstrapUISlot struct {
-	PluginID    string          `json:"plugin_id"`
-	ID          string          `json:"id,omitempty"`
-	Slot        string          `json:"slot"`
-	Kind        string          `json:"kind,omitempty"`
-	LabelKey    string          `json:"label_key,omitempty"`
-	TitleKey    string          `json:"title_key,omitempty"`
-	Icon        string          `json:"icon,omitempty"`
-	IframeURL   string          `json:"iframe_url,omitempty"`
-	Path        string          `json:"path,omitempty"`
-	Sandbox     []string        `json:"sandbox,omitempty"`
-	Action      json.RawMessage `json:"action,omitempty"`
-	VisibleWhen json.RawMessage `json:"visible_when,omitempty"`
+	PluginID        string          `json:"plugin_id"`
+	ID              string          `json:"id,omitempty"`
+	Slot            string          `json:"slot"`
+	Kind            string          `json:"kind,omitempty"`
+	LabelKey        string          `json:"label_key,omitempty"`
+	TitleKey        string          `json:"title_key,omitempty"`
+	Icon            string          `json:"icon,omitempty"`
+	IframeURL       string          `json:"iframe_url,omitempty"`
+	Path            string          `json:"path,omitempty"`
+	Sandbox         []string        `json:"sandbox,omitempty"`
+	Action          json.RawMessage `json:"action,omitempty"`
+	VisibleWhen     json.RawMessage `json:"visible_when,omitempty"`
+	Granted         bool            `json:"granted"`
+	ConsentRequired bool            `json:"consent_required"`
 }
 
 // PublicLoginSkin represents the sanitized theme tokens and metadata returned on public login routes.
@@ -91,6 +93,7 @@ type ThemeBootstrapHandler struct {
 	AppearanceStore   theme.AppearanceStore
 	SettingsStore     MailboxSelfSettingsStore
 	PluginStore       ThemePluginStore
+	AccessStore       plugin.WorkspaceAccessStore
 	DomainResolver    ThemeDomainResolver
 	BrandResolver     ThemeBrandResolver
 	PluginHostBaseURL string
@@ -98,6 +101,19 @@ type ThemeBootstrapHandler struct {
 	AppName           string
 	PrimaryHost       string
 	CoreVersion       string
+}
+
+func (h *ThemeBootstrapHandler) accessStore() plugin.WorkspaceAccessStore {
+	if h == nil {
+		return nil
+	}
+	if h.AccessStore != nil {
+		return h.AccessStore
+	}
+	if h.PlatformPool != nil && h.PlatformPool.Pool != nil {
+		return plugin.NewPGWorkspaceAccessStore(h.PlatformPool.Pool)
+	}
+	return nil
 }
 
 func (h *ThemeBootstrapHandler) settingsStore() MailboxSelfSettingsStore {
@@ -128,8 +144,15 @@ func (h *ThemeBootstrapHandler) appearanceStore() theme.AppearanceStore {
 
 func (h *ThemeBootstrapHandler) resolveAppearance(ctx context.Context, domainID int64, themeID string) (theme.SiteIdentity, theme.ThemeOptionsPayload, gin.H) {
 	aStore := h.appearanceStore()
+	_, tStore := h.themeServiceAndStore()
 	identity, ucEnabled, ucThemeIDs := resolveAppearanceConfig(ctx, aStore, domainID)
-	options := resolveThemeOptions(ctx, aStore, domainID, themeID)
+	var manifestOpts theme.ThemeOptionsPayload
+	if tStore != nil && themeID != "" {
+		if rec, err := tStore.GetTheme(ctx, themeID); err == nil {
+			manifestOpts = rec.Manifest.DefaultOptionsPayload()
+		}
+	}
+	options := resolveThemeOptionsWithManifest(ctx, aStore, domainID, themeID, manifestOpts)
 	return identity, options, gin.H{
 		"enabled":   ucEnabled,
 		"theme_ids": ucThemeIDs,
@@ -166,6 +189,10 @@ func resolveAppearanceConfig(ctx context.Context, aStore theme.AppearanceStore, 
 }
 
 func resolveThemeOptions(ctx context.Context, aStore theme.AppearanceStore, domainID int64, themeID string) theme.ThemeOptionsPayload {
+	return resolveThemeOptionsWithManifest(ctx, aStore, domainID, themeID, theme.ThemeOptionsPayload{})
+}
+
+func resolveThemeOptionsWithManifest(ctx context.Context, aStore theme.AppearanceStore, domainID int64, themeID string, manifestOpts theme.ThemeOptionsPayload) theme.ThemeOptionsPayload {
 	var platformOpts, domainOpts theme.ThemeOptionsRecord
 	if aStore != nil && themeID != "" {
 		if po, err := aStore.GetThemeOptions(ctx, theme.ScopePlatform, nil, themeID); err == nil {
@@ -181,7 +208,7 @@ func resolveThemeOptions(ctx context.Context, aStore theme.AppearanceStore, doma
 	if b, ok := theme.GetBuiltinTheme(themeID); ok && len(b.DefaultOptions) > 0 {
 		_ = json.Unmarshal(b.DefaultOptions, &baseOpts)
 	}
-	return theme.MergeThemeOptions(baseOpts, platformOpts.Options, domainOpts.Options)
+	return theme.MergeThemeOptions(baseOpts, manifestOpts, platformOpts.Options, domainOpts.Options)
 }
 
 func (h *ThemeBootstrapHandler) themeServiceAndStore() (*theme.Service, theme.Store) {
@@ -272,7 +299,7 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 	}
 
 	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
-	domainID, _, _ := h.domainResolver().ResolveMailboxDomain(ctx, sess.MailboxID, sess.Address)
+	domainID, deptIDs, groupIDs, _ := resolveMailboxOrgContextFromResolver(ctx, h.domainResolver(), sess.TenantID, sess.MailboxID, sess.Address)
 
 	forceFallback := c.Query("fallback_theme") == "1" || strings.EqualFold(c.Query("fallback_theme"), "true")
 	previewThemeID := strings.TrimSpace(c.Query("preview_theme"))
@@ -284,6 +311,15 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 
 	if pStore := h.pluginStore(); pStore != nil {
 		if records, err := pStore.ListPlugins(ctx); err == nil {
+			access := h.accessStore()
+			grantByPlugin := make(map[string]plugin.MailboxPluginGrant)
+			if access != nil {
+				if grants, grantErr := access.ListMailboxGrants(ctx, sess.TenantID, sess.MailboxID); grantErr == nil {
+					for _, g := range grants {
+						grantByPlugin[g.PluginID] = g
+					}
+				}
+			}
 			allowedIDs := make(map[string]bool, len(records))
 			for _, rec := range records {
 				if !rec.Enabled || rec.Status == plugin.StatusDisabledIncompatible {
@@ -293,24 +329,47 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 				if allowErr != nil || !allowed {
 					continue
 				}
+				if access != nil {
+					policy, polErr := access.GetVisibilityPolicy(ctx, rec.ID)
+					if polErr != nil || !plugin.IsPluginVisibleToMailbox(policy, domainID, deptIDs, groupIDs) {
+						continue
+					}
+				}
 				allowedIDs[rec.ID] = true
+
+				granted := len(rec.Manifest.DelegatedScopes) == 0
+				consentRequired := len(rec.Manifest.DelegatedScopes) > 0
+				if access != nil {
+					if grant, hasGrant := grantByPlugin[rec.ID]; hasGrant {
+						activeGrant := grant.RevokedAt == nil && grant.AddedToWorkspace
+						if len(rec.Manifest.DelegatedScopes) > 0 {
+							granted = activeGrant
+							consentRequired = !activeGrant
+						} else if grant.RevokedAt != nil {
+							granted = false
+						}
+					}
+				}
+
 				for _, slot := range rec.Manifest.UISlots {
 					if strings.HasPrefix(slot.Slot, "console.") {
 						continue
 					}
 					uiSlots = append(uiSlots, ThemeBootstrapUISlot{
-						PluginID:    rec.ID,
-						ID:          slot.ID,
-						Slot:        slot.Slot,
-						Kind:        slot.Kind,
-						LabelKey:    slot.LabelKey,
-						TitleKey:    slot.TitleKey,
-						Icon:        slot.Icon,
-						IframeURL:   slot.IframeURL,
-						Path:        slot.Path,
-						Sandbox:     slices.Clone(slot.Sandbox),
-						Action:      slot.Action,
-						VisibleWhen: slot.VisibleWhen,
+						PluginID:        rec.ID,
+						ID:              slot.ID,
+						Slot:            slot.Slot,
+						Kind:            slot.Kind,
+						LabelKey:        slot.LabelKey,
+						TitleKey:        slot.TitleKey,
+						Icon:            slot.Icon,
+						IframeURL:       slot.IframeURL,
+						Path:            slot.Path,
+						Sandbox:         slices.Clone(slot.Sandbox),
+						Action:          slot.Action,
+						VisibleWhen:     slot.VisibleWhen,
+						Granted:         granted,
+						ConsentRequired: consentRequired,
 					})
 				}
 			}
@@ -344,7 +403,15 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 		}
 	}
 
-	options := resolveThemeOptions(ctx, aStore, domainID, resolved.ID)
+	var manifestOpts theme.ThemeOptionsPayload
+	if len(resolved.DefaultOptions) > 0 {
+		_ = json.Unmarshal(resolved.DefaultOptions, &manifestOpts)
+	} else if tStore != nil && resolved.ID != "" {
+		if rec, err := tStore.GetTheme(ctx, resolved.ID); err == nil {
+			manifestOpts = rec.Manifest.DefaultOptionsPayload()
+		}
+	}
+	options := resolveThemeOptionsWithManifest(ctx, aStore, domainID, resolved.ID, manifestOpts)
 	allowedThemes := resolveAllowedSkinThemes(ctx, tSvc, ucThemeIDs)
 	userChoice := gin.H{
 		"enabled":           ucEnabled,
@@ -814,6 +881,14 @@ func (r *pgThemeDomainResolver) ResolveMailboxDomain(ctx context.Context, mailbo
 		fqdn = fallbackDomain
 	}
 	return domainID, strings.ToLower(strings.TrimSpace(fqdn)), nil
+}
+
+func (r *pgThemeDomainResolver) ResolveMailboxOrgContext(ctx context.Context, tenantID, mailboxID int64, address string) (int64, []int64, []int64, error) {
+	if r == nil {
+		return 0, []int64{}, []int64{}, nil
+	}
+	res := &pgPluginResolver{pool: r.pool}
+	return res.ResolveMailboxOrgContext(ctx, tenantID, mailboxID, address)
 }
 
 func (r *pgThemeDomainResolver) ResolveDomainByHost(ctx context.Context, hostOrDomain string) (int64, string, error) {

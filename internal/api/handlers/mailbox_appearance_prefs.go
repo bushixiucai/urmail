@@ -301,7 +301,7 @@ func parseUserAppearancePrefs(rawBody map[string]json.RawMessage) (theme.UserApp
 			return theme.UserAppearancePrefs{}, false
 		}
 		val = strings.TrimSpace(val)
-		if val != "" && !slices.Contains([]string{"vertical", "horizontal"}, val) {
+		if val != "" && !slices.Contains([]string{"vertical", "horizontal", "none"}, val) {
 			return theme.UserAppearancePrefs{}, false
 		}
 		prefs.SplitMode = val

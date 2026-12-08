@@ -158,7 +158,7 @@ describe("applyThemeBootstrapTokens", () => {
     cleanup();
   });
 
-  it("lets explicit skin --brand-primary override identity primary colors", () => {
+  it("always overrides skin --brand-primary and derives brand-soft/strong when identity primary colors are set", () => {
     const cleanup = applyThemeBootstrapTokens(
       {
         light: { "--brand-primary": "#0f172a" },
@@ -171,10 +171,31 @@ describe("applyThemeBootstrapTokens", () => {
     );
 
     const styleEl = document.getElementById("urmail-theme-tokens");
+    expect(styleEl?.textContent).toContain("--brand-primary: #e11d48;");
+    expect(styleEl?.textContent).toContain("--vellum-brand-soft: rgba(225, 29, 72, 0.12);");
+    expect(styleEl?.textContent).toContain("--vellum-brand-strong:");
+    expect(styleEl?.textContent).toContain("--brand-primary: #fb7185;");
+    expect(styleEl?.textContent).toContain("--vellum-brand-soft: rgba(251, 113, 133, 0.18);");
+    expect(styleEl?.textContent).not.toContain("#0f172a");
+    expect(styleEl?.textContent).not.toContain("#38bdf8");
+    cleanup();
+  });
+
+  it("leaves skin --brand-primary untouched when identity primary colors are empty", () => {
+    const cleanup = applyThemeBootstrapTokens(
+      {
+        light: { "--brand-primary": "#0f172a" },
+        dark: { "--brand-primary": "#38bdf8" },
+      },
+      {
+        primary_color_light: "",
+        primary_color_dark: "",
+      },
+    );
+
+    const styleEl = document.getElementById("urmail-theme-tokens");
     expect(styleEl?.textContent).toContain("--brand-primary: #0f172a;");
     expect(styleEl?.textContent).toContain("--brand-primary: #38bdf8;");
-    expect(styleEl?.textContent).not.toContain("#e11d48");
-    expect(styleEl?.textContent).not.toContain("#fb7185");
     cleanup();
   });
 });

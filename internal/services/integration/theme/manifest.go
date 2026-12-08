@@ -66,6 +66,7 @@ type ThemeManifest struct { //nolint:revive // public API type name specified by
 	SupportedCapabilities []string                    `json:"supported_capabilities,omitempty"`
 	CSPConnectSrc         []string                    `json:"csp_connect_src,omitempty"`
 	ConfigSchema          json.RawMessage             `json:"config_schema,omitempty"`
+	DefaultOptions        map[string]any              `json:"default_options,omitempty"`
 }
 
 // ParseThemeManifest decodes and strictly validates a Theme Manifest v1 manifest.json payload.
@@ -139,6 +140,10 @@ func ParseThemeManifest(raw []byte) (ThemeManifest, error) {
 			return ThemeManifest{}, fmt.Errorf("%w: config_schema must be a valid JSON object", ErrInvalidManifest)
 		}
 		m.ConfigSchema = trimmed
+	}
+
+	if err := validateThemeDefaultOptions(m.DefaultOptions); err != nil {
+		return ThemeManifest{}, err
 	}
 
 	return m, nil
@@ -234,6 +239,55 @@ func (m ThemeManifest) EffectiveCompatibility() contracts.ThemeCompatInput {
 		SupportedUISlots:      slices.Clone(m.SupportedUISlots),
 		SupportedCapabilities: slices.Clone(m.SupportedCapabilities),
 	}
+}
+
+var allowedManifestDefaultOptionKeys = map[string]bool{
+	"color_mode_default": true,
+	"density_default":    true,
+	"radius":             true,
+	"font_stack":         true,
+	"layout":             true,
+}
+
+func validateThemeDefaultOptions(opts map[string]any) error {
+	if len(opts) == 0 {
+		return nil
+	}
+	for k := range opts {
+		if !allowedManifestDefaultOptionKeys[k] {
+			return fmt.Errorf("%w: default_options key %q is not allowed", ErrInvalidManifest, k)
+		}
+	}
+	raw, err := json.Marshal(opts)
+	if err != nil {
+		return fmt.Errorf("%w: default_options: %w", ErrInvalidManifest, err)
+	}
+	var payload ThemeOptionsPayload
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&payload); err != nil {
+		return fmt.Errorf("%w: default_options: %w", ErrInvalidManifest, err)
+	}
+	if _, err := ValidateThemeOptions(payload); err != nil {
+		return fmt.Errorf("%w: default_options: %w", ErrInvalidManifest, err)
+	}
+	return nil
+}
+
+// DefaultOptionsPayload converts DefaultOptions from the manifest into a ThemeOptionsPayload.
+func (m ThemeManifest) DefaultOptionsPayload() ThemeOptionsPayload {
+	if len(m.DefaultOptions) == 0 {
+		return ThemeOptionsPayload{}
+	}
+	raw, err := json.Marshal(m.DefaultOptions)
+	if err != nil {
+		return ThemeOptionsPayload{}
+	}
+	var payload ThemeOptionsPayload
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return ThemeOptionsPayload{}
+	}
+	return payload
 }
 
 // BuildThemeCSP constructs a strict Content-Security-Policy header for a theme,

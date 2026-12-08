@@ -129,7 +129,10 @@ export function ThemesGalleryPage() {
   errorMessageRef.current = errorMessage;
 
   const auth = useOptionalAuth();
-  const canWriteThemes = auth ? auth.hasPermission("plugins:write") : true;
+  const canWriteThemes = auth
+    ? auth.hasPermission("appearance:write") ||
+      auth.hasPermission("plugins:write")
+    : true;
 
   const [themes, setThemes] = useState<AppearanceThemeSummary[]>([]);
   const [assignments, setAssignments] = useState<

@@ -214,8 +214,14 @@ func New(opts Options) *gin.Engine {
 	// Bundled web assets
 	engine.GET("/assets/*filepath", gin.WrapH(web.AssetHandler()))
 
+	var workspaceAccess plugin.WorkspaceAccessStore
+	if opts.PlatformPool != nil && opts.PlatformPool.Pool != nil {
+		workspaceAccess = plugin.NewPGWorkspaceAccessStore(opts.PlatformPool.Pool)
+	}
+
 	themeBootstrapHandler := &handlers.ThemeBootstrapHandler{
 		PlatformPool:      opts.PlatformPool,
+		AccessStore:       workspaceAccess,
 		PluginHostBaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"),
 		AppName:           opts.AppName,
 		PrimaryHost:       opts.MyHostname,
@@ -628,7 +634,10 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.DELETE("/caldav/calendar", calendarHandler.CalDAVWrite)
 			mailboxAuthed.OPTIONS("/eas", mailboxNative.EASOptions)
 			mailboxAuthed.POST("/eas", mailboxNative.EASCommand)
-			mailboxPluginsHandler := &handlers.MailboxPluginsHandler{PlatformPool: opts.PlatformPool}
+			mailboxPluginsHandler := &handlers.MailboxPluginsHandler{
+				PlatformPool: opts.PlatformPool,
+				AccessStore:  workspaceAccess,
+			}
 			mailboxAuthed.GET("/plugins", mailboxPluginsHandler.ListActive)
 			mailboxAuthed.GET("/plugins/active", mailboxPluginsHandler.ListActive)
 			mailboxAuthed.GET("/theme/bootstrap", themeBootstrapHandler.GetMailboxBootstrap)
@@ -644,6 +653,7 @@ func New(opts Options) *gin.Engine {
 			}
 			mailboxPluginBridge := &handlers.MailboxPluginBridgeHandler{
 				PlatformPool:      opts.PlatformPool,
+				AccessStore:       workspaceAccess,
 				PluginHostBaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"),
 				InternalSecret:    bridgeSecret,
 			}
@@ -686,11 +696,22 @@ func New(opts Options) *gin.Engine {
 		}
 		setupBootstrapHandler.RegisterRoutes(v1)
 
+		authPolicySecret := strings.TrimSpace(opts.PluginInternalSecret)
+		if authPolicySecret == "" {
+			authPolicySecret = strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))
+		}
+		authPolicyHook := &handlers.AuthPolicyHookHandler{
+			PluginHostBaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"),
+			InternalSecret:    authPolicySecret,
+			AdminBypassToken:  os.Getenv("URMAIL_ADMIN_BYPASS_TOKEN"),
+		}
+
 		unifiedAuthHandler := &handlers.UnifiedAuthHandler{
 			PlatformPool: opts.PlatformPool,
 			Auth:         authHandler,
 			Mailbox:      mailboxNative,
 			AdminStore:   adminAccessStore,
+			AuthPolicy:   authPolicyHook,
 			Secrets:      opts.Secrets,
 		}
 		authHandler.Mailbox = mailboxNative
@@ -839,15 +860,6 @@ func New(opts Options) *gin.Engine {
 			pluginMailGroup.POST("/mailboxes/:id/send", pluginMailInternal.SendMessage)
 			pluginMailGroup.POST("/mailboxes/:id/messages/send", pluginMailInternal.SendMessage)
 		}
-		authPolicySecret := strings.TrimSpace(opts.PluginInternalSecret)
-		if authPolicySecret == "" {
-			authPolicySecret = strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))
-		}
-		authPolicyHook := &handlers.AuthPolicyHookHandler{
-			PluginHostBaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"),
-			InternalSecret:    authPolicySecret,
-			AdminBypassToken:  os.Getenv("URMAIL_ADMIN_BYPASS_TOKEN"),
-		}
 		v1.POST("/internal/auth-policy", authPolicyHook.Handle)
 
 		// System-managed network/agent operations (no long-held DB transaction during external I/O)
@@ -898,8 +910,8 @@ func New(opts Options) *gin.Engine {
 		platformOps.Use(middleware.AttachAdminAccess(adminAccessStore))
 		platformOps.Use(middleware.RequireConsoleMFA(enforceConsoleMFA, nil))
 		platformOps.Use(middleware.RequireCSRF())
-		platformOps.GET("/console/themes/:id/preview.png", middleware.RequirePermission(rbac.PermPluginsRead), themeServeHandler.GetThemePreviewPNG)
-		platformOps.POST("/console/themes/:id/preview-session", middleware.RequirePermission(rbac.PermPluginsWrite), themeServeHandler.CreatePreviewSession)
+		platformOps.GET("/console/themes/:id/preview.png", middleware.RequirePermission(rbac.PermAppearanceRead, rbac.PermPluginsRead), themeServeHandler.GetThemePreviewPNG)
+		platformOps.POST("/console/themes/:id/preview-session", middleware.RequirePermission(rbac.PermAppearanceWrite, rbac.PermPluginsWrite), themeServeHandler.CreatePreviewSession)
 
 		platformOps.GET("/console/appearance/themes", middleware.RequirePermission(rbac.PermAppearanceRead), appearanceHandler.ListThemes)
 		platformOps.GET("/console/appearance/settings", middleware.RequirePermission(rbac.PermAppearanceRead), appearanceHandler.GetSettings)

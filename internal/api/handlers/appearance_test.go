@@ -612,3 +612,61 @@ func TestAppearanceDismissMigrationReports(t *testing.T) {
 		t.Fatalf("expected all reports cleared, code=%d len=%d", wAll.Code, len(aStore.reports))
 	}
 }
+
+func TestAppearanceGetSettingsThemeIDQueryAndTokens(t *testing.T) {
+	h, aStore, tStore := newAppearanceTestHandler(t)
+	// Add a custom skin with manifest default_options.
+	tStore.themes["nordic-skin"] = theme.ThemeRecord{
+		ID:            "nordic-skin",
+		ThemeType:     theme.ThemeTypeSkin,
+		ActiveVersion: "1.0.0",
+		Status:        theme.StatusRunning,
+		Manifest: theme.ThemeManifest{
+			SchemaVersion: 1,
+			Kind:          "theme",
+			ThemeType:     theme.ThemeTypeSkin,
+			ID:            "nordic-skin",
+			Version:       "1.0.0",
+			DefaultOptions: map[string]any{
+				"color_mode_default": "light",
+				"radius":             "rounded",
+			},
+		},
+	}
+	_, _ = aStore.SaveAppearanceDraft(context.Background(), theme.ScopePlatform, nil, nil, nil, nil, nil)
+	_, _ = aStore.SaveThemeOptionsDraft(context.Background(), theme.ScopePlatform, nil, "nordic-skin", theme.ThemeOptionsPayload{
+		FontStack: "sans",
+	})
+	_, _ = aStore.PublishAppearance(context.Background(), theme.ScopePlatform, nil, 0, 1)
+
+	r := newAppearanceTestRouter(h, &middleware.AdminAccess{
+		IsSuperAdmin: true,
+		DomainScope:  rbac.DomainScopeAll,
+		Permissions:  []string{rbac.PermAppearanceRead},
+	})
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/console/appearance/settings?scope=platform&theme_id=nordic-skin", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET settings?theme_id=nordic-skin = %d: %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Tokens    json.RawMessage `json:"tokens"`
+		Effective struct {
+			ThemeID string                    `json:"theme_id"`
+			Options theme.ThemeOptionsPayload `json:"options"`
+			Tokens  json.RawMessage           `json:"tokens"`
+		} `json:"effective"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if resp.Effective.ThemeID != "nordic-skin" {
+		t.Fatalf("expected effective.theme_id=nordic-skin, got %q", resp.Effective.ThemeID)
+	}
+	if resp.Effective.Options.ColorModeDefault != "light" || resp.Effective.Options.Radius != "rounded" || resp.Effective.Options.FontStack != "sans" {
+		t.Fatalf("expected manifest default_options merged with platform options, got %+v", resp.Effective.Options)
+	}
+	if len(resp.Tokens) == 0 || len(resp.Effective.Tokens) == 0 {
+		t.Fatalf("expected normalized tokens in response, got top=%s eff=%s", string(resp.Tokens), string(resp.Effective.Tokens))
+	}
+}

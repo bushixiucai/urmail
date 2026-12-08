@@ -192,8 +192,11 @@ describe("CustomizerPage", () => {
       makeSettingsResponse("builtin-vellum"),
     );
     vi.mocked(appearanceApi.saveAppearanceDraft).mockResolvedValue({
-      ...makeSettingsResponse("builtin-vellum").settings,
-      revision: 4,
+      settings: {
+        ...makeSettingsResponse("builtin-vellum").settings,
+        revision: 4,
+      },
+      theme_options: makeSettingsResponse("builtin-vellum").theme_options,
     });
     vi.mocked(appearanceApi.publishAppearance).mockResolvedValue({
       ...makeSettingsResponse("builtin-vellum").settings,
@@ -273,8 +276,11 @@ describe("CustomizerPage", () => {
       makeSettingsResponse("custom-app"),
     );
     vi.mocked(appearanceApi.saveAppearanceDraft).mockResolvedValue({
-      ...makeSettingsResponse("custom-app").settings,
-      revision: 4,
+      settings: {
+        ...makeSettingsResponse("custom-app").settings,
+        revision: 4,
+      },
+      theme_options: makeSettingsResponse("custom-app").theme_options,
     });
 
     render(
@@ -312,11 +318,9 @@ describe("CustomizerPage", () => {
       light: { "--vellum-ground": "#f4f7fb", "--brand-primary": "#0284c7" },
       dark: { "--vellum-ground": "#0b111e", "--brand-primary": "#38bdf8" },
     };
-    vi.mocked(request).mockImplementation(async (path: string) => {
-      if (path.startsWith("/api/v1/mailbox/theme/bootstrap")) {
-        return { theme: { id: "frost", tokens: frostTokens } };
-      }
-      return { domains: [{ id: 10, name: "example.com" }] };
+    vi.mocked(appearanceApi.getAppearanceSettings).mockResolvedValue({
+      ...makeSettingsResponse("frost"),
+      tokens: frostTokens,
     });
 
     const postMessageSpy = vi.fn();
@@ -353,6 +357,34 @@ describe("CustomizerPage", () => {
           theme_id: "frost",
         }),
       );
+    });
+  });
+
+  it("saves dirty draft and publishes with returned revision", async () => {
+    render(
+      <MemoryRouter>
+        <CustomizerPage />
+      </MemoryRouter>,
+    );
+
+    const siteNameInput = (await screen.findByLabelText(
+      "Site Name",
+    )) as HTMLInputElement;
+    await waitFor(() => {
+      expect(siteNameInput.value).toBe("Initial Mail");
+    });
+
+    fireEvent.change(siteNameInput, { target: { value: "Dirty Mail" } });
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+
+    await waitFor(() => {
+      expect(appearanceApi.saveAppearanceDraft).toHaveBeenCalled();
+      expect(appearanceApi.publishAppearance).toHaveBeenCalledWith({
+        scope: "platform",
+        domain_id: null,
+        expected_revision: 4,
+        step_up_token: undefined,
+      });
     });
   });
 });

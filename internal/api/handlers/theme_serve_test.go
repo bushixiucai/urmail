@@ -106,18 +106,19 @@ func TestThemeServeHandler_AppThemeCSPAndBoundary(t *testing.T) {
 
 	r := gin.New()
 	wrapped := h.WrapWebmail(vellumNext)
-	r.GET("/webmail", wrapped)
-	r.HEAD("/webmail", wrapped)
-	r.GET("/webmail/*filepath", wrapped)
-	r.HEAD("/webmail/*filepath", wrapped)
-	// Also test passing non-webmail paths through WrapWebmail directly to verify D-E05 guard.
+	r.GET("/workspace", wrapped)
+	r.HEAD("/workspace", wrapped)
+	r.GET("/workspace/*filepath", wrapped)
+	r.HEAD("/workspace/*filepath", wrapped)
+	// Also test passing non-workspace paths through WrapWebmail directly to verify D-E05 guard.
 	r.GET("/console/*filepath", wrapped)
 	r.GET("/login", wrapped)
 	r.GET("/api/v1/healthz", wrapped)
+	r.GET("/_plugin-ui/*filepath", wrapped)
 	r.GET("/.well-known/mta-sts.txt", wrapped)
 
-	t.Run("serves active app theme on /webmail and /webmail/login with strict CSP", func(t *testing.T) {
-		for _, p := range []string{"/webmail", "/webmail/", "/webmail/login", "/webmail/inbox"} {
+	t.Run("serves active app theme on /workspace and /workspace/mail with strict CSP", func(t *testing.T) {
+		for _, p := range []string{"/workspace", "/workspace/", "/workspace/mail", "/workspace/calendar"} {
 			req := httptest.NewRequestWithContext(ctx, http.MethodGet, p, nil)
 			req.Host = "app.example.test"
 			w := httptest.NewRecorder()
@@ -154,7 +155,7 @@ func TestThemeServeHandler_AppThemeCSPAndBoundary(t *testing.T) {
 		}
 
 		// Static asset with ETag & 304 support
-		reqJS := httptest.NewRequestWithContext(ctx, http.MethodGet, "/webmail/assets/app.js", nil)
+		reqJS := httptest.NewRequestWithContext(ctx, http.MethodGet, "/workspace/assets/app.js", nil)
 		reqJS.Host = "app.example.test"
 		wJS := httptest.NewRecorder()
 		r.ServeHTTP(wJS, reqJS)
@@ -165,7 +166,7 @@ func TestThemeServeHandler_AppThemeCSPAndBoundary(t *testing.T) {
 		if etag == "" {
 			t.Fatal("expected ETag on static app asset")
 		}
-		req304 := httptest.NewRequestWithContext(ctx, http.MethodGet, "/webmail/assets/app.js", nil)
+		req304 := httptest.NewRequestWithContext(ctx, http.MethodGet, "/workspace/assets/app.js", nil)
 		req304.Host = "app.example.test"
 		req304.Header.Set("If-None-Match", etag)
 		w304 := httptest.NewRecorder()
@@ -175,8 +176,8 @@ func TestThemeServeHandler_AppThemeCSPAndBoundary(t *testing.T) {
 		}
 	})
 
-	t.Run("D-E05 never replaces /console, /login, /api/*, or /.well-known/*", func(t *testing.T) {
-		for _, p := range []string{"/console/themes", "/login", "/api/v1/healthz", "/.well-known/mta-sts.txt"} {
+	t.Run("D-E05 never replaces /console, /login, /api/*, /_plugin-ui/*, or /.well-known/*", func(t *testing.T) {
+		for _, p := range []string{"/console/themes", "/login", "/api/v1/healthz", "/_plugin-ui/my-plugin/index.html", "/.well-known/mta-sts.txt"} {
 			req := httptest.NewRequestWithContext(ctx, http.MethodGet, p, nil)
 			req.Host = "app.example.test"
 			w := httptest.NewRecorder()
@@ -188,11 +189,11 @@ func TestThemeServeHandler_AppThemeCSPAndBoundary(t *testing.T) {
 	})
 
 	t.Run("skin theme runs through built-in Vellum without fallback header", func(t *testing.T) {
-		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/webmail/inbox", nil)
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/workspace/mail", nil)
 		req.Host = "skin.example.test"
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
-		if w.Code != http.StatusOK || w.Body.String() != "VELLUM_SPA:/webmail/inbox" {
+		if w.Code != http.StatusOK || w.Body.String() != "VELLUM_SPA:/workspace/mail" {
 			t.Fatalf("expected Vellum SPA for skin theme, got %d %q", w.Code, w.Body.String())
 		}
 		if w.Header().Get(ThemeFallbackHeader) != "" {
@@ -201,11 +202,11 @@ func TestThemeServeHandler_AppThemeCSPAndBoundary(t *testing.T) {
 	})
 
 	t.Run("fallback_theme=1 forces Vellum with fallback header", func(t *testing.T) {
-		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/webmail/inbox?fallback_theme=1", nil)
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/workspace/mail?fallback_theme=1", nil)
 		req.Host = "app.example.test"
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
-		if w.Code != http.StatusOK || w.Body.String() != "VELLUM_SPA:/webmail/inbox" {
+		if w.Code != http.StatusOK || w.Body.String() != "VELLUM_SPA:/workspace/mail" {
 			t.Fatalf("expected Vellum fallback on ?fallback_theme=1, got %d %q", w.Code, w.Body.String())
 		}
 		if w.Header().Get(ThemeFallbackHeader) != "1" {
@@ -213,8 +214,8 @@ func TestThemeServeHandler_AppThemeCSPAndBoundary(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects path traversal on /webmail/*", func(t *testing.T) {
-		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/webmail/%2e%2e/secret.txt", nil)
+	t.Run("rejects path traversal on /workspace/*", func(t *testing.T) {
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/workspace/%2e%2e/secret.txt", nil)
 		req.Host = "app.example.test"
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
@@ -282,11 +283,11 @@ func TestThemeServeHandler_IncompatibleAndBrokenAppFallback(t *testing.T) {
 	wrapped := h.WrapWebmail(func(c *gin.Context) {
 		c.String(http.StatusOK, "VELLUM_FALLBACK")
 	})
-	r.GET("/webmail", wrapped)
-	r.GET("/webmail/*filepath", wrapped)
+	r.GET("/workspace", wrapped)
+	r.GET("/workspace/*filepath", wrapped)
 
 	for _, host := range []string{"incompat.example.test", "broken.example.test"} {
-		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/webmail/login", nil)
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/workspace/mail", nil)
 		req.Host = host
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
@@ -379,8 +380,8 @@ func TestThemeServeHandler_AdminSandboxPreviewAndPreviewPNG(t *testing.T) {
 	wrapped := h.WrapWebmail(func(c *gin.Context) {
 		c.String(http.StatusOK, "VELLUM_DEFAULT")
 	})
-	r.GET("/webmail", wrapped)
-	r.GET("/webmail/*filepath", wrapped)
+	r.GET("/workspace", wrapped)
+	r.GET("/workspace/*filepath", wrapped)
 
 	t.Run("GET preview.png enforces PermPluginsRead and returns PNG", func(t *testing.T) {
 		reqDenied := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/console/themes/sandbox-app/preview-denied.png", nil)
@@ -433,7 +434,7 @@ func TestThemeServeHandler_AdminSandboxPreviewAndPreviewPNG(t *testing.T) {
 		if previewCookie == nil {
 			t.Fatalf("expected %s cookie to be set", ThemePreviewCookieName)
 		}
-		if !previewCookie.HttpOnly || previewCookie.SameSite != http.SameSiteLaxMode || previewCookie.Path != "/webmail" || previewCookie.MaxAge != 1800 {
+		if !previewCookie.HttpOnly || previewCookie.SameSite != http.SameSiteLaxMode || previewCookie.Path != "/workspace" || previewCookie.MaxAge != 1800 {
 			t.Fatalf("unexpected preview cookie attributes: %+v", previewCookie)
 		}
 
@@ -445,12 +446,12 @@ func TestThemeServeHandler_AdminSandboxPreviewAndPreviewPNG(t *testing.T) {
 		if err := json.Unmarshal(wCreate.Body.Bytes(), &body); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}
-		if body.ThemeID != "sandbox-app" || body.ThemeType != theme.ThemeTypeApp || body.PreviewURL != "/webmail/" {
+		if body.ThemeID != "sandbox-app" || body.ThemeType != theme.ThemeTypeApp || body.PreviewURL != "/workspace/?preview_theme=sandbox-app" {
 			t.Fatalf("unexpected preview-session payload: %+v", body)
 		}
 
 		// Admin session with valid signed cookie sees sandbox-app.
-		reqAdmin := httptest.NewRequestWithContext(ctx, http.MethodGet, "/webmail/inbox", nil)
+		reqAdmin := httptest.NewRequestWithContext(ctx, http.MethodGet, "/workspace/mail", nil)
 		reqAdmin.AddCookie(previewCookie)
 		wAdmin := httptest.NewRecorder()
 		r.ServeHTTP(wAdmin, reqAdmin)
@@ -462,7 +463,7 @@ func TestThemeServeHandler_AdminSandboxPreviewAndPreviewPNG(t *testing.T) {
 		}
 
 		// ?fallback_theme=1 overrides even a valid preview cookie.
-		reqBypass := httptest.NewRequestWithContext(ctx, http.MethodGet, "/webmail/inbox?fallback_theme=1", nil)
+		reqBypass := httptest.NewRequestWithContext(ctx, http.MethodGet, "/workspace/mail?fallback_theme=1", nil)
 		reqBypass.AddCookie(previewCookie)
 		wBypass := httptest.NewRecorder()
 		r.ServeHTTP(wBypass, reqBypass)
@@ -471,7 +472,7 @@ func TestThemeServeHandler_AdminSandboxPreviewAndPreviewPNG(t *testing.T) {
 		}
 
 		// Other user without cookie still sees default Vellum.
-		reqOther := httptest.NewRequestWithContext(ctx, http.MethodGet, "/webmail/inbox", nil)
+		reqOther := httptest.NewRequestWithContext(ctx, http.MethodGet, "/workspace/mail", nil)
 		wOther := httptest.NewRecorder()
 		r.ServeHTTP(wOther, reqOther)
 		if wOther.Code != http.StatusOK || wOther.Body.String() != "VELLUM_DEFAULT" {
@@ -481,7 +482,7 @@ func TestThemeServeHandler_AdminSandboxPreviewAndPreviewPNG(t *testing.T) {
 		// Tampered cookie signature is rejected (ignored) and falls back to normal theme.
 		tamperedCookie := *previewCookie
 		tamperedCookie.Value += "tampered"
-		reqTampered := httptest.NewRequestWithContext(ctx, http.MethodGet, "/webmail/inbox", nil)
+		reqTampered := httptest.NewRequestWithContext(ctx, http.MethodGet, "/workspace/mail", nil)
 		reqTampered.AddCookie(&tamperedCookie)
 		wTampered := httptest.NewRecorder()
 		r.ServeHTTP(wTampered, reqTampered)
@@ -495,7 +496,7 @@ func TestThemeServeHandler_AdminSandboxPreviewAndPreviewPNG(t *testing.T) {
 		if err != nil {
 			t.Fatalf("signPreviewCookie: %v", err)
 		}
-		reqWrongKey := httptest.NewRequestWithContext(ctx, http.MethodGet, "/webmail/inbox", nil)
+		reqWrongKey := httptest.NewRequestWithContext(ctx, http.MethodGet, "/workspace/mail", nil)
 		reqWrongKey.AddCookie(&http.Cookie{Name: ThemePreviewCookieName, Value: wrongKeyVal})
 		wWrongKey := httptest.NewRecorder()
 		r.ServeHTTP(wWrongKey, reqWrongKey)

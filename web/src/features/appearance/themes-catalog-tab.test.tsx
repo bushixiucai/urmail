@@ -48,6 +48,27 @@ vi.mock("@/lib/api/use-api-error-message", () => ({
     err instanceof Error ? err.message : "error",
 }));
 
+vi.mock("@/features/openplatform/step-up-dialog", () => ({
+  StepUpDialog: ({
+    open,
+    onVerified,
+  }: {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    onVerified: (token: string, authMethod: string) => void;
+  }) =>
+    open ? (
+      <div data-testid="step-up-dialog">
+        <button
+          type="button"
+          onClick={() => onVerified("stepup-cat-123", "totp")}
+        >
+          Verify Step-Up
+        </button>
+      </div>
+    ) : null,
+}));
+
 const mockedRequest = vi.mocked(request);
 
 describe("AppearancePage & ThemesCatalogTab", () => {
@@ -181,15 +202,19 @@ describe("AppearancePage & ThemesCatalogTab", () => {
     // Nord Skin is installed at 1.0.0 while catalog has 1.3.0 -> shows 升级
     expect(screen.getByRole("button", { name: "升级" })).toBeTruthy();
 
-    // Install Tokyo Night
+    // Install Tokyo Night (triggers StepUpDialog)
     const installBtns = screen.getAllByRole("button", { name: "安装主题" });
     fireEvent.click(installBtns[0]);
+
+    expect(await screen.findByTestId("step-up-dialog")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Verify Step-Up" }));
 
     await waitFor(() => {
       expect(mockedRequest).toHaveBeenCalledWith(
         "/api/open/v1/themes/install-from-catalog",
         expect.objectContaining({
           method: "POST",
+          headers: { "X-UrMail-Step-Up": "stepup-cat-123" },
           body: { id: "tokyo-night", version: "1.2.0" },
         }),
       );

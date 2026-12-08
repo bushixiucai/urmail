@@ -36,7 +36,7 @@ const DEFAULT_SNAPSHOT: PreviewFrameSnapshot = {
   options: {
     radius: "standard",
     font_stack: "system",
-    color_mode_default: "light",
+    color_mode_default: "system",
     density_default: "comfortable",
     layout: {
       sidebar: "full",
@@ -144,16 +144,35 @@ function getRadiusValue(radius?: RadiusPreset): string {
   }
 }
 
+const UNSAFE_CSS_VALUE_RE = /[{};<>]|(?:url|expression|@import)\s*\(/i;
+
+function isSafeCssColorOrGradient(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 256) return false;
+  return !UNSAFE_CSS_VALUE_RE.test(trimmed);
+}
+
+function isSafeSameOriginImageUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  return (
+    trimmed.startsWith("/") &&
+    !trimmed.startsWith("//") &&
+    !/[\r\n"'()<>\\]/.test(trimmed)
+  );
+}
+
 function getFontStackFamily(fontStack?: FontStackPreset): string {
   switch (fontStack) {
     case "sans":
-      return '"Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Noto Sans SC", sans-serif';
+      return 'ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "WenQuanYi Micro Hei", sans-serif';
     case "serif":
-      return '"Georgia", "Newsreader", "Noto Serif SC", "Songti SC", serif';
+      return '"Georgia", "Songti SC", "STSong", "Noto Serif CJK SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "WenQuanYi Micro Hei", serif';
     case "cjk":
-      return '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC", sans-serif';
+      return '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "WenQuanYi Micro Hei", sans-serif';
     default:
-      return '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Noto Sans SC", sans-serif';
+      return '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "WenQuanYi Micro Hei", sans-serif';
   }
 }
 
@@ -258,12 +277,21 @@ export function PreviewFramePage() {
       sample.loginDefaultTagline;
 
     const bgStyle: React.CSSProperties = { fontFamily };
-    if (loginBg?.type === "solid" && loginBg.value) {
-      bgStyle.backgroundColor = loginBg.value;
-    } else if (loginBg?.type === "gradient" && loginBg.value) {
-      bgStyle.backgroundImage = loginBg.value;
-    } else if (loginBg?.type === "image" && loginBg.value) {
-      bgStyle.backgroundImage = `url(${loginBg.value})`;
+    if (
+      loginBg?.type === "solid" &&
+      isSafeCssColorOrGradient(loginBg.value)
+    ) {
+      bgStyle.backgroundColor = loginBg.value.trim();
+    } else if (
+      loginBg?.type === "gradient" &&
+      isSafeCssColorOrGradient(loginBg.value)
+    ) {
+      bgStyle.backgroundImage = loginBg.value.trim();
+    } else if (
+      loginBg?.type === "image" &&
+      isSafeSameOriginImageUrl(loginBg.value)
+    ) {
+      bgStyle.backgroundImage = `url("${loginBg.value.trim()}")`;
       bgStyle.backgroundSize = "cover";
       bgStyle.backgroundPosition = "center";
     }

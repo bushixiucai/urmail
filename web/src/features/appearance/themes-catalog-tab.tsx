@@ -26,10 +26,12 @@ import {
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
+import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
 import {
   installThemeFromCatalog,
   listAppearanceThemes,
   listCatalogThemes,
+  upgradeThemeFromCatalog,
 } from "./api";
 import type { AppearanceThemeSummary, CatalogEntryRecord } from "./types";
 
@@ -72,7 +74,10 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
   errorMessageRef.current = errorMessage;
 
   const auth = useOptionalAuth();
-  const canWriteThemes = auth ? auth.hasPermission("plugins:write") : true;
+  const canWriteThemes = auth
+    ? auth.hasPermission("appearance:write") ||
+      auth.hasPermission("plugins:write")
+    : true;
 
   const [entries, setEntries] = useState<CatalogEntryRecord[]>([]);
   const [installedThemes, setInstalledThemes] = useState<
@@ -82,6 +87,10 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [installingId, setInstallingId] = useState<string | null>(null);
+  const [stepUpAction, setStepUpAction] = useState<{
+    entry: CatalogEntryRecord;
+    isUpgrade: boolean;
+  } | null>(null);
 
   const loadCatalog = useCallback(async () => {
     setLoading(true);
@@ -152,7 +161,7 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
     }
   };
 
-  const handleInstallOrUpgrade = async (entry: CatalogEntryRecord) => {
+  const handleInstallOrUpgradeClick = (entry: CatalogEntryRecord) => {
     const targetVersion = getCatalogVersion(entry);
     const isUpgrade =
       Boolean(entry.upgrade_available) ||
@@ -161,15 +170,29 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
         targetVersion !== "-" &&
         installedById.get(entry.id)?.active_version !== targetVersion,
       );
+    setStepUpAction({ entry, isUpgrade });
+  };
+
+  const executeInstallOrUpgrade = async (
+    entry: CatalogEntryRecord,
+    isUpgrade: boolean,
+    stepUpToken: string,
+  ) => {
+    const targetVersion = getCatalogVersion(entry);
     setInstallingId(entry.id);
     try {
-      await installThemeFromCatalog({
+      const payload = {
         id: entry.id,
         ...(targetVersion !== "-" ? { version: targetVersion } : {}),
         ...(entry.source_id !== undefined
           ? { source_id: entry.source_id }
           : {}),
-      });
+      };
+      if (isUpgrade) {
+        await upgradeThemeFromCatalog(payload, stepUpToken);
+      } else {
+        await installThemeFromCatalog(payload, stepUpToken);
+      }
       toast.success(
         isUpgrade
           ? t("appearance.catalog.upgrade_succeeded", {
@@ -377,7 +400,7 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
                         size="sm"
                         className="w-full"
                         disabled={!isCompatible || isBusy}
-                        onClick={() => void handleInstallOrUpgrade(entry)}
+                        onClick={() => handleInstallOrUpgradeClick(entry)}
                       >
                         <ArrowUpCircle className="h-4 w-4 mr-1.5" />
                         {isBusy
@@ -407,7 +430,7 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
                         size="sm"
                         className="w-full"
                         disabled={!isCompatible || isBusy}
-                        onClick={() => void handleInstallOrUpgrade(entry)}
+                        onClick={() => handleInstallOrUpgradeClick(entry)}
                       >
                         <Download className="h-4 w-4 mr-1.5" />
                         {isBusy
@@ -425,6 +448,24 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
           })}
         </div>
       )}
+
+      <StepUpDialog
+        open={Boolean(stepUpAction)}
+        onOpenChange={(open) => {
+          if (!open) setStepUpAction(null);
+        }}
+        onVerified={(stepUpToken) => {
+          const action = stepUpAction;
+          setStepUpAction(null);
+          if (action) {
+            void executeInstallOrUpgrade(
+              action.entry,
+              action.isUpgrade,
+              stepUpToken,
+            );
+          }
+        }}
+      />
     </div>
   );
 }
