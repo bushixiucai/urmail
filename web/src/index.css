@@ -156,3 +156,11 @@
     transform: translate(-50%, -50%);
   }
 }
+
+.theme-switching,
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none !important;
+  animation: none !important;
+}

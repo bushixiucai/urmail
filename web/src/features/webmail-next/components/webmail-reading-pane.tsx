@@ -44,7 +44,6 @@ import { useDelayedFlag } from "../hooks/use-delayed-flag";
 import { avatarInitial } from "../lib/avatar-initial";
 import { ReadingSkeleton, SkeletonBlock } from "./webmail-skeleton";
 import {
-  isHighPhishingRisk,
   MailboxSecurityDetails,
 } from "@/features/webmail/mailbox-security-details";
 import { WebmailAttachmentCard } from "./webmail-attachment-card";
@@ -993,15 +992,10 @@ export function WebmailReadingPane({
     }
   };
 
-  // Red banner rule: score >= 0.6 renders, anything below stays silent.
-  // Uses the persisted verdict in message.phishing; when the score is absent
-  // the coarse risk_level decides, and mail without a phishing key renders nothing.
   const activePhishing = message.phishing;
   const activeRiskScore = activePhishing?.score;
   const activeRiskLevel = activePhishing?.risk_level ?? message.risk_level;
   const activeIndicators = activePhishing?.indicators ?? message.indicators;
-  const activeReasons = activePhishing?.reasons;
-  const isHighRisk = isHighPhishingRisk(activeRiskScore, activeRiskLevel);
   const primaryDateStr = usableMessageDate(message.date)
     ? formatFullDate(message.date, i18n.language)
     : "";
@@ -1059,48 +1053,6 @@ export function WebmailReadingPane({
       indicators={activeIndicators}
     />
   );
-
-  const aiSlot = isHighRisk ? (
-    // Decision ①b: v1 is light-only, so the banner has no dark variants —
-    // it must read var(--vellum-danger-fill)/var(--vellum-danger-border)/var(--vellum-danger-text) in every state.
-    <div
-      data-testid="phishing-warning-banner"
-      className="mb-4 p-3 bg-[var(--vellum-danger-fill)] border border-[var(--vellum-danger-border)] rounded-lg text-xs text-[var(--vellum-danger-text)] flex items-start gap-2.5"
-    >
-      <ShieldAlert className="w-4 h-4 text-[var(--vellum-danger-strong)] shrink-0 mt-0.5" />
-      <div className="space-y-1">
-        <div className="font-semibold">
-          {t("webmail_next.ai_phishing_high_risk")}
-        </div>
-        {activeRiskScore !== undefined && (
-          <div className="opacity-80" data-testid="phishing-risk-score">
-            {t("webmail_next.ai_phishing_score", {
-              score: activeRiskScore.toFixed(2),
-            })}
-          </div>
-        )}
-        {activeIndicators && activeIndicators.length > 0 && (
-          <ul className="list-disc list-inside space-y-0.5 opacity-90">
-            {activeIndicators.map((ind, i) => (
-              <li key={i}>
-                <span className="font-medium">{ind.type}</span>
-                {ind.evidence ? `: ${ind.evidence}` : ""}
-              </li>
-            ))}
-          </ul>
-        )}
-        {(!activeIndicators || activeIndicators.length === 0) &&
-          activeReasons &&
-          activeReasons.length > 0 && (
-            <ul className="list-disc list-inside space-y-0.5 opacity-90">
-              {activeReasons.map((reason, i) => (
-                <li key={i}>{reason}</li>
-              ))}
-            </ul>
-          )}
-      </div>
-    </div>
-  ) : null;
 
   const hasCalendarAttachment = Boolean(
     message.attachments?.some(
@@ -1180,9 +1132,11 @@ export function WebmailReadingPane({
           context={{
             folder: folderEnc,
             uid: message.uid,
+            uid_validity: message.uid_validity,
             message_id: message.message_id,
             from: message.from?.[0]?.email,
             subject: message.subject,
+            body: message.text || message.html || "",
           }}
         />
       </aside>
@@ -1199,7 +1153,6 @@ export function WebmailReadingPane({
       </details>
       {renderMetaSlot}
       {messageBannerSlot}
-      {aiSlot}
       {hasBlockedImages && (
         <div
           data-testid="remote-images-banner"

@@ -41,10 +41,6 @@ import {
   type MailboxSnippet,
   type OutgoingAttachment,
 } from "@/features/webmail/mailbox-api";
-import type {
-  MailSourceAccount,
-  MailSourceSendPayload,
-} from "../extensions/types";
 
 interface WebmailComposeDockProps {
   isOpen: boolean;
@@ -81,14 +77,8 @@ interface WebmailComposeDockProps {
     inReplyTo?: string;
   }) => void;
   onTrashDraft?: (uid: number, validity: number) => Promise<boolean>;
-  mailSourceAccounts?: MailSourceAccount[];
-  initialMailSourceKey?: string;
   composeToolbarSlot?: React.ReactNode;
-  onSendMailSource?: (
-    sourceId: string,
-    accountId: string,
-    payload: MailSourceSendPayload,
-  ) => Promise<void>;
+  insertTextRef?: React.MutableRefObject<((text: string) => void) | null>;
 }
 
 export function WebmailComposeDock({
@@ -113,10 +103,8 @@ export function WebmailComposeDock({
   serverManagedUndo = false,
   onMinimizeToTray,
   onTrashDraft,
-  mailSourceAccounts = [],
-  initialMailSourceKey,
   composeToolbarSlot,
-  onSendMailSource,
+  insertTextRef,
 }: WebmailComposeDockProps) {
   const { t } = useTranslation();
   const [isMinimized, setIsMinimized] = useState(false);
@@ -125,9 +113,7 @@ export function WebmailComposeDock({
   const [showBcc, setShowBcc] = useState(initialBcc.length > 0);
   const [isPlainText, setIsPlainText] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
-  const [defaultFrom, setDefaultFrom] = useState(
-    initialMailSourceKey ? `source:${initialMailSourceKey}` : initialFrom,
-  );
+  const [defaultFrom, setDefaultFrom] = useState(initialFrom);
   const [readingAttachments, setReadingAttachments] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const [identities, setIdentities] = useState<MailboxIdentity[]>([]);
@@ -255,6 +241,26 @@ export function WebmailComposeDock({
     onMailChanged,
   );
   const from = draft.from || defaultFrom;
+  const draftTextRef = useRef(draft.text);
+  draftTextRef.current = draft.text;
+  const updateDraftRef = useRef(updateDraft);
+  updateDraftRef.current = updateDraft;
+  useEffect(() => {
+    if (!insertTextRef) return;
+    insertTextRef.current = (text: string) => {
+      if (editorApiRef.current) {
+        editorApiRef.current.insertContent(text);
+      } else {
+        const cur = draftTextRef.current || "";
+        updateDraftRef.current({
+          text: `${cur}${cur ? "\n" : ""}${text}`,
+        });
+      }
+    };
+    return () => {
+      insertTextRef.current = null;
+    };
+  }, [insertTextRef]);
   const handleClose = useRef<() => void>(() => {});
   handleClose.current = () => {
     if (
@@ -475,53 +481,6 @@ export function WebmailComposeDock({
     if (draft.to.length === 0) return;
 
     if (submitting.current || undoTimerRef.current) return;
-
-    if (from.startsWith("source:") && onSendMailSource) {
-      const rest = from.slice("source:".length);
-      const sep = rest.indexOf(":");
-      if (sep > 0) {
-        const sourceId = rest.slice(0, sep);
-        const accountId = rest.slice(sep + 1);
-        const srcAccount = mailSourceAccounts.find(
-          (a) => a.sourceId === sourceId && a.id === accountId,
-        );
-        submitting.current = true;
-        setPreparing(true);
-        setUndoToast({ visible: true, countdown: 0, phase: "sending" });
-        try {
-          await onSendMailSource(sourceId, accountId, {
-            from: srcAccount?.email,
-            to: draft.to,
-            cc: draft.cc && draft.cc.length > 0 ? draft.cc : undefined,
-            bcc: draft.bcc && draft.bcc.length > 0 ? draft.bcc : undefined,
-            subject: draft.subject,
-            textBody: isPlainText ? draft.text : undefined,
-            htmlBody: !isPlainText ? draft.html : undefined,
-            inReplyTo: inReplyTo,
-            attachments:
-              draft.attachments && draft.attachments.length > 0
-                ? draft.attachments.map((att) => ({
-                    filename: att.filename,
-                    contentType: att.content_type,
-                    contentBase64: att.content_base64,
-                  }))
-                : undefined,
-          });
-          onMailChanged?.();
-          if (!mounted.current) return;
-          clearDraft();
-          onClose();
-        } catch {
-          if (mounted.current) {
-            setUndoToast({ visible: true, countdown: 0, phase: "failed" });
-          }
-        } finally {
-          submitting.current = false;
-          setPreparing(false);
-        }
-        return;
-      }
-    }
 
     if (
       serverManagedUndo &&
@@ -867,7 +826,7 @@ export function WebmailComposeDock({
             <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-[var(--vellum-surface)]">
               {/* Header Form: From identity, Recipient chips & Cc/Bcc */}
               <div className="px-4 pt-2 border-b border-[var(--vellum-border)] space-y-0.5 bg-[var(--vellum-surface)] shrink-0">
-                {(identities.length > 0 || mailSourceAccounts.length > 0) && (
+                {identities.length > 0 && (
                   <div className="flex items-center gap-2 py-1 border-b border-[var(--vellum-border-subtle)]">
                     <span className="text-xs text-[var(--vellum-ink-secondary)] shrink-0">
                       {t("webmail_next.from_label", "From")}
@@ -884,19 +843,6 @@ export function WebmailComposeDock({
                             {id.address}
                           </option>
                         ))}
-                        {mailSourceAccounts.map((acct) => {
-                          const val = `source:${acct.sourceId}:${acct.id}`;
-                          return (
-                            <option key={val} value={val}>
-                              {acct.displayName
-                                ? `${acct.displayName} <${acct.email}>`
-                                : acct.email}
-                              {acct.providerLabel
-                                ? ` (${acct.providerLabel})`
-                                : ""}
-                            </option>
-                          );
-                        })}
                       </select>
                       <ChevronDown className="w-3 h-3 text-[var(--vellum-ink-secondary)] pointer-events-none -ml-4" />
                     </div>

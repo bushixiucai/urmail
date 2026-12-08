@@ -14,7 +14,9 @@ import {
   Store,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
+import { DetailDrawer, FilterBar } from "@/components/console";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { resolveLocalizedExtensionMeta } from "@/lib/extension-meta";
 import { compareSemver } from "@/lib/semver";
 import { formatH23DateTime } from "@/lib/format-h23";
 import { Badge } from "@/components/ui/badge";
@@ -56,7 +58,7 @@ function getCatalogVersion(entry: CatalogEntryRecord): string {
 }
 
 export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const errorMessage = useApiErrorMessage();
   const errorMessageRef = useRef(errorMessage);
@@ -78,6 +80,10 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [search, setSearch] = useState("");
+  const [previewEntry, setPreviewEntry] = useState<CatalogEntryRecord | null>(
+    null,
+  );
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [stepUpAction, setStepUpAction] = useState<{
     entry: CatalogEntryRecord;
@@ -115,6 +121,44 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
     }
     return map;
   }, [installedThemes]);
+
+  const resolveEntryMeta = useCallback(
+    (entry: CatalogEntryRecord) =>
+      resolveLocalizedExtensionMeta(
+        {
+          id: entry.id,
+          kind: "theme",
+          name: entry.name,
+          description: entry.description,
+          readme: entry.readme,
+          i18n: entry.i18n,
+        },
+        i18n?.language ?? "en",
+        t,
+      ),
+    [i18n?.language, t],
+  );
+
+  const filteredEntries = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return entries;
+    return entries.filter((entry) => {
+      const meta = resolveEntryMeta(entry);
+      const hay = [
+        entry.id,
+        entry.name,
+        meta.name,
+        entry.publisher ?? "",
+        entry.description ?? "",
+        meta.description ?? "",
+        meta.readme ?? "",
+        entry.source_name ?? "",
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [entries, search, resolveEntryMeta]);
 
   const handleSyncCatalog = async () => {
     setSyncing(true);
@@ -176,15 +220,16 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
       } else {
         await installThemeFromCatalog(payload, stepUpToken);
       }
+      const entryName = resolveEntryMeta(entry).name;
       toast.success(
         isUpgrade
           ? t("appearance.catalog.upgrade_succeeded", {
               defaultValue: "主题 {{name}} 已升级",
-              name: entry.name || entry.id,
+              name: entryName,
             })
           : t("appearance.catalog.install_succeeded", {
               defaultValue: "主题 {{name}} 已安装",
-              name: entry.name || entry.id,
+              name: entryName,
             }),
       );
       await Promise.all([
@@ -249,6 +294,16 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
         </div>
       </div>
 
+      {!loading && !loadError && entries.length > 0 && (
+        <FilterBar
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder={t("appearance.catalog.search_placeholder", {
+            defaultValue: "搜索主题名称、ID 或描述…",
+          })}
+        />
+      )}
+
       {loading ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <Skeleton className="h-48 w-full" />
@@ -267,7 +322,7 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
             {t("action.retry", { defaultValue: "重试" })}
           </Button>
         </div>
-      ) : entries.length === 0 ? (
+      ) : filteredEntries.length === 0 ? (
         <EmptyState
           icon={<Store className="h-6 w-6" />}
           title={t("appearance.catalog.empty_title", {
@@ -280,7 +335,8 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
         />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {entries.map((entry) => {
+          {filteredEntries.map((entry) => {
+            const meta = resolveEntryMeta(entry);
             const installed = installedById.get(entry.id);
             const catalogVersion = getCatalogVersion(entry);
             const installedVersion =
@@ -312,9 +368,13 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
                     <div className="min-w-0">
                       <CardTitle className="text-sm font-semibold truncate flex items-center gap-1.5">
                         <Palette className="h-4 w-4 text-primary shrink-0" />
-                        <span className="truncate">
-                          {entry.name || entry.id}
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewEntry(entry)}
+                          className="truncate text-left hover:underline cursor-pointer"
+                        >
+                          {meta.name}
+                        </button>
                       </CardTitle>
                       <CardDescription className="text-xs font-mono truncate">
                         {entry.id}
@@ -368,8 +428,8 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
                   </div>
                 </CardHeader>
                 <CardContent className="flex-1 space-y-2 text-xs text-muted-foreground pb-3">
-                  {entry.description && (
-                    <p className="line-clamp-2">{entry.description}</p>
+                  {meta.description && (
+                    <p className="line-clamp-2">{meta.description}</p>
                   )}
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
                     {entry.publisher && (
@@ -468,6 +528,54 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
           })}
         </div>
       )}
+
+      <DetailDrawer
+        open={Boolean(previewEntry)}
+        onOpenChange={(open) => {
+          if (!open) setPreviewEntry(null);
+        }}
+        title={previewEntry ? resolveEntryMeta(previewEntry).name : ""}
+        description={
+          previewEntry
+            ? `${previewEntry.id} · v${getCatalogVersion(previewEntry)}${previewEntry.publisher ? ` · ${previewEntry.publisher}` : ""}`
+            : undefined
+        }
+        footer={
+          previewEntry ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setPreviewEntry(null)}
+            >
+              {t("action.close", { defaultValue: "Close" })}
+            </Button>
+          ) : undefined
+        }
+      >
+        {previewEntry &&
+          (() => {
+            const previewMeta = resolveEntryMeta(previewEntry);
+            return (
+              <div className="space-y-4 text-xs">
+                {previewMeta.description && (
+                  <p className="text-sm text-foreground leading-relaxed">
+                    {previewMeta.description}
+                  </p>
+                )}
+                {previewMeta.readme && (
+                  <div className="space-y-1.5">
+                    <div className="font-medium text-foreground">
+                      {t("appearance.catalog.readme", { defaultValue: "README" })}
+                    </div>
+                    <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs text-foreground whitespace-pre-wrap leading-relaxed">
+                      {previewMeta.readme}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+      </DetailDrawer>
 
       <StepUpDialog
         open={Boolean(stepUpAction)}

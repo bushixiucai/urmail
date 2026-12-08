@@ -26,6 +26,7 @@ import {
 import { useOptionalAuth } from "@/app/auth-context";
 import { ApiRequestError, request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { resolveLocalizedExtensionMeta } from "@/lib/extension-meta";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -104,12 +105,31 @@ function isBuiltinTheme(theme: AppearanceThemeSummary): boolean {
   return Boolean(theme.is_builtin) || theme.id === BUILTIN_VELLUM_ID;
 }
 
+function getThemeMeta(
+  theme: AppearanceThemeSummary,
+  locale: string,
+  t: (key: string, options?: { defaultValue?: string }) => string,
+) {
+  return resolveLocalizedExtensionMeta(
+    {
+      id: theme.id,
+      kind: "theme",
+      name: theme.manifest?.name,
+      description: theme.manifest?.description,
+      readme: theme.manifest?.readme,
+      i18n: theme.manifest?.i18n,
+    },
+    locale,
+    t,
+  );
+}
+
 function getThemeName(
   theme: AppearanceThemeSummary,
   t: (key: string, options?: { defaultValue?: string }) => string,
+  locale = "en",
 ): string {
-  const fallback = theme.manifest?.name?.trim() || theme.id;
-  return t(`theme.${theme.id}.name`, { defaultValue: fallback });
+  return getThemeMeta(theme, locale, t).name;
 }
 
 function getCardSwatch(themeId: string): {
@@ -142,7 +162,7 @@ function getCardSwatch(themeId: string): {
 }
 
 export function ThemesGalleryPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const errorMessage = useApiErrorMessage();
   const errorMessageRef = useRef(errorMessage);
@@ -349,7 +369,7 @@ export function ThemesGalleryPage() {
       toast.success(
         t("appearance.gallery.activate_succeeded", {
           defaultValue: "Theme {{name}} activated",
-          name: getThemeName(theme, t),
+          name: getThemeName(theme, t, i18n?.language ?? "en"),
         }),
       );
       await loadGallery();
@@ -714,7 +734,7 @@ export function ThemesGalleryPage() {
                     {!imgFailed ? (
                       <img
                         src={`/api/v1/console/themes/${encodeURIComponent(theme.id)}/preview.png`}
-                        alt={getThemeName(theme, t)}
+                        alt={getThemeName(theme, t, i18n?.language ?? "en")}
                         onError={() =>
                           setImageErrors((prev) => ({
                             ...prev,
@@ -779,7 +799,7 @@ export function ThemesGalleryPage() {
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <CardTitle className="text-base truncate">
-                          {getThemeName(theme, t)}
+                          {getThemeName(theme, t, i18n?.language ?? "en")}
                         </CardTitle>
                         <CardDescription className="text-xs font-mono truncate mt-0.5">
                           {publisher ? `${publisher} · ` : ""}v
@@ -799,7 +819,19 @@ export function ThemesGalleryPage() {
                     </div>
                   </CardHeader>
 
-                  <CardContent className="pb-3">
+                  <CardContent className="pb-3 space-y-2">
+                    {(() => {
+                      const desc = getThemeMeta(
+                        theme,
+                        i18n?.language ?? "en",
+                        t,
+                      ).description;
+                      return desc ? (
+                        <p className="text-xs text-muted-foreground line-clamp-2">
+                          {desc}
+                        </p>
+                      ) : null;
+                    })()}
                     <div className="flex flex-wrap items-center gap-1.5">
                       {incompatible && (
                         <Badge variant="destructive" className="text-[11px]">
@@ -1158,7 +1190,9 @@ export function ThemesGalleryPage() {
               {t("appearance.gallery.delete_dialog_desc", {
                 defaultValue:
                   "确定要删除主题 {{name}} 吗？此操作无法撤销。",
-                name: deleteTarget ? getThemeName(deleteTarget, t) : "",
+                name: deleteTarget
+                  ? getThemeName(deleteTarget, t, i18n?.language ?? "en")
+                  : "",
               })}
             </DialogDescription>
           </DialogHeader>
@@ -1228,7 +1262,9 @@ export function ThemesGalleryPage() {
           <DialogHeader className="px-4 py-3 border-b flex-row items-center justify-between space-y-0">
             <div className="min-w-0">
               <DialogTitle className="text-sm font-semibold truncate">
-                {previewTheme ? getThemeName(previewTheme, t) : ""}{" "}
+                {previewTheme
+                  ? getThemeName(previewTheme, t, i18n?.language ?? "en")
+                  : ""}{" "}
                 <span className="text-xs font-normal text-muted-foreground">
                   {t("appearance.gallery.live_preview", {
                     defaultValue: "实时预览",

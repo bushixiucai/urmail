@@ -50,7 +50,21 @@ func TestPluginRuntimeBootstrap(t *testing.T) {
 							{ID: "admin-cfg", Slot: "console.plugin.settings@1", LabelKey: "plugin.ai.admin"},
 						},
 						HomeWidgets: []plugin.HomeWidgetManifest{
-							{ID: "ai-summary", TitleKey: "plugin.ai.widget", Kind: "rpc", RPCPath: "/widget/summary", Size: "2x1"},
+							{
+								ID:           "ai-summary",
+								TitleKey:     "plugin.ai.widget",
+								Kind:         "rpc",
+								RPCPath:      "/widget/summary",
+								Size:         "2x1",
+								ConfigSchema: json.RawMessage(`{"type":"object","properties":{"limit":{"type":"integer"}}}`),
+							},
+							{
+								ID:             "ai-opt-in",
+								TitleKey:       "plugin.ai.optin",
+								Kind:           "rpc",
+								RPCPath:        "/widget/optin",
+								DefaultEnabled: new(false),
+							},
 						},
 						CommandActions: []plugin.CommandActionManifest{
 							{ID: "ai-draft", LabelKey: "plugin.ai.draft", Action: "open_slot"},
@@ -125,8 +139,14 @@ func TestPluginRuntimeBootstrap(t *testing.T) {
 		if len(body.UISlots) != 1 || body.UISlots[0].PluginID != "ai-helper" || body.UISlots[0].Slot != "webmail.compose.toolbar@1" {
 			t.Fatalf("expected only allowed non-console ui_slot, got %+v", body.UISlots)
 		}
-		if len(body.HomeWidgets) != 1 || body.HomeWidgets[0].ID != "ai-summary" || !body.HomeWidgets[0].DefaultEnabled || body.HomeWidgets[0].RPCPath != "/widget/summary" {
+		if len(body.HomeWidgets) != 2 || body.HomeWidgets[0].ID != "ai-summary" || !body.HomeWidgets[0].DefaultEnabled || body.HomeWidgets[0].RPCPath != "/widget/summary" {
 			t.Fatalf("unexpected home_widgets: %+v", body.HomeWidgets)
+		}
+		if string(body.HomeWidgets[0].ConfigSchema) != `{"type":"object","properties":{"limit":{"type":"integer"}}}` {
+			t.Fatalf("unexpected ConfigSchema on home widget 0: %s", body.HomeWidgets[0].ConfigSchema)
+		}
+		if body.HomeWidgets[1].ID != "ai-opt-in" || body.HomeWidgets[1].DefaultEnabled {
+			t.Fatalf("expected DefaultEnabled=false on home widget 1, got %+v", body.HomeWidgets[1])
 		}
 		if len(body.CommandActions) != 1 || body.CommandActions[0].ID != "ai-draft" {
 			t.Fatalf("unexpected command_actions: %+v", body.CommandActions)
@@ -214,7 +234,7 @@ func TestProxyPluginUI(t *testing.T) {
 		if capturedURL != "http://plugin-host.invalid/_plugin-ui/ui-demo" {
 			t.Fatalf("unexpected upstream url: %q", capturedURL)
 		}
-		wantCSP := "default-src 'none'; script-src https://mail.example.test/_plugin-ui/ui-demo/ 'unsafe-inline'; style-src https://mail.example.test/_plugin-ui/ui-demo/ https://mail.example.test/_plugin-sdk/ 'unsafe-inline'; img-src https://mail.example.test/_plugin-ui/ui-demo/ data:; font-src https://mail.example.test/_plugin-ui/ui-demo/ data:; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+		wantCSP := "default-src 'none'; script-src https://mail.example.test/_plugin-ui/ui-demo/ https://mail.example.test/_plugin-sdk/ 'unsafe-inline'; style-src https://mail.example.test/_plugin-ui/ui-demo/ https://mail.example.test/_plugin-sdk/ 'unsafe-inline'; img-src https://mail.example.test/_plugin-ui/ui-demo/ data:; font-src https://mail.example.test/_plugin-ui/ui-demo/ data:; connect-src 'none'; frame-src 'self' about: data: blob:; child-src 'self' about: data: blob:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
 		if got := w.Header().Get("Content-Security-Policy"); got != wantCSP {
 			t.Fatalf("CSP = %q, want %q", got, wantCSP)
 		}

@@ -28,15 +28,23 @@ type Index struct {
 	Themes        []CatalogItem `json:"themes,omitempty"`
 }
 
+// LocalizedMeta declares locale-specific metadata overrides for a catalog item.
+type LocalizedMeta struct {
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+	Readme      string `json:"readme,omitempty"`
+}
+
 // CatalogItem describes a plugin or theme entry in a catalog index.
 type CatalogItem struct { //nolint:revive // exported name required by catalog contract
-	ID          string         `json:"id"`
-	Name        string         `json:"name"`
-	Kind        string         `json:"kind"`
-	ThemeType   string         `json:"theme_type,omitempty"`
-	Publisher   string         `json:"publisher"`
-	Description string         `json:"description,omitempty"`
-	Releases    []ReleaseEntry `json:"releases,omitempty"`
+	ID          string                   `json:"id"`
+	Name        string                   `json:"name"`
+	Kind        string                   `json:"kind"`
+	ThemeType   string                   `json:"theme_type,omitempty"`
+	Publisher   string                   `json:"publisher"`
+	Description string                   `json:"description,omitempty"`
+	I18n        map[string]LocalizedMeta `json:"i18n,omitempty"`
+	Releases    []ReleaseEntry           `json:"releases,omitempty"`
 }
 
 // ReleaseEntry describes a single versioned release of a catalog item.

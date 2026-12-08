@@ -145,11 +145,6 @@ export function MailboxSecurityDetails({
           {detailRiskLevel && (
             <div>{t(`page.webmail.security_risk_${detailRiskLevel}`)}</div>
           )}
-          {score !== undefined && (
-            <div>
-              {t("webmail_next.ai_phishing_score", { score: score.toFixed(2) })}
-            </div>
-          )}
           {indicators && indicators.length > 0 && (
             <ul className="list-disc list-inside">
               {indicators.map((indicator, i) => (

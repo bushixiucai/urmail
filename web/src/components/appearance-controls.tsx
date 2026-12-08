@@ -14,52 +14,21 @@ async function syncMailboxThemeMode(nextMode: ThemeMode): Promise<void> {
   if (!hasMailboxSession()) return;
   const headers: Record<string, string> = {
     Accept: "application/json",
+    "Content-Type": "application/json",
   };
   const token = getMailboxToken();
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
-  let existing: Record<string, unknown> = {};
-  try {
-    const res = await fetch("/api/v1/mailbox/preferences/appearance", {
-      method: "GET",
-      credentials: "include",
-      headers,
-    });
-    if (res.ok) {
-      const data = (await res.json()) as Record<string, unknown> | null;
-      if (data && typeof data === "object") {
-        existing = data;
-      }
-    }
-  } catch {
-    // Ignore read failure; fall back to defaults for required fields.
-  }
-
-  const putHeaders: Record<string, string> = {
-    ...headers,
-    "Content-Type": "application/json",
-  };
   const csrf = getCSRFToken();
-  if (csrf) putHeaders["X-CSRF-Token"] = csrf;
+  if (csrf) headers["X-CSRF-Token"] = csrf;
 
   await fetch("/api/v1/mailbox/preferences/appearance", {
-    method: "PUT",
+    method: "PATCH",
     credentials: "include",
-    headers: putHeaders,
+    headers,
     body: JSON.stringify({
-      theme_id: typeof existing.theme_id === "string" ? existing.theme_id : "",
       theme_mode: nextMode,
-      density:
-        typeof existing.density === "string" ? existing.density : "compact",
-      split_mode:
-        typeof existing.split_mode === "string"
-          ? existing.split_mode
-          : "vertical",
-      mail_paper_light:
-        typeof existing.mail_paper_light === "boolean"
-          ? existing.mail_paper_light
-          : true,
     }),
   }).catch(() => {
     // localStorage already persisted the choice.

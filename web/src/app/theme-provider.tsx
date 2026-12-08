@@ -3,7 +3,9 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -40,12 +42,45 @@ const ThemeContext = createContext<{
   resolvedTheme: ResolvedTheme;
 } | null>(null);
 
+function applyThemeToDocument(
+  dark: boolean,
+  suppressTransitions: boolean,
+  rafRef: { current: number | null },
+): void {
+  const root = document.documentElement;
+  if (suppressTransitions) {
+    if (rafRef.current !== null && typeof window.cancelAnimationFrame === "function") {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    root.classList.add("theme-switching");
+  }
+  root.classList.toggle("dark", dark);
+  root.style.colorScheme = dark ? "dark" : "light";
+  if (suppressTransitions) {
+    void root.offsetHeight;
+    if (typeof window.requestAnimationFrame === "function") {
+      rafRef.current = window.requestAnimationFrame(() => {
+        rafRef.current = null;
+        root.classList.remove("theme-switching");
+      });
+    } else {
+      root.classList.remove("theme-switching");
+    }
+  }
+}
+
 // Appearance is a device preference; no mailbox or tenant data is persisted.
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [mode, setModeState] = useState<ThemeMode>(storedMode);
   const [systemDark, setSystemDark] = useState<boolean>(getSystemPrefersDark);
+  const rafRef = useRef<number | null>(null);
+  const mountedRef = useRef(false);
 
   const setMode = useCallback((next: ThemeMode) => {
+    const nextDark =
+      next === "dark" || (next === "system" && getSystemPrefersDark());
+    applyThemeToDocument(nextDark, true, rafRef);
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, next);
     } catch {
@@ -67,11 +102,27 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const resolvedTheme: ResolvedTheme =
     mode === "dark" || (mode === "system" && systemDark) ? "dark" : "light";
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dark = resolvedTheme === "dark";
-    document.documentElement.classList.toggle("dark", dark);
-    document.documentElement.style.colorScheme = dark ? "dark" : "light";
+    const root = document.documentElement;
+    const desiredScheme = dark ? "dark" : "light";
+    const alreadySynced =
+      root.classList.contains("dark") === dark &&
+      root.style.colorScheme === desiredScheme;
+    if (!alreadySynced) {
+      applyThemeToDocument(dark, mountedRef.current, rafRef);
+    }
+    mountedRef.current = true;
   }, [resolvedTheme]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(rafRef.current);
+      }
+      document.documentElement.classList.remove("theme-switching");
+    };
+  }, []);
 
   useEffect(() => {
     const sync = (event: StorageEvent) => {

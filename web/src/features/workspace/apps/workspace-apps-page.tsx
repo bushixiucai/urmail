@@ -442,6 +442,7 @@ export function WorkspaceAppsPage() {
         ) : (
           <WorkspaceAppFrame
             borderless
+            fillHeight
             pluginId={activePluginId}
             entry={activeApp?.entry}
             slots={activeApp?.ui_slots ?? activeApp?.slots}

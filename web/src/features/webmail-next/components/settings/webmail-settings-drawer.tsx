@@ -31,7 +31,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import type { ThemeMode } from "@/app/theme-provider";
 import type { ThemeUserChoice } from "../../theme-tokens";
 import { AppearanceControls } from "@/components/appearance-controls";
-import { useActiveWebmailExtensions } from "../../extensions/registry";
 import type {
   ExtensionIconName,
   WebmailExtension,
@@ -182,10 +181,7 @@ export function WebmailSettingsDrawer({
       }
     }
   };
-  const { extensions: queriedExtensions } = useActiveWebmailExtensions(
-    isOpen && propExtensions === undefined,
-  );
-  const activeExtensions = propExtensions ?? queriedExtensions;
+  const activeExtensions = propExtensions ?? [];
 
   const candidateExtensionTabs = useMemo(
     () => activeExtensions.flatMap((ext) => ext.settingsTabs ?? []),

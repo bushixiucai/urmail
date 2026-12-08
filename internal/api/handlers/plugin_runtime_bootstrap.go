@@ -230,6 +230,10 @@ func (h *PluginRuntimeBootstrapHandler) GetMailboxRuntime(c *gin.Context) {
 				}
 
 				for _, hw := range rec.Manifest.HomeWidgets {
+					defaultEnabled := true
+					if hw.DefaultEnabled != nil {
+						defaultEnabled = *hw.DefaultEnabled
+					}
 					homeWidgets = append(homeWidgets, PluginRuntimeHomeWidget{
 						PluginID:        rec.ID,
 						ID:              hw.ID,
@@ -240,7 +244,8 @@ func (h *PluginRuntimeBootstrapHandler) GetMailboxRuntime(c *gin.Context) {
 						RPCPath:         hw.RPCPath,
 						IframeURL:       hw.IframeURL,
 						Path:            hw.Path,
-						DefaultEnabled:  true,
+						DefaultEnabled:  defaultEnabled,
+						ConfigSchema:    hw.ConfigSchema,
 						Granted:         granted,
 						ConsentRequired: consentRequired,
 					})
@@ -415,7 +420,7 @@ func buildPluginUICSP(c *gin.Context, pluginID string) string {
 	}
 	origin := scheme + "://" + host
 	escapedID := url.PathEscape(pluginID)
-	return "default-src 'none'; script-src " + origin + "/_plugin-ui/" + escapedID + "/ 'unsafe-inline'; style-src " + origin + "/_plugin-ui/" + escapedID + "/ " + origin + "/_plugin-sdk/ 'unsafe-inline'; img-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; font-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+	return "default-src 'none'; script-src " + origin + "/_plugin-ui/" + escapedID + "/ " + origin + "/_plugin-sdk/ 'unsafe-inline'; style-src " + origin + "/_plugin-ui/" + escapedID + "/ " + origin + "/_plugin-sdk/ 'unsafe-inline'; img-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; font-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; connect-src 'none'; frame-src 'self' about: data: blob:; child-src 'self' about: data: blob:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
 }
 
 func isPluginUIStaticSubresource(respContentType, subPath string) bool {

@@ -1,3 +1,4 @@
+import type { LocalizedMeta } from "@/lib/extension-meta";
 import type {
   CapabilityProviderRecord,
   CatalogSourceRecord,
@@ -18,6 +19,7 @@ import type {
 } from "@/features/openplatform/types";
 
 export type {
+  LocalizedMeta,
   CapabilityProviderRecord,
   CatalogSourceRecord,
   CatalogUpdateRecord,
@@ -37,6 +39,8 @@ export type {
 };
 
 export interface ExtendedPluginManifest extends PluginManifest {
+  readme?: string;
+  i18n?: Record<string, LocalizedMeta>;
   host_capabilities?: string[];
   provides_capabilities?: string[];
   capabilities?: string[];
@@ -64,6 +68,8 @@ export interface CatalogPluginEntry {
   kind?: string;
   publisher?: string;
   description?: string;
+  readme?: string;
+  i18n?: Record<string, LocalizedMeta>;
   source_id?: number | string;
   source_name?: string;
   version?: string;

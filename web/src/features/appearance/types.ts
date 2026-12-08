@@ -1,3 +1,7 @@
+import type { LocalizedMeta } from "@/lib/extension-meta";
+
+export type { LocalizedMeta };
+
 export type AppearanceScope = "platform" | "domain";
 
 export const DEFAULT_PRIMARY_COLOR_LIGHT = "#2563eb";
@@ -182,6 +186,8 @@ export interface AppearanceThemeSummary {
   manifest?: {
     name?: string;
     description?: string;
+    readme?: string;
+    i18n?: Record<string, LocalizedMeta>;
     license?: string;
     supported_ui_slots?: string[];
     supported_capabilities?: string[];
@@ -273,7 +279,16 @@ export interface AppearanceMigrationReport {
   created_at: string;
 }
 
-export type PreviewView = "home" | "mail" | "compose" | "login" | "webmail";
+export type PreviewView =
+  | "home"
+  | "mail"
+  | "compose"
+  | "calendar"
+  | "tasks"
+  | "notes"
+  | "contacts"
+  | "login"
+  | "webmail";
 
 export interface PreviewFrameSnapshot {
   type: "urmail:appearance-preview";
@@ -312,6 +327,8 @@ export interface CatalogEntryRecord {
   theme_type?: ThemeType;
   publisher?: string;
   description?: string;
+  readme?: string;
+  i18n?: Record<string, LocalizedMeta>;
   source_id?: number | string;
   source_name?: string;
   version?: string;

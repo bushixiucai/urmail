@@ -48,6 +48,7 @@ import {
 } from "@/components/brand/public-brand";
 import { BrandTheme, ThemeInjector } from "@/components/brand/theme-injector";
 import { AccountMenu } from "@/components/account-menu";
+import { QuickThemeLocaleControls } from "@/components/quick-theme-locale-controls";
 import {
   CommandPalette,
   type CommandPaletteRouteItem,
@@ -1125,6 +1126,8 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
                 ⌘K
               </kbd>
             </Button>
+
+            <QuickThemeLocaleControls layout="horizontal" />
           </div>
           </header>
         )}

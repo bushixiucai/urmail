@@ -135,3 +135,36 @@ func TestParseThemeManifestValidationErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestParseThemeManifestLocalizedMeta(t *testing.T) {
+	raw := []byte(`{
+		"schema_version": 1,
+		"kind": "theme",
+		"theme_type": "theme",
+		"id": "i18n-theme",
+		"name": "I18n Theme",
+		"version": "1.0.0",
+		"description": "English theme",
+		"i18n": {
+			"zh-CN": {
+				"name": "国际化主题",
+				"description": "中文主题描述",
+				"readme": "主题说明"
+			}
+		},
+		"compatibility": {
+			"webmail_api": "^1.0.0"
+		}
+	}`)
+
+	m, err := ParseThemeManifest(raw)
+	if err != nil {
+		t.Fatalf("ParseThemeManifest unexpected error: %v", err)
+	}
+	want := map[string]LocalizedMeta{
+		"zh-CN": {Name: "国际化主题", Description: "中文主题描述", Readme: "主题说明"},
+	}
+	if !reflect.DeepEqual(m.I18n, want) {
+		t.Fatalf("m.I18n = %+v, want %+v", m.I18n, want)
+	}
+}

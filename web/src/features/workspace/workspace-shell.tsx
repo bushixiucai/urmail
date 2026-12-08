@@ -45,6 +45,7 @@ import { useOptionalAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { prefetchConsoleShell } from "@/app/surface-prefetch";
 import { SidebarBrandHeader } from "@/components/sidebar-brand-header";
+import { QuickThemeLocaleControls } from "@/components/quick-theme-locale-controls";
 import { useI18nLocale } from "@/app/providers";
 import { useOptionalThemeMode, type ThemeMode } from "@/app/theme-provider";
 import {
@@ -379,7 +380,7 @@ export function WorkspaceShell() {
   const { locale, setLocale } = useI18nLocale();
   const auth = useOptionalAuth();
   const themeCtx = useOptionalThemeMode();
-  const { dismiss: dismissToasts } = useToast();
+  const { toast, dismiss: dismissToasts } = useToast();
   const brand = usePublicBrand();
   const location = useLocation();
   const navigate = useNavigate();
@@ -460,6 +461,60 @@ export function WorkspaceShell() {
   const managePinnedBtnRef = useRef<HTMLButtonElement>(null);
   const userToggledSidebarRef = useRef(false);
   const userEditedPinnedRef = useRef(false);
+  const handledOAuthCallbackRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const pluginId = params.get("plugin_oauth_id")?.trim() ?? "";
+    const code = params.get("code")?.trim() ?? "";
+    const state = params.get("state")?.trim() ?? "";
+    if (!pluginId || !code || !state) return;
+
+    const callbackKey = `${pluginId}:${code}:${state}`;
+    if (handledOAuthCallbackRef.current === callbackKey) return;
+    handledOAuthCallbackRef.current = callbackKey;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        await mailboxRequest(
+          `/api/v1/mailbox/plugins/${encodeURIComponent(pluginId)}/rpc/oauth/callback`,
+          {
+            method: "POST",
+            body: { code, state },
+          },
+        );
+        if (!cancelled) {
+          toast({
+            variant: "success",
+            title: t("workspace.apps.oauth_connected", {
+              defaultValue: "授权连接成功",
+            }),
+          });
+        }
+      } catch (err) {
+        if (!cancelled) {
+          toast({
+            variant: "destructive",
+            title: t("workspace.apps.oauth_failed", {
+              defaultValue: "授权连接失败",
+            }),
+            description: err instanceof Error ? err.message : undefined,
+          });
+        }
+      } finally {
+        if (!cancelled) {
+          navigate(`/workspace/apps/${encodeURIComponent(pluginId)}`, {
+            replace: true,
+          });
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [location.search, navigate, t, toast]);
 
   const reloadThemeBootstrap = useCallback(() => {
     setBootstrapReloadNonce((n) => n + 1);
@@ -883,53 +938,6 @@ export function WorkspaceShell() {
   const ThemeModeIcon =
     themeMode === "system" ? Monitor : resolvedTheme === "dark" ? Sun : Moon;
 
-  const applyAndPersistThemeMode = (nextMode: ThemeMode) => {
-    if (colorModeLocked || !themeCtx) return;
-    themeCtx.setMode(nextMode);
-    setUserPreferences((prev) =>
-      prev ? { ...prev, theme_mode: nextMode } : undefined,
-    );
-    if (
-      typeof fetch === "function" &&
-      userPreferences &&
-      (hasMailboxSession() || Boolean(auth?.isAuthenticated))
-    ) {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      };
-      const token = getMailboxToken();
-      if (token) {
-        headers.Authorization = `Bearer ${token}`;
-      }
-      const csrf = getCSRFToken();
-      if (csrf) headers["X-CSRF-Token"] = csrf;
-      const payload: Record<string, unknown> = {
-        theme_mode: nextMode,
-      };
-      if (userPreferences.theme_id !== undefined) {
-        payload.theme_id = userPreferences.theme_id;
-      }
-      if (userPreferences.density !== undefined) {
-        payload.density = userPreferences.density;
-      }
-      if (userPreferences.split_mode !== undefined) {
-        payload.split_mode = userPreferences.split_mode;
-      }
-      if (userPreferences.mail_paper_light !== undefined) {
-        payload.mail_paper_light = userPreferences.mail_paper_light;
-      }
-      void fetch("/api/v1/mailbox/preferences/appearance", {
-        method: "PUT",
-        credentials: "include",
-        headers,
-        body: JSON.stringify(payload),
-      }).catch(() => {
-        // localStorage already persisted the choice.
-      });
-    }
-  };
-
   const patchAppearancePreference = useCallback(
     (payload: Record<string, unknown>) => {
       if (
@@ -957,6 +965,16 @@ export function WorkspaceShell() {
       }
     },
     [auth?.isAuthenticated],
+  );
+
+  const setThemeMode = themeCtx?.setMode;
+  const applyAndPersistThemeMode = useCallback(
+    (nextMode: ThemeMode) => {
+      if (colorModeLocked || !setThemeMode) return;
+      setThemeMode(nextMode);
+      patchAppearancePreference({ theme_mode: nextMode });
+    },
+    [colorModeLocked, setThemeMode, patchAppearancePreference],
   );
 
   const handleToggleSidebarMode = useCallback(() => {
@@ -1536,6 +1554,14 @@ export function WorkspaceShell() {
                   </Tooltip>
                 ))}
 
+              <div className={isExpanded ? "pt-1" : "flex justify-center pt-1"}>
+                <QuickThemeLocaleControls
+                  layout={isExpanded ? "vertical" : "compact"}
+                  colorModeLocked={colorModeLocked}
+                  onThemeModeChange={applyAndPersistThemeMode}
+                />
+              </div>
+
               <div className={isExpanded ? "mt-1" : "mt-1 flex justify-center"}>
                 <DropdownMenu open={userMenuOpen} onOpenChange={setUserMenuOpen}>
                   <DropdownMenuTrigger asChild>
@@ -1795,6 +1821,14 @@ export function WorkspaceShell() {
                     </div>
                   </div>
                 )}
+                <div className="px-3 py-1.5 border-b border-border">
+                  <QuickThemeLocaleControls
+                    layout="vertical"
+                    colorModeLocked={colorModeLocked}
+                    onThemeModeChange={applyAndPersistThemeMode}
+                    onAction={() => setMobileMenuOpen(false)}
+                  />
+                </div>
                 <button
                   type="button"
                   role="menuitem"

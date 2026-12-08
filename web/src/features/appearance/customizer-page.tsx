@@ -10,8 +10,11 @@ import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
+  Calendar,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
+  FileText,
   Home,
   Laptop,
   LogIn,
@@ -25,6 +28,7 @@ import {
   Sun,
   Trash2,
   Upload,
+  Users,
 } from "lucide-react";
 import { useAuth } from "@/app/auth-context";
 import {
@@ -2452,7 +2456,7 @@ export function CustomizerPage() {
               </Button>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1">
               <Button
                 type="button"
                 size="sm"
@@ -2474,7 +2478,7 @@ export function CustomizerPage() {
                     ? "default"
                     : "outline"
                 }
-                onClick={() => setPreviewView("webmail")}
+                onClick={() => setPreviewView("mail")}
               >
                 <Mail className="mr-1.5 h-3.5 w-3.5" />
                 {t("appearance.customizer.preview_mail", {
@@ -2491,6 +2495,54 @@ export function CustomizerPage() {
                 <PenSquare className="mr-1.5 h-3.5 w-3.5" />
                 {t("appearance.customizer.preview_compose", {
                   defaultValue: "写信",
+                })}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="h-7 text-xs"
+                variant={previewView === "calendar" ? "default" : "outline"}
+                onClick={() => setPreviewView("calendar")}
+              >
+                <Calendar className="mr-1.5 h-3.5 w-3.5" />
+                {t("appearance.customizer.preview_calendar", {
+                  defaultValue: "日历",
+                })}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="h-7 text-xs"
+                variant={previewView === "tasks" ? "default" : "outline"}
+                onClick={() => setPreviewView("tasks")}
+              >
+                <CheckSquare className="mr-1.5 h-3.5 w-3.5" />
+                {t("appearance.customizer.preview_tasks", {
+                  defaultValue: "任务",
+                })}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="h-7 text-xs"
+                variant={previewView === "notes" ? "default" : "outline"}
+                onClick={() => setPreviewView("notes")}
+              >
+                <FileText className="mr-1.5 h-3.5 w-3.5" />
+                {t("appearance.customizer.preview_notes", {
+                  defaultValue: "笔记",
+                })}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="h-7 text-xs"
+                variant={previewView === "contacts" ? "default" : "outline"}
+                onClick={() => setPreviewView("contacts")}
+              >
+                <Users className="mr-1.5 h-3.5 w-3.5" />
+                {t("appearance.customizer.preview_contacts", {
+                  defaultValue: "通讯录",
                 })}
               </Button>
               <Button

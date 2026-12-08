@@ -36,7 +36,6 @@ import {
   type BulkAction,
 } from "./hooks/use-mailbox-bulk-actions";
 import { WebmailMessageList } from "./components/webmail-message-list";
-import { useActiveWebmailExtensions } from "./extensions/registry";
 import { PluginSlotHost } from "./extensions/plugin-slot-host";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import { WebmailReadingPane } from "./components/webmail-reading-pane";
@@ -745,9 +744,7 @@ export function WebmailNextWorkbench({
   const inboxEnc = inboxFolder?.name_enc ?? "INBOX";
   const isScheduledView = activeFolder === SCHEDULED_VIEW;
   const isSnoozedView = activeFolder === SNOOZED_VIEW;
-
-  const { extensions: activeExtensions } =
-    useActiveWebmailExtensions(hasMailboxSession());
+  const composeInsertTextRef = useRef<((text: string) => void) | null>(null);
   const folderDisplayName = getFolderDisplayName(activeFolder, folders, t);
 
   const { data: quotaData } = useQuery({
@@ -4224,7 +4221,10 @@ export function WebmailNextWorkbench({
                         context={{
                           folder: readingFolder,
                           uid: messageDetail.uid,
+                          uid_validity: messageDetail.uid_validity,
                           subject: messageDetail.subject,
+                          from: messageDetail.from?.[0]?.email,
+                          body: messageDetail.text || messageDetail.html || "",
                         }}
                       />
                     ) : null
@@ -4236,7 +4236,10 @@ export function WebmailNextWorkbench({
                         context={{
                           folder: readingFolder,
                           uid: messageDetail.uid,
+                          uid_validity: messageDetail.uid_validity,
                           subject: messageDetail.subject,
+                          from: messageDetail.from?.[0]?.email,
+                          body: messageDetail.text || messageDetail.html || "",
                         }}
                       />
                     ) : null
@@ -4352,12 +4355,21 @@ export function WebmailNextWorkbench({
               if (!source) throw new Error("Draft folder unavailable");
               return transfer(source, [uid], validity, "trash");
             }}
+            insertTextRef={composeInsertTextRef}
             composeToolbarSlot={
               <PluginSlotHost
                 slot="workspace.mail.compose.toolbar@1"
                 context={{
                   to: composeTo,
                   subject: composeSubject,
+                }}
+                onAction={(action, payload) => {
+                  if (
+                    action === "insert_text" &&
+                    typeof payload?.text === "string"
+                  ) {
+                    composeInsertTextRef.current?.(payload.text);
+                  }
                 }}
               />
             }
@@ -4479,7 +4491,6 @@ export function WebmailNextWorkbench({
               initialTab={settingsTab}
               initialRuleDraft={initialRuleDraft}
               onVacationUpdated={refetchRules}
-              activeExtensions={activeExtensions}
               colorModeLocked={themeOptions?.color_mode_locked}
               colorModeDefault={themeOptions?.color_mode_default}
               userChoice={userChoice}

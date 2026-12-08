@@ -192,4 +192,43 @@ describe("WorkspaceSettingsPage", () => {
     ).toBeTruthy();
     expect(screen.queryByTestId("workspace-app-iframe-telegram-bot")).toBeNull();
   });
+
+  it("renders both PluginSchemaSettings and WorkspaceAppFrame when plugin declares both schema and settings nav slot", async () => {
+    mocks.mailboxRequest.mockImplementation(async (url: string) => {
+      if (url === "/api/v1/mailbox/workspace/apps") {
+        return {
+          apps: [
+            {
+              plugin_id: "urmail-ai",
+              name: "urMail AI",
+              connected: true,
+              ui_slots: [
+                { slot: "workspace.settings.nav@1", entry: "ui/settings.html" },
+              ],
+              user_settings_schema: {
+                type: "object",
+                "x-endpoint": "/settings",
+                properties: {
+                  auto_summarize: { type: "boolean", title: "Auto Summarize" },
+                },
+              },
+            },
+          ],
+        };
+      }
+      if (url === "/api/v1/mailbox/plugins/urmail-ai/rpc/settings") {
+        return { auto_summarize: false };
+      }
+      return {};
+    });
+
+    renderSettings("/workspace/settings?tab=plugin:urmail-ai");
+
+    expect(
+      await screen.findByTestId("plugin-schema-settings-urmail-ai"),
+    ).toBeTruthy();
+    expect(
+      await screen.findByTestId("workspace-app-iframe-urmail-ai"),
+    ).toBeTruthy();
+  });
 });

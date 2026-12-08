@@ -1,12 +1,14 @@
 import { ThemeProvider } from "./theme-provider";
-import { adaptCatalogue } from "./catalogue";
+import { adaptCatalogue, adaptedCatalogueCache } from "./catalogue";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/toast";
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -41,13 +43,19 @@ function preferredLocale(): string {
 const I18nContext = createContext<I18nContextValue | null>(null);
 
 async function loadCatalogue(locale: string): Promise<Record<string, string>> {
+  const cached = adaptedCatalogueCache.get(locale);
+  if (cached) return cached;
   try {
     const response = await request<Record<string, string>>(
       `/api/v1/i18n/${encodeURIComponent(locale)}`,
       // A new UI bundle must validate even a fresh catalogue from an older release.
       { cache: "no-cache" },
     );
-    return adaptCatalogue(response);
+    const adapted = adaptCatalogue(response);
+    if (Object.keys(adapted).length > 0) {
+      adaptedCatalogueCache.set(locale, adapted);
+    }
+    return adapted;
   } catch {
     return {};
   }
@@ -67,21 +75,83 @@ export function I18nProvider({
   // useTranslation assumes i18n.options exists; rendering first led to a
   // crash on the first keystroke in the login form.
   const [ready, setReady] = useState(() => i18n.isInitialized);
-  const setLocale = (next: string) => {
+  const switchSeqRef = useRef(0);
+
+  const setLocale = useCallback((next: string) => {
     try {
       window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
     } catch {
       // Storage is optional.
     }
-    setLocaleState(next);
-  };
+
+    const seq = ++switchSeqRef.current;
+
+    if (
+      i18n.isInitialized &&
+      (i18n.hasResourceBundle(next, "translation") ||
+        adaptedCatalogueCache.has(next))
+    ) {
+      if (!i18n.hasResourceBundle(next, "translation")) {
+        const cached = adaptedCatalogueCache.get(next);
+        if (cached && Object.keys(cached).length > 0) {
+          i18n.addResourceBundle(next, "translation", cached, true, true);
+        }
+      }
+      setLocaleState(next);
+      void i18n.changeLanguage(next);
+      return;
+    }
+
+    void (async () => {
+      const catalogue = await loadCatalogue(next);
+      if (seq !== switchSeqRef.current) return;
+
+      if (!i18n.isInitialized) {
+        await i18n.use(initReactI18next).init({
+          lng: next,
+          fallbackLng: FALLBACK_LOCALE,
+          resources: { [next]: { translation: catalogue } },
+          interpolation: { escapeValue: false },
+        });
+        if (seq !== switchSeqRef.current) return;
+        setLocaleState(next);
+        setReady(true);
+        return;
+      }
+
+      if (Object.keys(catalogue).length > 0) {
+        i18n.addResourceBundle(next, "translation", catalogue, true, true);
+      }
+      setLocaleState(next);
+      void i18n.changeLanguage(next);
+    })();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
+    const seq = switchSeqRef.current;
 
-    async function load() {
+    async function initInitialLocale() {
+      if (
+        i18n.isInitialized &&
+        (i18n.hasResourceBundle(locale, "translation") ||
+          adaptedCatalogueCache.has(locale))
+      ) {
+        if (!i18n.hasResourceBundle(locale, "translation")) {
+          const cached = adaptedCatalogueCache.get(locale);
+          if (cached && Object.keys(cached).length > 0) {
+            i18n.addResourceBundle(locale, "translation", cached, true, true);
+          }
+        }
+        if (i18n.language !== locale) {
+          void i18n.changeLanguage(locale);
+        }
+        if (!cancelled) setReady(true);
+        return;
+      }
+
       const catalogue = await loadCatalogue(locale);
-      if (cancelled) return;
+      if (cancelled || seq !== switchSeqRef.current) return;
 
       if (!i18n.isInitialized) {
         await i18n.use(initReactI18next).init({
@@ -97,20 +167,22 @@ export function I18nProvider({
       if (Object.keys(catalogue).length > 0) {
         i18n.addResourceBundle(locale, "translation", catalogue, true, true);
       }
-      await i18n.changeLanguage(locale);
+      void i18n.changeLanguage(locale);
       if (!cancelled) setReady(true);
     }
 
-    void load();
+    void initInitialLocale();
     return () => {
       cancelled = true;
     };
-  }, [locale]);
+    // Initial bootstrap only; subsequent switches are driven atomically by setLocale.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
-  const value = useMemo(() => ({ locale, setLocale }), [locale]);
+  const value = useMemo(() => ({ locale, setLocale }), [locale, setLocale]);
 
   return (
     <I18nContext.Provider value={value}>

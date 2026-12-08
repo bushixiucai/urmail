@@ -366,3 +366,38 @@ func TestParseManifestHomeWidgetValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestParseManifestLocalizedMeta(t *testing.T) {
+	raw := []byte(`{
+		"id": "i18n-plug",
+		"name": "I18n Plugin",
+		"version": "1.0.0",
+		"description": "English description",
+		"i18n": {
+			"zh-CN": {
+				"name": "国际化插件",
+				"description": "中文描述",
+				"readme": "说明文档"
+			},
+			"en": {
+				"name": "I18n Plugin",
+				"description": "English description"
+			}
+		},
+		"scopes": [],
+		"events": [],
+		"config_schema": {}
+	}`)
+
+	m, err := ParseManifest(raw)
+	if err != nil {
+		t.Fatalf("ParseManifest unexpected error: %v", err)
+	}
+	want := map[string]LocalizedMeta{
+		"zh-CN": {Name: "国际化插件", Description: "中文描述", Readme: "说明文档"},
+		"en":    {Name: "I18n Plugin", Description: "English description"},
+	}
+	if !reflect.DeepEqual(m.I18n, want) {
+		t.Fatalf("m.I18n = %+v, want %+v", m.I18n, want)
+	}
+}

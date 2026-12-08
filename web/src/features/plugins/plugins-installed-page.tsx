@@ -41,6 +41,7 @@ import {
 } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
+import { resolveLocalizedExtensionMeta } from "@/lib/extension-meta";
 import { cn } from "@/lib/utils";
 import {
   ackSafeMode,
@@ -95,7 +96,7 @@ type StepUpAction =
   | { kind: "upgrade_all"; updates: CatalogUpdateRecord[] };
 
 export function PluginsInstalledPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const errorMessage = useApiErrorMessage();
@@ -205,19 +206,37 @@ export function PluginsInstalledPage() {
     };
   }, [plugins, updateMap]);
 
+  const resolvePluginMeta = useCallback(
+    (p: ExtendedPluginRecord) => {
+      const pid = getPluginId(p);
+      return resolveLocalizedExtensionMeta(
+        {
+          id: pid,
+          kind: "plugin",
+          name: p.manifest?.name ?? getPluginName(p),
+          description: p.manifest?.description,
+          readme: p.manifest?.readme,
+          i18n: p.manifest?.i18n,
+        },
+        i18n?.language ?? "en",
+        t,
+      );
+    },
+    [i18n?.language, t],
+  );
+
   const filteredPlugins = useMemo(() => {
     const q = search.trim().toLowerCase();
     return plugins.filter((p) => {
       const pid = getPluginId(p);
-      const localizedName = t(`plugin.${pid}.name`, {
-        defaultValue: getPluginName(p),
-      });
       if (q) {
+        const meta = resolvePluginMeta(p);
         const haystack = [
           pid,
-          localizedName,
+          meta.name,
           p.manifest?.name ?? "",
           p.publisher ?? p.manifest?.publisher ?? "",
+          meta.description ?? "",
           p.manifest?.description ?? "",
         ]
           .join(" ")
@@ -238,7 +257,7 @@ export function PluginsInstalledPage() {
       }
       return true;
     });
-  }, [plugins, search, statusFilter, updateMap, t]);
+  }, [plugins, search, statusFilter, updateMap, resolvePluginMeta]);
 
   const handleToggleEnable = async (plugin: ExtendedPluginRecord) => {
     const pid = getPluginId(plugin);
@@ -942,9 +961,8 @@ export function PluginsInstalledPage() {
             <TableBody>
               {filteredPlugins.map((plugin) => {
                 const pid = getPluginId(plugin);
-                const displayName = t(`plugin.${pid}.name`, {
-                  defaultValue: getPluginName(plugin),
-                });
+                const meta = resolvePluginMeta(plugin);
+                const displayName = meta.name;
                 const version = getPluginVersion(plugin);
                 const publisher =
                   plugin.publisher ?? plugin.manifest?.publisher;
@@ -1004,11 +1022,9 @@ export function PluginsInstalledPage() {
                         )}
                       </div>
 
-                      {plugin.manifest?.description && (
+                      {meta.description && (
                         <p className="text-xs text-muted-foreground line-clamp-2 max-w-2xl">
-                          {t(`plugin.${pid}.description`, {
-                            defaultValue: plugin.manifest.description,
-                          })}
+                          {meta.description}
                         </p>
                       )}
 
@@ -1182,7 +1198,7 @@ export function PluginsInstalledPage() {
               <Trash2 className="h-4 w-4 text-destructive" />
               {t("page.plugins.uninstall_dialog_title", {
                 defaultValue: "Uninstall {{name}}",
-                name: uninstallTarget ? getPluginName(uninstallTarget) : "",
+                name: uninstallTarget ? resolvePluginMeta(uninstallTarget).name : "",
               })}
             </DialogTitle>
             <DialogDescription>
@@ -1256,7 +1272,7 @@ export function PluginsInstalledPage() {
             <DialogTitle className="flex items-center gap-2">
               <ShieldAlert className="h-4 w-4 text-primary" />
               {t("page.open_platform.plugins.approval_title", {
-                name: approvalPlugin ? getPluginName(approvalPlugin) : "",
+                name: approvalPlugin ? resolvePluginMeta(approvalPlugin).name : "",
               })}
             </DialogTitle>
             <DialogDescription>

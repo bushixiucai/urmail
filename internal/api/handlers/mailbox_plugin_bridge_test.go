@@ -270,8 +270,8 @@ func TestHandleGenericPluginOAuthCallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse Location %q: %v", loc, err)
 	}
-	if parsed.Path != "/workspace/mail" {
-		t.Fatalf("expected /workspace/mail path, got %q", parsed.Path)
+	if parsed.Path != "/workspace/apps/ext-mail" {
+		t.Fatalf("expected /workspace/apps/ext-mail path, got %q", parsed.Path)
 	}
 	q := parsed.Query()
 	if q.Get("plugin_oauth_id") != "ext-mail" || q.Get("code") != "abc" || q.Get("state") != "xyz" {

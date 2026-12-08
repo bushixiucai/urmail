@@ -84,6 +84,7 @@ const SAFE_SANDBOX_TOKENS = new Set([
   "allow-scripts",
   "allow-forms",
   "allow-popups",
+  "allow-downloads",
 ]);
 const MIN_IFRAME_HEIGHT = 120;
 const MAX_IFRAME_HEIGHT = 2400;
@@ -160,6 +161,7 @@ export interface WorkspaceAppFrameProps {
   onAction?: (type: string, payload?: unknown) => void | Promise<void>;
   className?: string;
   initialHeight?: number;
+  fillHeight?: boolean;
   borderless?: boolean;
 }
 
@@ -316,6 +318,7 @@ export function WorkspaceAppFrame({
   onAction,
   className,
   initialHeight = DEFAULT_IFRAME_HEIGHT,
+  fillHeight = false,
   borderless = false,
 }: WorkspaceAppFrameProps) {
   const { t, i18n } = useTranslation();
@@ -702,8 +705,12 @@ export function WorkspaceAppFrame({
 
   return (
     <div
-      className={cn("relative w-full", className)}
-      style={{ height: `${height}px` }}
+      className={cn(
+        "relative",
+        fillHeight ? "w-full h-full min-h-[600px] flex-1" : "w-full",
+        className,
+      )}
+      style={fillHeight ? undefined : { height: `${height}px` }}
     >
       {!iframeReady && (
         <Skeleton
@@ -722,9 +729,10 @@ export function WorkspaceAppFrame({
         sandbox={sandboxAttr}
         referrerPolicy="no-referrer"
         onLoad={handleIframeLoad}
-        style={{ height: `${height}px` }}
+        style={fillHeight ? undefined : { height: `${height}px` }}
         className={cn(
           "w-full transition-opacity duration-150",
+          fillHeight && "h-full min-h-[600px]",
           iframeReady ? "opacity-100" : "opacity-0",
           borderless
             ? "border-0 bg-transparent rounded-none"

@@ -26,6 +26,7 @@ import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { compareSemver } from "@/lib/semver";
 import { formatH23DateTime } from "@/lib/format-h23";
+import { resolveLocalizedExtensionMeta } from "@/lib/extension-meta";
 import {
   invalidateConsolePluginQueries,
   listCatalogEntriesWithMeta,
@@ -42,7 +43,7 @@ import {
 } from "./types";
 
 export function PluginsCatalogPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const errorMessage = useApiErrorMessage();
   const errorMessageRef = useRef(errorMessage);
@@ -141,15 +142,36 @@ export function PluginsCatalogPage() {
     return Array.from(caps).sort();
   }, [entries]);
 
+  const resolveEntryMeta = useCallback(
+    (entry: CatalogPluginEntry) =>
+      resolveLocalizedExtensionMeta(
+        {
+          id: entry.id,
+          kind: "plugin",
+          name: entry.name,
+          description: entry.description,
+          readme: entry.readme,
+          i18n: entry.i18n,
+        },
+        i18n?.language ?? "en",
+        t,
+      ),
+    [i18n?.language, t],
+  );
+
   const filteredEntries = useMemo(() => {
     const q = search.trim().toLowerCase();
     return entries.filter((entry) => {
       if (q) {
+        const meta = resolveEntryMeta(entry);
         const hay = [
           entry.id,
           entry.name,
+          meta.name,
           entry.publisher ?? "",
           entry.description ?? "",
+          meta.description ?? "",
+          meta.readme ?? "",
           entry.source_name ?? "",
         ]
           .join(" ")
@@ -164,7 +186,7 @@ export function PluginsCatalogPage() {
       }
       return true;
     });
-  }, [entries, search, capabilityFilter]);
+  }, [entries, search, capabilityFilter, resolveEntryMeta]);
 
   const getEntryStatus = (entry: CatalogPluginEntry) => {
     const installed = installedById.get(entry.id);
@@ -344,9 +366,8 @@ export function PluginsCatalogPage() {
               targetVersion,
               installedVer,
             } = getEntryStatus(entry);
-            const displayName = t(`plugin.${entry.id}.name`, {
-              defaultValue: entry.name || entry.id,
-            });
+            const meta = resolveEntryMeta(entry);
+            const displayName = meta.name;
 
             return (
               <div
@@ -387,11 +408,9 @@ export function PluginsCatalogPage() {
                     ) : null}
                   </div>
 
-                  {entry.description && (
+                  {meta.description && (
                     <p className="text-xs text-muted-foreground line-clamp-3">
-                      {t(`plugin.${entry.id}.description`, {
-                        defaultValue: entry.description,
-                      })}
+                      {meta.description}
                     </p>
                   )}
 
@@ -463,13 +482,7 @@ export function PluginsCatalogPage() {
         onOpenChange={(open) => {
           if (!open) setPreviewEntry(null);
         }}
-        title={
-          previewEntry
-            ? t(`plugin.${previewEntry.id}.name`, {
-                defaultValue: previewEntry.name || previewEntry.id,
-              })
-            : ""
-        }
+        title={previewEntry ? resolveEntryMeta(previewEntry).name : ""}
         description={
           previewEntry
             ? `${previewEntry.id} · v${getCatalogPluginVersion(previewEntry)}${previewEntry.publisher ? ` · ${previewEntry.publisher}` : ""}`
@@ -526,14 +539,24 @@ export function PluginsCatalogPage() {
           ) : undefined
         }
       >
-        {previewEntry && (
+        {previewEntry && (() => {
+          const previewMeta = resolveEntryMeta(previewEntry);
+          return (
           <div className="space-y-5 text-xs">
-            {previewEntry.description && (
+            {previewMeta.description && (
               <p className="text-sm text-foreground leading-relaxed">
-                {t(`plugin.${previewEntry.id}.description`, {
-                  defaultValue: previewEntry.description,
-                })}
+                {previewMeta.description}
               </p>
+            )}
+            {previewMeta.readme && (
+              <div className="space-y-1.5">
+                <div className="font-medium text-foreground">
+                  {t("page.plugins.readme", { defaultValue: "README" })}
+                </div>
+                <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs text-foreground whitespace-pre-wrap leading-relaxed">
+                  {previewMeta.readme}
+                </div>
+              </div>
             )}
 
             <div className="rounded-lg border border-border p-3 space-y-2">
@@ -669,7 +692,8 @@ export function PluginsCatalogPage() {
               );
             })()}
           </div>
-        )}
+          );
+        })()}
       </DetailDrawer>
 
       <ExtensionInstallDialog

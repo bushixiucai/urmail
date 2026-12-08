@@ -1,4 +1,4 @@
-import { useContext, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { UNSAFE_NavigationContext } from "react-router-dom";
 import { Loader2 } from "lucide-react";
@@ -49,6 +49,7 @@ export interface PluginSlotHostProps {
   capabilities?: Record<string, string[]>;
   layout?: "rail" | "expanded";
   onItemClick?: () => void;
+  onAction?: (action: string, payload?: Record<string, unknown>) => void;
   className?: string;
 }
 
@@ -93,6 +94,83 @@ function resolvePluginCapabilities(
   return caps;
 }
 
+function MessageBannerIframeItem({
+  item,
+  slot,
+  title,
+  entry,
+  context,
+  onAction,
+}: {
+  item: WorkspaceThemeUISlot;
+  slot: PluginUISlotName;
+  title: string;
+  entry: string;
+  context?: Record<string, unknown>;
+  onAction: (type: string, payload?: unknown) => void;
+}) {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const [bannerHeight, setBannerHeight] = useState(0);
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent<unknown>) => {
+      const iframeWindow =
+        wrapperRef.current?.querySelector("iframe")?.contentWindow;
+      if (!iframeWindow || event.source !== iframeWindow) {
+        return;
+      }
+      const data = event.data as {
+        channel?: unknown;
+        method?: unknown;
+        params?: { height?: unknown };
+      } | null;
+      if (
+        !data ||
+        typeof data !== "object" ||
+        data.channel !== "urmail:plugin-ui-bridge" ||
+        data.method !== "resize"
+      ) {
+        return;
+      }
+      const nextHeight = Number(data.params?.height);
+      if (Number.isFinite(nextHeight)) {
+        setBannerHeight(nextHeight > 0 ? nextHeight : 0);
+      }
+    };
+
+    window.addEventListener("message", handleMessage);
+    return () => {
+      window.removeEventListener("message", handleMessage);
+    };
+  }, []);
+
+  return (
+    <div
+      ref={wrapperRef}
+      data-testid={`plugin-slot-banner-wrapper-${item.plugin_id}`}
+      className={
+        bannerHeight > 0
+          ? undefined
+          : "h-0 overflow-hidden opacity-0 pointer-events-none"
+      }
+      aria-hidden={bannerHeight <= 0 || undefined}
+    >
+      <PluginIframeHost
+        pluginId={item.plugin_id}
+        entry={entry}
+        title={title}
+        initialHeight={0}
+        context={{
+          plugin_id: item.plugin_id,
+          slot,
+          ...(context ?? {}),
+        }}
+        onAction={onAction}
+      />
+    </div>
+  );
+}
+
 export function PluginSlotHost({
   slot,
   context,
@@ -101,6 +179,7 @@ export function PluginSlotHost({
   capabilities: propCapabilities,
   layout = "rail",
   onItemClick,
+  onAction,
   className,
 }: PluginSlotHostProps) {
   const { t } = useTranslation();
@@ -258,31 +337,41 @@ export function PluginSlotHost({
     }
     if (type === "close") {
       setPanelItem(null);
+      return;
     }
+    onAction?.(
+      type,
+      payload && typeof payload === "object" && !Array.isArray(payload)
+        ? (payload as Record<string, unknown>)
+        : undefined,
+    );
   };
 
   if (slot === "workspace.mail.message.banner@1") {
+    const consentedBanners = matchingSlots.filter(
+      (item) =>
+        !(item.consent_required && item.granted === false) &&
+        Boolean(resolveSlotEntry(item)),
+    );
+    if (consentedBanners.length === 0) {
+      return null;
+    }
     return (
       <div
         data-testid="plugin-slot-message-banner"
         className={cn("space-y-2 mb-3", className)}
       >
-        {matchingSlots.map((item, idx) => {
+        {consentedBanners.map((item, idx) => {
           const entry = resolveSlotEntry(item);
           const label = getSlotLabel(item, t);
-          if (!entry) return null;
           return (
-            <PluginIframeHost
+            <MessageBannerIframeItem
               key={item.id ?? `${item.plugin_id}-banner-${idx}`}
-              pluginId={item.plugin_id}
-              entry={entry}
+              item={item}
+              slot={slot}
               title={label}
-              initialHeight={140}
-              context={{
-                plugin_id: item.plugin_id,
-                slot,
-                ...(context ?? {}),
-              }}
+              entry={entry}
+              context={context}
               onAction={handleFrameAction}
             />
           );

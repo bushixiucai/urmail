@@ -1,21 +1,56 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import {
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  rectSortingStrategy,
+  sortableKeyboardCoordinates,
+  useSortable,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import {
   AlertCircle,
-  ArrowDown,
   ArrowRight,
-  ArrowUp,
+  Check,
+  EyeOff,
+  GripVertical,
+  Plus,
   RotateCcw,
   RefreshCw,
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
+  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -61,15 +96,95 @@ interface AppearancePrefsResponse {
   };
 }
 
-interface DeclarativeWidgetPayload {
+export interface DeclarativeWidgetItem {
+  id?: string;
+  label?: string;
+  label_key?: string;
+  label_params?: Record<string, unknown>;
+  meta?: string;
+  meta_key?: string;
+  meta_params?: Record<string, unknown>;
+  status?: "ok" | "warn" | "error" | "idle";
+  route?: string;
+}
+
+export interface DeclarativeWidgetAction {
+  id?: string;
+  label?: string;
+  label_key?: string;
+  route?: string;
+  variant?: "default" | "outline" | "ghost";
+}
+
+export interface DeclarativeWidgetEmpty {
+  title?: string;
+  title_key?: string;
+  description?: string;
+  description_key?: string;
+  action_label?: string;
+  action_label_key?: string;
+  action_route?: string;
+}
+
+export interface DeclarativeWidgetPayload {
   visible?: boolean;
   title?: string;
+  title_key?: string;
+  title_params?: Record<string, unknown>;
   value?: string | number;
+  value_key?: string;
+  value_params?: Record<string, unknown>;
   subtitle?: string;
+  subtitle_key?: string;
+  subtitle_params?: Record<string, unknown>;
   badge?: string;
+  badge_key?: string;
+  badge_variant?:
+    | "default"
+    | "secondary"
+    | "destructive"
+    | "outline"
+    | "success";
   action_route?: string;
   action_label?: string;
+  action_label_key?: string;
+  items?: DeclarativeWidgetItem[];
+  actions?: DeclarativeWidgetAction[];
+  empty?: DeclarativeWidgetEmpty;
 }
+
+function resolveI18nText(
+  t: TFunction,
+  key?: string,
+  params?: Record<string, unknown>,
+  fallback?: string,
+): string | undefined {
+  if (key && key.trim()) {
+    return String(
+      t(key.trim(), {
+        ...(params ?? {}),
+        defaultValue: fallback ?? key.trim(),
+      }),
+    );
+  }
+  return fallback?.trim() || undefined;
+}
+
+function normalizeSafeRoute(route?: string): string | undefined {
+  if (typeof route !== "string") return undefined;
+  const trimmed = route.trim();
+  return trimmed.startsWith("/") ? trimmed : undefined;
+}
+
+const ITEM_STATUS_DOT_CLASS: Record<
+  NonNullable<DeclarativeWidgetItem["status"]>,
+  string
+> = {
+  ok: "bg-emerald-500",
+  warn: "bg-amber-500",
+  error: "bg-destructive",
+  idle: "bg-muted-foreground/50",
+};
 
 export interface CoreHomeWidgetDefinition {
   id: string;
@@ -186,12 +301,48 @@ function DeclarativeWidgetCard({
     return null;
   }
 
-  const displayTitle = data?.title?.trim() || title;
-  const actionRoute =
-    typeof data?.action_route === "string" &&
-    data.action_route.trim().startsWith("/")
-      ? data.action_route.trim()
+  const displayTitle =
+    resolveI18nText(t, data?.title_key, data?.title_params, data?.title) ??
+    title;
+  const displayBadge = resolveI18nText(
+    t,
+    data?.badge_key,
+    undefined,
+    data?.badge,
+  );
+  const badgeVariant = data?.badge_variant ?? "secondary";
+  const displayValue = data?.value_key
+    ? resolveI18nText(
+        t,
+        data.value_key,
+        data.value_params,
+        data.value !== undefined && data.value !== null
+          ? String(data.value)
+          : undefined,
+      )
+    : data?.value !== undefined && data?.value !== null
+      ? String(data.value)
       : undefined;
+  const displaySubtitle = resolveI18nText(
+    t,
+    data?.subtitle_key,
+    data?.subtitle_params,
+    data?.subtitle,
+  );
+  const actionRoute = normalizeSafeRoute(data?.action_route);
+  const actionLabel =
+    resolveI18nText(
+      t,
+      data?.action_label_key,
+      undefined,
+      data?.action_label,
+    ) ?? t("workspace.home.view_all");
+  const items = Array.isArray(data?.items) ? data.items : [];
+  const actions = Array.isArray(data?.actions) ? data.actions : [];
+  const showEmpty =
+    Boolean(data?.empty) &&
+    items.length === 0 &&
+    displayValue === undefined;
 
   return (
     <Card
@@ -211,9 +362,9 @@ function DeclarativeWidgetCard({
             {displayTitle}
           </CardTitle>
         </div>
-        {data?.badge ? (
-          <Badge variant="secondary" className="shrink-0">
-            {data.badge}
+        {displayBadge ? (
+          <Badge variant={badgeVariant} className="shrink-0">
+            {displayBadge}
           </Badge>
         ) : null}
       </CardHeader>
@@ -258,27 +409,182 @@ function DeclarativeWidgetCard({
               {t("workspace.home.retry")}
             </Button>
           </div>
+        ) : showEmpty && data?.empty ? (
+          <div
+            data-testid={`widget-empty-${widget.plugin_id}-${widget.id}`}
+            className="space-y-1.5 rounded-md border border-dashed border-border bg-muted/20 px-3 py-3 text-center"
+          >
+            {(() => {
+              const emptyTitle = resolveI18nText(
+                t,
+                data.empty.title_key,
+                undefined,
+                data.empty.title,
+              );
+              const emptyDesc = resolveI18nText(
+                t,
+                data.empty.description_key,
+                undefined,
+                data.empty.description,
+              );
+              const emptyActionLabel =
+                resolveI18nText(
+                  t,
+                  data.empty.action_label_key,
+                  undefined,
+                  data.empty.action_label,
+                ) ?? t("workspace.home.view_all");
+              const emptyActionRoute = normalizeSafeRoute(
+                data.empty.action_route,
+              );
+              return (
+                <>
+                  {emptyTitle ? (
+                    <p className="text-xs font-medium text-foreground">
+                      {emptyTitle}
+                    </p>
+                  ) : null}
+                  {emptyDesc ? (
+                    <p className="text-xs text-muted-foreground">{emptyDesc}</p>
+                  ) : null}
+                  {emptyActionRoute ? (
+                    <div className="pt-1">
+                      <Button
+                        asChild
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2.5 text-xs"
+                      >
+                        <Link to={emptyActionRoute}>{emptyActionLabel}</Link>
+                      </Button>
+                    </div>
+                  ) : null}
+                </>
+              );
+            })()}
+          </div>
         ) : (
-          <div className="space-y-1.5">
-            {data?.value !== undefined && data?.value !== null ? (
+          <div className="space-y-2">
+            {displayValue !== undefined ? (
               <p className="text-2xl font-semibold tabular-nums text-foreground">
-                {String(data.value)}
+                {displayValue}
               </p>
             ) : null}
-            {data?.subtitle ? (
+            {displaySubtitle ? (
               <p className="line-clamp-2 text-xs text-muted-foreground">
-                {data.subtitle}
+                {displaySubtitle}
               </p>
+            ) : null}
+            {items.length > 0 ? (
+              <ul className="space-y-1">
+                {items.map((item, idx) => {
+                  const itemLabel =
+                    resolveI18nText(
+                      t,
+                      item.label_key,
+                      item.label_params,
+                      item.label,
+                    ) ??
+                    item.id ??
+                    "";
+                  const itemMeta = resolveI18nText(
+                    t,
+                    item.meta_key,
+                    item.meta_params,
+                    item.meta,
+                  );
+                  const itemRoute = normalizeSafeRoute(item.route);
+                  const dotClass = item.status
+                    ? ITEM_STATUS_DOT_CLASS[item.status]
+                    : undefined;
+                  const content = (
+                    <>
+                      <span className="flex min-w-0 items-center gap-2">
+                        {dotClass ? (
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              "h-2 w-2 shrink-0 rounded-full",
+                              dotClass,
+                            )}
+                          />
+                        ) : null}
+                        <span className="truncate text-xs font-medium text-foreground">
+                          {itemLabel}
+                        </span>
+                      </span>
+                      {itemMeta ? (
+                        <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                          {itemMeta}
+                        </span>
+                      ) : null}
+                    </>
+                  );
+                  return (
+                    <li key={item.id ?? idx}>
+                      {itemRoute ? (
+                        <Link
+                          to={itemRoute}
+                          className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-accent/60"
+                        >
+                          {content}
+                        </Link>
+                      ) : (
+                        <div className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5">
+                          {content}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+            {actions.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                {actions.map((act, idx) => {
+                  const actLabel = resolveI18nText(
+                    t,
+                    act.label_key,
+                    undefined,
+                    act.label,
+                  );
+                  if (!actLabel) return null;
+                  const actRoute = normalizeSafeRoute(act.route);
+                  if (actRoute) {
+                    return (
+                      <Button
+                        key={act.id ?? idx}
+                        asChild
+                        variant={act.variant ?? "outline"}
+                        size="sm"
+                        className="h-7 px-2.5 text-xs"
+                      >
+                        <Link to={actRoute}>{actLabel}</Link>
+                      </Button>
+                    );
+                  }
+                  return (
+                    <Button
+                      key={act.id ?? idx}
+                      type="button"
+                      variant={act.variant ?? "outline"}
+                      size="sm"
+                      disabled
+                      className="h-7 px-2.5 text-xs"
+                    >
+                      {actLabel}
+                    </Button>
+                  );
+                })}
+              </div>
             ) : null}
             {actionRoute ? (
-              <div className="pt-1">
+              <div className="pt-0.5">
                 <Link
                   to={actionRoute}
                   className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                 >
-                  <span>
-                    {data?.action_label?.trim() || t("workspace.home.view_all")}
-                  </span>
+                  <span>{actionLabel}</span>
                   <ArrowRight className="h-3 w-3" />
                 </Link>
               </div>
@@ -320,7 +626,7 @@ function WidgetConfigForm({
   return (
     <div
       data-testid={`widget-config-form-${prefId}`}
-      className="mt-2 space-y-2.5 rounded-md border border-border/70 bg-muted/30 p-2.5"
+      className="space-y-3 pt-1"
     >
       {entries.map(([key, prop]) => {
         const label = prop.title_key
@@ -455,6 +761,123 @@ function WidgetConfigForm({
   );
 }
 
+interface DeclaredWidgetMeta
+  extends Omit<ResolvedHomeWidget, "enabled" | "order" | "size" | "config"> {
+  default_size: HomeWidgetSize;
+  default_enabled_val: boolean;
+  default_config: Record<string, unknown>;
+}
+
+function SortableWidgetWrapper({
+  widget,
+  editing,
+  hasConfigSchema,
+  onToggleSize,
+  onConfigure,
+  onHide,
+  children,
+}: {
+  widget: ResolvedHomeWidget;
+  editing: boolean;
+  hasConfigSchema: boolean;
+  onToggleSize: (prefId: string) => void;
+  onConfigure: (prefId: string) => void;
+  onHide: (prefId: string) => void;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({
+    id: widget.pref_id,
+    disabled: !editing,
+  });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      data-testid={`sortable-widget-${widget.pref_id}`}
+      className={cn(
+        "relative min-w-0",
+        widget.size === "2x1" ? "sm:col-span-2" : "col-span-1",
+        editing && "rounded-xl ring-1 ring-primary/30",
+        isDragging && "z-30 opacity-40",
+      )}
+    >
+      {editing && (
+        <div
+          data-testid={`widget-edit-toolbar-${widget.pref_id}`}
+          className="absolute right-2 top-2 z-20 flex items-center gap-0.5 rounded-md border border-border bg-background/95 p-0.5 shadow-sm backdrop-blur-sm"
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-6 w-6 cursor-grab text-muted-foreground hover:text-foreground active:cursor-grabbing"
+            aria-label={t("workspace.home.widget_drag_handle", {
+              defaultValue: "Drag to reorder",
+            })}
+            data-testid={`widget-drag-handle-${widget.pref_id}`}
+            {...attributes}
+            {...listeners}
+          >
+            <GripVertical className="h-3.5 w-3.5" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-6 px-1.5 font-mono text-[10px] text-muted-foreground hover:text-foreground"
+            aria-label={t("workspace.home.widget_toggle_size")}
+            data-testid={`widget-size-toggle-${widget.pref_id}`}
+            onClick={() => onToggleSize(widget.pref_id)}
+          >
+            {widget.size}
+          </Button>
+          {hasConfigSchema && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-6 w-6 text-muted-foreground hover:text-foreground"
+              aria-label={t("workspace.home.widget_configure")}
+              data-testid={`widget-configure-${widget.pref_id}`}
+              onClick={() => onConfigure(widget.pref_id)}
+            >
+              <Settings2 className="h-3.5 w-3.5" />
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-6 w-6 text-muted-foreground hover:text-destructive"
+            aria-label={t("workspace.home.widget_hide", {
+              defaultValue: "Hide widget",
+            })}
+            data-testid={`widget-hide-${widget.pref_id}`}
+            onClick={() => onHide(widget.pref_id)}
+          >
+            <EyeOff className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      )}
+      {children}
+    </div>
+  );
+}
+
 export interface WorkspaceHomeWidgetsProps {
   coreWidgets?: CoreHomeWidgetDefinition[];
   apps?: NormalizedWorkspaceAppItem[];
@@ -469,12 +892,23 @@ export function WorkspaceHomeWidgets({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const workspaceTheme = useWorkspaceTheme();
-  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draftWidgets, setDraftWidgets] = useState<ResolvedHomeWidget[]>([]);
+  const [draftReset, setDraftReset] = useState(false);
   const [configuringId, setConfiguringId] = useState<string | null>(null);
+  const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const [consentReq, setConsentReq] = useState<PluginConsentRequest | null>(
     null,
   );
-  const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 6 },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
+  );
 
   const prefsQueryKey = useMemo(
     () => ["workspace", "appearance-prefs", mailboxScope] as const,
@@ -491,45 +925,13 @@ export function WorkspaceHomeWidgets({
     retry: 1,
   });
 
-  useEffect(() => {
-    if (!customizeOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setCustomizeOpen(false);
-        setConfiguringId(null);
-      }
-    };
-    const onPointerDown = (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.closest?.('[role="listbox"]')) {
-        return;
-      }
-      if (popoverRef.current && !popoverRef.current.contains(target)) {
-        setCustomizeOpen(false);
-        setConfiguringId(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    document.addEventListener("mousedown", onPointerDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("mousedown", onPointerDown);
-    };
-  }, [customizeOpen]);
-
   const declaredWidgets = useMemo(() => {
     const appById = new Map<string, NormalizedWorkspaceAppItem>();
     for (const app of apps) {
       appById.set(app.plugin_id, app);
     }
 
-    const list: Array<
-      Omit<ResolvedHomeWidget, "enabled" | "order" | "size" | "config"> & {
-        default_size: HomeWidgetSize;
-        default_enabled_val: boolean;
-        default_config: Record<string, unknown>;
-      }
-    > = [];
+    const list: DeclaredWidgetMeta[] = [];
 
     for (const core of coreWidgets) {
       list.push({
@@ -682,63 +1084,131 @@ export function WorkspaceHomeWidgets({
     return null;
   }
 
-  const visibleWidgets = orderedWidgets.filter((w) => w.enabled);
+  const displayWidgets = editing ? draftWidgets : orderedWidgets;
+  const visibleWidgets = displayWidgets.filter((w) => w.enabled);
+  const hiddenWidgets = displayWidgets.filter((w) => !w.enabled);
+  const configuringWidget = editing
+    ? draftWidgets.find((w) => w.pref_id === configuringId)
+    : undefined;
+  const activeDragWidget = activeDragId
+    ? visibleWidgets.find((w) => w.pref_id === activeDragId)
+    : undefined;
 
-  const commitPrefs = (nextList: ResolvedHomeWidget[]) => {
-    const payload: HomeWidgetPrefItem[] = nextList.map((w, idx) => {
-      const item: HomeWidgetPrefItem = {
-        id: w.pref_id,
-        enabled: w.enabled,
-        order: idx + 1,
-        size: w.size,
-      };
-      if (w.config && Object.keys(w.config).length > 0) {
-        item.config = w.config;
-      }
-      return item;
-    });
-    savePrefsMutation.mutate(payload);
-  };
-
-  const handleToggle = (prefId: string, enabled: boolean) => {
-    const next = orderedWidgets.map((w) =>
-      w.pref_id === prefId ? { ...w, enabled } : w,
+  const enterEditMode = () => {
+    setDraftWidgets(
+      orderedWidgets.map((w) => ({
+        ...w,
+        config: { ...w.config },
+      })),
     );
-    commitPrefs(next);
+    setDraftReset(false);
+    setConfiguringId(null);
+    setActiveDragId(null);
+    setEditing(true);
   };
 
-  const handleToggleSize = (prefId: string) => {
-    const next = orderedWidgets.map((w) =>
-      w.pref_id === prefId
-        ? { ...w, size: (w.size === "2x1" ? "1x1" : "2x1") as HomeWidgetSize }
-        : w,
+  const handleCancelEdit = () => {
+    setEditing(false);
+    setConfiguringId(null);
+    setDraftReset(false);
+    setActiveDragId(null);
+  };
+
+  const handleDoneEdit = () => {
+    if (draftReset) {
+      savePrefsMutation.mutate([]);
+    } else {
+      const payload: HomeWidgetPrefItem[] = draftWidgets.map((w, idx) => {
+        const item: HomeWidgetPrefItem = {
+          id: w.pref_id,
+          enabled: w.enabled,
+          order: idx + 1,
+          size: w.size,
+        };
+        if (w.config && Object.keys(w.config).length > 0) {
+          item.config = w.config;
+        }
+        return item;
+      });
+      savePrefsMutation.mutate(payload);
+    }
+    setEditing(false);
+    setConfiguringId(null);
+    setDraftReset(false);
+    setActiveDragId(null);
+  };
+
+  const handleHideDraftWidget = (prefId: string) => {
+    setDraftReset(false);
+    setDraftWidgets((prev) =>
+      prev.map((w) => (w.pref_id === prefId ? { ...w, enabled: false } : w)),
     );
-    commitPrefs(next);
   };
 
-  const handleSaveConfig = (
+  const handleRestoreDraftWidget = (prefId: string) => {
+    setDraftReset(false);
+    setDraftWidgets((prev) =>
+      prev.map((w) => (w.pref_id === prefId ? { ...w, enabled: true } : w)),
+    );
+  };
+
+  const handleToggleDraftSize = (prefId: string) => {
+    setDraftReset(false);
+    setDraftWidgets((prev) =>
+      prev.map((w) =>
+        w.pref_id === prefId
+          ? {
+              ...w,
+              size: (w.size === "2x1" ? "1x1" : "2x1") as HomeWidgetSize,
+            }
+          : w,
+      ),
+    );
+  };
+
+  const handleSaveDraftConfig = (
     prefId: string,
     nextConfig: Record<string, unknown>,
   ) => {
-    const next = orderedWidgets.map((w) =>
-      w.pref_id === prefId ? { ...w, config: nextConfig } : w,
+    setDraftReset(false);
+    setDraftWidgets((prev) =>
+      prev.map((w) =>
+        w.pref_id === prefId ? { ...w, config: nextConfig } : w,
+      ),
     );
-    commitPrefs(next);
     setConfiguringId(null);
   };
 
-  const handleMove = (index: number, delta: -1 | 1) => {
-    const target = index + delta;
-    if (target < 0 || target >= orderedWidgets.length) return;
-    const next = [...orderedWidgets];
-    const [moved] = next.splice(index, 1);
-    next.splice(target, 0, moved);
-    commitPrefs(next);
+  const handleResetDraftLayout = () => {
+    setConfiguringId(null);
+    setDraftReset(true);
+    setDraftWidgets(
+      declaredWidgets.map((w, idx) => ({
+        ...w,
+        enabled: w.default_enabled_val,
+        order: idx + 1,
+        size: w.default_size,
+        config: { ...w.default_config },
+      })),
+    );
   };
 
-  const handleResetLayout = () => {
-    setConfiguringId(null);
-    savePrefsMutation.mutate([]);
+  const handleDragStart = (event: DragStartEvent) => {
+    setActiveDragId(String(event.active.id));
+  };
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    setActiveDragId(null);
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+
+    const oldIndex = visibleWidgets.findIndex((w) => w.pref_id === active.id);
+    const newIndex = visibleWidgets.findIndex((w) => w.pref_id === over.id);
+    if (oldIndex === -1 || newIndex === -1) return;
+
+    const reorderedVisible = arrayMove(visibleWidgets, oldIndex, newIndex);
+    setDraftReset(false);
+    setDraftWidgets([...reorderedVisible, ...hiddenWidgets]);
   };
 
   const sectionTitle =
@@ -752,276 +1222,364 @@ export function WorkspaceHomeWidgets({
       aria-label={sectionTitle}
       className="space-y-3"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-foreground">
           {sectionTitle}
         </h2>
 
-        <div className="relative" ref={popoverRef}>
+        {!editing ? (
           <Button
             type="button"
             variant="outline"
             size="sm"
             data-testid="customize-home-widgets-btn"
-            aria-expanded={customizeOpen}
-            onClick={() => setCustomizeOpen((prev) => !prev)}
+            onClick={enterEditMode}
             className="h-8 gap-1.5 text-xs"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
             <span>{t("workspace.home.customize_widgets")}</span>
           </Button>
-
-          {customizeOpen && (
-            <div
-              role="dialog"
-              aria-label={t("workspace.home.customize_widgets")}
-              data-testid="customize-home-widgets-popover"
-              className="absolute right-0 top-full z-40 mt-2 max-h-[75vh] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-lg"
+        ) : (
+          <div
+            data-testid="home-widgets-edit-bar"
+            className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-2.5 py-1.5"
+          >
+            <Badge
+              variant="secondary"
+              className="gap-1 px-2 py-0.5 text-[11px] font-normal"
             >
-              <div className="mb-2.5 flex items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-foreground">
-                  {t("workspace.home.customize_widgets")}
-                </p>
+              <GripVertical className="h-3 w-3 text-muted-foreground" />
+              <span>
+                {t("workspace.home.edit_mode_hint", {
+                  defaultValue: "Drag cards to reorder",
+                })}
+              </span>
+            </Badge>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="outline"
                   size="sm"
-                  data-testid="reset-home-widgets-btn"
-                  disabled={savePrefsMutation.isPending}
-                  onClick={handleResetLayout}
-                  className="h-6 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  data-testid="add-home-widget-btn"
+                  className="h-7 gap-1 px-2.5 text-xs"
                 >
-                  <RotateCcw className="h-3 w-3" />
-                  <span>{t("workspace.home.reset_layout")}</span>
-                </Button>
-              </div>
-              <ul className="space-y-1.5">
-                {orderedWidgets.map((w, idx) => {
-                  const title = t(w.title_key, { defaultValue: w.id });
-                  const hasConfigSchema =
-                    getSchemaProperties(w.config_schema).length > 0;
-                  const isConfiguring = configuringId === w.pref_id;
-
-                  return (
-                    <li
-                      key={w.pref_id}
-                      data-testid={`customize-widget-row-${w.pref_id}`}
-                      className="rounded-md border border-border/60 bg-background/60 px-2.5 py-1.5"
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>
+                    {t("workspace.home.add_widget", {
+                      defaultValue: "Add Widget",
+                    })}
+                  </span>
+                  {hiddenWidgets.length > 0 && (
+                    <Badge
+                      variant="secondary"
+                      className="ml-0.5 px-1.5 py-0 text-[10px]"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          {w.is_core && w.core_def?.icon ? (
-                            <span className="shrink-0 text-muted-foreground">
-                              {w.core_def.icon}
-                            </span>
-                          ) : (
-                            <PluginIcon
-                              name={w.icon}
-                              className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-                            />
-                          )}
-                          <span className="truncate text-xs font-medium text-foreground">
-                            {title}
+                      {hiddenWidgets.length}
+                    </Badge>
+                  )}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64">
+                {hiddenWidgets.length === 0 ? (
+                  <DropdownMenuItem disabled>
+                    {t("workspace.home.no_hidden_widgets", {
+                      defaultValue: "All widgets are visible",
+                    })}
+                  </DropdownMenuItem>
+                ) : (
+                  hiddenWidgets.map((w) => {
+                    const wTitle = t(w.title_key, { defaultValue: w.id });
+                    return (
+                      <DropdownMenuItem
+                        key={w.pref_id}
+                        data-testid={`add-widget-item-${w.pref_id}`}
+                        onSelect={() => handleRestoreDraftWidget(w.pref_id)}
+                      >
+                        {w.is_core && w.core_def?.icon ? (
+                          <span className="shrink-0 text-muted-foreground">
+                            {w.core_def.icon}
                           </span>
-                          <Badge
-                            variant="outline"
-                            className="shrink-0 px-1 py-0 text-[10px] font-normal text-muted-foreground"
-                          >
-                            {w.is_core
-                              ? t("workspace.home.widget_core_badge")
-                              : w.plugin_name}
-                          </Badge>
-                        </div>
-
-                        <div className="flex shrink-0 items-center gap-1">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-6 px-1.5 text-[10px] font-mono text-muted-foreground"
-                            disabled={savePrefsMutation.isPending}
-                            aria-label={t("workspace.home.widget_toggle_size")}
-                            data-testid={`widget-size-toggle-${w.pref_id}`}
-                            onClick={() => handleToggleSize(w.pref_id)}
-                          >
-                            {w.size}
-                          </Button>
-                          {hasConfigSchema && (
-                            <Button
-                              type="button"
-                              variant={isConfiguring ? "secondary" : "ghost"}
-                              size="icon"
-                              className="h-6 w-6"
-                              aria-label={t("workspace.home.widget_configure")}
-                              data-testid={`widget-configure-${w.pref_id}`}
-                              onClick={() =>
-                                setConfiguringId((prev) =>
-                                  prev === w.pref_id ? null : w.pref_id,
-                                )
-                              }
-                            >
-                              <Settings2 className="h-3 w-3" />
-                            </Button>
-                          )}
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-6 w-6"
-                            disabled={idx === 0 || savePrefsMutation.isPending}
-                            aria-label={t("workspace.home.widget_move_up")}
-                            data-testid={`widget-move-up-${w.pref_id}`}
-                            onClick={() => handleMove(idx, -1)}
-                          >
-                            <ArrowUp className="h-3 w-3" />
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-6 w-6"
-                            disabled={
-                              idx === orderedWidgets.length - 1 ||
-                              savePrefsMutation.isPending
-                            }
-                            aria-label={t("workspace.home.widget_move_down")}
-                            data-testid={`widget-move-down-${w.pref_id}`}
-                            onClick={() => handleMove(idx, 1)}
-                          >
-                            <ArrowDown className="h-3 w-3" />
-                          </Button>
-                          <Switch
-                            checked={w.enabled}
-                            disabled={savePrefsMutation.isPending}
-                            aria-label={title}
-                            data-testid={`widget-toggle-${w.pref_id}`}
-                            onCheckedChange={(checked) =>
-                              handleToggle(w.pref_id, checked)
-                            }
+                        ) : (
+                          <PluginIcon
+                            name={w.icon}
+                            className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
                           />
-                        </div>
-                      </div>
+                        )}
+                        <span className="truncate">{wTitle}</span>
+                      </DropdownMenuItem>
+                    );
+                  })
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
 
-                      {isConfiguring && w.config_schema && (
-                        <WidgetConfigForm
-                          prefId={w.pref_id}
-                          schema={w.config_schema}
-                          initialConfig={w.config}
-                          disabled={savePrefsMutation.isPending}
-                          onSave={(nextCfg) =>
-                            handleSaveConfig(w.pref_id, nextCfg)
-                          }
-                          onCancel={() => setConfiguringId(null)}
-                        />
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
-        </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="reset-home-widgets-btn"
+              disabled={savePrefsMutation.isPending}
+              onClick={handleResetDraftLayout}
+              className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>{t("workspace.home.reset_layout")}</span>
+            </Button>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="cancel-home-widgets-btn"
+              disabled={savePrefsMutation.isPending}
+              onClick={handleCancelEdit}
+              className="h-7 gap-1 px-2 text-xs"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>
+                {t("workspace.home.edit_cancel", { defaultValue: "Cancel" })}
+              </span>
+            </Button>
+
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              data-testid="save-home-widgets-btn"
+              disabled={savePrefsMutation.isPending}
+              onClick={handleDoneEdit}
+              className="h-7 gap-1 px-2.5 text-xs"
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span>
+                {t("workspace.home.edit_done", { defaultValue: "Done" })}
+              </span>
+            </Button>
+          </div>
+        )}
       </div>
 
-      {visibleWidgets.length > 0 && (
+      {editing && visibleWidgets.length === 0 ? (
         <div
-          data-testid="home-widgets-grid"
-          className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+          data-testid="home-widgets-empty-canvas"
+          className="rounded-lg border border-dashed border-border bg-muted/20 px-4 py-8 text-center text-xs text-muted-foreground"
         >
-          {visibleWidgets.map((widget) => {
-            if (widget.is_core && widget.core_def) {
-              return (
-                <div
-                  key={widget.pref_id}
-                  data-testid={`home-widget-${widget.pref_id}`}
-                  className={cn(
-                    "min-w-0",
-                    widget.size === "2x1" ? "sm:col-span-2" : "col-span-1",
-                  )}
-                >
-                  {widget.core_def.render({
-                    size: widget.size,
-                    config: widget.config,
-                  })}
-                </div>
-              );
-            }
-
-            if (widget.kind === "iframe") {
-              const title = t(widget.title_key, { defaultValue: widget.id });
-              const needsConsent = widget.consent_required && !widget.granted;
-              const entryUrl = appendConfigQuery(
-                widget.iframe_url || widget.path || "",
-                widget.config,
-              );
-              return (
-                <Card
-                  key={widget.pref_id}
-                  data-testid={`home-widget-${widget.plugin_id}-${widget.id}`}
-                  className={cn(
-                    "overflow-hidden",
-                    widget.size === "2x1" ? "sm:col-span-2" : "col-span-1",
-                  )}
-                >
-                  <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <PluginIcon
-                        name={widget.icon}
-                        className="h-4 w-4 shrink-0 text-primary"
-                      />
-                      <CardTitle className="truncate text-sm font-medium">
-                        {title}
-                      </CardTitle>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="p-0">
-                    {needsConsent ? (
-                      <div className="mx-4 mb-4 flex items-center justify-between gap-3 rounded-md border border-dashed border-border bg-muted/30 px-3 py-2.5">
-                        <span className="truncate text-xs text-muted-foreground">
-                          {t("workspace.home.widget_consent_needed")}
-                        </span>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          data-testid={`widget-authorize-${widget.plugin_id}-${widget.id}`}
-                          onClick={() =>
-                            setConsentReq({
-                              pluginId: widget.plugin_id,
-                              pluginName: widget.plugin_name,
-                            })
-                          }
-                          className="h-7 shrink-0 px-2.5 text-xs"
-                        >
-                          <ShieldCheck className="mr-1 h-3.5 w-3.5" />
-                          {t("workspace.home.widget_authorize")}
-                        </Button>
-                      </div>
-                    ) : (
-                      <WorkspaceAppFrame
-                        borderless
-                        pluginId={widget.plugin_id}
-                        entry={entryUrl}
-                        title={title}
-                        initialHeight={180}
-                      />
-                    )}
-                  </CardContent>
-                </Card>
-              );
-            }
-
-            return (
-              <DeclarativeWidgetCard
-                key={widget.pref_id}
-                widget={widget}
-                mailboxScope={mailboxScope}
-                onRequireConsent={(req) => setConsentReq(req)}
-              />
-            );
+          {t("workspace.home.edit_empty_canvas", {
+            defaultValue:
+              "All widgets are hidden. Use Add Widget or Reset Layout to restore.",
           })}
         </div>
-      )}
+      ) : visibleWidgets.length > 0 ? (
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+          onDragCancel={() => setActiveDragId(null)}
+        >
+          <SortableContext
+            items={visibleWidgets.map((w) => w.pref_id)}
+            strategy={rectSortingStrategy}
+          >
+            <div
+              data-testid="home-widgets-grid"
+              className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+            >
+              {visibleWidgets.map((widget) => {
+                const hasConfigSchema =
+                  getSchemaProperties(widget.config_schema).length > 0;
+
+                if (widget.is_core && widget.core_def) {
+                  return (
+                    <SortableWidgetWrapper
+                      key={widget.pref_id}
+                      widget={widget}
+                      editing={editing}
+                      hasConfigSchema={hasConfigSchema}
+                      onToggleSize={handleToggleDraftSize}
+                      onConfigure={(id) => setConfiguringId(id)}
+                      onHide={handleHideDraftWidget}
+                    >
+                      <div
+                        data-testid={`home-widget-${widget.pref_id}`}
+                        className="h-full min-w-0"
+                      >
+                        {widget.core_def.render({
+                          size: widget.size,
+                          config: widget.config,
+                        })}
+                      </div>
+                    </SortableWidgetWrapper>
+                  );
+                }
+
+                if (widget.kind === "iframe") {
+                  const title = t(widget.title_key, { defaultValue: widget.id });
+                  const needsConsent =
+                    widget.consent_required && !widget.granted;
+                  const entryUrl = appendConfigQuery(
+                    widget.iframe_url || widget.path || "",
+                    widget.config,
+                  );
+                  return (
+                    <SortableWidgetWrapper
+                      key={widget.pref_id}
+                      widget={widget}
+                      editing={editing}
+                      hasConfigSchema={hasConfigSchema}
+                      onToggleSize={handleToggleDraftSize}
+                      onConfigure={(id) => setConfiguringId(id)}
+                      onHide={handleHideDraftWidget}
+                    >
+                      <Card
+                        data-testid={`home-widget-${widget.plugin_id}-${widget.id}`}
+                        className="h-full overflow-hidden"
+                      >
+                        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <PluginIcon
+                              name={widget.icon}
+                              className="h-4 w-4 shrink-0 text-primary"
+                            />
+                            <CardTitle className="truncate text-sm font-medium">
+                              {title}
+                            </CardTitle>
+                          </div>
+                        </CardHeader>
+                        <CardContent className="p-0">
+                          {needsConsent ? (
+                            <div className="mx-4 mb-4 flex items-center justify-between gap-3 rounded-md border border-dashed border-border bg-muted/30 px-3 py-2.5">
+                              <span className="truncate text-xs text-muted-foreground">
+                                {t("workspace.home.widget_consent_needed")}
+                              </span>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                data-testid={`widget-authorize-${widget.plugin_id}-${widget.id}`}
+                                onClick={() =>
+                                  setConsentReq({
+                                    pluginId: widget.plugin_id,
+                                    pluginName: widget.plugin_name,
+                                  })
+                                }
+                                className="h-7 shrink-0 px-2.5 text-xs"
+                              >
+                                <ShieldCheck className="mr-1 h-3.5 w-3.5" />
+                                {t("workspace.home.widget_authorize")}
+                              </Button>
+                            </div>
+                          ) : (
+                            <div
+                              className={cn(
+                                "relative",
+                                editing && "pointer-events-none select-none",
+                              )}
+                            >
+                              <WorkspaceAppFrame
+                                borderless
+                                pluginId={widget.plugin_id}
+                                entry={entryUrl}
+                                title={title}
+                                initialHeight={180}
+                              />
+                              {editing && (
+                                <div
+                                  aria-hidden="true"
+                                  data-testid={`widget-iframe-overlay-${widget.plugin_id}-${widget.id}`}
+                                  className="absolute inset-0 z-10 bg-transparent"
+                                />
+                              )}
+                            </div>
+                          )}
+                        </CardContent>
+                      </Card>
+                    </SortableWidgetWrapper>
+                  );
+                }
+
+                return (
+                  <SortableWidgetWrapper
+                    key={widget.pref_id}
+                    widget={widget}
+                    editing={editing}
+                    hasConfigSchema={hasConfigSchema}
+                    onToggleSize={handleToggleDraftSize}
+                    onConfigure={(id) => setConfiguringId(id)}
+                    onHide={handleHideDraftWidget}
+                  >
+                    <DeclarativeWidgetCard
+                      widget={widget}
+                      mailboxScope={mailboxScope}
+                      onRequireConsent={(req) => setConsentReq(req)}
+                    />
+                  </SortableWidgetWrapper>
+                );
+              })}
+            </div>
+          </SortableContext>
+
+          <DragOverlay>
+            {activeDragWidget ? (
+              <Card className="w-72 border-primary/50 bg-card/95 shadow-xl ring-2 ring-primary/20">
+                <CardHeader className="flex flex-row items-center gap-2 space-y-0 py-3">
+                  {activeDragWidget.is_core && activeDragWidget.core_def?.icon ? (
+                    <span className="shrink-0 text-primary">
+                      {activeDragWidget.core_def.icon}
+                    </span>
+                  ) : (
+                    <PluginIcon
+                      name={activeDragWidget.icon}
+                      className="h-4 w-4 shrink-0 text-primary"
+                    />
+                  )}
+                  <CardTitle className="truncate text-sm font-medium">
+                    {t(activeDragWidget.title_key, {
+                      defaultValue: activeDragWidget.id,
+                    })}
+                  </CardTitle>
+                </CardHeader>
+              </Card>
+            ) : null}
+          </DragOverlay>
+        </DndContext>
+      ) : null}
+
+      <Dialog
+        open={Boolean(configuringWidget && configuringWidget.config_schema)}
+        onOpenChange={(open) => {
+          if (!open) setConfiguringId(null);
+        }}
+      >
+        <DialogContent
+          data-testid="widget-config-dialog"
+          className="sm:max-w-md"
+        >
+          <DialogHeader>
+            <DialogTitle>
+              {configuringWidget
+                ? t(configuringWidget.title_key, {
+                    defaultValue: configuringWidget.id,
+                  })
+                : ""}
+            </DialogTitle>
+          </DialogHeader>
+          {configuringWidget && configuringWidget.config_schema ? (
+            <WidgetConfigForm
+              prefId={configuringWidget.pref_id}
+              schema={configuringWidget.config_schema}
+              initialConfig={configuringWidget.config}
+              disabled={savePrefsMutation.isPending}
+              onSave={(nextCfg) =>
+                handleSaveDraftConfig(configuringWidget.pref_id, nextCfg)
+              }
+              onCancel={() => setConfiguringId(null)}
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
 
       <PluginConsentDialog
         request={consentReq}

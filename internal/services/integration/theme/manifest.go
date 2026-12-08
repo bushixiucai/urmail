@@ -69,6 +69,13 @@ type ThemeTokenBinding struct { //nolint:revive // public API type name specifie
 	Unit   string `json:"unit,omitempty"`
 }
 
+// LocalizedMeta declares locale-specific metadata overrides for a theme manifest.
+type LocalizedMeta struct {
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+	Readme      string `json:"readme,omitempty"`
+}
+
 // ThemeManifest describes a urMail.cn Theme Manifest v1 payload.
 type ThemeManifest struct { //nolint:revive // public API type name specified by theme contract
 	SchemaVersion         int                          `json:"schema_version"`
@@ -79,6 +86,7 @@ type ThemeManifest struct { //nolint:revive // public API type name specified by
 	Version               string                       `json:"version"`
 	Publisher             string                       `json:"publisher,omitempty"`
 	Description           string                       `json:"description,omitempty"`
+	I18n                  map[string]LocalizedMeta     `json:"i18n,omitempty"`
 	License               string                       `json:"license,omitempty"`
 	Compatibility         *ThemeCompatibilityManifest  `json:"compatibility,omitempty"`
 	Entry                 string                       `json:"entry,omitempty"`

@@ -181,15 +181,23 @@ type HomeWidgetManifest struct {
 	ConfigSchema   json.RawMessage `json:"config_schema,omitempty"`
 }
 
+// LocalizedMeta declares locale-specific metadata overrides for a plugin manifest.
+type LocalizedMeta struct {
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+	Readme      string `json:"readme,omitempty"`
+}
+
 // Manifest describes a urMail.cn plugin (Manifest v2 or v3).
 type Manifest struct {
-	SchemaVersion        int                     `json:"schema_version,omitempty"`
-	Kind                 string                  `json:"kind,omitempty"`
-	ID                   string                  `json:"id"`
-	Name                 string                  `json:"name,omitempty"`
-	Version              string                  `json:"version"`
-	Publisher            string                  `json:"publisher,omitempty"`
-	Description          string                  `json:"description,omitempty"`
+	SchemaVersion        int                      `json:"schema_version,omitempty"`
+	Kind                 string                   `json:"kind,omitempty"`
+	ID                   string                   `json:"id"`
+	Name                 string                   `json:"name,omitempty"`
+	Version              string                   `json:"version"`
+	Publisher            string                   `json:"publisher,omitempty"`
+	Description          string                   `json:"description,omitempty"`
+	I18n                 map[string]LocalizedMeta `json:"i18n,omitempty"`
 	Author               string                  `json:"author,omitempty"`
 	License              string                  `json:"license,omitempty"`
 	MinHostVersion       string                  `json:"min_host_version,omitempty"`

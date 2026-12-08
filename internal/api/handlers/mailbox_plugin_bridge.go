@@ -572,7 +572,7 @@ func sanitizeBridgePluginResponseHeaders(headers map[string]string, setHeader fu
 }
 
 // HandleGenericPluginOAuthCallback handles GET /api/v1/oauth/plugin/:plugin_id/callback
-// and redirects cleanly to /workspace/mail?plugin_oauth_id=...&code=...&state=...&error=...
+// and redirects cleanly to /workspace/apps/<plugin_id>?plugin_oauth_id=...&code=...&state=...&error=...
 func HandleGenericPluginOAuthCallback(c *gin.Context) {
 	pluginID := strings.TrimSpace(c.Param("plugin_id"))
 	if !pluginSlugPattern.MatchString(pluginID) {
@@ -590,7 +590,7 @@ func HandleGenericPluginOAuthCallback(c *gin.Context) {
 	if state := strings.TrimSpace(c.Query("state")); state != "" {
 		q.Set("state", state)
 	}
-	c.Redirect(http.StatusFound, "/workspace/mail?"+q.Encode())
+	c.Redirect(http.StatusFound, "/workspace/apps/"+url.PathEscape(pluginID)+"?"+q.Encode())
 }
 
 const (

@@ -1,16 +1,23 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Calendar,
+  Check,
+  CheckSquare,
+  Clock,
   FileText,
   Home,
   Inbox,
   LogIn,
   Mail,
   PenSquare,
+  Plus,
   Search,
   Send,
   Star,
+  StickyNote,
   Trash2,
+  Users,
 } from "lucide-react";
 import "@/features/webmail-next/theme-vellum.css";
 import {
@@ -155,6 +162,11 @@ export function PreviewFramePage() {
     useState<PreviewView | null>(null);
   const [selectedEmailId, setSelectedEmailId] = useState<string>("sample-1");
   const [activeFolder, setActiveFolder] = useState<PreviewFolderId>("inbox");
+  const [selectedNoteIdx, setSelectedNoteIdx] = useState<number>(0);
+  const [selectedContactIdx, setSelectedContactIdx] = useState<number>(0);
+  const [completedTaskIds, setCompletedTaskIds] = useState<Set<string>>(
+    () => new Set(["t-3"]),
+  );
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
@@ -245,7 +257,7 @@ export function PreviewFramePage() {
   const previewTabsBar = (
     <div
       data-testid="preview-frame-view-tabs"
-      className="fixed bottom-3 right-3 z-20 flex items-center gap-1 rounded-full border px-1.5 py-1 shadow-md backdrop-blur-sm"
+      className="fixed bottom-3 right-3 z-20 flex flex-wrap max-w-[92vw] items-center gap-1 rounded-full border px-1.5 py-1 shadow-md backdrop-blur-sm"
       style={{
         backgroundColor: "var(--vellum-surface)",
         borderColor: "var(--vellum-border)",
@@ -272,6 +284,34 @@ export function PreviewFramePage() {
             icon: PenSquare,
             label: t("appearance.customizer.preview_compose", {
               defaultValue: "写信",
+            }),
+          },
+          {
+            id: "calendar",
+            icon: Calendar,
+            label: t("appearance.customizer.preview_calendar", {
+              defaultValue: "日历",
+            }),
+          },
+          {
+            id: "tasks",
+            icon: CheckSquare,
+            label: t("appearance.customizer.preview_tasks", {
+              defaultValue: "任务",
+            }),
+          },
+          {
+            id: "notes",
+            icon: FileText,
+            label: t("appearance.customizer.preview_notes", {
+              defaultValue: "笔记",
+            }),
+          },
+          {
+            id: "contacts",
+            icon: Users,
+            label: t("appearance.customizer.preview_contacts", {
+              defaultValue: "通讯录",
             }),
           },
           {
@@ -497,15 +537,13 @@ export function PreviewFramePage() {
       )}
 
       <div className="flex flex-1 min-h-0">
+        {/* WorkspaceShell-style Navigation Rail */}
         {!isMobile && (
           <aside
-            className={`shrink-0 border-r flex flex-col gap-3 p-2.5 ${
-              sidebarMode === "rail"
-                ? "w-14 items-center"
-                : sidebarMode === "floating"
-                  ? "w-48 m-2 rounded-lg border shadow-sm"
-                  : "w-48"
-            }`}
+            data-testid="preview-workspace-rail"
+            className={`shrink-0 border-r flex flex-col gap-2 py-3 px-2 ${
+              sidebarMode === "floating" ? "m-2 rounded-lg border shadow-sm" : ""
+            } w-14 items-center`}
             style={{
               borderColor: "var(--vellum-border)",
               backgroundColor: "var(--vellum-surface-muted)",
@@ -513,120 +551,258 @@ export function PreviewFramePage() {
             }}
           >
             {topbarMode === "merged" && (
-              <div className="flex items-center gap-2 px-1 py-1">
+              <div className="mb-1 flex items-center justify-center">
                 {logoUrl ? (
                   <img
                     src={logoUrl}
                     alt={siteName}
-                    className="h-5 max-w-[100px] object-contain"
+                    className="h-6 w-6 object-contain"
                   />
                 ) : (
                   <span
-                    className="flex h-5 w-5 items-center justify-center"
+                    className="flex h-7 w-7 items-center justify-center"
                     style={{
                       backgroundColor: "var(--brand-primary)",
                       color: ctaForeground,
                       borderRadius: radiusCss,
                     }}
                   >
-                    <Mail className="h-3 w-3" />
-                  </span>
-                )}
-                {sidebarMode !== "rail" && (
-                  <span className="text-xs font-semibold truncate">
-                    {siteName}
+                    <Mail className="h-3.5 w-3.5" />
                   </span>
                 )}
               </div>
             )}
 
-            <button
-              type="button"
-              className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium"
-              style={{
-                backgroundColor: "var(--brand-primary)",
-                color: ctaForeground,
-                borderRadius: radiusCss,
-              }}
-            >
-              <PenSquare className="h-3.5 w-3.5 shrink-0" />
-              {sidebarMode !== "rail" && <span>{sample.composeLabel}</span>}
-            </button>
-
-            <nav className="space-y-0.5 w-full">
-              {sample.folders.map((folder) => {
-                const Icon = folderIcon(folder.id);
-                const active = activeFolder === folder.id;
-                return (
-                  <button
-                    key={folder.id}
-                    type="button"
-                    onClick={() => setActiveFolder(folder.id)}
-                    className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-xs transition-colors ${
-                      sidebarMode === "rail"
-                        ? "justify-center"
-                        : "justify-between"
-                    }`}
-                    style={{
-                      borderRadius: radiusCss,
-                      backgroundColor: active
-                        ? "var(--vellum-brand-soft)"
-                        : "transparent",
-                      color: active ? "var(--brand-primary)" : "inherit",
-                    }}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <Icon className="h-3.5 w-3.5 shrink-0" />
-                      {sidebarMode !== "rail" && (
-                        <span className="truncate">{folder.label}</span>
-                      )}
-                    </span>
-                    {sidebarMode !== "rail" && folder.unreadCount ? (
-                      <span className="text-[11px] font-semibold">
-                        {folder.unreadCount}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </nav>
+            {(
+              [
+                {
+                  id: "home",
+                  icon: Home,
+                  label: t("appearance.customizer.preview_home", {
+                    defaultValue: "首页",
+                  }),
+                },
+                {
+                  id: "mail",
+                  icon: Mail,
+                  label: t("appearance.customizer.preview_mail", {
+                    defaultValue: "邮件",
+                  }),
+                },
+                {
+                  id: "calendar",
+                  icon: Calendar,
+                  label: t("appearance.customizer.preview_calendar", {
+                    defaultValue: "日历",
+                  }),
+                },
+                {
+                  id: "tasks",
+                  icon: CheckSquare,
+                  label: t("appearance.customizer.preview_tasks", {
+                    defaultValue: "任务",
+                  }),
+                },
+                {
+                  id: "notes",
+                  icon: FileText,
+                  label: t("appearance.customizer.preview_notes", {
+                    defaultValue: "笔记",
+                  }),
+                },
+                {
+                  id: "contacts",
+                  icon: Users,
+                  label: t("appearance.customizer.preview_contacts", {
+                    defaultValue: "通讯录",
+                  }),
+                },
+              ] as const
+            ).map((navItem) => {
+              const Icon = navItem.icon;
+              const isCurrent =
+                navItem.id === "mail"
+                  ? activeView === "mail" ||
+                    activeView === "webmail" ||
+                    activeView === "compose"
+                  : activeView === navItem.id;
+              return (
+                <button
+                  key={navItem.id}
+                  type="button"
+                  title={navItem.label}
+                  onClick={() => setLocalViewOverride(navItem.id)}
+                  className="flex flex-col items-center justify-center gap-0.5 w-10 h-10 transition-colors cursor-pointer"
+                  style={{
+                    borderRadius: radiusCss,
+                    backgroundColor: isCurrent
+                      ? "var(--vellum-brand-soft)"
+                      : "transparent",
+                    color: isCurrent
+                      ? "var(--brand-primary)"
+                      : "var(--vellum-ink-secondary)",
+                  }}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="text-[9px] font-medium leading-none truncate max-w-[38px]">
+                    {navItem.label}
+                  </span>
+                </button>
+              );
+            })}
           </aside>
         )}
 
+        {/* Contextual Mail Folders Sidebar (shown in mail / compose on desktop) */}
+        {!isMobile &&
+          (activeView === "mail" ||
+            activeView === "webmail" ||
+            activeView === "compose") && (
+            <aside
+              className={`shrink-0 border-r flex flex-col gap-3 p-2.5 ${
+                sidebarMode === "rail"
+                  ? "w-14 items-center"
+                  : sidebarMode === "floating"
+                    ? "w-44 my-2 mr-2 rounded-lg border shadow-sm"
+                    : "w-44"
+              }`}
+              style={{
+                borderColor: "var(--vellum-border)",
+                backgroundColor: "var(--vellum-surface-muted)",
+                borderRadius: sidebarMode === "floating" ? radiusCss : undefined,
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setLocalViewOverride("compose")}
+                className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium cursor-pointer"
+                style={{
+                  backgroundColor: "var(--brand-primary)",
+                  color: ctaForeground,
+                  borderRadius: radiusCss,
+                }}
+              >
+                <PenSquare className="h-3.5 w-3.5 shrink-0" />
+                {sidebarMode !== "rail" && <span>{sample.composeLabel}</span>}
+              </button>
+
+              <nav className="space-y-0.5 w-full">
+                {sample.folders.map((folder) => {
+                  const Icon = folderIcon(folder.id);
+                  const active = activeFolder === folder.id;
+                  return (
+                    <button
+                      key={folder.id}
+                      type="button"
+                      onClick={() => setActiveFolder(folder.id)}
+                      className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-xs transition-colors cursor-pointer ${
+                        sidebarMode === "rail"
+                          ? "justify-center"
+                          : "justify-between"
+                      }`}
+                      style={{
+                        borderRadius: radiusCss,
+                        backgroundColor: active
+                          ? "var(--vellum-brand-soft)"
+                          : "transparent",
+                        color: active ? "var(--brand-primary)" : "inherit",
+                      }}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Icon className="h-3.5 w-3.5 shrink-0" />
+                        {sidebarMode !== "rail" && (
+                          <span className="truncate">{folder.label}</span>
+                        )}
+                      </span>
+                      {sidebarMode !== "rail" && folder.unreadCount ? (
+                        <span className="text-[11px] font-semibold">
+                          {folder.unreadCount}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </nav>
+            </aside>
+          )}
+
         <div
           className={`flex-1 min-w-0 ${
-            activeView === "home" || activeView === "compose"
-              ? "overflow-y-auto p-5"
-              : `grid ${isMobile ? "grid-cols-1" : "grid-cols-12"}`
+            activeView === "mail" || activeView === "webmail"
+              ? `grid ${isMobile ? "grid-cols-1" : "grid-cols-12"}`
+              : activeView === "notes" || activeView === "contacts"
+                ? `grid ${isMobile ? "grid-cols-1" : "grid-cols-12"}`
+                : "overflow-y-auto p-5"
           }`}
         >
           {activeView === "home" ? (
-            <div className="max-w-3xl mx-auto space-y-4">
+            <div className="max-w-4xl mx-auto space-y-4">
               <div
-                className="border p-4"
+                className="border p-4 flex flex-wrap items-center justify-between gap-3"
                 style={{
                   borderRadius: radiusCss,
                   borderColor: "var(--vellum-border)",
                   backgroundColor: "var(--vellum-surface)",
                 }}
               >
-                <h2 className="text-base font-semibold">
-                  {t("appearance.customizer.preview_home_greeting", {
-                    defaultValue: "欢迎回到 {{site}}",
-                    site: siteName,
-                  })}
-                </h2>
-                <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1">
-                  {t("appearance.customizer.preview_home_summary", {
-                    defaultValue: "今日有 3 封未读邮件与 2 项待处理日程。",
-                  })}
-                </p>
+                <div>
+                  <h2 className="text-base font-semibold">
+                    {t("appearance.customizer.preview_home_greeting", {
+                      defaultValue: "欢迎回到 {{site}}",
+                      site: siteName,
+                    })}
+                  </h2>
+                  <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1">
+                    {t("appearance.customizer.preview_home_summary", {
+                      defaultValue: "今日有 3 封未读邮件与 2 项待处理日程。",
+                    })}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLocalViewOverride("compose")}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--brand-primary)",
+                    color: ctaForeground,
+                    borderRadius: radiusCss,
+                  }}
+                >
+                  <PenSquare className="h-3.5 w-3.5" />
+                  <span>{sample.composeLabel}</span>
+                </button>
               </div>
+
+              {/* Workspace Widget Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {sample.folders.slice(0, 3).map((folder) => (
-                  <div
-                    key={folder.id}
-                    className="border p-3"
+                {[
+                  {
+                    label: t("appearance.customizer.preview_widget_unread", {
+                      defaultValue: "未读邮件",
+                    }),
+                    value: "3",
+                    view: "mail" as const,
+                  },
+                  {
+                    label: t("appearance.customizer.preview_widget_events", {
+                      defaultValue: "今日日程",
+                    }),
+                    value: "2",
+                    view: "calendar" as const,
+                  },
+                  {
+                    label: t("appearance.customizer.preview_widget_tasks", {
+                      defaultValue: "待办任务",
+                    }),
+                    value: "4",
+                    view: "tasks" as const,
+                  },
+                ].map((widget) => (
+                  <button
+                    key={widget.label}
+                    type="button"
+                    onClick={() => setLocalViewOverride(widget.view)}
+                    className="border p-3 text-left transition-colors hover:opacity-90 cursor-pointer"
                     style={{
                       borderRadius: radiusCss,
                       borderColor: "var(--vellum-border)",
@@ -634,16 +810,250 @@ export function PreviewFramePage() {
                     }}
                   >
                     <div className="text-xs text-[var(--vellum-ink-secondary)]">
-                      {folder.label}
+                      {widget.label}
                     </div>
                     <div
                       className="text-lg font-semibold mt-1"
                       style={{ color: "var(--brand-primary)" }}
                     >
-                      {folder.unreadCount ?? 0}
+                      {widget.value}
                     </div>
-                  </div>
+                  </button>
                 ))}
+              </div>
+
+              <div
+                className={`grid gap-3 ${isMobile ? "grid-cols-1" : "grid-cols-2"}`}
+              >
+                <div
+                  className="border divide-y"
+                  style={{
+                    borderRadius: radiusCss,
+                    borderColor: "var(--vellum-border)",
+                    backgroundColor: "var(--vellum-surface)",
+                  }}
+                >
+                  <div className="px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5">
+                    <Mail className="h-3.5 w-3.5" style={{ color: "var(--brand-primary)" }} />
+                    <span>
+                      {t("appearance.customizer.preview_widget_recent_mail", {
+                        defaultValue: "最新邮件",
+                      })}
+                    </span>
+                  </div>
+                  {sample.emails.slice(0, 3).map((email) => (
+                    <div
+                      key={email.id}
+                      className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium truncate">
+                          {email.subject}
+                        </div>
+                        <div className="text-[11px] text-[var(--vellum-ink-secondary)] truncate">
+                          {email.senderName} · {email.snippet}
+                        </div>
+                      </div>
+                      <span className="text-[11px] shrink-0 text-[var(--vellum-ink-secondary)]">
+                        {email.time}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <div
+                  className="border divide-y"
+                  style={{
+                    borderRadius: radiusCss,
+                    borderColor: "var(--vellum-border)",
+                    backgroundColor: "var(--vellum-surface)",
+                  }}
+                >
+                  <div className="px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5">
+                    <Calendar className="h-3.5 w-3.5" style={{ color: "var(--brand-primary)" }} />
+                    <span>
+                      {t("appearance.customizer.preview_widget_upcoming", {
+                        defaultValue: "即将开始",
+                      })}
+                    </span>
+                  </div>
+                  {[
+                    {
+                      time: "10:00",
+                      title: t("appearance.customizer.preview_cal_event_1", {
+                        defaultValue: "产品周会与外观评审",
+                      }),
+                    },
+                    {
+                      time: "14:30",
+                      title: t("appearance.customizer.preview_cal_event_2", {
+                        defaultValue: "安全策略同步",
+                      }),
+                    },
+                    {
+                      time: "16:00",
+                      title: t("appearance.customizer.preview_cal_event_3", {
+                        defaultValue: "发布前检查",
+                      }),
+                    },
+                  ].map((ev) => (
+                    <div
+                      key={ev.time}
+                      className="px-3.5 py-2.5 flex items-center gap-3 text-xs"
+                    >
+                      <span
+                        className="text-[11px] font-mono px-1.5 py-0.5"
+                        style={{
+                          borderRadius: radiusCss,
+                          backgroundColor: "var(--vellum-brand-soft)",
+                          color: "var(--brand-primary)",
+                        }}
+                      >
+                        {ev.time}
+                      </span>
+                      <span className="truncate font-medium">{ev.title}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : activeView === "calendar" ? (
+            <div className="max-w-4xl mx-auto space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-base font-semibold">
+                    {t("appearance.customizer.preview_calendar_heading", {
+                      defaultValue: "2026 年 12 月",
+                    })}
+                  </h2>
+                  <p className="text-xs text-[var(--vellum-ink-secondary)]">
+                    {t("appearance.customizer.preview_calendar_subheading", {
+                      defaultValue: "团队日程与会议室安排",
+                    })}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium"
+                  style={{
+                    backgroundColor: "var(--brand-primary)",
+                    color: ctaForeground,
+                    borderRadius: radiusCss,
+                  }}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>
+                    {t("appearance.customizer.preview_calendar_new", {
+                      defaultValue: "新建日程",
+                    })}
+                  </span>
+                </button>
+              </div>
+              <div
+                className="border overflow-hidden"
+                style={{
+                  borderRadius: radiusCss,
+                  borderColor: "var(--vellum-border)",
+                  backgroundColor: "var(--vellum-surface)",
+                }}
+              >
+                <div
+                  className="grid grid-cols-7 border-b text-[11px] font-medium text-center py-2 text-[var(--vellum-ink-secondary)]"
+                  style={{
+                    borderColor: "var(--vellum-border)",
+                    backgroundColor: "var(--vellum-surface-muted)",
+                  }}
+                >
+                  {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(
+                    (d) => (
+                      <div key={d}>{d}</div>
+                    ),
+                  )}
+                </div>
+                <div className="grid grid-cols-7 divide-x divide-y">
+                  {Array.from({ length: 14 }, (_, idx) => {
+                    const day = idx + 7;
+                    const isToday = day === 8;
+                    const hasEvent = day === 8 || day === 10 || day === 12;
+                    return (
+                      <div
+                        key={day}
+                        className="min-h-[76px] p-1.5 text-xs flex flex-col gap-1"
+                        style={{ borderColor: "var(--vellum-border)" }}
+                      >
+                        <span
+                          className="inline-flex h-5 w-5 items-center justify-center text-[11px] font-medium"
+                          style={{
+                            borderRadius: "9999px",
+                            backgroundColor: isToday
+                              ? "var(--brand-primary)"
+                              : "transparent",
+                            color: isToday ? ctaForeground : "inherit",
+                          }}
+                        >
+                          {day}
+                        </span>
+                        {hasEvent && (
+                          <div
+                            className="px-1.5 py-0.5 text-[10px] font-medium truncate"
+                            style={{
+                              borderRadius: radiusCss,
+                              backgroundColor: "var(--vellum-brand-soft)",
+                              color: "var(--brand-primary)",
+                            }}
+                          >
+                            {day === 8
+                              ? t("appearance.customizer.preview_cal_event_1", {
+                                  defaultValue: "产品周会",
+                                })
+                              : day === 10
+                                ? t(
+                                    "appearance.customizer.preview_cal_event_2",
+                                    { defaultValue: "安全评审" },
+                                  )
+                                : t(
+                                    "appearance.customizer.preview_cal_event_3",
+                                    { defaultValue: "版本发布" },
+                                  )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : activeView === "tasks" ? (
+            <div className="max-w-3xl mx-auto space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-base font-semibold">
+                    {t("appearance.customizer.preview_tasks_heading", {
+                      defaultValue: "我的任务",
+                    })}
+                  </h2>
+                  <p className="text-xs text-[var(--vellum-ink-secondary)]">
+                    {t("appearance.customizer.preview_tasks_subheading", {
+                      defaultValue: "按优先级与截止时间跟踪团队待办",
+                    })}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium"
+                  style={{
+                    backgroundColor: "var(--brand-primary)",
+                    color: ctaForeground,
+                    borderRadius: radiusCss,
+                  }}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>
+                    {t("appearance.customizer.preview_tasks_new", {
+                      defaultValue: "新建任务",
+                    })}
+                  </span>
+                </button>
               </div>
               <div
                 className="border divide-y"
@@ -653,26 +1063,403 @@ export function PreviewFramePage() {
                   backgroundColor: "var(--vellum-surface)",
                 }}
               >
-                {sample.emails.slice(0, 3).map((email) => (
-                  <div
-                    key={email.id}
-                    className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-medium truncate">
-                        {email.subject}
+                {[
+                  {
+                    id: "t-1",
+                    title: t("appearance.customizer.preview_task_1", {
+                      defaultValue: "确认主题色板与暗色模式对比度",
+                    }),
+                    due: t("appearance.customizer.preview_due_today", {
+                      defaultValue: "今天",
+                    }),
+                    priority: t("appearance.customizer.preview_prio_high", {
+                      defaultValue: "高",
+                    }),
+                  },
+                  {
+                    id: "t-2",
+                    title: t("appearance.customizer.preview_task_2", {
+                      defaultValue: "更新企业域名登录页品牌标语",
+                    }),
+                    due: t("appearance.customizer.preview_due_tomorrow", {
+                      defaultValue: "明天",
+                    }),
+                    priority: t("appearance.customizer.preview_prio_med", {
+                      defaultValue: "中",
+                    }),
+                  },
+                  {
+                    id: "t-3",
+                    title: t("appearance.customizer.preview_task_3", {
+                      defaultValue: "完成插件目录多语言元数据校验",
+                    }),
+                    due: t("appearance.customizer.preview_due_done", {
+                      defaultValue: "已完成",
+                    }),
+                    priority: t("appearance.customizer.preview_prio_low", {
+                      defaultValue: "低",
+                    }),
+                  },
+                ].map((task) => {
+                  const done = completedTaskIds.has(task.id);
+                  return (
+                    <button
+                      key={task.id}
+                      type="button"
+                      onClick={() => {
+                        setCompletedTaskIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(task.id)) next.delete(task.id);
+                          else next.add(task.id);
+                          return next;
+                        });
+                      }}
+                      className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left text-xs cursor-pointer"
+                      style={{ borderColor: "var(--vellum-border)" }}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className="h-4 w-4 shrink-0 border flex items-center justify-center"
+                          style={{
+                            borderRadius: radiusCss,
+                            borderColor: done
+                              ? "var(--brand-primary)"
+                              : "var(--vellum-border)",
+                            backgroundColor: done
+                              ? "var(--brand-primary)"
+                              : "transparent",
+                            color: ctaForeground,
+                          }}
+                        >
+                          {done && <Check className="h-3 w-3" />}
+                        </span>
+                        <span
+                          className={`truncate font-medium ${
+                            done
+                              ? "line-through text-[var(--vellum-ink-secondary)]"
+                              : ""
+                          }`}
+                        >
+                          {task.title}
+                        </span>
                       </div>
-                      <div className="text-[11px] text-[var(--vellum-ink-secondary)] truncate">
-                        {email.senderName} · {email.snippet}
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className="px-1.5 py-0.5 text-[10px] font-medium"
+                          style={{
+                            borderRadius: radiusCss,
+                            backgroundColor: "var(--vellum-brand-soft)",
+                            color: "var(--brand-primary)",
+                          }}
+                        >
+                          {task.priority}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--vellum-ink-secondary)]">
+                          <Clock className="h-3 w-3" />
+                          {task.due}
+                        </span>
                       </div>
-                    </div>
-                    <span className="text-[11px] shrink-0 text-[var(--vellum-ink-secondary)]">
-                      {email.time}
-                    </span>
-                  </div>
-                ))}
+                    </button>
+                  );
+                })}
               </div>
             </div>
+          ) : activeView === "notes" ? (
+            <>
+              <div
+                className={`${
+                  isMobile ? "col-span-1" : "col-span-4 border-r"
+                } overflow-y-auto divide-y`}
+                style={{
+                  borderColor: "var(--vellum-border)",
+                  backgroundColor: "var(--vellum-surface)",
+                }}
+              >
+                {[
+                  {
+                    title: t("appearance.customizer.preview_note_1_title", {
+                      defaultValue: "工作台视觉规范备忘",
+                    }),
+                    updated: "10:15",
+                    body: t("appearance.customizer.preview_note_1_body", {
+                      defaultValue:
+                        "# 工作台视觉规范\n\n- 主色 Token：`--brand-primary`\n- 纸面背景：`--vellum-surface`\n- 圆角支持 Sharp / Standard / Rounded 三档切换。",
+                    }),
+                  },
+                  {
+                    title: t("appearance.customizer.preview_note_2_title", {
+                      defaultValue: "Q4 团队协作路线图",
+                    }),
+                    updated: "昨天",
+                    body: t("appearance.customizer.preview_note_2_body", {
+                      defaultValue:
+                        "# Q4 路线图\n\n1. 统一邮箱工作台导航栏\n2. 完善多语言插件与主题元数据\n3. 发布桌面与移动端响应式预览",
+                    }),
+                  },
+                ].map((note, idx) => {
+                  const selected = idx === selectedNoteIdx;
+                  return (
+                    <button
+                      key={note.title}
+                      type="button"
+                      onClick={() => setSelectedNoteIdx(idx)}
+                      className="w-full text-left px-3.5 py-3 text-xs transition-colors cursor-pointer"
+                      style={{
+                        borderLeft: selected
+                          ? "3px solid var(--brand-primary)"
+                          : undefined,
+                        backgroundColor: selected
+                          ? "var(--vellum-brand-soft)"
+                          : "transparent",
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold truncate flex items-center gap-1.5">
+                          <StickyNote className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{note.title}</span>
+                        </span>
+                        <span className="text-[11px] text-[var(--vellum-ink-secondary)] shrink-0">
+                          {note.updated}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[var(--vellum-ink-secondary)] line-clamp-2 mt-1">
+                        {note.body.replace(/[#\n]/g, " ")}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+              {!isMobile && (
+                <main
+                  className="col-span-8 p-5 overflow-y-auto"
+                  style={{ backgroundColor: "var(--vellum-surface)" }}
+                >
+                  {(() => {
+                    const notes = [
+                      {
+                        title: t("appearance.customizer.preview_note_1_title", {
+                          defaultValue: "工作台视觉规范备忘",
+                        }),
+                        updated: "10:15",
+                        body: t("appearance.customizer.preview_note_1_body", {
+                          defaultValue:
+                            "# 工作台视觉规范\n\n- 主色 Token：`--brand-primary`\n- 纸面背景：`--vellum-surface`\n- 圆角支持 Sharp / Standard / Rounded 三档切换。",
+                        }),
+                      },
+                      {
+                        title: t("appearance.customizer.preview_note_2_title", {
+                          defaultValue: "Q4 团队协作路线图",
+                        }),
+                        updated: "昨天",
+                        body: t("appearance.customizer.preview_note_2_body", {
+                          defaultValue:
+                            "# Q4 路线图\n\n1. 统一邮箱工作台导航栏\n2. 完善多语言插件与主题元数据\n3. 发布桌面与移动端响应式预览",
+                        }),
+                      },
+                    ];
+                    const activeNote = notes[selectedNoteIdx] ?? notes[0];
+                    return (
+                      <article className="space-y-3">
+                        <div
+                          className="border-b pb-2 flex items-center justify-between"
+                          style={{ borderColor: "var(--vellum-border)" }}
+                        >
+                          <h2 className="text-base font-semibold">
+                            {activeNote.title}
+                          </h2>
+                          <span className="text-xs text-[var(--vellum-ink-secondary)]">
+                            {activeNote.updated}
+                          </span>
+                        </div>
+                        <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-[var(--vellum-ink-secondary)]">
+                          {activeNote.body}
+                        </pre>
+                      </article>
+                    );
+                  })()}
+                </main>
+              )}
+            </>
+          ) : activeView === "contacts" ? (
+            <>
+              <div
+                className={`${
+                  isMobile ? "col-span-1" : "col-span-5 border-r"
+                } overflow-y-auto divide-y`}
+                style={{
+                  borderColor: "var(--vellum-border)",
+                  backgroundColor: "var(--vellum-surface)",
+                }}
+              >
+                {[
+                  {
+                    name: t("appearance.customizer.preview_contact_1_name", {
+                      defaultValue: "林晓 (Claire Lin)",
+                    }),
+                    email: "linxiao@example.cn",
+                    role: t("appearance.customizer.preview_contact_1_role", {
+                      defaultValue: "产品设计负责人",
+                    }),
+                    dept: t("appearance.customizer.preview_contact_1_dept", {
+                      defaultValue: "设计体验部",
+                    }),
+                  },
+                  {
+                    name: t("appearance.customizer.preview_contact_2_name", {
+                      defaultValue: "陈默 (Mo Chen)",
+                    }),
+                    email: "chenmo@example.cn",
+                    role: t("appearance.customizer.preview_contact_2_role", {
+                      defaultValue: "平台架构师",
+                    }),
+                    dept: t("appearance.customizer.preview_contact_2_dept", {
+                      defaultValue: "基础设施部",
+                    }),
+                  },
+                  {
+                    name: t("appearance.customizer.preview_contact_3_name", {
+                      defaultValue: "安全审计组",
+                    }),
+                    email: "security@example.cn",
+                    role: t("appearance.customizer.preview_contact_3_role", {
+                      defaultValue: "安全与合规",
+                    }),
+                    dept: t("appearance.customizer.preview_contact_3_dept", {
+                      defaultValue: "安全中心",
+                    }),
+                  },
+                ].map((contact, idx) => {
+                  const selected = idx === selectedContactIdx;
+                  return (
+                    <button
+                      key={contact.email}
+                      type="button"
+                      onClick={() => setSelectedContactIdx(idx)}
+                      className="w-full text-left px-3.5 py-3 text-xs flex items-center gap-3 transition-colors cursor-pointer"
+                      style={{
+                        borderLeft: selected
+                          ? "3px solid var(--brand-primary)"
+                          : undefined,
+                        backgroundColor: selected
+                          ? "var(--vellum-brand-soft)"
+                          : "transparent",
+                      }}
+                    >
+                      <div
+                        className="h-8 w-8 shrink-0 rounded-full flex items-center justify-center text-xs font-semibold"
+                        style={{
+                          backgroundColor: "var(--brand-primary)",
+                          color: ctaForeground,
+                        }}
+                      >
+                        {contact.name.slice(0, 1).toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-semibold truncate">
+                          {contact.name}
+                        </div>
+                        <div className="text-[11px] text-[var(--vellum-ink-secondary)] truncate">
+                          {contact.email}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              {!isMobile && (
+                <main
+                  className="col-span-7 p-5 overflow-y-auto"
+                  style={{ backgroundColor: "var(--vellum-surface)" }}
+                >
+                  {(() => {
+                    const contacts = [
+                      {
+                        name: t("appearance.customizer.preview_contact_1_name", {
+                          defaultValue: "林晓 (Claire Lin)",
+                        }),
+                        email: "linxiao@example.cn",
+                        role: t("appearance.customizer.preview_contact_1_role", {
+                          defaultValue: "产品设计负责人",
+                        }),
+                        dept: t("appearance.customizer.preview_contact_1_dept", {
+                          defaultValue: "设计体验部",
+                        }),
+                      },
+                      {
+                        name: t("appearance.customizer.preview_contact_2_name", {
+                          defaultValue: "陈默 (Mo Chen)",
+                        }),
+                        email: "chenmo@example.cn",
+                        role: t("appearance.customizer.preview_contact_2_role", {
+                          defaultValue: "平台架构师",
+                        }),
+                        dept: t("appearance.customizer.preview_contact_2_dept", {
+                          defaultValue: "基础设施部",
+                        }),
+                      },
+                      {
+                        name: t("appearance.customizer.preview_contact_3_name", {
+                          defaultValue: "安全审计组",
+                        }),
+                        email: "security@example.cn",
+                        role: t("appearance.customizer.preview_contact_3_role", {
+                          defaultValue: "安全与合规",
+                        }),
+                        dept: t("appearance.customizer.preview_contact_3_dept", {
+                          defaultValue: "安全中心",
+                        }),
+                      },
+                    ];
+                    const c = contacts[selectedContactIdx] ?? contacts[0];
+                    return (
+                      <div
+                        className="border p-5 space-y-4"
+                        style={{
+                          borderRadius: radiusCss,
+                          borderColor: "var(--vellum-border)",
+                        }}
+                      >
+                        <div className="flex items-center gap-3">
+                          <div
+                            className="h-12 w-12 rounded-full flex items-center justify-center text-base font-semibold"
+                            style={{
+                              backgroundColor: "var(--brand-primary)",
+                              color: ctaForeground,
+                            }}
+                          >
+                            {c.name.slice(0, 1).toUpperCase()}
+                          </div>
+                          <div>
+                            <h2 className="text-base font-semibold">{c.name}</h2>
+                            <p className="text-xs text-[var(--vellum-ink-secondary)]">
+                              {c.role} · {c.dept}
+                            </p>
+                          </div>
+                        </div>
+                        <dl className="grid grid-cols-2 gap-3 text-xs pt-2 border-t" style={{ borderColor: "var(--vellum-border)" }}>
+                          <div>
+                            <dt className="text-[var(--vellum-ink-secondary)]">
+                              {t("appearance.customizer.preview_contact_email", {
+                                defaultValue: "邮箱",
+                              })}
+                            </dt>
+                            <dd className="font-mono mt-0.5">{c.email}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-[var(--vellum-ink-secondary)]">
+                              {t("appearance.customizer.preview_contact_dept", {
+                                defaultValue: "部门",
+                              })}
+                            </dt>
+                            <dd className="mt-0.5">{c.dept}</dd>
+                          </div>
+                        </dl>
+                      </div>
+                    );
+                  })()}
+                </main>
+              )}
+            </>
           ) : activeView === "compose" ? (
             <div
               className={`border shadow-sm overflow-hidden flex flex-col ${

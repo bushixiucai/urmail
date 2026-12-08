@@ -24,6 +24,7 @@ import {
   type SettingsShellItem,
 } from "@/components/console";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { resolveLocalizedExtensionMeta } from "@/lib/extension-meta";
 import { formatH23DateTime } from "@/lib/format-h23";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -100,7 +101,7 @@ export function PluginDetailPage() {
   const rawId = pluginId ?? id;
   const pluginIdParam = rawId ? decodeURIComponent(rawId) : "";
   const [searchParams, setSearchParams] = useSearchParams();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const errorMessage = useApiErrorMessage();
   const errorMessageRef = useRef(errorMessage);
@@ -257,11 +258,24 @@ export function PluginDetailPage() {
     }
   }, [activeTab, loadPackages]);
 
-  const displayName = plugin
-    ? t(`plugin.${getPluginId(plugin)}.name`, {
-        defaultValue: getPluginName(plugin),
-      })
-    : pluginIdParam;
+  const pluginMeta = useMemo(() => {
+    if (!plugin) return null;
+    const pid = getPluginId(plugin);
+    return resolveLocalizedExtensionMeta(
+      {
+        id: pid,
+        kind: "plugin",
+        name: plugin.manifest?.name ?? getPluginName(plugin),
+        description: plugin.manifest?.description,
+        readme: plugin.manifest?.readme,
+        i18n: plugin.manifest?.i18n,
+      },
+      i18n?.language ?? "en",
+      t,
+    );
+  }, [plugin, i18n?.language, t]);
+
+  const displayName = pluginMeta?.name ?? pluginIdParam;
 
   const settingsSlots = useMemo(() => {
     const slots = plugin?.manifest?.ui_slots ?? [];
@@ -577,13 +591,7 @@ export function PluginDetailPage() {
 
         <PageHeader
           title={displayName}
-          description={
-            plugin.manifest?.description
-              ? t(`plugin.${pid}.description`, {
-                  defaultValue: plugin.manifest.description,
-                })
-              : undefined
-          }
+          description={pluginMeta?.description}
           badge={
             <div className="flex items-center gap-2">
               <Badge variant={getRuntimeStatusVariant(runtimeStatus)}>
@@ -709,6 +717,17 @@ export function PluginDetailPage() {
                 </div>
               </dl>
             </section>
+
+            {pluginMeta?.readme && (
+              <section className="rounded-lg border border-border bg-card p-5 space-y-3">
+                <h3 className="text-sm font-semibold">
+                  {t("page.plugins.readme", { defaultValue: "README" })}
+                </h3>
+                <div className="text-xs text-foreground whitespace-pre-wrap leading-relaxed">
+                  {pluginMeta.readme}
+                </div>
+              </section>
+            )}
 
             <section className="rounded-lg border border-border bg-card p-5 space-y-4">
               <h3 className="text-sm font-semibold">
