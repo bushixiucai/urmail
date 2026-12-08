@@ -16,6 +16,11 @@ import {
   setCSRFToken,
   setSessionToken,
 } from "@/lib/api/client";
+import {
+  getMailboxAddress,
+  hasMailboxSession,
+  setMailboxSession,
+} from "@/features/webmail/mailbox-session";
 import { publishAuthSync, subscribeAuthSync } from "@/lib/auth-sync";
 import { purgeClientSessionCaches } from "@/lib/query-client";
 
@@ -43,6 +48,13 @@ export interface AdminAccess {
   allowed_domain_ids: number[];
 }
 
+export interface MailboxInfo {
+  id: number;
+  address: string;
+  display_name?: string;
+  mfa_enabled?: boolean;
+}
+
 interface AuthState {
   isAuthenticated: boolean;
   isLoading: boolean;
@@ -52,6 +64,8 @@ interface AuthState {
   currentTenant: TenantInfo | null;
   isAdmin: boolean;
   admin: AdminAccess | null;
+  mailbox: MailboxInfo | null;
+  needsMailboxBinding: boolean;
   isSuperAdmin: boolean;
   hasPermission: (perm: string) => boolean;
   hasAnyPermission: (...perms: string[]) => boolean;
@@ -83,6 +97,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [currentTenant, setCurrentTenant] = useState<TenantInfo | null>(null);
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const [admin, setAdmin] = useState<AdminAccess | null>(null);
+  const [mailbox, setMailbox] = useState<MailboxInfo | null>(null);
+  const [needsMailboxBinding, setNeedsMailboxBinding] = useState<boolean>(false);
   const authEpochRef = useRef(0);
   const lastRefreshAtRef = useRef(0);
 
@@ -96,6 +112,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setCurrentTenant(null);
     setAdmin(null);
     setIsAdmin(false);
+    setMailbox(null);
+    setNeedsMailboxBinding(false);
     setIsAuthenticated(false);
     setIsLoading(false);
   }, []);
@@ -105,22 +123,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     lastRefreshAtRef.current = Date.now();
     try {
       const data = await request<{
-        user: User;
-        tenants: TenantInfo[];
+        user: User | null;
+        tenants?: TenantInfo[];
         is_admin: boolean;
         admin?: AdminAccess | null;
         current_tenant_id?: number | null;
+        mailbox?: MailboxInfo | null;
+        needs_mailbox_binding?: boolean;
       }>("/api/v1/auth/me");
       if (authEpochRef.current !== epoch) return;
-      setUser(data.user);
-      setTenants(data.tenants);
+      const nextTenants = data.tenants ?? [];
+      setUser(data.user ?? null);
+      setTenants(nextTenants);
       const current =
         data.current_tenant_id != null
-          ? data.tenants.find((t) => t.id === data.current_tenant_id)
+          ? nextTenants.find((t) => t.id === data.current_tenant_id)
           : undefined;
-      setCurrentTenant(current ?? data.tenants[0] ?? null);
+      setCurrentTenant(current ?? nextTenants[0] ?? null);
       setAdmin(data.admin ?? null);
       setIsAdmin(Boolean(data.admin?.is_super_admin || data.is_admin));
+      const nextMailbox = data.mailbox ?? null;
+      setMailbox(nextMailbox);
+      setNeedsMailboxBinding(Boolean(data.needs_mailbox_binding));
+      if (nextMailbox?.address) {
+        const addr = nextMailbox.address.trim();
+        if (
+          addr &&
+          (!hasMailboxSession() ||
+            getMailboxAddress()?.toLowerCase() !== addr.toLowerCase())
+        ) {
+          setMailboxSession({ token: "", address: addr, expires_at: "" }, true);
+        }
+      }
       setSessionUnavailable(false);
       setIsAuthenticated(true);
     } catch (error: unknown) {
@@ -136,6 +170,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setCurrentTenant(null);
         setAdmin(null);
         setIsAdmin(false);
+        setMailbox(null);
+        setNeedsMailboxBinding(false);
       } else {
         setSessionUnavailable(true);
       }
@@ -243,6 +279,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         currentTenant,
         isAdmin,
         admin,
+        mailbox,
+        needsMailboxBinding,
         isSuperAdmin,
         hasPermission,
         hasAnyPermission,

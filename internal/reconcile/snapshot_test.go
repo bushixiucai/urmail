@@ -1,7 +1,11 @@
 package reconcile_test
 
 import (
+	"bytes"
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -180,5 +184,78 @@ func TestSpamDeliveryPolicyChangesRenderedGeneration(t *testing.T) {
 	}
 	if len(after.DovecotNode.SpamPolicies) != 1 {
 		t.Fatal("private policy not in authoritative snapshot")
+	}
+}
+
+func TestAssembleConfigContextDovecotMasterUserFromEnv(t *testing.T) {
+	t.Setenv("URMAIL_DOVECOT_MASTER_SECRET", "env-master-secret-for-test")
+	t.Setenv("URMAIL_DOVECOT_MASTER_USER", "")
+
+	cfg := &config.Config{
+		MyHostname:    "mail.example.test",
+		PrimaryDomain: "urmail.cn",
+		StorageRoot:   "/var/mail",
+		DatabaseURL:   "host=127.0.0.1 user=urmail_dovecot",
+		ListenAddr:    "127.0.0.1:8080",
+	}
+	q := &mockQuerier{}
+	mailCtx, err := reconcile.AssembleConfigContext(t.Context(), cfg, q, "192.0.2.1", nil)
+	if err != nil {
+		t.Fatalf("AssembleConfigContext: %v", err)
+	}
+	if !mailCtx.DovecotNode.MasterUserEnabled {
+		t.Fatal("expected MasterUserEnabled=true when URMAIL_DOVECOT_MASTER_SECRET is set")
+	}
+	if mailCtx.DovecotNode.MasterUserName != "urmail-master" {
+		t.Fatalf("expected default MasterUserName urmail-master, got %q", mailCtx.DovecotNode.MasterUserName)
+	}
+	if !strings.HasPrefix(mailCtx.DovecotNode.MasterUserPasswordHash, "{SHA512}") {
+		t.Fatalf("expected {SHA512} hash prefix, got %q", mailCtx.DovecotNode.MasterUserPasswordHash)
+	}
+	files, err := mail.RenderAll(*mailCtx)
+	if err != nil {
+		t.Fatalf("RenderAll: %v", err)
+	}
+	masterUsersFile, ok := files["/etc/dovecot/conf.d/urmail/master-users"]
+	if !ok {
+		t.Fatal("expected /etc/dovecot/conf.d/urmail/master-users in rendered files")
+	}
+	wantLine := "urmail-master:" + mailCtx.DovecotNode.MasterUserPasswordHash
+	if !strings.Contains(masterUsersFile, wantLine) {
+		t.Fatalf("expected %q in master-users, got:\n%s", wantLine, masterUsersFile)
+	}
+}
+
+func TestAssembleConfigContextDovecotMasterUserFromMasterKeyIsDeterministic(t *testing.T) {
+	t.Setenv("URMAIL_DOVECOT_MASTER_SECRET", "")
+	t.Setenv("URMAIL_DOVECOT_MASTER_USER", "")
+
+	keyPath := filepath.Join(t.TempDir(), "master.key")
+	if err := os.WriteFile(keyPath, bytes.Repeat([]byte{0x42}, 32), 0o600); err != nil {
+		t.Fatalf("write master key: %v", err)
+	}
+
+	cfg := &config.Config{
+		MyHostname:    "mail.example.test",
+		PrimaryDomain: "urmail.cn",
+		StorageRoot:   "/var/mail",
+		DatabaseURL:   "host=127.0.0.1 user=urmail_dovecot",
+		ListenAddr:    "127.0.0.1:8080",
+		MasterKeyPath: keyPath,
+	}
+	q := &mockQuerier{}
+	first, err := reconcile.AssembleConfigContext(t.Context(), cfg, q, "192.0.2.1", nil)
+	if err != nil {
+		t.Fatalf("first AssembleConfigContext: %v", err)
+	}
+	second, err := reconcile.AssembleConfigContext(t.Context(), cfg, q, "192.0.2.1", nil)
+	if err != nil {
+		t.Fatalf("second AssembleConfigContext: %v", err)
+	}
+	if !first.DovecotNode.MasterUserEnabled {
+		t.Fatal("expected MasterUserEnabled=true when MasterKeyPath is readable")
+	}
+	if first.DovecotNode.MasterUserPasswordHash == "" || first.DovecotNode.MasterUserPasswordHash != second.DovecotNode.MasterUserPasswordHash {
+		t.Fatalf("expected deterministic MasterUserPasswordHash across reconciles: %q vs %q", first.DovecotNode.MasterUserPasswordHash, second.DovecotNode.MasterUserPasswordHash)
 	}
 }

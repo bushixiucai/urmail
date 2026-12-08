@@ -3,6 +3,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/mail"
@@ -26,12 +27,14 @@ import (
 var (
 	errAdminNotFound           = errors.New("admin not found")
 	errAdminExists             = errors.New("admin already exists")
+	errMailboxNotFound         = errors.New("mailbox not found")
 	errLastSuperAdminProtected = errors.New("last active super admin cannot be removed or demoted")
 )
 
 // AdminRecord is the JSON representation of a platform administrator.
 type AdminRecord struct {
 	ID               int64     `json:"id"`
+	MailboxID        int64     `json:"mailbox_id,omitempty"`
 	Email            string    `json:"email"`
 	DisplayName      string    `json:"display_name"`
 	Status           string    `json:"status"`
@@ -70,6 +73,7 @@ type AdminStore interface {
 
 // AdminCreateInput holds validated fields for creating an administrator.
 type AdminCreateInput struct {
+	MailboxID           int64
 	Email               string
 	DisplayName         string
 	PasswordHash        string
@@ -176,9 +180,10 @@ func (h *AdminsHandler) List(c *gin.Context) {
 }
 
 type createAdminRequest struct {
-	Email            string   `json:"email" binding:"required"`
+	MailboxID        int64    `json:"mailbox_id"`
+	Email            string   `json:"email"`
 	DisplayName      string   `json:"display_name"`
-	Password         string   `json:"password" binding:"required"`
+	Password         string   `json:"password"`
 	RolePreset       string   `json:"role_preset"`
 	IsSuperAdmin     bool     `json:"is_super_admin"`
 	Permissions      []string `json:"permissions"`
@@ -198,12 +203,17 @@ func (h *AdminsHandler) Create(c *gin.Context) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(req.Email))
-	addr, err := mail.ParseAddress(email)
-	if err != nil || strings.ToLower(addr.Address) != email {
-		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
-		return
-	}
-	if passwordwork.ValidateNew(req.Password) != nil {
+	if req.MailboxID <= 0 {
+		addr, err := mail.ParseAddress(email)
+		if err != nil || strings.ToLower(addr.Address) != email {
+			authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+			return
+		}
+		if passwordwork.ValidateNew(req.Password) != nil {
+			authError(c, http.StatusBadRequest, "PASSWORD_POLICY_INVALID")
+			return
+		}
+	} else if req.Password != "" && passwordwork.ValidateNew(req.Password) != nil {
 		authError(c, http.StatusBadRequest, "PASSWORD_POLICY_INVALID")
 		return
 	}
@@ -217,18 +227,36 @@ func (h *AdminsHandler) Create(c *gin.Context) {
 		return
 	}
 
-	hash, err := panelpassword.HashContext(c.Request.Context(), req.Password)
-	if err != nil {
-		authError(c, http.StatusInternalServerError, "HASH_FAILED")
-		return
-	}
-	mboxHash, mboxErr := domainMail.HashPasswordContext(c.Request.Context(), req.Password)
-	if mboxErr != nil {
-		authError(c, http.StatusInternalServerError, "HASH_FAILED")
-		return
+	var hash, mboxHash string
+	if req.Password != "" {
+		var err error
+		hash, err = panelpassword.HashContext(c.Request.Context(), req.Password)
+		if err != nil {
+			authError(c, http.StatusInternalServerError, "HASH_FAILED")
+			return
+		}
+		var mboxErr error
+		mboxHash, mboxErr = domainMail.HashPasswordContext(c.Request.Context(), req.Password)
+		if mboxErr != nil {
+			authError(c, http.StatusInternalServerError, "HASH_FAILED")
+			return
+		}
+	} else {
+		randTok, tokErr := randomHexToken()
+		if tokErr != nil {
+			authError(c, http.StatusInternalServerError, "INTERNAL_ERROR")
+			return
+		}
+		var err error
+		hash, err = panelpassword.HashContext(c.Request.Context(), randTok)
+		if err != nil {
+			authError(c, http.StatusInternalServerError, "HASH_FAILED")
+			return
+		}
 	}
 	actorID, _ := middleware.GetUserID(c)
 	created, err := h.Store.CreateAdmin(c.Request.Context(), AdminCreateInput{
+		MailboxID:           req.MailboxID,
 		Email:               email,
 		DisplayName:         strings.TrimSpace(req.DisplayName),
 		PasswordHash:        hash,
@@ -240,6 +268,10 @@ func (h *AdminsHandler) Create(c *gin.Context) {
 		AllowedDomainIDs:    domainIDs,
 		CreatedBy:           actorID,
 	})
+	if errors.Is(err, errMailboxNotFound) {
+		authError(c, http.StatusNotFound, "NOT_FOUND")
+		return
+	}
 	if errors.Is(err, errAdminExists) {
 		authError(c, http.StatusConflict, "ADMIN_ALREADY_EXISTS")
 		return
@@ -637,7 +669,7 @@ func (s *pgAdminStore) ListAdmins(ctx context.Context, includeLegacy bool) ([]Ad
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	query := `
-		SELECT u.id, u.email, COALESCE(u.display_name, ''), u.status, u.mfa_enabled,
+		SELECT u.id, COALESCE(ap.mailbox_id, 0), u.email, COALESCE(u.display_name, ''), u.status, u.mfa_enabled,
 		       COALESCE(ap.role_preset, 'custom'),
 		       COALESCE(ap.is_super_admin, false),
 		       COALESCE(ap.permissions, '{}'::text[]),
@@ -659,7 +691,7 @@ func (s *pgAdminStore) ListAdmins(ctx context.Context, includeLegacy bool) ([]Ad
 		var rec AdminRecord
 		var perms []string
 		if scanErr := rows.Scan(
-			&rec.ID, &rec.Email, &rec.DisplayName, &rec.Status, &rec.MFAEnabled,
+			&rec.ID, &rec.MailboxID, &rec.Email, &rec.DisplayName, &rec.Status, &rec.MFAEnabled,
 			&rec.RolePreset, &rec.IsSuperAdmin, &perms, &rec.DomainScope, &rec.CreatedAt,
 		); scanErr != nil {
 			rows.Close()
@@ -715,58 +747,156 @@ func (s *pgAdminStore) CreateAdmin(ctx context.Context, in AdminCreateInput) (Ad
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var existingID int64
-	if err := tx.QueryRow(ctx, `SELECT id FROM public.users WHERE lower(email) = $1`, in.Email).Scan(&existingID); err == nil {
-		return AdminRecord{}, errAdminExists
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return AdminRecord{}, err
-	}
-
 	var rec AdminRecord
-	if err := tx.QueryRow(ctx,
-		`INSERT INTO public.users (email, password_hash, display_name, status)
-		 VALUES ($1, $2, NULLIF($3, ''), 'active')
-		 RETURNING id, email, COALESCE(display_name, ''), status, mfa_enabled, created_at`,
-		in.Email, in.PasswordHash, in.DisplayName,
-	).Scan(&rec.ID, &rec.Email, &rec.DisplayName, &rec.Status, &rec.MFAEnabled, &rec.CreatedAt); err != nil {
-		return AdminRecord{}, err
-	}
-
 	var mailboxID pgtype.Int8
-	if localPart, domainFQDN, hasAt := strings.Cut(strings.ToLower(in.Email), "@"); hasAt && localPart != "" && domainFQDN != "" {
-		var domainID, tenantID int64
-		domErr := tx.QueryRow(ctx,
-			`SELECT id, tenant_id FROM public.domains WHERE lower(fqdn) = lower($1) AND status = 'active' ORDER BY id ASC LIMIT 1`,
-			domainFQDN,
-		).Scan(&domainID, &tenantID)
-		if domErr == nil {
-			if tenantID <= 0 {
-				tenantID = 1
+
+	if in.MailboxID > 0 {
+		var (
+			mboxAddr          string
+			mboxDisplayName   string
+			mboxMFAEnabled    bool
+			mboxMFASecret     pgtype.Text
+			mboxRecoveryCodes []byte
+		)
+		mbErr := tx.QueryRow(ctx,
+			`SELECT address, COALESCE(display_name, ''), mfa_enabled, mfa_secret, COALESCE(mfa_recovery_codes, '[]'::jsonb)
+			 FROM public.mailboxes
+			 WHERE id = $1 AND status = 'active'`,
+			in.MailboxID,
+		).Scan(&mboxAddr, &mboxDisplayName, &mboxMFAEnabled, &mboxMFASecret, &mboxRecoveryCodes)
+		if errors.Is(mbErr, pgx.ErrNoRows) {
+			return AdminRecord{}, errMailboxNotFound
+		}
+		if mbErr != nil {
+			return AdminRecord{}, mbErr
+		}
+		var existingProfileUID int64
+		if profErr := tx.QueryRow(ctx,
+			`SELECT user_id FROM identity.admin_profiles WHERE mailbox_id = $1 LIMIT 1`,
+			in.MailboxID,
+		).Scan(&existingProfileUID); profErr == nil {
+			return AdminRecord{}, errAdminExists
+		} else if !errors.Is(profErr, pgx.ErrNoRows) {
+			return AdminRecord{}, profErr
+		}
+
+		displayName := in.DisplayName
+		if displayName == "" {
+			displayName = mboxDisplayName
+		}
+		var existingID int64
+		uErr := tx.QueryRow(ctx, `SELECT id FROM public.users WHERE lower(email) = lower($1)`, mboxAddr).Scan(&existingID)
+		if uErr == nil {
+			var hasProfile bool
+			if pErr := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM identity.admin_profiles WHERE user_id = $1)`, existingID).Scan(&hasProfile); pErr != nil {
+				return AdminRecord{}, pErr
 			}
-			var existingMailboxID int64
-			mbErr := tx.QueryRow(ctx,
-				`SELECT id FROM public.mailboxes WHERE lower(address) = lower($1) LIMIT 1`,
-				in.Email,
-			).Scan(&existingMailboxID)
-			if errors.Is(mbErr, pgx.ErrNoRows) {
-				mboxHash := in.MailboxPasswordHash
-				if mboxHash == "" {
-					mboxHash = in.PasswordHash
-				}
-				if insErr := tx.QueryRow(ctx,
-					`INSERT INTO public.mailboxes (tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, user_id)
-					 VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, 0, 'active', $7)
-					 RETURNING id`,
-					tenantID, domainID, localPart, in.Email, in.DisplayName, mboxHash, rec.ID,
-				).Scan(&existingMailboxID); insErr != nil {
-					return AdminRecord{}, insErr
-				}
-			} else if mbErr != nil {
-				return AdminRecord{}, mbErr
+			if hasProfile {
+				return AdminRecord{}, errAdminExists
 			}
-			mailboxID = pgtype.Int8{Int64: existingMailboxID, Valid: true}
-		} else if !errors.Is(domErr, pgx.ErrNoRows) {
-			return AdminRecord{}, domErr
+			if err := tx.QueryRow(ctx,
+				`UPDATE public.users
+				 SET display_name = COALESCE(NULLIF($2, ''), display_name),
+				     status = 'active',
+				     mfa_enabled = $3,
+				     mfa_secret = $4
+				 WHERE id = $1
+				 RETURNING id, email, COALESCE(display_name, ''), status, mfa_enabled, created_at`,
+				existingID, displayName, mboxMFAEnabled, mboxMFASecret,
+			).Scan(&rec.ID, &rec.Email, &rec.DisplayName, &rec.Status, &rec.MFAEnabled, &rec.CreatedAt); err != nil {
+				return AdminRecord{}, err
+			}
+		} else if errors.Is(uErr, pgx.ErrNoRows) {
+			if err := tx.QueryRow(ctx,
+				`INSERT INTO public.users (email, password_hash, display_name, status, mfa_enabled, mfa_secret)
+				 VALUES ($1, $2, NULLIF($3, ''), 'active', $4, $5)
+				 RETURNING id, email, COALESCE(display_name, ''), status, mfa_enabled, created_at`,
+				strings.ToLower(mboxAddr), in.PasswordHash, displayName, mboxMFAEnabled, mboxMFASecret,
+			).Scan(&rec.ID, &rec.Email, &rec.DisplayName, &rec.Status, &rec.MFAEnabled, &rec.CreatedAt); err != nil {
+				return AdminRecord{}, err
+			}
+		} else {
+			return AdminRecord{}, uErr
+		}
+
+		var recoveryHashes []string
+		if len(mboxRecoveryCodes) > 0 && json.Unmarshal(mboxRecoveryCodes, &recoveryHashes) == nil && len(recoveryHashes) > 0 {
+			for _, h := range recoveryHashes {
+				if h != "" {
+					_, _ = tx.Exec(ctx,
+						`INSERT INTO public.mfa_recovery_codes (user_id, code_hash) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+						rec.ID, h,
+					)
+				}
+			}
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE public.mailboxes SET user_id = COALESCE(user_id, $2), updated_at = now() WHERE id = $1`,
+			in.MailboxID, rec.ID,
+		); err != nil {
+			return AdminRecord{}, err
+		}
+		if in.MailboxPasswordHash != "" {
+			if _, err := tx.Exec(ctx,
+				`UPDATE public.mailboxes SET password_hash = $2, credential_version = credential_version + 1, updated_at = now() WHERE id = $1`,
+				in.MailboxID, in.MailboxPasswordHash,
+			); err != nil {
+				return AdminRecord{}, err
+			}
+		}
+		mailboxID = pgtype.Int8{Int64: in.MailboxID, Valid: true}
+	} else {
+		var existingID int64
+		if err := tx.QueryRow(ctx, `SELECT id FROM public.users WHERE lower(email) = $1`, in.Email).Scan(&existingID); err == nil {
+			return AdminRecord{}, errAdminExists
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return AdminRecord{}, err
+		}
+
+		if err := tx.QueryRow(ctx,
+			`INSERT INTO public.users (email, password_hash, display_name, status)
+			 VALUES ($1, $2, NULLIF($3, ''), 'active')
+			 RETURNING id, email, COALESCE(display_name, ''), status, mfa_enabled, created_at`,
+			in.Email, in.PasswordHash, in.DisplayName,
+		).Scan(&rec.ID, &rec.Email, &rec.DisplayName, &rec.Status, &rec.MFAEnabled, &rec.CreatedAt); err != nil {
+			return AdminRecord{}, err
+		}
+
+		if localPart, domainFQDN, hasAt := strings.Cut(strings.ToLower(in.Email), "@"); hasAt && localPart != "" && domainFQDN != "" {
+			var domainID, tenantID int64
+			domErr := tx.QueryRow(ctx,
+				`SELECT id, tenant_id FROM public.domains WHERE lower(fqdn) = lower($1) AND status = 'active' ORDER BY id ASC LIMIT 1`,
+				domainFQDN,
+			).Scan(&domainID, &tenantID)
+			if domErr == nil {
+				if tenantID <= 0 {
+					tenantID = 1
+				}
+				var existingMailboxID int64
+				mbErr := tx.QueryRow(ctx,
+					`SELECT id FROM public.mailboxes WHERE lower(address) = lower($1) LIMIT 1`,
+					in.Email,
+				).Scan(&existingMailboxID)
+				if errors.Is(mbErr, pgx.ErrNoRows) {
+					mboxHash := in.MailboxPasswordHash
+					if mboxHash == "" {
+						mboxHash = in.PasswordHash
+					}
+					if insErr := tx.QueryRow(ctx,
+						`INSERT INTO public.mailboxes (tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, user_id)
+						 VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, 0, 'active', $7)
+						 RETURNING id`,
+						tenantID, domainID, localPart, in.Email, in.DisplayName, mboxHash, rec.ID,
+					).Scan(&existingMailboxID); insErr != nil {
+						return AdminRecord{}, insErr
+					}
+				} else if mbErr != nil {
+					return AdminRecord{}, mbErr
+				}
+				mailboxID = pgtype.Int8{Int64: existingMailboxID, Valid: true}
+			} else if !errors.Is(domErr, pgx.ErrNoRows) {
+				return AdminRecord{}, domErr
+			}
 		}
 	}
 
@@ -803,6 +933,9 @@ func (s *pgAdminStore) CreateAdmin(ctx context.Context, in AdminCreateInput) (Ad
 
 	if err := tx.Commit(ctx); err != nil {
 		return AdminRecord{}, err
+	}
+	if mailboxID.Valid {
+		rec.MailboxID = mailboxID.Int64
 	}
 	rec.RolePreset = in.RolePreset
 	rec.IsSuperAdmin = in.IsSuperAdmin
@@ -1034,6 +1167,20 @@ func (s *pgAdminStore) ResetAdminMFA(ctx context.Context, targetID int64) error 
 	}
 	if tag.RowsAffected() == 0 {
 		return errAdminNotFound
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE public.mailboxes m
+		 SET mfa_enabled = false,
+		     mfa_secret = NULL,
+		     mfa_recovery_codes = '[]'::jsonb,
+		     credential_version = credential_version + 1,
+		     updated_at = now()
+		 FROM identity.admin_profiles ap
+		 WHERE ap.user_id = $1
+		   AND ap.mailbox_id = m.id`,
+		targetID,
+	); err != nil {
+		return err
 	}
 	_, _ = tx.Exec(ctx, `DELETE FROM public.mfa_recovery_codes WHERE user_id = $1`, targetID)
 	return tx.Commit(ctx)

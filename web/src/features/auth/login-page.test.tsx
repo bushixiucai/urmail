@@ -9,6 +9,11 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { LoginPage } from "./login-page";
+import {
+  getMailboxAddress,
+  getMailboxToken,
+  hasMailboxSession,
+} from "@/features/webmail/mailbox-session";
 
 const mockLogin = vi.fn();
 
@@ -785,5 +790,181 @@ describe("LoginPage Telegram Push MFA", () => {
     await waitFor(() => {
       expect(screen.getByRole("status").textContent).toBe("/workspace");
     });
+  });
+
+  it("triggers 2-step MFA UI on mfa_challenge_required and persists both admin and mailbox sessions on MFAVerify", async () => {
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === "/api/v1/auth/unified-login") {
+        return new Response(
+          JSON.stringify({
+            mfa_challenge_required: true,
+            mfa_token: "mfa-chal-tok",
+            is_admin: true,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/v1/auth/mfa/verify") {
+        return new Response(
+          JSON.stringify({
+            admin_token: "adm-mfa-jwt",
+            mailbox_token: "mbx-mfa-jwt",
+            address: "admin@example.com",
+            csrf_token: "mfa-csrf",
+            expires_at: "2099-01-01T00:00:00Z",
+            user: {
+              id: 1,
+              email: "admin@example.com",
+              display_name: "Admin",
+              locale: "en",
+            },
+            tenants: [],
+            is_admin: true,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/v1/domains")) {
+        return new Response(
+          JSON.stringify({ domains: [{ id: 1, lifecycle_state: "active" }] }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="*" element={<CompletedLogin />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(screen.getByLabelText("login.email_label"), {
+      target: { value: "admin@example.com" },
+    });
+    fireEvent.change(screen.getByLabelText("login.password_label"), {
+      target: { value: "secret" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
+
+    const codeInput = await screen.findByLabelText("login.mfa_code_label");
+    fireEvent.change(codeInput, { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "login.mfa_verify" }));
+
+    await waitFor(() => {
+      expect(mockLogin).toHaveBeenCalledWith(
+        "adm-mfa-jwt",
+        "mfa-csrf",
+        expect.objectContaining({ email: "admin@example.com" }),
+        [],
+        true,
+        undefined,
+        true,
+        null,
+      );
+      expect(hasMailboxSession()).toBe(true);
+      expect(getMailboxToken()).toBe("mbx-mfa-jwt");
+      expect(getMailboxAddress()).toBe("admin@example.com");
+    });
+  });
+
+  it("persists cookie-backed mailbox session when PushPoll approved includes address without mailbox_token", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === "/api/v1/auth/unified-login") {
+        return new Response(
+          JSON.stringify({
+            mfa_challenge_required: true,
+            mfa_token: "mfa-push-tok",
+            telegram_push_available: true,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/v1/auth/mfa/push/start") {
+        return new Response(
+          JSON.stringify({
+            challenge_id: "chal-cookie",
+            expires_at: "2099-01-01T00:00:00Z",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/v1/auth/mfa/push/chal-cookie") {
+        return new Response(
+          JSON.stringify({
+            status: "approved",
+            admin_token: "adm-push-jwt",
+            address: "admin@example.com",
+            csrf_token: "push-csrf",
+            user: {
+              id: 1,
+              email: "admin@example.com",
+              display_name: "Admin",
+              locale: "en",
+            },
+            tenants: [],
+            is_admin: true,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/v1/domains")) {
+        return new Response(
+          JSON.stringify({ domains: [{ id: 1, lifecycle_state: "active" }] }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    try {
+      render(
+        <MemoryRouter initialEntries={["/login"]}>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="*" element={<CompletedLogin />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      fireEvent.change(screen.getByLabelText("login.email_label"), {
+        target: { value: "admin@example.com" },
+      });
+      fireEvent.change(screen.getByLabelText("login.password_label"), {
+        target: { value: "secret" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
+
+      const pushBtn = await screen.findByRole("button", {
+        name: "login.telegram_push_button",
+      });
+      fireEvent.click(pushBtn);
+      await screen.findByText("login.telegram_push_waiting");
+      await vi.advanceTimersByTimeAsync(1600);
+
+      await waitFor(() => {
+        expect(mockLogin).toHaveBeenCalledWith(
+          "adm-push-jwt",
+          "push-csrf",
+          expect.objectContaining({ email: "admin@example.com" }),
+          [],
+          true,
+          undefined,
+          true,
+          null,
+        );
+        expect(hasMailboxSession()).toBe(true);
+        expect(getMailboxToken()).toBeNull();
+        expect(getMailboxAddress()).toBe("admin@example.com");
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

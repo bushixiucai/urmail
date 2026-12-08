@@ -2,6 +2,9 @@ package reconcile
 
 import (
 	"context"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -359,13 +362,45 @@ func AssembleConfigContext(ctx context.Context, cfg *config.Config, q StoreQueri
 		dovecotDB = cfg.DatabaseURL
 	}
 
-	var archiveHMACKey []byte
-	if cfg.ArchiveEnabled {
-		box, keyErr := secrets.Load(cfg.MasterKeyPath)
-		if keyErr != nil {
+	var masterBox *secrets.Box
+	if cfg.MasterKeyPath != "" {
+		if b, keyErr := secrets.Load(cfg.MasterKeyPath); keyErr == nil {
+			masterBox = b
+		} else if cfg.ArchiveEnabled {
 			return nil, fmt.Errorf("load master key for archive signing: %w", keyErr)
 		}
-		archiveHMACKey = box.DeriveKey(domainMail.ArchiveHMACKeyLabel)
+	} else if cfg.ArchiveEnabled {
+		if _, keyErr := secrets.Load(cfg.MasterKeyPath); keyErr != nil {
+			return nil, fmt.Errorf("load master key for archive signing: %w", keyErr)
+		}
+	}
+
+	var archiveHMACKey []byte
+	if cfg.ArchiveEnabled && masterBox != nil {
+		archiveHMACKey = masterBox.DeriveKey(domainMail.ArchiveHMACKeyLabel)
+	}
+
+	dovecotNode := dovecot.NodeConfig{
+		SpamPolicies:  spamPolicies,
+		V80Preserve:   cfg.PostfixV80Preserve,
+		Hostname:      hostname,
+		PrimaryDomain: cfg.PrimaryDomain,
+		StorageRoot:   storageRoot,
+		TLSCertFile:   certFile,
+		TLSKeyFile:    keyFile,
+		DatabaseURL:   dovecotDB,
+		MailUID:       cfg.MailUser,
+		MailGID:       cfg.MailGroup,
+		AuthEngine:    cfg.AuthEngineName(),
+	}
+	if masterSecret := deriveDovecotMasterSecret(masterBox); masterSecret != "" {
+		masterUserName := strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_USER"))
+		if masterUserName == "" {
+			masterUserName = defaultDovecotMasterUser
+		}
+		dovecotNode.MasterUserEnabled = true
+		dovecotNode.MasterUserName = masterUserName
+		dovecotNode.MasterUserPasswordHash = dovecotSHA512Hash(masterSecret)
 	}
 
 	result := &mail.ConfigContext{
@@ -385,19 +420,7 @@ func AssembleConfigContext(ctx context.Context, cfg *config.Config, q StoreQueri
 		},
 		PostfixSnap: pfSnap,
 
-		DovecotNode: dovecot.NodeConfig{
-			SpamPolicies:  spamPolicies,
-			V80Preserve:   cfg.PostfixV80Preserve,
-			Hostname:      hostname,
-			PrimaryDomain: cfg.PrimaryDomain,
-			StorageRoot:   storageRoot,
-			TLSCertFile:   certFile,
-			TLSKeyFile:    keyFile,
-			DatabaseURL:   dovecotDB,
-			MailUID:       cfg.MailUser,
-			MailGID:       cfg.MailGroup,
-			AuthEngine:    cfg.AuthEngineName(),
-		},
+		DovecotNode: dovecotNode,
 
 		NSDNode: nsd.NodeConfig{
 			ListenAddresses: cfg.DNSListenAddresses,
@@ -495,4 +518,28 @@ func BuildApplyParams(ctx *mail.ConfigContext) ApplyParams {
 		DKIM:         ctx.DKIM,
 		SpamPolicies: ctx.DovecotNode.SpamPolicies,
 	}
+}
+
+const (
+	defaultDovecotMasterUser = "urmail-master"
+	dovecotMasterKeyLabel    = "urmail-dovecot-master-user-v1"
+)
+
+func deriveDovecotMasterSecret(box *secrets.Box) string {
+	if env := strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_SECRET")); env != "" {
+		return env
+	}
+	if box == nil {
+		return ""
+	}
+	derived := box.DeriveKey(dovecotMasterKeyLabel)
+	if len(derived) == 0 {
+		return ""
+	}
+	return hex.EncodeToString(derived)
+}
+
+func dovecotSHA512Hash(secret string) string {
+	sum := sha512.Sum512([]byte(secret))
+	return "{SHA512}" + base64.StdEncoding.EncodeToString(sum[:])
 }

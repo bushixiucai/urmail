@@ -745,6 +745,7 @@ func New(opts Options) *gin.Engine {
 			authGroup.POST("/mfa/verify", authHandler.MFAVerify)
 			authGroup.POST("/mfa/push/start", authHandler.PushMFAStart)
 			authGroup.GET("/mfa/push/:id", authHandler.PushMFAStatus)
+			authGroup.GET("/me", authHandler.Me)
 		}
 
 		enforceConsoleMFA := strings.EqualFold(strings.TrimSpace(os.Getenv("URMAIL_ENFORCE_CONSOLE_MFA")), "true") || strings.TrimSpace(os.Getenv("URMAIL_ENFORCE_CONSOLE_MFA")) == "1"
@@ -805,7 +806,7 @@ func New(opts Options) *gin.Engine {
 		userLevel.Use(middleware.RequireAuth(authStore))
 		userLevel.Use(middleware.RequireCSRF())
 		{
-			userLevel.GET("/auth/me", authHandler.Me)
+			userLevel.POST("/auth/bind-mailbox", unifiedAuthHandler.BindMailbox)
 			userLevel.POST("/auth/logout", authHandler.Logout)
 
 			// MFA management (any logged-in user, role-independent)

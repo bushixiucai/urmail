@@ -3,6 +3,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient, purgeClientSessionCaches } from "@/lib/query-client";
 import {
   BrowserRouter,
+  Link,
   Outlet,
   Route,
   Routes,
@@ -12,7 +13,16 @@ import {
   useParams,
 } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { toast } from "@/components/ui/toast";
+import { AlertCircle, Mail } from "lucide-react";
+import { ApiRequestError, request } from "@/lib/api/client";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { I18nProvider } from "@/app/providers";
 import { AuthProvider, useAuth } from "@/app/auth-context";
 import {
@@ -366,22 +376,29 @@ function MailAliasRoute() {
   return <Navigate to={`/login${search}`} replace />;
 }
 
-function WorkspaceGuard() {
-  const { isAuthenticated, isLoading, user, logout } = useAuth();
+export function WorkspaceGuard() {
+  const {
+    isAuthenticated,
+    isLoading,
+    user,
+    mailbox,
+    needsMailboxBinding,
+    logout,
+    refresh,
+  } = useAuth();
   const { t } = useTranslation();
   const [identityMismatch, setIdentityMismatch] = useState(false);
+  const [binding, setBinding] = useState(false);
+  const [bindError, setBindError] = useState<string | null>(null);
 
   const hasSession = hasMailboxSession();
+  const hasWorkspaceAccess = Boolean(mailbox || hasSession);
   const authEmail = user?.email?.trim().toLowerCase() ?? "";
 
   useEffect(() => {
-    if (!hasSession && !isLoading && isAuthenticated) {
-      toast.warning(t("workspace.mailbox_session_required"));
+    if (isLoading || mailbox || !isAuthenticated || !authEmail || !hasSession) {
+      return;
     }
-  }, [hasSession, isLoading, isAuthenticated, t]);
-
-  useEffect(() => {
-    if (!isAuthenticated || !authEmail || !hasSession) return;
     if (typeof fetch !== "function") return;
     let cancelled = false;
     const headers: Record<string, string> = { Accept: "application/json" };
@@ -413,18 +430,83 @@ function WorkspaceGuard() {
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, authEmail, hasSession, logout]);
+  }, [isLoading, mailbox, isAuthenticated, authEmail, hasSession, logout]);
 
-  if (identityMismatch) {
-    return <Navigate to="/login" replace />;
-  }
-  if (hasSession) {
-    return <WorkspaceShell />;
-  }
+  const handleBindMailbox = async () => {
+    setBinding(true);
+    setBindError(null);
+    try {
+      await request("/api/v1/auth/bind-mailbox", { method: "POST" });
+      await refresh();
+    } catch (err: unknown) {
+      if (err instanceof ApiRequestError) {
+        setBindError(
+          t(`error.${err.code}`, {
+            defaultValue: t("workspace.bind_mailbox.failed"),
+          }),
+        );
+      } else {
+        setBindError(t("workspace.bind_mailbox.failed"));
+      }
+    } finally {
+      setBinding(false);
+    }
+  };
+
   if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center text-sm text-muted-foreground">
         {t("state.loading")}
+      </div>
+    );
+  }
+  if (identityMismatch) {
+    return <Navigate to="/login" replace />;
+  }
+  if (hasWorkspaceAccess) {
+    return <WorkspaceShell />;
+  }
+  if (isAuthenticated && needsMailboxBinding && !mailbox) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background p-4">
+        <Card className="w-full max-w-md" data-testid="bind-mailbox-card">
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <Mail className="h-5 w-5 text-primary" />
+              <CardTitle>{t("workspace.bind_mailbox.title")}</CardTitle>
+            </div>
+            <CardDescription>
+              {t("workspace.bind_mailbox.description")}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {bindError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{bindError}</span>
+              </div>
+            )}
+            <div className="flex flex-col gap-2">
+              <Button
+                type="button"
+                onClick={() => void handleBindMailbox()}
+                disabled={binding}
+              >
+                {binding
+                  ? t("workspace.bind_mailbox.binding")
+                  : t("workspace.bind_mailbox.action")}
+              </Button>
+              <Button type="button" variant="outline" asChild>
+                <Link to="/console">
+                  {t("workspace.bind_mailbox.open_console")}
+                </Link>
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
       </div>
     );
   }

@@ -49,8 +49,15 @@ func (m *memoryAdminStore) ListAdmins(_ context.Context, _ bool) ([]AdminRecord,
 }
 
 func (m *memoryAdminStore) CreateAdmin(_ context.Context, in AdminCreateInput) (AdminRecord, error) {
+	if in.MailboxID == 999 {
+		return AdminRecord{}, errMailboxNotFound
+	}
+	email := in.Email
+	if in.MailboxID > 0 && email == "" {
+		email = "mailbox-admin@example.com"
+	}
 	for _, a := range m.admins {
-		if a.Email == in.Email {
+		if a.Email == email || (in.MailboxID > 0 && a.MailboxID == in.MailboxID) {
 			return AdminRecord{}, errAdminExists
 		}
 	}
@@ -58,7 +65,8 @@ func (m *memoryAdminStore) CreateAdmin(_ context.Context, in AdminCreateInput) (
 	m.nextID++
 	rec := AdminRecord{
 		ID:               id,
-		Email:            in.Email,
+		MailboxID:        in.MailboxID,
+		Email:            email,
 		DisplayName:      in.DisplayName,
 		Status:           "active",
 		RolePreset:       in.RolePreset,
@@ -433,5 +441,56 @@ func TestAdminsHandlerDomainScopeAndPrivilegeEscalationGuards(t *testing.T) {
 	r.ServeHTTP(wUpdOK, httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/admins/2", bytes.NewReader(updOK)))
 	if wUpdOK.Code != http.StatusOK {
 		t.Fatalf("expected 200 for subset target Update, got %d (%s)", wUpdOK.Code, wUpdOK.Body.String())
+	}
+}
+
+func TestAdminsCreate_WithMailboxID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	store := newMemoryAdminStore()
+	h := &AdminsHandler{Store: store}
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextUserID, int64(1))
+		c.Set(middleware.ContextAdminAccess, &middleware.AdminAccess{
+			UserID:       1,
+			IsSuperAdmin: true,
+			Permissions:  rbac.AllPermissions(),
+			DomainScope:  rbac.DomainScopeAll,
+		})
+		c.Next()
+	})
+	r.POST("/admins", h.Create)
+
+	// 1. Grant admin role directly to an existing mailbox_id without email/password
+	body, _ := json.Marshal(map[string]any{
+		"mailbox_id":  42,
+		"role_preset": rbac.PresetMailAdmin,
+	})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admins", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201 when creating admin from mailbox_id, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Admin AdminRecord `json:"admin"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	if resp.Admin.MailboxID != 42 || resp.Admin.RolePreset != rbac.PresetMailAdmin {
+		t.Fatalf("unexpected admin record: %+v", resp.Admin)
+	}
+
+	// 2. Non-existent mailbox_id -> 404
+	missingBody, _ := json.Marshal(map[string]any{
+		"mailbox_id":  999,
+		"role_preset": rbac.PresetMailAdmin,
+	})
+	reqMissing := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admins", bytes.NewReader(missingBody))
+	reqMissing.Header.Set("Content-Type", "application/json")
+	wMissing := httptest.NewRecorder()
+	r.ServeHTTP(wMissing, reqMissing)
+	if wMissing.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for missing mailbox_id, got %d: %s", wMissing.Code, wMissing.Body.String())
 	}
 }

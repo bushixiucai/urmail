@@ -14,6 +14,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/timeutil"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
@@ -26,6 +27,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/services/integration/approval"
 	"github.com/bushixiucai/urmail/internal/store"
+	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 // dummyPasswordHash is verified against whenever a login names an unknown
@@ -167,8 +169,13 @@ type LoginResponse struct {
 
 	// Set on the first login leg when the user has MFA enabled: no session
 	// is created until the second factor is verified via /auth/mfa/verify.
-	MfaRequired bool   `json:"mfa_required,omitempty"`
-	MfaToken    string `json:"mfa_token,omitempty"`
+	MfaRequired         bool   `json:"mfa_required,omitempty"`
+	MfaToken            string `json:"mfa_token,omitempty"`
+	AdminToken          string `json:"admin_token,omitempty"`
+	MailboxToken        string `json:"mailbox_token,omitempty"`
+	Mailbox             gin.H  `json:"mailbox,omitempty"`
+	ConsoleAllowed      bool   `json:"console_allowed"`
+	NeedsMailboxBinding bool   `json:"needs_mailbox_binding"`
 }
 
 // Login verifies the password and requires a second factor when enabled.
@@ -301,6 +308,10 @@ func (h *AuthHandler) Login(c *gin.Context) {
 // response. It is shared by the single-factor login path and the second
 // MFA leg.
 func (h *AuthHandler) establishSession(c *gin.Context, userID int64, email string, displayName pgtype.Text, locale string, mfaVerified bool, expectedHash string, expectedVersion int64) {
+	h.establishSessionWithMailbox(c, userID, email, displayName, locale, mfaVerified, expectedHash, expectedVersion, "", nil)
+}
+
+func (h *AuthHandler) establishSessionWithMailbox(c *gin.Context, userID int64, email string, displayName pgtype.Text, locale string, mfaVerified bool, expectedHash string, expectedVersion int64, mboxToken string, mailboxInfo gin.H) {
 	c.Header("Cache-Control", "no-store")
 	token, err := randomHexToken()
 	if err != nil {
@@ -388,11 +399,16 @@ func (h *AuthHandler) establishSession(c *gin.Context, userID int64, email strin
 	}
 
 	resp := LoginResponse{
-		Token:     token,
-		CSRFToken: session.CsrfToken,
-		Tenants:   tenants,
-		IsAdmin:   isAdmin,
-		Admin:     adminAccess,
+		Token:               token,
+		AdminToken:          token,
+		MailboxToken:        mboxToken,
+		Mailbox:             mailboxInfo,
+		CSRFToken:           session.CsrfToken,
+		Tenants:             tenants,
+		IsAdmin:             isAdmin,
+		Admin:               adminAccess,
+		ConsoleAllowed:      adminAccess != nil || isAdmin,
+		NeedsMailboxBinding: mailboxInfo == nil,
 	}
 	resp.User.ID = userID
 	resp.User.Email = email
@@ -576,17 +592,129 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 
-// Me returns the authenticated identity and authorized tenant memberships.
+// Me returns the authenticated identity, mailbox, and console/RBAC state.
+// It accepts either an admin session (cookie or Bearer) or a mailbox session cookie.
 func (h *AuthHandler) Me(c *gin.Context) {
-	userID, ok := middleware.GetUserID(c)
-	if !ok {
+	c.Header("Cache-Control", "no-store")
+	ctx := c.Request.Context()
+	authCtx := authScopeContext(c)
+
+	var (
+		userID       int64
+		adminSession *store.Sessions
+	)
+	if uid, ok := middleware.GetUserID(c); ok && uid > 0 {
+		userID = uid
+		if val, exists := c.Get(middleware.ContextSession); exists {
+			if sess, ok := val.(store.Sessions); ok {
+				adminSession = &sess
+			}
+		}
+	} else if h.Store != nil {
+		var adminToken string
+		var explicitBearer bool
+		if authHeader := c.GetHeader("Authorization"); authHeader != "" {
+			parts := strings.SplitN(authHeader, " ", 2)
+			if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || strings.TrimSpace(parts[1]) == "" {
+				c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "UNAUTHORIZED"}})
+				return
+			}
+			adminToken = strings.TrimSpace(parts[1])
+			explicitBearer = true
+		} else if cookieToken, ok := middleware.ReadAdminSessionCookie(c); ok && cookieToken != "" {
+			adminToken = cookieToken
+		}
+		if adminToken != "" {
+			sess, err := h.Store.GetSessionByID(authCtx, middleware.HashSessionToken(adminToken))
+			if err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, pgx.ErrNoRows) {
+				authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+				return
+			}
+			if err == nil && middleware.SessionOriginAllowed(c, sess.OriginHost) {
+				brandAllowed := true
+				if brandID, branded := c.Get(middleware.ContextBrandID); branded {
+					brandAllowed = false
+					if checker, ok := h.Store.(interface {
+						PlatformTenantBrandMatches(context.Context, store.PlatformTenantBrandMatchesParams) (bool, error)
+					}); ok && sess.TenantID.Valid {
+						if matched, bErr := checker.PlatformTenantBrandMatches(authCtx, store.PlatformTenantBrandMatchesParams{ID: sess.TenantID.Int64, BrandID: brandID.(int64)}); bErr == nil {
+							brandAllowed = matched
+						}
+					}
+				}
+				if brandAllowed {
+					userID = sess.UserID
+					adminSession = &sess
+				}
+			} else if explicitBearer {
+				c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "UNAUTHORIZED"}})
+				return
+			}
+		}
+	}
+
+	var validMailboxSession *webmail.Session
+	if h.Mailbox != nil && h.Mailbox.Sessions != nil {
+		if mboxToken, ok := middleware.ReadMailboxSessionCookie(c); ok && mboxToken != "" {
+			mboxSess, mErr := h.Mailbox.Sessions.Get(ctx, mailboxprincipal.HashToken(mboxToken))
+			if webmail.ClassifySessionLookup(mboxSess, mErr, time.Now()) == webmail.Valid &&
+				mboxSess.Address != "" &&
+				middleware.SessionOriginAllowed(c, mboxSess.OriginHost) {
+				validMailboxSession = &mboxSess
+			}
+		}
+	}
+
+	if userID == 0 && validMailboxSession == nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "UNAUTHORIZED"}})
 		return
 	}
 
-	authCtx := authScopeContext(c)
+	if userID == 0 && validMailboxSession != nil {
+		_, _, displayName, _, mboxMFAEnabled := h.lookupMailboxMeta(ctx, validMailboxSession.MailboxID)
+		if mboxState, mErr := h.lookupMailboxMFAState(ctx, validMailboxSession.TenantID, validMailboxSession.MailboxID); mErr == nil && mboxState.ID > 0 {
+			mboxMFAEnabled = mboxState.MfaEnabled
+		}
+		csrfToken, _ := c.Cookie(middleware.CSRFCookieName)
+		if strings.TrimSpace(csrfToken) == "" {
+			if tok, tokErr := randomHexToken(); tokErr == nil && tok != "" {
+				csrfToken = tok
+				maxAge := int(time.Until(validMailboxSession.ExpiresAt).Seconds())
+				if maxAge < 60 {
+					maxAge = 30 * 60
+				}
+				middleware.SetCSRFCookie(c, csrfToken, maxAge)
+			}
+		}
+		resp := gin.H{
+			"user": gin.H{
+				"id":           validMailboxSession.MailboxID,
+				"email":        validMailboxSession.Address,
+				"display_name": displayName,
+				"locale":       "zh-CN",
+			},
+			"mailbox": gin.H{
+				"id":           validMailboxSession.MailboxID,
+				"address":      validMailboxSession.Address,
+				"display_name": displayName,
+				"mfa_enabled":  mboxMFAEnabled,
+			},
+			"tenants":               []store.GetUserTenantsRow{},
+			"is_admin":              false,
+			"admin":                 nil,
+			"console_allowed":       false,
+			"mfa_setup_required":    false,
+			"needs_mailbox_binding": false,
+		}
+		if csrfToken != "" {
+			resp["csrf_token"] = csrfToken
+		}
+		c.JSON(http.StatusOK, resp)
+		return
+	}
+
 	user, err := h.Store.GetUserByID(authCtx, userID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, pgx.ErrNoRows) {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "USER_NOT_FOUND"}})
 		return
 	}
@@ -635,27 +763,103 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		currentTenantID *int64
 		csrfToken       string
 	)
-	if val, exists := c.Get(middleware.ContextSession); exists {
-		if session, ok := val.(store.Sessions); ok {
-			if session.TenantID.Valid {
-				id := session.TenantID.Int64
-				currentTenantID = &id
-			}
-			if session.CsrfToken != "" {
-				csrfToken = session.CsrfToken
-				if cookieVal, cErr := c.Cookie(middleware.CSRFCookieName); cErr != nil || cookieVal != session.CsrfToken {
-					maxAge := int(time.Until(time.Unix(session.ExpiresAt, 0)).Seconds())
-					if maxAge < 60 {
-						maxAge = 30 * 60
-					}
-					middleware.SetCSRFCookie(c, session.CsrfToken, maxAge)
+	if adminSession != nil {
+		if adminSession.TenantID.Valid {
+			id := adminSession.TenantID.Int64
+			currentTenantID = &id
+		}
+		if adminSession.CsrfToken != "" {
+			csrfToken = adminSession.CsrfToken
+			if cookieVal, cErr := c.Cookie(middleware.CSRFCookieName); cErr != nil || cookieVal != adminSession.CsrfToken {
+				maxAge := int(time.Until(time.Unix(adminSession.ExpiresAt, 0)).Seconds())
+				if maxAge < 60 {
+					maxAge = 30 * 60
 				}
+				middleware.SetCSRFCookie(c, adminSession.CsrfToken, maxAge)
 			}
 		}
 	}
 	if currentTenantID == nil && h.AdminStore != nil {
 		if tid, tErr := h.AdminStore.PrimaryTenantID(authCtx); tErr == nil && tid > 0 {
 			currentTenantID = &tid
+		}
+	}
+
+	mfaSetupRequired := !user.MfaEnabled
+	consoleAllowed := false
+	if user.MfaEnabled {
+		consoleAllowed = adminSession == nil || adminSession.MfaVerifiedAt > 0
+	}
+
+	var (
+		mailboxID       int64
+		mboxTenantID    int64
+		mboxAddr        string
+		mboxDisplayName string
+		mboxHash        string
+		mboxMFAEnabled  bool
+	)
+	if validMailboxSession != nil {
+		mailboxID = validMailboxSession.MailboxID
+		mboxTenantID = validMailboxSession.TenantID
+		mboxAddr = validMailboxSession.Address
+	} else if adminAccess != nil && adminAccess.MailboxID > 0 {
+		mailboxID = adminAccess.MailboxID
+	} else if h.Mailbox != nil && h.Mailbox.Auth != nil {
+		if tID, mID, canonical, hash, lErr := h.Mailbox.Auth.Lookup(ctx, user.Email); lErr == nil && mID > 0 {
+			mailboxID = mID
+			mboxTenantID = tID
+			mboxAddr = canonical
+			mboxHash = hash
+		}
+	} else if h.PlatformPool != nil && h.PlatformPool.Pool != nil {
+		_ = h.PlatformPool.QueryRow(ctx,
+			`SELECT id, tenant_id, address, COALESCE(display_name, ''), password_hash, mfa_enabled
+			 FROM public.mailboxes
+			 WHERE lower(address) = lower($1) AND status = 'active'
+			 ORDER BY id ASC LIMIT 1`,
+			user.Email,
+		).Scan(&mailboxID, &mboxTenantID, &mboxAddr, &mboxDisplayName, &mboxHash, &mboxMFAEnabled)
+	}
+
+	if mailboxID > 0 {
+		tID, addr, dName, hash, mfaEn := h.lookupMailboxMeta(ctx, mailboxID)
+		if mboxTenantID == 0 {
+			mboxTenantID = tID
+		}
+		if mboxAddr == "" {
+			mboxAddr = addr
+		}
+		if mboxDisplayName == "" {
+			mboxDisplayName = dName
+		}
+		if mboxHash == "" {
+			mboxHash = hash
+		}
+		mboxMFAEnabled = mboxMFAEnabled || mfaEn
+		if mboxAddr == "" {
+			mboxAddr = user.Email
+		}
+		if mboxTenantID == 0 && currentTenantID != nil {
+			mboxTenantID = *currentTenantID
+		}
+		if mboxTenantID == 0 {
+			mboxTenantID = 1
+		}
+	}
+
+	var mailboxObj any
+	needsMailboxBinding := true
+	if mailboxID > 0 {
+		needsMailboxBinding = false
+		mailboxObj = gin.H{
+			"id":           mailboxID,
+			"address":      mboxAddr,
+			"display_name": mboxDisplayName,
+			"mfa_enabled":  mboxMFAEnabled || user.MfaEnabled,
+		}
+		if validMailboxSession == nil && h.Mailbox != nil && h.Mailbox.Sessions != nil && (!user.MfaEnabled || consoleAllowed) {
+			_, _, _ = h.issueMasterWorkspaceSession(c, mboxTenantID, mailboxID, mboxAddr, mboxHash)
 		}
 	}
 
@@ -666,10 +870,14 @@ func (h *AuthHandler) Me(c *gin.Context) {
 			"display_name": user.DisplayName.String,
 			"locale":       user.Locale,
 		},
-		"tenants":           tenants,
-		"is_admin":          isAdmin,
-		"admin":             adminAccess,
-		"current_tenant_id": currentTenantID,
+		"mailbox":               mailboxObj,
+		"tenants":               tenants,
+		"is_admin":              isAdmin,
+		"admin":                 adminAccess,
+		"current_tenant_id":       currentTenantID,
+		"console_allowed":       consoleAllowed,
+		"mfa_setup_required":    mfaSetupRequired,
+		"needs_mailbox_binding": needsMailboxBinding,
 	}
 	if csrfToken != "" {
 		resp["csrf_token"] = csrfToken

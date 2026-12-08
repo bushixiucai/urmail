@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/md5" //nolint:gosec // Matches PostgreSQL md5(password_hash) password_version binding.
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -24,6 +26,7 @@ import (
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/eas"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
+	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/rendercache"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/webmail"
@@ -55,6 +58,7 @@ type MailboxNativeHandler struct {
 	ReadOnlyStore MailboxReadOnlyStore
 	Vault         webmail.CredentialVault
 	Dialer        webmail.Dialer
+	MasterDialer  MasterIMAPDialer
 	Submitter     webmail.Submitter
 	// MaySend reports whether this mailbox may submit mail. Nil preserves older routes.
 	MaySend func(context.Context, int64, int64) (bool, error)
@@ -102,6 +106,12 @@ type MailboxNativeHandler struct {
 	RenderCache *rendercache.Cache
 	// HookInvoker evaluates mail.compose.before_send@1 before SMTP submission.
 	HookInvoker PluginHookInvoker
+}
+
+// MasterIMAPDialer opens an IMAP session on behalf of an authenticated mailbox
+// principal using Dovecot master-user authentication.
+type MasterIMAPDialer interface {
+	DialForPrincipal(ctx context.Context, p principal.Principal, targetAddress string) (webmail.Client, error)
 }
 
 // ImageProxyFetcher downloads one remote image for the proxy endpoint.
@@ -524,13 +534,15 @@ func (h *MailboxNativeHandler) ListFolders(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"folders": folders})
 }
 
-// dialIMAP opens an authenticated IMAP client using the vaulted session password.
+// dialIMAP opens an authenticated IMAP client using the vaulted session password,
+// falling back to Dovecot master-user authentication when no plaintext password
+// is present in the session vault (e.g. MFA, Push 2FA, SSO, or /auth/me sessions).
 // On failure it has already written the HTTP error response.
 func (h *MailboxNativeHandler) dialIMAP(c *gin.Context) (webmail.Client, webmail.Session, bool) {
 	if !h.requireEnabled(c) {
 		return nil, webmail.Session{}, false
 	}
-	if h.Dialer == nil || h.Vault == nil {
+	if h.Dialer == nil && h.MasterDialer == nil {
 		authError(c, http.StatusServiceUnavailable, "WEBMAIL_DISABLED")
 		return nil, webmail.Session{}, false
 	}
@@ -539,16 +551,80 @@ func (h *MailboxNativeHandler) dialIMAP(c *gin.Context) (webmail.Client, webmail
 		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
 		return nil, webmail.Session{}, false
 	}
-	password, ok := h.vaultPassword(c)
-	if !ok {
+	masterDialer := h.resolveMasterDialer(session.Address)
+	if h.Vault == nil && masterDialer == nil {
+		authError(c, http.StatusServiceUnavailable, "WEBMAIL_DISABLED")
 		return nil, webmail.Session{}, false
 	}
-	client, err := h.Dialer.Dial(c.Request.Context(), session.Address, password)
-	if err != nil {
-		authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
-		return nil, webmail.Session{}, false
+	if h.Dialer != nil {
+		if password, ok := recoverSessionPassword(c, h.Vault, h.Secrets); ok {
+			client, err := h.Dialer.Dial(c.Request.Context(), session.Address, password)
+			if err != nil {
+				authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
+				return nil, webmail.Session{}, false
+			}
+			return client, session, true
+		}
 	}
-	return client, session, true
+	if masterDialer != nil {
+		p := principal.Principal{
+			TenantID:  session.TenantID,
+			MailboxID: session.MailboxID,
+			SubType:   principal.SubTypeMailbox,
+			AuthType:  principal.AuthTypeSession,
+		}
+		client, err := masterDialer.DialForPrincipal(c.Request.Context(), p, session.Address)
+		if err != nil {
+			if errors.Is(err, webmail.ErrMasterDialDenied) {
+				authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
+			} else {
+				authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
+			}
+			return nil, webmail.Session{}, false
+		}
+		return client, session, true
+	}
+	authError(c, http.StatusUnauthorized, "MAILBOX_REAUTH_REQUIRED")
+	return nil, webmail.Session{}, false
+}
+
+func (h *MailboxNativeHandler) resolveMasterDialer(targetAddress string) MasterIMAPDialer {
+	if h.MasterDialer != nil {
+		return h.MasterDialer
+	}
+	nd, ok := h.Dialer.(webmail.NetDialer)
+	if !ok || strings.TrimSpace(nd.Addr) == "" {
+		return nil
+	}
+	masterSecret := strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_SECRET"))
+	if masterSecret == "" && h.Secrets != nil {
+		if deriver, ok := h.Secrets.(interface{ DeriveKey(string) []byte }); ok {
+			if derived := deriver.DeriveKey("urmail-dovecot-master-user-v1"); len(derived) > 0 {
+				masterSecret = hex.EncodeToString(derived)
+			}
+		}
+	}
+	if masterSecret == "" {
+		return nil
+	}
+	masterUser := strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_USER"))
+	if masterUser == "" {
+		masterUser = "urmail-master"
+	}
+	return webmail.MasterUserDialer{
+		Addr:                  nd.Addr,
+		MasterUser:            masterUser,
+		MasterSecret:          masterSecret,
+		Timeout:               nd.Timeout,
+		TLS:                   nd.TLS,
+		DialContext:           nd.DialContext,
+		LoopbackPolicy:        nd.LoopbackPolicy,
+		DateIndex:             nd.DateIndex,
+		AuthenticationSecrets: nd.AuthenticationSecrets,
+		AllowedAddressCheck: func(_ context.Context, p principal.Principal, addr string) bool {
+			return p.MailboxID > 0 && p.TenantID > 0 && strings.EqualFold(addr, targetAddress)
+		},
+	}
 }
 
 func (h *MailboxNativeHandler) vaultPassword(c *gin.Context) (string, bool) {

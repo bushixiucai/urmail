@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -423,7 +424,7 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 			Dialer:       webmail.NetDialer{Addr: cfg.IMAPAddr, AuthenticationSecrets: secretBox, LoopbackPolicy: watcherLoopback},
 			Secrets:      secretBox,
 			MasterUser:   strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_USER")),
-			MasterSecret: strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_SECRET")),
+			MasterSecret: deriveDovecotMasterSecret(secretBox),
 			Logger:       logger,
 		}
 		go inboundWatcher.Run(ctx)
@@ -562,6 +563,18 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		IdleTimeout:       120 * time.Second,
 	}
 	return server, closeAll, nil
+}
+
+func deriveDovecotMasterSecret(secretBox handlers.SecretsBox) string {
+	if env := strings.TrimSpace(os.Getenv("URMAIL_DOVECOT_MASTER_SECRET")); env != "" {
+		return env
+	}
+	if deriver, ok := secretBox.(interface{ DeriveKey(string) []byte }); ok {
+		if derived := deriver.DeriveKey("urmail-dovecot-master-user-v1"); len(derived) > 0 {
+			return hex.EncodeToString(derived)
+		}
+	}
+	return ""
 }
 
 func loadRuntimeSecrets(cfg *config.Config) (handlers.SecretsBox, error) {

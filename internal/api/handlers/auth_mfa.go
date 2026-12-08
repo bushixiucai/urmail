@@ -24,8 +24,10 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
+	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/services/integration/approval"
 	"github.com/bushixiucai/urmail/internal/store"
+	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
 const (
@@ -55,16 +57,20 @@ func stepUpKey(userID int64) string {
 // pendingMFALogin is a first-factor-authenticated login awaiting its second
 // factor.
 type pendingMFALogin struct {
-	OriginHost        string
-	BrandID           int64
-	OriginBound       bool
-	CredentialVersion int64
-	UserID            int64
-	LimiterKey        string
-	ExpiresAt         time.Time
-	Attempts          int
-	PushCount         int
-	LastPushAt        time.Time
+	OriginHost          string
+	BrandID             int64
+	OriginBound         bool
+	CredentialVersion   int64
+	UserID              int64
+	MailboxID           int64
+	TenantID            int64
+	CanonicalAddress    string
+	MailboxPasswordHash string
+	LimiterKey          string
+	ExpiresAt           time.Time
+	Attempts            int
+	PushCount           int
+	LastPushAt          time.Time
 }
 
 // mfaTokenStore holds pending MFA logins in memory, keyed by a one-time
@@ -101,12 +107,35 @@ func (s *mfaTokenStore) issue(userID int64, limiterKey string, versions ...int64
 
 // issueForRequest binds both MFA legs to the same actual HTTP host and brand.
 func (s *mfaTokenStore) issueForRequest(c *gin.Context, userID int64, limiterKey string, version int64) (string, error) {
+	return s.issueUnifiedForRequest(c, pendingMFALogin{
+		UserID:            userID,
+		LimiterKey:        limiterKey,
+		CredentialVersion: version,
+	})
+}
+
+// issueUnifiedForRequest binds a pending admin and/or mailbox MFA challenge to the current host and brand.
+func (s *mfaTokenStore) issueUnifiedForRequest(c *gin.Context, p pendingMFALogin) (string, error) {
 	brand, _ := c.Get(middleware.ContextBrandID)
 	brandID, _ := brand.(int64)
-	return s.issueAtOrigin(userID, limiterKey, version, middleware.OriginHost(c.Request.Host), brandID, true)
+	p.OriginHost = middleware.OriginHost(c.Request.Host)
+	p.BrandID = brandID
+	p.OriginBound = true
+	return s.issuePending(p)
 }
 
 func (s *mfaTokenStore) issueAtOrigin(userID int64, limiterKey string, version int64, origin string, brandID int64, bound bool) (string, error) {
+	return s.issuePending(pendingMFALogin{
+		OriginHost:        origin,
+		BrandID:           brandID,
+		OriginBound:       bound,
+		CredentialVersion: version,
+		UserID:            userID,
+		LimiterKey:        limiterKey,
+	})
+}
+
+func (s *mfaTokenStore) issuePending(p pendingMFALogin) (string, error) {
 	token, err := randomHexToken()
 	if err != nil {
 		return "", err
@@ -116,7 +145,11 @@ func (s *mfaTokenStore) issueAtOrigin(userID int64, limiterKey string, version i
 	s.pruneLocked()
 	count := 0
 	for _, entry := range s.entries {
-		if entry.UserID == userID {
+		if p.UserID > 0 {
+			if entry.UserID == p.UserID {
+				count++
+			}
+		} else if p.MailboxID > 0 && entry.UserID == 0 && entry.MailboxID == p.MailboxID {
 			count++
 		}
 	}
@@ -124,11 +157,11 @@ func (s *mfaTokenStore) issueAtOrigin(userID int64, limiterKey string, version i
 		mfaCapacityRejections.Inc()
 		return "", errors.New("MFA challenge capacity exhausted")
 	}
-	s.entries[token] = pendingMFALogin{CredentialVersion: version, OriginHost: origin, BrandID: brandID, OriginBound: bound,
-		UserID:     userID,
-		LimiterKey: limiterKey,
-		ExpiresAt:  s.now().Add(mfaTokenTTL),
-	}
+	p.Attempts = 0
+	p.PushCount = 0
+	p.LastPushAt = time.Time{}
+	p.ExpiresAt = s.now().Add(mfaTokenTTL)
+	s.entries[token] = p
 	return token, nil
 }
 
@@ -360,6 +393,10 @@ func (h *AuthHandler) MFAEnable(c *gin.Context) {
 		authError(c, 500, "DB_ERROR")
 		return
 	}
+	if err := h.syncBoundMailboxMFA(authCtx, userID, user.Email, true, user.MfaSecret, hashesJSON); err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
 	if sid != "" {
 		if err := h.Store.MarkSessionMFAVerified(authCtx, sid); err != nil {
 			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
@@ -448,6 +485,10 @@ func (h *AuthHandler) MFADisable(c *gin.Context) {
 		authError(c, 500, "DB_ERROR")
 		return
 	}
+	if err := h.syncBoundMailboxMFA(authCtx, userID, user.Email, false, pgtype.Text{}, []byte("[]")); err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
 	pendingMFATokens.revokeUser(userID)
 
 	reservation.CompleteSuccess()
@@ -493,8 +534,61 @@ func (h *AuthHandler) MFAVerify(c *gin.Context) {
 	defer reservation.Discard()
 
 	authCtx := authScopeContext(c)
+	if pending.UserID == 0 {
+		if pending.MailboxID <= 0 {
+			pendingMFATokens.take(req.MFAToken)
+			reservation.RecordFailure()
+			c.JSON(http.StatusUnauthorized, gin.H{
+				"error": gin.H{"code": "INVALID_CREDENTIALS", "message": "auth.invalid_credentials"},
+			})
+			return
+		}
+		mfaState, mfaErr := h.lookupMailboxMFAState(c.Request.Context(), pending.TenantID, pending.MailboxID)
+		if mfaErr != nil || !mfaState.MfaEnabled || !mfaState.MfaSecret.Valid || mfaState.MfaSecret.String == "" {
+			pendingMFATokens.take(req.MFAToken)
+			reservation.RecordFailure()
+			c.JSON(http.StatusUnauthorized, gin.H{
+				"error": gin.H{"code": "INVALID_CREDENTIALS", "message": "auth.invalid_credentials"},
+			})
+			return
+		}
+		mfaSecret, decryptErr := h.decryptMailboxMFA(mfaState.MfaSecret.String)
+		if decryptErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "INTERNAL_ERROR"}})
+			return
+		}
+		if !validateTOTP(req.Code, mfaSecret) {
+			pendingMFATokens.failed(req.MFAToken)
+			reservation.RecordFailure()
+			c.JSON(http.StatusUnauthorized, gin.H{
+				"error": gin.H{"code": "MFA_INVALID_CODE", "message": "auth.mfa_invalid_code"},
+			})
+			return
+		}
+		if _, consumed := pendingMFATokens.take(req.MFAToken); !consumed {
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "MFA_TOKEN_INVALID", "message": "auth.mfa_invalid_token"}})
+			return
+		}
+		reservation.CompleteSuccess()
+		h.completeMailboxOnlyMFA(c, pending)
+		return
+	}
+
 	user, err := h.Store.GetUserByID(authCtx, pending.UserID)
-	if err != nil || !user.MfaEnabled || user.CredentialVersion != pending.CredentialVersion {
+	if err != nil || user.CredentialVersion != pending.CredentialVersion {
+		pendingMFATokens.take(req.MFAToken)
+		reservation.RecordFailure()
+		c.JSON(http.StatusUnauthorized, gin.H{
+			"error": gin.H{"code": "INVALID_CREDENTIALS", "message": "auth.invalid_credentials"},
+		})
+		return
+	}
+
+	var mfaState store.PlatformGetMailboxMFAStateRow
+	if pending.MailboxID > 0 {
+		mfaState, _ = h.lookupMailboxMFAState(c.Request.Context(), pending.TenantID, pending.MailboxID)
+	}
+	if !user.MfaEnabled && !mfaState.MfaEnabled {
 		pendingMFATokens.take(req.MFAToken)
 		reservation.RecordFailure()
 		c.JSON(http.StatusUnauthorized, gin.H{
@@ -504,7 +598,14 @@ func (h *AuthHandler) MFAVerify(c *gin.Context) {
 	}
 
 	authenticated := false
-	if user.MfaSecret.Valid {
+	if mfaState.MfaEnabled && mfaState.MfaSecret.Valid && mfaState.MfaSecret.String != "" {
+		mfaSecret, decryptErr := h.decryptMailboxMFA(mfaState.MfaSecret.String)
+		if decryptErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "INTERNAL_ERROR"}})
+			return
+		}
+		authenticated = validateTOTP(req.Code, mfaSecret)
+	} else if user.MfaEnabled && user.MfaSecret.Valid && user.MfaSecret.String != "" {
 		mfaSecret, decryptErr := h.decryptMFA(user.MfaSecret.String)
 		if decryptErr != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "INTERNAL_ERROR"}})
@@ -535,7 +636,7 @@ func (h *AuthHandler) MFAVerify(c *gin.Context) {
 		return
 	}
 	reservation.CompleteSuccess()
-	h.establishSession(c, user.ID, user.Email, user.DisplayName, user.Locale, true, user.PasswordHash, pending.CredentialVersion)
+	h.completeAdminMFA(c, user, pending)
 }
 
 // MFAStatus reports whether TOTP is enabled and whether a setup secret is
@@ -738,6 +839,9 @@ func (s *mfaTokenStore) pruneLocked() {
 	}
 }
 func (s *mfaTokenStore) revokeUser(userID int64) {
+	if userID <= 0 {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for token, entry := range s.entries {
@@ -888,12 +992,28 @@ func (h *AuthHandler) PushMFAStatus(c *gin.Context) {
 		authError(c, http.StatusUnauthorized, "SESSION_ORIGIN_MISMATCH")
 		return
 	}
+	if pending.UserID == 0 {
+		if pending.MailboxID <= 0 {
+			authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
+			return
+		}
+		h.completeMailboxOnlyMFA(c, pending)
+		return
+	}
 	user, err := h.Store.GetUserByID(authScopeContext(c), pending.UserID)
-	if err != nil || !user.MfaEnabled || user.CredentialVersion != pending.CredentialVersion {
+	if err != nil || user.CredentialVersion != pending.CredentialVersion {
 		authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
 		return
 	}
-	h.establishSession(c, user.ID, user.Email, user.DisplayName, user.Locale, true, user.PasswordHash, pending.CredentialVersion)
+	var mfaState store.PlatformGetMailboxMFAStateRow
+	if pending.MailboxID > 0 {
+		mfaState, _ = h.lookupMailboxMFAState(c.Request.Context(), pending.TenantID, pending.MailboxID)
+	}
+	if !user.MfaEnabled && !mfaState.MfaEnabled {
+		authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
+		return
+	}
+	h.completeAdminMFA(c, user, pending)
 }
 
 // PushStepUpStart initiates a 60s Push Step-Up approval request via subscribed approval plugins.
@@ -1010,4 +1130,201 @@ func (h *AuthHandler) PushStepUpStatus(c *gin.Context) {
 		"auth_method":   "push_approval",
 		"expires_at":    exp.Format(time.RFC3339),
 	})
+}
+
+func (h *AuthHandler) lookupMailboxMFAState(ctx context.Context, tenantID, mailboxID int64) (store.PlatformGetMailboxMFAStateRow, error) {
+	if h == nil || h.Mailbox == nil || mailboxID <= 0 {
+		return store.PlatformGetMailboxMFAStateRow{}, nil
+	}
+	if provider, ok := h.Mailbox.Auth.(mailboxMFAStateProvider); ok {
+		return provider.MailboxMFAState(ctx, tenantID, mailboxID)
+	}
+	if h.Mailbox.Pool != nil {
+		return h.Mailbox.mailboxMFAState(ctx, tenantID, mailboxID)
+	}
+	return store.PlatformGetMailboxMFAStateRow{}, nil
+}
+
+func (h *AuthHandler) decryptMailboxMFA(value string) (string, error) {
+	if h.Secrets != nil {
+		return h.Secrets.DecryptString(value)
+	}
+	if h.Mailbox != nil && h.Mailbox.Secrets != nil {
+		return h.Mailbox.Secrets.DecryptString(value)
+	}
+	return value, nil
+}
+
+func (h *AuthHandler) syncBoundMailboxMFA(ctx context.Context, userID int64, email string, enabled bool, secret pgtype.Text, recoveryCodesJSON []byte) error {
+	if h == nil || h.PlatformPool == nil || h.PlatformPool.Pool == nil || userID <= 0 {
+		return nil
+	}
+	tx, err := h.PlatformPool.PlatformTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var mailboxID int64
+	err = tx.QueryRow(ctx,
+		`SELECT mailbox_id FROM identity.admin_profiles WHERE user_id = $1 AND mailbox_id IS NOT NULL`,
+		userID,
+	).Scan(&mailboxID)
+	if err != nil && email != "" {
+		_ = tx.QueryRow(ctx,
+			`SELECT id FROM public.mailboxes WHERE lower(address) = lower($1) AND status = 'active' ORDER BY id ASC LIMIT 1`,
+			email,
+		).Scan(&mailboxID)
+	}
+	if mailboxID <= 0 {
+		return tx.Commit(ctx)
+	}
+	if len(recoveryCodesJSON) == 0 {
+		recoveryCodesJSON = []byte("[]")
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE public.mailboxes
+		 SET mfa_enabled = $2,
+		     mfa_secret = $3,
+		     mfa_recovery_codes = $4::jsonb,
+		     credential_version = credential_version + 1,
+		     updated_at = now()
+		 WHERE id = $1 AND status = 'active'`,
+		mailboxID, enabled, secret, recoveryCodesJSON,
+	); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (h *AuthHandler) lookupMailboxMeta(ctx context.Context, mailboxID int64) (tenantID int64, address, displayName, hash string, mfaEnabled bool) {
+	if h == nil || mailboxID <= 0 || h.PlatformPool == nil || h.PlatformPool.Pool == nil {
+		return 0, "", "", "", false
+	}
+	_ = h.PlatformPool.QueryRow(ctx,
+		`SELECT tenant_id, address, COALESCE(display_name, ''), password_hash, mfa_enabled
+		 FROM public.mailboxes
+		 WHERE id = $1 AND status = 'active'`,
+		mailboxID,
+	).Scan(&tenantID, &address, &displayName, &hash, &mfaEnabled)
+	return tenantID, address, displayName, hash, mfaEnabled
+}
+
+func (h *AuthHandler) issueMasterWorkspaceSession(c *gin.Context, tenantID, mailboxID int64, canonical, hash string) (string, string, bool) {
+	if h == nil || h.Mailbox == nil || h.Mailbox.Sessions == nil {
+		authError(c, http.StatusServiceUnavailable, "WEBMAIL_DISABLED")
+		return "", "", false
+	}
+	token, tokenHash, err := mailboxprincipal.NewToken()
+	if err != nil {
+		authError(c, http.StatusInternalServerError, "INTERNAL_ERROR")
+		return "", "", false
+	}
+	var session webmail.Session
+	if sealedStore, canSeal := h.Mailbox.Sessions.(MailboxNativeSealedSessions); canSeal {
+		session, err = sealedStore.CreateWithSecret(c.Request.Context(), tokenHash, canonical, hash, false, "")
+	} else {
+		session, err = h.Mailbox.Sessions.Create(c.Request.Context(), tokenHash, canonical, hash, false)
+	}
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return "", "", false
+	}
+	if session.TenantID == 0 {
+		session.TenantID = tenantID
+	}
+	if session.MailboxID == 0 {
+		session.MailboxID = mailboxID
+	}
+	if session.Address == "" {
+		session.Address = canonical
+	}
+	maxAge := int(time.Until(session.ExpiresAt).Seconds())
+	if maxAge <= 0 {
+		maxAge = 30 * 60
+	}
+	middleware.SetMailboxSessionCookie(c, token, maxAge)
+	csrfToken, _ := c.Cookie(middleware.CSRFCookieName)
+	if strings.TrimSpace(csrfToken) == "" {
+		csrfToken, _ = randomHexToken()
+		if csrfToken != "" {
+			middleware.SetCSRFCookie(c, csrfToken, maxAge)
+		}
+	}
+	return token, csrfToken, true
+}
+
+func (h *AuthHandler) completeMailboxOnlyMFA(c *gin.Context, pending pendingMFALogin) {
+	mboxToken, csrfToken, issued := h.issueMasterWorkspaceSession(c, pending.TenantID, pending.MailboxID, pending.CanonicalAddress, pending.MailboxPasswordHash)
+	if !issued {
+		return
+	}
+	middleware.ClearAdminSessionCookie(c)
+	clearSieveCookie(c)
+	_, _, displayName, _, _ := h.lookupMailboxMeta(c.Request.Context(), pending.MailboxID)
+	c.JSON(http.StatusOK, gin.H{
+		"token":                  mboxToken,
+		"mailbox_token":          mboxToken,
+		"csrf_token":             csrfToken,
+		"address":                pending.CanonicalAddress,
+		"user":                   gin.H{"id": pending.MailboxID, "email": pending.CanonicalAddress, "display_name": displayName, "locale": "zh-CN"},
+		"mailbox":                gin.H{"id": pending.MailboxID, "address": pending.CanonicalAddress, "display_name": displayName, "mfa_enabled": true},
+		"is_admin":               false,
+		"console_allowed":        false,
+		"mfa_challenge_required": false,
+		"mfa_setup_required":     false,
+		"needs_mailbox_binding":  false,
+	})
+}
+
+func (h *AuthHandler) completeAdminMFA(c *gin.Context, user store.GetUserByIDRow, pending pendingMFALogin) {
+	authCtx := authScopeContext(c)
+	mailboxID := pending.MailboxID
+	tenantID := pending.TenantID
+	canonical := pending.CanonicalAddress
+	mboxHash := pending.MailboxPasswordHash
+	if mailboxID == 0 && h.AdminStore != nil {
+		if access, err := h.AdminStore.LoadAdminAccess(authCtx, user.ID); err == nil && access != nil && access.MailboxID > 0 {
+			mailboxID = access.MailboxID
+		}
+	}
+	var displayName string
+	var mboxMFAEnabled bool
+	if mailboxID > 0 {
+		tID, addr, dName, hash, mfaEn := h.lookupMailboxMeta(c.Request.Context(), mailboxID)
+		if tenantID == 0 {
+			tenantID = tID
+		}
+		if canonical == "" {
+			canonical = addr
+		}
+		if mboxHash == "" {
+			mboxHash = hash
+		}
+		displayName = dName
+		mboxMFAEnabled = mfaEn
+		if canonical == "" {
+			canonical = user.Email
+		}
+	}
+
+	var mboxToken string
+	var mailboxInfo gin.H
+	if mailboxID > 0 {
+		mailboxInfo = gin.H{
+			"id":           mailboxID,
+			"address":      canonical,
+			"display_name": displayName,
+			"mfa_enabled":  mboxMFAEnabled || user.MfaEnabled,
+		}
+		if h.Mailbox != nil && h.Mailbox.Sessions != nil {
+			var issued bool
+			mboxToken, _, issued = h.issueMasterWorkspaceSession(c, tenantID, mailboxID, canonical, mboxHash)
+			if !issued {
+				return
+			}
+		}
+	}
+
+	h.establishSessionWithMailbox(c, user.ID, user.Email, user.DisplayName, user.Locale, true, user.PasswordHash, pending.CredentialVersion, mboxToken, mailboxInfo)
 }

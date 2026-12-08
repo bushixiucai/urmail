@@ -43,9 +43,9 @@ import {
 } from "@/components/ui/card";
 
 interface LoginResponse {
-  token: string;
+  token?: string;
   admin_token?: string;
-  csrf_token: string;
+  csrf_token?: string;
   mailbox_token?: string;
   address?: string;
   expires_at?: string;
@@ -55,9 +55,11 @@ interface LoginResponse {
   admin?: AdminAccess | null;
   current_tenant_id?: number | null;
   mfa_required?: boolean;
+  mfa_challenge_required?: boolean;
   mfa_setup_required?: boolean;
   mfa_token?: string;
   telegram_push_available?: boolean;
+  needs_mailbox_binding?: boolean;
 }
 
 interface PushChallengeStartResponse {
@@ -224,12 +226,13 @@ export function LoginPage() {
     const isAdminUser = Boolean(
       data.is_admin || data.admin?.is_super_admin || data.admin_token,
     );
-    const isLegacyAdminLogin = !data.mailbox_token && Boolean(data.token);
+    const isLegacyAdminLogin =
+      !data.mailbox_token && !data.address && Boolean(data.token);
     if (isAdminUser || isLegacyAdminLogin) {
-      const adminToken = data.admin_token || data.token;
+      const adminToken = data.admin_token || data.token || "";
       login(
         adminToken,
-        data.csrf_token,
+        data.csrf_token ?? "",
         data.user,
         tenants,
         Boolean(data.is_admin || data.admin?.is_super_admin),
@@ -240,10 +243,15 @@ export function LoginPage() {
     }
 
     const isLegacyMailboxLogin = !isAdminUser && Boolean(data.token);
-    if (Boolean(data.mailbox_token) || isLegacyMailboxLogin) {
-      const mbToken = data.mailbox_token || data.token;
-      const mbAddress = data.user?.email || data.address;
-      if (mbToken && mbAddress) {
+    if (
+      Boolean(data.mailbox_token) ||
+      Boolean(data.address) ||
+      isLegacyMailboxLogin
+    ) {
+      const mbToken =
+        data.mailbox_token || (isAdminUser ? "" : data.token) || "";
+      const mbAddress = data.address || data.user?.email;
+      if (mbAddress && (mbToken || Boolean(data.address))) {
         setMailboxSession(
           {
             token: mbToken,
@@ -273,7 +281,9 @@ export function LoginPage() {
       return;
     }
 
-    const isAdminUser = Boolean(data.is_admin || data.admin?.is_super_admin);
+    const isAdminUser = Boolean(
+      data.is_admin || data.admin?.is_super_admin || data.admin_token,
+    );
     const nextParam = params.get("next");
     if (isSafeNext(nextParam)) {
       if (nextParam === "/console" || nextParam.startsWith("/console/")) {
@@ -424,7 +434,10 @@ export function LoginPage() {
     try {
       const data = await authenticate();
 
-      if (data.mfa_required && data.mfa_token) {
+      if (
+        (data.mfa_required || data.mfa_challenge_required) &&
+        data.mfa_token
+      ) {
         setMfaToken(data.mfa_token);
         setTelegramPushAvailable(Boolean(data.telegram_push_available));
         setPushChallengeId(null);

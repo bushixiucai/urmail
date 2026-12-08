@@ -160,6 +160,14 @@ func (s *stubUnifiedAuthStore) DeleteSession(_ context.Context, id string) error
 	return nil
 }
 
+func (s *stubUnifiedAuthStore) GetUserTenants(_ context.Context, _ int64) ([]store.GetUserTenantsRow, error) {
+	return []store.GetUserTenantsRow{}, nil
+}
+
+func (s *stubUnifiedAuthStore) CheckPlatformAdmin(_ context.Context, _ int64) (bool, error) {
+	return true, nil
+}
+
 func TestUnifiedLogin(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -245,6 +253,9 @@ func TestUnifiedLogin(t *testing.T) {
 			},
 		}
 		adminStore := &stubUnifiedAdminStore{
+			byUser: map[int64]*middleware.AdminAccess{
+				5: {UserID: 5, MailboxID: 20, RolePreset: rbac.PresetSuperAdmin, IsSuperAdmin: true, Permissions: rbac.AllPermissions(), DomainScope: rbac.DomainScopeAll},
+			},
 			byMailbox: map[int64]*middleware.AdminAccess{
 				20: {UserID: 5, MailboxID: 20, RolePreset: rbac.PresetSuperAdmin, IsSuperAdmin: true, Permissions: rbac.AllPermissions(), DomainScope: rbac.DomainScopeAll},
 			},
@@ -629,6 +640,9 @@ func TestUnifiedLogin(t *testing.T) {
 			},
 		}
 		adminStore := &stubUnifiedAdminStore{
+			byUser: map[int64]*middleware.AdminAccess{
+				5: {UserID: 5, MailboxID: 20, RolePreset: rbac.PresetSuperAdmin, IsSuperAdmin: true, Permissions: rbac.AllPermissions(), DomainScope: rbac.DomainScopeAll},
+			},
 			byMailbox: map[int64]*middleware.AdminAccess{
 				20: {UserID: 5, MailboxID: 20, RolePreset: rbac.PresetSuperAdmin, IsSuperAdmin: true, Permissions: rbac.AllPermissions(), DomainScope: rbac.DomainScopeAll},
 			},
@@ -724,4 +738,225 @@ func TestUnifiedLogin(t *testing.T) {
 			t.Fatalf("super_admin login must never call plugin host")
 		}
 	})
+}
+
+func TestUnifiedLogin_SingleMFASourceAndChallengeContract(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	mboxHash, err := domainMail.HashPassword("correct-horse-battery")
+	if err != nil {
+		t.Fatalf("hash mailbox password: %v", err)
+	}
+	panelHash, err := panelpassword.Hash("legacy-admin-password")
+	if err != nil {
+		t.Fatalf("hash panel password: %v", err)
+	}
+	mboxKey, err := totp.Generate(totp.GenerateOpts{Issuer: "urMail", AccountName: "admin@example.com"})
+	if err != nil {
+		t.Fatalf("generate mailbox totp: %v", err)
+	}
+	staleAdminKey, err := totp.Generate(totp.GenerateOpts{Issuer: "urMail", AccountName: "admin-stale@example.com"})
+	if err != nil {
+		t.Fatalf("generate stale admin totp: %v", err)
+	}
+
+	t.Run("prefers single mailbox TOTP secret when mailbox and user secrets differ", func(t *testing.T) {
+		authStore := &stubUnifiedAuthStore{
+			usersByID: map[int64]store.GetUserByIDRow{
+				5: {
+					ID:           5,
+					Email:        "admin@example.com",
+					PasswordHash: panelHash,
+					Status:       "active",
+					MfaEnabled:   true,
+					MfaSecret:    pgtype.Text{String: staleAdminKey.Secret(), Valid: true},
+				},
+			},
+		}
+		adminStore := &stubUnifiedAdminStore{
+			byUser: map[int64]*middleware.AdminAccess{
+				5: {UserID: 5, MailboxID: 20, RolePreset: rbac.PresetSuperAdmin, IsSuperAdmin: true, Permissions: rbac.AllPermissions(), DomainScope: rbac.DomainScopeAll},
+			},
+			byMailbox: map[int64]*middleware.AdminAccess{
+				20: {UserID: 5, MailboxID: 20, RolePreset: rbac.PresetSuperAdmin, IsSuperAdmin: true, Permissions: rbac.AllPermissions(), DomainScope: rbac.DomainScopeAll},
+			},
+		}
+		sessions := &stubUnifiedMailboxSessions{}
+		authHandler := &AuthHandler{Store: authStore, AdminStore: adminStore}
+		h := &UnifiedAuthHandler{
+			Auth: authHandler,
+			Mailbox: &MailboxNativeHandler{
+				Auth: &stubUnifiedMailboxAuth{
+					tenantID:   1,
+					mailboxID:  20,
+					address:    "admin@example.com",
+					hash:       mboxHash,
+					mfaEnabled: true,
+					mfaSecret:  pgtype.Text{String: mboxKey.Secret(), Valid: true},
+				},
+				Sessions: sessions,
+				Vault:    webmail.NewMemoryVault(),
+			},
+			AdminStore: adminStore,
+		}
+		authHandler.Mailbox = h.Mailbox
+
+		r := gin.New()
+		h.RegisterRoutes(r)
+		r.POST("/auth/mfa/verify", authHandler.MFAVerify)
+
+		// 1. Password-only returns BOTH mfa_required and mfa_challenge_required plus mfa_token & telegram_push_available
+		body1, _ := json.Marshal(map[string]string{
+			"email":    "admin@example.com",
+			"password": "correct-horse-battery",
+		})
+		req1 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/unified-login", bytes.NewReader(body1))
+		req1.Header.Set("Content-Type", "application/json")
+		w1 := httptest.NewRecorder()
+		r.ServeHTTP(w1, req1)
+		if w1.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", w1.Code, w1.Body.String())
+		}
+		var resp1 map[string]any
+		_ = json.Unmarshal(w1.Body.Bytes(), &resp1)
+		if resp1["mfa_required"] != true || resp1["mfa_challenge_required"] != true {
+			t.Fatalf("expected both mfa_required and mfa_challenge_required=true, got %v", resp1)
+		}
+		mfaToken, _ := resp1["mfa_token"].(string)
+		if mfaToken == "" {
+			t.Fatalf("expected non-empty mfa_token, got %v", resp1)
+		}
+		if _, hasPush := resp1["telegram_push_available"]; !hasPush {
+			t.Fatalf("expected telegram_push_available in challenge response, got %v", resp1)
+		}
+
+		// 2. Second leg via /auth/mfa/verify with mailbox TOTP code issues BOTH mailbox & admin sessions
+		code, err := totp.GenerateCode(mboxKey.Secret(), time.Now())
+		if err != nil {
+			t.Fatalf("generate totp code: %v", err)
+		}
+		verifyBody, _ := json.Marshal(map[string]string{
+			"mfa_token": mfaToken,
+			"code":      code,
+		})
+		reqVerify := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/mfa/verify", bytes.NewReader(verifyBody))
+		reqVerify.Header.Set("Content-Type", "application/json")
+		wVerify := httptest.NewRecorder()
+		r.ServeHTTP(wVerify, reqVerify)
+		if wVerify.Code != http.StatusOK {
+			t.Fatalf("expected 200 from MFAVerify, got %d: %s", wVerify.Code, wVerify.Body.String())
+		}
+		var verifyResp map[string]any
+		_ = json.Unmarshal(wVerify.Body.Bytes(), &verifyResp)
+		if verifyResp["admin_token"] == "" || verifyResp["mailbox_token"] == "" || verifyResp["console_allowed"] != true {
+			t.Fatalf("expected admin_token, mailbox_token, and console_allowed=true, got %v", verifyResp)
+		}
+		if sessions.created != 1 {
+			t.Fatalf("expected 1 companion workspace session created, got %d", sessions.created)
+		}
+
+		// 3. Direct UnifiedLogin with totp_code matching mailbox TOTP also succeeds without checking stale users.mfa_secret
+		body2, _ := json.Marshal(map[string]string{
+			"email":     "admin@example.com",
+			"password":  "correct-horse-battery",
+			"totp_code": code,
+		})
+		req2 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/unified-login", bytes.NewReader(body2))
+		req2.Header.Set("Content-Type", "application/json")
+		w2 := httptest.NewRecorder()
+		r.ServeHTTP(w2, req2)
+		if w2.Code != http.StatusOK {
+			t.Fatalf("expected 200 on direct TOTP login, got %d: %s", w2.Code, w2.Body.String())
+		}
+		var resp2 map[string]any
+		_ = json.Unmarshal(w2.Body.Bytes(), &resp2)
+		if resp2["console_allowed"] != true || resp2["mailbox_token"] == "" {
+			t.Fatalf("expected console_allowed=true and mailbox_token, got %v", resp2)
+		}
+	})
+
+	t.Run("mailbox-only MFA returns mfa_token and MFAVerify issues workspace session", func(t *testing.T) {
+		sessions := &stubUnifiedMailboxSessions{}
+		authHandler := &AuthHandler{}
+		h := &UnifiedAuthHandler{
+			Auth: authHandler,
+			Mailbox: &MailboxNativeHandler{
+				Auth: &stubUnifiedMailboxAuth{
+					tenantID:   1,
+					mailboxID:  30,
+					address:    "member-mfa@example.com",
+					hash:       mboxHash,
+					mfaEnabled: true,
+					mfaSecret:  pgtype.Text{String: mboxKey.Secret(), Valid: true},
+				},
+				Sessions: sessions,
+				Vault:    webmail.NewMemoryVault(),
+			},
+			AdminStore: &stubUnifiedAdminStore{},
+		}
+		authHandler.Mailbox = h.Mailbox
+
+		r := gin.New()
+		h.RegisterRoutes(r)
+		r.POST("/auth/mfa/verify", authHandler.MFAVerify)
+
+		body1, _ := json.Marshal(map[string]string{
+			"email":    "member-mfa@example.com",
+			"password": "correct-horse-battery",
+		})
+		req1 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/unified-login", bytes.NewReader(body1))
+		req1.Header.Set("Content-Type", "application/json")
+		w1 := httptest.NewRecorder()
+		r.ServeHTTP(w1, req1)
+		if w1.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", w1.Code, w1.Body.String())
+		}
+		var resp1 map[string]any
+		_ = json.Unmarshal(w1.Body.Bytes(), &resp1)
+		if resp1["mfa_required"] != true || resp1["mfa_challenge_required"] != true {
+			t.Fatalf("expected both mfa_required and mfa_challenge_required=true, got %v", resp1)
+		}
+		mfaToken, _ := resp1["mfa_token"].(string)
+		if mfaToken == "" {
+			t.Fatalf("expected mfa_token for mailbox-only MFA, got %v", resp1)
+		}
+
+		code, err := totp.GenerateCode(mboxKey.Secret(), time.Now())
+		if err != nil {
+			t.Fatalf("generate totp code: %v", err)
+		}
+		verifyBody, _ := json.Marshal(map[string]string{
+			"mfa_token": mfaToken,
+			"code":      code,
+		})
+		reqVerify := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/mfa/verify", bytes.NewReader(verifyBody))
+		reqVerify.Header.Set("Content-Type", "application/json")
+		wVerify := httptest.NewRecorder()
+		r.ServeHTTP(wVerify, reqVerify)
+		if wVerify.Code != http.StatusOK {
+			t.Fatalf("expected 200 from MFAVerify, got %d: %s", wVerify.Code, wVerify.Body.String())
+		}
+		var verifyResp map[string]any
+		_ = json.Unmarshal(wVerify.Body.Bytes(), &verifyResp)
+		if verifyResp["is_admin"] != false || verifyResp["console_allowed"] != false || verifyResp["mailbox_token"] == "" {
+			t.Fatalf("expected non-admin workspace session response, got %v", verifyResp)
+		}
+		if sessions.created != 1 {
+			t.Fatalf("expected 1 mailbox session created, got %d", sessions.created)
+		}
+	})
+}
+
+func TestUnifiedAuth_BindMailboxValidation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := &UnifiedAuthHandler{}
+	r := gin.New()
+	r.POST("/auth/bind-mailbox", h.BindMailbox)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/bind-mailbox", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when unauthenticated, got %d", w.Code)
+	}
 }
