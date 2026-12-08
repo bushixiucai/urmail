@@ -60,7 +60,7 @@ describe("LoginPage", () => {
     ).toBe(false);
   });
 
-  it("navigates regular member to /workspace/mail via unified-login", async () => {
+  it("navigates regular member to /workspace via unified-login", async () => {
     const fetcher = vi.fn(async (url: string) => {
       if (url === "/api/v1/auth/unified-login") {
         return new Response(
@@ -100,10 +100,10 @@ describe("LoginPage", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
 
-    expect(await screen.findByText("/workspace/mail")).toBeTruthy();
+    expect(await screen.findByText("/workspace")).toBeTruthy();
   });
 
-  it("navigates admin with MFA satisfied to ?next=/console* or /workspace/mail", async () => {
+  it("navigates admin with MFA satisfied to ?next=/console* or /workspace", async () => {
     const fetcher = vi.fn(async (url: string) => {
       if (url === "/api/v1/auth/unified-login") {
         return new Response(
@@ -146,7 +146,7 @@ describe("LoginPage", () => {
     expect(await screen.findByText("/console/domains")).toBeTruthy();
   });
 
-  it("prompts MFA setup for admin needing MFA setup while allowing /workspace/mail", async () => {
+  it("prompts MFA setup for admin needing MFA setup while allowing /workspace", async () => {
     const assignMock = vi.fn();
     const originalLocation = window.location;
     Object.defineProperty(window, "location", {
@@ -202,7 +202,7 @@ describe("LoginPage", () => {
           name: "login.mfa_setup_workspace_cta",
         }),
       );
-      expect(assignMock).toHaveBeenCalledWith("/workspace/mail");
+      expect(assignMock).toHaveBeenCalledWith("/workspace");
     } finally {
       Object.defineProperty(window, "location", {
         value: originalLocation,
@@ -256,7 +256,7 @@ describe("LoginPage", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
 
-    expect(await screen.findByText("/workspace/mail")).toBeTruthy();
+    expect(await screen.findByText("/workspace")).toBeTruthy();
     expect(mockLogin).toHaveBeenCalledTimes(1);
   });
 
@@ -351,7 +351,7 @@ describe("LoginPage", () => {
     const webmailLink = within(notice).getByRole("link", {
       name: "login.switch_to_webmail",
     });
-    expect(webmailLink.getAttribute("href")).toBe("/workspace/mail");
+    expect(webmailLink.getAttribute("href")).toBe("/workspace");
     expect(screen.queryByText("error.LOGIN_FAILED")).toBeNull();
     expect(mockLogin).not.toHaveBeenCalled();
   });
@@ -373,7 +373,7 @@ describe("Dashboard login return", () => {
     ["two-step", target, target],
     ["password", "https://outside.test/", "/dashboard/"],
     ["two-step", "/dashboard/../login", "/dashboard/"],
-    ["password", null, "/workspace/mail"],
+    ["password", null, "/workspace"],
   ])("%s login with %j lands on %s", async (mode, returnTo, destination) => {
     const payload = {
       token: "fixture",
@@ -646,7 +646,7 @@ describe("LoginPage Telegram Push MFA", () => {
       fireEvent.click(
         screen.getByRole("button", { name: "login.mfa_setup_workspace_cta" }),
       );
-      expect(assignMock).toHaveBeenCalledWith("/workspace/mail");
+      expect(assignMock).toHaveBeenCalledWith("/workspace");
     } finally {
       Object.defineProperty(window, "location", {
         value: originalLocation,

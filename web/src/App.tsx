@@ -165,6 +165,11 @@ const WorkspaceShell = lazyWithRetry(() =>
     default: m.WorkspaceShell,
   })),
 );
+const WorkspaceHomePage = lazyWithRetry(() =>
+  import("@/features/workspace/home/workspace-home-page").then((m) => ({
+    default: m.WorkspaceHomePage,
+  })),
+);
 const WorkspaceTasksPage = lazyWithRetry(() =>
   import("@/features/workspace/tasks/tasks-page").then((m) => ({
     default: m.TasksPage,
@@ -516,7 +521,7 @@ export function App() {
                 />
                 <Route
                   path="/webmail"
-                  element={<Navigate to="/workspace" replace />}
+                  element={<Navigate to="/workspace/mail" replace />}
                 />
 
                 {/* Unified Workspace (/workspace/*) */}
@@ -530,7 +535,11 @@ export function App() {
                 >
                   <Route
                     index
-                    element={<Navigate to="/workspace/mail" replace />}
+                    element={
+                      <LazyPage>
+                        <WorkspaceHomePage />
+                      </LazyPage>
+                    }
                   />
                   <Route
                     path="mail"

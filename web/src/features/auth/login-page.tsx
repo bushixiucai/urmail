@@ -173,7 +173,7 @@ export function LoginPage() {
       return;
     }
 
-    navigate("/workspace/mail", { replace: true });
+    navigate("/workspace", { replace: true });
   };
   finishLoginRef.current = finishLogin;
 
@@ -373,7 +373,7 @@ export function LoginPage() {
               </p>
               <p className="mt-2">
                 <Link
-                  to="/workspace/mail"
+                  to="/workspace"
                   className="inline-flex items-center justify-center gap-1.5 font-medium text-primary hover:underline"
                 >
                   <Mail className="h-4 w-4" />
@@ -397,7 +397,7 @@ export function LoginPage() {
                 <Button
                   type="button"
                   className="w-full"
-                  onClick={() => window.location.assign("/workspace/mail")}
+                  onClick={() => window.location.assign("/workspace")}
                 >
                   {t("login.mfa_setup_workspace_cta")}
                   <ArrowRight className="h-4 w-4 ml-2" />

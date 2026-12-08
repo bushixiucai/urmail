@@ -79,6 +79,12 @@ describe("WorkspaceShell", () => {
 
     expect(screen.queryByTestId("workspace-context-bar")).toBeNull();
 
+    expect(
+      screen.getByRole("link", { name: "Acme Workspace" }).getAttribute("href"),
+    ).toBe("/workspace");
+    expect(screen.getByTestId("workspace-nav-home").getAttribute("href")).toBe(
+      "/workspace",
+    );
     expect(screen.getByTestId("workspace-nav-mail").getAttribute("href")).toBe(
       "/workspace/mail",
     );
@@ -224,5 +230,45 @@ describe("WorkspaceShell", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("highlights workspace-nav-home only on /workspace and workspace-nav-mail on /workspace/mail", () => {
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/workspace"]}>
+        <Routes>
+          <Route path="/workspace" element={<WorkspaceShell />}>
+            <Route index element={<div>Home View</div>} />
+            <Route path="mail" element={<div>Mail View</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("workspace-nav-home").className).toContain(
+      "bg-accent",
+    );
+    expect(screen.getByTestId("workspace-nav-mail").className).not.toContain(
+      "bg-accent",
+    );
+
+    unmount();
+
+    render(
+      <MemoryRouter initialEntries={["/workspace/mail"]}>
+        <Routes>
+          <Route path="/workspace" element={<WorkspaceShell />}>
+            <Route index element={<div>Home View</div>} />
+            <Route path="mail" element={<div>Mail View</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("workspace-nav-mail").className).toContain(
+      "bg-accent",
+    );
+    expect(screen.getByTestId("workspace-nav-home").className).not.toContain(
+      "bg-accent",
+    );
   });
 });

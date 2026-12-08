@@ -24,6 +24,7 @@ import {
   CheckSquare,
   FileText,
   HelpCircle,
+  Home,
   LogOut,
   Mail,
   Moon,
@@ -89,10 +90,18 @@ interface NavItem {
   to: string;
   labelKey: string;
   icon: typeof Mail;
+  exact?: boolean;
   matchPrefixes?: string[];
 }
 
 const WORKSPACE_NAV_ITEMS: NavItem[] = [
+  {
+    id: "home",
+    to: "/workspace",
+    labelKey: "workspace.nav.home",
+    icon: Home,
+    exact: true,
+  },
   {
     id: "mail",
     to: "/workspace/mail",
@@ -104,13 +113,6 @@ const WORKSPACE_NAV_ITEMS: NavItem[] = [
     to: "/workspace/calendar",
     labelKey: "workspace.nav.calendar",
     icon: Calendar,
-  },
-  {
-    id: "contacts",
-    to: "/workspace/contacts",
-    labelKey: "workspace.nav.contacts",
-    icon: BookUser,
-    matchPrefixes: ["/workspace/contacts", "/workspace/directory"],
   },
   {
     id: "tasks",
@@ -125,12 +127,28 @@ const WORKSPACE_NAV_ITEMS: NavItem[] = [
     icon: FileText,
   },
   {
+    id: "contacts",
+    to: "/workspace/contacts",
+    labelKey: "workspace.nav.contacts",
+    icon: BookUser,
+    matchPrefixes: ["/workspace/contacts", "/workspace/directory"],
+  },
+  {
     id: "apps",
     to: "/workspace/apps",
     labelKey: "workspace.nav.apps",
     icon: Blocks,
   },
 ];
+
+function isNavItemActive(item: NavItem, pathname: string): boolean {
+  if (item.exact) {
+    return pathname === item.to || pathname === `${item.to}/`;
+  }
+  return (item.matchPrefixes ?? [item.to]).some((prefix) =>
+    pathname.startsWith(prefix),
+  );
+}
 
 function userInitials(email: string, displayName?: string): string {
   const source = (displayName || email || "U").trim();
@@ -358,10 +376,9 @@ export function WorkspaceShell() {
   const logoUrl = safeBrandURL(effectiveBrand?.logo_url);
   const userEmail = auth?.user?.email || getMailboxAddress() || "";
 
-  const activeNav = WORKSPACE_NAV_ITEMS.find((item) => {
-    const prefixes = item.matchPrefixes ?? [item.to];
-    return prefixes.some((prefix) => location.pathname.startsWith(prefix));
-  });
+  const activeNav = WORKSPACE_NAV_ITEMS.find((item) =>
+    isNavItemActive(item, location.pathname),
+  );
 
   const activeSectionLabel = location.pathname.startsWith("/workspace/settings")
     ? t("workspace.nav.settings")
@@ -449,7 +466,7 @@ export function WorkspaceShell() {
         >
           <div className="flex flex-col items-center gap-1.5 w-full px-1">
             <Link
-              to="/workspace/mail"
+              to="/workspace"
               className="mb-2 flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground font-bold text-sm"
               title={brandName}
               aria-label={brandName}
@@ -468,10 +485,7 @@ export function WorkspaceShell() {
             {WORKSPACE_NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const label = t(item.labelKey);
-              const prefixes = item.matchPrefixes ?? [item.to];
-              const isItemActive = prefixes.some((prefix) =>
-                location.pathname.startsWith(prefix),
-              );
+              const isItemActive = isNavItemActive(item, location.pathname);
               return (
                 <NavLink
                   key={item.id}
@@ -610,10 +624,7 @@ export function WorkspaceShell() {
           {WORKSPACE_NAV_ITEMS.slice(0, 5).map((item) => {
             const Icon = item.icon;
             const label = t(item.labelKey);
-            const prefixes = item.matchPrefixes ?? [item.to];
-            const isItemActive = prefixes.some((prefix) =>
-              location.pathname.startsWith(prefix),
-            );
+            const isItemActive = isNavItemActive(item, location.pathname);
             return (
               <NavLink
                 key={item.id}
