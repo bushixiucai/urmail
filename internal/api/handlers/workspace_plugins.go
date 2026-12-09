@@ -44,6 +44,8 @@ type WorkspaceAppItem struct {
 	NeedsConsent       bool                           `json:"needs_consent"`
 	UserSettingsSchema json.RawMessage                `json:"user_settings_schema,omitempty"`
 	NavPlacement       string                         `json:"nav_placement,omitempty"`
+	RenderMode         string                         `json:"render_mode,omitempty"`
+	Entry              string                         `json:"entry,omitempty"`
 	ConsoleMenus       []plugin.ConsoleMenuManifest   `json:"console_menus,omitempty"`
 	CommandActions     []plugin.CommandActionManifest `json:"command_actions,omitempty"`
 	HomeWidgets        []plugin.HomeWidgetManifest    `json:"home_widgets,omitempty"`
@@ -337,6 +339,11 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 			}
 		}
 
+		renderMode := ""
+		if rec.Manifest.Frontend != nil && rec.Manifest.Frontend.RenderMode == "esm" && !hasWorkspaceAppIframeSlot(rec.Manifest.UISlots) {
+			renderMode = "esm"
+		}
+
 		apps = append(apps, WorkspaceAppItem{
 			PluginID:           rec.ID,
 			ID:                 rec.ID,
@@ -353,6 +360,7 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 			NeedsConsent:       needsConsent,
 			UserSettingsSchema: rec.Manifest.UserSettingsSchema,
 			NavPlacement:       rec.Manifest.NavPlacement,
+			RenderMode:         renderMode,
 			ConsoleMenus:       slices.Clone(rec.Manifest.ConsoleMenus),
 			CommandActions:     slices.Clone(rec.Manifest.CommandActions),
 			HomeWidgets:        slices.Clone(rec.Manifest.HomeWidgets),
@@ -506,6 +514,15 @@ func (h *WorkspacePluginsHandler) RevokeWorkspaceApp(c *gin.Context) {
 		"added_to_workspace": false,
 		"revoked":            true,
 	})
+}
+
+func hasWorkspaceAppIframeSlot(slots []plugin.UISlotManifest) bool {
+	for _, s := range slots {
+		if s.Slot == "workspace.app@1" && s.Kind != "esm" {
+			return true
+		}
+	}
+	return false
 }
 
 func isPluginRunningAndEnabled(rec plugin.PluginRecord) bool {

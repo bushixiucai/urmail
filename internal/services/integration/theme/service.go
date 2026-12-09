@@ -59,6 +59,9 @@ type ThemeRecord struct { //nolint:revive // public API type name specified by t
 	ConfigEncrypted         string                         `json:"-"`
 	DefaultOptions          json.RawMessage                `json:"default_options,omitempty"`
 	WarningUntested         bool                           `json:"warning_untested,omitempty"`
+	ESMAuthorized           bool                           `json:"esm_authorized"`
+	ESMAuthorizedPublisher  string                         `json:"esm_authorized_publisher,omitempty"`
+	ESMRenderMode           string                         `json:"esm_render_mode,omitempty"`
 	InstalledAt             time.Time                      `json:"installed_at"`
 	UpdatedAt               time.Time                      `json:"updated_at"`
 }

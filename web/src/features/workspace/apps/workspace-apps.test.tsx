@@ -277,7 +277,7 @@ describe("WorkspaceAppFrame", () => {
   });
 
   it("renders sandboxed iframe without allow-same-origin and defaults entry to ui/index.html", () => {
-    render(<WorkspaceAppFrame pluginId="demo-plugin" />);
+    render(<WorkspaceAppFrame pluginId="demo-plugin" entry="ui/index.html" />);
     const iframe = screen.getByTestId(
       "workspace-app-iframe-demo-plugin",
     ) as HTMLIFrameElement;
@@ -325,6 +325,7 @@ describe("WorkspaceAppFrame", () => {
         mailboxEmail="bob@acme.test"
         grantedScopes={["mail:read", "ai:summarize"]}
         slot="workspace.app@1"
+        entry="ui/index.html"
       />,
     );
 
@@ -413,7 +414,7 @@ describe("WorkspaceAppFrame", () => {
   it("forwards rpc calls to /api/v1/mailbox/plugins/:pluginId/rpc/...", async () => {
     mocks.mailboxRequest.mockResolvedValue({ ok: true, items: [1, 2] });
 
-    render(<WorkspaceAppFrame pluginId="urmail-ai" />);
+    render(<WorkspaceAppFrame pluginId="urmail-ai" entry="ui/index.html" />);
     const iframe = screen.getByTestId(
       "workspace-app-iframe-urmail-ai",
     ) as HTMLIFrameElement;
@@ -460,7 +461,7 @@ describe("WorkspaceAppFrame", () => {
   });
 
   it("pushes themeChanged on iframe load and on root/head theme mutations", async () => {
-    render(<WorkspaceAppFrame pluginId="urmail-ai" />);
+    render(<WorkspaceAppFrame pluginId="urmail-ai" entry="ui/index.html" />);
     const iframe = screen.getByTestId(
       "workspace-app-iframe-urmail-ai",
     ) as HTMLIFrameElement;
@@ -536,7 +537,13 @@ describe("WorkspaceAppFrame", () => {
   it("supports borderless mode and getTranslations bridge call", async () => {
     mocks.mailboxRequest.mockResolvedValue({ "hello.world": "Hello World" });
 
-    render(<WorkspaceAppFrame borderless pluginId="urmail-ai" />);
+    render(
+      <WorkspaceAppFrame
+        borderless
+        pluginId="urmail-ai"
+        entry="ui/index.html"
+      />,
+    );
     const iframe = screen.getByTestId(
       "workspace-app-iframe-urmail-ai",
     ) as HTMLIFrameElement;
@@ -583,7 +590,7 @@ describe("WorkspaceAppFrame", () => {
   });
 
   it("hides iframe with skeleton until ready/resize message or 400ms after onLoad", async () => {
-    render(<WorkspaceAppFrame pluginId="urmail-ai" />);
+    render(<WorkspaceAppFrame pluginId="urmail-ai" entry="ui/index.html" />);
     const iframe = screen.getByTestId(
       "workspace-app-iframe-urmail-ai",
     ) as HTMLIFrameElement;
@@ -625,7 +632,7 @@ describe("WorkspaceAppFrame", () => {
   it("reveals legacy iframe 400ms after onLoad when no bridge ready arrives", async () => {
     vi.useFakeTimers();
     try {
-      render(<WorkspaceAppFrame pluginId="legacy-app" />);
+      render(<WorkspaceAppFrame pluginId="legacy-app" entry="ui/index.html" />);
       const iframe = screen.getByTestId(
         "workspace-app-iframe-legacy-app",
       ) as HTMLIFrameElement;

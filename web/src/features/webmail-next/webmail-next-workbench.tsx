@@ -22,7 +22,7 @@ import {
 import { useTranslation } from "react-i18next";
 import i18n from "i18next";
 import { Palmtree, Pencil } from "lucide-react";
-import { useHookRegistry } from "@urmail/hooks";
+import { useFilteredValue, useHookRegistry } from "@urmail/hooks";
 import {
   MailAppDataProvider,
   resolveTemplate,
@@ -750,12 +750,10 @@ function WebmailNextWorkbenchDefault({
       ],
     [folderData?.folders],
   );
-  const folders = useMemo(
-    () =>
-      hooks.applyFilters<typeof rawFolders>("mail.accounts.tree", rawFolders, {
-        activeFolder,
-      }),
-    [hooks, rawFolders, activeFolder],
+  const folders = useFilteredValue<typeof rawFolders>(
+    "mail.accounts.tree",
+    rawFolders,
+    { activeFolder },
   );
   const inboxFolder = resolveSpecialFolder(folders, "\\Inbox", "INBOX");
   const inboxEnc = inboxFolder?.name_enc ?? "INBOX";
@@ -1049,6 +1047,15 @@ function WebmailNextWorkbenchDefault({
         },
         { activeFolder, activeQuery },
       );
+      const pluginResp =
+        await hooks.applyFiltersAsync<MailboxListResponse | null>(
+          "mail.messages.fetcher",
+          null,
+          { activeFolder, activeQuery, pageParam, sortKey, sortOrder, signal },
+        );
+      if (pluginResp) {
+        return pluginResp;
+      }
       return listMessages(activeFolder, filteredQuery, signal);
     },
     refetchInterval: (query) =>
@@ -1448,11 +1455,25 @@ function WebmailNextWorkbenchDefault({
       const currentSource = authSource;
       const currentUid = selectedUid;
       const folder = readingFolder;
-      const msg = await getMessage(folder, currentUid, {
-        loadImages: shouldRequestImages,
-        uidValidity: opened?.validity,
-        signal,
-      });
+      const pluginDetail = await hooks.applyFiltersAsync<MessageDetail | null>(
+        "mail.message.reader",
+        null,
+        {
+          folder,
+          activeFolder,
+          uid: currentUid,
+          loadImages: shouldRequestImages,
+          uidValidity: opened?.validity,
+          signal,
+        },
+      );
+      const msg =
+        pluginDetail ??
+        (await getMessage(folder, currentUid, {
+          loadImages: shouldRequestImages,
+          uidValidity: opened?.validity,
+          signal,
+        }));
       // Drop a late response that missed a newer policy generation or a
       // global grant that has already been revoked.
       if (

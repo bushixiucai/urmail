@@ -100,6 +100,9 @@ type PluginRecord struct { //nolint:revive // public API type name kept for comp
 	SafeModeAckAt              *time.Time                     `json:"safe_mode_ack_at,omitempty"`
 	WarningUntested            bool                           `json:"warning_untested,omitempty"`
 	PendingPermissionDiff      *contracts.PermissionDiff      `json:"permission_diff,omitempty"`
+	ESMAuthorized              bool                           `json:"esm_authorized"`
+	ESMAuthorizedPublisher     string                         `json:"esm_authorized_publisher,omitempty"`
+	ESMRenderMode              string                         `json:"esm_render_mode,omitempty"`
 	InstalledAt                time.Time                      `json:"installed_at"`
 	UpdatedAt                  time.Time                      `json:"updated_at,omitempty"`
 }

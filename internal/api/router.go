@@ -604,6 +604,9 @@ func New(opts Options) *gin.Engine {
 
 			workspacePluginsHandler := &handlers.WorkspacePluginsHandler{PlatformPool: opts.PlatformPool}
 			workspacePluginsHandler.RegisterMailboxRoutes(mailboxAuthed)
+			workspaceExtensionsHandler := &handlers.WorkspaceExtensionsHandler{PlatformPool: opts.PlatformPool}
+			workspaceExtensionsHandler.RegisterMailboxRoutes(mailboxAuthed)
+			v1.GET("/workspace/extensions", middleware.RequireMailboxAuth(mailboxSessionLookup, webmailVault), middleware.RequireCSRF(), workspaceExtensionsHandler.GetWorkspaceExtensions)
 			mailboxAuthed.PUT("/rules", mailboxNative.PutRules)
 			mailboxAuthed.POST("/rules/takeover", mailboxNative.TakeoverRules)
 			mailboxAuthed.POST("/rules/apply-existing", mailboxNative.ApplyExistingRules)

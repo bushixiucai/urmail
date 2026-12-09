@@ -2,10 +2,12 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { installPreloadErrorRecovery } from "@/app/app-error-boundary";
 import { App } from "@/App";
+import { initRuntimeBridge } from "@urmail/sdk";
 import "@/index.css";
 import "@/features/webmail-next/theme-vellum.css";
 
 installPreloadErrorRecovery();
+initRuntimeBridge();
 
 const container = document.getElementById("root");
 if (!container) {

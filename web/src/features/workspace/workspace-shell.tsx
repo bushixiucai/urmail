@@ -775,9 +775,15 @@ function WorkspaceShellDefault() {
 
   useEffect(() => {
     let cancelled = false;
+    const token = getMailboxToken();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
     void loadWorkspaceExtensions({
       pathname: location.pathname,
       contextOptions: { locale },
+      headers,
     })
       .then((result) => {
         if (cancelled || result.skipped) return;

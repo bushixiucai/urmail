@@ -1,6 +1,25 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useTranslation } from "react-i18next";
+import { Link, useInRouterContext } from "react-router-dom";
+import { Settings } from "lucide-react";
+import { defaultRegionRegistry } from "@urmail/sdk";
+import { Region } from "@urmail/ui";
 import { useOptionalAuth } from "@/app/auth-context";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import {
@@ -145,6 +164,7 @@ export interface WorkspaceAppSlotInfo {
   title_key?: string;
   icon?: string;
   ui_role?: string;
+  render_mode?: string;
   sandbox?: string | string[];
 }
 
@@ -153,6 +173,8 @@ export interface WorkspaceAppFrameProps {
   entry?: string;
   slots?: WorkspaceAppSlotInfo[];
   slot?: string;
+  tab?: string;
+  renderMode?: string;
   title?: string;
   mailboxEmail?: string;
   grantedScopes?: string[];
@@ -225,6 +247,43 @@ export function resolveWorkspaceAppEntry(
     return sanitizeEntryPath(slotEntry);
   }
   return DEFAULT_APP_ENTRY;
+}
+
+function hasIframeAppEntry(
+  entry?: string,
+  slots?: WorkspaceAppSlotInfo[],
+  slotName: string = DEFAULT_APP_SLOT,
+  renderMode?: string,
+): boolean {
+  if (renderMode === "esm") {
+    return false;
+  }
+  if (entry && entry.trim()) {
+    return true;
+  }
+  if (Array.isArray(slots)) {
+    const matchedSlot = slots.find(
+      (item) => item.slot === slotName || item.id === slotName,
+    );
+    if (matchedSlot) {
+      if (matchedSlot.render_mode === "esm") {
+        return false;
+      }
+      return Boolean(
+        matchedSlot.entry?.trim() ||
+        matchedSlot.path?.trim() ||
+        matchedSlot.iframe_url?.trim(),
+      );
+    }
+    return slots.some(
+      (item) =>
+        item.render_mode !== "esm" &&
+        Boolean(
+          item.entry?.trim() || item.path?.trim() || item.iframe_url?.trim(),
+        ),
+    );
+  }
+  return false;
 }
 
 function normalizeRpcMethod(raw: unknown): AllowedRpcMethod {
@@ -310,6 +369,8 @@ export function WorkspaceAppFrame({
   entry,
   slots,
   slot = DEFAULT_APP_SLOT,
+  tab,
+  renderMode,
   title,
   mailboxEmail,
   grantedScopes = [],
@@ -321,6 +382,22 @@ export function WorkspaceAppFrame({
 }: WorkspaceAppFrameProps) {
   const { t, i18n } = useTranslation();
   const auth = useOptionalAuth();
+  const inRouter = useInRouterContext();
+  useSyncExternalStore(
+    defaultRegionRegistry.subscribe,
+    defaultRegionRegistry.getVersion,
+    defaultRegionRegistry.getVersion,
+  );
+  const regionName = `workspace.app.${pluginId}`;
+  const regionContext = useMemo(
+    () => ({ pluginId, tab: tab ?? slot }),
+    [pluginId, tab, slot],
+  );
+  const regionItems = defaultRegionRegistry.getItemsForRegion(
+    regionName,
+    regionContext,
+  );
+  const hasIframe = hasIframeAppEntry(entry, slots, slot, renderMode);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const loadTimerRef = useRef<number | null>(null);
   const [height, setHeight] = useState<number>(() =>
@@ -700,6 +777,63 @@ export function WorkspaceAppFrame({
       window.removeEventListener("message", handleMessage);
     };
   }, [markIframeReady]);
+
+  if (regionItems.length > 0) {
+    return (
+      <Region
+        name={regionName}
+        context={regionContext}
+        className={cn(
+          fillHeight ? "w-full h-full min-h-[600px] flex-1" : "w-full",
+          className,
+        )}
+      />
+    );
+  }
+
+  if (!hasIframe) {
+    const settingsHref = `/workspace/settings?tab=${encodeURIComponent(`plugin:${pluginId}`)}`;
+    return (
+      <div
+        className={cn(
+          "flex items-center justify-center p-6",
+          fillHeight ? "w-full h-full min-h-[400px] flex-1" : "w-full",
+          className,
+        )}
+      >
+        <Card className="w-full max-w-md border-border">
+          <CardHeader>
+            <CardTitle className="text-base">{title ?? pluginId}</CardTitle>
+            <CardDescription>
+              {t("workspace.apps.no_standalone_ui", {
+                defaultValue:
+                  "This app does not provide a standalone workspace view. Configure it in plugin settings.",
+              })}
+            </CardDescription>
+          </CardHeader>
+          <CardFooter className="justify-end">
+            <Button asChild size="sm" variant="outline">
+              {inRouter ? (
+                <Link to={settingsHref}>
+                  <Settings className="mr-1.5 h-4 w-4" />
+                  {t("workspace.apps.open_settings", {
+                    defaultValue: "Open Plugin Settings",
+                  })}
+                </Link>
+              ) : (
+                <a href={settingsHref}>
+                  <Settings className="mr-1.5 h-4 w-4" />
+                  {t("workspace.apps.open_settings", {
+                    defaultValue: "Open Plugin Settings",
+                  })}
+                </a>
+              )}
+            </Button>
+          </CardFooter>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div

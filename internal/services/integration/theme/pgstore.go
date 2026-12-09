@@ -46,6 +46,9 @@ const themeSelectColumns = `id,
 		checked_core_version,
 		was_active_before_incompat,
 		config_encrypted,
+		COALESCE(esm_authorized, false),
+		COALESCE(esm_authorized_publisher, ''),
+		COALESCE(esm_render_mode, 'none'),
 		installed_at,
 		updated_at`
 
@@ -71,6 +74,9 @@ func scanThemeRecord(row rowScanner) (ThemeRecord, error) {
 		&rec.CheckedCoreVersion,
 		&rec.WasActiveBeforeIncompat,
 		&rec.ConfigEncrypted,
+		&rec.ESMAuthorized,
+		&rec.ESMAuthorizedPublisher,
+		&rec.ESMRenderMode,
 		&rec.InstalledAt,
 		&rec.UpdatedAt,
 	); err != nil {
@@ -105,6 +111,13 @@ func normalizeStoredThemeType(raw string) string {
 	default:
 		return ThemeTypeTheme
 	}
+}
+
+func computeThemeESMRenderMode(manifest ThemeManifest) string {
+	if manifest.Frontend != nil && strings.TrimSpace(manifest.Frontend.Entry) != "" {
+		return "esm"
+	}
+	return "none"
 }
 
 // EnsureBuiltinTheme upserts the built-in theme record into integration.themes.
@@ -192,10 +205,11 @@ func (s *PGStore) SaveThemePackage(ctx context.Context, pkg ThemePackageRecord, 
 	if installSource == "" {
 		installSource = "unknown"
 	}
+	esmRenderMode := computeThemeESMRenderMode(pkg.Manifest)
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO integration.themes
-		 (id, theme_type, active_version, publisher, manifest, is_builtin, auto_update, install_source, status, incompatible_reason, checked_core_version, was_active_before_incompat, installed_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, false, $6, $7, 'stopped', NULL, $8, false, $9, $9)
+		 (id, theme_type, active_version, publisher, manifest, is_builtin, auto_update, install_source, status, incompatible_reason, checked_core_version, was_active_before_incompat, esm_authorized, esm_authorized_publisher, esm_render_mode, installed_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, false, $6, $7, 'stopped', NULL, $8, false, false, '', $9, $10, $10)
 		 ON CONFLICT (id) DO UPDATE SET
 		   theme_type = EXCLUDED.theme_type,
 		   active_version = EXCLUDED.active_version,
@@ -208,8 +222,37 @@ func (s *PGStore) SaveThemePackage(ctx context.Context, pkg ThemePackageRecord, 
 		     WHEN integration.themes.status = 'disabled_incompatible' THEN 'stopped'
 		     ELSE integration.themes.status
 		   END,
+		   esm_authorized = CASE
+		     WHEN integration.themes.esm_authorized = true
+		      AND integration.themes.esm_authorized_publisher = EXCLUDED.publisher
+		      AND NOT (COALESCE(integration.themes.esm_render_mode, 'none') = 'none' AND EXCLUDED.esm_render_mode = 'esm')
+		     THEN true
+		     ELSE false
+		   END,
+		   esm_authorized_publisher = CASE
+		     WHEN integration.themes.esm_authorized = true
+		      AND integration.themes.esm_authorized_publisher = EXCLUDED.publisher
+		      AND NOT (COALESCE(integration.themes.esm_render_mode, 'none') = 'none' AND EXCLUDED.esm_render_mode = 'esm')
+		     THEN integration.themes.esm_authorized_publisher
+		     ELSE ''
+		   END,
+		   esm_authorized_at = CASE
+		     WHEN integration.themes.esm_authorized = true
+		      AND integration.themes.esm_authorized_publisher = EXCLUDED.publisher
+		      AND NOT (COALESCE(integration.themes.esm_render_mode, 'none') = 'none' AND EXCLUDED.esm_render_mode = 'esm')
+		     THEN integration.themes.esm_authorized_at
+		     ELSE NULL
+		   END,
+		   esm_authorized_by = CASE
+		     WHEN integration.themes.esm_authorized = true
+		      AND integration.themes.esm_authorized_publisher = EXCLUDED.publisher
+		      AND NOT (COALESCE(integration.themes.esm_render_mode, 'none') = 'none' AND EXCLUDED.esm_render_mode = 'esm')
+		     THEN integration.themes.esm_authorized_by
+		     ELSE NULL
+		   END,
+		   esm_render_mode = EXCLUDED.esm_render_mode,
 		   updated_at = EXCLUDED.updated_at`,
-		pkg.ThemeID, normalizeStoredThemeType(pkg.Manifest.ThemeType), pkg.Version, pkg.Publisher, manifestBytes, autoUpdateDefault, installSource, checkedCoreVersion, installedAt,
+		pkg.ThemeID, normalizeStoredThemeType(pkg.Manifest.ThemeType), pkg.Version, pkg.Publisher, manifestBytes, autoUpdateDefault, installSource, checkedCoreVersion, esmRenderMode, installedAt,
 	); err != nil {
 		return ThemePackageRecord{}, err
 	}

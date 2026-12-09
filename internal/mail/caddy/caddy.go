@@ -274,6 +274,7 @@ func writeProtocolRoutes(b *strings.Builder, staticFrontend bool, pluginRoutes [
 		"/api/v1/*",
 		"/api/*",
 		"/_plugin-ui/*",
+		"/_ext/*",
 		"/_plugin-sdk/*",
 		"/.well-known/oauth-authorization-server",
 		"/.well-known/oauth-protected-resource",

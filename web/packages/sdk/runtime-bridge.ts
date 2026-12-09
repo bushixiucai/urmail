@@ -6,8 +6,18 @@ import * as urmailI18n from "@urmail/i18n";
 import * as urmailUI from "@urmail/ui";
 import * as urmailSdkApps from "./apps";
 import { createPluginContext, createThemeContext } from "./context";
-import { defaultRegionRegistry, registerRegionItem } from "./regions";
-import { getActiveTheme, resolveTemplate, setActiveTheme } from "./templates";
+import {
+  defaultRegionRegistry,
+  RegionRegistry,
+  registerRegionItem,
+} from "./regions";
+import {
+  getActiveTheme,
+  resolveTemplate,
+  setActiveTheme,
+  subscribeActiveTheme,
+} from "./templates";
+import { isWorkspaceRoute, loadWorkspaceExtensions } from "./esm-loader";
 
 export interface UrmailRuntime {
   react: typeof React;
@@ -70,13 +80,21 @@ export function initRuntimeBridge(
     "@urmail/i18n": urmailI18n,
     "@urmail/ui": urmailUI,
     "@urmail/sdk": {
+      ...urmailSdkApps,
       createPluginContext,
       createThemeContext,
+      RegionRegistry,
       defaultRegionRegistry,
       registerRegionItem,
       resolveTemplate,
       setActiveTheme,
       getActiveTheme,
+      subscribeActiveTheme,
+      isWorkspaceRoute,
+      loadWorkspaceExtensions,
+      getUrmailRuntime,
+      initRuntimeBridge,
+      registerExtensionDeactivator,
       unloadExtension,
       ...sdkExports,
     },

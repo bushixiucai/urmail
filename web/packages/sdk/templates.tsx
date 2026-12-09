@@ -2,6 +2,7 @@ import {
   Component,
   useEffect,
   useState,
+  useSyncExternalStore,
   type ComponentType,
   type ErrorInfo,
   type ReactNode,
@@ -84,29 +85,13 @@ export interface ResolveTemplateOptions {
   activeTheme?: ActiveTheme | null;
 }
 
-/**
- * Resolves a template component using the hierarchy:
- * 1) ActiveTheme.templates[name]
- * 2) hooks.applyFilters('theme.template:' + name, Comp)
- * 3) coreDefault
- *
- * Wraps non-default templates with an error boundary and a required-regions
- * check; if rendering fails or any required region is not mounted, falls back
- * to `coreDefault`.
- */
-export function resolveTemplate<P extends object = Record<string, unknown>>(
+function resolveCandidateComponent<P extends object>(
   name: string,
   coreDefault: ComponentType<P>,
-  requiredRegions: string[] = [],
-  options: ResolveTemplateOptions = {},
+  requiredRegions: string[],
+  hooks: HookRegistry,
+  theme: ActiveTheme | null,
 ): ComponentType<P> {
-  const hooks = options.hooks ?? defaultHookRegistry;
-  const regions = options.regions ?? defaultRegionRegistry;
-  const theme =
-    options.activeTheme !== undefined
-      ? options.activeTheme
-      : currentActiveTheme;
-
   const themeComp = theme?.templates?.[name] as ComponentType<P> | undefined;
   const baseCandidate = themeComp ?? coreDefault;
 
@@ -125,18 +110,81 @@ export function resolveTemplate<P extends object = Record<string, unknown>>(
     filteredCandidate = coreDefault;
   }
 
-  const Candidate = filteredCandidate || coreDefault;
-  if (Candidate === coreDefault) {
-    return coreDefault;
-  }
+  return filteredCandidate || coreDefault;
+}
 
+export function useResolvedTemplate<P extends object = Record<string, unknown>>(
+  name: string,
+  coreDefault: ComponentType<P>,
+  requiredRegions: string[] = [],
+  options: ResolveTemplateOptions = {},
+): ComponentType<P> {
+  const hooks = options.hooks ?? defaultHookRegistry;
+  const subscribedTheme = useSyncExternalStore(
+    subscribeActiveTheme,
+    getActiveTheme,
+    getActiveTheme,
+  );
+  useSyncExternalStore(hooks.subscribe, hooks.getVersion, hooks.getVersion);
+
+  const theme =
+    options.activeTheme !== undefined ? options.activeTheme : subscribedTheme;
+
+  return resolveCandidateComponent(
+    name,
+    coreDefault,
+    requiredRegions,
+    hooks,
+    theme,
+  );
+}
+
+const resolvedTemplateCache = new WeakMap<
+  ComponentType<never>,
+  Map<string, ComponentType<never>>
+>();
+
+function createReactiveTemplate<P extends object>(
+  name: string,
+  coreDefault: ComponentType<P>,
+  requiredRegions: string[],
+  options: ResolveTemplateOptions,
+): ComponentType<P> {
+  const hooks = options.hooks ?? defaultHookRegistry;
+  const regions = options.regions ?? defaultRegionRegistry;
   const CoreDefault = coreDefault;
 
-  function GuardedTemplate(props: P) {
-    const [fellBack, setFellBack] = useState(false);
+  function ReactiveTemplate(props: P) {
+    const subscribedTheme = useSyncExternalStore(
+      subscribeActiveTheme,
+      getActiveTheme,
+      getActiveTheme,
+    );
+    useSyncExternalStore(hooks.subscribe, hooks.getVersion, hooks.getVersion);
+
+    const theme =
+      options.activeTheme !== undefined ? options.activeTheme : subscribedTheme;
+
+    const Candidate = resolveCandidateComponent(
+      name,
+      CoreDefault,
+      requiredRegions,
+      hooks,
+      theme,
+    );
+
+    const [failedCandidate, setFailedCandidate] =
+      useState<ComponentType<P> | null>(null);
+    const fellBack = failedCandidate === Candidate;
 
     useEffect(() => {
-      if (fellBack || requiredRegions.length === 0) return;
+      if (
+        Candidate === CoreDefault ||
+        fellBack ||
+        requiredRegions.length === 0
+      ) {
+        return;
+      }
       const missing = requiredRegions.filter(
         (regionName) => !regions.isRegionMounted(regionName),
       );
@@ -144,11 +192,11 @@ export function resolveTemplate<P extends object = Record<string, unknown>>(
         console.warn(
           `[sdk/templates] Template "${name}" is missing required region(s) [${missing.join(", ")}]; falling back to core default.`,
         );
-        setFellBack(true);
+        setFailedCandidate(() => Candidate);
       }
-    }, [fellBack]);
+    }, [Candidate, fellBack]);
 
-    if (fellBack) {
+    if (Candidate === CoreDefault || fellBack) {
       return <CoreDefault {...props} />;
     }
 
@@ -156,13 +204,59 @@ export function resolveTemplate<P extends object = Record<string, unknown>>(
       <TemplateErrorBoundary
         templateName={name}
         fallback={<CoreDefault {...props} />}
-        onError={() => setFellBack(true)}
+        onError={() => setFailedCandidate(() => Candidate)}
       >
         <Candidate {...props} />
       </TemplateErrorBoundary>
     );
   }
 
-  GuardedTemplate.displayName = `ResolvedTemplate(${name})`;
-  return GuardedTemplate;
+  ReactiveTemplate.displayName = `ResolvedTemplate(${name})`;
+  return ReactiveTemplate;
+}
+
+/**
+ * Resolves a template component using the hierarchy:
+ * 1) ActiveTheme.templates[name]
+ * 2) hooks.applyFilters('theme.template:' + name, Comp)
+ * 3) coreDefault
+ *
+ * Subscribes to active theme & hook updates via `useSyncExternalStore` so
+ * asynchronously loaded ESM themes re-render templates immediately.
+ * Wraps non-default templates with an error boundary and a required-regions
+ * check; if rendering fails or any required region is not mounted, falls back
+ * to `coreDefault`.
+ */
+export function resolveTemplate<P extends object = Record<string, unknown>>(
+  name: string,
+  coreDefault: ComponentType<P>,
+  requiredRegions: string[] = [],
+  options: ResolveTemplateOptions = {},
+): ComponentType<P> {
+  const canCache =
+    options.activeTheme === undefined && !options.hooks && !options.regions;
+
+  if (!canCache) {
+    return createReactiveTemplate(name, coreDefault, requiredRegions, options);
+  }
+
+  const cacheKey = `${name}|${requiredRegions.join(",")}`;
+  let byKey = resolvedTemplateCache.get(coreDefault as ComponentType<never>);
+  if (!byKey) {
+    byKey = new Map();
+    resolvedTemplateCache.set(coreDefault as ComponentType<never>, byKey);
+  }
+  const cached = byKey.get(cacheKey);
+  if (cached) {
+    return cached as unknown as ComponentType<P>;
+  }
+
+  const created = createReactiveTemplate(
+    name,
+    coreDefault,
+    requiredRegions,
+    options,
+  );
+  byKey.set(cacheKey, created as unknown as ComponentType<never>);
+  return created;
 }
