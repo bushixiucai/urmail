@@ -617,8 +617,8 @@ func verifyUrplugSignature(ctx context.Context, store pluginCLIStore, pkg *urplu
 }
 
 func evaluateUrplugCompatibility(pkg *urplugPackage) (contracts.CompatibilityReport, error) {
-	var fullManifest plugin.Manifest
-	if err := json.Unmarshal(pkg.ManifestRaw, &fullManifest); err != nil {
+	fullManifest, err := plugin.ParseManifest(pkg.ManifestRaw)
+	if err != nil {
 		return contracts.CompatibilityReport{}, fmt.Errorf("parse manifest.json for compatibility check: %w", err)
 	}
 	compatIn := fullManifest.EffectiveCompatibility()
