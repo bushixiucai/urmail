@@ -4,6 +4,42 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+export interface ThemeExtensionLayout {
+  mail_accounts_style?: "tree" | "switcher" | string;
+  ai_panel_position?: "sidebar" | "drawer" | string;
+  banner_style?: "inline" | "card" | string;
+}
+
+export interface DeclarativeUIAction {
+  id: string;
+  label_key?: string;
+  label?: string;
+  variant?: "default" | "primary" | "outline" | "destructive" | "ghost";
+  type: "call_plugin_rpc" | "open_iframe_panel" | "open_route" | string;
+  method?: string;
+  path?: string;
+  body?: unknown;
+  entry?: string;
+  route?: string;
+}
+
+export interface DeclarativeUIBlock {
+  type: "banner" | "badge" | "button" | "card" | "kv_list" | "action_menu";
+  tone?: "info" | "success" | "warning" | "danger";
+  title?: string;
+  title_key?: string;
+  description?: string;
+  description_key?: string;
+  label?: string;
+  label_key?: string;
+  items?: Array<{ label: string; value: string }>;
+  actions?: DeclarativeUIAction[];
+}
+
+export interface DeclarativeUIPayload {
+  blocks: DeclarativeUIBlock[];
+}
+
 export interface DeclarativeUISlotAction {
   type: "open_iframe_panel" | "call_plugin_rpc" | "open_route" | string;
   entry?: string;
@@ -78,7 +114,9 @@ export interface ThemeBootstrapTheme {
 export interface ThemeBootstrapPayload {
   theme: ThemeBootstrapTheme;
   identity?: Record<string, unknown>;
-  options?: Record<string, unknown>;
+  options?: Record<string, unknown> & {
+    extension_layout?: ThemeExtensionLayout;
+  };
   user_choice?: Record<string, unknown>;
   user_preferences?: Record<string, unknown>;
   ui_slots: DeclarativeUISlot[];

@@ -305,6 +305,7 @@ var allowedManifestDefaultOptionKeys = map[string]bool{
 	"radius":             true,
 	"font_stack":         true,
 	"layout":             true,
+	"extension_layout":   true,
 	"style_variation":    true,
 }
 

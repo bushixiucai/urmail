@@ -90,6 +90,14 @@ const WebmailContactsWorkspace = lazy(() =>
 );
 import { WebmailErrorBoundary } from "./components/webmail-error-boundary";
 import {
+  ExternalMailPane,
+} from "./components/external-mail-pane";
+import type { ExternalAccountBundle } from "./components/external-mail-accounts-nav";
+import { parseSourceFolderKey, UNIFIED_INBOX_VIEW } from "./extensions/types";
+import { useMailSources } from "@/features/workspace/capabilities/mail-source-client";
+import { useAIAssistant } from "@/features/workspace/capabilities/ai-assistant-client";
+import { useWorkspaceTheme } from "@/features/workspace/workspace-shell";
+import {
   WebmailAppRail,
   type AppSuiteModule,
 } from "./components/webmail-app-rail";
@@ -269,6 +277,12 @@ export function WebmailNextWorkbench({
   reloadThemeBootstrap,
 }: WebmailNextWorkbenchProps) {
   const { t } = useTranslation();
+  const workspaceTheme = useWorkspaceTheme();
+  const { sources: mailSources } = useMailSources();
+  const aiAssistant = useAIAssistant();
+  const [externalAccountBundles, setExternalAccountBundles] = useState<
+    ExternalAccountBundle[]
+  >([]);
   const [isRailCollapsed, setIsRailCollapsed] = useState(false);
   const [routeParams, setRouteParams] = useRouterSearchParams();
   const activeFolder = routeParams.get("folder") ?? initialFolder;
@@ -744,6 +758,9 @@ export function WebmailNextWorkbench({
   const inboxEnc = inboxFolder?.name_enc ?? "INBOX";
   const isScheduledView = activeFolder === SCHEDULED_VIEW;
   const isSnoozedView = activeFolder === SNOOZED_VIEW;
+  const isExternalMailView =
+    activeFolder === UNIFIED_INBOX_VIEW ||
+    parseSourceFolderKey(activeFolder) !== null;
   const composeInsertTextRef = useRef<((text: string) => void) | null>(null);
   const folderDisplayName = getFolderDisplayName(activeFolder, folders, t);
 
@@ -3581,9 +3598,40 @@ export function WebmailNextWorkbench({
                   await deleteMailboxLabel(id);
                   void labelsQuery.refetch();
                 }}
+                mailSources={mailSources}
+                extMailAccountsStyle={
+                  workspaceTheme?.extensionLayout?.mail_accounts_style ?? "tree"
+                }
+                onExternalAccountsLoaded={setExternalAccountBundles}
               />
             </div>
 
+            {isExternalMailView ? (
+              <ExternalMailPane
+                activeFolder={activeFolder}
+                sources={mailSources}
+                accountBundles={externalAccountBundles}
+                onOpenNativeMessage={(uid, fEnc) => {
+                  setActiveFolder(fEnc);
+                  openMessage(uid, fEnc);
+                }}
+                onComposeFromExternal={(params) => {
+                  openCompose(
+                    params.to,
+                    params.subject,
+                    [],
+                    "",
+                    params.text ?? "",
+                    params.inReplyTo,
+                    [],
+                    undefined,
+                    undefined,
+                    params.from,
+                  );
+                }}
+              />
+            ) : (
+              <>
             {/* Pane 2: Message List (resizable in split mode; full width in list mode or mobile) */}
             <div
               data-testid="webmail-message-list-pane"
@@ -4218,6 +4266,9 @@ export function WebmailNextWorkbench({
                     messageDetail ? (
                       <PluginSlotHost
                         slot="workspace.mail.message.toolbar@1"
+                        excludeCapabilities={
+                          aiAssistant.available ? ["ai.assistant@1"] : undefined
+                        }
                         context={{
                           folder: readingFolder,
                           uid: messageDetail.uid,
@@ -4233,6 +4284,9 @@ export function WebmailNextWorkbench({
                     messageDetail ? (
                       <PluginSlotHost
                         slot="workspace.mail.message.banner@1"
+                        excludeCapabilities={
+                          aiAssistant.available ? ["ai.assistant@1"] : undefined
+                        }
                         context={{
                           folder: readingFolder,
                           uid: messageDetail.uid,
@@ -4258,6 +4312,8 @@ export function WebmailNextWorkbench({
                 />
               </WebmailErrorBoundary>
             </div>
+              </>
+            )}
           </>
         )}
       </div>
@@ -4356,9 +4412,16 @@ export function WebmailNextWorkbench({
               return transfer(source, [uid], validity, "trash");
             }}
             insertTextRef={composeInsertTextRef}
+            externalAccounts={externalAccountBundles.map((b) => ({
+              source: b.source,
+              account: b.account,
+            }))}
             composeToolbarSlot={
               <PluginSlotHost
                 slot="workspace.mail.compose.toolbar@1"
+                excludeCapabilities={
+                  aiAssistant.available ? ["ai.assistant@1"] : undefined
+                }
                 context={{
                   to: composeTo,
                   subject: composeSubject,

@@ -52,4 +52,45 @@ func TestMergeIdentityAndOptions(t *testing.T) {
 	if out.ColorModeLocked == nil || !*out.ColorModeLocked || out.ColorModeDefault != "dark" {
 		t.Fatalf("expected locked dark mode, got %+v", out)
 	}
+	if out.ExtensionLayout.MailAccountsStyle != "tree" || out.ExtensionLayout.AIPanelPosition != "sidebar" || out.ExtensionLayout.BannerStyle != "inline" {
+		t.Fatalf("expected default extension_layout, got %+v", out.ExtensionLayout)
+	}
+}
+
+func TestValidateAndMergeExtensionLayout(t *testing.T) {
+	if _, err := ValidateThemeOptions(ThemeOptionsPayload{
+		ExtensionLayout: ThemeExtensionLayout{MailAccountsStyle: "invalid"},
+	}); !errors.Is(err, ErrInvalidAppearance) {
+		t.Fatalf("expected ErrInvalidAppearance for invalid mail_accounts_style, got %v", err)
+	}
+	if _, err := ValidateThemeOptions(ThemeOptionsPayload{
+		ExtensionLayout: ThemeExtensionLayout{AIPanelPosition: "bottom"},
+	}); !errors.Is(err, ErrInvalidAppearance) {
+		t.Fatalf("expected ErrInvalidAppearance for invalid ai_panel_position, got %v", err)
+	}
+	if _, err := ValidateThemeOptions(ThemeOptionsPayload{
+		ExtensionLayout: ThemeExtensionLayout{BannerStyle: "toast"},
+	}); !errors.Is(err, ErrInvalidAppearance) {
+		t.Fatalf("expected ErrInvalidAppearance for invalid banner_style, got %v", err)
+	}
+
+	valid, err := ValidateThemeOptions(ThemeOptionsPayload{
+		ExtensionLayout: ThemeExtensionLayout{
+			MailAccountsStyle: "switcher",
+			AIPanelPosition:   "drawer",
+			BannerStyle:       "card",
+		},
+	})
+	if err != nil {
+		t.Fatalf("expected valid extension_layout, got %v", err)
+	}
+	merged := MergeThemeOptions(
+		ThemeOptionsPayload{ExtensionLayout: ThemeExtensionLayout{MailAccountsStyle: "tree", BannerStyle: "inline"}},
+		valid,
+	)
+	if merged.ExtensionLayout.MailAccountsStyle != "switcher" ||
+		merged.ExtensionLayout.AIPanelPosition != "drawer" ||
+		merged.ExtensionLayout.BannerStyle != "card" {
+		t.Fatalf("unexpected merged extension_layout: %+v", merged.ExtensionLayout)
+	}
 }

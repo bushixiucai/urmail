@@ -127,6 +127,11 @@ const SEMANTIC_FALLBACK_MAP: Array<[string, string]> = [
   ["--vellum-radius-sm", "--radius"],
   ["--vellum-radius-md", "--radius"],
   ["--vellum-radius-lg", "--radius"],
+  ["--vellum-shadow-sm", "--shadow-sm"],
+  ["--vellum-shadow-md", "--shadow-md"],
+  ["--vellum-glass-surface", "--vellum-surface"],
+  ["--vellum-brand-soft", "--vellum-surface-muted"],
+  ["--vellum-brand-border", "--vellum-border"],
 ];
 
 /**

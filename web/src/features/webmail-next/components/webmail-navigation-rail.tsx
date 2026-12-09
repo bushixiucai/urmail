@@ -43,6 +43,11 @@ import {
 } from "./webmail-folder-context-menu";
 import { isHiddenInternalFolder, sameMailbox } from "../lib/folder-names";
 import { MAILBOX_DRAG_TYPE } from "./webmail-message-list";
+import {
+  ExternalMailAccountsNav,
+  type ExternalAccountBundle,
+} from "./external-mail-accounts-nav";
+import type { WebmailMailSourceContribution } from "../extensions/types";
 
 function CollapsedTooltip({
   enabled,
@@ -104,6 +109,9 @@ interface WebmailNavigationRailProps {
     patch: { name?: string; color_idx?: number },
   ) => Promise<void> | void;
   onDeleteLabel?: (id: number) => Promise<void> | void;
+  mailSources?: WebmailMailSourceContribution[];
+  extMailAccountsStyle?: string;
+  onExternalAccountsLoaded?: (bundles: ExternalAccountBundle[]) => void;
 }
 
 const SYSTEM: Array<{
@@ -190,6 +198,9 @@ export function WebmailNavigationRail({
   onCreateLabel,
   onUpdateLabel,
   onDeleteLabel,
+  mailSources,
+  extMailAccountsStyle,
+  onExternalAccountsLoaded,
 }: WebmailNavigationRailProps) {
   const { t } = useTranslation();
   const [labelFormOpen, setLabelFormOpen] = useState(false);
@@ -838,6 +849,16 @@ export function WebmailNavigationRail({
             </div>
           )}
 
+        {mailSources && mailSources.length > 0 && (
+          <ExternalMailAccountsNav
+            sources={mailSources}
+            activeFolder={activeFolder}
+            isCollapsed={isCollapsed}
+            layoutStyle={extMailAccountsStyle}
+            onSelectFolder={onSelectFolder}
+            onAccountsLoaded={onExternalAccountsLoaded}
+          />
+        )}
       </div>
 
       {showQuota && !isCollapsed && (

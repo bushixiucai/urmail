@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/tooltip";
 import { PluginIcon } from "@/features/workspace/components/plugin-icon";
 import { PluginIframeHost } from "./plugin-iframe-host";
+import { DeclarativeSlotRenderer } from "./declarative-slot-renderer";
 
 export type PluginUISlotName =
   | "workspace.sidebar.nav@1"
@@ -351,7 +352,9 @@ export function PluginSlotHost({
     const consentedBanners = matchingSlots.filter(
       (item) =>
         !(item.consent_required && item.granted === false) &&
-        Boolean(resolveSlotEntry(item)),
+        (item.kind === "declarative" ||
+          item.kind === "declarative_rpc" ||
+          Boolean(resolveSlotEntry(item))),
     );
     if (consentedBanners.length === 0) {
       return null;
@@ -362,6 +365,30 @@ export function PluginSlotHost({
         className={cn("space-y-2 mb-3", className)}
       >
         {consentedBanners.map((item, idx) => {
+          if (item.kind === "declarative" || item.kind === "declarative_rpc") {
+            return (
+              <DeclarativeSlotRenderer
+                key={item.id ?? `${item.plugin_id}-banner-${idx}`}
+                item={item}
+                context={context}
+                bannerStyle={
+                  workspaceTheme?.extensionLayout?.banner_style ?? "inline"
+                }
+                onNavigate={navigate}
+                onOpenIframe={(targetItem, entryOverride) =>
+                  setPanelItem(
+                    entryOverride
+                      ? { ...targetItem, entry: entryOverride }
+                      : targetItem,
+                  )
+                }
+                onConsentRequired={(req, retry) => {
+                  setConsentReq(req);
+                  setConsentRetry(() => retry);
+                }}
+              />
+            );
+          }
           const entry = resolveSlotEntry(item);
           const label = getSlotLabel(item, t);
           return (
@@ -445,6 +472,31 @@ export function PluginSlotHost({
                 </TooltipTrigger>
                 <TooltipContent side="right">{label}</TooltipContent>
               </Tooltip>
+            );
+          }
+
+          if (item.kind === "declarative" || item.kind === "declarative_rpc") {
+            return (
+              <DeclarativeSlotRenderer
+                key={key}
+                item={item}
+                context={context}
+                bannerStyle={
+                  workspaceTheme?.extensionLayout?.banner_style ?? "inline"
+                }
+                onNavigate={navigate}
+                onOpenIframe={(targetItem, entryOverride) =>
+                  setPanelItem(
+                    entryOverride
+                      ? { ...targetItem, entry: entryOverride }
+                      : targetItem,
+                  )
+                }
+                onConsentRequired={(req, retry) => {
+                  setConsentReq(req);
+                  setConsentRetry(() => retry);
+                }}
+              />
             );
           }
 

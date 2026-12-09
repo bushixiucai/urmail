@@ -85,6 +85,9 @@ import {
   ThemeOptionsPayload,
   ThemeStyleVariation,
   TopbarLayout,
+  ExtMailAccountsStyle,
+  ExtAIPanelPosition,
+  ExtBannerStyle,
 } from "./types";
 
 interface DomainSummary {
@@ -660,6 +663,22 @@ export function CustomizerPage() {
     setIsDirty(true);
   };
 
+  const updateExtensionLayoutField = <
+    K extends keyof NonNullable<ThemeOptionsPayload["extension_layout"]>,
+  >(
+    key: K,
+    value: NonNullable<ThemeOptionsPayload["extension_layout"]>[K],
+  ) => {
+    setOptionsDraft((prev) => ({
+      ...prev,
+      extension_layout: {
+        ...(prev.extension_layout ?? {}),
+        [key]: value,
+      },
+    }));
+    setIsDirty(true);
+  };
+
   const handleUploadAsset = async (
     event: ChangeEvent<HTMLInputElement>,
     target: "logo" | "favicon" | "login_bg",
@@ -880,6 +899,21 @@ export function CustomizerPage() {
     setIsDirty(true);
   };
 
+  const handleResetExtensionLayoutField = (
+    key: keyof NonNullable<ThemeOptionsPayload["extension_layout"]>,
+  ) => {
+    if (scope !== "domain" || !selectedDomainId) return;
+    setOptionsDraft((prev) => {
+      const nextExt = { ...(prev.extension_layout ?? {}) };
+      delete nextExt[key];
+      return {
+        ...prev,
+        extension_layout: nextExt,
+      };
+    });
+    setIsDirty(true);
+  };
+
   const handleSelectStyleVariation = (variation: ThemeStyleVariation) => {
     setOptionsDraft((prev) => ({
       ...prev,
@@ -937,6 +971,13 @@ export function CustomizerPage() {
   ): boolean => {
     if (scope !== "domain") return false;
     return optionsDraft.layout?.[key] === undefined;
+  };
+
+  const isExtensionLayoutInherited = (
+    key: keyof NonNullable<ThemeOptionsPayload["extension_layout"]>,
+  ): boolean => {
+    if (scope !== "domain") return false;
+    return optionsDraft.extension_layout?.[key] === undefined;
   };
 
   const inheritedLabel = t("appearance.customizer.inherited_from_platform", {
@@ -2078,6 +2119,155 @@ export function CustomizerPage() {
                       value: "merged",
                       label: t("appearance.customizer.opt_topbar_merged", {
                         defaultValue: "Merged",
+                      }),
+                    },
+                  ]}
+                />
+              </div>
+
+              <div className="space-y-1.5 pt-2 border-t">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium">
+                    {t("appearance.customizer.ext_mail_accounts_style", {
+                      defaultValue: "External Mail Accounts",
+                    })}
+                  </label>
+                  <InheritanceBadge
+                    show={scope === "domain"}
+                    inherited={isExtensionLayoutInherited("mail_accounts_style")}
+                    onReset={() =>
+                      handleResetExtensionLayoutField("mail_accounts_style")
+                    }
+                    inheritedLabel={inheritedLabel}
+                    resetLabel={resetLabel}
+                  />
+                </div>
+                <VisualOptionGroup
+                  columns={2}
+                  ariaLabel={t("appearance.customizer.ext_mail_accounts_style", {
+                    defaultValue: "External Mail Accounts",
+                  })}
+                  value={
+                    effectiveOptions.extension_layout?.mail_accounts_style ??
+                    "tree"
+                  }
+                  onChange={(val) =>
+                    updateExtensionLayoutField(
+                      "mail_accounts_style",
+                      val as ExtMailAccountsStyle,
+                    )
+                  }
+                  options={[
+                    {
+                      value: "tree",
+                      label: t("appearance.customizer.opt_ext_accounts_tree", {
+                        defaultValue: "Folder Tree",
+                      }),
+                    },
+                    {
+                      value: "switcher",
+                      label: t(
+                        "appearance.customizer.opt_ext_accounts_switcher",
+                        {
+                          defaultValue: "Switcher",
+                        },
+                      ),
+                    },
+                  ]}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium">
+                    {t("appearance.customizer.ext_ai_panel_position", {
+                      defaultValue: "AI Assistant Panel",
+                    })}
+                  </label>
+                  <InheritanceBadge
+                    show={scope === "domain"}
+                    inherited={isExtensionLayoutInherited("ai_panel_position")}
+                    onReset={() =>
+                      handleResetExtensionLayoutField("ai_panel_position")
+                    }
+                    inheritedLabel={inheritedLabel}
+                    resetLabel={resetLabel}
+                  />
+                </div>
+                <VisualOptionGroup
+                  columns={2}
+                  ariaLabel={t("appearance.customizer.ext_ai_panel_position", {
+                    defaultValue: "AI Assistant Panel",
+                  })}
+                  value={
+                    effectiveOptions.extension_layout?.ai_panel_position ??
+                    "sidebar"
+                  }
+                  onChange={(val) =>
+                    updateExtensionLayoutField(
+                      "ai_panel_position",
+                      val as ExtAIPanelPosition,
+                    )
+                  }
+                  options={[
+                    {
+                      value: "sidebar",
+                      label: t("appearance.customizer.opt_ext_ai_sidebar", {
+                        defaultValue: "Sidebar",
+                      }),
+                    },
+                    {
+                      value: "drawer",
+                      label: t("appearance.customizer.opt_ext_ai_drawer", {
+                        defaultValue: "Drawer",
+                      }),
+                    },
+                  ]}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium">
+                    {t("appearance.customizer.ext_banner_style", {
+                      defaultValue: "Plugin Banner Style",
+                    })}
+                  </label>
+                  <InheritanceBadge
+                    show={scope === "domain"}
+                    inherited={isExtensionLayoutInherited("banner_style")}
+                    onReset={() =>
+                      handleResetExtensionLayoutField("banner_style")
+                    }
+                    inheritedLabel={inheritedLabel}
+                    resetLabel={resetLabel}
+                  />
+                </div>
+                <VisualOptionGroup
+                  columns={2}
+                  ariaLabel={t("appearance.customizer.ext_banner_style", {
+                    defaultValue: "Plugin Banner Style",
+                  })}
+                  value={
+                    effectiveOptions.extension_layout?.banner_style ?? "inline"
+                  }
+                  onChange={(val) =>
+                    updateExtensionLayoutField(
+                      "banner_style",
+                      val as ExtBannerStyle,
+                    )
+                  }
+                  options={[
+                    {
+                      value: "inline",
+                      label: t("appearance.customizer.opt_ext_banner_inline", {
+                        defaultValue: "Inline",
+                      }),
+                    },
+                    {
+                      value: "card",
+                      label: t("appearance.customizer.opt_ext_banner_card", {
+                        defaultValue: "Card",
                       }),
                     },
                   ]}

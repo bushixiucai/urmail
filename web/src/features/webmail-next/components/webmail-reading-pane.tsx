@@ -88,6 +88,9 @@ import { THREAD_LOAD_STEP } from "../lib/thread-members-api";
 import { Badge } from "@/components/ui/badge";
 import { useWorkspaceTheme } from "@/features/workspace/workspace-shell";
 import { PluginSlotHost } from "../extensions/plugin-slot-host";
+import { useAIAssistant } from "@/features/workspace/capabilities/ai-assistant-client";
+import { MailAIPhishingBanner, MailAIAssistPanel } from "./mail-ai-panels";
+import { Sparkles } from "lucide-react";
 
 interface RenderMetaBadge {
   plugin_id?: string;
@@ -500,6 +503,8 @@ export function WebmailReadingPane({
   const navContext = useContext(UNSAFE_NavigationContext);
   const [bodyReady, setBodyReady] = useState(false);
   const [pluginSidebarOpen, setPluginSidebarOpen] = useState(true);
+  const [aiPanelOpen, setAiPanelOpen] = useState(false);
+  const ai = useAIAssistant();
   const [renderMeta, setRenderMeta] = useState<RenderMetaResponse | null>(null);
   const hasReadingSidebar = Boolean(
     workspaceTheme?.uiSlots?.some(
@@ -1164,6 +1169,13 @@ export function WebmailReadingPane({
         <MailboxMessageTools folder={folderEnc} message={message} />
       </details>
       {renderMetaSlot}
+      <MailAIPhishingBanner
+        folderEnc={folderEnc}
+        uid={message.uid}
+        subject={message.subject}
+        fromEmail={message.from?.[0]?.email}
+        bannerStyle={workspaceTheme?.extensionLayout?.banner_style ?? "inline"}
+      />
       {messageBannerSlot}
       {hasBlockedImages && (
         <div
@@ -1369,6 +1381,14 @@ export function WebmailReadingPane({
         )}
         </div>
         {readingPluginSidebar}
+      {ai.available && aiPanelOpen && (
+        <MailAIAssistPanel
+          subject={message.subject || ""}
+          body={message.text || message.html || ""}
+          position={workspaceTheme?.extensionLayout?.ai_panel_position ?? "sidebar"}
+          onClose={() => setAiPanelOpen(false)}
+        />
+      )}
       </div>
     );
   }
@@ -1485,6 +1505,23 @@ export function WebmailReadingPane({
               {t("workspace.tasks.action.create_from_mail")}
             </span>
           </Button>
+          {ai.available && (
+            <Button
+              type="button"
+              variant={aiPanelOpen ? "secondary" : "ghost"}
+              size="sm"
+              data-testid="reading-ai-assist-button"
+              onClick={() => setAiPanelOpen((v) => !v)}
+              aria-label={t("webmail_next.ai_assistant", { defaultValue: "AI" })}
+              title={t("webmail_next.ai_assistant", { defaultValue: "AI Assistant" })}
+              className="h-auto flex items-center gap-1.5 px-2 @[980px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0 text-[var(--brand-primary)]" />
+              <span className="hidden @[980px]:inline whitespace-nowrap">
+                {t("webmail_next.ai_assistant", { defaultValue: "AI" })}
+              </span>
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"
@@ -2061,6 +2098,14 @@ export function WebmailReadingPane({
       </div>
       </div>
       {readingPluginSidebar}
+      {ai.available && aiPanelOpen && (
+        <MailAIAssistPanel
+          subject={message.subject || ""}
+          body={message.text || message.html || ""}
+          position={workspaceTheme?.extensionLayout?.ai_panel_position ?? "sidebar"}
+          onClose={() => setAiPanelOpen(false)}
+        />
+      )}
 
       {contactToastVisible && (
         <div

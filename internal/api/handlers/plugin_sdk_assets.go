@@ -22,8 +22,22 @@ const pluginSDKUIBaseCSS = `/* urMail Plugin SDK Base Stylesheet (Vellum / shadc
   --vellum-danger-fg: var(--destructive-foreground, #ffffff);
   --vellum-ring: var(--ring, #3b82f6);
   --vellum-radius: var(--radius, 0.5rem);
-  --vellum-font-sans: var(--font-sans, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  --vellum-radius-sm: var(--radius-sm, 0.375rem);
+  --vellum-radius-md: var(--radius-md, var(--vellum-radius));
+  --vellum-radius-lg: var(--radius-lg, 0.75rem);
+  --vellum-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --vellum-shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08);
+  --vellum-brand-soft: color-mix(in srgb, var(--vellum-primary) 12%, transparent);
+  --vellum-brand-border: color-mix(in srgb, var(--vellum-primary) 30%, transparent);
+  --vellum-glass-surface: var(--vellum-surface);
+  --vellum-glass-blur: 0px;
+  --vellum-font-sans: var(--vellum-font-family, var(--font-sans, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif));
   --vellum-font-mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--vellum-border) transparent;
 }
 
 *, *::before, *::after {
@@ -178,9 +192,12 @@ button.danger:hover:not(:disabled), .btn.danger:hover:not(:disabled) {
 
 /* Cards */
 .card {
-  background-color: var(--vellum-surface);
+  background-color: var(--vellum-glass-surface, var(--vellum-surface));
+  backdrop-filter: blur(var(--vellum-glass-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--vellum-glass-blur, 0px));
   border: 1px solid var(--vellum-border);
-  border-radius: var(--vellum-radius);
+  border-radius: var(--vellum-radius-lg, var(--vellum-radius));
+  box-shadow: var(--vellum-shadow-sm);
   padding: 1rem;
 }
 

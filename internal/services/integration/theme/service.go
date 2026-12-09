@@ -238,9 +238,17 @@ func BuiltinVellumManifest() ThemeManifest {
 		SupportedCapabilities: []string{
 			"ai.assistant@1",
 			"mail.source@1",
+			"calendar.source@1",
+			"contacts.source@1",
+			"attachment.source@1",
 		},
 		DefaultOptions: map[string]any{
 			"style_variation": "warm-paper",
+			"extension_layout": map[string]any{
+				"mail_accounts_style": "tree",
+				"ai_panel_position":   "sidebar",
+				"banner_style":        "inline",
+			},
 		},
 		StyleVariations: []ThemeStyleVariation{
 			{

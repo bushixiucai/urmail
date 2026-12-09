@@ -99,6 +99,7 @@ import {
   applyThemeBootstrapTokens,
   type ThemeBootstrapIdentity,
   type ThemeBootstrapOptions,
+  type ThemeExtensionLayout,
   type ThemeUserChoice,
 } from "@/features/webmail-next/theme-tokens";
 import type { UserAppearanceSyncPayload } from "@/features/webmail-next/use-webmail-preferences";
@@ -133,6 +134,8 @@ export interface WorkspaceThemeUISlot {
   icon?: string;
   entry?: string;
   path?: string;
+  rpc_path?: string;
+  blocks?: unknown[];
   iframe_url?: string;
   sandbox?: string[];
   action?: WorkspaceThemeUISlotAction;
@@ -185,6 +188,7 @@ interface PluginRuntimeResponse {
 
 export interface WorkspaceThemeContextValue {
   themeOptions?: ThemeBootstrapOptions;
+  extensionLayout?: ThemeExtensionLayout;
   themeIdentity?: ThemeBootstrapIdentity;
   themeStylesheets?: string[];
   themePreview?: ThemeBootstrapPreview;
@@ -1094,9 +1098,21 @@ export function WorkspaceShell() {
     [hiddenCoreApps],
   );
 
+  const extensionLayout = useMemo<ThemeExtensionLayout>(
+    () => ({
+      mail_accounts_style:
+        themeOptions?.extension_layout?.mail_accounts_style ?? "tree",
+      ai_panel_position:
+        themeOptions?.extension_layout?.ai_panel_position ?? "sidebar",
+      banner_style: themeOptions?.extension_layout?.banner_style ?? "inline",
+    }),
+    [themeOptions?.extension_layout],
+  );
+
   const themeContextValue = useMemo<WorkspaceThemeContextValue>(
     () => ({
       themeOptions,
+      extensionLayout,
       themeIdentity,
       themeStylesheets,
       themePreview,
@@ -1112,6 +1128,7 @@ export function WorkspaceShell() {
     }),
     [
       themeOptions,
+      extensionLayout,
       themeIdentity,
       themeStylesheets,
       themePreview,
@@ -1141,6 +1158,9 @@ export function WorkspaceShell() {
         <div
           data-radius={themeOptions?.radius ?? "standard"}
           data-font-stack={themeOptions?.font_stack ?? "system"}
+          data-ext-mail-accounts={extensionLayout.mail_accounts_style ?? "tree"}
+          data-ext-ai-panel={extensionLayout.ai_panel_position ?? "sidebar"}
+          data-ext-banner-style={extensionLayout.banner_style ?? "inline"}
           className="vellum-shell flex h-dvh w-full flex-col md:flex-row overflow-hidden bg-background text-foreground"
         >
           <BrandAppearance brand={effectiveBrand} applyTitle={false} />

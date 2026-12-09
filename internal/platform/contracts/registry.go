@@ -9,7 +9,7 @@ import (
 const (
 	CurrentPluginHostABI = "2.0.0"
 	CurrentPluginHostAPI = "1.0.0"
-	CurrentWebmailAPI    = "1.1.0"
+	CurrentWebmailAPI    = "1.2.0"
 	CurrentThemeSDK      = "1.0.0"
 )
 
@@ -144,6 +144,27 @@ func CurrentCoreContracts(urmailVersion string) CoreContracts {
 				Version:     "1",
 				State:       StateActive,
 				Cardinality: CardinalitySingle,
+			},
+			"calendar.source@1": {
+				ID:          "calendar.source@1",
+				Kind:        "capability",
+				Version:     "1",
+				State:       StateActive,
+				Cardinality: CardinalityMulti,
+			},
+			"contacts.source@1": {
+				ID:          "contacts.source@1",
+				Kind:        "capability",
+				Version:     "1",
+				State:       StateActive,
+				Cardinality: CardinalityMulti,
+			},
+			"attachment.source@1": {
+				ID:          "attachment.source@1",
+				Kind:        "capability",
+				Version:     "1",
+				State:       StateActive,
+				Cardinality: CardinalityMulti,
 			},
 		},
 		Events: contractMap("event", "1",

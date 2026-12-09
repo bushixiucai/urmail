@@ -58,6 +58,11 @@ const DEFAULT_SNAPSHOT: PreviewFrameSnapshot = {
       compose: "dock",
       topbar: "standalone",
     },
+    extension_layout: {
+      mail_accounts_style: "tree",
+      ai_panel_position: "sidebar",
+      banner_style: "inline",
+    },
   },
 };
 
@@ -483,6 +488,15 @@ export function PreviewFramePage() {
       data-layout-topbar={topbarMode}
       data-radius={radiusPreset}
       data-font-stack={fontStackPreset}
+      data-ext-mail-accounts={
+        snapshot.options.extension_layout?.mail_accounts_style ?? "tree"
+      }
+      data-ext-ai-panel={
+        snapshot.options.extension_layout?.ai_panel_position ?? "sidebar"
+      }
+      data-ext-banner-style={
+        snapshot.options.extension_layout?.banner_style ?? "inline"
+      }
       className={`webmail-vellum-root min-h-screen flex flex-col ${containerWidthClass}`}
       style={{ fontFamily }}
     >

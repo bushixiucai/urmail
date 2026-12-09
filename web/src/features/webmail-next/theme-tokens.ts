@@ -11,6 +11,15 @@ export type ThemeListRowLayout = "compact" | "two_line" | "card";
 export type ThemeReadingPaneLayout = "flat" | "card";
 export type ThemeTopbarLayout = "standalone" | "merged";
 export type ThemeComposeLayout = "dock" | "modal" | "fullscreen";
+export type ThemeExtMailAccountsStyle = "tree" | "switcher";
+export type ThemeExtAIPanelPosition = "sidebar" | "drawer";
+export type ThemeExtBannerStyle = "inline" | "card";
+
+export interface ThemeExtensionLayout {
+  mail_accounts_style?: ThemeExtMailAccountsStyle;
+  ai_panel_position?: ThemeExtAIPanelPosition;
+  banner_style?: ThemeExtBannerStyle;
+}
 
 export interface ThemeBootstrapLayout {
   sidebar?: ThemeSidebarLayout;
@@ -26,6 +35,7 @@ export interface ThemeBootstrapOptions {
   color_mode_default?: ThemeColorModeDefault;
   color_mode_locked?: boolean;
   layout?: ThemeBootstrapLayout;
+  extension_layout?: ThemeExtensionLayout;
 }
 
 export interface ThemeBootstrapIdentity {

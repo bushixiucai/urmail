@@ -30,8 +30,13 @@ func TestCurrentCoreContracts(t *testing.T) {
 	if len(c.Hooks) != 6 {
 		t.Fatalf("len(Hooks) = %d, want 6", len(c.Hooks))
 	}
-	if len(c.Capabilities) != 4 {
-		t.Fatalf("len(Capabilities) = %d, want 4", len(c.Capabilities))
+	if len(c.Capabilities) != 7 {
+		t.Fatalf("len(Capabilities) = %d, want 7", len(c.Capabilities))
+	}
+	for _, capID := range []string{"calendar.source@1", "contacts.source@1", "attachment.source@1"} {
+		if got := c.Capabilities[capID]; got.Cardinality != CardinalityMulti || got.State != StateActive {
+			t.Fatalf("unexpected %s entry: %+v", capID, got)
+		}
 	}
 	if len(c.Events) != 16 {
 		t.Fatalf("len(Events) = %d, want 16", len(c.Events))

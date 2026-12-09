@@ -66,6 +66,8 @@ import {
 } from "./api";
 import { MarkdownPreview } from "./markdown-preview";
 import { PluginSlotHost } from "@/features/webmail-next/extensions/plugin-slot-host";
+import { useAIAssistant } from "@/features/workspace/capabilities/ai-assistant-client";
+import { Sparkles, Loader2 } from "lucide-react";
 import type {
   LinkedMessageRef,
   NoteComment,
@@ -142,6 +144,8 @@ export function NotesPage() {
   // Draft state for selected note
   const [draftTitle, setDraftTitle] = useState("");
   const [draftContent, setDraftContent] = useState("");
+  const aiAssistant = useAIAssistant();
+  const [aiBusyAction, setAiBusyAction] = useState<string | null>(null);
   const [draftTaskIds, setDraftTaskIds] = useState<number[]>([]);
   const [draftMessageRefs, setDraftMessageRefs] = useState<LinkedMessageRef[]>(
     [],
@@ -985,12 +989,76 @@ export function NotesPage() {
 
                 <PluginSlotHost
                   slot="workspace.notes.editor.toolbar@1"
+                  excludeCapabilities={
+                    aiAssistant.available ? ["ai.assistant@1"] : undefined
+                  }
                   context={{
                     note_id: selectedNote.id,
                     space_id: selectedNote.space_id,
                     title: selectedNote.title,
                   }}
                 />
+
+                {aiAssistant.available && (
+                  <div className="inline-flex items-center gap-1">
+                    {(["summarize_note", "polish_note", "expand_note"] as const).map(
+                      (action) => {
+                        const label =
+                          action === "summarize_note"
+                            ? t("workspace.notes.ai_summarize", {
+                                defaultValue: "Summarize",
+                              })
+                            : action === "polish_note"
+                              ? t("workspace.notes.ai_polish", {
+                                  defaultValue: "Polish",
+                                })
+                              : t("workspace.notes.ai_expand", {
+                                  defaultValue: "Expand",
+                                });
+                        return (
+                          <Button
+                            key={action}
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={aiBusyAction !== null || !draftContent.trim()}
+                            data-testid={`note-ai-${action}-btn`}
+                            onClick={async () => {
+                              setAiBusyAction(action);
+                              try {
+                                const res = await aiAssistant.assist({
+                                  action,
+                                  subject: draftTitle,
+                                  text: draftContent,
+                                });
+                                const out = res.summary || res.text;
+                                if (out) {
+                                  if (action === "polish_note") {
+                                    setDraftContent(out);
+                                  } else {
+                                    setDraftContent((prev) =>
+                                      prev ? `${prev}\n\n---\n${out}` : out,
+                                    );
+                                  }
+                                }
+                              } finally {
+                                setAiBusyAction(null);
+                              }
+                            }}
+                            className="h-8 gap-1 text-xs"
+                          >
+                            {aiBusyAction === action ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Sparkles className="h-3 w-3 text-primary" />
+                            )}
+                            <span>{label}</span>
+                          </Button>
+                        );
+                      },
+                    )}
+                  </div>
+                )}
 
                 <Button
                   type="button"

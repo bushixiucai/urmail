@@ -77,6 +77,7 @@ import {
   type WeekStartDay,
 } from "./calendar-utils";
 import { CalendarSidebar } from "./calendar-sidebar";
+import { useCalendarSources } from "@/features/workspace/capabilities/calendar-source-client";
 import { CalendarMonthView } from "./calendar-month-view";
 import { CalendarTimeGrid } from "./calendar-time-grid";
 import { CalendarAgendaView } from "./calendar-agenda-view";
@@ -272,7 +273,24 @@ export function WebmailCalendarWorkspace({
     return visibleCalendarIds;
   }, [calendars.length, visibleCalendarIds]);
 
-  const occurrences = useMemo(
+  const calendarSources = useCalendarSources();
+  const externalEventsQuery = useQuery({
+    queryKey: [
+      "external-calendar-events",
+      calendarSources.providers.join(","),
+      range.startISO,
+      range.endISO,
+    ],
+    queryFn: () =>
+      calendarSources.listEvents({
+        startIso: range.startISO,
+        endIso: range.endISO,
+      }),
+    enabled: calendarSources.available,
+    staleTime: 60_000,
+  });
+
+  const nativeOccurrences = useMemo(
     () =>
       expandEventsToOccurrences(
         rawEvents,
@@ -293,6 +311,49 @@ export function WebmailCalendarWorkspace({
       searchInput,
     ],
   );
+
+  const occurrences = useMemo(() => {
+    const extEvents = externalEventsQuery.data ?? [];
+    if (extEvents.length === 0) return nativeOccurrences;
+    const extOccurrences: CalendarOccurrence[] = [];
+    extEvents.forEach((ev, idx) => {
+      const startMs = Date.parse(ev.start_iso);
+      const endMs = Date.parse(ev.end_iso);
+      if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return;
+      extOccurrences.push({
+        key: `ext:${ev.source_id}:${ev.calendar_id}:${ev.id}:${idx}`,
+        event: {
+          id: -(idx + 1),
+          calendar_id: -(idx + 1),
+          uid: ev.id,
+          title: ev.title,
+          description: ev.description ?? "",
+          location: ev.location ?? "",
+          start_at: ev.start_iso,
+          end_at: ev.end_iso,
+          all_day: Boolean(ev.all_day),
+          rrule: "",
+          status: "confirmed",
+        } as unknown as PeopleEvent,
+        recurrenceId: "",
+        isRecurring: false,
+        summary: ev.title,
+        description: ev.description ?? "",
+        location: ev.location ?? "",
+        startsAt: ev.start_iso,
+        endsAt: ev.end_iso,
+        startMs,
+        endMs,
+        allDay: Boolean(ev.all_day),
+        status: "confirmed",
+        calendarId: -(idx + 1),
+        color: "#0284c7",
+      });
+    });
+    return [...nativeOccurrences, ...extOccurrences].sort(
+      (a, b) => a.startMs - b.startMs,
+    );
+  }, [nativeOccurrences, externalEventsQuery.data]);
 
   const eventDateKeys = useMemo(() => {
     const keys = new Set<string>();
