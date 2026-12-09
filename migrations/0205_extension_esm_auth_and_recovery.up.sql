@@ -27,3 +27,17 @@ CREATE TABLE IF NOT EXISTS ops.recovery_mode_state (
 INSERT INTO ops.recovery_mode_state (id, active)
 VALUES (1, FALSE)
 ON CONFLICT (id) DO NOTHING;
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'urmail_platform') THEN
+        GRANT USAGE ON SCHEMA ops TO urmail_platform;
+        GRANT SELECT, INSERT, UPDATE ON ops.recovery_mode_state TO urmail_platform;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'urmail_app') THEN
+        GRANT SELECT, INSERT, UPDATE ON ops.recovery_mode_state TO urmail_app;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'urmail_svc_ops') THEN
+        GRANT SELECT, INSERT, UPDATE ON ops.recovery_mode_state TO urmail_svc_ops;
+    END IF;
+END $$;
