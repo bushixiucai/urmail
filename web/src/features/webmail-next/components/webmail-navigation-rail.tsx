@@ -17,6 +17,7 @@ import {
   Plus,
   X,
   Pencil,
+  Layers,
   type LucideIcon,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
@@ -47,7 +48,10 @@ import {
   ExternalMailAccountsNav,
   type ExternalAccountBundle,
 } from "./external-mail-accounts-nav";
-import type { WebmailMailSourceContribution } from "../extensions/types";
+import {
+  UNIFIED_INBOX_VIEW,
+  type WebmailMailSourceContribution,
+} from "../extensions/types";
 
 function CollapsedTooltip({
   enabled,
@@ -431,6 +435,39 @@ export function WebmailNavigationRail({
 
       <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-3 w-full">
         <nav className="mt-4 space-y-0.5 w-full">
+          {mailSources && mailSources.length > 0 && (
+            <div className="group relative flex items-center">
+              <CollapsedTooltip
+                enabled={isCollapsed}
+                label={t("webmail_next.unified_inbox", {
+                  defaultValue: "Unified Inbox",
+                })}
+              >
+                <Button
+                  data-testid="ext-unified-inbox-btn"
+                  type="button"
+                  variant="ghost"
+                  onClick={() => onSelectFolder(UNIFIED_INBOX_VIEW)}
+                  aria-current={
+                    activeFolder === UNIFIED_INBOX_VIEW ? "page" : undefined
+                  }
+                  className={itemClass(activeFolder === UNIFIED_INBOX_VIEW, false)}
+                  title={t("webmail_next.unified_inbox", {
+                    defaultValue: "Unified Inbox",
+                  })}
+                >
+                  <Layers className="w-4 h-4 shrink-0" />
+                  {!isCollapsed && (
+                    <span className="truncate">
+                      {t("webmail_next.unified_inbox", {
+                        defaultValue: "Unified Inbox",
+                      })}
+                    </span>
+                  )}
+                </Button>
+              </CollapsedTooltip>
+            </div>
+          )}
           {resolved.map((item) => {
             const folder = item.folder;
             if (!folder) return null;

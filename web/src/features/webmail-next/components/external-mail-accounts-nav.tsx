@@ -1,19 +1,28 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  AlertCircle,
+  AlertOctagon,
+  Archive,
+  Bookmark,
   ChevronDown,
   ChevronRight,
+  FileText,
   Folder,
   Inbox,
   MailPlus,
   RefreshCw,
+  Send,
   Settings,
-  AlertCircle,
+  Star,
+  Tag,
+  Trash2,
+  type LucideIcon,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import {
+  parseSourceFolderKey,
   sourceFolderKey,
-  UNIFIED_INBOX_VIEW,
   type MailSourceAccount,
   type MailSourceFolder,
   type WebmailMailSourceContribution,
@@ -24,6 +33,152 @@ export interface ExternalAccountBundle {
   source: WebmailMailSourceContribution;
   account: MailSourceAccount;
   folders: MailSourceFolder[];
+}
+
+interface NormalizedExternalFolder {
+  raw: MailSourceFolder;
+  label: string;
+  icon: LucideIcon;
+  order: number;
+  isCategory: boolean;
+}
+
+const CATEGORY_MAP: Record<string, { key: string; fallback: string }> = {
+  CATEGORY_PERSONAL: {
+    key: "webmail_next.category_personal",
+    fallback: "Personal",
+  },
+  CATEGORY_SOCIAL: {
+    key: "webmail_next.category_social",
+    fallback: "Social",
+  },
+  CATEGORY_PROMOTIONS: {
+    key: "webmail_next.category_promotions",
+    fallback: "Promotions",
+  },
+  CATEGORY_UPDATES: {
+    key: "webmail_next.category_updates",
+    fallback: "Updates",
+  },
+  CATEGORY_FORUMS: {
+    key: "webmail_next.category_forums",
+    fallback: "Forums",
+  },
+};
+
+function normalizeExternalFolder(
+  folder: MailSourceFolder,
+  t: (key: string, opts?: Record<string, unknown>) => string,
+): NormalizedExternalFolder {
+  const su = (folder.specialUse ?? "").toLowerCase();
+  const upper = folder.name.trim().toUpperCase();
+
+  if (CATEGORY_MAP[upper]) {
+    const meta = CATEGORY_MAP[upper];
+    return {
+      raw: folder,
+      label: t(meta.key, { defaultValue: meta.fallback }),
+      icon: Tag,
+      order: 100,
+      isCategory: true,
+    };
+  }
+
+  if (su === "\\inbox" || upper === "INBOX") {
+    return {
+      raw: folder,
+      label: t("webmail_next.inbox", { defaultValue: "Inbox" }),
+      icon: Inbox,
+      order: 1,
+      isCategory: false,
+    };
+  }
+  if (su === "\\drafts" || upper === "DRAFT" || upper === "DRAFTS") {
+    return {
+      raw: folder,
+      label: t("webmail_next.drafts", { defaultValue: "Drafts" }),
+      icon: FileText,
+      order: 2,
+      isCategory: false,
+    };
+  }
+  if (
+    su === "\\sent" ||
+    upper === "SENT" ||
+    upper === "SENT MESSAGES" ||
+    upper === "SENT ITEMS"
+  ) {
+    return {
+      raw: folder,
+      label: t("webmail_next.sent", { defaultValue: "Sent" }),
+      icon: Send,
+      order: 3,
+      isCategory: false,
+    };
+  }
+  if (su === "\\flagged" || upper === "STARRED" || upper === "FLAGGED") {
+    return {
+      raw: folder,
+      label: t("webmail_next.starred", { defaultValue: "Starred" }),
+      icon: Star,
+      order: 4,
+      isCategory: false,
+    };
+  }
+  if (su === "\\important" || upper === "IMPORTANT") {
+    return {
+      raw: folder,
+      label: t("webmail_next.important", { defaultValue: "Important" }),
+      icon: Bookmark,
+      order: 5,
+      isCategory: false,
+    };
+  }
+  if (
+    su === "\\junk" ||
+    upper === "SPAM" ||
+    upper === "JUNK" ||
+    upper === "JUNK EMAIL"
+  ) {
+    return {
+      raw: folder,
+      label: t("webmail_next.junk", { defaultValue: "Junk" }),
+      icon: AlertOctagon,
+      order: 6,
+      isCategory: false,
+    };
+  }
+  if (
+    su === "\\trash" ||
+    upper === "TRASH" ||
+    upper === "DELETED MESSAGES" ||
+    upper === "DELETED ITEMS"
+  ) {
+    return {
+      raw: folder,
+      label: t("webmail_next.trash", { defaultValue: "Trash" }),
+      icon: Trash2,
+      order: 7,
+      isCategory: false,
+    };
+  }
+  if (su === "\\archive" || upper === "ARCHIVE" || upper === "ALL MAIL") {
+    return {
+      raw: folder,
+      label: t("webmail_next.archive", { defaultValue: "Archive" }),
+      icon: Archive,
+      order: 8,
+      isCategory: false,
+    };
+  }
+
+  return {
+    raw: folder,
+    label: folder.name,
+    icon: Folder,
+    order: 50,
+    isCategory: false,
+  };
 }
 
 export function ExternalMailAccountsNav({
@@ -44,8 +199,13 @@ export function ExternalMailAccountsNav({
   const { t } = useTranslation();
   const [bundles, setBundles] = useState<ExternalAccountBundle[]>([]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [categoriesOpen, setCategoriesOpen] = useState<Record<string, boolean>>(
+    {},
+  );
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [switcherScope, setSwitcherScope] = useState<string>("all");
+
+  const activeParsed = parseSourceFolderKey(activeFolder);
 
   const loadAll = async () => {
     if (sources.length === 0) {
@@ -81,7 +241,7 @@ export function ExternalMailAccountsNav({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sources.map((s) => s.id).join(",")]);
 
-  if (sources.length === 0) return null;
+  if (sources.length === 0 || isCollapsed) return null;
 
   const firstProviderId = sources[0]?.id;
   const settingsUrl = firstProviderId
@@ -99,51 +259,53 @@ export function ExternalMailAccountsNav({
     }
   };
 
-  if (isCollapsed) {
-    return (
-      <div className="pt-2 border-t border-[var(--vellum-border)] flex flex-col items-center gap-1">
-        <button
-          type="button"
-          data-testid="ext-unified-inbox-btn"
-          onClick={() => onSelectFolder(UNIFIED_INBOX_VIEW)}
-          title={t("webmail_next.unified_inbox", {
-            defaultValue: "Unified Inbox",
-          })}
-          className={cn(
-            "w-9 h-9 rounded-lg flex items-center justify-center transition-colors",
-            activeFolder === UNIFIED_INBOX_VIEW
-              ? "bg-[var(--vellum-row-active)] text-[var(--brand-primary)]"
-              : "text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]",
-          )}
-        >
-          <Inbox className="w-4 h-4" />
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div
       data-testid="external-mail-accounts-nav"
       data-ext-mail-accounts={layoutStyle}
-      className="pt-2 mt-2 border-t border-[var(--vellum-border)] space-y-1.5"
+      className="pt-4 mt-4 border-t border-[var(--vellum-border-subtle)] space-y-1.5"
     >
-      <button
-        type="button"
-        data-testid="ext-unified-inbox-btn"
-        onClick={() => onSelectFolder(UNIFIED_INBOX_VIEW)}
-        className={cn(
-          "w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors",
-          activeFolder === UNIFIED_INBOX_VIEW
-            ? "bg-[var(--vellum-row-active)] text-[var(--brand-primary)]"
-            : "text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]",
-        )}
-      >
-        <Inbox className="w-3.5 h-3.5 shrink-0" />
-        <span className="truncate flex-1 text-left">
-          {t("webmail_next.unified_inbox", { defaultValue: "Unified Inbox" })}
+      <div className="flex items-center justify-between px-3 py-1">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--vellum-ink-secondary)]">
+          {t("webmail_next.external_accounts", {
+            defaultValue: "External Accounts",
+          })}
         </span>
-      </button>
+        <Link
+          to={settingsUrl}
+          data-testid="ext-manage-accounts-link"
+          title={
+            bundles.length === 0
+              ? t("webmail_next.connect_external_mail", {
+                  defaultValue: "Connect External Mail",
+                })
+              : t("webmail_next.manage_external_accounts", {
+                  defaultValue: "Manage External Accounts",
+                })
+          }
+          className="p-1 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] transition-colors"
+        >
+          {bundles.length === 0 ? (
+            <MailPlus className="w-3.5 h-3.5" />
+          ) : (
+            <Settings className="w-3.5 h-3.5" />
+          )}
+        </Link>
+      </div>
+
+      {bundles.length === 0 && (
+        <Link
+          to={settingsUrl}
+          className="flex items-center gap-2 px-3 py-1.5 rounded-md text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] transition-colors"
+        >
+          <MailPlus className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">
+            {t("webmail_next.connect_external_mail", {
+              defaultValue: "Connect External Mail",
+            })}
+          </span>
+        </Link>
+      )}
 
       {layoutStyle === "switcher" && bundles.length > 0 && (
         <div className="px-1">
@@ -176,15 +338,70 @@ export function ExternalMailAccountsNav({
             : true,
         )
         .map((bundle) => {
+          const ownsActive =
+            activeParsed?.sourceId === bundle.source.id &&
+            activeParsed?.accountId === bundle.account.id;
           const isOpen =
-            layoutStyle === "switcher" || (expanded[bundle.account.id] ?? true);
+            layoutStyle === "switcher" ||
+            (expanded[bundle.account.id] ?? ownsActive);
           const isSyncing = syncingId === bundle.account.id;
+
+          const inboxUnread =
+            bundle.folders.find(
+              (f) =>
+                f.specialUse?.toLowerCase() === "\\inbox" ||
+                f.name.trim().toUpperCase() === "INBOX",
+            )?.unreadCount ?? 0;
+
+          const normalized = bundle.folders
+            .map((f) => normalizeExternalFolder(f, t))
+            .sort((a, b) =>
+              a.order !== b.order
+                ? a.order - b.order
+                : a.label.localeCompare(b.label),
+            );
+          const primaryFolders = normalized.filter((f) => !f.isCategory);
+          const categoryFolders = normalized.filter((f) => f.isCategory);
+          const isCatOpen = categoriesOpen[bundle.account.id] ?? false;
+
+          const renderFolderBtn = (item: NormalizedExternalFolder) => {
+            const fKey = sourceFolderKey(
+              bundle.source.id,
+              bundle.account.id,
+              item.raw.id,
+            );
+            const isActive = activeFolder === fKey;
+            const Icon = item.icon;
+            return (
+              <button
+                key={fKey}
+                type="button"
+                data-testid={`ext-folder-${bundle.account.id}-${item.raw.id}`}
+                onClick={() => onSelectFolder(fKey)}
+                className={cn(
+                  "w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs transition-colors",
+                  isActive
+                    ? "bg-[var(--vellum-row-active)] text-[var(--vellum-ink)] font-medium"
+                    : "text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]",
+                )}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate flex-1 text-left">{item.label}</span>
+                {item.raw.unreadCount > 0 && (
+                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--vellum-brand-soft)] text-[var(--brand-primary)] tabular-nums">
+                    {item.raw.unreadCount}
+                  </span>
+                )}
+              </button>
+            );
+          };
+
           return (
             <div
               key={`${bundle.source.id}:${bundle.account.id}`}
               className="space-y-0.5"
             >
-              <div className="flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[var(--vellum-ink-secondary)]">
+              <div className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-[var(--vellum-ink)] rounded-md hover:bg-[var(--vellum-row-hover)]">
                 <button
                   type="button"
                   onClick={() =>
@@ -193,22 +410,27 @@ export function ExternalMailAccountsNav({
                       [bundle.account.id]: !isOpen,
                     }))
                   }
-                  className="flex items-center gap-1 flex-1 min-w-0 text-left hover:text-[var(--vellum-ink)]"
+                  className="flex items-center gap-1.5 flex-1 min-w-0 text-left"
                 >
                   {isOpen ? (
-                    <ChevronDown className="w-3 h-3 shrink-0" />
+                    <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[var(--vellum-ink-secondary)]" />
                   ) : (
-                    <ChevronRight className="w-3 h-3 shrink-0" />
+                    <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[var(--vellum-ink-secondary)]" />
                   )}
                   <span className="truncate">{bundle.account.email}</span>
                 </button>
+                {!isOpen && inboxUnread > 0 && (
+                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)] tabular-nums">
+                    {inboxUnread}
+                  </span>
+                )}
                 {bundle.account.authStatus !== "ok" && (
                   <span
                     title={
                       bundle.account.lastError || bundle.account.authStatus
                     }
                   >
-                    <AlertCircle className="w-3 h-3 text-amber-500 shrink-0" />
+                    <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                   </span>
                 )}
                 {bundle.source.syncAccount && (
@@ -219,7 +441,7 @@ export function ExternalMailAccountsNav({
                     title={t("webmail_next.sync_account", {
                       defaultValue: "Sync",
                     })}
-                    className="p-0.5 rounded hover:bg-[var(--vellum-row-hover)]"
+                    className="p-0.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
                   >
                     <RefreshCw
                       className={cn("w-3 h-3", isSyncing && "animate-spin")}
@@ -230,64 +452,42 @@ export function ExternalMailAccountsNav({
 
               {isOpen && (
                 <div className="pl-3 space-y-0.5">
-                  {bundle.folders.map((folder) => {
-                    const fKey = sourceFolderKey(
-                      bundle.source.id,
-                      bundle.account.id,
-                      folder.id,
-                    );
-                    const isActive = activeFolder === fKey;
-                    return (
+                  {primaryFolders.map(renderFolderBtn)}
+                  {categoryFolders.length > 0 && (
+                    <div className="pt-0.5">
                       <button
-                        key={fKey}
                         type="button"
-                        data-testid={`ext-folder-${bundle.account.id}-${folder.id}`}
-                        onClick={() => onSelectFolder(fKey)}
-                        className={cn(
-                          "w-full flex items-center gap-2 px-2 py-1 rounded-md text-xs transition-colors",
-                          isActive
-                            ? "bg-[var(--vellum-row-active)] text-[var(--brand-primary)] font-medium"
-                            : "text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]",
-                        )}
+                        onClick={() =>
+                          setCategoriesOpen((prev) => ({
+                            ...prev,
+                            [bundle.account.id]: !isCatOpen,
+                          }))
+                        }
+                        className="w-full flex items-center gap-2 px-2.5 py-1 rounded-md text-[11px] font-medium text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
                       >
-                        <Folder className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate flex-1 text-left">
-                          {folder.name}
-                        </span>
-                        {folder.unreadCount > 0 && (
-                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--vellum-brand-soft)] text-[var(--brand-primary)]">
-                            {folder.unreadCount}
-                          </span>
+                        {isCatOpen ? (
+                          <ChevronDown className="w-3 h-3 shrink-0" />
+                        ) : (
+                          <ChevronRight className="w-3 h-3 shrink-0" />
                         )}
+                        <span>
+                          {t("webmail_next.folder_categories", {
+                            defaultValue: "Categories",
+                          })}
+                        </span>
                       </button>
-                    );
-                  })}
+                      {isCatOpen && (
+                        <div className="pl-3 space-y-0.5">
+                          {categoryFolders.map(renderFolderBtn)}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
           );
         })}
-
-      <Link
-        to={settingsUrl}
-        data-testid="ext-manage-accounts-link"
-        className="flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] transition-colors"
-      >
-        {bundles.length === 0 ? (
-          <MailPlus className="w-3.5 h-3.5 shrink-0" />
-        ) : (
-          <Settings className="w-3.5 h-3.5 shrink-0" />
-        )}
-        <span className="truncate">
-          {bundles.length === 0
-            ? t("webmail_next.connect_external_mail", {
-                defaultValue: "Connect External Mail",
-              })
-            : t("webmail_next.manage_external_accounts", {
-                defaultValue: "Manage External Accounts",
-              })}
-        </span>
-      </Link>
     </div>
   );
 }

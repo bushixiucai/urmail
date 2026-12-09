@@ -6245,5 +6245,13 @@
   "workspace.notes.ai_expand": "AI 扩写",
   "workspace.tasks.ai_breakdown": "AI 拆解",
   "workspace.contacts.tab_external": "外部联系人",
-  "workspace.contacts.empty_external": "暂无外部联系人。"
+  "workspace.contacts.empty_external": "暂无外部联系人。",
+  "webmail_next.external_accounts": "外部邮箱",
+  "webmail_next.important": "重要邮件",
+  "webmail_next.folder_categories": "智能分类",
+  "webmail_next.category_forums": "论坛",
+  "webmail_next.category_updates": "动态",
+  "webmail_next.category_personal": "个人",
+  "webmail_next.category_promotions": "推广",
+  "webmail_next.category_social": "社交"
 }

@@ -6245,5 +6245,13 @@
   "workspace.notes.ai_expand": "Expand",
   "workspace.tasks.ai_breakdown": "AI Breakdown",
   "workspace.contacts.tab_external": "External",
-  "workspace.contacts.empty_external": "No external contacts found."
+  "workspace.contacts.empty_external": "No external contacts found.",
+  "webmail_next.external_accounts": "External Accounts",
+  "webmail_next.important": "Important",
+  "webmail_next.folder_categories": "Categories",
+  "webmail_next.category_forums": "Forums",
+  "webmail_next.category_updates": "Updates",
+  "webmail_next.category_personal": "Personal",
+  "webmail_next.category_promotions": "Promotions",
+  "webmail_next.category_social": "Social"
 }
