@@ -4,6 +4,8 @@
 package catalog
 
 import (
+	"bytes"
+	"encoding/json"
 	"slices"
 	"time"
 
@@ -35,6 +37,12 @@ type LocalizedMeta struct {
 	Readme      string `json:"readme,omitempty"`
 }
 
+// CatalogI18nConfig declares textdomain i18n metadata for v4/v2 extensions in catalog indexes.
+type CatalogI18nConfig struct { //nolint:revive // exported name matches catalog contract
+	Textdomain string `json:"textdomain,omitempty"`
+	LocalesDir string `json:"locales_dir,omitempty"`
+}
+
 // CatalogItem describes a plugin or theme entry in a catalog index.
 type CatalogItem struct { //nolint:revive // exported name required by catalog contract
 	ID          string                   `json:"id"`
@@ -44,7 +52,77 @@ type CatalogItem struct { //nolint:revive // exported name required by catalog c
 	Publisher   string                   `json:"publisher"`
 	Description string                   `json:"description,omitempty"`
 	I18n        map[string]LocalizedMeta `json:"i18n,omitempty"`
+	I18nConfig  *CatalogI18nConfig       `json:"-"`
 	Releases    []ReleaseEntry           `json:"releases,omitempty"`
+}
+
+// UnmarshalJSON decodes a CatalogItem, supporting both locale->LocalizedMeta maps and
+// v4/v2 {"textdomain": "...", "locales_dir": "..."} i18n objects (or mixed fields).
+func (c *CatalogItem) UnmarshalJSON(data []byte) error {
+	type alias struct {
+		ID          string          `json:"id"`
+		Name        string          `json:"name"`
+		Kind        string          `json:"kind"`
+		ThemeType   string          `json:"theme_type,omitempty"`
+		Publisher   string          `json:"publisher"`
+		Description string          `json:"description,omitempty"`
+		I18n        json.RawMessage `json:"i18n,omitempty"`
+		Releases    []ReleaseEntry  `json:"releases,omitempty"`
+	}
+	var a alias
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	c.ID = a.ID
+	c.Name = a.Name
+	c.Kind = a.Kind
+	c.ThemeType = a.ThemeType
+	c.Publisher = a.Publisher
+	c.Description = a.Description
+	c.Releases = a.Releases
+	c.I18n = nil
+	c.I18nConfig = nil
+
+	trimmed := bytes.TrimSpace(a.I18n)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+
+	var rawMap map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &rawMap); err != nil {
+		return err
+	}
+	for k, v := range rawMap {
+		vt := bytes.TrimSpace(v)
+		if len(vt) == 0 || bytes.Equal(vt, []byte("null")) {
+			continue
+		}
+		if vt[0] == '"' {
+			var s string
+			if err := json.Unmarshal(vt, &s); err != nil {
+				return err
+			}
+			if c.I18nConfig == nil {
+				c.I18nConfig = &CatalogI18nConfig{}
+			}
+			switch k {
+			case "textdomain":
+				c.I18nConfig.Textdomain = s
+			case "locales_dir":
+				c.I18nConfig.LocalesDir = s
+			}
+			continue
+		}
+		var meta LocalizedMeta
+		if err := json.Unmarshal(vt, &meta); err != nil {
+			return err
+		}
+		if c.I18n == nil {
+			c.I18n = make(map[string]LocalizedMeta)
+		}
+		c.I18n[k] = meta
+	}
+	return nil
 }
 
 // ReleaseEntry describes a single versioned release of a catalog item.
@@ -81,6 +159,7 @@ func (r ReleaseEntry) PermissionSnapshot() contracts.PermissionSnapshot {
 type CatalogCompatibility struct { //nolint:revive // exported name required by catalog contract
 	HostABI       string `json:"host_abi,omitempty"`
 	HostAPI       string `json:"host_api,omitempty"`
+	CoreSDK       string `json:"core_sdk,omitempty"`
 	WebmailAPI    string `json:"webmail_api,omitempty"`
 	ThemeSDK      string `json:"theme_sdk,omitempty"`
 	UrmailVersion string `json:"urmail_version,omitempty"`

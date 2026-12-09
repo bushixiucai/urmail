@@ -556,3 +556,87 @@ func TestService_NewServiceCheckRedirect(t *testing.T) {
 		}
 	}
 }
+
+func TestIndexDecodeSupportsTextdomainAndLocalizedMeta(t *testing.T) {
+	raw := []byte(`{
+		"schema_version": 1,
+		"generated_at": "2026-12-09T15:00:00Z",
+		"publisher": "urmail-official",
+		"plugins": [
+			{
+				"id": "external-mail",
+				"name": "External Mail",
+				"kind": "plugin",
+				"publisher": "urmail-official",
+				"i18n": {
+					"textdomain": "plugin:external-mail",
+					"locales_dir": "i18n"
+				},
+				"releases": [
+					{
+						"version": "3.0.0",
+						"digest": "sha256:abc",
+						"published_at": "2026-12-09T15:00:00Z",
+						"compatibility": {
+							"host_abi": "^2.0.0",
+							"host_api": "^1.0.0",
+							"core_sdk": "^2.0.0"
+						}
+					}
+				]
+			},
+			{
+				"id": "legacy-plugin",
+				"name": "Legacy",
+				"kind": "plugin",
+				"publisher": "urmail-official",
+				"i18n": {
+					"zh-CN": {"name": "旧插件", "description": "描述"}
+				}
+			}
+		],
+		"themes": [
+			{
+				"id": "frost",
+				"name": "Frost",
+				"kind": "theme",
+				"publisher": "urmail-official",
+				"i18n": {
+					"textdomain": "theme:frost",
+					"locales_dir": "i18n"
+				},
+				"releases": [
+					{
+						"version": "3.0.0",
+						"digest": "sha256:def",
+						"published_at": "2026-12-09T15:00:00Z",
+						"compatibility": {
+							"core_sdk": "^2.0.0",
+							"urmail_version": "*"
+						}
+					}
+				]
+			}
+		]
+	}`)
+
+	var idx Index
+	if err := json.Unmarshal(raw, &idx); err != nil {
+		t.Fatalf("unmarshal catalog index: %v", err)
+	}
+	if len(idx.Plugins) != 2 || len(idx.Themes) != 1 {
+		t.Fatalf("unexpected counts: plugins=%d themes=%d", len(idx.Plugins), len(idx.Themes))
+	}
+	if idx.Plugins[0].I18nConfig == nil || idx.Plugins[0].I18nConfig.Textdomain != "plugin:external-mail" || idx.Plugins[0].I18nConfig.LocalesDir != "i18n" {
+		t.Fatalf("unexpected v4 plugin i18n config: %+v", idx.Plugins[0].I18nConfig)
+	}
+	if idx.Plugins[1].I18n["zh-CN"].Name != "旧插件" {
+		t.Fatalf("unexpected legacy localized meta: %+v", idx.Plugins[1].I18n)
+	}
+	if idx.Themes[0].I18nConfig == nil || idx.Themes[0].I18nConfig.Textdomain != "theme:frost" {
+		t.Fatalf("unexpected v2 theme i18n config: %+v", idx.Themes[0].I18nConfig)
+	}
+	if idx.Plugins[0].Releases[0].Compatibility == nil || idx.Plugins[0].Releases[0].Compatibility.CoreSDK != "^2.0.0" {
+		t.Fatalf("expected core_sdk preserved on release compatibility: %+v", idx.Plugins[0].Releases[0].Compatibility)
+	}
+}

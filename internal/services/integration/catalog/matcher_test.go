@@ -178,3 +178,43 @@ func TestScanLocalBundledDir(t *testing.T) {
 		t.Fatalf("unexpected release entry: %+v", rel)
 	}
 }
+
+func TestIsReleaseCompatibleCoreSDKV4AndV2(t *testing.T) {
+	core := contracts.CurrentCoreContracts("1.2.0")
+	themeRel := ReleaseEntry{
+		Version: "3.0.0",
+		Compatibility: &CatalogCompatibility{
+			CoreSDK:       "^2.0.0",
+			UrmailVersion: "*",
+		},
+	}
+	if !IsReleaseCompatible(KindTheme, "", themeRel, core) {
+		t.Fatal("expected Theme Manifest v2 release with core_sdk ^2.0.0 to be compatible")
+	}
+
+	pluginRel := ReleaseEntry{
+		Version: "3.0.0",
+		Compatibility: &CatalogCompatibility{
+			HostABI:       "^2.0.0",
+			HostAPI:       "^1.0.0",
+			CoreSDK:       "^2.0.0",
+			UrmailVersion: ">=1.0.0 <2.0.0",
+		},
+	}
+	if !IsReleaseCompatible(KindPlugin, "", pluginRel, core) {
+		t.Fatal("expected Plugin Manifest v4 release with core_sdk ^2.0.0 to be compatible")
+	}
+
+	badCoreSDK := ReleaseEntry{
+		Version: "4.0.0",
+		Compatibility: &CatalogCompatibility{
+			HostABI:       "^2.0.0",
+			HostAPI:       "^1.0.0",
+			CoreSDK:       "^9.0.0",
+			UrmailVersion: ">=1.0.0 <2.0.0",
+		},
+	}
+	if IsReleaseCompatible(KindPlugin, "", badCoreSDK, core) {
+		t.Fatal("expected incompatible core_sdk ^9.0.0 to be rejected")
+	}
+}
