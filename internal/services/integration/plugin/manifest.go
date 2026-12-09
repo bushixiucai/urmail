@@ -172,8 +172,11 @@ type HomeWidgetManifest struct {
 	ID             string          `json:"id"`
 	TitleKey       string          `json:"title_key"`
 	Icon           string          `json:"icon,omitempty"`
+	Slot           string          `json:"slot,omitempty"`
 	Size           string          `json:"size,omitempty"`
 	Kind           string          `json:"kind,omitempty"`
+	Frameless      bool            `json:"frameless,omitempty"`
+	Height         int             `json:"height,omitempty"`
 	RPCPath        string          `json:"rpc_path,omitempty"`
 	IframeURL      string          `json:"iframe_url,omitempty"`
 	Path           string          `json:"path,omitempty"`
@@ -356,6 +359,14 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		}
 		if strings.TrimSpace(hw.TitleKey) == "" {
 			return Manifest{}, fmt.Errorf("%w: home_widgets[%d] title_key is required", ErrInvalidManifest, i)
+		}
+		switch hw.Slot {
+		case "", "overview", "kpi":
+		default:
+			return Manifest{}, fmt.Errorf("%w: home_widgets[%d] invalid slot %q", ErrInvalidManifest, i, hw.Slot)
+		}
+		if hw.Height != 0 && (hw.Height < 80 || hw.Height > 1200) {
+			return Manifest{}, fmt.Errorf("%w: home_widgets[%d] height %d must be between 80 and 1200", ErrInvalidManifest, i, hw.Height)
 		}
 		switch hw.Kind {
 		case "", "declarative", "iframe":

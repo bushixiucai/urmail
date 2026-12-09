@@ -369,14 +369,24 @@ describe("WorkspaceHomePage", () => {
     );
   });
 
-  it("renders upcoming schedule, recent notes, and workspace apps", async () => {
+  it("renders upcoming schedule and recent notes in masonry overview without bottom apps or admin console cards", async () => {
+    authMock.value = {
+      ...authMock.value,
+      isAdmin: true,
+      admin: { is_super_admin: true },
+    };
     renderHome();
 
     await waitFor(() => {
       expect(screen.getByTestId("schedule-event-item-11")).toBeTruthy();
       expect(screen.getByTestId("recent-note-item-21")).toBeTruthy();
-      expect(screen.getByTestId("workspace-app-item-urmail-ai")).toBeTruthy();
     });
+
+    expect(screen.getByTestId("home-kpi-widgets-grid")).toBeTruthy();
+    expect(screen.getByTestId("home-widgets-grid")).toBeTruthy();
+    expect(screen.queryByTestId("section-apps")).toBeNull();
+    expect(screen.queryByTestId("section-admin-console")).toBeNull();
+    expect(screen.queryByTestId("workspace-app-item-urmail-ai")).toBeNull();
 
     expect(screen.getByTestId("schedule-event-item-11").textContent).toContain(
       "Design Sync",
@@ -393,33 +403,6 @@ describe("WorkspaceHomePage", () => {
     expect(screen.getByTestId("recent-note-item-21").getAttribute("href")).toBe(
       "/workspace/notes?space=5&note=21",
     );
-    expect(
-      screen.getByTestId("workspace-app-item-urmail-ai").getAttribute("href"),
-    ).toBe("/workspace/apps/urmail-ai");
-  });
-
-  it("renders admin console card only when isAdmin is true", async () => {
-    const { unmount } = renderHome();
-    await waitFor(() => {
-      expect(screen.getByTestId("kpi-unread-mail")).toBeTruthy();
-    });
-    expect(screen.queryByTestId("section-admin-console")).toBeNull();
-    unmount();
-
-    authMock.value = {
-      ...authMock.value,
-      isAdmin: true,
-      admin: { is_super_admin: true },
-    };
-    renderHome();
-    await waitFor(() => {
-      expect(screen.getByTestId("section-admin-console")).toBeTruthy();
-    });
-    expect(
-      screen
-        .getByTestId("section-admin-console")
-        .querySelector('a[href="/console"]'),
-    ).toBeTruthy();
   });
 
   it("isolates partial API failures with retry UI while keeping other sections intact", async () => {

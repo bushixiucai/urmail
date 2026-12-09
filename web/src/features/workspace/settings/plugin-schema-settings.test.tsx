@@ -338,4 +338,77 @@ describe("PluginSchemaSettings", () => {
       );
     });
   });
+
+  it("renders telegram_username and telegram_chat_id in status links and sends action body", async () => {
+    mocks.mailboxRequest.mockImplementation(async (url: string) => {
+      if (url === "/api/v1/mailbox/plugins/telegram-bot/rpc/preferences") {
+        return { provider: "openai" };
+      }
+      if (url === "/api/v1/mailbox/plugins/telegram-bot/rpc/status") {
+        return {
+          configured: true,
+          bot_username: "urmail_email_bot",
+          links: [
+            {
+              id: 1,
+              telegram_username: "tigerton_lee",
+              telegram_chat_id: 5131924767,
+            },
+          ],
+        };
+      }
+      if (url === "/api/v1/mailbox/plugins/telegram-bot/rpc/consent") {
+        return { ok: true };
+      }
+      return {};
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <PluginSchemaSettings
+          pluginId="telegram-bot"
+          schema={{
+            type: "object",
+            "x-endpoint": "/preferences",
+            "x-status-endpoint": "/status",
+            "x-actions": [
+              {
+                id: "allow_cloud_ai",
+                label: "Allow Cloud AI",
+                rpc_path: "/consent",
+                method: "POST",
+                body: { allow_cloud: true },
+              },
+            ],
+            properties: {
+              provider: {
+                type: "string",
+                title: "Provider",
+                enum: ["openai", "ollama"],
+                "x-enum-labels": { openai: "OpenAI / Compatible", ollama: "Ollama" },
+              },
+            },
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("@tigerton_lee")).toBeTruthy();
+    expect(screen.getByText("Chat ID: 5131924767")).toBeTruthy();
+    expect(screen.getByText("OpenAI / Compatible")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("plugin-schema-action-allow_cloud_ai"));
+    await waitFor(() => {
+      expect(mocks.mailboxRequest).toHaveBeenCalledWith(
+        "/api/v1/mailbox/plugins/telegram-bot/rpc/consent",
+        expect.objectContaining({
+          method: "POST",
+          body: { allow_cloud: true },
+        }),
+      );
+    });
+  });
 });

@@ -53,6 +53,7 @@ export interface SchemaActionDef {
   rpc_path?: string;
   path?: string;
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  body?: Record<string, unknown>;
   variant?: "default" | "secondary" | "outline" | "destructive" | "ghost";
   refresh?: boolean;
 }
@@ -75,8 +76,12 @@ interface SchemaPropertyDef {
   title_key?: string;
   description?: string;
   description_key?: string;
+  placeholder?: string;
+  placeholder_key?: string;
   default?: unknown;
   enum?: string[];
+  "x-enum-labels"?: Record<string, string>;
+  "x-enum-label-keys"?: Record<string, string>;
   format?: string;
   readOnly?: boolean;
   "x-visible-when"?: VisibleWhenRule | VisibleWhenRule[];
@@ -102,9 +107,14 @@ interface ActionResultState {
 interface PluginStatusLinkItem {
   id?: string | number;
   chat_id?: string | number;
+  telegram_chat_id?: string | number;
+  external_chat_id?: string | number;
   username?: string;
+  telegram_username?: string;
+  external_username?: string;
   label?: string;
   name?: string;
+  display_name?: string;
 }
 
 interface PluginStatusPayload {
@@ -488,7 +498,7 @@ export function PluginSchemaSettings({
           rpcUrl,
           {
             method: actionMethod,
-            body: actionMethod === "GET" ? undefined : formValues,
+            body: actionMethod === "GET" ? undefined : (action.body ?? formValues),
           },
         );
         const payload = res && typeof res === "object" ? res : {};
@@ -758,11 +768,21 @@ export function PluginSchemaSettings({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {prop.enum.map((opt) => (
-                <SelectItem key={toSelectValue(opt)} value={toSelectValue(opt)}>
-                  {opt || "—"}
-                </SelectItem>
-              ))}
+              {prop.enum.map((opt) => {
+                const labelKey = prop["x-enum-label-keys"]?.[opt];
+                const rawLabel = prop["x-enum-labels"]?.[opt] ?? (opt || "—");
+                const optLabel = labelKey
+                  ? String(t(labelKey, { defaultValue: rawLabel }))
+                  : rawLabel;
+                return (
+                  <SelectItem
+                    key={toSelectValue(opt)}
+                    value={toSelectValue(opt)}
+                  >
+                    {optLabel}
+                  </SelectItem>
+                );
+              })}
             </SelectContent>
           </Select>
           {fieldDesc && (
@@ -790,6 +810,15 @@ export function PluginSchemaSettings({
           id={fieldId}
           type={inputType}
           readOnly={Boolean(prop.readOnly)}
+          placeholder={
+            prop.placeholder_key
+              ? String(
+                  t(prop.placeholder_key, {
+                    defaultValue: prop.placeholder ?? "",
+                  }),
+                ) || undefined
+              : prop.placeholder
+          }
           value={
             currentVal === undefined || currentVal === null
               ? ""
@@ -969,20 +998,34 @@ export function PluginSchemaSettings({
             <CardContent className="space-y-2 pt-0">
               <ul className="divide-y divide-border rounded-md border border-border">
                 {statusLinks.map((link, idx) => {
-                  const rawId = link.id ?? link.chat_id;
+                  const rawId =
+                    link.id ??
+                    link.chat_id ??
+                    link.telegram_chat_id ??
+                    link.external_chat_id;
                   const linkId =
                     rawId !== undefined && rawId !== null ? String(rawId) : "";
+                  const rawUsername =
+                    link.username ??
+                    link.telegram_username ??
+                    link.external_username;
                   const username =
-                    typeof link.username === "string" && link.username.trim()
-                      ? `@${link.username.trim().replace(/^@/, "")}`
+                    typeof rawUsername === "string" && rawUsername.trim()
+                      ? `@${rawUsername.trim().replace(/^@/, "")}`
                       : "";
+                  const rawChatId =
+                    link.chat_id ??
+                    link.telegram_chat_id ??
+                    link.external_chat_id;
                   const chatId =
-                    link.chat_id !== undefined && link.chat_id !== null
-                      ? String(link.chat_id)
+                    rawChatId !== undefined && rawChatId !== null
+                      ? String(rawChatId)
                       : "";
                   const displayLabel =
                     username ||
                     (typeof link.label === "string" && link.label.trim()) ||
+                    (typeof link.display_name === "string" &&
+                      link.display_name.trim()) ||
                     (typeof link.name === "string" && link.name.trim()) ||
                     (chatId ? `Chat ID: ${chatId}` : linkId || `#${idx + 1}`);
 
@@ -997,7 +1040,7 @@ export function PluginSchemaSettings({
                         </div>
                         {username && chatId && (
                           <div className="truncate font-mono text-xs text-muted-foreground">
-                            {chatId}
+                            Chat ID: {chatId}
                           </div>
                         )}
                       </div>

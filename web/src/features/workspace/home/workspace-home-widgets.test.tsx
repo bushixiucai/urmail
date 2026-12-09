@@ -132,11 +132,12 @@ describe("WorkspaceHomeWidgets", () => {
     expect(frame.getAttribute("data-borderless")).toBe("true");
 
     fireEvent.click(screen.getByTestId("customize-home-widgets-btn"));
-    expect(screen.getByTestId("customize-home-widgets-popover")).toBeTruthy();
+    expect(screen.getByTestId("home-widgets-edit-bar")).toBeTruthy();
 
     fireEvent.click(
-      screen.getByTestId("widget-toggle-plugin:ai-assistant:mini-panel"),
+      screen.getByTestId("widget-hide-plugin:ai-assistant:mini-panel"),
     );
+    fireEvent.click(screen.getByTestId("save-home-widgets-btn"));
 
     await waitFor(() => {
       expect(mockMailboxRequest).toHaveBeenCalledWith(
@@ -252,7 +253,7 @@ describe("WorkspaceHomeWidgets", () => {
     ).toBeNull();
   });
 
-  it("merges core + plugin widgets, supports size toggle, config_schema form, and reset layout", async () => {
+  it("merges core + plugin widgets in masonry columns, supports config_schema form, kpi slot, and reset layout", async () => {
     mockMailboxRequest.mockImplementation(
       async (url: string, init?: { method?: string; body?: unknown }) => {
         if (url === "/api/v1/mailbox/preferences/appearance") {
@@ -264,6 +265,9 @@ describe("WorkspaceHomeWidgets", () => {
         if (url.startsWith("/api/v1/mailbox/plugins/ai-assistant/rpc/widgets/digest")) {
           return { title: "Morning Digest", value: 7 };
         }
+        if (url.startsWith("/api/v1/mailbox/plugins/ai-assistant/rpc/widgets/kpi")) {
+          return { title: "AI Quota", value: "12/30" };
+        }
         return {};
       },
     );
@@ -271,6 +275,13 @@ describe("WorkspaceHomeWidgets", () => {
     renderWithProviders(
       <WorkspaceHomeWidgets
         coreWidgets={[
+          {
+            id: "core:kpi-unread",
+            titleKey: "Unread",
+            slot: "kpi",
+            defaultSize: "1x1",
+            render: () => <div data-testid="core-kpi-card">4</div>,
+          },
           {
             id: "core:unread-mail",
             titleKey: "Recent Mail",
@@ -302,6 +313,13 @@ describe("WorkspaceHomeWidgets", () => {
                   },
                 },
               },
+              {
+                id: "ai-kpi",
+                title_key: "AI Quota",
+                slot: "kpi",
+                kind: "declarative",
+                rpc_path: "/widgets/kpi",
+              },
             ],
           },
         ]}
@@ -310,30 +328,18 @@ describe("WorkspaceHomeWidgets", () => {
     );
 
     await waitFor(() => {
+      expect(screen.getByTestId("core-kpi-card").textContent).toBe("4");
       expect(screen.getByTestId("core-mail-card").textContent).toBe("limit:5");
       expect(screen.getByText("Morning Digest")).toBeTruthy();
+      expect(screen.getByText("12/30")).toBeTruthy();
     });
+
+    // Masonry columns & KPI grid are both rendered, and size toggle is removed
+    expect(screen.getByTestId("home-kpi-widgets-grid")).toBeTruthy();
+    expect(screen.getByTestId("home-widgets-col-0")).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("customize-home-widgets-btn"));
-
-    // Toggle core widget size from 2x1 to 1x1
-    fireEvent.click(screen.getByTestId("widget-size-toggle-core:unread-mail"));
-    await waitFor(() => {
-      expect(mockMailboxRequest).toHaveBeenCalledWith(
-        "/api/v1/mailbox/preferences/appearance",
-        expect.objectContaining({
-          method: "PATCH",
-          body: expect.objectContaining({
-            home_widgets: expect.arrayContaining([
-              expect.objectContaining({
-                id: "core:unread-mail",
-                size: "1x1",
-              }),
-            ]),
-          }),
-        }),
-      );
-    });
+    expect(screen.queryByTestId("widget-size-toggle-core:unread-mail")).toBeNull();
 
     // Open plugin widget config form and save config
     fireEvent.click(
@@ -358,8 +364,9 @@ describe("WorkspaceHomeWidgets", () => {
       ).toBeNull();
     });
 
-    // Reset layout
+    // Reset layout & Done
     fireEvent.click(screen.getByTestId("reset-home-widgets-btn"));
+    fireEvent.click(screen.getByTestId("save-home-widgets-btn"));
     await waitFor(() => {
       expect(mockMailboxRequest).toHaveBeenCalledWith(
         "/api/v1/mailbox/preferences/appearance",

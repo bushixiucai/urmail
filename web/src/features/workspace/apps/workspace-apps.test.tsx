@@ -755,4 +755,27 @@ describe("isSettingsOnlyWorkspaceApp & role separation", () => {
       expect(screen.getByTestId("redirected-settings")).toBeTruthy();
     });
   });
+
+  it("renders built-in workspace apps section with open and pin actions", async () => {
+    mocks.mailboxRequest.mockResolvedValue({ apps: [] });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/workspace/apps"]}>
+          <WorkspaceAppsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByTestId("workspace-builtin-apps-section")).toBeTruthy();
+    expect(screen.getByTestId("workspace-plugin-apps-section")).toBeTruthy();
+    for (const id of ["mail", "calendar", "contacts", "tasks", "notes"]) {
+      expect(screen.getByTestId(`workspace-builtin-app-card-${id}`)).toBeTruthy();
+      expect(screen.getByTestId(`workspace-builtin-pin-${id}`)).toBeTruthy();
+      expect(screen.getByTestId(`workspace-builtin-open-${id}`)).toBeTruthy();
+    }
+  });
 });

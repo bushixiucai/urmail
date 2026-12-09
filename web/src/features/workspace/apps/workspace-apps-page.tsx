@@ -5,8 +5,15 @@ import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   Blocks,
+  BookUser,
+  Calendar,
   CheckCircle2,
+  CheckSquare,
   ExternalLink,
+  FileText,
+  Mail,
+  Pin,
+  PinOff,
   RefreshCw,
   Settings,
   ShieldAlert,
@@ -46,13 +53,17 @@ import {
   WorkspaceAppFrame,
   type WorkspaceAppSlotInfo,
 } from "./workspace-app-frame";
+import { useWorkspaceTheme } from "../workspace-shell";
 
 export interface WorkspaceHomeWidgetManifest {
   id: string;
   title_key: string;
   icon?: string;
+  slot?: "kpi" | "overview" | string;
   size?: "1x1" | "2x1" | string;
   kind?: "declarative" | "iframe" | string;
+  frameless?: boolean;
+  height?: number;
   rpc_path?: string;
   iframe_url?: string;
   path?: string;
@@ -215,11 +226,61 @@ export function isSettingsOnlyWorkspaceApp(
   return slots.some((s) => s.ui_role === "settings_only");
 }
 
+const BUILTIN_APPS = [
+  {
+    id: "mail",
+    to: "/workspace/mail",
+    icon: Mail,
+    labelKey: "workspace.nav.mail",
+    defaultLabel: "Mail",
+    descKey: "workspace.apps.builtin.mail_desc",
+    defaultDesc: "Read, compose, organize threads, and manage folders.",
+  },
+  {
+    id: "calendar",
+    to: "/workspace/calendar",
+    icon: Calendar,
+    labelKey: "workspace.nav.calendar",
+    defaultLabel: "Calendar",
+    descKey: "workspace.apps.builtin.calendar_desc",
+    defaultDesc: "Schedule events, view upcoming agendas, and manage invites.",
+  },
+  {
+    id: "contacts",
+    to: "/workspace/contacts",
+    icon: BookUser,
+    labelKey: "workspace.nav.contacts",
+    defaultLabel: "Contacts",
+    descKey: "workspace.apps.builtin.contacts_desc",
+    defaultDesc: "Browse organization directory and personal contacts.",
+  },
+  {
+    id: "tasks",
+    to: "/workspace/tasks",
+    icon: CheckSquare,
+    labelKey: "workspace.nav.tasks",
+    defaultLabel: "Tasks",
+    descKey: "workspace.apps.builtin.tasks_desc",
+    defaultDesc: "Track personal and shared team to-dos with due dates.",
+  },
+  {
+    id: "notes",
+    to: "/workspace/notes",
+    icon: FileText,
+    labelKey: "workspace.nav.notes",
+    defaultLabel: "Notes",
+    descKey: "workspace.apps.builtin.notes_desc",
+    defaultDesc: "Create and collaborate on team spaces and markdown notes.",
+  },
+] as const;
+
 export function WorkspaceAppsPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const workspaceTheme = useWorkspaceTheme();
   const { pluginId: activePluginId } = useParams<{ pluginId?: string }>();
+  const hiddenCoreApps = workspaceTheme?.hiddenCoreApps ?? [];
 
   const [consentTarget, setConsentTarget] =
     useState<NormalizedWorkspaceAppItem | null>(null);
@@ -494,56 +555,156 @@ export function WorkspaceAppsPage() {
         }
       />
 
-      {appsQuery.isLoading ? (
-        <div
-          data-testid="workspace-apps-loading"
-          className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
-        >
-          {[0, 1, 2].map((idx) => (
-            <Card key={idx} className="border-border">
-              <CardHeader className="space-y-2">
-                <Skeleton className="h-5 w-40" />
-                <Skeleton className="h-4 w-full" />
-              </CardHeader>
-              <CardContent className="space-y-2">
-                <Skeleton className="h-5 w-24" />
-                <Skeleton className="h-8 w-full" />
-              </CardContent>
-            </Card>
-          ))}
+      {/* Section 1: Built-in Apps */}
+      <section
+        data-testid="workspace-builtin-apps-section"
+        className="space-y-3"
+      >
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-foreground">
+            {t("workspace.apps.builtin_section_title", {
+              defaultValue: "Built-in Apps",
+            })}
+          </h2>
         </div>
-      ) : appsQuery.isError ? (
-        <Card className="border-border">
-          <CardHeader>
-            <CardTitle className="text-base text-destructive">
-              {t("workspace.apps.load_error")}
-            </CardTitle>
-            <CardDescription>
-              {t("workspace.apps.load_error_desc")}
-            </CardDescription>
-          </CardHeader>
-          <CardFooter>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => appsQuery.refetch()}
-            >
-              {t("workspace.apps.retry")}
-            </Button>
-          </CardFooter>
-        </Card>
-      ) : apps.length === 0 ? (
-        <EmptyState
-          icon={<Blocks className="h-6 w-6" />}
-          title={t("workspace.apps.empty_title")}
-          description={t("workspace.apps.empty_desc")}
-        />
-      ) : (
         <div
-          data-testid="workspace-apps-grid"
+          data-testid="workspace-builtin-apps-grid"
           className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
         >
+          {BUILTIN_APPS.map((app) => {
+            const Icon = app.icon;
+            const isPinned = !hiddenCoreApps.includes(app.id);
+            return (
+              <Card
+                key={app.id}
+                data-testid={`workspace-builtin-app-card-${app.id}`}
+                className="flex flex-col justify-between border-border"
+              >
+                <CardHeader className="space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                        <Icon className="h-4 w-4" />
+                      </div>
+                      <CardTitle className="truncate text-base">
+                        {t(app.labelKey, { defaultValue: app.defaultLabel })}
+                      </CardTitle>
+                    </div>
+                    <Badge variant="secondary" className="shrink-0">
+                      {t("workspace.apps.builtin_badge", {
+                        defaultValue: "Built-in",
+                      })}
+                    </Badge>
+                  </div>
+                  <CardDescription className="line-clamp-2 text-sm">
+                    {t(app.descKey, { defaultValue: app.defaultDesc })}
+                  </CardDescription>
+                </CardHeader>
+
+                <CardFooter className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-4">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid={`workspace-builtin-pin-${app.id}`}
+                    onClick={() => workspaceTheme?.toggleCoreAppPin?.(app.id)}
+                  >
+                    {isPinned ? (
+                      <>
+                        <PinOff className="mr-1.5 h-3.5 w-3.5" />
+                        {t("workspace.apps.unpin_sidebar", {
+                          defaultValue: "Unpin from Sidebar",
+                        })}
+                      </>
+                    ) : (
+                      <>
+                        <Pin className="mr-1.5 h-3.5 w-3.5" />
+                        {t("workspace.apps.pin_sidebar", {
+                          defaultValue: "Pin to Sidebar",
+                        })}
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    asChild
+                    size="sm"
+                    data-testid={`workspace-builtin-open-${app.id}`}
+                  >
+                    <Link to={app.to}>
+                      <ExternalLink className="mr-1.5 h-4 w-4" />
+                      {t("workspace.apps.open")}
+                    </Link>
+                  </Button>
+                </CardFooter>
+              </Card>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Section 2: Extension Plugins */}
+      <section
+        data-testid="workspace-plugin-apps-section"
+        className="space-y-3"
+      >
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-foreground">
+            {t("workspace.apps.plugins_section_title", {
+              defaultValue: "Extension Plugins",
+            })}
+          </h2>
+        </div>
+
+        {appsQuery.isLoading ? (
+          <div
+            data-testid="workspace-apps-loading"
+            className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+          >
+            {[0, 1, 2].map((idx) => (
+              <Card key={idx} className="border-border">
+                <CardHeader className="space-y-2">
+                  <Skeleton className="h-5 w-40" />
+                  <Skeleton className="h-4 w-full" />
+                </CardHeader>
+                <CardContent className="space-y-2">
+                  <Skeleton className="h-5 w-24" />
+                  <Skeleton className="h-8 w-full" />
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        ) : appsQuery.isError ? (
+          <Card className="border-border">
+            <CardHeader>
+              <CardTitle className="text-base text-destructive">
+                {t("workspace.apps.load_error")}
+              </CardTitle>
+              <CardDescription>
+                {t("workspace.apps.load_error_desc")}
+              </CardDescription>
+            </CardHeader>
+            <CardFooter>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => appsQuery.refetch()}
+              >
+                {t("workspace.apps.retry")}
+              </Button>
+            </CardFooter>
+          </Card>
+        ) : apps.length === 0 ? (
+          <EmptyState
+            icon={<Blocks className="h-6 w-6" />}
+            title={t("workspace.apps.empty_title")}
+            description={t("workspace.apps.empty_desc")}
+          />
+        ) : (
+          <div
+            data-testid="workspace-apps-grid"
+            className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+          >
           {apps.map((app) => {
             const needsConsent = isConsentRequired(app);
             const scopes = app.delegated_scopes ?? [];
@@ -696,8 +857,9 @@ export function WorkspaceAppsPage() {
               </Card>
             );
           })}
-        </div>
-      )}
+          </div>
+        )}
+      </section>
 
       <ConsentScopeDialog
         app={consentTarget}

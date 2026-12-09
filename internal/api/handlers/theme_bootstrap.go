@@ -248,10 +248,10 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 
 	resolved := h.resolveMailboxTheme(ctx, domainID, forceFallback, previewThemeID)
 
-	var userPrefs theme.UserAppearancePrefs
+	var userPrefs MailboxAppearancePrefs
 	if sStore := h.settingsStore(); sStore != nil {
 		if settings, err := sStore.Settings(ctx, sess.TenantID, sess.MailboxID); err == nil {
-			userPrefs = extractAppearancePrefs(settings.Preferences)
+			userPrefs = extractMailboxAppearancePrefs(settings.Preferences)
 		}
 	}
 

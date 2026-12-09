@@ -4,10 +4,8 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import {
   AlertCircle,
-  Blocks,
   Calendar,
   CheckSquare,
-  Contact,
   FileText,
   HardDrive,
   Inbox,
@@ -15,7 +13,6 @@ import {
   PenSquare,
   Plus,
   RefreshCw,
-  ShieldCheck,
   StickyNote,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
@@ -25,7 +22,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -354,10 +350,6 @@ export function WorkspaceHomePage() {
     };
   }, [tasksQuery.data, startOfToday, startOfTomorrow]);
 
-  const isAdminUser = Boolean(
-    auth?.isAuthenticated && (auth.isAdmin || auth.admin),
-  );
-
   const handleQuickTaskSubmit = (e: FormEvent) => {
     e.preventDefault();
     const trimmed = quickTaskTitle.trim();
@@ -382,44 +374,193 @@ export function WorkspaceHomePage() {
     return formatH23Date(start);
   };
 
-  const coreApps = useMemo(
-    () => [
-      {
-        id: "mail",
-        label: t("workspace.nav.mail", { defaultValue: "Mail" }),
-        to: "/workspace/mail",
-        icon: Mail,
-      },
-      {
-        id: "calendar",
-        label: t("workspace.nav.calendar", { defaultValue: "Calendar" }),
-        to: "/workspace/calendar",
-        icon: Calendar,
-      },
-      {
-        id: "contacts",
-        label: t("workspace.nav.contacts", { defaultValue: "Contacts" }),
-        to: "/workspace/contacts",
-        icon: Contact,
-      },
-      {
-        id: "tasks",
-        label: t("workspace.nav.tasks", { defaultValue: "Tasks" }),
-        to: "/workspace/tasks",
-        icon: CheckSquare,
-      },
-      {
-        id: "notes",
-        label: t("workspace.nav.notes", { defaultValue: "Notes" }),
-        to: "/workspace/notes",
-        icon: StickyNote,
-      },
-    ],
-    [t],
-  );
-
   const coreWidgets = useMemo<CoreHomeWidgetDefinition[]>(
     () => [
+      {
+        id: "core:kpi-unread-mail",
+        titleKey: "workspace.home.kpi_unread_mail",
+        icon: <Inbox className="h-3.5 w-3.5" />,
+        slot: "kpi",
+        defaultSize: "1x1",
+        defaultEnabled: true,
+        render: () => (
+          <Link
+            to="/workspace/mail"
+            data-testid="kpi-unread-mail"
+            className="group block focus:outline-none"
+          >
+            <Card className="transition-colors group-hover:border-primary/50">
+              <CardContent className="flex items-center justify-between p-4">
+                <div className="space-y-1">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    {t("workspace.home.kpi_unread_mail")}
+                  </p>
+                  {foldersQuery.isLoading ? (
+                    <Skeleton className="h-7 w-12" />
+                  ) : foldersQuery.isError ? (
+                    <span className="text-sm text-destructive">—</span>
+                  ) : (
+                    <p className="text-2xl font-semibold tabular-nums text-foreground">
+                      {unreadMailCount}
+                    </p>
+                  )}
+                </div>
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <Inbox className="h-4 w-4" />
+                </div>
+              </CardContent>
+            </Card>
+          </Link>
+        ),
+      },
+      {
+        id: "core:kpi-today-events",
+        titleKey: "workspace.home.kpi_today_events",
+        icon: <Calendar className="h-3.5 w-3.5" />,
+        slot: "kpi",
+        defaultSize: "1x1",
+        defaultEnabled: true,
+        render: () => (
+          <Link
+            to="/workspace/calendar"
+            data-testid="kpi-today-events"
+            className="group block focus:outline-none"
+          >
+            <Card className="transition-colors group-hover:border-primary/50">
+              <CardContent className="flex items-center justify-between p-4">
+                <div className="space-y-1">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    {t("workspace.home.kpi_today_events")}
+                  </p>
+                  {eventsQuery.isLoading ? (
+                    <Skeleton className="h-7 w-12" />
+                  ) : eventsQuery.isError ? (
+                    <span className="text-sm text-destructive">—</span>
+                  ) : (
+                    <p className="text-2xl font-semibold tabular-nums text-foreground">
+                      {todayEventsCount}
+                    </p>
+                  )}
+                </div>
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <Calendar className="h-4 w-4" />
+                </div>
+              </CardContent>
+            </Card>
+          </Link>
+        ),
+      },
+      {
+        id: "core:kpi-open-tasks",
+        titleKey: "workspace.home.kpi_open_tasks",
+        icon: <CheckSquare className="h-3.5 w-3.5" />,
+        slot: "kpi",
+        defaultSize: "1x1",
+        defaultEnabled: true,
+        render: () => (
+          <Link
+            to="/workspace/tasks"
+            data-testid="kpi-open-tasks"
+            className="group block focus:outline-none"
+          >
+            <Card className="transition-colors group-hover:border-primary/50">
+              <CardContent className="flex items-center justify-between p-4">
+                <div className="space-y-1">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    {t("workspace.home.kpi_open_tasks")}
+                  </p>
+                  {tasksQuery.isLoading ? (
+                    <Skeleton className="h-7 w-16" />
+                  ) : tasksQuery.isError ? (
+                    <span className="text-sm text-destructive">—</span>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <p className="text-2xl font-semibold tabular-nums text-foreground">
+                        {openTasksCount}
+                      </p>
+                      {overdueTasksCount > 0 && (
+                        <Badge
+                          variant="destructive"
+                          data-testid="kpi-overdue-badge"
+                        >
+                          {t("workspace.home.kpi_overdue_badge", {
+                            count: overdueTasksCount,
+                          })}
+                        </Badge>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <CheckSquare className="h-4 w-4" />
+                </div>
+              </CardContent>
+            </Card>
+          </Link>
+        ),
+      },
+      {
+        id: "core:kpi-storage",
+        titleKey: "workspace.home.kpi_storage",
+        icon: <HardDrive className="h-3.5 w-3.5" />,
+        slot: "kpi",
+        defaultSize: "1x1",
+        defaultEnabled: true,
+        render: () => (
+          <Link
+            to="/workspace/settings?tab=quota"
+            data-testid="kpi-storage"
+            className="group block focus:outline-none"
+          >
+            <Card className="transition-colors group-hover:border-primary/50">
+              <CardContent className="flex items-center justify-between p-4">
+                <div className="min-w-0 space-y-1">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    {t("workspace.home.kpi_storage")}
+                  </p>
+                  {quotaQuery.isLoading ? (
+                    <Skeleton className="h-7 w-24" />
+                  ) : quotaQuery.isError ? (
+                    <span className="text-sm text-destructive">—</span>
+                  ) : quotaQuery.data && quotaQuery.data.quota_bytes > 0 ? (
+                    <div>
+                      <p className="truncate text-lg font-semibold tabular-nums text-foreground">
+                        {Math.min(
+                          100,
+                          Math.round(
+                            (quotaQuery.data.used_bytes /
+                              quotaQuery.data.quota_bytes) *
+                              100,
+                          ),
+                        )}
+                        %
+                      </p>
+                      <p className="truncate text-xs tabular-nums text-muted-foreground">
+                        {formatBytes(quotaQuery.data.used_bytes)} /{" "}
+                        {formatBytes(quotaQuery.data.quota_bytes)}
+                      </p>
+                    </div>
+                  ) : (
+                    <div>
+                      <p className="truncate text-lg font-semibold text-foreground">
+                        {t("workspace.home.kpi_storage_unlimited")}
+                      </p>
+                      {quotaQuery.data && (
+                        <p className="truncate text-xs tabular-nums text-muted-foreground">
+                          {formatBytes(quotaQuery.data.used_bytes)}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <HardDrive className="h-4 w-4" />
+                </div>
+              </CardContent>
+            </Card>
+          </Link>
+        ),
+      },
       {
         id: "core:unread-mail",
         titleKey: "workspace.home.section_recent_mail",
@@ -458,7 +599,7 @@ export function WorkspaceHomePage() {
           ).slice(0, limit);
 
           return (
-            <Card data-testid="section-recent-mail" className="h-full">
+            <Card data-testid="section-recent-mail">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
                 <CardTitle className="text-base font-semibold">
                   {t("workspace.home.section_recent_mail")}
@@ -584,7 +725,7 @@ export function WorkspaceHomePage() {
             .slice(0, limit);
 
           return (
-            <Card data-testid="section-schedule" className="h-full">
+            <Card data-testid="section-schedule">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
                 <CardTitle className="text-base font-semibold">
                   {t("workspace.home.section_schedule")}
@@ -663,7 +804,7 @@ export function WorkspaceHomePage() {
           const items = topTasks.slice(0, limit);
 
           return (
-            <Card data-testid="section-my-tasks" className="h-full">
+            <Card data-testid="section-my-tasks">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
                 <CardTitle className="text-base font-semibold">
                   {t("workspace.home.section_my_tasks")}
@@ -803,7 +944,7 @@ export function WorkspaceHomePage() {
           const items = (notesQuery.data ?? []).slice(0, limit);
 
           return (
-            <Card data-testid="section-recent-notes" className="h-full">
+            <Card data-testid="section-recent-notes">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
                 <CardTitle className="text-base font-semibold">
                   {t("workspace.home.section_recent_notes")}
@@ -867,9 +1008,9 @@ export function WorkspaceHomePage() {
         titleKey: "workspace.home.widget_storage_title",
         icon: <HardDrive className="h-3.5 w-3.5" />,
         defaultSize: "1x1",
-        defaultEnabled: true,
+        defaultEnabled: false,
         render: () => (
-          <Card data-testid="section-storage-quota" className="h-full">
+          <Card data-testid="section-storage-quota">
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
               <CardTitle className="text-base font-semibold">
                 {t("workspace.home.widget_storage_title")}
@@ -943,6 +1084,12 @@ export function WorkspaceHomePage() {
       },
     ],
     [
+      foldersQuery.isLoading,
+      foldersQuery.isError,
+      unreadMailCount,
+      todayEventsCount,
+      openTasksCount,
+      overdueTasksCount,
       messagesQuery.data,
       messagesQuery.isLoading,
       messagesQuery.isError,
@@ -1028,281 +1175,12 @@ export function WorkspaceHomePage() {
         </div>
       </header>
 
-      {/* 4-column KPI strip */}
-      <section
-        aria-label={t("workspace.nav.home")}
-        className="grid grid-cols-2 gap-3 lg:grid-cols-4"
-      >
-        {/* Unread mail */}
-        <Link
-          to="/workspace/mail"
-          data-testid="kpi-unread-mail"
-          className="group block focus:outline-none"
-        >
-          <Card className="h-full transition-colors group-hover:border-primary/50">
-            <CardContent className="flex items-center justify-between p-4">
-              <div className="space-y-1">
-                <p className="text-xs font-medium text-muted-foreground">
-                  {t("workspace.home.kpi_unread_mail")}
-                </p>
-                {foldersQuery.isLoading ? (
-                  <Skeleton className="h-7 w-12" />
-                ) : foldersQuery.isError ? (
-                  <span className="text-sm text-destructive">—</span>
-                ) : (
-                  <p className="text-2xl font-semibold tabular-nums text-foreground">
-                    {unreadMailCount}
-                  </p>
-                )}
-              </div>
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <Inbox className="h-4 w-4" />
-              </div>
-            </CardContent>
-          </Card>
-        </Link>
-
-        {/* Today's events */}
-        <Link
-          to="/workspace/calendar"
-          data-testid="kpi-today-events"
-          className="group block focus:outline-none"
-        >
-          <Card className="h-full transition-colors group-hover:border-primary/50">
-            <CardContent className="flex items-center justify-between p-4">
-              <div className="space-y-1">
-                <p className="text-xs font-medium text-muted-foreground">
-                  {t("workspace.home.kpi_today_events")}
-                </p>
-                {eventsQuery.isLoading ? (
-                  <Skeleton className="h-7 w-12" />
-                ) : eventsQuery.isError ? (
-                  <span className="text-sm text-destructive">—</span>
-                ) : (
-                  <p className="text-2xl font-semibold tabular-nums text-foreground">
-                    {todayEventsCount}
-                  </p>
-                )}
-              </div>
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <Calendar className="h-4 w-4" />
-              </div>
-            </CardContent>
-          </Card>
-        </Link>
-
-        {/* Open tasks */}
-        <Link
-          to="/workspace/tasks"
-          data-testid="kpi-open-tasks"
-          className="group block focus:outline-none"
-        >
-          <Card className="h-full transition-colors group-hover:border-primary/50">
-            <CardContent className="flex items-center justify-between p-4">
-              <div className="space-y-1">
-                <p className="text-xs font-medium text-muted-foreground">
-                  {t("workspace.home.kpi_open_tasks")}
-                </p>
-                {tasksQuery.isLoading ? (
-                  <Skeleton className="h-7 w-16" />
-                ) : tasksQuery.isError ? (
-                  <span className="text-sm text-destructive">—</span>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <p className="text-2xl font-semibold tabular-nums text-foreground">
-                      {openTasksCount}
-                    </p>
-                    {overdueTasksCount > 0 && (
-                      <Badge
-                        variant="destructive"
-                        data-testid="kpi-overdue-badge"
-                      >
-                        {t("workspace.home.kpi_overdue_badge", {
-                          count: overdueTasksCount,
-                        })}
-                      </Badge>
-                    )}
-                  </div>
-                )}
-              </div>
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <CheckSquare className="h-4 w-4" />
-              </div>
-            </CardContent>
-          </Card>
-        </Link>
-
-        {/* Storage */}
-        <Link
-          to="/workspace/settings?tab=quota"
-          data-testid="kpi-storage"
-          className="group block focus:outline-none"
-        >
-          <Card className="h-full transition-colors group-hover:border-primary/50">
-            <CardContent className="flex items-center justify-between p-4">
-              <div className="min-w-0 space-y-1">
-                <p className="text-xs font-medium text-muted-foreground">
-                  {t("workspace.home.kpi_storage")}
-                </p>
-                {quotaQuery.isLoading ? (
-                  <Skeleton className="h-7 w-24" />
-                ) : quotaQuery.isError ? (
-                  <span className="text-sm text-destructive">—</span>
-                ) : quotaQuery.data && quotaQuery.data.quota_bytes > 0 ? (
-                  <div>
-                    <p className="truncate text-lg font-semibold tabular-nums text-foreground">
-                      {Math.min(
-                        100,
-                        Math.round(
-                          (quotaQuery.data.used_bytes /
-                            quotaQuery.data.quota_bytes) *
-                            100,
-                        ),
-                      )}
-                      %
-                    </p>
-                    <p className="truncate text-xs tabular-nums text-muted-foreground">
-                      {formatBytes(quotaQuery.data.used_bytes)} /{" "}
-                      {formatBytes(quotaQuery.data.quota_bytes)}
-                    </p>
-                  </div>
-                ) : (
-                  <div>
-                    <p className="truncate text-lg font-semibold text-foreground">
-                      {t("workspace.home.kpi_storage_unlimited")}
-                    </p>
-                    {quotaQuery.data && (
-                      <p className="truncate text-xs tabular-nums text-muted-foreground">
-                        {formatBytes(quotaQuery.data.used_bytes)}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <HardDrive className="h-4 w-4" />
-              </div>
-            </CardContent>
-          </Card>
-        </Link>
-      </section>
-
-      {/* Unified Sortable Home Widgets (Core + Plugins) */}
+      {/* Unified Sortable Home Widgets (KPI Slot + Masonry Overview + Plugins) */}
       <WorkspaceHomeWidgets
         coreWidgets={coreWidgets}
         apps={appsQuery.data}
         mailboxScope={mailboxScope}
       />
-
-      {/* Apps & Admin Console */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className={isAdminUser ? "lg:col-span-2" : "lg:col-span-3"}>
-          {/* Workspace apps */}
-          <Card data-testid="section-apps">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-              <CardTitle className="text-base font-semibold">
-                {t("workspace.home.section_apps")}
-              </CardTitle>
-              <Link
-                to="/workspace/apps"
-                className="text-xs font-medium text-primary hover:underline"
-              >
-                {t("workspace.home.manage_apps")}
-              </Link>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div>
-                <p className="mb-2 text-xs font-medium text-muted-foreground">
-                  {t("workspace.home.core_apps_label")}
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  {coreApps.map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <Link
-                        key={item.id}
-                        to={item.to}
-                        className="flex items-center gap-2 rounded-md border border-border bg-background px-2.5 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent"
-                      >
-                        <Icon className="h-3.5 w-3.5 text-primary" />
-                        <span className="truncate">{item.label}</span>
-                      </Link>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <p className="mb-2 text-xs font-medium text-muted-foreground">
-                  {t("workspace.home.plugin_apps_label")}
-                </p>
-                {appsQuery.isLoading ? (
-                  <ListSkeleton rows={2} />
-                ) : appsQuery.isError ? (
-                  <SectionError
-                    testId="apps-error"
-                    onRetry={() => void appsQuery.refetch()}
-                  />
-                ) : !appsQuery.data || appsQuery.data.length === 0 ? (
-                  <EmptyState
-                    icon={<Blocks className="h-5 w-5" />}
-                    title={t("workspace.home.empty_apps")}
-                  />
-                ) : (
-                  <ul className="space-y-2">
-                    {appsQuery.data.map((app) => (
-                      <li key={app.plugin_id}>
-                        <Link
-                          to={`/workspace/apps/${encodeURIComponent(app.plugin_id)}`}
-                          data-testid={`workspace-app-item-${app.plugin_id}`}
-                          className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-2 transition-colors hover:bg-accent/50"
-                        >
-                          <span className="truncate text-sm font-medium text-foreground">
-                            {app.name?.trim() || app.plugin_id}
-                          </span>
-                          <Badge
-                            variant={app.connected ? "success" : "secondary"}
-                          >
-                            {app.connected
-                              ? t("workspace.home.app_status_connected")
-                              : t("workspace.home.app_status_available")}
-                          </Badge>
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* Admin Console card */}
-        {isAdminUser && (
-          <div>
-            <Card data-testid="section-admin-console" className="h-full">
-              <CardHeader className="pb-2">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="h-4 w-4 text-primary" />
-                  <CardTitle className="text-base font-semibold">
-                    {t("workspace.home.section_admin_title")}
-                  </CardTitle>
-                </div>
-                <CardDescription>
-                  {t("workspace.home.section_admin_desc")}
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <Button asChild variant="outline" size="sm" className="w-full">
-                  <Link to="/console">
-                    {t("workspace.home.section_admin_cta")}
-                  </Link>
-                </Button>
-              </CardContent>
-            </Card>
-          </div>
-        )}
-      </div>
     </div>
   );
 }

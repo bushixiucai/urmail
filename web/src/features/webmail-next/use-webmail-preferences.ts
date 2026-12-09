@@ -21,6 +21,7 @@ export interface UserAppearanceSyncPayload {
   mail_paper_light?: boolean;
   sidebar_mode?: "rail" | "expanded";
   pinned_apps?: string[];
+  hidden_core_apps?: string[];
 }
 
 export interface UseWebmailPreferencesOptions {

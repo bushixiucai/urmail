@@ -193,7 +193,7 @@ describe("WorkspaceSettingsPage", () => {
     expect(screen.queryByTestId("workspace-app-iframe-telegram-bot")).toBeNull();
   });
 
-  it("renders both PluginSchemaSettings and WorkspaceAppFrame when plugin declares both schema and settings nav slot", async () => {
+  it("renders only PluginSchemaSettings (not duplicate iframe) when plugin declares both schema and settings nav slot", async () => {
     mocks.mailboxRequest.mockImplementation(async (url: string) => {
       if (url === "/api/v1/mailbox/workspace/apps") {
         return {
@@ -213,6 +213,14 @@ describe("WorkspaceSettingsPage", () => {
                 },
               },
             },
+            {
+              plugin_id: "external-mail",
+              name: "External Mail",
+              connected: true,
+              ui_slots: [
+                { slot: "workspace.settings.nav@1", entry: "ui/index.html" },
+              ],
+            },
           ],
         };
       }
@@ -227,8 +235,12 @@ describe("WorkspaceSettingsPage", () => {
     expect(
       await screen.findByTestId("plugin-schema-settings-urmail-ai"),
     ).toBeTruthy();
+    expect(screen.queryByTestId("workspace-app-iframe-urmail-ai")).toBeNull();
+
+    // Switch to iframe-only plugin (no user_settings_schema) -> renders WorkspaceAppFrame
+    fireEvent.click(screen.getByTestId("workspace-settings-nav-plugin:external-mail"));
     expect(
-      await screen.findByTestId("workspace-app-iframe-urmail-ai"),
+      await screen.findByTestId("workspace-app-iframe-external-mail"),
     ).toBeTruthy();
   });
 });

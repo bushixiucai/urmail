@@ -54,8 +54,11 @@ type PluginRuntimeHomeWidget struct {
 	ID              string          `json:"id"`
 	TitleKey        string          `json:"title_key"`
 	Icon            string          `json:"icon,omitempty"`
+	Slot            string          `json:"slot,omitempty"`
 	Size            string          `json:"size,omitempty"`
 	Kind            string          `json:"kind,omitempty"`
+	Frameless       bool            `json:"frameless,omitempty"`
+	Height          int             `json:"height,omitempty"`
 	RPCPath         string          `json:"rpc_path,omitempty"`
 	IframeURL       string          `json:"iframe_url,omitempty"`
 	Path            string          `json:"path,omitempty"`
@@ -239,8 +242,11 @@ func (h *PluginRuntimeBootstrapHandler) GetMailboxRuntime(c *gin.Context) {
 						ID:              hw.ID,
 						TitleKey:        hw.TitleKey,
 						Icon:            hw.Icon,
+						Slot:            hw.Slot,
 						Size:            hw.Size,
 						Kind:            hw.Kind,
+						Frameless:       hw.Frameless,
+						Height:          hw.Height,
 						RPCPath:         hw.RPCPath,
 						IframeURL:       hw.IframeURL,
 						Path:            hw.Path,

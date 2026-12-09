@@ -49,6 +49,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -190,6 +192,7 @@ export interface CoreHomeWidgetDefinition {
   id: string;
   titleKey: string;
   icon?: ReactNode;
+  slot?: "kpi" | "overview";
   defaultSize: HomeWidgetSize;
   defaultEnabled?: boolean;
   defaultConfig?: Record<string, unknown>;
@@ -206,12 +209,44 @@ export interface ResolvedHomeWidget extends WorkspaceHomeWidgetManifest {
   plugin_id: string;
   plugin_name: string;
   pref_id: string;
+  slot: "kpi" | "overview";
   granted: boolean;
   consent_required: boolean;
   enabled: boolean;
   order: number;
   size: HomeWidgetSize;
   config: Record<string, unknown>;
+}
+
+function useMasonryColumns(): number {
+  const getCols = () => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return 3;
+    }
+    if (window.matchMedia("(min-width: 1024px)").matches) return 3;
+    if (window.matchMedia("(min-width: 640px)").matches) return 2;
+    return 1;
+  };
+
+  const [cols, setCols] = useState<number>(getCols);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const lg = window.matchMedia("(min-width: 1024px)");
+    const sm = window.matchMedia("(min-width: 640px)");
+    const update = () => setCols(getCols());
+    update();
+    lg.addEventListener?.("change", update);
+    sm.addEventListener?.("change", update);
+    return () => {
+      lg.removeEventListener?.("change", update);
+      sm.removeEventListener?.("change", update);
+    };
+  }, []);
+
+  return cols;
 }
 
 interface SchemaPropertyDef {
@@ -344,14 +379,76 @@ function DeclarativeWidgetCard({
     items.length === 0 &&
     displayValue === undefined;
 
+  if (widget.slot === "kpi") {
+    const kpiBody = (
+      <Card
+        data-testid={`home-widget-${widget.plugin_id}-${widget.id}`}
+        className={cn(
+          "transition-colors",
+          actionRoute && "group-hover:border-primary/50",
+        )}
+      >
+        <CardContent className="flex items-center justify-between gap-3 p-4">
+          <div className="min-w-0 space-y-1">
+            <p className="truncate text-xs font-medium text-muted-foreground">
+              {displayTitle}
+            </p>
+            {effectiveConsent ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid={`widget-authorize-${widget.plugin_id}-${widget.id}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  onRequireConsent(effectiveConsent);
+                }}
+                className="h-7 px-2 text-xs"
+              >
+                <ShieldCheck className="mr-1 h-3.5 w-3.5" />
+                {t("workspace.home.widget_authorize")}
+              </Button>
+            ) : rpcQuery.isLoading ? (
+              <Skeleton className="h-7 w-14" />
+            ) : rpcQuery.isError ? (
+              <span className="text-sm text-destructive">—</span>
+            ) : (
+              <div className="flex items-center gap-2">
+                <p className="truncate text-2xl font-semibold tabular-nums text-foreground">
+                  {displayValue ?? "—"}
+                </p>
+                {displayBadge ? (
+                  <Badge variant={badgeVariant} className="shrink-0">
+                    {displayBadge}
+                  </Badge>
+                ) : null}
+              </div>
+            )}
+            {displaySubtitle ? (
+              <p className="truncate text-xs text-muted-foreground">
+                {displaySubtitle}
+              </p>
+            ) : null}
+          </div>
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <PluginIcon name={widget.icon} className="h-4 w-4" />
+          </div>
+        </CardContent>
+      </Card>
+    );
+
+    if (actionRoute && !effectiveConsent) {
+      return (
+        <Link to={actionRoute} className="group block focus:outline-none">
+          {kpiBody}
+        </Link>
+      );
+    }
+    return kpiBody;
+  }
+
   return (
-    <Card
-      data-testid={`home-widget-${widget.plugin_id}-${widget.id}`}
-      className={cn(
-        "h-full flex flex-col justify-between",
-        widget.size === "2x1" ? "sm:col-span-2" : "col-span-1",
-      )}
-    >
+    <Card data-testid={`home-widget-${widget.plugin_id}-${widget.id}`}>
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
         <div className="flex min-w-0 items-center gap-2">
           <PluginIcon
@@ -772,7 +869,6 @@ function SortableWidgetWrapper({
   widget,
   editing,
   hasConfigSchema,
-  onToggleSize,
   onConfigure,
   onHide,
   children,
@@ -780,7 +876,6 @@ function SortableWidgetWrapper({
   widget: ResolvedHomeWidget;
   editing: boolean;
   hasConfigSchema: boolean;
-  onToggleSize: (prefId: string) => void;
   onConfigure: (prefId: string) => void;
   onHide: (prefId: string) => void;
   children: ReactNode;
@@ -810,7 +905,6 @@ function SortableWidgetWrapper({
       data-testid={`sortable-widget-${widget.pref_id}`}
       className={cn(
         "relative min-w-0",
-        widget.size === "2x1" ? "sm:col-span-2" : "col-span-1",
         editing && "rounded-xl ring-1 ring-primary/30",
         isDragging && "z-30 opacity-40",
       )}
@@ -833,17 +927,6 @@ function SortableWidgetWrapper({
             {...listeners}
           >
             <GripVertical className="h-3.5 w-3.5" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-6 px-1.5 font-mono text-[10px] text-muted-foreground hover:text-foreground"
-            aria-label={t("workspace.home.widget_toggle_size")}
-            data-testid={`widget-size-toggle-${widget.pref_id}`}
-            onClick={() => onToggleSize(widget.pref_id)}
-          >
-            {widget.size}
           </Button>
           {hasConfigSchema && (
             <Button
@@ -892,6 +975,7 @@ export function WorkspaceHomeWidgets({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const workspaceTheme = useWorkspaceTheme();
+  const masonryCols = useMasonryColumns();
   const [editing, setEditing] = useState(false);
   const [draftWidgets, setDraftWidgets] = useState<ResolvedHomeWidget[]>([]);
   const [draftReset, setDraftReset] = useState(false);
@@ -943,6 +1027,7 @@ export function WorkspaceHomeWidgets({
         plugin_id: "core",
         plugin_name: t("workspace.home.widget_core_badge"),
         pref_id: core.id,
+        slot: core.slot === "kpi" ? "kpi" : "overview",
         granted: true,
         consent_required: false,
         default_size: core.defaultSize,
@@ -998,6 +1083,7 @@ export function WorkspaceHomeWidgets({
         is_core: false,
         plugin_name: pluginName,
         pref_id: `plugin:${item.plugin_id}:${item.id}`,
+        slot: item.slot === "kpi" ? "kpi" : "overview",
         granted,
         consent_required: consentRequired,
         default_size: defaultSize,
@@ -1085,7 +1171,13 @@ export function WorkspaceHomeWidgets({
   }
 
   const displayWidgets = editing ? draftWidgets : orderedWidgets;
+  const kpiWidgets = displayWidgets.filter((w) => w.slot === "kpi");
+  const overviewWidgets = displayWidgets.filter((w) => w.slot !== "kpi");
+  const visibleKpiWidgets = kpiWidgets.filter((w) => w.enabled);
+  const visibleOverviewWidgets = overviewWidgets.filter((w) => w.enabled);
   const visibleWidgets = displayWidgets.filter((w) => w.enabled);
+  const hiddenKpiWidgets = kpiWidgets.filter((w) => !w.enabled);
+  const hiddenOverviewWidgets = overviewWidgets.filter((w) => !w.enabled);
   const hiddenWidgets = displayWidgets.filter((w) => !w.enabled);
   const configuringWidget = editing
     ? draftWidgets.find((w) => w.pref_id === configuringId)
@@ -1152,20 +1244,6 @@ export function WorkspaceHomeWidgets({
     );
   };
 
-  const handleToggleDraftSize = (prefId: string) => {
-    setDraftReset(false);
-    setDraftWidgets((prev) =>
-      prev.map((w) =>
-        w.pref_id === prefId
-          ? {
-              ...w,
-              size: (w.size === "2x1" ? "1x1" : "2x1") as HomeWidgetSize,
-            }
-          : w,
-      ),
-    );
-  };
-
   const handleSaveDraftConfig = (
     prefId: string,
     nextConfig: Record<string, unknown>,
@@ -1197,30 +1275,179 @@ export function WorkspaceHomeWidgets({
     setActiveDragId(String(event.active.id));
   };
 
-  const handleDragEnd = (event: DragEndEvent) => {
+  const handleZoneDragEnd = (
+    zone: "kpi" | "overview",
+    event: DragEndEvent,
+  ) => {
     setActiveDragId(null);
     const { active, over } = event;
     if (!over || active.id === over.id) return;
 
-    const oldIndex = visibleWidgets.findIndex((w) => w.pref_id === active.id);
-    const newIndex = visibleWidgets.findIndex((w) => w.pref_id === over.id);
+    const zoneVisible =
+      zone === "kpi" ? visibleKpiWidgets : visibleOverviewWidgets;
+    const oldIndex = zoneVisible.findIndex((w) => w.pref_id === active.id);
+    const newIndex = zoneVisible.findIndex((w) => w.pref_id === over.id);
     if (oldIndex === -1 || newIndex === -1) return;
 
-    const reorderedVisible = arrayMove(visibleWidgets, oldIndex, newIndex);
+    const reorderedZone = arrayMove(zoneVisible, oldIndex, newIndex);
+    const otherZoneVisible =
+      zone === "kpi" ? visibleOverviewWidgets : visibleKpiWidgets;
     setDraftReset(false);
-    setDraftWidgets([...reorderedVisible, ...hiddenWidgets]);
+    setDraftWidgets(
+      zone === "kpi"
+        ? [...reorderedZone, ...otherZoneVisible, ...hiddenWidgets]
+        : [...otherZoneVisible, ...reorderedZone, ...hiddenWidgets],
+    );
   };
 
-  const sectionTitle =
-    coreWidgets.length > 0
-      ? t("workspace.home.dashboard_title")
-      : t("workspace.home.plugin_widgets_title");
+  const renderWidgetBody = (widget: ResolvedHomeWidget) => {
+    if (widget.is_core && widget.core_def) {
+      return (
+        <div
+          data-testid={`home-widget-${widget.pref_id}`}
+          className="min-w-0"
+        >
+          {widget.core_def.render({
+            size: widget.size,
+            config: widget.config,
+          })}
+        </div>
+      );
+    }
+
+    if (widget.kind === "iframe") {
+      const title = t(widget.title_key, { defaultValue: widget.id });
+      const needsConsent = widget.consent_required && !widget.granted;
+      const entryUrl = appendConfigQuery(
+        widget.iframe_url || widget.path || "",
+        widget.config,
+      );
+      const defaultHeight =
+        widget.height && widget.height > 0
+          ? widget.height
+          : widget.slot === "kpi"
+            ? 96
+            : 180;
+
+      return (
+        <Card
+          data-testid={`home-widget-${widget.plugin_id}-${widget.id}`}
+          className="overflow-hidden"
+        >
+          {!widget.frameless && (
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <PluginIcon
+                  name={widget.icon}
+                  className="h-4 w-4 shrink-0 text-primary"
+                />
+                <CardTitle className="truncate text-sm font-medium">
+                  {title}
+                </CardTitle>
+              </div>
+            </CardHeader>
+          )}
+          <CardContent className="p-0">
+            {needsConsent ? (
+              <div className="mx-4 my-4 flex items-center justify-between gap-3 rounded-md border border-dashed border-border bg-muted/30 px-3 py-2.5">
+                <span className="truncate text-xs text-muted-foreground">
+                  {t("workspace.home.widget_consent_needed")}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-testid={`widget-authorize-${widget.plugin_id}-${widget.id}`}
+                  onClick={() =>
+                    setConsentReq({
+                      pluginId: widget.plugin_id,
+                      pluginName: widget.plugin_name,
+                    })
+                  }
+                  className="h-7 shrink-0 px-2.5 text-xs"
+                >
+                  <ShieldCheck className="mr-1 h-3.5 w-3.5" />
+                  {t("workspace.home.widget_authorize")}
+                </Button>
+              </div>
+            ) : (
+              <div
+                className={cn(
+                  "relative",
+                  editing && "pointer-events-none select-none",
+                )}
+              >
+                <WorkspaceAppFrame
+                  borderless
+                  pluginId={widget.plugin_id}
+                  entry={entryUrl}
+                  title={title}
+                  initialHeight={defaultHeight}
+                />
+                {editing && (
+                  <div
+                    aria-hidden="true"
+                    data-testid={`widget-iframe-overlay-${widget.plugin_id}-${widget.id}`}
+                    className="absolute inset-0 z-10 bg-transparent"
+                  />
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      );
+    }
+
+    return (
+      <DeclarativeWidgetCard
+        widget={widget}
+        mailboxScope={mailboxScope}
+        onRequireConsent={(req) => setConsentReq(req)}
+      />
+    );
+  };
+
+  const renderAddDropdownItem = (w: ResolvedHomeWidget) => {
+    const wTitle = t(w.title_key, { defaultValue: w.id });
+    return (
+      <DropdownMenuItem
+        key={w.pref_id}
+        data-testid={`add-widget-item-${w.pref_id}`}
+        onSelect={() => handleRestoreDraftWidget(w.pref_id)}
+      >
+        {w.is_core && w.core_def?.icon ? (
+          <span className="shrink-0 text-muted-foreground">
+            {w.core_def.icon}
+          </span>
+        ) : (
+          <PluginIcon
+            name={w.icon}
+            className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+          />
+        )}
+        <span className="truncate">{wTitle}</span>
+      </DropdownMenuItem>
+    );
+  };
+
+  const masonryColumns = Array.from(
+    { length: masonryCols },
+    () => [] as ResolvedHomeWidget[],
+  );
+  visibleOverviewWidgets.forEach((widget, idx) => {
+    masonryColumns[idx % masonryCols].push(widget);
+  });
+
+  const hasOverviewWidgets = overviewWidgets.length > 0;
+  const sectionTitle = hasOverviewWidgets
+    ? t("workspace.home.dashboard_title")
+    : t("workspace.home.plugin_widgets_title");
 
   return (
     <section
       data-testid="workspace-home-widgets-section"
       aria-label={sectionTitle}
-      className="space-y-3"
+      className="space-y-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-foreground">
@@ -1289,28 +1516,32 @@ export function WorkspaceHomeWidgets({
                     })}
                   </DropdownMenuItem>
                 ) : (
-                  hiddenWidgets.map((w) => {
-                    const wTitle = t(w.title_key, { defaultValue: w.id });
-                    return (
-                      <DropdownMenuItem
-                        key={w.pref_id}
-                        data-testid={`add-widget-item-${w.pref_id}`}
-                        onSelect={() => handleRestoreDraftWidget(w.pref_id)}
-                      >
-                        {w.is_core && w.core_def?.icon ? (
-                          <span className="shrink-0 text-muted-foreground">
-                            {w.core_def.icon}
-                          </span>
-                        ) : (
-                          <PluginIcon
-                            name={w.icon}
-                            className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-                          />
-                        )}
-                        <span className="truncate">{wTitle}</span>
-                      </DropdownMenuItem>
-                    );
-                  })
+                  <>
+                    {hiddenKpiWidgets.length > 0 && (
+                      <>
+                        <DropdownMenuLabel className="text-[11px] text-muted-foreground">
+                          {t("workspace.home.kpi_group_label", {
+                            defaultValue: "KPI Indicators",
+                          })}
+                        </DropdownMenuLabel>
+                        {hiddenKpiWidgets.map(renderAddDropdownItem)}
+                      </>
+                    )}
+                    {hiddenKpiWidgets.length > 0 &&
+                      hiddenOverviewWidgets.length > 0 && (
+                        <DropdownMenuSeparator />
+                      )}
+                    {hiddenOverviewWidgets.length > 0 && (
+                      <>
+                        <DropdownMenuLabel className="text-[11px] text-muted-foreground">
+                          {t("workspace.home.overview_group_label", {
+                            defaultValue: "Overview Widgets",
+                          })}
+                        </DropdownMenuLabel>
+                        {hiddenOverviewWidgets.map(renderAddDropdownItem)}
+                      </>
+                    )}
+                  </>
                 )}
               </DropdownMenuContent>
             </DropdownMenu>
@@ -1361,6 +1592,83 @@ export function WorkspaceHomeWidgets({
         )}
       </div>
 
+      {/* KPI Slot Zone */}
+      {(visibleKpiWidgets.length > 0 || (editing && kpiWidgets.length > 0)) && (
+        <div className="space-y-2">
+          {visibleKpiWidgets.length === 0 ? (
+            <div
+              data-testid="home-kpi-empty-canvas"
+              className="rounded-lg border border-dashed border-border bg-muted/20 px-4 py-4 text-center text-xs text-muted-foreground"
+            >
+              {t("workspace.home.edit_empty_kpi_canvas", {
+                defaultValue:
+                  "All KPI indicators are hidden. Use Add Widget to restore.",
+              })}
+            </div>
+          ) : (
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              onDragStart={handleDragStart}
+              onDragEnd={(ev) => handleZoneDragEnd("kpi", ev)}
+              onDragCancel={() => setActiveDragId(null)}
+            >
+              <SortableContext
+                items={visibleKpiWidgets.map((w) => w.pref_id)}
+                strategy={rectSortingStrategy}
+              >
+                <div
+                  data-testid="home-kpi-widgets-grid"
+                  className="grid grid-cols-2 gap-3 lg:grid-cols-4"
+                >
+                  {visibleKpiWidgets.map((widget) => {
+                    const hasConfigSchema =
+                      getSchemaProperties(widget.config_schema).length > 0;
+                    return (
+                      <SortableWidgetWrapper
+                        key={widget.pref_id}
+                        widget={widget}
+                        editing={editing}
+                        hasConfigSchema={hasConfigSchema}
+                        onConfigure={(id) => setConfiguringId(id)}
+                        onHide={handleHideDraftWidget}
+                      >
+                        {renderWidgetBody(widget)}
+                      </SortableWidgetWrapper>
+                    );
+                  })}
+                </div>
+              </SortableContext>
+              <DragOverlay>
+                {activeDragWidget && activeDragWidget.slot === "kpi" ? (
+                  <Card className="w-60 border-primary/50 bg-card/95 shadow-xl ring-2 ring-primary/20">
+                    <CardHeader className="flex flex-row items-center gap-2 space-y-0 py-3">
+                      {activeDragWidget.is_core &&
+                      activeDragWidget.core_def?.icon ? (
+                        <span className="shrink-0 text-primary">
+                          {activeDragWidget.core_def.icon}
+                        </span>
+                      ) : (
+                        <PluginIcon
+                          name={activeDragWidget.icon}
+                          className="h-4 w-4 shrink-0 text-primary"
+                        />
+                      )}
+                      <CardTitle className="truncate text-sm font-medium">
+                        {t(activeDragWidget.title_key, {
+                          defaultValue: activeDragWidget.id,
+                        })}
+                      </CardTitle>
+                    </CardHeader>
+                  </Card>
+                ) : null}
+              </DragOverlay>
+            </DndContext>
+          )}
+        </div>
+      )}
+
+      {/* Overview Waterfall / Masonry Zone */}
       {editing && visibleWidgets.length === 0 ? (
         <div
           data-testid="home-widgets-empty-canvas"
@@ -1371,158 +1679,51 @@ export function WorkspaceHomeWidgets({
               "All widgets are hidden. Use Add Widget or Reset Layout to restore.",
           })}
         </div>
-      ) : visibleWidgets.length > 0 ? (
+      ) : visibleOverviewWidgets.length > 0 ? (
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
           onDragStart={handleDragStart}
-          onDragEnd={handleDragEnd}
+          onDragEnd={(ev) => handleZoneDragEnd("overview", ev)}
           onDragCancel={() => setActiveDragId(null)}
         >
           <SortableContext
-            items={visibleWidgets.map((w) => w.pref_id)}
+            items={visibleOverviewWidgets.map((w) => w.pref_id)}
             strategy={rectSortingStrategy}
           >
             <div
               data-testid="home-widgets-grid"
-              className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+              className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:grid-cols-3"
             >
-              {visibleWidgets.map((widget) => {
-                const hasConfigSchema =
-                  getSchemaProperties(widget.config_schema).length > 0;
-
-                if (widget.is_core && widget.core_def) {
-                  return (
-                    <SortableWidgetWrapper
-                      key={widget.pref_id}
-                      widget={widget}
-                      editing={editing}
-                      hasConfigSchema={hasConfigSchema}
-                      onToggleSize={handleToggleDraftSize}
-                      onConfigure={(id) => setConfiguringId(id)}
-                      onHide={handleHideDraftWidget}
-                    >
-                      <div
-                        data-testid={`home-widget-${widget.pref_id}`}
-                        className="h-full min-w-0"
+              {masonryColumns.map((colWidgets, colIdx) => (
+                <div
+                  key={colIdx}
+                  data-testid={`home-widgets-col-${colIdx}`}
+                  className="flex min-w-0 flex-col gap-4"
+                >
+                  {colWidgets.map((widget) => {
+                    const hasConfigSchema =
+                      getSchemaProperties(widget.config_schema).length > 0;
+                    return (
+                      <SortableWidgetWrapper
+                        key={widget.pref_id}
+                        widget={widget}
+                        editing={editing}
+                        hasConfigSchema={hasConfigSchema}
+                        onConfigure={(id) => setConfiguringId(id)}
+                        onHide={handleHideDraftWidget}
                       >
-                        {widget.core_def.render({
-                          size: widget.size,
-                          config: widget.config,
-                        })}
-                      </div>
-                    </SortableWidgetWrapper>
-                  );
-                }
-
-                if (widget.kind === "iframe") {
-                  const title = t(widget.title_key, { defaultValue: widget.id });
-                  const needsConsent =
-                    widget.consent_required && !widget.granted;
-                  const entryUrl = appendConfigQuery(
-                    widget.iframe_url || widget.path || "",
-                    widget.config,
-                  );
-                  return (
-                    <SortableWidgetWrapper
-                      key={widget.pref_id}
-                      widget={widget}
-                      editing={editing}
-                      hasConfigSchema={hasConfigSchema}
-                      onToggleSize={handleToggleDraftSize}
-                      onConfigure={(id) => setConfiguringId(id)}
-                      onHide={handleHideDraftWidget}
-                    >
-                      <Card
-                        data-testid={`home-widget-${widget.plugin_id}-${widget.id}`}
-                        className="h-full overflow-hidden"
-                      >
-                        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                          <div className="flex min-w-0 items-center gap-2">
-                            <PluginIcon
-                              name={widget.icon}
-                              className="h-4 w-4 shrink-0 text-primary"
-                            />
-                            <CardTitle className="truncate text-sm font-medium">
-                              {title}
-                            </CardTitle>
-                          </div>
-                        </CardHeader>
-                        <CardContent className="p-0">
-                          {needsConsent ? (
-                            <div className="mx-4 mb-4 flex items-center justify-between gap-3 rounded-md border border-dashed border-border bg-muted/30 px-3 py-2.5">
-                              <span className="truncate text-xs text-muted-foreground">
-                                {t("workspace.home.widget_consent_needed")}
-                              </span>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                data-testid={`widget-authorize-${widget.plugin_id}-${widget.id}`}
-                                onClick={() =>
-                                  setConsentReq({
-                                    pluginId: widget.plugin_id,
-                                    pluginName: widget.plugin_name,
-                                  })
-                                }
-                                className="h-7 shrink-0 px-2.5 text-xs"
-                              >
-                                <ShieldCheck className="mr-1 h-3.5 w-3.5" />
-                                {t("workspace.home.widget_authorize")}
-                              </Button>
-                            </div>
-                          ) : (
-                            <div
-                              className={cn(
-                                "relative",
-                                editing && "pointer-events-none select-none",
-                              )}
-                            >
-                              <WorkspaceAppFrame
-                                borderless
-                                pluginId={widget.plugin_id}
-                                entry={entryUrl}
-                                title={title}
-                                initialHeight={180}
-                              />
-                              {editing && (
-                                <div
-                                  aria-hidden="true"
-                                  data-testid={`widget-iframe-overlay-${widget.plugin_id}-${widget.id}`}
-                                  className="absolute inset-0 z-10 bg-transparent"
-                                />
-                              )}
-                            </div>
-                          )}
-                        </CardContent>
-                      </Card>
-                    </SortableWidgetWrapper>
-                  );
-                }
-
-                return (
-                  <SortableWidgetWrapper
-                    key={widget.pref_id}
-                    widget={widget}
-                    editing={editing}
-                    hasConfigSchema={hasConfigSchema}
-                    onToggleSize={handleToggleDraftSize}
-                    onConfigure={(id) => setConfiguringId(id)}
-                    onHide={handleHideDraftWidget}
-                  >
-                    <DeclarativeWidgetCard
-                      widget={widget}
-                      mailboxScope={mailboxScope}
-                      onRequireConsent={(req) => setConsentReq(req)}
-                    />
-                  </SortableWidgetWrapper>
-                );
-              })}
+                        {renderWidgetBody(widget)}
+                      </SortableWidgetWrapper>
+                    );
+                  })}
+                </div>
+              ))}
             </div>
           </SortableContext>
 
           <DragOverlay>
-            {activeDragWidget ? (
+            {activeDragWidget && activeDragWidget.slot !== "kpi" ? (
               <Card className="w-72 border-primary/50 bg-card/95 shadow-xl ring-2 ring-primary/20">
                 <CardHeader className="flex flex-row items-center gap-2 space-y-0 py-3">
                   {activeDragWidget.is_core && activeDragWidget.core_def?.icon ? (

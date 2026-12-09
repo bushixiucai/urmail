@@ -722,36 +722,35 @@ export function WorkspaceSettingsPage() {
                   !activePluginApp.needs_consent,
               );
 
-              if (hasSchema || (hasIframeSlot && isPluginConnected)) {
+              if (hasSchema && activePluginApp) {
                 return (
-                  <div className="space-y-6">
-                    {hasSchema && activePluginApp && (
-                      <PluginSchemaSettings
-                        pluginId={activePluginApp.plugin_id}
-                        pluginName={getLocalizedAppName(activePluginApp, t)}
-                        schema={activePluginApp.user_settings_schema!}
-                        onAction={handleFrameAction}
-                      />
-                    )}
-                    {hasIframeSlot && isPluginConnected && activePluginApp && (
-                      <WorkspaceAppFrame
-                        borderless
-                        pluginId={activePluginApp.plugin_id}
-                        slots={
-                          activePluginApp.ui_slots ?? activePluginApp.slots
-                        }
-                        slot={SETTINGS_NAV_SLOT}
-                        title={getLocalizedAppName(activePluginApp, t)}
-                        grantedScopes={
-                          activePluginApp.granted_scopes ??
-                          activePluginApp.delegated_scopes ??
-                          []
-                        }
-                        onAction={handleFrameAction}
-                        className="min-h-[520px]"
-                      />
-                    )}
-                  </div>
+                  <PluginSchemaSettings
+                    pluginId={activePluginApp.plugin_id}
+                    pluginName={getLocalizedAppName(activePluginApp, t)}
+                    schema={activePluginApp.user_settings_schema!}
+                    onAction={handleFrameAction}
+                  />
+                );
+              }
+
+              if (hasIframeSlot && isPluginConnected && activePluginApp) {
+                return (
+                  <WorkspaceAppFrame
+                    borderless
+                    pluginId={activePluginApp.plugin_id}
+                    slots={
+                      activePluginApp.ui_slots ?? activePluginApp.slots
+                    }
+                    slot={SETTINGS_NAV_SLOT}
+                    title={getLocalizedAppName(activePluginApp, t)}
+                    grantedScopes={
+                      activePluginApp.granted_scopes ??
+                      activePluginApp.delegated_scopes ??
+                      []
+                    }
+                    onAction={handleFrameAction}
+                    className="min-h-[520px]"
+                  />
                 );
               }
 

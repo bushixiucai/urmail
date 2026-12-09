@@ -53,6 +53,7 @@ var allowedAppearancePrefKeys = map[string]bool{
 	"mail_paper_light": true,
 	"sidebar_mode":     true,
 	"pinned_apps":      true,
+	"hidden_core_apps": true,
 	"home_widgets":     true,
 }
 
@@ -68,9 +69,10 @@ type WorkspaceHomeWidgetPref struct {
 // MailboxAppearancePrefs extends theme.UserAppearancePrefs with workspace shell preferences.
 type MailboxAppearancePrefs struct {
 	theme.UserAppearancePrefs
-	SidebarMode string                    `json:"sidebar_mode,omitempty"`
-	PinnedApps  []string                  `json:"pinned_apps,omitempty"`
-	HomeWidgets []WorkspaceHomeWidgetPref `json:"home_widgets,omitempty"`
+	SidebarMode    string                    `json:"sidebar_mode,omitempty"`
+	PinnedApps     []string                  `json:"pinned_apps,omitempty"`
+	HiddenCoreApps []string                  `json:"hidden_core_apps,omitempty"`
+	HomeWidgets    []WorkspaceHomeWidgetPref `json:"home_widgets,omitempty"`
 }
 
 // MailboxAppearancePrefsHandler serves per-mailbox non-structural appearance preferences
@@ -426,6 +428,32 @@ func parseMailboxAppearancePrefs(rawBody map[string]json.RawMessage, base Mailbo
 				cleaned = append(cleaned, id)
 			}
 			prefs.PinnedApps = cleaned
+		}
+	}
+	if raw, ok := rawBody["hidden_core_apps"]; ok {
+		if isNullJSON(raw) {
+			if clearOnNull {
+				prefs.HiddenCoreApps = nil
+			}
+		} else {
+			var list []string
+			if json.Unmarshal(raw, &list) != nil || len(list) > 16 {
+				return MailboxAppearancePrefs{}, false
+			}
+			seen := make(map[string]struct{}, len(list))
+			cleaned := make([]string, 0, len(list))
+			for _, item := range list {
+				id := strings.TrimSpace(item)
+				if id == "" || len(id) > 32 {
+					return MailboxAppearancePrefs{}, false
+				}
+				if _, dup := seen[id]; dup {
+					continue
+				}
+				seen[id] = struct{}{}
+				cleaned = append(cleaned, id)
+			}
+			prefs.HiddenCoreApps = cleaned
 		}
 	}
 	if raw, ok := rawBody["home_widgets"]; ok {

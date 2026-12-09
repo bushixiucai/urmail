@@ -194,6 +194,8 @@ export interface WorkspaceThemeContextValue {
   homeWidgets?: WorkspaceHomeWidgetBootstrapItem[];
   commandActions?: WorkspaceCommandActionBootstrapItem[];
   capabilities?: Record<string, string[]>;
+  hiddenCoreApps?: string[];
+  toggleCoreAppPin?: (appId: string) => void;
   reloadThemeBootstrap: () => void;
 }
 
@@ -278,6 +280,7 @@ type SidebarMode = "rail" | "expanded";
 
 const SIDEBAR_MODE_STORAGE_KEY = "urmail.workspace.sidebar_mode";
 const PINNED_APPS_STORAGE_KEY = "urmail.workspace.pinned_apps";
+const HIDDEN_CORE_APPS_STORAGE_KEY = "urmail.workspace.hidden_core_apps";
 
 function readStoredSidebarMode(): SidebarMode | null {
   if (typeof window === "undefined") return null;
@@ -301,6 +304,21 @@ function readStoredPinnedApps(): string[] | null {
     );
   } catch {
     return null;
+  }
+}
+
+function readStoredHiddenCoreApps(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(HIDDEN_CORE_APPS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (id): id is string => typeof id === "string" && id.trim().length > 0,
+    );
+  } catch {
+    return [];
   }
 }
 
@@ -425,6 +443,10 @@ export function WorkspaceShell() {
   const [pinnedAppIds, setPinnedAppIds] = useState<string[] | null>(() =>
     readStoredPinnedApps(),
   );
+  const [hiddenCoreApps, setHiddenCoreApps] = useState<string[]>(() =>
+    readStoredHiddenCoreApps(),
+  );
+  const userEditedHiddenCoreRef = useRef(false);
 
   const mainRef = useRef<HTMLElement>(null);
 
@@ -665,6 +687,19 @@ export function WorkspaceShell() {
           writeStorageValue(
             PINNED_APPS_STORAGE_KEY,
             JSON.stringify(serverPinned),
+          );
+        }
+        if (
+          !userEditedHiddenCoreRef.current &&
+          Array.isArray(data.user_preferences?.hidden_core_apps)
+        ) {
+          const serverHidden = data.user_preferences.hidden_core_apps.filter(
+            (id): id is string => typeof id === "string" && id.trim().length > 0,
+          );
+          setHiddenCoreApps(serverHidden);
+          writeStorageValue(
+            HIDDEN_CORE_APPS_STORAGE_KEY,
+            JSON.stringify(serverHidden),
           );
         }
         applyThemeBootstrapTokens(theme.tokens ?? {}, nextIdentity);
@@ -1028,6 +1063,37 @@ export function WorkspaceShell() {
     [effectivePinnedIds, updatePinnedApps],
   );
 
+  const toggleCoreAppPin = useCallback(
+    (appId: string) => {
+      if (appId === "home" || appId === "apps") return;
+      userEditedHiddenCoreRef.current = true;
+      setHiddenCoreApps((prev) => {
+        const isCurrentlyHidden = prev.includes(appId);
+        const next = isCurrentlyHidden
+          ? prev.filter((id) => id !== appId)
+          : Array.from(new Set([...prev, appId]));
+        writeStorageValue(HIDDEN_CORE_APPS_STORAGE_KEY, JSON.stringify(next));
+        setUserPreferences((p) =>
+          p ? { ...p, hidden_core_apps: next } : { hidden_core_apps: next },
+        );
+        patchAppearancePreference({ hidden_core_apps: next });
+        return next;
+      });
+    },
+    [patchAppearancePreference],
+  );
+
+  const visibleNavItems = useMemo(
+    () =>
+      WORKSPACE_NAV_ITEMS.filter(
+        (item) =>
+          item.id === "home" ||
+          item.id === "apps" ||
+          !hiddenCoreApps.includes(item.id),
+      ),
+    [hiddenCoreApps],
+  );
+
   const themeContextValue = useMemo<WorkspaceThemeContextValue>(
     () => ({
       themeOptions,
@@ -1040,6 +1106,8 @@ export function WorkspaceShell() {
       homeWidgets,
       commandActions,
       capabilities,
+      hiddenCoreApps,
+      toggleCoreAppPin,
       reloadThemeBootstrap,
     }),
     [
@@ -1053,6 +1121,8 @@ export function WorkspaceShell() {
       homeWidgets,
       commandActions,
       capabilities,
+      hiddenCoreApps,
+      toggleCoreAppPin,
       reloadThemeBootstrap,
     ],
   );
@@ -1161,7 +1231,7 @@ export function WorkspaceShell() {
                 </div>
               )}
 
-              {WORKSPACE_NAV_ITEMS.map((item) => {
+              {visibleNavItems.map((item) => {
                 const Icon = item.icon;
                 const label = t(item.labelKey);
                 const isItemActive = isNavItemActive(item, location.pathname);
@@ -1737,7 +1807,7 @@ export function WorkspaceShell() {
           aria-label={t("workspace.nav.mobile_nav", "Workspace navigation")}
           className="md:hidden relative shrink-0 border-t border-border bg-muted/30 flex items-center justify-around px-1 h-14 select-none z-40"
         >
-          {WORKSPACE_NAV_ITEMS.slice(0, 5).map((item) => {
+          {visibleNavItems.slice(0, 5).map((item) => {
             const Icon = item.icon;
             const label = t(item.labelKey);
             const isItemActive = isNavItemActive(item, location.pathname);
@@ -1851,7 +1921,7 @@ export function WorkspaceShell() {
                     ⌘K
                   </kbd>
                 </button>
-                {WORKSPACE_NAV_ITEMS.slice(5).map((item) => {
+                {visibleNavItems.slice(5).map((item) => {
                   const Icon = item.icon;
                   return (
                     <Link
