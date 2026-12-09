@@ -150,7 +150,10 @@ func (h *ESMAuthHandler) AuthorizeThemeESM(c *gin.Context) {
 		return
 	}
 
-	themeID := strings.TrimSpace(c.Param("theme_id"))
+	themeID := strings.TrimSpace(c.Param("id"))
+	if themeID == "" {
+		themeID = strings.TrimSpace(c.Param("theme_id"))
+	}
 	if !pluginSlugPattern.MatchString(themeID) {
 		authError(c, http.StatusBadRequest, "INVALID_THEME_ID")
 		return

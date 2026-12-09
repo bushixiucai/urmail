@@ -965,7 +965,7 @@ func New(opts Options) *gin.Engine {
 			StepUpVerifier: handlers.NewLocalStepUpVerifier(),
 		}
 		platformOps.POST("/console/plugins/:plugin_id/esm-auth", middleware.RequireSuperAdmin(), esmAuthHandler.AuthorizePluginESM)
-		platformOps.POST("/console/themes/:theme_id/esm-auth", middleware.RequireSuperAdmin(), esmAuthHandler.AuthorizeThemeESM)
+		platformOps.POST("/console/themes/:id/esm-auth", middleware.RequireSuperAdmin(), esmAuthHandler.AuthorizeThemeESM)
 
 		protected := v1.Group("")
 		if opts.Audit != nil {
