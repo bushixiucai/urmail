@@ -41,7 +41,7 @@ func (s *pgSafeModeStore) GetState(ctx context.Context) (recoveryModeState, erro
 	var state recoveryModeState
 	var updatedAt time.Time
 	err := s.pool.QueryRow(pctx,
-		`SELECT enabled, COALESCE(reason, ''), updated_at
+		`SELECT active, COALESCE(reason, ''), updated_at
 		   FROM ops.recovery_mode_state
 		  WHERE id = 1`,
 	).Scan(&state.Enabled, &state.Reason, &updatedAt)
@@ -66,13 +66,15 @@ func (s *pgSafeModeStore) SetState(ctx context.Context, enabled bool, reason str
 	var state recoveryModeState
 	var updatedAt time.Time
 	err = tx.QueryRow(pctx,
-		`INSERT INTO ops.recovery_mode_state (id, enabled, reason, updated_at)
-		 VALUES (1, $1, $2, NOW())
+		`INSERT INTO ops.recovery_mode_state (id, active, reason, activated_by, activated_at, updated_at)
+		 VALUES (1, $1, $2, CASE WHEN $1 THEN 'urmailctl' ELSE '' END, CASE WHEN $1 THEN NOW() ELSE NULL END, NOW())
 		 ON CONFLICT (id) DO UPDATE
-		    SET enabled = EXCLUDED.enabled,
+		    SET active = EXCLUDED.active,
 		        reason = EXCLUDED.reason,
+		        activated_by = CASE WHEN EXCLUDED.active THEN 'urmailctl' ELSE '' END,
+		        activated_at = CASE WHEN EXCLUDED.active THEN NOW() ELSE NULL END,
 		        updated_at = NOW()
-		 RETURNING enabled, COALESCE(reason, ''), updated_at`,
+		 RETURNING active, COALESCE(reason, ''), updated_at`,
 		enabled, reason,
 	).Scan(&state.Enabled, &state.Reason, &updatedAt)
 	if err != nil {
