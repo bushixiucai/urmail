@@ -8,6 +8,7 @@ import (
 
 // iTIP (RFC 5546) methods this implementation generates and accepts.
 const (
+	MethodPublish = "PUBLISH"
 	MethodRequest = "REQUEST"
 	MethodReply   = "REPLY"
 	MethodCancel  = "CANCEL"

@@ -64,7 +64,7 @@ func expandBaseInstances(event Event, windowStart, windowEnd time.Time) ([]time.
 		}
 		return nil, nil
 	}
-	loc, err := time.LoadLocation(norm.Timezone)
+	loc, _, err := loadICalLocation(norm.Timezone)
 	if err != nil {
 		return nil, ErrInvalidEvent
 	}

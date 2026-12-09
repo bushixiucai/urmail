@@ -387,10 +387,10 @@ export function WorkspaceHomePage() {
           <Link
             to="/workspace/mail"
             data-testid="kpi-unread-mail"
-            className="group block focus:outline-none"
+            className="group block h-full focus:outline-none"
           >
-            <Card className="transition-colors group-hover:border-primary/50">
-              <CardContent className="flex items-center justify-between p-4">
+            <Card className="h-full transition-colors group-hover:border-primary/50">
+              <CardContent className="flex h-full items-center justify-between gap-3 p-4">
                 <div className="space-y-1">
                   <p className="text-xs font-medium text-muted-foreground">
                     {t("workspace.home.kpi_unread_mail")}
@@ -424,10 +424,10 @@ export function WorkspaceHomePage() {
           <Link
             to="/workspace/calendar"
             data-testid="kpi-today-events"
-            className="group block focus:outline-none"
+            className="group block h-full focus:outline-none"
           >
-            <Card className="transition-colors group-hover:border-primary/50">
-              <CardContent className="flex items-center justify-between p-4">
+            <Card className="h-full transition-colors group-hover:border-primary/50">
+              <CardContent className="flex h-full items-center justify-between gap-3 p-4">
                 <div className="space-y-1">
                   <p className="text-xs font-medium text-muted-foreground">
                     {t("workspace.home.kpi_today_events")}
@@ -461,10 +461,10 @@ export function WorkspaceHomePage() {
           <Link
             to="/workspace/tasks"
             data-testid="kpi-open-tasks"
-            className="group block focus:outline-none"
+            className="group block h-full focus:outline-none"
           >
-            <Card className="transition-colors group-hover:border-primary/50">
-              <CardContent className="flex items-center justify-between p-4">
+            <Card className="h-full transition-colors group-hover:border-primary/50">
+              <CardContent className="flex h-full items-center justify-between gap-3 p-4">
                 <div className="space-y-1">
                   <p className="text-xs font-medium text-muted-foreground">
                     {t("workspace.home.kpi_open_tasks")}
@@ -510,10 +510,10 @@ export function WorkspaceHomePage() {
           <Link
             to="/workspace/settings?tab=quota"
             data-testid="kpi-storage"
-            className="group block focus:outline-none"
+            className="group block h-full focus:outline-none"
           >
-            <Card className="transition-colors group-hover:border-primary/50">
-              <CardContent className="flex items-center justify-between p-4">
+            <Card className="h-full transition-colors group-hover:border-primary/50">
+              <CardContent className="flex h-full items-center justify-between gap-3 p-4">
                 <div className="min-w-0 space-y-1">
                   <p className="text-xs font-medium text-muted-foreground">
                     {t("workspace.home.kpi_storage")}
@@ -523,8 +523,8 @@ export function WorkspaceHomePage() {
                   ) : quotaQuery.isError ? (
                     <span className="text-sm text-destructive">—</span>
                   ) : quotaQuery.data && quotaQuery.data.quota_bytes > 0 ? (
-                    <div>
-                      <p className="truncate text-lg font-semibold tabular-nums text-foreground">
+                    <div className="leading-tight">
+                      <p className="truncate text-lg font-semibold leading-tight tabular-nums text-foreground">
                         {Math.min(
                           100,
                           Math.round(
@@ -535,18 +535,18 @@ export function WorkspaceHomePage() {
                         )}
                         %
                       </p>
-                      <p className="truncate text-xs tabular-nums text-muted-foreground">
+                      <p className="truncate text-xs leading-tight tabular-nums text-muted-foreground">
                         {formatBytes(quotaQuery.data.used_bytes)} /{" "}
                         {formatBytes(quotaQuery.data.quota_bytes)}
                       </p>
                     </div>
                   ) : (
-                    <div>
-                      <p className="truncate text-lg font-semibold text-foreground">
+                    <div className="leading-tight">
+                      <p className="truncate text-lg font-semibold leading-tight text-foreground">
                         {t("workspace.home.kpi_storage_unlimited")}
                       </p>
                       {quotaQuery.data && (
-                        <p className="truncate text-xs tabular-nums text-muted-foreground">
+                        <p className="truncate text-xs leading-tight tabular-nums text-muted-foreground">
                           {formatBytes(quotaQuery.data.used_bytes)}
                         </p>
                       )}

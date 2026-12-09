@@ -384,11 +384,11 @@ function DeclarativeWidgetCard({
       <Card
         data-testid={`home-widget-${widget.plugin_id}-${widget.id}`}
         className={cn(
-          "transition-colors",
+          "h-full transition-colors",
           actionRoute && "group-hover:border-primary/50",
         )}
       >
-        <CardContent className="flex items-center justify-between gap-3 p-4">
+        <CardContent className="flex h-full items-center justify-between gap-3 p-4">
           <div className="min-w-0 space-y-1">
             <p className="truncate text-xs font-medium text-muted-foreground">
               {displayTitle}
@@ -439,7 +439,10 @@ function DeclarativeWidgetCard({
 
     if (actionRoute && !effectiveConsent) {
       return (
-        <Link to={actionRoute} className="group block focus:outline-none">
+        <Link
+          to={actionRoute}
+          className="group block h-full focus:outline-none"
+        >
           {kpiBody}
         </Link>
       );
@@ -636,9 +639,10 @@ function DeclarativeWidgetCard({
                 })}
               </ul>
             ) : null}
-            {actions.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                {actions.map((act, idx) => {
+            {(() => {
+              const seen = new Set<string>();
+              const resolvedActions = actions
+                .map((act, idx) => {
                   const actLabel = resolveI18nText(
                     t,
                     act.label_key,
@@ -647,45 +651,69 @@ function DeclarativeWidgetCard({
                   );
                   if (!actLabel) return null;
                   const actRoute = normalizeSafeRoute(act.route);
-                  if (actRoute) {
-                    return (
-                      <Button
-                        key={act.id ?? idx}
-                        asChild
-                        variant={act.variant ?? "outline"}
-                        size="sm"
-                        className="h-7 px-2.5 text-xs"
-                      >
-                        <Link to={actRoute}>{actLabel}</Link>
-                      </Button>
-                    );
-                  }
-                  return (
-                    <Button
-                      key={act.id ?? idx}
-                      type="button"
-                      variant={act.variant ?? "outline"}
-                      size="sm"
-                      disabled
-                      className="h-7 px-2.5 text-xs"
+                  const dedupeKey = `${actRoute ?? ""}::${actLabel}`;
+                  if (seen.has(dedupeKey)) return null;
+                  seen.add(dedupeKey);
+                  return { act, idx, actLabel, actRoute };
+                })
+                .filter(
+                  (
+                    entry,
+                  ): entry is {
+                    act: NonNullable<(typeof actions)[number]>;
+                    idx: number;
+                    actLabel: string;
+                    actRoute: string | undefined;
+                  } => entry !== null,
+                );
+
+              if (resolvedActions.length > 0) {
+                return (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {resolvedActions.map(({ act, idx, actLabel, actRoute }) =>
+                      actRoute ? (
+                        <Button
+                          key={act.id ?? idx}
+                          asChild
+                          variant={act.variant ?? "outline"}
+                          size="sm"
+                          className="h-7 px-2.5 text-xs"
+                        >
+                          <Link to={actRoute}>{actLabel}</Link>
+                        </Button>
+                      ) : (
+                        <Button
+                          key={act.id ?? idx}
+                          type="button"
+                          variant={act.variant ?? "outline"}
+                          size="sm"
+                          disabled
+                          className="h-7 px-2.5 text-xs"
+                        >
+                          {actLabel}
+                        </Button>
+                      ),
+                    )}
+                  </div>
+                );
+              }
+
+              if (actionRoute) {
+                return (
+                  <div className="pt-0.5">
+                    <Link
+                      to={actionRoute}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                     >
-                      {actLabel}
-                    </Button>
-                  );
-                })}
-              </div>
-            ) : null}
-            {actionRoute ? (
-              <div className="pt-0.5">
-                <Link
-                  to={actionRoute}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                >
-                  <span>{actionLabel}</span>
-                  <ArrowRight className="h-3 w-3" />
-                </Link>
-              </div>
-            ) : null}
+                      <span>{actionLabel}</span>
+                      <ArrowRight className="h-3 w-3" />
+                    </Link>
+                  </div>
+                );
+              }
+
+              return null;
+            })()}
           </div>
         )}
       </CardContent>
@@ -905,6 +933,7 @@ function SortableWidgetWrapper({
       data-testid={`sortable-widget-${widget.pref_id}`}
       className={cn(
         "relative min-w-0",
+        widget.slot === "kpi" && "h-full",
         editing && "rounded-xl ring-1 ring-primary/30",
         isDragging && "z-30 opacity-40",
       )}
@@ -1619,7 +1648,7 @@ export function WorkspaceHomeWidgets({
               >
                 <div
                   data-testid="home-kpi-widgets-grid"
-                  className="grid grid-cols-2 gap-3 lg:grid-cols-4"
+                  className="grid auto-rows-[92px] grid-cols-2 gap-3 lg:grid-cols-4"
                 >
                   {visibleKpiWidgets.map((widget) => {
                     const hasConfigSchema =

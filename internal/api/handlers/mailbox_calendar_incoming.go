@@ -96,7 +96,7 @@ func (h MailboxCalendarHandler) readSchedulingMail(c *gin.Context, source calend
 		if !owned {
 			continue
 		}
-		if message.Message.Method == collab.MethodRequest {
+		if message.Message.Method == collab.MethodRequest && message.Message.Event != nil && len(message.Message.Event.Attendees) > 0 {
 			attendee := false
 			for _, address := range message.Message.Event.Attendees {
 				attendee = attendee || strings.EqualFold(address, candidate)
@@ -132,7 +132,7 @@ func (h MailboxCalendarHandler) readSchedulingMail(c *gin.Context, source calend
 func schedulingActions(message appcollab.SchedulingMail, linked *store.MailboxEvents, recipient string) []string {
 	actions := []string{}
 	if !message.Verified {
-		if message.Message.Method == collab.MethodRequest {
+		if (message.Message.Method == collab.MethodRequest || message.Message.Method == collab.MethodPublish) && message.Message.Event != nil {
 			return []string{"copy_personal"}
 		}
 		return actions

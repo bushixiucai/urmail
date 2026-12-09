@@ -1058,6 +1058,7 @@ export function WebmailReadingPane({
     message.attachments?.some(
       (a) =>
         a.content_type?.toLowerCase().includes("calendar") ||
+        a.content_type?.toLowerCase().includes("ics") ||
         a.filename?.toLowerCase().endsWith(".ics"),
     ),
   );

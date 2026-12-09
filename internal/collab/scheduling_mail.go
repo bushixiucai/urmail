@@ -49,12 +49,12 @@ func ParseSchedulingMail(ctx context.Context, raw []byte, lookup TXTLookup) (Sch
 		return out, err
 	}
 	headers := textproto.MIMEHeader(msg.Header)
-	for _, key := range []string{"From", "To", "Content-Type", "Message-Id"} {
+	for _, key := range []string{"From", "Content-Type", "Message-Id"} {
 		if len(headers.Values(key)) != 1 {
 			return out, errors.New("ambiguous scheduling headers")
 		}
 	}
-	for _, key := range []string{"Cc", "Content-Transfer-Encoding", "Mime-Version"} {
+	for _, key := range []string{"To", "Cc", "Content-Transfer-Encoding", "Mime-Version"} {
 		if len(headers.Values(key)) > 1 {
 			return out, errors.New("ambiguous MIME headers")
 		}
@@ -64,18 +64,28 @@ func ParseSchedulingMail(ctx context.Context, raw []byte, lookup TXTLookup) (Sch
 		return out, errors.New("invalid scheduling sender")
 	}
 	out.From = strings.ToLower(from[0].Address)
-	to, err := mail.ParseAddressList(msg.Header.Get("To"))
-	if err != nil {
-		return out, errors.New("invalid scheduling recipients")
+	for _, headerName := range []string{"To", "Cc"} {
+		rawAddr := msg.Header.Get(headerName)
+		if strings.TrimSpace(rawAddr) == "" {
+			continue
+		}
+		list, addrErr := mail.ParseAddressList(rawAddr)
+		if addrErr != nil {
+			return out, errors.New("invalid scheduling recipients")
+		}
+		for _, address := range list {
+			out.Recipients = append(out.Recipients, strings.ToLower(address.Address))
+		}
 	}
-	for _, address := range to {
-		out.Recipients = append(out.Recipients, strings.ToLower(address.Address))
+	if len(out.Recipients) == 0 {
+		return out, errors.New("invalid scheduling recipients")
 	}
 	out.MessageID = msg.Header.Get("Message-Id")
 	if len(out.MessageID) > 998 || !strings.HasPrefix(out.MessageID, "<") || !strings.HasSuffix(out.MessageID, ">") || strings.ContainsAny(out.MessageID[1:len(out.MessageID)-1], "<> \t\r\n\x00") {
 		return out, errors.New("invalid scheduling Message-ID")
 	}
 	var calendar []byte
+	var fallbackCalendar []byte
 	parts := 0
 	var walk func(textproto.MIMEHeader, io.Reader, int) error
 	walk = func(header textproto.MIMEHeader, body io.Reader, depth int) error {
@@ -115,23 +125,46 @@ func ParseSchedulingMail(ctx context.Context, raw []byte, lookup TXTLookup) (Sch
 			}
 			return nil
 		}
-		if media != "text/calendar" {
+		isICSAttachment := media == "application/ics"
+		if !isICSAttachment && (media == "application/octet-stream" || media == "text/plain") {
+			filename := params["name"]
+			if disp := header.Get("Content-Disposition"); disp != "" {
+				if _, dispParams, dispErr := mime.ParseMediaType(disp); dispErr == nil && dispParams["filename"] != "" {
+					filename = dispParams["filename"]
+				}
+			}
+			isICSAttachment = strings.HasSuffix(strings.ToLower(strings.TrimSpace(filename)), ".ics")
+		}
+		if media != "text/calendar" && !isICSAttachment {
 			return nil
 		}
-		if len(calendar) > 0 {
-			return errors.New("ambiguous calendar parts")
-		}
-		calendar, e = io.ReadAll(io.LimitReader(body, 200001))
+		partBytes, e := io.ReadAll(io.LimitReader(body, 200001))
 		if e != nil {
 			return e
 		}
-		if len(calendar) > 200000 {
+		if len(partBytes) > 200000 {
 			return errors.New("calendar exceeds limit")
+		}
+		if media == "text/calendar" {
+			if len(calendar) > 0 {
+				if bytes.Equal(bytes.TrimSpace(calendar), bytes.TrimSpace(partBytes)) {
+					return nil
+				}
+				return errors.New("ambiguous calendar parts")
+			}
+			calendar = partBytes
+			return nil
+		}
+		if len(fallbackCalendar) == 0 {
+			fallbackCalendar = partBytes
 		}
 		return nil
 	}
 	if err = walk(headers, msg.Body, 0); err != nil {
 		return out, err
+	}
+	if len(calendar) == 0 {
+		calendar = fallbackCalendar
 	}
 	if len(calendar) == 0 {
 		return out, errors.New("calendar part not found")
@@ -140,15 +173,20 @@ func ParseSchedulingMail(ctx context.Context, raw []byte, lookup TXTLookup) (Sch
 	if err != nil {
 		return out, err
 	}
+	sum := sha256.Sum256(raw)
+	out.Digest = hex.EncodeToString(sum[:])
+	if out.Message.Method == domain.MethodPublish {
+		out.VerificationReason = "PUBLISH_ONLY"
+		return out, nil
+	}
 	expected := out.Message.Organizer
 	if out.Message.Method == domain.MethodReply {
 		expected = out.Message.Reply.Replier
 	}
 	if !strings.EqualFold(out.From, expected) {
-		return out, errors.New("scheduling sender differs from claimed identity")
+		out.VerificationReason = "SENDER_MISMATCH"
+		return out, nil
 	}
-	sum := sha256.Sum256(raw)
-	out.Digest = hex.EncodeToString(sum[:])
 	out.VerificationReason = "DKIM_UNVERIFIED"
 	dnsCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()

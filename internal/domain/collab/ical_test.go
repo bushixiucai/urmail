@@ -55,3 +55,23 @@ func TestExceptionExportsAsOwnLine(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
+
+func TestParseICalendarCompatibilityExtensions(t *testing.T) {
+	raw := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:compat-1@example.test\r\nSUMMARY:Weekly Standup\r\nDTSTART;TZID=\"China Standard Time\":20261209T093000\r\nDURATION:PT1H\r\nRRULE:FREQ=MONTHLY;BYDAY=1MO;UNTIL=20261231\r\nEXDATE;TZID=Asia/Shanghai:20261216T093000\r\nATTENDEE:mailto:a@example.test\r\nATTENDEE:mailto:A@EXAMPLE.TEST\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+	got, err := ParseICalendar(raw)
+	if err != nil {
+		t.Fatalf("ParseICalendar failed: %v", err)
+	}
+	if got.Timezone != "Asia/Shanghai" {
+		t.Fatalf("expected Asia/Shanghai, got %q", got.Timezone)
+	}
+	if !got.EndsAt.Equal(got.StartsAt.Add(time.Hour)) {
+		t.Fatalf("expected DURATION PT1H, got %s -> %s", got.StartsAt, got.EndsAt)
+	}
+	if len(got.Attendees) != 1 || got.Attendees[0] != "a@example.test" {
+		t.Fatalf("expected deduplicated attendees, got %+v", got.Attendees)
+	}
+	if !strings.Contains(got.RRule, "EXDATE=20261216T013000Z") {
+		t.Fatalf("expected UTC normalized EXDATE, got %q", got.RRule)
+	}
+}

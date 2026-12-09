@@ -377,4 +377,85 @@ describe("WorkspaceHomeWidgets", () => {
       );
     });
   });
+
+  it("deduplicates actions and suppresses redundant footer action_route link when actions exist", async () => {
+    mockMailboxRequest.mockImplementation(async (url: string) => {
+      if (url === "/api/v1/mailbox/preferences/appearance") {
+        return { preferences: {} };
+      }
+      if (url.startsWith("/api/v1/mailbox/plugins/ai-assistant/rpc/widgets/digest")) {
+        return {
+          title: "AI Assistant",
+          value: "0 / 30",
+          action_route: "/workspace/settings?tab=plugin:ai-assistant",
+          action_label: "AI Settings",
+          actions: [
+            {
+              id: "open_mail",
+              label: "Open Mail",
+              route: "/workspace/mail",
+              variant: "outline",
+            },
+            {
+              id: "open_settings",
+              label: "AI Settings",
+              route: "/workspace/settings?tab=plugin:ai-assistant",
+              variant: "ghost",
+            },
+            {
+              id: "dup_settings",
+              label: "AI Settings",
+              route: "/workspace/settings?tab=plugin:ai-assistant",
+              variant: "ghost",
+            },
+          ],
+        };
+      }
+      if (url.startsWith("/api/v1/mailbox/plugins/telegram-bot/rpc/widget")) {
+        return {
+          title: "Telegram Bot",
+          action_route: "/workspace/settings?tab=plugin:telegram-bot",
+          action_label: "Manage Notifications",
+        };
+      }
+      return {};
+    });
+
+    renderWithProviders(
+      <WorkspaceHomeWidgets
+        apps={[
+          {
+            ...SAMPLE_APPS[0],
+            home_widgets: [SAMPLE_APPS[0].home_widgets![0]],
+          },
+          {
+            plugin_id: "telegram-bot",
+            id: "telegram-bot",
+            name: "Telegram Bot",
+            connected: true,
+            granted_scopes: [],
+            home_widgets: [
+              {
+                id: "telegram_link",
+                title_key: "Telegram Bot",
+                kind: "declarative",
+                rpc_path: "/widget",
+              },
+            ],
+          },
+        ]}
+        mailboxScope="alice@example.com"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Open Mail")).toBeTruthy();
+      expect(screen.getByText("Manage Notifications")).toBeTruthy();
+    });
+
+    // Duplicate "AI Settings" entries and redundant footer link should collapse to 1
+    expect(screen.getAllByText("AI Settings")).toHaveLength(1);
+    // Widget without actions still renders its footer action_route link
+    expect(screen.getAllByText("Manage Notifications")).toHaveLength(1);
+  });
 });

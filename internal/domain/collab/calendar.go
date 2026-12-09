@@ -70,9 +70,11 @@ func NormalizeEvent(in Event) (Event, error) {
 	if out.Timezone == "" {
 		out.Timezone = "UTC"
 	}
-	if _, err := time.LoadLocation(out.Timezone); err != nil {
+	loc, canonicalZone, err := loadICalLocation(out.Timezone)
+	if err != nil {
 		return Event{}, ErrInvalidEvent
 	}
+	out.Timezone = canonicalZone
 	if out.Summary == "" || out.StartsAt.IsZero() || out.EndsAt.IsZero() || !out.EndsAt.After(out.StartsAt) {
 		return Event{}, ErrInvalidEvent
 	}
@@ -88,7 +90,6 @@ func NormalizeEvent(in Event) (Event, error) {
 		return Event{}, ErrInvalidEvent
 	}
 	if out.AllDay {
-		loc, _ := time.LoadLocation(out.Timezone)
 		for _, stamp := range []time.Time{out.StartsAt, out.EndsAt} {
 			local := stamp.In(loc)
 			if local.Hour() != 0 || local.Minute() != 0 || local.Second() != 0 || local.Nanosecond() != 0 {
@@ -149,10 +150,15 @@ func allowedRRule(rule string) bool {
 			}
 		case "UNTIL":
 			if _, err := time.Parse("20060102T150405Z", value); err != nil {
-				return false
+				if _, err2 := time.Parse("20060102", value); err2 != nil {
+					return false
+				}
 			}
 		case "BYDAY", "WKST":
 			for _, day := range strings.Split(value, ",") {
+				if key == "BYDAY" {
+					day = trimOrdinalPrefix(day)
+				}
 				switch day {
 				case "MO", "TU", "WE", "TH", "FR", "SA", "SU":
 				default:
@@ -202,8 +208,61 @@ func validException(rule string) bool {
 	return true
 }
 
+func trimOrdinalPrefix(day string) string {
+	s := day
+	if len(s) > 0 && (s[0] == '+' || s[0] == '-') {
+		s = s[1:]
+	}
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i > 0 && i < len(s) {
+		if n, err := strconv.Atoi(s[:i]); err == nil && n >= 1 && n <= 53 {
+			return s[i:]
+		}
+		return ""
+	}
+	if len(s) != len(day) {
+		return ""
+	}
+	return day
+}
+
+var windowsTimezones = map[string]string{
+	"UTC":                       "UTC",
+	"China Standard Time":       "Asia/Shanghai",
+	"Pacific Standard Time":     "America/Los_Angeles",
+	"Eastern Standard Time":     "America/New_York",
+	"Central Standard Time":     "America/Chicago",
+	"Mountain Standard Time":    "America/Denver",
+	"GMT Standard Time":         "Europe/London",
+	"Tokyo Standard Time":       "Asia/Tokyo",
+	"Singapore Standard Time":   "Asia/Singapore",
+	"W. Europe Standard Time":   "Europe/Berlin",
+	"Romance Standard Time":     "Europe/Paris",
+	"India Standard Time":       "Asia/Kolkata",
+	"Korea Standard Time":       "Asia/Seoul",
+	"AUS Eastern Standard Time": "Australia/Sydney",
+}
+
+func loadICalLocation(zone string) (*time.Location, string, error) {
+	trimmed := strings.TrimSpace(zone)
+	if trimmed == "" {
+		return time.UTC, "UTC", nil
+	}
+	if mapped, ok := windowsTimezones[trimmed]; ok {
+		trimmed = mapped
+	}
+	loc, err := time.LoadLocation(trimmed)
+	if err != nil {
+		return nil, "", err
+	}
+	return loc, trimmed, nil
+}
+
 func cleanAttendees(in []string) []string {
-	if len(in) > 20 {
+	if len(in) > 200 {
 		return nil
 	}
 	out := make([]string, 0, len(in))

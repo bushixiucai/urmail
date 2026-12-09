@@ -289,6 +289,7 @@ export function MailboxStandaloneRead() {
     message.attachments?.some(
       (att) =>
         att.content_type?.toLowerCase().includes("calendar") ||
+        att.content_type?.toLowerCase().includes("ics") ||
         att.filename?.toLowerCase().endsWith(".ics"),
     ),
   );

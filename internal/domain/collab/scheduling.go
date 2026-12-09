@@ -60,10 +60,13 @@ func ParseSchedulingMessage(raw string) (SchedulingMessage, error) {
 			}
 		}
 	}
-	if calendars != 1 || methods != 1 || inside || len(blocks) == 0 || len(blocks) > 100 {
+	if calendars != 1 || methods > 1 || inside || len(blocks) == 0 || len(blocks) > 100 {
 		return out, ErrInvalidEvent
 	}
-	if out.Method != MethodRequest && out.Method != MethodReply && out.Method != MethodCancel {
+	if methods == 0 {
+		out.Method = MethodPublish
+	}
+	if out.Method != MethodPublish && out.Method != MethodRequest && out.Method != MethodReply && out.Method != MethodCancel {
 		return out, ErrInvalidEvent
 	}
 	for i, lines := range blocks {
@@ -132,7 +135,10 @@ func ParseSchedulingMessage(raw string) (SchedulingMessage, error) {
 				}
 			}
 		}
-		if uid == "" || len(uid) > 255 || !validAttendee(organizer) || stamp.IsZero() {
+		if out.Method != MethodPublish && (uid == "" || len(uid) > 255 || !validAttendee(organizer) || stamp.IsZero()) {
+			return out, ErrInvalidEvent
+		}
+		if len(uid) > 255 {
 			return out, ErrInvalidEvent
 		}
 		if i == 0 {
@@ -148,6 +154,15 @@ func ParseSchedulingMessage(raw string) (SchedulingMessage, error) {
 		}
 	}
 	switch out.Method {
+	case MethodPublish:
+		event, err := ParseICalendar(raw)
+		if err != nil {
+			return out, err
+		}
+		if out.UID == "" {
+			out.UID = event.UID
+		}
+		out.Event = &event
 	case MethodRequest:
 		var event Event
 		var err error
@@ -195,10 +210,11 @@ func parseICalStamp(name, value, defaultZone string) (time.Time, string, bool, e
 			allDay = true
 		}
 	}
-	location, err := time.LoadLocation(zone)
+	location, canonicalZone, err := loadICalLocation(zone)
 	if err != nil {
 		return time.Time{}, "", false, ErrInvalidEvent
 	}
+	zone = canonicalZone
 	var stamp time.Time
 	switch {
 	case len(value) == 8:

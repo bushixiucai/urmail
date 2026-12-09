@@ -37,7 +37,7 @@ export interface CalendarMailInvitation {
   notification_status?: "none" | "sent" | "uncertain";
   verification: "verified" | "unverified";
   verification_reason: string;
-  method: "REQUEST" | "REPLY" | "CANCEL";
+  method: "PUBLISH" | "REQUEST" | "REPLY" | "CANCEL";
   uid: string;
   sequence: number;
   organizer: string;
@@ -270,17 +270,19 @@ function InvitationPanelBody(props: Props) {
                 <span>{data.event.location}</span>
               </span>
             )}
-            <span className="inline-flex items-center gap-1.5 break-words">
-              <User className="h-3.5 w-3.5 shrink-0 text-[var(--vellum-ink-secondary)]" />
-              <span>
-                {t("invitation.organizer", { address: data.organizer })}
+            {data.organizer && (
+              <span className="inline-flex items-center gap-1.5 break-words">
+                <User className="h-3.5 w-3.5 shrink-0 text-[var(--vellum-ink-secondary)]" />
+                <span>
+                  {t("invitation.organizer", { address: data.organizer })}
+                </span>
               </span>
-            </span>
+            )}
           </div>
         </div>
       )}
 
-      {!data.event && (
+      {!data.event && data.organizer && (
         <p className="break-words text-xs text-[var(--vellum-ink-secondary)]">
           {t("invitation.organizer", { address: data.organizer })}
         </p>

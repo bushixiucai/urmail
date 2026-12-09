@@ -23,6 +23,10 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
   let idx = 0;
 
   while ((match = tokenRe.exec(text)) !== null) {
+    if (match[0].length === 0) {
+      tokenRe.lastIndex += 1;
+      continue;
+    }
     if (match.index > lastIndex) {
       nodes.push(text.slice(lastIndex, match.index));
     }
@@ -147,38 +151,40 @@ export function MarkdownPreview({ content, emptyText }: MarkdownPreviewProps) {
     }
 
     // Headings
-    const headingMatch = /^(#{1,3})\s+(.+)$/.exec(line);
+    const headingMatch = /^(#{1,6})\s+(.*)$/.exec(line);
     if (headingMatch) {
       const level = headingMatch[1].length;
-      const text = headingMatch[2];
-      const key = `h-${blocks.length}`;
-      if (level === 1) {
-        blocks.push(
-          <h1
-            key={key}
-            className="mt-3 mb-1.5 text-lg font-bold text-foreground"
-          >
-            {renderInline(text, key)}
-          </h1>,
-        );
-      } else if (level === 2) {
-        blocks.push(
-          <h2
-            key={key}
-            className="mt-2.5 mb-1 text-base font-semibold text-foreground"
-          >
-            {renderInline(text, key)}
-          </h2>,
-        );
-      } else {
-        blocks.push(
-          <h3
-            key={key}
-            className="mt-2 mb-1 text-sm font-semibold text-foreground"
-          >
-            {renderInline(text, key)}
-          </h3>,
-        );
+      const text = headingMatch[2].trim();
+      if (text) {
+        const key = `h-${blocks.length}`;
+        if (level === 1) {
+          blocks.push(
+            <h1
+              key={key}
+              className="mt-3 mb-1.5 text-lg font-bold text-foreground"
+            >
+              {renderInline(text, key)}
+            </h1>,
+          );
+        } else if (level === 2) {
+          blocks.push(
+            <h2
+              key={key}
+              className="mt-2.5 mb-1 text-base font-semibold text-foreground"
+            >
+              {renderInline(text, key)}
+            </h2>,
+          );
+        } else {
+          blocks.push(
+            <h3
+              key={key}
+              className="mt-2 mb-1 text-sm font-semibold text-foreground"
+            >
+              {renderInline(text, key)}
+            </h3>,
+          );
+        }
       }
       i += 1;
       continue;
@@ -245,16 +251,16 @@ export function MarkdownPreview({ content, emptyText }: MarkdownPreviewProps) {
       continue;
     }
 
-    // Paragraph
+    // Paragraph (do-while guarantees forward progress on every iteration)
     const paraLines: string[] = [];
-    while (
-      i < lines.length &&
-      lines[i].trim() !== "" &&
-      !/^(#{1,3}\s+|[-*]\s+|\d+\.\s+|>\s|```|---+$)/.test(lines[i])
-    ) {
+    do {
       paraLines.push(lines[i]);
       i += 1;
-    }
+    } while (
+      i < lines.length &&
+      lines[i].trim() !== "" &&
+      !/^(#{1,6}\s+|[-*]\s+|\d+\.\s+|>\s|```|---+$)/.test(lines[i])
+    );
     const key = `p-${blocks.length}`;
     blocks.push(
       <p key={key} className="my-1.5 text-sm leading-relaxed text-foreground">

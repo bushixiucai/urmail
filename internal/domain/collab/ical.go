@@ -203,10 +203,11 @@ func ParseCalendar(raw string) ([]Event, error) {
 		default:
 			if !inEvent && strings.HasPrefix(strings.ToUpper(line), "X-WR-TIMEZONE:") {
 				_, zone, _ := cutICalProperty(line)
-				if _, err := time.LoadLocation(zone); err != nil {
+				_, canonical, err := loadICalLocation(zone)
+				if err != nil {
 					return nil, ErrInvalidEvent
 				}
-				calendarZone = zone
+				calendarZone = canonical
 			}
 			if inEvent && alarmDepth == 0 {
 				block = append(block, line)
@@ -261,13 +262,17 @@ func parseEventLines(lines []string) (Event, error) {
 	defaultZone := "UTC"
 	for _, line := range lines {
 		if name, value, ok := cutICalProperty(line); ok && strings.EqualFold(name, "X-WR-TIMEZONE") {
-			if _, err := time.LoadLocation(value); err != nil {
+			_, canonical, err := loadICalLocation(value)
+			if err != nil {
 				return Event{}, ErrInvalidEvent
 			}
-			defaultZone = value
+			defaultZone = canonical
 		}
 	}
 	properties := map[string]string{}
+	seenAttendees := map[string]bool{}
+	var eventDuration time.Duration
+	hasDuration := false
 	for _, line := range lines {
 		name, value, ok := cutICalProperty(line)
 		if !ok {
@@ -288,7 +293,7 @@ func parseEventLines(lines []string) (Event, error) {
 		}
 		switch key {
 		case "DTSTART", "DTEND", "RECURRENCE-ID":
-			location, err := time.LoadLocation(zone)
+			location, canonicalZone, err := loadICalLocation(zone)
 			if err != nil {
 				return Event{}, ErrInvalidEvent
 			}
@@ -308,12 +313,17 @@ func parseEventLines(lines []string) (Event, error) {
 			switch key {
 			case "DTSTART":
 				event.StartsAt = stamp.UTC()
-				event.Timezone = zone
+				event.Timezone = canonicalZone
 				event.AllDay = allDay
 			case "DTEND":
 				event.EndsAt = stamp.UTC()
 			default:
 				event.RecurrenceID = stamp.UTC().Format(time.RFC3339)
+			}
+		case "DURATION":
+			if d, ok := parseICalDuration(value); ok && d > 0 {
+				eventDuration = d
+				hasDuration = true
 			}
 		case "ORGANIZER":
 			if !strings.HasPrefix(strings.ToLower(value), "mailto:") {
@@ -337,20 +347,42 @@ func parseEventLines(lines []string) (Event, error) {
 		case "STATUS":
 			event.Status = strings.ToLower(value)
 		case "X-WR-TIMEZONE":
-			if _, err := time.LoadLocation(value); err != nil {
+			_, canonical, err := loadICalLocation(value)
+			if err != nil {
 				return Event{}, ErrInvalidEvent
 			}
-			event.Timezone = value
-		case "RRULE", "EXDATE":
-			if key == "EXDATE" && properties[key] != "" {
-				properties[key] += "," + value
-			} else {
-				properties[key] = value
+			event.Timezone = canonical
+		case "RRULE":
+			properties[key] = value
+		case "EXDATE":
+			var normalized []string
+			for _, item := range strings.Split(value, ",") {
+				item = strings.TrimSpace(item)
+				if item == "" {
+					continue
+				}
+				stamp, _, _, err := parseICalStamp(name, item, defaultZone)
+				if err != nil {
+					normalized = append(normalized, item)
+				} else {
+					normalized = append(normalized, stamp.UTC().Format("20060102T150405Z"))
+				}
+			}
+			if len(normalized) > 0 {
+				joined := strings.Join(normalized, ",")
+				if properties[key] != "" {
+					properties[key] += "," + joined
+				} else {
+					properties[key] = joined
+				}
 			}
 		case "ATTENDEE":
 			email, status, ok := parseAttendeeLine(line)
 			if ok {
-				event.Attendees = append(event.Attendees, email)
+				if !seenAttendees[email] {
+					seenAttendees[email] = true
+					event.Attendees = append(event.Attendees, email)
+				}
 				if status != "" {
 					if event.AttendeeStatus == nil {
 						event.AttendeeStatus = map[string]string{}
@@ -360,11 +392,45 @@ func parseEventLines(lines []string) (Event, error) {
 			}
 		}
 	}
+	if event.EndsAt.IsZero() && !event.StartsAt.IsZero() {
+		if hasDuration {
+			event.EndsAt = event.StartsAt.Add(eventDuration)
+		} else if event.AllDay {
+			event.EndsAt = event.StartsAt.AddDate(0, 0, 1)
+		}
+	}
 	event.RRule = properties["RRULE"]
 	if exdate := properties["EXDATE"]; exdate != "" {
 		event.RRule += ";EXDATE=" + exdate
 	}
 	return NormalizeEvent(event)
+}
+
+func parseICalDuration(raw string) (time.Duration, bool) {
+	if !strings.HasPrefix(raw, "P") {
+		return 0, false
+	}
+	rest := strings.TrimPrefix(raw, "P")
+	var total time.Duration
+	if days, after, ok := strings.Cut(rest, "D"); ok {
+		n, err := strconv.Atoi(days)
+		if err != nil || n < 0 || n > 365 {
+			return 0, false
+		}
+		total += time.Duration(n) * 24 * time.Hour
+		rest = after
+	}
+	if rest != "" {
+		if !strings.HasPrefix(rest, "T") {
+			return 0, false
+		}
+		d, err := time.ParseDuration(strings.ToLower(strings.TrimPrefix(rest, "T")))
+		if err != nil || d < 0 {
+			return 0, false
+		}
+		total += d
+	}
+	return total, total > 0
 }
 
 // Calendar exports a bounded set of complete series with their exceptions.
