@@ -101,3 +101,28 @@ func TestExtendedRuleConditionsAndIndefiniteVacation(t *testing.T) {
 		t.Fatalf("Decode extended rules: %v", err)
 	}
 }
+
+func TestParseLegacyRoundcubeProductionPatternsLossless(t *testing.T) {
+	scripts := map[string]string{
+		"tiger":       "require [\"copy\"];\r\n# rule:[grok bot]\r\nif true\r\n{\r\n\tredirect :copy \"bushixiucai@gmail.com\";\r\n\tkeep;\r\n}\r\n",
+		"wuri":        "require [\"imap4flags\"];\r\n# rule:[ALL]\r\nif true\r\n{\r\n\tredirect \"tiger@urmail.cn\";\r\n\tsetflag \"\\\\Seen\";\r\n}\r\n",
+		"kenton":      "require [\"copy\",\"fileinto\",\"imap4flags\"];\r\n# rule:[ALL]\r\nif true\r\n{\r\n\tsetflag \"\\\\Seen\";\r\n\tredirect \"tiger@urmail.cn\";\r\n\tfileinto :copy \"to\";\r\n}\r\n",
+		"harvey":      "require [\"fileinto\",\"imap4flags\"];\r\n# rule:[ALL]\r\nif true\r\n{\r\n\tredirect \"tiger@urmail.cn\";\r\n\tfileinto \"Archive\";\r\n\tsetflag \"\\\\Seen\";\r\n}\r\n",
+		"mp":          "require [\"copy\",\"fileinto\"];\r\n# rule:[ALL]\r\nif true\r\n{\r\n\tfileinto :copy \"Archive\";\r\n\tredirect \"tiger@urmail.cn\";\r\n}\r\n",
+		"yournetwork": "require [\"copy\",\"fileinto\",\"imap4flags\"];\r\n# rule:[ALL]\r\nif true\r\n{\r\n\tfileinto :copy \"Archive\";\r\n\tredirect \"tiger@urmail.cn\";\r\n\tsetflag \"\\\\Seen\";\r\n}\r\n",
+	}
+	for name, raw := range scripts {
+		res := ParseLegacyRoundcube(raw)
+		if !res.Lossless || len(res.Warnings) > 0 {
+			t.Fatalf("%s: expected lossless parse, got lossless=%v warnings=%v", name, res.Lossless, res.Warnings)
+		}
+		if _, err := Compile(res.Rules); err != nil {
+			t.Fatalf("%s: Compile failed: %v", name, err)
+		}
+		if name == "tiger" {
+			if res.Rules.Forwarding == nil || !res.Rules.Forwarding.Enabled || res.Rules.Forwarding.Target != "bushixiucai@gmail.com" || !res.Rules.Forwarding.KeepCopy {
+				t.Fatalf("tiger forwarding mismatch: %+v", res.Rules.Forwarding)
+			}
+		}
+	}
+}

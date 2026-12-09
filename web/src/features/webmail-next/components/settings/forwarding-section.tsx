@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import {
   getMailboxRules,
   saveMailboxRules,
+  takeoverMailboxRules,
   listForwardingTargets,
   createForwardingTarget,
   verifyForwardingTarget,
@@ -49,6 +50,7 @@ export function ForwardingSection() {
 
   // Confirmation dialog modal state
   const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [takingOver, setTakingOver] = useState(false);
 
   const loadData = async () => {
     try {
@@ -81,6 +83,37 @@ export function ForwardingSection() {
       );
     } finally {
       setLoading(false);
+    }
+  };
+
+  const isLegacyReadOnly = Boolean(
+    rulesView?.state === "legacy_managesieve" ||
+      rulesView?.legacy ||
+      rulesView?.read_only,
+  );
+  const legacyForwarding = rulesView?.parsed_rules?.forwarding?.enabled
+    ? rulesView.parsed_rules.forwarding
+    : undefined;
+
+  const handleLegacyTakeover = async () => {
+    try {
+      setTakingOver(true);
+      setError(null);
+      await takeoverMailboxRules({
+        use_parsed: Boolean(
+          rulesView?.legacy_script || rulesView?.legacy_source_preview,
+        ),
+        confirmed: true,
+      });
+      await loadData();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(
+        msg ||
+          t("settings.rules.err_takeover", "Failed to take over legacy rules."),
+      );
+    } finally {
+      setTakingOver(false);
     }
   };
 
@@ -242,6 +275,56 @@ export function ForwardingSection() {
         </div>
       ) : (
         <div className="space-y-6 max-w-xl">
+          {isLegacyReadOnly && (
+            <div
+              data-testid="legacy-forwarding-banner"
+              className="p-4 rounded-xl border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] space-y-3"
+            >
+              <div className="flex items-start gap-2.5">
+                <ShieldAlert className="w-4 h-4 text-[var(--vellum-ink-secondary)] mt-0.5 shrink-0" />
+                <div className="space-y-1 flex-1">
+                  <p className="text-xs font-semibold text-[var(--vellum-ink)]">
+                    {t(
+                      "settings.forwarding.legacy_title",
+                      "Legacy Sieve forwarding script is active (read-only)",
+                    )}
+                  </p>
+                  <p className="text-xs text-[var(--vellum-ink-secondary)]">
+                    {t(
+                      "settings.forwarding.legacy_desc",
+                      "Import the legacy script into managed mode to edit or disable forwarding here.",
+                    )}
+                  </p>
+                  {legacyForwarding?.target && (
+                    <p
+                      data-testid="legacy-forwarding-target"
+                      className="text-xs font-medium text-[var(--vellum-ink)]"
+                    >
+                      {t(
+                        "settings.forwarding.legacy_target",
+                        "Current legacy forwarding target: {{target}}",
+                        { target: legacyForwarding.target },
+                      )}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <Button
+                data-testid="btn-forwarding-takeover"
+                type="button"
+                size="sm"
+                disabled={takingOver}
+                onClick={handleLegacyTakeover}
+                className="h-8 px-3 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold"
+              >
+                {t(
+                  "settings.forwarding.takeover_btn",
+                  "Import & take over",
+                )}
+              </Button>
+            </div>
+          )}
+
           {/* Verified Forwarding Destinations */}
           <div className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl space-y-3">
             <div>

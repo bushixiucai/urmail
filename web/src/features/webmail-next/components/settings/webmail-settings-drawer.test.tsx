@@ -41,8 +41,11 @@ vi.mock("@/features/webmail/mailbox-api", async (importOriginal) => {
     saveMailboxSettings: vi.fn(),
     getMailboxRules: vi.fn(),
     saveMailboxRules: vi.fn(),
+    takeoverMailboxRules: vi.fn(),
     applyExistingMailboxRules: vi.fn(),
     listFolders: vi.fn(),
+    listForwardingTargets: vi.fn(),
+    listMailboxLabels: vi.fn(),
   };
 });
 
@@ -83,6 +86,17 @@ describe("WebmailSettingsDrawer", () => {
       },
     });
 
+    vi.mocked(mailboxApi.listForwardingTargets).mockResolvedValue({
+      targets: [],
+    });
+    vi.mocked(mailboxApi.listMailboxLabels).mockResolvedValue({
+      labels: [],
+    });
+    vi.mocked(mailboxApi.takeoverMailboxRules).mockResolvedValue({
+      taken_over: true,
+      state: "active",
+      version: "v2",
+    });
     vi.mocked(mailboxApi.getMailboxRules).mockResolvedValue({
       version: "v1",
       state: "active",

@@ -1136,6 +1136,10 @@ export interface MailboxRulesView {
   read_only?: boolean;
   unparsed_count?: number;
   legacy_source_preview?: string;
+  legacy_script?: string;
+  parsed_rules?: MailboxRulesView["rules"];
+  lossless?: boolean;
+  warnings?: string[];
 }
 
 export function getMailboxRules() {

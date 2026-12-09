@@ -167,7 +167,19 @@ export function SieveRulesSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const isLegacyReadOnly = Boolean(rulesData?.legacy || rulesData?.read_only);
+  const isLegacyReadOnly = Boolean(
+    rulesData?.state === "legacy_managesieve" ||
+      rulesData?.legacy ||
+      rulesData?.read_only,
+  );
+  const legacyScriptPreview =
+    rulesData?.legacy_script || rulesData?.legacy_source_preview || "";
+  const unparsedCount =
+    rulesData?.unparsed_count ?? rulesData?.warnings?.length ?? 0;
+  const parsedForwardTarget = rulesData?.parsed_rules?.forwarding?.enabled
+    ? rulesData.parsed_rules.forwarding.target
+    : undefined;
+  const parsedRulesCount = rulesData?.parsed_rules?.rules?.length ?? 0;
 
   const handleSaveRules = async (updatedRules: MailboxSieveRule[]) => {
     if (!rulesData || isLegacyReadOnly) return;
@@ -482,15 +494,36 @@ export function SieveRulesSection({
                       "settings.rules.legacy_desc",
                       "To prevent overwriting custom rules, editing is locked until you import supported rules or start fresh.",
                     )}
-                    {typeof rulesData?.unparsed_count === "number" &&
-                    rulesData.unparsed_count > 0
-                      ? ` (${t("settings.rules.legacy_unparsed", "{{count}} advanced blocks cannot be imported visually", { count: rulesData.unparsed_count })})`
+                    {unparsedCount > 0
+                      ? ` (${t("settings.rules.legacy_unparsed", "{{count}} advanced blocks cannot be imported visually", { count: unparsedCount })})`
                       : ""}
                   </p>
+                  {(parsedForwardTarget || parsedRulesCount > 0) && (
+                    <p
+                      data-testid="legacy-sieve-summary"
+                      className="text-xs font-medium text-[var(--vellum-ink)]"
+                    >
+                      {parsedForwardTarget
+                        ? t(
+                            "settings.rules.legacy_detected_forwarding",
+                            "Detected forwarding: {{target}}",
+                            { target: parsedForwardTarget },
+                          )
+                        : ""}
+                      {parsedForwardTarget && parsedRulesCount > 0 ? " · " : ""}
+                      {parsedRulesCount > 0
+                        ? t(
+                            "settings.rules.legacy_detected_rules",
+                            "Detected rules: {{count}}",
+                            { count: parsedRulesCount },
+                          )
+                        : ""}
+                    </p>
+                  )}
                 </div>
               </div>
 
-              {rulesData?.legacy_source_preview && (
+              {legacyScriptPreview && (
                 <div>
                   <Button
                     type="button"
@@ -511,7 +544,7 @@ export function SieveRulesSection({
                   </Button>
                   {showLegacySource && (
                     <pre className="mt-2 p-2.5 rounded border border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-[11px] font-mono overflow-x-auto max-h-40">
-                      {rulesData.legacy_source_preview}
+                      {legacyScriptPreview}
                     </pre>
                   )}
                 </div>

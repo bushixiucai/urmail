@@ -85,10 +85,10 @@ func run(args []string) error {
 	case "dns":
 		return runDNSAuthority(ctx, args[1:])
 	case "sieve":
-		if len(args) < 2 || args[1] != "outbound-check" {
-			return fmt.Errorf("usage: urmailctl sieve outbound-check")
+		if len(args) >= 2 && args[1] == "outbound-check" {
+			return sievegate.RunHelper(args[2:], os.Getenv)
 		}
-		return sievegate.RunHelper(args[2:], os.Getenv)
+		return runSieveCommand(ctx, args[1:])
 	case "bootstrap":
 		return runBootstrap(ctx, args[1:])
 	case "migrate":

@@ -125,6 +125,62 @@ func TestLegacyRulesPreviewAndTakeover(t *testing.T) {
 	}
 }
 
+func TestLegacyRulesMissingFileFallbackAllowsDirectEdit(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	storageRoot := t.TempDir()
+
+	st := &fakeRulesTakeoverStore{mode: "legacy_v80"}
+	act := &fakeSieveActivator{}
+	h := &MailboxNativeHandler{
+		Enabled:     true,
+		Auth:        fakeMailboxAuth{},
+		Sessions:    &fakeMailboxSessions{},
+		StorageRoot: storageRoot,
+		Rules:       st,
+		Sieve:       act,
+	}
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextMailboxSession, webmail.Session{
+			TenantID:  1,
+			MailboxID: 2,
+			Address:   "bob@example.com",
+		})
+		c.Next()
+	})
+	r.GET("/rules", h.GetRules)
+	r.PUT("/rules", h.PutRules)
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/rules", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /rules status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		State   string `json:"state"`
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.State != "active" || got.Version != sieve.Digest("") {
+		t.Fatalf("expected active empty state when legacy file missing, got %+v", got)
+	}
+
+	putBody := bytes.NewBufferString(`{"confirmed":true,"expected_version":"` + got.Version + `","rules":{"rules":[{"header":"subject","match":"contains","value":"hello","action":"fileinto","folder":"Archive"}]}}`)
+	rec2 := httptest.NewRecorder()
+	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/rules", putBody)
+	req2.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("PUT /rules status=%d body=%s", rec2.Code, rec2.Body.String())
+	}
+	if !st.takenOver || !act.activated || st.mode != "managed" {
+		t.Fatalf("PUT /rules did not auto-transition missing legacy file to managed: store=%+v act=%+v", st, act)
+	}
+}
+
 func TestSanitizeFlagsAllowsCustomLabelKeywords(t *testing.T) {
 	got := sanitizeFlags([]string{`\Seen`, `$urmail_l_12`, `$urmail_l_abc`, `$malicious_flag`, `bad flag`})
 	want := []string{`\Seen`, `$urmail_l_12`, `$urmail_l_abc`}
