@@ -74,10 +74,10 @@ export function MailAIPhishingBanner({
       <div className="min-w-0 flex-1 space-y-1">
         <div className="font-semibold">
           {isHigh
-            ? t("webmail_next.ai_phishing_high", {
+            ? t(ai.uiLabels.phishing_high ?? "High Phishing Risk Detected", {
                 defaultValue: "High Phishing Risk Detected",
               })
-            : t("webmail_next.ai_phishing_medium", {
+            : t(ai.uiLabels.phishing_medium ?? "Suspicious Email Warning", {
                 defaultValue: "Suspicious Email Warning",
               })}
         </div>
@@ -164,14 +164,16 @@ export function MailAIAssistPanel({
         <div className="flex items-center gap-1.5 text-xs font-semibold">
           <Sparkles className="h-3.5 w-3.5 text-[var(--brand-primary)]" />
           <span>
-            {t("webmail_next.ai_assistant", { defaultValue: "AI Assistant" })}
+            {t(ai.uiLabels.title ?? "AI Assistant", {
+              defaultValue: "AI Assistant",
+            })}
           </span>
         </div>
         <button
           type="button"
           onClick={onClose}
           className="p-1 rounded hover:bg-[var(--vellum-row-hover)]"
-          aria-label={t("common.close", { defaultValue: "Close" })}
+          aria-label={t("action.close", { defaultValue: "Close" })}
         >
           <X className="h-3.5 w-3.5" />
         </button>
@@ -186,7 +188,9 @@ export function MailAIAssistPanel({
           onClick={() => void runAssist("summarize")}
           className="h-7 text-xs"
         >
-          {t("webmail_next.ai_summarize", { defaultValue: "Summarize" })}
+          {t(ai.uiLabels.summarize ?? "Summarize", {
+            defaultValue: "Summarize",
+          })}
         </Button>
         <Button
           type="button"
@@ -196,17 +200,23 @@ export function MailAIAssistPanel({
           onClick={() => void runAssist("draft_reply")}
           className="h-7 text-xs"
         >
-          {t("webmail_next.ai_draft_reply", { defaultValue: "Draft Reply" })}
+          {t(ai.uiLabels.draft_reply ?? "Draft Reply", {
+            defaultValue: "Draft Reply",
+          })}
         </Button>
       </div>
 
       {needsConsent && (
         <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs space-y-2">
           <p>
-            {t("webmail_next.ai_cloud_consent_prompt", {
-              defaultValue:
+            {t(
+              ai.uiLabels.consent_banner ??
                 "Cloud AI consent is required to process this message.",
-            })}
+              {
+                defaultValue:
+                  "Cloud AI consent is required to process this message.",
+              },
+            )}
           </p>
           <Button
             type="button"
@@ -215,7 +225,7 @@ export function MailAIAssistPanel({
             disabled={loading}
             className="h-7 text-xs"
           >
-            {t("webmail_next.ai_allow_cloud", {
+            {t(ai.uiLabels.allow_cloud ?? "Allow Cloud AI", {
               defaultValue: "Allow Cloud AI",
             })}
           </Button>
@@ -226,7 +236,9 @@ export function MailAIAssistPanel({
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
           <span>
-            {t("webmail_next.ai_thinking", { defaultValue: "Thinking..." })}
+            {t(ai.uiLabels.thinking ?? "Thinking...", {
+              defaultValue: "Thinking...",
+            })}
           </span>
         </div>
       )}
@@ -246,7 +258,7 @@ export function MailAIAssistPanel({
               onClick={() => onInsertReply(output)}
               className="h-7 w-full text-xs"
             >
-              {t("webmail_next.ai_insert_reply", {
+              {t(ai.uiLabels.insert_reply ?? "Insert as Reply", {
                 defaultValue: "Insert as Reply",
               })}
             </Button>
@@ -297,7 +309,9 @@ export function MailAIComposeAssist({
         className="h-8 gap-1.5 text-xs"
       >
         <Sparkles className="h-3.5 w-3.5 text-[var(--brand-primary)]" />
-        <span>{t("webmail_next.ai_write", { defaultValue: "AI Write" })}</span>
+        <span>
+          {t(ai.uiLabels.write ?? "AI Write", { defaultValue: "AI Write" })}
+        </span>
       </Button>
       {open && (
         <div className="absolute bottom-full left-0 mb-2 w-72 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] p-3 shadow-lg z-50 space-y-2">
@@ -305,9 +319,13 @@ export function MailAIComposeAssist({
             rows={2}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder={t("webmail_next.ai_prompt_placeholder", {
-              defaultValue: "Describe what you want to write...",
-            })}
+            placeholder={t(
+              ai.uiLabels.prompt_placeholder ??
+                "Describe what you want to write...",
+              {
+                defaultValue: "Describe what you want to write...",
+              },
+            )}
             className="w-full rounded-md border border-[var(--vellum-border)] bg-background p-2 text-xs"
           />
           <div className="flex items-center justify-end gap-1.5">
@@ -318,7 +336,7 @@ export function MailAIComposeAssist({
               onClick={() => setOpen(false)}
               className="h-7 text-xs"
             >
-              {t("common.cancel", { defaultValue: "Cancel" })}
+              {t("action.cancel", { defaultValue: "Cancel" })}
             </Button>
             <Button
               type="button"
@@ -328,7 +346,9 @@ export function MailAIComposeAssist({
               className="h-7 text-xs"
             >
               {loading && <Loader2 className="h-3 w-3 mr-1 animate-spin" />}
-              {t("webmail_next.ai_generate", { defaultValue: "Generate" })}
+              {t(ai.uiLabels.generate ?? "Generate", {
+                defaultValue: "Generate",
+              })}
             </Button>
           </div>
         </div>

@@ -43,25 +43,28 @@ interface NormalizedExternalFolder {
   isCategory: boolean;
 }
 
-const CATEGORY_MAP: Record<string, { key: string; fallback: string }> = {
+const CATEGORY_MAP: Record<
+  string,
+  { uiLabelField: string; fallback: string }
+> = {
   CATEGORY_PERSONAL: {
-    key: "webmail_next.category_personal",
+    uiLabelField: "category_personal",
     fallback: "Personal",
   },
   CATEGORY_SOCIAL: {
-    key: "webmail_next.category_social",
+    uiLabelField: "category_social",
     fallback: "Social",
   },
   CATEGORY_PROMOTIONS: {
-    key: "webmail_next.category_promotions",
+    uiLabelField: "category_promotions",
     fallback: "Promotions",
   },
   CATEGORY_UPDATES: {
-    key: "webmail_next.category_updates",
+    uiLabelField: "category_updates",
     fallback: "Updates",
   },
   CATEGORY_FORUMS: {
-    key: "webmail_next.category_forums",
+    uiLabelField: "category_forums",
     fallback: "Forums",
   },
 };
@@ -69,6 +72,7 @@ const CATEGORY_MAP: Record<string, { key: string; fallback: string }> = {
 function normalizeExternalFolder(
   folder: MailSourceFolder,
   t: (key: string, opts?: Record<string, unknown>) => string,
+  uiLabels?: Record<string, string>,
 ): NormalizedExternalFolder {
   const su = (folder.specialUse ?? "").toLowerCase();
   const upper = folder.name.trim().toUpperCase();
@@ -77,7 +81,9 @@ function normalizeExternalFolder(
     const meta = CATEGORY_MAP[upper];
     return {
       raw: folder,
-      label: t(meta.key, { defaultValue: meta.fallback }),
+      label: t(uiLabels?.[meta.uiLabelField] ?? meta.fallback, {
+        defaultValue: meta.fallback,
+      }),
       icon: Tag,
       order: 100,
       isCategory: true,
@@ -198,6 +204,7 @@ export function ExternalMailAccountsNav({
 }) {
   const { t } = useTranslation();
   const [bundles, setBundles] = useState<ExternalAccountBundle[]>([]);
+  const [uiLabels, setUiLabels] = useState<Record<string, string>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [categoriesOpen, setCategoriesOpen] = useState<Record<string, boolean>>(
     {},
@@ -210,11 +217,23 @@ export function ExternalMailAccountsNav({
   const loadAll = async () => {
     if (sources.length === 0) {
       setBundles([]);
+      setUiLabels({});
       onAccountsLoaded?.([]);
       return;
     }
     const next: ExternalAccountBundle[] = [];
+    const mergedLabels: Record<string, string> = {};
     for (const source of sources) {
+      if (source.getStatus) {
+        try {
+          const st = await source.getStatus();
+          if (st.uiLabels) {
+            Object.assign(mergedLabels, st.uiLabels);
+          }
+        } catch {
+          // Ignore status fetch error.
+        }
+      }
       try {
         const accounts = await source.listAccounts();
         for (const account of accounts) {
@@ -232,6 +251,7 @@ export function ExternalMailAccountsNav({
         // Ignore unavailable source so primary mailbox stays resilient.
       }
     }
+    setUiLabels(mergedLabels);
     setBundles(next);
     onAccountsLoaded?.(next);
   };
@@ -267,7 +287,7 @@ export function ExternalMailAccountsNav({
     >
       <div className="flex items-center justify-between px-3 py-1">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--vellum-ink-secondary)]">
-          {t("webmail_next.external_accounts", {
+          {t(uiLabels.accounts ?? "External Accounts", {
             defaultValue: "External Accounts",
           })}
         </span>
@@ -276,10 +296,10 @@ export function ExternalMailAccountsNav({
           data-testid="ext-manage-accounts-link"
           title={
             bundles.length === 0
-              ? t("webmail_next.connect_external_mail", {
+              ? t(uiLabels.connect_account ?? "Connect External Mail", {
                   defaultValue: "Connect External Mail",
                 })
-              : t("webmail_next.manage_external_accounts", {
+              : t(uiLabels.manage_accounts ?? "Manage External Accounts", {
                   defaultValue: "Manage External Accounts",
                 })
           }
@@ -300,7 +320,7 @@ export function ExternalMailAccountsNav({
         >
           <MailPlus className="w-3.5 h-3.5 shrink-0" />
           <span className="truncate">
-            {t("webmail_next.connect_external_mail", {
+            {t(uiLabels.connect_account ?? "Connect External Mail", {
               defaultValue: "Connect External Mail",
             })}
           </span>
@@ -310,7 +330,7 @@ export function ExternalMailAccountsNav({
       {layoutStyle === "switcher" && bundles.length > 0 && (
         <div className="px-1">
           <select
-            aria-label={t("webmail_next.switch_mail_account", {
+            aria-label={t(uiLabels.switch_account ?? "Switch Mail Account", {
               defaultValue: "Switch Mail Account",
             })}
             value={switcherScope}
@@ -318,7 +338,7 @@ export function ExternalMailAccountsNav({
             className="w-full h-7 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-2 text-xs"
           >
             <option value="all">
-              {t("webmail_next.all_external_accounts", {
+              {t(uiLabels.all_accounts ?? "All External Accounts", {
                 defaultValue: "All External Accounts",
               })}
             </option>
@@ -354,7 +374,7 @@ export function ExternalMailAccountsNav({
             )?.unreadCount ?? 0;
 
           const normalized = bundle.folders
-            .map((f) => normalizeExternalFolder(f, t))
+            .map((f) => normalizeExternalFolder(f, t, uiLabels))
             .sort((a, b) =>
               a.order !== b.order
                 ? a.order - b.order
@@ -438,7 +458,7 @@ export function ExternalMailAccountsNav({
                     type="button"
                     onClick={() => void handleSync(bundle)}
                     disabled={isSyncing}
-                    title={t("webmail_next.sync_account", {
+                    title={t(uiLabels.sync ?? "Sync", {
                       defaultValue: "Sync",
                     })}
                     className="p-0.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
@@ -471,7 +491,7 @@ export function ExternalMailAccountsNav({
                           <ChevronRight className="w-3 h-3 shrink-0" />
                         )}
                         <span>
-                          {t("webmail_next.folder_categories", {
+                          {t(uiLabels.categories ?? "Categories", {
                             defaultValue: "Categories",
                           })}
                         </span>

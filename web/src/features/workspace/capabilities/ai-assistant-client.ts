@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useWorkspaceTheme } from "@/features/workspace/workspace-shell";
 import { callCapability, getCapabilityProviders } from "./capability-client";
 
@@ -8,10 +8,12 @@ export interface AITargetInfo {
   provider?: string;
   model?: string;
   is_cloud?: boolean;
+  consent_required?: boolean;
   consent_granted?: boolean;
   enable_reading_assist?: boolean;
   enable_writing_assist?: boolean;
   enable_phishing_check?: boolean;
+  ui_labels?: Record<string, string>;
 }
 
 export interface AIAssistResult {
@@ -38,6 +40,24 @@ export function useAIAssistant() {
   );
   const available = providers.length > 0;
   const primaryProvider = providers[0] ?? "";
+  const [uiLabels, setUiLabels] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!available) return;
+    let cancelled = false;
+    void callCapability<AITargetInfo>(AI_ASSISTANT_CAP, "/target")
+      .then((res) => {
+        if (!cancelled && res?.ui_labels && typeof res.ui_labels === "object") {
+          setUiLabels(res.ui_labels);
+        }
+      })
+      .catch(() => {
+        // Ignore target fetch failure so UI stays resilient.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [available, primaryProvider]);
 
   const getTarget = useCallback(
     () => callCapability<AITargetInfo>(AI_ASSISTANT_CAP, "/target"),
@@ -135,6 +155,7 @@ export function useAIAssistant() {
     () => ({
       available,
       providerId: primaryProvider,
+      uiLabels,
       getTarget,
       grantCloudConsent,
       assist,
@@ -144,6 +165,7 @@ export function useAIAssistant() {
     [
       available,
       primaryProvider,
+      uiLabels,
       getTarget,
       grantCloudConsent,
       assist,

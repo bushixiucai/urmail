@@ -230,7 +230,7 @@ export function TaskDialog({
                     <Sparkles className="h-3 w-3 text-primary" />
                   )}
                   <span>
-                    {t("workspace.tasks.ai_breakdown", {
+                    {t(aiAssistant.uiLabels.task_breakdown ?? "AI Breakdown", {
                       defaultValue: "AI Breakdown",
                     })}
                   </span>

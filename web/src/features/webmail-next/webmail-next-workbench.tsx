@@ -3611,15 +3611,21 @@ export function WebmailNextWorkbench({
                 activeFolder={activeFolder}
                 sources={mailSources}
                 accountBundles={externalAccountBundles}
-                onOpenNativeMessage={(uid, fEnc) => {
-                  setActiveFolder(fEnc);
-                  openMessage(uid, fEnc);
+                onComposeNative={(params) => {
+                  openCompose(
+                    params.to,
+                    params.subject,
+                    params.cc ?? [],
+                    params.html ?? "",
+                    params.text ?? "",
+                    params.inReplyTo,
+                  );
                 }}
                 onComposeFromExternal={(params) => {
                   openCompose(
                     params.to,
                     params.subject,
-                    [],
+                    params.cc ?? [],
                     "",
                     params.text ?? "",
                     params.inReplyTo,

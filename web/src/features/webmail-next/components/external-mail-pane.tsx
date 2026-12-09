@@ -2,16 +2,25 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Forward,
-  Inbox,
+  Layers,
   Loader2,
+  Mail,
+  MailOpen,
   Paperclip,
   RefreshCw,
   Reply,
+  ReplyAll,
   Star,
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { listMessages } from "@/features/webmail/mailbox-api";
+import {
+  deleteMessages,
+  flagMessages,
+  getMessage,
+  listMessages,
+  type MessageDetail,
+} from "@/features/webmail/mailbox-api";
 import {
   parseSourceFolderKey,
   UNIFIED_INBOX_VIEW,
@@ -20,46 +29,79 @@ import {
   type WebmailMailSourceContribution,
 } from "../extensions/types";
 import type { ExternalAccountBundle } from "./external-mail-accounts-nav";
+import { WebmailReadingPane } from "./webmail-reading-pane";
 import { cn } from "@/lib/utils";
 
 interface UnifiedRow extends MailSourceMessageSummary {
   nativeUid?: number;
   nativeFolderEnc?: string;
+  nativeUidValidity?: number;
 }
 
 export function ExternalMailPane({
   activeFolder,
   sources,
   accountBundles,
-  onOpenNativeMessage,
   onComposeFromExternal,
+  onComposeNative,
 }: {
   activeFolder: string;
   sources: WebmailMailSourceContribution[];
   accountBundles: ExternalAccountBundle[];
-  onOpenNativeMessage: (uid: number, folderEnc: string) => void;
   onComposeFromExternal: (params: {
     from: string;
     to: string[];
+    cc?: string[];
     subject: string;
     inReplyTo?: string;
     text?: string;
+  }) => void;
+  onComposeNative?: (params: {
+    to: string[];
+    cc?: string[];
+    subject: string;
+    inReplyTo?: string;
+    text?: string;
+    html?: string;
   }) => void;
 }) {
   const { t } = useTranslation();
   const [rows, setRows] = useState<UnifiedRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<UnifiedRow | null>(null);
-  const [detail, setDetail] = useState<MailSourceMessageDetail | null>(null);
+  const [extDetail, setExtDetail] = useState<MailSourceMessageDetail | null>(
+    null,
+  );
+  const [nativeDetail, setNativeDetail] = useState<MessageDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [uiLabels, setUiLabels] = useState<Record<string, string>>({});
 
   const isUnified = activeFolder === UNIFIED_INBOX_VIEW;
   const parsedExt = parseSourceFolderKey(activeFolder);
 
+  useEffect(() => {
+    if (sources.length === 0) return;
+    let cancelled = false;
+    void Promise.all(
+      sources.map((s) => (s.getStatus ? s.getStatus() : Promise.resolve(null))),
+    ).then((statuses) => {
+      if (cancelled) return;
+      const merged: Record<string, string> = {};
+      for (const st of statuses) {
+        if (st?.uiLabels) Object.assign(merged, st.uiLabels);
+      }
+      setUiLabels(merged);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [sources]);
+
   const loadList = async () => {
     setLoading(true);
     setSelected(null);
-    setDetail(null);
+    setExtDetail(null);
+    setNativeDetail(null);
     try {
       if (isUnified) {
         const [nativeRes, ...extResults] = await Promise.allSettled([
@@ -93,6 +135,7 @@ export function ExternalMailPane({
               messageId: m.message_id,
               nativeUid: m.uid,
               nativeFolderEnc: m.folder_enc || "INBOX",
+              nativeUidValidity: nativeRes.value.uid_validity,
             });
           }
         }
@@ -127,17 +170,32 @@ export function ExternalMailPane({
   }, [activeFolder, sources.map((s) => s.id).join(",")]);
 
   const handleSelectRow = async (row: UnifiedRow) => {
-    if (row.sourceId === "native" && row.nativeUid && row.nativeFolderEnc) {
-      onOpenNativeMessage(row.nativeUid, row.nativeFolderEnc);
-      return;
-    }
     setSelected(row);
-    const src = sources.find((s) => s.id === row.sourceId);
-    if (!src) return;
+    setExtDetail(null);
+    setNativeDetail(null);
     setLoadingDetail(true);
     try {
+      if (row.sourceId === "native" && row.nativeUid && row.nativeFolderEnc) {
+        const detail = await getMessage(row.nativeFolderEnc, row.nativeUid);
+        setNativeDetail(detail);
+        if (!row.read) {
+          void flagMessages(row.nativeFolderEnc, {
+            uids: [row.nativeUid],
+            uid_validity: detail.uid_validity ?? row.nativeUidValidity,
+            add: ["\\Seen"],
+            remove: [],
+          });
+          setRows((prev) =>
+            prev.map((r) => (r.id === row.id ? { ...r, read: true } : r)),
+          );
+        }
+        return;
+      }
+
+      const src = sources.find((s) => s.id === row.sourceId);
+      if (!src) return;
       const d = await src.getMessage(row.accountId, row.id);
-      setDetail(d);
+      setExtDetail(d);
       if (!row.read) {
         void src.markRead(row.accountId, [row.id], true);
         setRows((prev) =>
@@ -158,9 +216,15 @@ export function ExternalMailPane({
       : "";
   };
 
-  const activeSource = detail
-    ? sources.find((s) => s.id === detail.sourceId)
+  const activeSource = extDetail
+    ? sources.find((s) => s.id === extDetail.sourceId)
     : undefined;
+
+  const headerTitle = isUnified
+    ? t(uiLabels.unified_inbox ?? "Unified Inbox", {
+        defaultValue: "Unified Inbox",
+      })
+    : parsedExt?.folderId || "INBOX";
 
   return (
     <div
@@ -171,14 +235,8 @@ export function ExternalMailPane({
       <div className="w-80 lg:w-96 shrink-0 border-r border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex flex-col min-h-0">
         <div className="flex items-center justify-between px-3 py-2.5 border-b border-[var(--vellum-border)]">
           <div className="flex items-center gap-2 text-xs font-semibold truncate">
-            <Inbox className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
-            <span className="truncate">
-              {isUnified
-                ? t("webmail_next.unified_inbox", {
-                    defaultValue: "Unified Inbox",
-                  })
-                : parsedExt?.folderId || "INBOX"}
-            </span>
+            <Layers className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
+            <span className="truncate">{headerTitle}</span>
           </div>
           <Button
             type="button"
@@ -186,11 +244,9 @@ export function ExternalMailPane({
             size="icon"
             onClick={() => void loadList()}
             className="h-7 w-7"
-            title={t("common.refresh", { defaultValue: "Refresh" })}
+            title={t("webmail_next.refresh", { defaultValue: "Refresh" })}
           >
-            <RefreshCw
-              className={cn("w-3.5 h-3.5", loading && "animate-spin")}
-            />
+            <RefreshCw className={cn("w-3.5 h-3.5", loading && "animate-spin")} />
           </Button>
         </div>
 
@@ -201,7 +257,9 @@ export function ExternalMailPane({
             </div>
           ) : rows.length === 0 ? (
             <div className="p-6 text-center text-xs text-muted-foreground">
-              {t("webmail_next.empty_folder", { defaultValue: "No messages" })}
+              {t(uiLabels.no_messages ?? "webmail_next.empty_folder", {
+                defaultValue: "No messages",
+              })}
             </div>
           ) : (
             rows.map((row) => {
@@ -240,12 +298,14 @@ export function ExternalMailPane({
                       className={cn(
                         "text-xs truncate flex-1",
                         !row.read
-                          ? "font-medium"
+                          ? "font-medium text-[var(--vellum-ink)]"
                           : "text-[var(--vellum-ink-secondary)]",
                       )}
                     >
                       {row.subject ||
-                        t("page.webmail.no_subject", "(No Subject)")}
+                        t("page.webmail.no_subject", {
+                          defaultValue: "(No Subject)",
+                        })}
                     </span>
                     {row.hasAttachments && (
                       <Paperclip className="w-3 h-3 shrink-0 text-muted-foreground" />
@@ -263,15 +323,96 @@ export function ExternalMailPane({
         </div>
       </div>
 
-      {/* Reading Area */}
+      {/* In-place Reading Area */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[var(--vellum-surface)] overflow-y-auto">
         {loadingDetail ? (
           <div className="flex-1 flex items-center justify-center">
             <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
           </div>
-        ) : !detail ? (
+        ) : nativeDetail && selected?.nativeFolderEnc ? (
+          <WebmailReadingPane
+            message={nativeDetail}
+            folderEnc={selected.nativeFolderEnc}
+            onReply={(msg) =>
+              onComposeNative?.({
+                to: msg.from?.map((f) => f.email) ?? [],
+                subject: msg.subject?.startsWith("Re:")
+                  ? msg.subject
+                  : `Re: ${msg.subject || ""}`,
+                inReplyTo: msg.message_id,
+              })
+            }
+            onReplyAll={(msg) =>
+              onComposeNative?.({
+                to: msg.from?.map((f) => f.email) ?? [],
+                cc: msg.cc?.map((c) => c.email) ?? [],
+                subject: msg.subject?.startsWith("Re:")
+                  ? msg.subject
+                  : `Re: ${msg.subject || ""}`,
+                inReplyTo: msg.message_id,
+              })
+            }
+            onForward={(msg) =>
+              onComposeNative?.({
+                to: [],
+                subject: `Fwd: ${msg.subject || ""}`,
+                text: msg.text || "",
+                html: msg.html || undefined,
+              })
+            }
+            onDelete={async (uid, fEnc) => {
+              const targetFolder = fEnc ?? selected.nativeFolderEnc!;
+              await deleteMessages(targetFolder, {
+                uids: [uid],
+                uid_validity: nativeDetail.uid_validity,
+              });
+              setRows((prev) => prev.filter((r) => r.nativeUid !== uid));
+              setNativeDetail(null);
+              setSelected(null);
+            }}
+            onToggleStar={async (uid, fEnc) => {
+              const targetFolder = fEnc ?? selected.nativeFolderEnc!;
+              const nextStarred = !nativeDetail.flags?.includes("\\Flagged");
+              await flagMessages(targetFolder, {
+                uids: [uid],
+                uid_validity: nativeDetail.uid_validity,
+                add: nextStarred ? ["\\Flagged"] : [],
+                remove: nextStarred ? [] : ["\\Flagged"],
+              });
+              setNativeDetail((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      flags: nextStarred
+                        ? [...(prev.flags ?? []), "\\Flagged"]
+                        : (prev.flags ?? []).filter((f) => f !== "\\Flagged"),
+                    }
+                  : prev,
+              );
+              setRows((prev) =>
+                prev.map((r) =>
+                  r.nativeUid === uid ? { ...r, starred: nextStarred } : r,
+                ),
+              );
+            }}
+            onMarkUnread={async (uid, fEnc) => {
+              const targetFolder = fEnc ?? selected.nativeFolderEnc!;
+              await flagMessages(targetFolder, {
+                uids: [uid],
+                uid_validity: nativeDetail.uid_validity,
+                add: [],
+                remove: ["\\Seen"],
+              });
+              setRows((prev) =>
+                prev.map((r) =>
+                  r.nativeUid === uid ? { ...r, read: false } : r,
+                ),
+              );
+            }}
+          />
+        ) : !extDetail ? (
           <div className="flex-1 flex items-center justify-center text-xs text-muted-foreground">
-            {t("webmail_next.select_message", {
+            {t(uiLabels.select_message ?? "Select a message to read", {
               defaultValue: "Select a message to read",
             })}
           </div>
@@ -280,11 +421,13 @@ export function ExternalMailPane({
             <div className="flex items-start justify-between gap-3 border-b border-[var(--vellum-border)] pb-3">
               <div className="space-y-1 min-w-0">
                 <h2 className="text-base font-semibold break-words">
-                  {detail.subject ||
-                    t("page.webmail.no_subject", "(No Subject)")}
+                  {extDetail.subject ||
+                    t("page.webmail.no_subject", {
+                      defaultValue: "(No Subject)",
+                    })}
                 </h2>
                 <div className="text-xs text-[var(--vellum-ink-secondary)]">
-                  {detail.from?.map((f) => f.email).join(", ")}
+                  {extDetail.from?.map((f) => f.email).join(", ")}
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
@@ -294,12 +437,15 @@ export function ExternalMailPane({
                   variant="ghost"
                   onClick={() =>
                     onComposeFromExternal({
-                      from: resolveFromToken(detail.sourceId, detail.accountId),
-                      to: detail.from?.map((f) => f.email) ?? [],
-                      subject: detail.subject.startsWith("Re:")
-                        ? detail.subject
-                        : `Re: ${detail.subject}`,
-                      inReplyTo: detail.messageId,
+                      from: resolveFromToken(
+                        extDetail.sourceId,
+                        extDetail.accountId,
+                      ),
+                      to: extDetail.from?.map((f) => f.email) ?? [],
+                      subject: extDetail.subject.startsWith("Re:")
+                        ? extDetail.subject
+                        : `Re: ${extDetail.subject}`,
+                      inReplyTo: extDetail.messageId,
                     })
                   }
                   className="h-7 gap-1 text-xs"
@@ -313,12 +459,41 @@ export function ExternalMailPane({
                   type="button"
                   size="sm"
                   variant="ghost"
+                  title={t("webmail_next.reply_all", {
+                    defaultValue: "Reply all",
+                  })}
                   onClick={() =>
                     onComposeFromExternal({
-                      from: resolveFromToken(detail.sourceId, detail.accountId),
+                      from: resolveFromToken(
+                        extDetail.sourceId,
+                        extDetail.accountId,
+                      ),
+                      to: extDetail.from?.map((f) => f.email) ?? [],
+                      cc: extDetail.cc?.map((c) => c.email) ?? [],
+                      subject: extDetail.subject.startsWith("Re:")
+                        ? extDetail.subject
+                        : `Re: ${extDetail.subject}`,
+                      inReplyTo: extDetail.messageId,
+                    })
+                  }
+                  className="h-7 gap-1 text-xs"
+                >
+                  <ReplyAll className="w-3.5 h-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  title={t("webmail_next.forward", { defaultValue: "Forward" })}
+                  onClick={() =>
+                    onComposeFromExternal({
+                      from: resolveFromToken(
+                        extDetail.sourceId,
+                        extDetail.accountId,
+                      ),
                       to: [],
-                      subject: `Fwd: ${detail.subject}`,
-                      text: detail.textBody || "",
+                      subject: `Fwd: ${extDetail.subject}`,
+                      text: extDetail.textBody || "",
                     })
                   }
                   className="h-7 gap-1 text-xs"
@@ -331,20 +506,60 @@ export function ExternalMailPane({
                       type="button"
                       size="icon"
                       variant="ghost"
+                      title={
+                        extDetail.read
+                          ? t("webmail_next.mark_unread", {
+                              defaultValue: "Mark as unread",
+                            })
+                          : t("webmail_next.mark_read", {
+                              defaultValue: "Mark as read",
+                            })
+                      }
+                      onClick={async () => {
+                        const nextRead = !extDetail.read;
+                        await activeSource.markRead(
+                          extDetail.accountId,
+                          [extDetail.id],
+                          nextRead,
+                        );
+                        setExtDetail({ ...extDetail, read: nextRead });
+                        setRows((prev) =>
+                          prev.map((r) =>
+                            r.id === extDetail.id
+                              ? { ...r, read: nextRead }
+                              : r,
+                          ),
+                        );
+                      }}
+                      className="h-7 w-7"
+                    >
+                      {extDetail.read ? (
+                        <Mail className="w-3.5 h-3.5" />
+                      ) : (
+                        <MailOpen className="w-3.5 h-3.5" />
+                      )}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
                       onClick={async () => {
                         await activeSource.markStarred(
-                          detail.accountId,
-                          [detail.id],
-                          !detail.starred,
+                          extDetail.accountId,
+                          [extDetail.id],
+                          !extDetail.starred,
                         );
-                        setDetail({ ...detail, starred: !detail.starred });
+                        setExtDetail({
+                          ...extDetail,
+                          starred: !extDetail.starred,
+                        });
                       }}
                       className="h-7 w-7"
                     >
                       <Star
                         className={cn(
                           "w-3.5 h-3.5",
-                          detail.starred && "fill-amber-400 text-amber-400",
+                          extDetail.starred && "fill-amber-400 text-amber-400",
                         )}
                       />
                     </Button>
@@ -352,14 +567,17 @@ export function ExternalMailPane({
                       type="button"
                       size="icon"
                       variant="ghost"
+                      title={t("webmail_next.delete", {
+                        defaultValue: "Delete",
+                      })}
                       onClick={async () => {
-                        await activeSource.deleteMessages(detail.accountId, [
-                          detail.id,
+                        await activeSource.deleteMessages(extDetail.accountId, [
+                          extDetail.id,
                         ]);
                         setRows((prev) =>
-                          prev.filter((r) => r.id !== detail.id),
+                          prev.filter((r) => r.id !== extDetail.id),
                         );
-                        setDetail(null);
+                        setExtDetail(null);
                       }}
                       className="h-7 w-7 text-destructive"
                     >
@@ -370,16 +588,16 @@ export function ExternalMailPane({
               </div>
             </div>
 
-            {detail.attachments &&
-              detail.attachments.length > 0 &&
+            {extDetail.attachments &&
+              extDetail.attachments.length > 0 &&
               activeSource && (
                 <div className="flex flex-wrap gap-2">
-                  {detail.attachments.map((att) => (
+                  {extDetail.attachments.map((att) => (
                     <a
                       key={att.partId}
                       href={activeSource.getAttachmentUrl(
-                        detail.accountId,
-                        detail.id,
+                        extDetail.accountId,
+                        extDetail.id,
                         att.partId,
                       )}
                       target="_blank"
@@ -393,16 +611,16 @@ export function ExternalMailPane({
                 </div>
               )}
 
-            {detail.htmlBody ? (
+            {extDetail.htmlBody ? (
               <iframe
-                title={detail.subject || "Message"}
+                title={extDetail.subject || "Message"}
                 sandbox=""
-                srcDoc={detail.htmlBody}
+                srcDoc={extDetail.htmlBody}
                 className="w-full min-h-[420px] border-0 bg-white rounded-md"
               />
             ) : (
               <pre className="whitespace-pre-wrap text-sm font-sans leading-relaxed">
-                {detail.textBody || ""}
+                {extDetail.textBody || ""}
               </pre>
             )}
           </div>

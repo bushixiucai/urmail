@@ -101,6 +101,25 @@ export function createCapabilityMailSource(
     fallbackLabel: providerId,
     supportsComposeFrom: true,
     settingsTabId: `plugin:${providerId}`,
+    async getStatus() {
+      try {
+        const res = await callCapability<{
+          supports_unified_inbox?: boolean;
+          allow_user_binding?: boolean;
+          ui_labels?: Record<string, string>;
+        }>(MAIL_SOURCE_CAP, "/status", { provider: providerId });
+        return {
+          supportsUnifiedInbox: res?.supports_unified_inbox !== false,
+          allowUserBinding: res?.allow_user_binding !== false,
+          uiLabels:
+            res?.ui_labels && typeof res.ui_labels === "object"
+              ? res.ui_labels
+              : undefined,
+        };
+      } catch {
+        return { supportsUnifiedInbox: false, allowUserBinding: false };
+      }
+    },
     async canAddAccount() {
       try {
         const res = await callCapability<{ allow_user_binding?: boolean }>(

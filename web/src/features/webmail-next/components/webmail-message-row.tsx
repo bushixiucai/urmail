@@ -298,20 +298,22 @@ function WebmailMessageRowView({
             {item.sender}
           </span>
 
-          {/* Thread count badge pill */}
-          {item.unreadCount != null && item.unreadCount > 0 && (
-            <span
-              title={t("webmail_next.conversation_unread", {
-                count: item.unreadCount,
-              })}
-              aria-label={t("webmail_next.conversation_unread", {
-                count: item.unreadCount,
-              })}
-              className="shrink-0 font-semibold tabular-nums"
-            >
-              {item.unreadCount}
-            </span>
-          )}
+          {/* Thread unread count badge pill (shown for multi-message threads or >1 unread) */}
+          {item.unreadCount != null &&
+            item.unreadCount > 0 &&
+            (item.unreadCount > 1 || (item.threadCount ?? 0) > 1) && (
+              <span
+                title={t("webmail_next.conversation_unread", {
+                  count: item.unreadCount,
+                })}
+                aria-label={t("webmail_next.conversation_unread", {
+                  count: item.unreadCount,
+                })}
+                className="h-4 px-1.5 inline-flex items-center rounded-full text-[11px] leading-none font-semibold tabular-nums bg-[var(--vellum-brand-soft)] text-[var(--brand-primary)] shrink-0"
+              >
+                {item.unreadCount}
+              </span>
+            )}
           {(item.threadCount ?? 0) > 1 && (
             <button
               data-testid={`thread-toggle-${item.threadId || item.uid}`}

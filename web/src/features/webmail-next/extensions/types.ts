@@ -85,12 +85,19 @@ export interface WebmailSettingsTabContribution {
   render: () => ReactNode;
 }
 
+export interface MailSourceStatus {
+  supportsUnifiedInbox?: boolean;
+  allowUserBinding?: boolean;
+  uiLabels?: Record<string, string>;
+}
+
 export interface WebmailMailSourceContribution {
   id: string;
   labelKey: string;
   fallbackLabel?: string;
   supportsComposeFrom?: boolean;
   settingsTabId?: string;
+  getStatus?: () => Promise<MailSourceStatus>;
   canAddAccount?: () => Promise<boolean> | boolean;
   listAccounts: () => Promise<MailSourceAccount[]>;
   listFolders: (accountId: string) => Promise<MailSourceFolder[]>;

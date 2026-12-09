@@ -1005,16 +1005,20 @@ export function NotesPage() {
                       (action) => {
                         const label =
                           action === "summarize_note"
-                            ? t("workspace.notes.ai_summarize", {
-                                defaultValue: "Summarize",
-                              })
+                            ? t(
+                                aiAssistant.uiLabels.note_summarize ??
+                                  "Summarize",
+                                { defaultValue: "Summarize" },
+                              )
                             : action === "polish_note"
-                              ? t("workspace.notes.ai_polish", {
-                                  defaultValue: "Polish",
-                                })
-                              : t("workspace.notes.ai_expand", {
-                                  defaultValue: "Expand",
-                                });
+                              ? t(
+                                  aiAssistant.uiLabels.note_polish ?? "Polish",
+                                  { defaultValue: "Polish" },
+                                )
+                              : t(
+                                  aiAssistant.uiLabels.note_expand ?? "Expand",
+                                  { defaultValue: "Expand" },
+                                );
                         return (
                           <Button
                             key={action}

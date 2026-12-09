@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Inbox,
@@ -241,6 +241,44 @@ export function WebmailNavigationRail({
     ? `${formatBytes(quota.used_bytes)} / ${formatBytes(quota.quota_bytes)}`
     : "";
 
+  const [mailSourceMeta, setMailSourceMeta] = useState<{
+    supportsUnifiedInbox: boolean;
+    unifiedInboxLabelKey?: string;
+  }>({ supportsUnifiedInbox: false });
+
+  useEffect(() => {
+    if (!mailSources || mailSources.length === 0) {
+      setMailSourceMeta({ supportsUnifiedInbox: false });
+      return;
+    }
+    let cancelled = false;
+    void Promise.all(
+      mailSources.map(async (s) => ({
+        source: s,
+        status: s.getStatus ? await s.getStatus() : undefined,
+      })),
+    ).then((results) => {
+      if (cancelled) return;
+      const unified = results.find(
+        (r) =>
+          r.status?.supportsUnifiedInbox === true ||
+          Boolean(r.source.getUnifiedMessages),
+      );
+      setMailSourceMeta({
+        supportsUnifiedInbox: Boolean(unified),
+        unifiedInboxLabelKey: unified?.status?.uiLabels?.unified_inbox,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mailSources]);
+
+  const unifiedInboxLabel = t(
+    mailSourceMeta.unifiedInboxLabelKey ?? "Unified Inbox",
+    { defaultValue: "Unified Inbox" },
+  );
+
   // P1-2: drag hover state and payload reader.
   const [dropTargetEnc, setDropTargetEnc] = useState<string | null>(null);
   // P1-7: inline create input, rename state, delete confirm, folder menu.
@@ -435,39 +473,36 @@ export function WebmailNavigationRail({
 
       <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-3 w-full">
         <nav className="mt-4 space-y-0.5 w-full">
-          {mailSources && mailSources.length > 0 && (
-            <div className="group relative flex items-center">
-              <CollapsedTooltip
-                enabled={isCollapsed}
-                label={t("webmail_next.unified_inbox", {
-                  defaultValue: "Unified Inbox",
-                })}
-              >
-                <Button
-                  data-testid="ext-unified-inbox-btn"
-                  type="button"
-                  variant="ghost"
-                  onClick={() => onSelectFolder(UNIFIED_INBOX_VIEW)}
-                  aria-current={
-                    activeFolder === UNIFIED_INBOX_VIEW ? "page" : undefined
-                  }
-                  className={itemClass(activeFolder === UNIFIED_INBOX_VIEW, false)}
-                  title={t("webmail_next.unified_inbox", {
-                    defaultValue: "Unified Inbox",
-                  })}
+          {mailSources &&
+            mailSources.length > 0 &&
+            mailSourceMeta.supportsUnifiedInbox && (
+              <div className="group relative flex items-center">
+                <CollapsedTooltip
+                  enabled={isCollapsed}
+                  label={unifiedInboxLabel}
                 >
-                  <Layers className="w-4 h-4 shrink-0" />
-                  {!isCollapsed && (
-                    <span className="truncate">
-                      {t("webmail_next.unified_inbox", {
-                        defaultValue: "Unified Inbox",
-                      })}
-                    </span>
-                  )}
-                </Button>
-              </CollapsedTooltip>
-            </div>
-          )}
+                  <Button
+                    data-testid="ext-unified-inbox-btn"
+                    type="button"
+                    variant="ghost"
+                    onClick={() => onSelectFolder(UNIFIED_INBOX_VIEW)}
+                    aria-current={
+                      activeFolder === UNIFIED_INBOX_VIEW ? "page" : undefined
+                    }
+                    className={itemClass(
+                      activeFolder === UNIFIED_INBOX_VIEW,
+                      false,
+                    )}
+                    title={unifiedInboxLabel}
+                  >
+                    <Layers className="w-4 h-4 shrink-0" />
+                    {!isCollapsed && (
+                      <span className="truncate">{unifiedInboxLabel}</span>
+                    )}
+                  </Button>
+                </CollapsedTooltip>
+              </div>
+            )}
           {resolved.map((item) => {
             const folder = item.folder;
             if (!folder) return null;

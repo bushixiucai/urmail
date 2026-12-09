@@ -212,4 +212,44 @@ describe("Q1/Q2 thread decisions (interview 2026-11-26)", () => {
       "webmail_next.thread_messages_count",
     );
   });
+
+  it("renders a compact h-4 unread pill for multi-message threads and hides bare 1 for single unread messages", () => {
+    const { rerender } = renderRow({
+      isUnread: true,
+      unreadCount: 1,
+      threadCount: 1,
+    });
+    expect(screen.queryByLabelText("webmail_next.conversation_unread")).toBeNull();
+
+    rerender(
+      <WebmailMessageRow
+        item={{
+          uid: 1,
+          folderEnc: "INBOX",
+          sender: "Alice",
+          senderEmail: "alice@example.com",
+          subject: "Hello",
+          snippet: "Snippet",
+          date: "2026-01-01T00:00:00Z",
+          isUnread: true,
+          isStarred: false,
+          hasAttachments: false,
+          size: 1024,
+          unreadCount: 2,
+          threadCount: 3,
+        }}
+        isSelected={false}
+        isActive={false}
+        density="comfortable"
+        onSelect={noop}
+        onToggleCheck={noop}
+        onToggleStar={noop}
+        onToggleThread={noop}
+      />,
+    );
+    const badge = screen.getByLabelText("webmail_next.conversation_unread");
+    expect(badge.className).toContain("h-4");
+    expect(badge.className).toContain("text-[11px]");
+    expect(badge.className).toContain("leading-none");
+  });
 });

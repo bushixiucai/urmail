@@ -451,6 +451,7 @@ export function WorkspaceShell() {
     readStoredHiddenCoreApps(),
   );
   const userEditedHiddenCoreRef = useRef(false);
+  const loadedPluginI18nRef = useRef<Set<string>>(new Set());
 
   const mainRef = useRef<HTMLElement>(null);
 
@@ -766,6 +767,65 @@ export function WorkspaceShell() {
       controller?.abort();
     };
   }, [bootstrapReloadNonce]);
+
+  useEffect(() => {
+    if (!i18n) return;
+    const locale = (i18n.language || "en").trim() || "en";
+    const ids = new Set<string>();
+    if (capabilities) {
+      for (const list of Object.values(capabilities)) {
+        if (Array.isArray(list)) {
+          for (const id of list) {
+            if (typeof id === "string" && id.trim()) ids.add(id.trim());
+          }
+        }
+      }
+    }
+    if (uiSlots) {
+      for (const s of uiSlots) {
+        if (typeof s.plugin_id === "string" && s.plugin_id.trim()) {
+          ids.add(s.plugin_id.trim());
+        }
+      }
+    }
+    if (ids.size === 0 || typeof fetch !== "function") return;
+    let cancelled = false;
+    const token = getMailboxToken();
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    for (const pluginId of ids) {
+      const cacheKey = `${pluginId}:${locale}`;
+      if (loadedPluginI18nRef.current.has(cacheKey)) continue;
+      loadedPluginI18nRef.current.add(cacheKey);
+      void fetch(
+        `/api/v1/mailbox/plugins/${encodeURIComponent(pluginId)}/i18n/${encodeURIComponent(locale)}`,
+        { method: "GET", credentials: "include", headers },
+      )
+        .then(async (res) => {
+          if (!res || !res.ok || cancelled) return;
+          const dict = (await res.json()) as Record<string, unknown> | null;
+          if (
+            cancelled ||
+            !dict ||
+            typeof dict !== "object" ||
+            Array.isArray(dict)
+          ) {
+            return;
+          }
+          if (typeof i18n.addResourceBundle === "function") {
+            i18n.addResourceBundle(locale, "translation", dict, true, false);
+          }
+        })
+        .catch(() => {
+          loadedPluginI18nRef.current.delete(cacheKey);
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [capabilities, uiSlots, i18n]);
 
   useEffect(() => {
     if (!themeCtx) return;
