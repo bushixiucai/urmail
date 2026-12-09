@@ -1063,7 +1063,7 @@ export function BackupOffsiteAdmin({
               <div
                 role="alert"
                 data-testid="backup-validation-errors"
-                className="space-y-1 text-sm text-[var(--vellum-danger-text)]"
+                className="space-y-1 text-sm text-[var(--um-danger-text)]"
               >
                 {validationErrors.map((key) => (
                   <p key={key}>{t(key)}</p>
@@ -1120,7 +1120,7 @@ export function BackupOffsiteAdmin({
                 className={
                   testNotice.ok
                     ? "text-sm"
-                    : "text-sm text-[var(--vellum-danger-text)]"
+                    : "text-sm text-[var(--um-danger-text)]"
                 }
               >
                 {testNotice.text}

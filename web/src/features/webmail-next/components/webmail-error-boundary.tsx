@@ -99,20 +99,18 @@ class ErrorBoundaryClass extends Component<
       return (
         <div
           data-testid="webmail-error-boundary-fallback"
-          className="p-6 bg-[var(--vellum-ground)] border border-[var(--vellum-danger-border)] rounded-xl text-center space-y-3 m-4 shadow-xs"
+          className="p-6 bg-[var(--um-ground)] border border-[var(--um-danger-border)] rounded-xl text-center space-y-3 m-4 shadow-xs"
         >
-          <div className="w-10 h-10 mx-auto rounded-full bg-[var(--vellum-danger-fill-soft)] flex items-center justify-center text-[var(--vellum-danger-strong)]">
+          <div className="w-10 h-10 mx-auto rounded-full bg-[var(--um-danger-fill-soft)] flex items-center justify-center text-[var(--um-danger-strong)]">
             <AlertTriangle className="w-5 h-5" />
           </div>
           <div>
-            <h4 className="text-sm font-bold text-[var(--vellum-ink)]">
-              {title}
-            </h4>
-            <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1 max-w-md mx-auto">
+            <h4 className="text-sm font-bold text-[var(--um-ink)]">{title}</h4>
+            <p className="text-xs text-[var(--um-ink-secondary)] mt-1 max-w-md mx-auto">
               {desc}
             </p>
             {this.state.error && (
-              <p className="text-xs font-mono text-[var(--vellum-danger-text)] bg-[var(--vellum-danger-fill)] px-2 py-1 rounded mt-2 inline-block max-w-full truncate">
+              <p className="text-xs font-mono text-[var(--um-danger-text)] bg-[var(--um-danger-fill)] px-2 py-1 rounded mt-2 inline-block max-w-full truncate">
                 {this.state.error.message}
               </p>
             )}
@@ -122,7 +120,7 @@ class ErrorBoundaryClass extends Component<
               data-testid="btn-error-boundary-retry"
               type="button"
               onClick={this.reset}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-md shadow-xs hover:brightness-105 active:brightness-95 transition-all"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-xs font-semibold rounded-md shadow-xs hover:brightness-105 active:brightness-95 transition-all"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>{retryText}</span>
@@ -131,7 +129,7 @@ class ErrorBoundaryClass extends Component<
               data-testid="btn-error-boundary-fallback-theme"
               type="button"
               onClick={this.switchToFallbackTheme}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)] text-xs font-semibold rounded-md shadow-xs hover:bg-[var(--vellum-surface-muted)] transition-all"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink)] text-xs font-semibold rounded-md shadow-xs hover:bg-[var(--um-surface-muted)] transition-all"
             >
               <ShieldCheck className="w-3.5 h-3.5" />
               <span>{fallbackThemeText}</span>

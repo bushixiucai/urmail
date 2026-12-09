@@ -11,15 +11,6 @@ export type ThemeListRowLayout = "compact" | "two_line" | "card";
 export type ThemeReadingPaneLayout = "flat" | "card";
 export type ThemeTopbarLayout = "standalone" | "merged";
 export type ThemeComposeLayout = "dock" | "modal" | "fullscreen";
-export type ThemeExtMailAccountsStyle = "tree" | "switcher";
-export type ThemeExtAIPanelPosition = "sidebar" | "drawer";
-export type ThemeExtBannerStyle = "inline" | "card";
-
-export interface ThemeExtensionLayout {
-  mail_accounts_style?: ThemeExtMailAccountsStyle;
-  ai_panel_position?: ThemeExtAIPanelPosition;
-  banner_style?: ThemeExtBannerStyle;
-}
 
 export interface ThemeBootstrapLayout {
   sidebar?: ThemeSidebarLayout;
@@ -35,7 +26,6 @@ export interface ThemeBootstrapOptions {
   color_mode_default?: ThemeColorModeDefault;
   color_mode_locked?: boolean;
   layout?: ThemeBootstrapLayout;
-  extension_layout?: ThemeExtensionLayout;
 }
 
 export interface ThemeBootstrapIdentity {
@@ -61,7 +51,7 @@ export interface ThemeUserChoice {
   selected_theme_id?: string | null;
 }
 
-const SAFE_SKIN_TOKEN_NAME_RE = /^--(vellum|brand)-[a-z0-9-]+$/;
+const SAFE_SKIN_TOKEN_NAME_RE = /^--(um|brand)-[a-z0-9-]+$/;
 const UNSAFE_CHARS_RE = /[{};<>]/;
 const UNSAFE_CSS_FN_RE = /(?:url\(|@import|expression\()/i;
 const MAX_TOKEN_VALUE_LENGTH = 256;
@@ -207,8 +197,7 @@ function adjustHexLuminance(hex: string, factor: number): string | null {
   const rgb = parseHexRgb(hex);
   if (!rgb) return null;
   const adjusted = rgb.map((c) => {
-    const next =
-      factor >= 0 ? c + (255 - c) * factor : c * (1 + factor);
+    const next = factor >= 0 ? c + (255 - c) * factor : c * (1 + factor);
     return Math.max(0, Math.min(255, Math.round(next)))
       .toString(16)
       .padStart(2, "0");
@@ -260,7 +249,11 @@ export function resolveMergedSkinTokens(
       const rawVal = input.customOptions[customKey];
       if (rawVal === undefined || rawVal === null) continue;
       let strVal = String(rawVal);
-      if (binding.unit && typeof rawVal === "number" && Number.isFinite(rawVal)) {
+      if (
+        binding.unit &&
+        typeof rawVal === "number" &&
+        Number.isFinite(rawVal)
+      ) {
         strVal = `${rawVal}${binding.unit}`;
       }
       const safeVal = sanitizeTokenValue(strVal);
@@ -282,17 +275,17 @@ export function resolveMergedSkinTokens(
   if (lightPrimary !== null) {
     light["--brand-primary"] = lightPrimary;
     const soft = hexToSoftRgba(lightPrimary, 0.12);
-    if (soft) light["--vellum-brand-soft"] = soft;
+    if (soft) light["--um-brand-soft"] = soft;
     const strong = adjustHexLuminance(lightPrimary, -0.18);
-    if (strong) light["--vellum-brand-strong"] = strong;
+    if (strong) light["--um-brand-strong"] = strong;
   }
   const darkPrimary = sanitizeTokenValue(input.identity?.primary_color_dark);
   if (darkPrimary !== null) {
     dark["--brand-primary"] = darkPrimary;
     const soft = hexToSoftRgba(darkPrimary, 0.18);
-    if (soft) dark["--vellum-brand-soft"] = soft;
+    if (soft) dark["--um-brand-soft"] = soft;
     const strong = adjustHexLuminance(darkPrimary, 0.22);
-    if (strong) dark["--vellum-brand-strong"] = strong;
+    if (strong) dark["--um-brand-strong"] = strong;
   }
 
   return { light, dark };

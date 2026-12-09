@@ -669,7 +669,8 @@ export function AddDomainWizard({
             if (hit && hit.status === "fulfilled") {
               setSelectedCredId(hit.value.id);
               if (hit.value.res.zone_name) setZoneName(hit.value.res.zone_name);
-              if (hit.value.res.zone_id) setMatchedZoneId(hit.value.res.zone_id);
+              if (hit.value.res.zone_id)
+                setMatchedZoneId(hit.value.res.zone_id);
               return;
             }
           }

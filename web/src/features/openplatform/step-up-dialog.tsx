@@ -35,7 +35,7 @@ export function StepUpDialog({
 
   const [loadingStatus, setLoadingStatus] = useState(false);
   const [mfaEnabled, setMfaEnabled] = useState<boolean>(true);
-  const [telegramPushAvailable, setTelegramPushAvailable] = useState(false);
+  const [pushApprovalAvailable, setPushApprovalAvailable] = useState(false);
   const [pushChallengeId, setPushChallengeId] = useState<string | null>(null);
   const [pushSecondsLeft, setPushSecondsLeft] = useState(0);
   const [pushStarting, setPushStarting] = useState(false);
@@ -60,7 +60,7 @@ export function StepUpDialog({
     setPushChallengeId(null);
     setPushSecondsLeft(0);
     setLoadingStatus(true);
-    request<{ mfa_enabled?: boolean; telegram_push_available?: boolean }>(
+    request<{ mfa_enabled?: boolean; push_approval_available?: boolean }>(
       "/api/v1/auth/mfa/status",
       {
         cache: "no-store",
@@ -68,11 +68,11 @@ export function StepUpDialog({
     )
       .then((res) => {
         setMfaEnabled(Boolean(res.mfa_enabled));
-        setTelegramPushAvailable(Boolean(res.telegram_push_available));
+        setPushApprovalAvailable(Boolean(res.push_approval_available));
       })
       .catch(() => {
         setMfaEnabled(false);
-        setTelegramPushAvailable(false);
+        setPushApprovalAvailable(false);
       })
       .finally(() => {
         setLoadingStatus(false);
@@ -107,16 +107,16 @@ export function StepUpDialog({
             onOpenChangeRef.current(false);
             onVerifiedRef.current(
               res.step_up_token,
-              res.auth_method ?? "telegram_push",
+              res.auth_method ?? "push_approval",
             );
           } else if (res.status === "denied") {
             setPushChallengeId(null);
             setPushSecondsLeft(0);
-            setError(t("login.telegram_push_denied"));
+            setError(t("login.push_approval_denied"));
           } else if (res.status === "expired") {
             setPushChallengeId(null);
             setPushSecondsLeft(0);
-            setError(t("login.telegram_push_expired"));
+            setError(t("login.push_approval_expired"));
           }
         } catch {
           // Ignore transient poll errors.
@@ -241,7 +241,7 @@ export function StepUpDialog({
               </div>
             )}
 
-            {telegramPushAvailable && (
+            {pushApprovalAvailable && (
               <Button
                 type="button"
                 variant="outline"
@@ -253,10 +253,10 @@ export function StepUpDialog({
               >
                 <Send className="h-4 w-4 mr-2" />
                 {pushChallengeId
-                  ? t("login.telegram_push_waiting", {
+                  ? t("login.push_approval_waiting", {
                       seconds: pushSecondsLeft,
                     })
-                  : t("login.telegram_push_button")}
+                  : t("login.push_approval_button")}
               </Button>
             )}
 

@@ -162,17 +162,17 @@ export function CalendarImportModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         data-testid="calendar-import-modal"
-        className="sm:max-w-lg border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+        className="sm:max-w-lg border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink)]"
       >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Upload className="h-4 w-4 text-[var(--vellum-ai-accent-strong)]" />
+            <Upload className="h-4 w-4 text-[var(--um-ai-accent-strong)]" />
             <span>{t("webmail_next.calendar_import_btn")}</span>
           </DialogTitle>
         </DialogHeader>
 
         <div className="space-y-4 text-sm">
-          <p className="text-xs text-[var(--vellum-ink-secondary)]">
+          <p className="text-xs text-[var(--um-ink-secondary)]">
             {t("people.import_help")}
           </p>
 
@@ -191,11 +191,11 @@ export function CalendarImportModal({
                   <SelectTrigger
                     aria-label={t("webmail_next.calendar_belong")}
                     data-testid="import-calendar-select"
-                    className="h-9 border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-xs"
+                    className="h-9 border-[var(--um-border)] bg-[var(--um-surface)] text-xs"
                   >
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent className="border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]">
+                  <SelectContent className="border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink)]">
                     {calendars.map((cal) => (
                       <SelectItem key={cal.id} value={String(cal.id)}>
                         {cal.name}
@@ -218,7 +218,7 @@ export function CalendarImportModal({
               >
                 <SelectTrigger
                   aria-label={t("people.duplicates")}
-                  className="h-9 border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-2.5 text-xs"
+                  className="h-9 border-[var(--um-border)] bg-[var(--um-surface)] px-2.5 text-xs"
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -243,7 +243,7 @@ export function CalendarImportModal({
                   setFile(e.target.files?.[0]);
                   resetPreview();
                 }}
-                className="border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-xs"
+                className="border-[var(--um-border)] bg-[var(--um-surface)] text-xs"
               />
             </label>
           </div>
@@ -255,7 +255,7 @@ export function CalendarImportModal({
               variant="outline"
               disabled={busy || !file}
               onClick={() => void inspect()}
-              className="border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] hover:bg-[var(--vellum-row-hover)]"
+              className="border-[var(--um-border)] bg-[var(--um-surface-muted)] hover:bg-[var(--um-row-hover)]"
             >
               {t("people.preview_import")}
             </Button>
@@ -272,19 +272,13 @@ export function CalendarImportModal({
           </div>
 
           {busy && (
-            <p
-              role="status"
-              className="text-xs text-[var(--vellum-ink-secondary)]"
-            >
+            <p role="status" className="text-xs text-[var(--um-ink-secondary)]">
               {t("people.import_working")}
             </p>
           )}
 
           {error && (
-            <p
-              role="alert"
-              className="text-xs text-[var(--vellum-danger-text)]"
-            >
+            <p role="alert" className="text-xs text-[var(--um-danger-text)]">
               {error}
             </p>
           )}
@@ -292,14 +286,14 @@ export function CalendarImportModal({
           {notice && (
             <p
               role="status"
-              className="text-xs font-medium text-[var(--vellum-success-text)]"
+              className="text-xs font-medium text-[var(--um-success-text)]"
             >
               {notice}
             </p>
           )}
 
           {preview && (
-            <div className="space-y-3 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] p-3">
+            <div className="space-y-3 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] p-3">
               <p className="text-xs font-semibold">
                 {t("people.import_preview", {
                   count: preview.valid,
@@ -307,7 +301,7 @@ export function CalendarImportModal({
                 })}
               </p>
               {(preview.names?.length ?? 0) > 0 && (
-                <ul className="max-h-36 list-disc list-inside overflow-y-auto text-xs text-[var(--vellum-ink-secondary)]">
+                <ul className="max-h-36 list-disc list-inside overflow-y-auto text-xs text-[var(--um-ink-secondary)]">
                   {preview.names!.slice(0, 100).map((name, idx) => (
                     <li key={idx} className="truncate">
                       {name}
@@ -316,12 +310,12 @@ export function CalendarImportModal({
                 </ul>
               )}
               {(preview.names?.length ?? 0) > 100 && (
-                <p className="text-xs text-[var(--vellum-ink-secondary)]">
+                <p className="text-xs text-[var(--um-ink-secondary)]">
                   {t("people.preview_first")}
                 </p>
               )}
               {preview.errors.length > 0 && (
-                <ul className="text-xs text-[var(--vellum-danger-text)]">
+                <ul className="text-xs text-[var(--um-danger-text)]">
                   {preview.errors.map((err) => (
                     <li key={err.index}>
                       {t("people.import_row_error", { index: err.index })}
@@ -348,7 +342,7 @@ export function CalendarImportModal({
                 size="sm"
                 disabled={!confirmed || busy || preview.valid === 0}
                 onClick={() => void commit()}
-                className="bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
+                className="bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
               >
                 {t("people.commit_import")}
               </Button>
@@ -356,7 +350,7 @@ export function CalendarImportModal({
           )}
 
           {result && (
-            <p role="status" className="text-xs text-[var(--vellum-ink)]">
+            <p role="status" className="text-xs text-[var(--um-ink)]">
               {t("people.import_counts", {
                 added: result.added,
                 skipped: result.skipped,
@@ -371,7 +365,7 @@ export function CalendarImportModal({
             type="button"
             variant="outline"
             onClick={() => onOpenChange(false)}
-            className="border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] hover:bg-[var(--vellum-row-hover)]"
+            className="border-[var(--um-border)] bg-[var(--um-surface-muted)] hover:bg-[var(--um-row-hover)]"
           >
             {t("action.close")}
           </Button>

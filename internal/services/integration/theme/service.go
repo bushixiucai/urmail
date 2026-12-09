@@ -235,20 +235,8 @@ func BuiltinVellumManifest() ThemeManifest {
 			"webmail.compose.toolbar@1",
 			"webmail.settings.nav@1",
 		},
-		SupportedCapabilities: []string{
-			"ai.assistant@1",
-			"mail.source@1",
-			"calendar.source@1",
-			"contacts.source@1",
-			"attachment.source@1",
-		},
 		DefaultOptions: map[string]any{
 			"style_variation": "warm-paper",
-			"extension_layout": map[string]any{
-				"mail_accounts_style": "tree",
-				"ai_panel_position":   "sidebar",
-				"banner_style":        "inline",
-			},
 		},
 		StyleVariations: []ThemeStyleVariation{
 			{
@@ -258,22 +246,22 @@ func BuiltinVellumManifest() ThemeManifest {
 				Description: "Classic warm vellum paper with crisp ink contrast",
 				Tokens: ThemeTokens{
 					Light: map[string]string{
-						"--vellum-ground":        "#faf9f5",
-						"--vellum-surface":       "#ffffff",
-						"--vellum-surface-muted": "#f6f4ee",
-						"--vellum-border":        "#ebe8e0",
-						"--vellum-ink":           "#18181b",
-						"--vellum-ink-secondary": "#52525b",
-						"--brand-primary":        "#2563eb",
+						"--um-ground":        "#faf9f5",
+						"--um-surface":       "#ffffff",
+						"--um-surface-muted": "#f6f4ee",
+						"--um-border":        "#ebe8e0",
+						"--um-ink":           "#18181b",
+						"--um-ink-secondary": "#52525b",
+						"--brand-primary":    "#2563eb",
 					},
 					Dark: map[string]string{
-						"--vellum-ground":        "#141413",
-						"--vellum-surface":       "#1c1c1a",
-						"--vellum-surface-muted": "#252420",
-						"--vellum-border":        "#2e2d28",
-						"--vellum-ink":           "#f4f4f5",
-						"--vellum-ink-secondary": "#a1a1aa",
-						"--brand-primary":        "#60a5fa",
+						"--um-ground":        "#141413",
+						"--um-surface":       "#1c1c1a",
+						"--um-surface-muted": "#252420",
+						"--um-border":        "#2e2d28",
+						"--um-ink":           "#f4f4f5",
+						"--um-ink-secondary": "#a1a1aa",
+						"--brand-primary":    "#60a5fa",
 					},
 				},
 				Swatches: []string{"#faf9f5", "#18181b", "#2563eb"},
@@ -285,22 +273,22 @@ func BuiltinVellumManifest() ThemeManifest {
 				Description: "Cool graphite neutrals paired with indigo accent",
 				Tokens: ThemeTokens{
 					Light: map[string]string{
-						"--vellum-ground":        "#f5f6f8",
-						"--vellum-surface":       "#ffffff",
-						"--vellum-surface-muted": "#eceef2",
-						"--vellum-border":        "#dfe3ea",
-						"--vellum-ink":           "#111827",
-						"--vellum-ink-secondary": "#4b5563",
-						"--brand-primary":        "#4f46e5",
+						"--um-ground":        "#f5f6f8",
+						"--um-surface":       "#ffffff",
+						"--um-surface-muted": "#eceef2",
+						"--um-border":        "#dfe3ea",
+						"--um-ink":           "#111827",
+						"--um-ink-secondary": "#4b5563",
+						"--brand-primary":    "#4f46e5",
 					},
 					Dark: map[string]string{
-						"--vellum-ground":        "#0f1117",
-						"--vellum-surface":       "#161922",
-						"--vellum-surface-muted": "#1e222e",
-						"--vellum-border":        "#2a2f3d",
-						"--vellum-ink":           "#f3f4f6",
-						"--vellum-ink-secondary": "#9ca3af",
-						"--brand-primary":        "#818cf8",
+						"--um-ground":        "#0f1117",
+						"--um-surface":       "#161922",
+						"--um-surface-muted": "#1e222e",
+						"--um-border":        "#2a2f3d",
+						"--um-ink":           "#f3f4f6",
+						"--um-ink-secondary": "#9ca3af",
+						"--brand-primary":    "#818cf8",
 					},
 				},
 				Swatches: []string{"#f5f6f8", "#111827", "#4f46e5"},
@@ -312,22 +300,22 @@ func BuiltinVellumManifest() ThemeManifest {
 				Description: "Soft slate-blue atmosphere for calm focus",
 				Tokens: ThemeTokens{
 					Light: map[string]string{
-						"--vellum-ground":        "#f3f7fa",
-						"--vellum-surface":       "#ffffff",
-						"--vellum-surface-muted": "#e8f0f6",
-						"--vellum-border":        "#d6e3ee",
-						"--vellum-ink":           "#0f172a",
-						"--vellum-ink-secondary": "#475569",
-						"--brand-primary":        "#0284c7",
+						"--um-ground":        "#f3f7fa",
+						"--um-surface":       "#ffffff",
+						"--um-surface-muted": "#e8f0f6",
+						"--um-border":        "#d6e3ee",
+						"--um-ink":           "#0f172a",
+						"--um-ink-secondary": "#475569",
+						"--brand-primary":    "#0284c7",
 					},
 					Dark: map[string]string{
-						"--vellum-ground":        "#0b1219",
-						"--vellum-surface":       "#111b26",
-						"--vellum-surface-muted": "#182534",
-						"--vellum-border":        "#233548",
-						"--vellum-ink":           "#f1f5f9",
-						"--vellum-ink-secondary": "#94a3b8",
-						"--brand-primary":        "#38bdf8",
+						"--um-ground":        "#0b1219",
+						"--um-surface":       "#111b26",
+						"--um-surface-muted": "#182534",
+						"--um-border":        "#233548",
+						"--um-ink":           "#f1f5f9",
+						"--um-ink-secondary": "#94a3b8",
+						"--brand-primary":    "#38bdf8",
 					},
 				},
 				Swatches: []string{"#f3f7fa", "#0f172a", "#0284c7"},
@@ -999,15 +987,6 @@ func (s *Service) ReconcileThemes(ctx context.Context, core contracts.CoreContra
 }
 
 func themeHasCapabilityOrPermissionExpansion(prev, next ThemeManifest) bool {
-	prevCaps := make(map[string]struct{}, len(prev.SupportedCapabilities))
-	for _, c := range prev.SupportedCapabilities {
-		prevCaps[c] = struct{}{}
-	}
-	for _, c := range next.SupportedCapabilities {
-		if _, ok := prevCaps[c]; !ok {
-			return true
-		}
-	}
 	prevCSP := make(map[string]struct{}, len(prev.CSPConnectSrc))
 	for _, s := range prev.CSPConnectSrc {
 		prevCSP[s] = struct{}{}

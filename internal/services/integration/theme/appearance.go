@@ -52,13 +52,6 @@ type ThemeLayoutOptions struct { //nolint:revive // public API type name specifi
 	Topbar      string `json:"topbar,omitempty"`       // standalone | merged
 }
 
-// ThemeExtensionLayout controls how fused plugin capabilities & slots are arranged within the active theme.
-type ThemeExtensionLayout struct { //nolint:revive // public API type name specified by theme contract
-	MailAccountsStyle string `json:"mail_accounts_style,omitempty"` // tree | switcher
-	AIPanelPosition   string `json:"ai_panel_position,omitempty"`   // sidebar | drawer
-	BannerStyle       string `json:"banner_style,omitempty"`        // inline | card
-}
-
 // LoginBackground describes the public /webmail/login background configuration.
 type LoginBackground struct {
 	Type        string `json:"type,omitempty"` // solid | gradient | image
@@ -81,10 +74,9 @@ type ThemeOptionsPayload struct { //nolint:revive // public API type name specif
 	DensityDefault   string               `json:"density_default,omitempty"` // compact | comfortable | list_only
 	StyleVariation   string               `json:"style_variation,omitempty"`
 	LoginBackground  *LoginBackground     `json:"login_background,omitempty"`
-	LoginTagline     *LoginTagline        `json:"login_tagline,omitempty"`
-	Layout           ThemeLayoutOptions   `json:"layout,omitempty"`
-	ExtensionLayout  ThemeExtensionLayout `json:"extension_layout,omitempty"`
-	Custom           map[string]any       `json:"custom,omitempty"`
+	LoginTagline     *LoginTagline      `json:"login_tagline,omitempty"`
+	Layout           ThemeLayoutOptions `json:"layout,omitempty"`
+	Custom           map[string]any     `json:"custom,omitempty"`
 }
 
 // AppearanceSettingsRecord mirrors integration.appearance_settings.
@@ -239,15 +231,6 @@ func ValidateThemeOptions(opts ThemeOptionsPayload) (ThemeOptionsPayload, error)
 	if opts.Layout.Topbar != "" && !slices.Contains([]string{"standalone", "merged"}, opts.Layout.Topbar) {
 		return ThemeOptionsPayload{}, fmt.Errorf("%w: invalid layout.topbar %q", ErrInvalidAppearance, opts.Layout.Topbar)
 	}
-	if opts.ExtensionLayout.MailAccountsStyle != "" && !slices.Contains([]string{"tree", "switcher"}, opts.ExtensionLayout.MailAccountsStyle) {
-		return ThemeOptionsPayload{}, fmt.Errorf("%w: invalid extension_layout.mail_accounts_style %q", ErrInvalidAppearance, opts.ExtensionLayout.MailAccountsStyle)
-	}
-	if opts.ExtensionLayout.AIPanelPosition != "" && !slices.Contains([]string{"sidebar", "drawer"}, opts.ExtensionLayout.AIPanelPosition) {
-		return ThemeOptionsPayload{}, fmt.Errorf("%w: invalid extension_layout.ai_panel_position %q", ErrInvalidAppearance, opts.ExtensionLayout.AIPanelPosition)
-	}
-	if opts.ExtensionLayout.BannerStyle != "" && !slices.Contains([]string{"inline", "card"}, opts.ExtensionLayout.BannerStyle) {
-		return ThemeOptionsPayload{}, fmt.Errorf("%w: invalid extension_layout.banner_style %q", ErrInvalidAppearance, opts.ExtensionLayout.BannerStyle)
-	}
 
 	if opts.LoginBackground != nil {
 		bg := *opts.LoginBackground
@@ -364,8 +347,15 @@ func MergeSiteIdentity(platform, domain SiteIdentity) SiteIdentity {
 	return out
 }
 
-// MergeThemeOptions merges theme defaults -> platform options -> domain overrides.
-func MergeThemeOptions(layers ...ThemeOptionsPayload) ThemeOptionsPayload {
+// MergeThemeConfig4Layer performs deterministic 4-layer theme configuration merging:
+// Core Default -> Plugins -> Theme -> User Custom.
+func MergeThemeConfig4Layer(coreDefaults, pluginLayer, themeLayer, userLayer ThemeOptionsPayload) ThemeOptionsPayload {
+	return MergeThemeOptions(coreDefaults, pluginLayer, themeLayer, userLayer)
+}
+
+// MergeThemeOptionLayers merges multiple ThemeOptionsPayload layers in order without
+// filling in core fallback defaults for unset fields.
+func MergeThemeOptionLayers(layers ...ThemeOptionsPayload) ThemeOptionsPayload {
 	var out ThemeOptionsPayload
 	for _, layer := range layers {
 		if layer.Radius != "" {
@@ -417,15 +407,6 @@ func MergeThemeOptions(layers ...ThemeOptionsPayload) ThemeOptionsPayload {
 		if layer.Layout.Topbar != "" {
 			out.Layout.Topbar = layer.Layout.Topbar
 		}
-		if layer.ExtensionLayout.MailAccountsStyle != "" {
-			out.ExtensionLayout.MailAccountsStyle = layer.ExtensionLayout.MailAccountsStyle
-		}
-		if layer.ExtensionLayout.AIPanelPosition != "" {
-			out.ExtensionLayout.AIPanelPosition = layer.ExtensionLayout.AIPanelPosition
-		}
-		if layer.ExtensionLayout.BannerStyle != "" {
-			out.ExtensionLayout.BannerStyle = layer.ExtensionLayout.BannerStyle
-		}
 		if len(layer.Custom) > 0 {
 			if out.Custom == nil {
 				out.Custom = make(map[string]any, len(layer.Custom))
@@ -435,6 +416,13 @@ func MergeThemeOptions(layers ...ThemeOptionsPayload) ThemeOptionsPayload {
 			}
 		}
 	}
+	return out
+}
+
+// MergeThemeOptions merges theme defaults -> platform options -> domain overrides,
+// then applies core fallback defaults for any remaining unset fields.
+func MergeThemeOptions(layers ...ThemeOptionsPayload) ThemeOptionsPayload {
+	out := MergeThemeOptionLayers(layers...)
 	if out.Radius == "" {
 		out.Radius = "standard"
 	}
@@ -461,15 +449,6 @@ func MergeThemeOptions(layers ...ThemeOptionsPayload) ThemeOptionsPayload {
 	}
 	if out.Layout.Topbar == "" {
 		out.Layout.Topbar = "standalone"
-	}
-	if out.ExtensionLayout.MailAccountsStyle == "" {
-		out.ExtensionLayout.MailAccountsStyle = "tree"
-	}
-	if out.ExtensionLayout.AIPanelPosition == "" {
-		out.ExtensionLayout.AIPanelPosition = "sidebar"
-	}
-	if out.ExtensionLayout.BannerStyle == "" {
-		out.ExtensionLayout.BannerStyle = "inline"
 	}
 	return out
 }

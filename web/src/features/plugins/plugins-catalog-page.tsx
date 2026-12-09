@@ -180,7 +180,10 @@ export function PluginsCatalogPage() {
       }
       if (capabilityFilter !== "all") {
         const caps = entry.provides_capabilities ?? [];
-        if (!caps.includes(capabilityFilter) && entry.kind !== capabilityFilter) {
+        if (
+          !caps.includes(capabilityFilter) &&
+          entry.kind !== capabilityFilter
+        ) {
           return false;
         }
       }
@@ -199,16 +202,16 @@ export function PluginsCatalogPage() {
       Boolean(entry.upgrade_available) ||
       Boolean(
         isInstalled &&
-          targetVersion !== "-" &&
-          installedVer &&
-          compareSemver(targetVersion, installedVer) > 0,
+        targetVersion !== "-" &&
+        installedVer &&
+        compareSemver(targetVersion, installedVer) > 0,
       );
     const isNewerInstalled = Boolean(
       isInstalled &&
-        !isUpgrade &&
-        installedVer &&
-        targetVersion !== "-" &&
-        compareSemver(installedVer, targetVersion) > 0,
+      !isUpgrade &&
+      installedVer &&
+      targetVersion !== "-" &&
+      compareSemver(installedVer, targetVersion) > 0,
     );
     return {
       installed,
@@ -343,8 +346,7 @@ export function PluginsCatalogPage() {
             defaultValue: "No catalog plugins found",
           })}
           description={t("page.plugins.catalog_empty_desc", {
-            defaultValue:
-              "Try adjusting your search or sync a catalog source.",
+            defaultValue: "Try adjusting your search or sync a catalog source.",
           })}
           action={
             <Button variant="outline" size="sm" asChild>
@@ -440,7 +442,8 @@ export function PluginsCatalogPage() {
                     (isNewerInstalled && installedVer ? (
                       <Badge variant="secondary" className="shrink-0">
                         {t("page.plugins.newer_version_installed", {
-                          defaultValue: "Newer version installed (v{{version}})",
+                          defaultValue:
+                            "Newer version installed (v{{version}})",
                           version: installedVer.replace(/^v/i, ""),
                         })}
                       </Badge>
@@ -539,161 +542,162 @@ export function PluginsCatalogPage() {
           ) : undefined
         }
       >
-        {previewEntry && (() => {
-          const previewMeta = resolveEntryMeta(previewEntry);
-          return (
-          <div className="space-y-5 text-xs">
-            {previewMeta.description && (
-              <p className="text-sm text-foreground leading-relaxed">
-                {previewMeta.description}
-              </p>
-            )}
-            {previewMeta.readme && (
-              <div className="space-y-1.5">
-                <div className="font-medium text-foreground">
-                  {t("page.plugins.readme", { defaultValue: "README" })}
-                </div>
-                <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs text-foreground whitespace-pre-wrap leading-relaxed">
-                  {previewMeta.readme}
-                </div>
-              </div>
-            )}
-
-            <div className="rounded-lg border border-border p-3 space-y-2">
-              <div className="flex items-center gap-2 font-medium text-foreground">
-                <ShieldCheck className="h-4 w-4 text-primary" />
-                {t("page.plugins.compatibility_status", {
-                  defaultValue: "Compatibility & Source",
-                })}
-              </div>
-              <div className="grid grid-cols-2 gap-2 text-muted-foreground">
-                <div>
-                  {t("page.plugins.col_status", { defaultValue: "Status" })}
-                </div>
-                <div className="text-foreground font-medium">
-                  {previewEntry.compatible === false
-                    ? previewEntry.compatibility_reason ||
-                      t("page.plugins.incompatible_badge", {
-                        defaultValue: "Incompatible",
-                      })
-                    : t("page.plugins.compatible_ok", {
-                        defaultValue: "Compatible",
-                      })}
-                </div>
-                {previewEntry.source_name && (
-                  <>
-                    <div>
-                      {t("page.plugins.source", { defaultValue: "Source" })}
-                    </div>
-                    <div className="text-foreground">
-                      {previewEntry.source_name}
-                    </div>
-                  </>
+        {previewEntry &&
+          (() => {
+            const previewMeta = resolveEntryMeta(previewEntry);
+            return (
+              <div className="space-y-5 text-xs">
+                {previewMeta.description && (
+                  <p className="text-sm text-foreground leading-relaxed">
+                    {previewMeta.description}
+                  </p>
                 )}
-              </div>
-            </div>
+                {previewMeta.readme && (
+                  <div className="space-y-1.5">
+                    <div className="font-medium text-foreground">
+                      {t("page.plugins.readme", { defaultValue: "README" })}
+                    </div>
+                    <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs text-foreground whitespace-pre-wrap leading-relaxed">
+                      {previewMeta.readme}
+                    </div>
+                  </div>
+                )}
 
-            {(() => {
-              const scopes =
-                previewEntry.scopes ?? previewEntry.release?.scopes ?? [];
-              const delegated =
-                previewEntry.delegated_scopes ??
-                previewEntry.release?.delegated_scopes ??
-                [];
-              const hosts =
-                previewEntry.allowed_hosts ??
-                previewEntry.release?.allowed_hosts ??
-                [];
-              const hostCaps =
-                previewEntry.host_capabilities ??
-                previewEntry.release?.host_capabilities ??
-                [];
-              return (
-                <>
-                  {scopes.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="font-medium text-foreground">
-                        {t("page.plugins.platform_scopes", {
-                          defaultValue: "Platform Scopes",
-                        })}
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {scopes.map((s) => (
-                          <Badge
-                            key={s}
-                            variant="secondary"
-                            className="font-mono"
-                          >
-                            {s}
-                          </Badge>
-                        ))}
-                      </div>
+                <div className="rounded-lg border border-border p-3 space-y-2">
+                  <div className="flex items-center gap-2 font-medium text-foreground">
+                    <ShieldCheck className="h-4 w-4 text-primary" />
+                    {t("page.plugins.compatibility_status", {
+                      defaultValue: "Compatibility & Source",
+                    })}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-muted-foreground">
+                    <div>
+                      {t("page.plugins.col_status", { defaultValue: "Status" })}
                     </div>
-                  )}
-                  {delegated.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="font-medium text-foreground">
-                        {t("page.plugins.delegated_scopes", {
-                          defaultValue: "Delegated Mailbox Scopes",
-                        })}
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {delegated.map((s) => (
-                          <Badge
-                            key={s}
-                            variant="outline"
-                            className="font-mono"
-                          >
-                            {s}
-                          </Badge>
-                        ))}
-                      </div>
+                    <div className="text-foreground font-medium">
+                      {previewEntry.compatible === false
+                        ? previewEntry.compatibility_reason ||
+                          t("page.plugins.incompatible_badge", {
+                            defaultValue: "Incompatible",
+                          })
+                        : t("page.plugins.compatible_ok", {
+                            defaultValue: "Compatible",
+                          })}
                     </div>
-                  )}
-                  {hostCaps.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="font-medium text-foreground">
-                        {t("page.plugins.host_capabilities", {
-                          defaultValue: "Host Capabilities",
-                        })}
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {hostCaps.map((c) => (
-                          <Badge
-                            key={c}
-                            variant="secondary"
-                            className="font-mono"
-                          >
-                            {c}
-                          </Badge>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {hosts.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="font-medium text-foreground">
-                        {t("page.open_platform.plugins.allowed_hosts")}
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {hosts.map((h) => (
-                          <Badge
-                            key={h}
-                            variant="outline"
-                            className="font-mono"
-                          >
-                            {h}
-                          </Badge>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </>
-              );
-            })()}
-          </div>
-          );
-        })()}
+                    {previewEntry.source_name && (
+                      <>
+                        <div>
+                          {t("page.plugins.source", { defaultValue: "Source" })}
+                        </div>
+                        <div className="text-foreground">
+                          {previewEntry.source_name}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {(() => {
+                  const scopes =
+                    previewEntry.scopes ?? previewEntry.release?.scopes ?? [];
+                  const delegated =
+                    previewEntry.delegated_scopes ??
+                    previewEntry.release?.delegated_scopes ??
+                    [];
+                  const hosts =
+                    previewEntry.allowed_hosts ??
+                    previewEntry.release?.allowed_hosts ??
+                    [];
+                  const hostCaps =
+                    previewEntry.host_capabilities ??
+                    previewEntry.release?.host_capabilities ??
+                    [];
+                  return (
+                    <>
+                      {scopes.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="font-medium text-foreground">
+                            {t("page.plugins.platform_scopes", {
+                              defaultValue: "Platform Scopes",
+                            })}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {scopes.map((s) => (
+                              <Badge
+                                key={s}
+                                variant="secondary"
+                                className="font-mono"
+                              >
+                                {s}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {delegated.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="font-medium text-foreground">
+                            {t("page.plugins.delegated_scopes", {
+                              defaultValue: "Delegated Mailbox Scopes",
+                            })}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {delegated.map((s) => (
+                              <Badge
+                                key={s}
+                                variant="outline"
+                                className="font-mono"
+                              >
+                                {s}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {hostCaps.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="font-medium text-foreground">
+                            {t("page.plugins.host_capabilities", {
+                              defaultValue: "Host Capabilities",
+                            })}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {hostCaps.map((c) => (
+                              <Badge
+                                key={c}
+                                variant="secondary"
+                                className="font-mono"
+                              >
+                                {c}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {hosts.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="font-medium text-foreground">
+                            {t("page.open_platform.plugins.allowed_hosts")}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {hosts.map((h) => (
+                              <Badge
+                                key={h}
+                                variant="outline"
+                                className="font-mono"
+                              >
+                                {h}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            );
+          })()}
       </DetailDrawer>
 
       <ExtensionInstallDialog

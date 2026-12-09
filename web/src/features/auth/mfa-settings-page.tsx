@@ -1,5 +1,5 @@
 import { validNewPassword } from "@/lib/password-policy";
-import { useCallback, useEffect, useState, FormEvent } from "react";
+import { useEffect, useState, FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { QRCodeSVG } from "qrcode.react";
 import {
@@ -7,9 +7,7 @@ import {
   CheckCircle2,
   Copy,
   Download,
-  ExternalLink,
   Laptop,
-  Send,
   ShieldCheck,
   KeyRound,
 } from "lucide-react";
@@ -43,40 +41,10 @@ interface MFADisableResponse {
   mfa_enabled: boolean;
 }
 
-interface WorkspaceAppSummary {
-  id?: string;
-  plugin_id?: string;
-  enabled?: boolean;
-  connected?: boolean;
-  added_to_workspace?: boolean;
-  provides?: string[];
-  manifest?: { provides?: string[] };
-}
-
-function hasApprovalChannelCapability(app: WorkspaceAppSummary): boolean {
-  const provides = app.provides ?? app.manifest?.provides ?? [];
-  return provides.includes("approval.channel@1");
-}
-
-function extractWorkspaceApps(res: unknown): WorkspaceAppSummary[] {
-  if (Array.isArray(res)) {
-    return res as WorkspaceAppSummary[];
-  }
-  if (res && typeof res === "object") {
-    const obj = res as {
-      apps?: WorkspaceAppSummary[];
-      plugins?: WorkspaceAppSummary[];
-      items?: WorkspaceAppSummary[];
-    };
-    return obj.apps ?? obj.plugins ?? obj.items ?? [];
-  }
-  return [];
-}
-
 export type AccountSecuritySection = "password" | "mfa" | "sessions" | "all";
 
 /**
- * MFA (TOTP), Telegram alerts, password change, and active session management.
+ * MFA (TOTP), password change, and active session management.
  */
 export function MfaSettingsPage({
   section = "all",
@@ -103,70 +71,7 @@ export function MfaSettingsPage({
     { id: string; user_agent: string; current: boolean }[]
   >([]);
 
-  // Approval channel plugin state
-  const [tgLoading, setTgLoading] = useState(false);
-  const [tgPluginActive, setTgPluginActive] = useState(false);
-  const [tgPluginConnected, setTgPluginConnected] = useState(false);
-  const [tgPluginId, setTgPluginId] = useState<string>("");
   const showMfa = section === "all" || section === "mfa";
-
-  const loadTelegramPluginStatus = useCallback(async () => {
-    setTgLoading(true);
-    try {
-      try {
-        const appsRes = await request<unknown>(
-          "/api/v1/mailbox/workspace/apps",
-          {
-            cache: "no-store",
-          },
-        );
-        const found = extractWorkspaceApps(appsRes).find((a) =>
-          hasApprovalChannelCapability(a),
-        );
-        if (found && found.enabled !== false) {
-          setTgPluginActive(true);
-          setTgPluginId(found.plugin_id ?? found.id ?? "");
-          setTgPluginConnected(
-            Boolean(found.connected || found.added_to_workspace),
-          );
-          return;
-        }
-      } catch {
-        // Fallback to open platform plugins endpoint for console-only sessions
-      }
-      try {
-        const pluginsRes = await request<{
-          plugins?: Array<{
-            id?: string;
-            plugin_id?: string;
-            status?: string;
-            enabled?: boolean;
-            provides?: string[];
-            manifest?: { provides?: string[] };
-          }>;
-        }>("/api/open/v1/plugins", { cache: "no-store" });
-        const found = (pluginsRes.plugins ?? []).find((p) =>
-          hasApprovalChannelCapability(p),
-        );
-        const isActive = Boolean(
-          found &&
-          (found.enabled === true ||
-            found.status === "running" ||
-            found.status === "active" ||
-            found.status === "enabled"),
-        );
-        setTgPluginActive(isActive);
-        setTgPluginId(found ? (found.id ?? found.plugin_id ?? "") : "");
-        setTgPluginConnected(false);
-      } catch {
-        setTgPluginActive(false);
-        setTgPluginId("");
-        setTgPluginConnected(false);
-      }
-    } finally {
-      setTgLoading(false);
-    }
-  }, []);
 
   const loadSessions = () => {
     request<{
@@ -183,10 +88,7 @@ export function MfaSettingsPage({
       .then((data) => setEnabled(data.mfa_enabled))
       .catch(() => {});
     loadSessions();
-    if (showMfa) {
-      void loadTelegramPluginStatus();
-    }
-  }, [showMfa, loadTelegramPluginStatus]);
+  }, []);
 
   const errorText = (err: unknown, fallback: string): string => {
     const { key } = getApiErrorKey(err, fallback);
@@ -493,59 +395,6 @@ export function MfaSettingsPage({
                     {t("page.settings.mfa.disable")}
                   </Button>
                 </form>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Send className="h-4 w-4" />
-                {t("page.settings.telegram.title")}
-              </CardTitle>
-              <CardDescription>
-                {t("page.settings.telegram.desc")}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {tgLoading ? (
-                <p className="text-sm text-muted-foreground">
-                  {t("common.loading", { defaultValue: "加载中…" })}
-                </p>
-              ) : tgPluginActive ? (
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <Badge variant="success">
-                      {t("page.settings.telegram.plugin_active")}
-                    </Badge>
-                    {tgPluginConnected && (
-                      <Badge variant="secondary">
-                        {t("page.settings.telegram.bound")}
-                      </Badge>
-                    )}
-                  </div>
-                  <p className="text-sm text-muted-foreground">
-                    {t("page.settings.telegram.workspace_managed")}
-                  </p>
-                  <div>
-                    <Button asChild size="sm">
-                      <a
-                        href={
-                          tgPluginId
-                            ? `/workspace/apps/${encodeURIComponent(tgPluginId)}`
-                            : "/workspace/apps"
-                        }
-                      >
-                        <ExternalLink className="h-3.5 w-3.5 mr-1.5" />
-                        {t("page.settings.telegram.open_workspace_app")}
-                      </a>
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  {t("page.settings.telegram.plugin_disabled")}
-                </p>
               )}
             </CardContent>
           </Card>

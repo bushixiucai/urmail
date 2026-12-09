@@ -12,7 +12,9 @@ import (
 )
 
 const (
-	// MaxSingleHookTimeout bounds the execution time of a single plugin hook call.
+	// DefaultSingleHookTimeout is the default execution budget for a single plugin hook call.
+	DefaultSingleHookTimeout = 500 * time.Millisecond
+	// MaxSingleHookTimeout bounds the execution time of a single plugin hook call (for security_critical hooks).
 	MaxSingleHookTimeout = 1500 * time.Millisecond
 	// MaxHookPipelineTimeout bounds the total execution time of a hook stage pipeline.
 	MaxHookPipelineTimeout = 3000 * time.Millisecond
@@ -23,8 +25,36 @@ type SafeModeChecker interface {
 	IsStageInSafeMode(ctx context.Context, stage string) (active bool, reason string, err error)
 }
 
+// RecoveryModeChecker reports whether the host is currently in recovery mode.
+type RecoveryModeChecker interface {
+	IsRecoveryModeActive(ctx context.Context) (active bool, reason string, err error)
+}
+
 // HookInvoker invokes a plugin's on_hook handler. Used in production via WASM and overridable in tests.
 type HookInvoker func(ctx context.Context, rt *PluginRuntime, req plugingo.HookRequest, timeout time.Duration) (plugingo.HookResponse, error)
+
+// FilterInvoker invokes a plugin's on_filter handler. Overridable in tests.
+type FilterInvoker func(ctx context.Context, rt *PluginRuntime, inv plugingo.HookInvocation, timeout time.Duration) (plugingo.FilterResult, error)
+
+// HookActionInvoker invokes a plugin's on_hook_action handler. Overridable in tests.
+type HookActionInvoker func(ctx context.Context, rt *PluginRuntime, inv plugingo.HookInvocation, timeout time.Duration) (plugingo.HookActionResult, error)
+
+// FilterPipelineResult is the aggregated result returned by HostManager.ExecuteFilterPipeline.
+type FilterPipelineResult struct {
+	Value           json.RawMessage `json:"value"`
+	Canceled        bool            `json:"canceled,omitempty"`
+	CanceledBy      string          `json:"canceled_by,omitempty"`
+	Reason          string          `json:"reason,omitempty"`
+	DegradedPlugins []string        `json:"degraded_plugins,omitempty"`
+}
+
+// HookActionPipelineResult is the aggregated result returned by HostManager.ExecuteHookAction.
+type HookActionPipelineResult struct {
+	Blocked         bool     `json:"blocked,omitempty"`
+	BlockedBy       string   `json:"blocked_by,omitempty"`
+	Reason          string   `json:"reason,omitempty"`
+	DegradedPlugins []string `json:"degraded_plugins,omitempty"`
+}
 
 // SetSafeModeChecker configures the safe-mode checker consulted by ExecuteHookPipeline.
 func (m *HostManager) SetSafeModeChecker(c SafeModeChecker) {
@@ -33,11 +63,32 @@ func (m *HostManager) SetSafeModeChecker(c SafeModeChecker) {
 	m.safeModeChecker = c
 }
 
+// SetRecoveryModeChecker configures the recovery-mode checker consulted by hook pipelines.
+func (m *HostManager) SetRecoveryModeChecker(c RecoveryModeChecker) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.recoveryModeChecker = c
+}
+
 // SetHookInvoker overrides the per-plugin hook invocation function (intended for tests).
 func (m *HostManager) SetHookInvoker(fn HookInvoker) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.hookInvoker = fn
+}
+
+// SetFilterInvoker overrides the per-plugin filter invocation function (intended for tests).
+func (m *HostManager) SetFilterInvoker(fn FilterInvoker) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.filterInvoker = fn
+}
+
+// SetHookActionInvoker overrides the per-plugin hook action invocation function (intended for tests).
+func (m *HostManager) SetHookActionInvoker(fn HookActionInvoker) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.hookActionInvoker = fn
 }
 
 type hookCandidate struct {
@@ -322,4 +373,337 @@ func failClosedResponse(stage string, acc plugingo.HookPipelineResponse) pluging
 	acc.Action = "defer"
 	acc.Reason = "451 4.7.1 Temporary plugin failure"
 	return acc
+}
+
+// ExecuteFilterPipeline runs all enabled, domain-matching plugins registered for hook
+// in deterministic (priority ASC, plugin_id ASC) order, threading Value through each filter.
+func (m *HostManager) ExecuteFilterPipeline(ctx context.Context, hook string, initialValue any, args any, hctx plugingo.HookContext) (FilterPipelineResult, error) {
+	currentValue, err := marshalHookPayload(initialValue)
+	if err != nil {
+		return FilterPipelineResult{}, fmt.Errorf("pluginhost: marshal initialValue: %w", err)
+	}
+	rawArgs, err := marshalHookPayload(args)
+	if err != nil {
+		return FilterPipelineResult{}, fmt.Errorf("pluginhost: marshal args: %w", err)
+	}
+
+	res := FilterPipelineResult{Value: currentValue}
+
+	m.mu.RLock()
+	safeChecker := m.safeModeChecker
+	recChecker := m.recoveryModeChecker
+	invoker := m.filterInvoker
+	m.mu.RUnlock()
+
+	if safeChecker != nil {
+		active, reason, chkErr := safeChecker.IsStageInSafeMode(ctx, hook)
+		if chkErr != nil {
+			m.logger.Warn("safe mode check failed", "hook", hook, "error", chkErr)
+		} else if active {
+			m.logger.Warn("filter hook in safe mode, bypassing plugins", "hook", hook, "reason", reason)
+			return res, nil
+		}
+	}
+
+	recoveryActive := m.isRecoveryActive(ctx, recChecker, hook)
+	candidates := m.collectBackendHookCandidates(hook, hctx.Domain, hctx.Metadata, recoveryActive)
+	if len(candidates) == 0 {
+		return res, nil
+	}
+
+	pipelineCtx, cancelPipeline := context.WithTimeout(ctx, MaxHookPipelineTimeout)
+	defer cancelPipeline()
+
+	for _, cand := range candidates {
+		if pipelineCtx.Err() != nil {
+			if isFailClosed(cand.hook) {
+				res.Canceled = true
+				res.CanceledBy = cand.pluginID
+				res.Reason = "security hook pipeline timeout"
+				return res, nil
+			}
+			res.DegradedPlugins = append(res.DegradedPlugins, cand.pluginID)
+			continue
+		}
+
+		callTimeout := resolveHookTimeout(cand.hook)
+		inv := plugingo.HookInvocation{
+			Hook:    hook,
+			Value:   res.Value,
+			Args:    rawArgs,
+			Context: hctx,
+		}
+
+		var (
+			fRes    plugingo.FilterResult
+			callErr error
+		)
+		if invoker != nil {
+			callCtx, cancelCall := context.WithTimeout(pipelineCtx, callTimeout)
+			fRes, callErr = invoker(callCtx, cand.rt, inv, callTimeout)
+			cancelCall()
+		} else {
+			fRes, callErr = invokeWasmFilter(pipelineCtx, cand.rt, inv, callTimeout)
+		}
+
+		if callErr != nil {
+			m.logger.Warn("filter hook invocation failed",
+				"hook", hook,
+				"plugin_id", cand.pluginID,
+				"security_critical", cand.hook.SecurityCritical,
+				"fail_policy", cand.hook.FailPolicy,
+				"error", callErr,
+			)
+			if isFailClosed(cand.hook) {
+				res.Canceled = true
+				res.CanceledBy = cand.pluginID
+				res.Reason = "security hook unavailable"
+				return res, nil
+			}
+			res.DegradedPlugins = append(res.DegradedPlugins, cand.pluginID)
+			continue
+		}
+
+		if fRes.Cancel {
+			res.Canceled = true
+			res.CanceledBy = cand.pluginID
+			res.Reason = fRes.Reason
+			return res, nil
+		}
+		if len(fRes.Value) > 0 {
+			res.Value = fRes.Value
+		}
+	}
+
+	return res, nil
+}
+
+// ExecuteHookAction runs all enabled, domain-matching plugins registered for action hook
+// in deterministic (priority ASC, plugin_id ASC) order.
+func (m *HostManager) ExecuteHookAction(ctx context.Context, hook string, args any, hctx plugingo.HookContext) (HookActionPipelineResult, error) {
+	rawArgs, err := marshalHookPayload(args)
+	if err != nil {
+		return HookActionPipelineResult{}, fmt.Errorf("pluginhost: marshal args: %w", err)
+	}
+
+	var res HookActionPipelineResult
+
+	m.mu.RLock()
+	safeChecker := m.safeModeChecker
+	recChecker := m.recoveryModeChecker
+	invoker := m.hookActionInvoker
+	m.mu.RUnlock()
+
+	if safeChecker != nil {
+		active, reason, chkErr := safeChecker.IsStageInSafeMode(ctx, hook)
+		if chkErr != nil {
+			m.logger.Warn("safe mode check failed", "hook", hook, "error", chkErr)
+		} else if active {
+			m.logger.Warn("action hook in safe mode, bypassing plugins", "hook", hook, "reason", reason)
+			return res, nil
+		}
+	}
+
+	recoveryActive := m.isRecoveryActive(ctx, recChecker, hook)
+	candidates := m.collectBackendHookCandidates(hook, hctx.Domain, hctx.Metadata, recoveryActive)
+	if len(candidates) == 0 {
+		return res, nil
+	}
+
+	pipelineCtx, cancelPipeline := context.WithTimeout(ctx, MaxHookPipelineTimeout)
+	defer cancelPipeline()
+
+	for _, cand := range candidates {
+		if pipelineCtx.Err() != nil {
+			if isFailClosed(cand.hook) {
+				res.Blocked = true
+				res.BlockedBy = cand.pluginID
+				res.Reason = "security hook pipeline timeout"
+				return res, nil
+			}
+			res.DegradedPlugins = append(res.DegradedPlugins, cand.pluginID)
+			continue
+		}
+
+		callTimeout := resolveHookTimeout(cand.hook)
+		inv := plugingo.HookInvocation{
+			Hook:    hook,
+			Args:    rawArgs,
+			Context: hctx,
+		}
+
+		var (
+			aRes    plugingo.HookActionResult
+			callErr error
+		)
+		if invoker != nil {
+			callCtx, cancelCall := context.WithTimeout(pipelineCtx, callTimeout)
+			aRes, callErr = invoker(callCtx, cand.rt, inv, callTimeout)
+			cancelCall()
+		} else {
+			aRes, callErr = invokeWasmHookAction(pipelineCtx, cand.rt, inv, callTimeout)
+		}
+
+		if callErr != nil {
+			m.logger.Warn("action hook invocation failed",
+				"hook", hook,
+				"plugin_id", cand.pluginID,
+				"security_critical", cand.hook.SecurityCritical,
+				"fail_policy", cand.hook.FailPolicy,
+				"error", callErr,
+			)
+			if isFailClosed(cand.hook) {
+				res.Blocked = true
+				res.BlockedBy = cand.pluginID
+				res.Reason = "security hook unavailable"
+				return res, nil
+			}
+			res.DegradedPlugins = append(res.DegradedPlugins, cand.pluginID)
+			continue
+		}
+
+		if !aRes.OK {
+			reason := aRes.Reason
+			if reason == "" {
+				reason = aRes.Error
+			}
+			if isFailClosed(cand.hook) {
+				res.Blocked = true
+				res.BlockedBy = cand.pluginID
+				res.Reason = reason
+				return res, nil
+			}
+			res.DegradedPlugins = append(res.DegradedPlugins, cand.pluginID)
+		}
+	}
+
+	return res, nil
+}
+
+func (m *HostManager) isRecoveryActive(ctx context.Context, checker RecoveryModeChecker, hook string) bool {
+	if checker == nil {
+		return false
+	}
+	active, reason, err := checker.IsRecoveryModeActive(ctx)
+	if err != nil {
+		m.logger.Warn("recovery mode check failed", "hook", hook, "error", err)
+		return false
+	}
+	if active {
+		m.logger.Warn("recovery mode active, bypassing non-security-critical hooks", "hook", hook, "reason", reason)
+	}
+	return active
+}
+
+func (m *HostManager) collectBackendHookCandidates(hookName, domain string, metadata map[string]any, recoveryActive bool) []hookCandidate {
+	visibleAllowlist, hasVisibleAllowlist := extractVisiblePluginAllowlist(metadata)
+
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	var candidates []hookCandidate
+	for pluginID, rt := range m.plugins {
+		if hasVisibleAllowlist {
+			if _, ok := visibleAllowlist[pluginID]; !ok {
+				continue
+			}
+		}
+		if !pluginMatchesDomain(rt.spec, domain) {
+			continue
+		}
+		matched := false
+		for _, hookList := range [][]ApprovedHookSpec{rt.spec.ApprovedBackendHooks, rt.spec.ApprovedHooks} {
+			for _, h := range hookList {
+				if !h.Enabled || h.Stage != hookName {
+					continue
+				}
+				if recoveryActive && !h.SecurityCritical {
+					continue
+				}
+				candidates = append(candidates, hookCandidate{
+					pluginID: pluginID,
+					rt:       rt,
+					hook:     h,
+				})
+				matched = true
+				break
+			}
+			if matched {
+				break
+			}
+		}
+	}
+
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].hook.Priority != candidates[j].hook.Priority {
+			return candidates[i].hook.Priority < candidates[j].hook.Priority
+		}
+		return candidates[i].pluginID < candidates[j].pluginID
+	})
+	return candidates
+}
+
+func resolveHookTimeout(hook ApprovedHookSpec) time.Duration {
+	maxBudget := DefaultSingleHookTimeout
+	if hook.SecurityCritical {
+		maxBudget = MaxSingleHookTimeout
+	}
+	if hook.TimeoutMS <= 0 {
+		return DefaultSingleHookTimeout
+	}
+	configured := time.Duration(hook.TimeoutMS) * time.Millisecond
+	if configured > maxBudget {
+		return maxBudget
+	}
+	return configured
+}
+
+func marshalHookPayload(v any) (json.RawMessage, error) {
+	if v == nil {
+		return nil, nil
+	}
+	switch x := v.(type) {
+	case json.RawMessage:
+		return x, nil
+	case []byte:
+		return json.RawMessage(x), nil
+	default:
+		b, err := json.Marshal(v)
+		if err != nil {
+			return nil, err
+		}
+		return json.RawMessage(b), nil
+	}
+}
+
+func invokeWasmFilter(ctx context.Context, rt *PluginRuntime, inv plugingo.HookInvocation, timeout time.Duration) (plugingo.FilterResult, error) {
+	raw, err := json.Marshal(inv)
+	if err != nil {
+		return plugingo.FilterResult{}, err
+	}
+	out, err := rt.Call(ctx, "on_filter", raw, timeout)
+	if err != nil {
+		return plugingo.FilterResult{}, err
+	}
+	var resp plugingo.FilterResult
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return plugingo.FilterResult{}, fmt.Errorf("pluginhost: decode on_filter response: %w", err)
+	}
+	return resp, nil
+}
+
+func invokeWasmHookAction(ctx context.Context, rt *PluginRuntime, inv plugingo.HookInvocation, timeout time.Duration) (plugingo.HookActionResult, error) {
+	raw, err := json.Marshal(inv)
+	if err != nil {
+		return plugingo.HookActionResult{}, err
+	}
+	out, err := rt.Call(ctx, "on_hook_action", raw, timeout)
+	if err != nil {
+		return plugingo.HookActionResult{}, err
+	}
+	var resp plugingo.HookActionResult
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return plugingo.HookActionResult{}, fmt.Errorf("pluginhost: decode on_hook_action response: %w", err)
+	}
+	return resp, nil
 }

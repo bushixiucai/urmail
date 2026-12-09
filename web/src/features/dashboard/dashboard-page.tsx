@@ -112,18 +112,18 @@ interface AttentionItem {
 }
 
 const DOT_TONE_CLASS: Record<StatusTone, string> = {
-  healthy: "bg-[var(--vellum-success-text)]",
-  warning: "bg-[var(--vellum-warning-text)]",
-  critical: "bg-[var(--vellum-danger-text)]",
+  healthy: "bg-[var(--um-success-text)]",
+  warning: "bg-[var(--um-warning-text)]",
+  critical: "bg-[var(--um-danger-text)]",
   neutral: "bg-muted-foreground/50",
 };
 
 const PILL_TONE_CLASS: Record<StatusTone, string> = {
   healthy: "border-[var(--console-border,var(--border))] bg-background/50",
   warning:
-    "border-[var(--vellum-warning-border)] bg-[var(--vellum-warning-fill)] text-[var(--vellum-warning-text)]",
+    "border-[var(--um-warning-border)] bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]",
   critical:
-    "border-[var(--vellum-danger-border)] bg-[var(--vellum-danger-fill)] text-[var(--vellum-danger-text)]",
+    "border-[var(--um-danger-border)] bg-[var(--um-danger-fill)] text-[var(--um-danger-text)]",
   neutral: "border-[var(--console-border,var(--border))] bg-background/50",
 };
 
@@ -677,9 +677,9 @@ export function DashboardPage() {
               <div className="space-y-1">
                 <CardTitle className="text-base flex items-center gap-2">
                   {attentionItems.length > 0 ? (
-                    <ShieldAlert className="h-4 w-4 text-[var(--vellum-warning-text)]" />
+                    <ShieldAlert className="h-4 w-4 text-[var(--um-warning-text)]" />
                   ) : (
-                    <CheckCircle2 className="h-4 w-4 text-[var(--vellum-success-text)]" />
+                    <CheckCircle2 className="h-4 w-4 text-[var(--um-success-text)]" />
                   )}
                   {t("console.ops.attention_card_title", {
                     defaultValue: "告警与待办事项",
@@ -709,7 +709,7 @@ export function DashboardPage() {
                   <Skeleton className="h-12 w-full" />
                 </div>
               ) : attentionItems.length === 0 && !data?.needs_setup ? (
-                <div className="flex items-center gap-3 rounded-md border border-[var(--vellum-success-border)] bg-[var(--vellum-success-fill)] px-3.5 py-3 text-sm text-[var(--vellum-success-text)]">
+                <div className="flex items-center gap-3 rounded-md border border-[var(--um-success-border)] bg-[var(--um-success-fill)] px-3.5 py-3 text-sm text-[var(--um-success-text)]">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
                   <span>
                     {t("console.ops.all_clear_summary", {
@@ -726,8 +726,8 @@ export function DashboardPage() {
                       className={cn(
                         "flex flex-col gap-2 rounded-md border px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between",
                         item.tone === "critical"
-                          ? "border-[var(--vellum-danger-border)] bg-[var(--vellum-danger-fill)]"
-                          : "border-[var(--vellum-warning-border)] bg-[var(--vellum-warning-fill)]",
+                          ? "border-[var(--um-danger-border)] bg-[var(--um-danger-fill)]"
+                          : "border-[var(--um-warning-border)] bg-[var(--um-warning-fill)]",
                       )}
                     >
                       <div className="min-w-0 space-y-0.5">
@@ -735,8 +735,8 @@ export function DashboardPage() {
                           className={cn(
                             "text-sm font-medium flex items-center gap-1.5",
                             item.tone === "critical"
-                              ? "text-[var(--vellum-danger-text)]"
-                              : "text-[var(--vellum-warning-text)]",
+                              ? "text-[var(--um-danger-text)]"
+                              : "text-[var(--um-warning-text)]",
                           )}
                         >
                           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
@@ -834,7 +834,7 @@ export function DashboardPage() {
                         <>
                           <span className="flex items-center gap-2 min-w-0">
                             {step.done ? (
-                              <CheckCircle2 className="h-3.5 w-3.5 text-[var(--vellum-success-text)] shrink-0" />
+                              <CheckCircle2 className="h-3.5 w-3.5 text-[var(--um-success-text)] shrink-0" />
                             ) : (
                               <Circle className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                             )}

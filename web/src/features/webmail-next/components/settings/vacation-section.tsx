@@ -144,12 +144,12 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
 
   return (
     <div className="space-y-6" data-testid="vacation-section">
-      <div className="border-b border-[var(--vellum-border)] pb-4">
-        <h3 className="text-base font-semibold text-[var(--vellum-ink)] flex items-center gap-2">
-          <Palmtree className="w-5 h-5 text-[var(--vellum-ink-secondary)]" />
+      <div className="border-b border-[var(--um-border)] pb-4">
+        <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
+          <Palmtree className="w-5 h-5 text-[var(--um-ink-secondary)]" />
           <span>{t("settings.vacation.title", "Vacation Autoresponder")}</span>
         </h3>
-        <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1">
+        <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
           {t(
             "settings.vacation.subtitle",
             "Automatically send an out-of-office autoreply during holidays or leave.",
@@ -158,21 +158,21 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
       </div>
 
       {loading ? (
-        <div className="p-6 text-center text-xs text-[var(--vellum-ink-secondary)]">
+        <div className="p-6 text-center text-xs text-[var(--um-ink-secondary)]">
           {t("common.loading", "Loading autoresponder settings...")}
         </div>
       ) : (
         <form onSubmit={handleSave} className="space-y-5 max-w-xl">
           {error && (
-            <div className="p-3 bg-[var(--vellum-danger-fill-soft)] border border-[var(--vellum-danger-border)] rounded-lg text-[var(--vellum-danger-text)] text-xs flex items-center gap-2">
+            <div className="p-3 bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded-lg text-[var(--um-danger-text)] text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
             </div>
           )}
 
           {success && (
-            <div className="p-3 bg-[var(--vellum-success-fill)] border border-[var(--vellum-success-border)] rounded-lg text-[var(--vellum-color-success)] text-xs flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--vellum-success-text)]" />
+            <div className="p-3 bg-[var(--um-success-fill)] border border-[var(--um-success-border)] rounded-lg text-[var(--um-color-success)] text-xs flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--um-success-text)]" />
               <span>
                 {t(
                   "settings.vacation.saved_success",
@@ -183,15 +183,15 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
           )}
 
           {/* Master Toggle */}
-          <div className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl flex items-center justify-between">
+          <div className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl flex items-center justify-between">
             <div>
-              <span className="text-xs font-semibold text-[var(--vellum-ink)]">
+              <span className="text-xs font-semibold text-[var(--um-ink)]">
                 {t(
                   "settings.vacation.enable_toggle",
                   "Enable Vacation Autoresponder",
                 )}
               </span>
-              <p className="text-xs text-[var(--vellum-ink-secondary)] mt-0.5">
+              <p className="text-xs text-[var(--um-ink-secondary)] mt-0.5">
                 {enabled
                   ? t(
                       "settings.vacation.status_active",
@@ -211,7 +211,7 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
                 onChange={(e) => setEnabled(e.target.checked)}
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-[var(--vellum-border)] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--vellum-cta)]" />
+              <div className="w-11 h-6 bg-[var(--um-border)] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--um-cta)]" />
             </label>
           </div>
 
@@ -221,7 +221,7 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
             }`}
           >
             {/* Indefinite Toggle */}
-            <label className="flex items-center gap-2 text-xs text-[var(--vellum-ink-emphasis)] cursor-pointer">
+            <label className="flex items-center gap-2 text-xs text-[var(--um-ink-emphasis)] cursor-pointer">
               <Checkbox
                 data-testid="checkbox-vacation-indefinite"
                 checked={indefinite}
@@ -239,8 +239,8 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
             {!indefinite && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1 flex items-center gap-1">
-                    <Calendar className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
+                  <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1 flex items-center gap-1">
+                    <Calendar className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
                     <span>
                       {t("settings.vacation.start_date", "Start Date")}
                     </span>
@@ -250,13 +250,13 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
                     type="date"
                     value={from}
                     onChange={(e) => setFrom(e.target.value)}
-                    className="h-9 px-3 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+                    className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1 flex items-center gap-1">
-                    <Calendar className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
+                  <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1 flex items-center gap-1">
+                    <Calendar className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
                     <span>{t("settings.vacation.end_date", "End Date")}</span>
                   </label>
                   <Input
@@ -264,7 +264,7 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
                     type="date"
                     value={until}
                     onChange={(e) => setUntil(e.target.value)}
-                    className="h-9 px-3 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+                    className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
                   />
                 </div>
               </div>
@@ -272,7 +272,7 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
 
             {/* Response Subject */}
             <div>
-              <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
+              <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
                 {t("settings.vacation.subject", "Response Subject")}
               </label>
               <Input
@@ -284,13 +284,13 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
                   "settings.vacation.default_subject",
                   "Out of Office: Thank you for your email",
                 )}
-                className="h-9 px-3 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+                className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
               />
             </div>
 
             {/* Message Body */}
             <div>
-              <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
+              <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
                 {t("settings.vacation.message", "Auto-reply Message")}
               </label>
               <textarea
@@ -302,14 +302,14 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
                   "settings.vacation.default_message",
                   "I am out of the office with limited access to email. I will respond to your message upon my return.",
                 )}
-                className="w-full p-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
+                className="w-full p-3 text-xs rounded-md border border-[var(--um-border-strong)] bg-[var(--um-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
               />
             </div>
 
             {/* Response Frequency (days) */}
             <div>
-              <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1 flex items-center gap-1">
-                <Clock className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
+              <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1 flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
                 <span>
                   {t(
                     "settings.vacation.days_interval",
@@ -324,9 +324,9 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
                 max={30}
                 value={days}
                 onChange={(e) => setDays(Number(e.target.value))}
-                className="w-24 h-9 px-3 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] tabular-nums"
+                className="w-24 h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] tabular-nums"
               />
-              <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1">
+              <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
                 {t(
                   "settings.vacation.days_hint",
                   "Number of days before sending another auto-reply to the same sender.",
@@ -340,7 +340,7 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
             type="submit"
             size="sm"
             disabled={saving}
-            className="h-9 px-4 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
+            className="h-9 px-4 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
           >
             <Save className="w-3.5 h-3.5" />
             <span>

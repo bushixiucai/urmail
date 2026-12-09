@@ -155,7 +155,7 @@ export function DomainListPage() {
               <span>{d.display_fqdn || d.fqdn}</span>
             </Link>
             {showHealthAlert && (
-              <div className="text-xs text-[var(--vellum-warning-text)] flex items-center gap-1">
+              <div className="text-xs text-[var(--um-warning-text)] flex items-center gap-1">
                 <AlertTriangle className="h-3 w-3 shrink-0" />
                 <span>{t(`domain.health.${health}`)}</span>
               </div>

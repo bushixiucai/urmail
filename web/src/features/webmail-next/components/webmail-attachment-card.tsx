@@ -77,20 +77,20 @@ export function WebmailAttachmentCard({
     <>
       <div
         data-testid={`attachment-card-${attachment.part_id}`}
-        className="flex items-center justify-between p-2 bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-lg shadow-sm hover:border-[var(--vellum-ink-disabled)] transition-all group"
+        className="flex items-center justify-between p-2 bg-[var(--um-surface)] border border-[var(--um-border)] rounded-lg shadow-sm hover:border-[var(--um-ink-disabled)] transition-all group"
       >
         <div className="flex items-center gap-2 min-w-0 pr-2">
-          <div className="w-8 h-8 rounded bg-[var(--vellum-surface-muted)] flex items-center justify-center shrink-0 text-[var(--vellum-ink-secondary)]">
+          <div className="w-8 h-8 rounded bg-[var(--um-surface-muted)] flex items-center justify-center shrink-0 text-[var(--um-ink-secondary)]">
             <Icon className="w-4 h-4" />
           </div>
           <div className="min-w-0">
             <div
-              className="text-xs font-medium text-[var(--vellum-ink)] truncate"
+              className="text-xs font-medium text-[var(--um-ink)] truncate"
               title={attachment.filename}
             >
               {attachment.filename}
             </div>
-            <div className="text-xs text-[var(--vellum-ink-secondary)] tabular-nums">
+            <div className="text-xs text-[var(--um-ink-secondary)] tabular-nums">
               {formatSize(attachment.size)}
             </div>
           </div>
@@ -102,7 +102,7 @@ export function WebmailAttachmentCard({
               data-testid={`preview-attachment-${attachment.part_id}`}
               type="button"
               onClick={() => setPreviewOpen(true)}
-              className="p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded hover:bg-[var(--vellum-row-hover)] transition-colors"
+              className="p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded hover:bg-[var(--um-row-hover)] transition-colors"
               title={t("webmail_next.preview_attachment", "Preview")}
               aria-label={t("webmail_next.preview_attachment", "Preview")}
             >
@@ -114,7 +114,7 @@ export function WebmailAttachmentCard({
             type="button"
             disabled={downloading}
             onClick={() => void handleDownload()}
-            className="p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded hover:bg-[var(--vellum-row-hover)] transition-colors disabled:opacity-50"
+            className="p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded hover:bg-[var(--um-row-hover)] transition-colors disabled:opacity-50"
             title={t("common.download", "Download")}
             aria-label={t("common.download", "Download")}
           >

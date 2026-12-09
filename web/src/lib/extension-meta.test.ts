@@ -49,7 +49,11 @@ describe("resolveLocalizedExtensionMeta", () => {
         kind: "theme",
         name: "Paper",
         i18n: {
-          "zh-CN": { name: "纸面主题", description: "温和纸感", readme: "说明" },
+          "zh-CN": {
+            name: "纸面主题",
+            description: "温和纸感",
+            readme: "说明",
+          },
           zh: { name: "中文基础", description: "基础描述" },
           en: { name: "Paper Theme", description: "Soft paper" },
         },
@@ -70,7 +74,11 @@ describe("resolveLocalizedExtensionMeta", () => {
         name: "Paper",
         i18n: {
           zh: { name: "中文基础", description: "基础描述" },
-          en: { name: "Paper Theme", description: "Soft paper", readme: "EN Readme" },
+          en: {
+            name: "Paper Theme",
+            description: "Soft paper",
+            readme: "EN Readme",
+          },
         },
       },
       "zh-TW",

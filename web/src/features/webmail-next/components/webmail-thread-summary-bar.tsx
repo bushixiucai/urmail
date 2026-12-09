@@ -31,9 +31,9 @@ export function WebmailThreadSummaryBar({
     <div
       data-testid="thread-summary-bar"
       data-state={state}
-      className="h-10 mx-auto max-w-[720px] mb-2 flex items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--vellum-border)] bg-[var(--vellum-surface-subtle)] px-3"
+      className="h-10 mx-auto max-w-[720px] mb-2 flex items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-3"
     >
-      <span className="text-xs text-[var(--vellum-ink-secondary)] truncate">
+      <span className="text-xs text-[var(--um-ink-secondary)] truncate">
         {state === "error"
           ? t("webmail_next.thread_earlier_error")
           : t("webmail_next.thread_earlier_count", { count: earlierCount })}
@@ -41,14 +41,14 @@ export function WebmailThreadSummaryBar({
       {state === "loading" ? (
         <span
           data-testid="thread-summary-loading"
-          className="flex items-center gap-1 text-xs text-[var(--vellum-ink-secondary)]"
+          className="flex items-center gap-1 text-xs text-[var(--um-ink-secondary)]"
         >
           <Loader2 className="w-3.5 h-3.5 animate-spin" />
         </span>
       ) : state === "done" ? (
         <span
           data-testid="thread-summary-done"
-          className="text-xs text-[var(--vellum-ink-secondary)]"
+          className="text-xs text-[var(--um-ink-secondary)]"
         >
           {t("webmail_next.thread_earlier_done")}
         </span>
@@ -57,7 +57,7 @@ export function WebmailThreadSummaryBar({
           type="button"
           data-testid="thread-summary-retry"
           onClick={onRetry}
-          className="h-7 px-2.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] border border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center gap-1"
+          className="h-7 px-2.5 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] border border-[var(--um-border)] bg-[var(--um-surface)] flex items-center gap-1"
         >
           <RotateCcw className="w-3.5 h-3.5" />
           <span>{t("webmail_next.thread_retry")}</span>
@@ -67,7 +67,7 @@ export function WebmailThreadSummaryBar({
           type="button"
           data-testid="thread-load-earlier"
           onClick={onLoadEarlier}
-          className="h-7 px-2.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] border border-[var(--vellum-border)] bg-[var(--vellum-surface)]"
+          className="h-7 px-2.5 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] border border-[var(--um-border)] bg-[var(--um-surface)]"
         >
           {t("webmail_next.thread_load_earlier", { step })}
         </button>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2, Mail, Sparkles } from "lucide-react";
+import { Mail } from "lucide-react";
+import { Region } from "@urmail/ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -27,8 +28,6 @@ import type {
   TaskStatus,
   WorkspaceTask,
 } from "./types";
-import { PluginSlotHost } from "@/features/webmail-next/extensions/plugin-slot-host";
-import { useAIAssistant } from "@/features/workspace/capabilities/ai-assistant-client";
 
 export interface TaskFormValues {
   title: string;
@@ -67,8 +66,6 @@ export function TaskDialog({
   onSubmit,
 }: TaskDialogProps) {
   const { t } = useTranslation();
-  const aiAssistant = useAIAssistant();
-  const [aiBreakingDown, setAiBreakingDown] = useState(false);
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -197,45 +194,6 @@ export function TaskDialog({
               >
                 {t("workspace.tasks.field.description")}
               </Label>
-              {aiAssistant.available && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  data-testid="task-ai-breakdown-btn"
-                  disabled={aiBreakingDown || (!title.trim() && !description.trim())}
-                  onClick={async () => {
-                    setAiBreakingDown(true);
-                    try {
-                      const res = await aiAssistant.assist({
-                        action: "breakdown_task",
-                        subject: title,
-                        text: description,
-                      });
-                      const out = res.text || res.summary;
-                      if (out) {
-                        setDescription((prev) =>
-                          prev ? `${prev}\n\n${out}` : out,
-                        );
-                      }
-                    } finally {
-                      setAiBreakingDown(false);
-                    }
-                  }}
-                  className="h-6 px-2 gap-1 text-xs"
-                >
-                  {aiBreakingDown ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <Sparkles className="h-3 w-3 text-primary" />
-                  )}
-                  <span>
-                    {t(aiAssistant.uiLabels.task_breakdown ?? "AI Breakdown", {
-                      defaultValue: "AI Breakdown",
-                    })}
-                  </span>
-                </Button>
-              )}
             </div>
             <Textarea
               id="task-description-input"
@@ -371,9 +329,11 @@ export function TaskDialog({
 
           <DialogFooter className="flex flex-wrap items-center justify-between gap-2">
             {isEdit && editingTask ? (
-              <PluginSlotHost
-                slot="workspace.tasks.item.action@1"
+              <Region
+                name="workspace.tasks.item.actions"
+                layout="horizontal"
                 context={{
+                  task: editingTask,
                   task_id: editingTask.id,
                   title: editingTask.title,
                   status: editingTask.status,

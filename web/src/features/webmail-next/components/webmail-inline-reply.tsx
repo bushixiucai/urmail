@@ -276,12 +276,7 @@ export function WebmailInlineReply({
           uid: savedDraft.current?.uid,
           uid_validity: savedDraft.current?.uid_validity,
         });
-        if (
-          saved.saved &&
-          saved.uid &&
-          saved.uid_validity &&
-          saved.name_enc
-        ) {
+        if (saved.saved && saved.uid && saved.uid_validity && saved.name_enc) {
           savedDraft.current = {
             uid: saved.uid,
             uid_validity: saved.uid_validity,
@@ -418,11 +413,11 @@ export function WebmailInlineReply({
           void handleSend();
         }
       }}
-      className="mt-4 rounded-xl border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] shadow-sm overflow-hidden"
+      className="mt-4 rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-sm overflow-hidden"
     >
       <div
         inert={submissionLocked || undefined}
-        className="px-4 py-2 border-b border-[var(--vellum-border)] flex items-center justify-between gap-2 bg-[var(--vellum-surface-muted)]"
+        className="px-4 py-2 border-b border-[var(--um-border)] flex items-center justify-between gap-2 bg-[var(--um-surface-muted)]"
       >
         <div className="flex items-center gap-2 min-w-0">
           {identities.length > 0 && (
@@ -431,7 +426,7 @@ export function WebmailInlineReply({
                 data-testid="inline-reply-from-select"
                 value={from}
                 onChange={(e) => handleSelectIdentity(e.target.value)}
-                className="appearance-none bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded px-2 py-1 pr-6 text-xs text-[var(--vellum-ink)] focus:outline-none focus:border-[var(--brand-primary)]"
+                className="appearance-none bg-[var(--um-surface)] border border-[var(--um-border)] rounded px-2 py-1 pr-6 text-xs text-[var(--um-ink)] focus:outline-none focus:border-[var(--brand-primary)]"
               >
                 {identities.map((id) => (
                   <option key={id.address} value={id.address}>
@@ -439,10 +434,10 @@ export function WebmailInlineReply({
                   </option>
                 ))}
               </select>
-              <ChevronDown className="w-3 h-3 text-[var(--vellum-ink-secondary)] pointer-events-none -ml-5" />
+              <ChevronDown className="w-3 h-3 text-[var(--um-ink-secondary)] pointer-events-none -ml-5" />
             </div>
           )}
-          <span className="text-xs text-[var(--vellum-ink-secondary)] truncate">
+          <span className="text-xs text-[var(--um-ink-secondary)] truncate">
             {subject}
           </span>
         </div>
@@ -466,7 +461,7 @@ export function WebmailInlineReply({
                 draftSource: savedDraft.current ?? undefined,
               })
             }
-            className="h-7 w-7 p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+            className="h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
             title={t("webmail_next.popout_dock", "Pop out to dock")}
             aria-label={t("webmail_next.popout_dock", "Pop out to dock")}
           >
@@ -477,7 +472,7 @@ export function WebmailInlineReply({
             variant="ghost"
             size="icon"
             onClick={handlePopOutWindow}
-            className="h-7 w-7 p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+            className="h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
             title={t("webmail_next.popout_window", "Open in new window")}
             aria-label={t("webmail_next.popout_window", "Open in new window")}
           >
@@ -488,7 +483,7 @@ export function WebmailInlineReply({
 
       <div
         inert={submissionLocked || undefined}
-        className="px-4 pt-2 border-b border-[var(--vellum-border)] space-y-0.5"
+        className="px-4 pt-2 border-b border-[var(--um-border)] space-y-0.5"
       >
         <div className="relative">
           <WebmailRecipientChips
@@ -497,14 +492,14 @@ export function WebmailInlineReply({
             onChange={setTo}
             testId="inline-reply-to-input"
           />
-          <div className="absolute right-0 top-1.5 flex items-center gap-2 text-xs text-[var(--vellum-ink-secondary)]">
+          <div className="absolute right-0 top-1.5 flex items-center gap-2 text-xs text-[var(--um-ink-secondary)]">
             {!showCc && (
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
                 onClick={() => setShowCc(true)}
-                className="h-auto px-1 py-0 text-xs font-normal hover:bg-transparent hover:text-[var(--vellum-ink)]"
+                className="h-auto px-1 py-0 text-xs font-normal hover:bg-transparent hover:text-[var(--um-ink)]"
               >
                 Cc
               </Button>
@@ -515,7 +510,7 @@ export function WebmailInlineReply({
                 variant="ghost"
                 size="sm"
                 onClick={() => setShowBcc(true)}
-                className="h-auto px-1 py-0 text-xs font-normal hover:bg-transparent hover:text-[var(--vellum-ink)]"
+                className="h-auto px-1 py-0 text-xs font-normal hover:bg-transparent hover:text-[var(--um-ink)]"
               >
                 Bcc
               </Button>
@@ -558,11 +553,11 @@ export function WebmailInlineReply({
       </div>
 
       {attachments.length > 0 && (
-        <div className="px-4 py-2 border-t border-[var(--vellum-border)] flex flex-wrap gap-1.5 bg-[var(--vellum-surface-muted)]">
+        <div className="px-4 py-2 border-t border-[var(--um-border)] flex flex-wrap gap-1.5 bg-[var(--um-surface-muted)]">
           {attachments.map((att, idx) => (
             <span
               key={`${att.filename}-${idx}`}
-              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-xs text-[var(--vellum-ink)]"
+              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-[var(--um-border)] bg-[var(--um-surface)] text-xs text-[var(--um-ink)]"
             >
               <span className="truncate max-w-[160px]">{att.filename}</span>
               <Button
@@ -572,7 +567,7 @@ export function WebmailInlineReply({
                 onClick={() =>
                   setAttachments((prev) => prev.filter((_, i) => i !== idx))
                 }
-                className="h-4 w-4 p-0 hover:bg-transparent hover:text-[var(--vellum-danger-strong)]"
+                className="h-4 w-4 p-0 hover:bg-transparent hover:text-[var(--um-danger-strong)]"
                 aria-label={t(
                   "webmail_next.remove_attachment",
                   "Remove attachment",
@@ -586,12 +581,12 @@ export function WebmailInlineReply({
       )}
 
       {error && (
-        <div className="px-4 py-1.5 text-xs text-[var(--vellum-danger-text)] bg-[var(--vellum-danger-fill-soft)] border-t border-[var(--vellum-danger-border)]">
+        <div className="px-4 py-1.5 text-xs text-[var(--um-danger-text)] bg-[var(--um-danger-fill-soft)] border-t border-[var(--um-danger-border)]">
           {error}
         </div>
       )}
 
-      <div className="px-4 py-2 border-t border-[var(--vellum-border)] bg-[var(--vellum-ground)] flex items-center justify-between gap-2">
+      <div className="px-4 py-2 border-t border-[var(--um-border)] bg-[var(--um-ground)] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 relative">
           {pendingScheduleId != null ? (
             <Button
@@ -600,7 +595,7 @@ export function WebmailInlineReply({
               size="sm"
               data-testid="inline-reply-undo-button"
               onClick={() => void handleUndo()}
-              className="h-auto px-3 py-1.5 rounded-md bg-[var(--vellum-warning-fill)] border-[var(--vellum-warning-border)] hover:bg-[var(--vellum-warning-fill)] text-xs font-medium text-[var(--vellum-warning-text)] tabular-nums"
+              className="h-auto px-3 py-1.5 rounded-md bg-[var(--um-warning-fill)] border-[var(--um-warning-border)] hover:bg-[var(--um-warning-fill)] text-xs font-medium text-[var(--um-warning-text)] tabular-nums"
             >
               {t("webmail_next.undo_send", "Undo")} ({countdown}s)
             </Button>
@@ -611,7 +606,7 @@ export function WebmailInlineReply({
               data-testid="inline-reply-send-button"
               disabled={sending || to.length === 0}
               onClick={() => void handleSend()}
-              className="h-auto flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] text-xs font-semibold disabled:opacity-50"
+              className="h-auto flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] text-xs font-semibold disabled:opacity-50"
             >
               <Send className="w-3.5 h-3.5" />
               <span>
@@ -629,25 +624,25 @@ export function WebmailInlineReply({
                 type="button"
                 disabled={submissionLocked}
                 onClick={() => setSnippetsOpen((o) => !o)}
-                className="flex items-center gap-1 px-2 py-1 rounded text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
+                className="flex items-center gap-1 px-2 py-1 rounded text-xs text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
               >
                 <FileText className="w-3.5 h-3.5" />
                 <span>{t("webmail_next.snippets", "Snippets")}</span>
               </button>
               {snippetsOpen && (
-                <div className="absolute bottom-8 left-0 z-30 w-56 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-lg py-1">
+                <div className="absolute bottom-8 left-0 z-30 w-56 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-lg py-1">
                   {snippets.map((s) => (
                     <Button
                       key={s.id}
                       type="button"
                       variant="ghost"
                       onClick={() => insertSnippet(s)}
-                      className="w-full h-auto rounded-none flex-col items-start text-left px-3 py-1.5 text-xs font-normal hover:bg-[var(--vellum-surface-muted)]"
+                      className="w-full h-auto rounded-none flex-col items-start text-left px-3 py-1.5 text-xs font-normal hover:bg-[var(--um-surface-muted)]"
                     >
-                      <div className="font-medium text-[var(--vellum-ink)] truncate">
+                      <div className="font-medium text-[var(--um-ink)] truncate">
                         {s.title}
                       </div>
-                      <div className="text-[var(--vellum-ink-secondary)] truncate">
+                      <div className="text-[var(--um-ink-secondary)] truncate">
                         /{s.shortcut}
                       </div>
                     </Button>
@@ -658,7 +653,7 @@ export function WebmailInlineReply({
           )}
 
           <label
-            className="p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] rounded cursor-pointer transition-colors"
+            className="p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] rounded cursor-pointer transition-colors"
             title={t(
               "webmail_next.attach_file_limit",
               "Attach file (max 5MB single, 10MB total)",
@@ -676,7 +671,7 @@ export function WebmailInlineReply({
           </label>
 
           {isSavingDraft && (
-            <span className="text-xs text-[var(--vellum-ink-secondary)]">
+            <span className="text-xs text-[var(--um-ink-secondary)]">
               {t("webmail_next.saving_draft", "Saving draft...")}
             </span>
           )}
@@ -704,7 +699,7 @@ export function WebmailInlineReply({
             }
             if (mounted.current) onDiscard();
           }}
-          className="h-7 w-7 p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-strong)] hover:bg-[var(--vellum-row-hover)]"
+          className="h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-strong)] hover:bg-[var(--um-row-hover)]"
           title={t("webmail_next.discard_draft", "Discard")}
           aria-label={t("webmail_next.discard_draft", "Discard")}
         >

@@ -429,7 +429,7 @@ describe("LoginPage Telegram Push MFA", () => {
           JSON.stringify({
             mfa_required: true,
             mfa_token: "mfa-tok-1",
-            telegram_push_available: true,
+            push_approval_available: true,
           }),
         );
       }
@@ -477,7 +477,7 @@ describe("LoginPage Telegram Push MFA", () => {
       fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
 
       const pushBtn = await screen.findByRole("button", {
-        name: "login.telegram_push_button",
+        name: "login.push_approval_button",
       });
       // TOTP input remains usable alongside push button
       expect(screen.getByLabelText("login.mfa_code_label")).toBeTruthy();
@@ -485,7 +485,7 @@ describe("LoginPage Telegram Push MFA", () => {
       fireEvent.click(pushBtn);
 
       await waitFor(() => {
-        expect(screen.getByText("login.telegram_push_waiting")).toBeTruthy();
+        expect(screen.getByText("login.push_approval_waiting")).toBeTruthy();
       });
 
       await vi.advanceTimersByTimeAsync(1600);
@@ -519,7 +519,7 @@ describe("LoginPage Telegram Push MFA", () => {
           JSON.stringify({
             mfa_required: true,
             mfa_token: "mfa-tok-2",
-            telegram_push_available: true,
+            push_approval_available: true,
           }),
         );
       }
@@ -554,17 +554,17 @@ describe("LoginPage Telegram Push MFA", () => {
       fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
 
       const pushBtn = await screen.findByRole("button", {
-        name: "login.telegram_push_button",
+        name: "login.push_approval_button",
       });
       fireEvent.click(pushBtn);
 
       await screen.findByRole("button", {
-        name: "login.telegram_push_waiting",
+        name: "login.push_approval_waiting",
       });
       await vi.advanceTimersByTimeAsync(1600);
 
       await waitFor(() => {
-        expect(screen.getByText("login.telegram_push_denied")).toBeTruthy();
+        expect(screen.getByText("login.push_approval_denied")).toBeTruthy();
       });
       expect(screen.getByLabelText("login.mfa_code_label")).toBeTruthy();
       expect(mockLogin).not.toHaveBeenCalled();
@@ -666,7 +666,10 @@ describe("LoginPage Telegram Push MFA", () => {
       if (url === "/api/v1/themes/public/login-skin") {
         return new Response(
           JSON.stringify({
-            login_tagline: { "zh-CN": "欢迎使用团队工作台", en: "Welcome Team" },
+            login_tagline: {
+              "zh-CN": "欢迎使用团队工作台",
+              en: "Welcome Team",
+            },
             login_background: {
               type: "image",
               value: "/api/v1/appearance/assets/bg.png",
@@ -880,7 +883,7 @@ describe("LoginPage Telegram Push MFA", () => {
           JSON.stringify({
             mfa_challenge_required: true,
             mfa_token: "mfa-push-tok",
-            telegram_push_available: true,
+            push_approval_available: true,
           }),
           { status: 200 },
         );
@@ -942,10 +945,10 @@ describe("LoginPage Telegram Push MFA", () => {
       fireEvent.click(screen.getByRole("button", { name: "login.submit" }));
 
       const pushBtn = await screen.findByRole("button", {
-        name: "login.telegram_push_button",
+        name: "login.push_approval_button",
       });
       fireEvent.click(pushBtn);
-      await screen.findByText("login.telegram_push_waiting");
+      await screen.findByText("login.push_approval_waiting");
       await vi.advanceTimersByTimeAsync(1600);
 
       await waitFor(() => {
@@ -966,5 +969,28 @@ describe("LoginPage Telegram Push MFA", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("renders safe mode recovery UI on /login?safe_mode=1 without fetching login-skin", () => {
+    const fetcher = vi.fn(
+      async (_url: string) => new Response(JSON.stringify({})),
+    );
+    vi.stubGlobal("fetch", fetcher);
+
+    render(
+      <MemoryRouter initialEntries={["/login?safe_mode=1"]}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("login-safe-mode-banner")).toBeTruthy();
+    expect(screen.getByText("login.safe_mode_notice")).toBeTruthy();
+    expect(screen.getByText("urMail")).toBeTruthy();
+    const skinCalls = fetcher.mock.calls.filter(
+      (call) => String(call[0]) === "/api/v1/themes/public/login-skin",
+    );
+    expect(skinCalls.length).toBe(0);
   });
 });

@@ -1,4 +1,9 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useHookRegistry } from "@urmail/hooks";
+import {
+  ContactsAppDataProvider,
+  type AddressBookSourceItem,
+} from "@urmail/sdk";
 import { useTranslation } from "react-i18next";
 import {
   QueryClient,
@@ -92,6 +97,7 @@ function ContactsWorkspaceInner({
   hideBackToMail = false,
 }: WebmailContactsWorkspaceProps) {
   const { t } = useTranslation();
+  const hooks = useHookRegistry();
   const errorMessage = useApiErrorMessage();
   const queryClient = useQueryClient();
 
@@ -581,350 +587,411 @@ function ContactsWorkspaceInner({
           ? duplicatesQuery.isLoading
           : corpSearchQuery.isLoading;
 
+  const addressBooks = useMemo(() => {
+    const base: AddressBookSourceItem[] = [
+      { id: "all", name: t("people.all_contacts"), count: liveAllCount },
+      ...groups.map((g) => ({
+        id: `group:${g.id}`,
+        name: g.name,
+      })),
+    ];
+    return hooks.applyFilters<AddressBookSourceItem[]>(
+      "contacts.sources",
+      base,
+      {
+        view,
+        corpEnabled,
+      },
+    );
+  }, [hooks, t, liveAllCount, groups, view, corpEnabled]);
+
+  const activeAddressBookId =
+    view === "group" && selectedGroupId !== null
+      ? `group:${selectedGroupId}`
+      : view;
+
   return (
-    <section
-      data-testid="webmail-contacts-workspace"
-      className="flex-1 h-full flex flex-col overflow-hidden bg-[var(--vellum-ground)]"
+    <ContactsAppDataProvider
+      addressBooks={{
+        addressBooks,
+        activeAddressBookId,
+        isLoading: groupsQuery.isLoading,
+      }}
+      contactDetail={{
+        contact: selectedContact
+          ? {
+              id: selectedContact.id,
+              display_name: selectedContact.display_name,
+              emails: (selectedContact.emails ?? [])
+                .map((e) => e.address)
+                .filter(Boolean),
+              phones: (selectedContact.phones ?? [])
+                .map((p) => p.number)
+                .filter(Boolean),
+              organization: selectedContact.organization,
+              notes: selectedContact.note,
+            }
+          : selectedCorp
+            ? {
+                id: selectedCorp.id,
+                display_name:
+                  selectedCorp.display_name ||
+                  selectedCorp.emails?.[0]?.address ||
+                  "",
+                emails: (selectedCorp.emails ?? [])
+                  .map((e) => e.address)
+                  .filter(Boolean),
+                organization: selectedCorp.department,
+              }
+            : null,
+        isLoading: listLoading,
+        composeTo: onComposeTo,
+      }}
     >
-      {/* Mobile & Tablet Header Bar (< lg) */}
-      <header className="lg:hidden h-11 px-3 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center justify-between gap-2 shrink-0">
-        <Button
-          type="button"
-          size="icon"
-          variant="ghost"
-          data-testid="btn-mobile-contacts-sidebar"
-          onClick={() => setMobileSidebarOpen(true)}
-          aria-label={t("webmail_next.toggle_navigation")}
-          className="h-8 w-8 p-1.5 text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
-        >
-          <Menu className="w-4 h-4" />
-        </Button>
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--vellum-ink)]">
-          <BookUser className="w-4 h-4 text-[var(--vellum-ink-secondary)]" />
-          <span>{t("contacts.title")}</span>
-        </div>
-        <Button
-          type="button"
-          size="sm"
-          onClick={handleNewContact}
-          className="h-7 px-2.5 py-1 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
-        >
-          {t("webmail_next.contacts_add")}
-        </Button>
-      </header>
-
-      {/* Status Notice / Error Strip */}
-      {(error || notice) && (
-        <div className="px-4 py-2 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface)] shrink-0">
-          {error ? (
-            <div
-              role="alert"
-              className="text-xs text-[var(--vellum-danger-text)] flex items-center justify-between gap-2"
-            >
-              <span className="flex items-center gap-1.5">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>{error}</span>
-              </span>
-              <Button
-                type="button"
-                variant="link"
-                size="sm"
-                onClick={() => setError(null)}
-                className="h-auto p-0 text-xs text-current underline"
-              >
-                {t("action.close")}
-              </Button>
-            </div>
-          ) : (
-            <div
-              role="status"
-              data-testid="contacts-status-notice"
-              className="text-xs text-[var(--vellum-success-text)] flex items-center justify-between gap-2"
-            >
-              <span className="flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                <span>{notice}</span>
-              </span>
-              <Button
-                type="button"
-                variant="link"
-                size="sm"
-                onClick={() => setNotice(null)}
-                className="h-auto p-0 text-xs text-current underline"
-              >
-                {t("action.close")}
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* 3-Pane Body */}
-      <div className="flex-1 flex min-h-0 overflow-hidden relative">
-        {mobileSidebarOpen && (
-          <button
+      <section
+        data-testid="webmail-contacts-workspace"
+        className="flex-1 h-full flex flex-col overflow-hidden bg-[var(--um-ground)]"
+      >
+        {/* Mobile & Tablet Header Bar (< lg) */}
+        <header className="lg:hidden h-11 px-3 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between gap-2 shrink-0">
+          <Button
             type="button"
-            aria-label={t("action.close")}
-            onClick={() => setMobileSidebarOpen(false)}
-            className="fixed inset-0 z-40 bg-black/30 lg:hidden"
-          />
+            size="icon"
+            variant="ghost"
+            data-testid="btn-mobile-contacts-sidebar"
+            onClick={() => setMobileSidebarOpen(true)}
+            aria-label={t("webmail_next.toggle_navigation")}
+            className="h-8 w-8 p-1.5 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)]"
+          >
+            <Menu className="w-4 h-4" />
+          </Button>
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--um-ink)]">
+            <BookUser className="w-4 h-4 text-[var(--um-ink-secondary)]" />
+            <span>{t("contacts.title")}</span>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            onClick={handleNewContact}
+            className="h-7 px-2.5 py-1 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
+          >
+            {t("webmail_next.contacts_add")}
+          </Button>
+        </header>
+
+        {/* Status Notice / Error Strip */}
+        {(error || notice) && (
+          <div className="px-4 py-2 border-b border-[var(--um-border)] bg-[var(--um-surface)] shrink-0">
+            {error ? (
+              <div
+                role="alert"
+                className="text-xs text-[var(--um-danger-text)] flex items-center justify-between gap-2"
+              >
+                <span className="flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{error}</span>
+                </span>
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  onClick={() => setError(null)}
+                  className="h-auto p-0 text-xs text-current underline"
+                >
+                  {t("action.close")}
+                </Button>
+              </div>
+            ) : (
+              <div
+                role="status"
+                data-testid="contacts-status-notice"
+                className="text-xs text-[var(--um-success-text)] flex items-center justify-between gap-2"
+              >
+                <span className="flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>{notice}</span>
+                </span>
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  onClick={() => setNotice(null)}
+                  className="h-auto p-0 text-xs text-current underline"
+                >
+                  {t("action.close")}
+                </Button>
+              </div>
+            )}
+          </div>
         )}
 
-        <ContactsSidebar
-          view={view}
-          selectedGroupId={selectedGroupId}
-          allCount={liveAllCount}
-          allCountHasMore={liveAllHasMore}
-          recentCount={allRecent.length}
-          duplicateCount={duplicateGroups.length}
-          corpEnabled={corpEnabled}
-          groups={groups}
-          busy={busy}
-          onBackToMail={() => guardNavigation(onBackToMail)}
-          onNewContact={handleNewContact}
-          onSelectView={handleSelectView}
-          onCreateGroup={async (name) => {
-            await runMutation(() => createPeopleGroup(name));
-          }}
-          onRenameGroup={async (id, name) => {
-            await runMutation(
-              () => renamePeopleGroup(id, name),
-              t("webmail_next.contacts_group_renamed"),
-            );
-          }}
-          onDeleteGroup={async (id) => {
-            await runMutation(async () => {
-              await deletePeopleGroup(id);
-              if (view === "group" && selectedGroupId === id) {
-                setView("all");
-                setSelectedGroupId(null);
-              }
-            });
-          }}
-          onExportGroupVcf={(group) => void handleExportGroupVcf(group)}
-          onExportVcf={() =>
-            void handleExport("/contacts/export.vcf", "contacts.vcf")
-          }
-          onExportCsv={() =>
-            void handleExport("/contacts/export.csv", "contacts.csv")
-          }
-          onOpenImport={() => setImportOpen(true)}
-          mobileOpen={mobileSidebarOpen}
-          onCloseMobile={() => setMobileSidebarOpen(false)}
-          hideBackToMail={hideBackToMail}
-        />
+        {/* 3-Pane Body */}
+        <div className="flex-1 flex min-h-0 overflow-hidden relative">
+          {mobileSidebarOpen && (
+            <button
+              type="button"
+              aria-label={t("action.close")}
+              onClick={() => setMobileSidebarOpen(false)}
+              className="fixed inset-0 z-40 bg-black/30 lg:hidden"
+            />
+          )}
 
-        <div
-          className={`${
-            mobileShowDetail ? "hidden md:flex" : "flex"
-          } w-full md:w-auto min-h-0`}
-        >
-          <ContactsListPane
+          <ContactsSidebar
             view={view}
             selectedGroupId={selectedGroupId}
-            searchInput={searchInput}
-            onSearchInputChange={setSearchInput}
-            searchInputRef={searchInputRef}
-            sortBy={sortBy}
-            onSortByChange={setSortBy}
-            totalCountLabel={listTotalLabel}
-            loading={listLoading}
-            contacts={contacts}
-            hasMoreContacts={Boolean(contactsQuery.hasNextPage)}
-            onLoadMoreContacts={() => void contactsQuery.fetchNextPage()}
-            recentRecipients={filteredRecent}
-            duplicateGroups={duplicateGroups}
-            corpContacts={corpContacts}
+            allCount={liveAllCount}
+            allCountHasMore={liveAllHasMore}
+            recentCount={allRecent.length}
+            duplicateCount={duplicateGroups.length}
+            corpEnabled={corpEnabled}
             groups={groups}
-            selectedContactId={selectedContactId}
-            selectedCorpId={selectedCorp?.id ?? null}
-            selectedRecentId={selectedRecent?.id ?? null}
-            selectedDuplicateIndex={selectedDuplicateIndex}
-            onSelectContact={(c) => {
-              guardNavigation(() => {
-                setEditing(false);
-                setEditingContact(null);
-                setSelectedContactId(c.id);
-                setMobileShowDetail(true);
-              });
-            }}
-            onSelectCorp={(c) => {
-              guardNavigation(() => {
-                setEditing(false);
-                setSelectedCorp(c);
-                setMobileShowDetail(true);
-              });
-            }}
-            onSelectRecent={(r) => {
-              guardNavigation(() => {
-                setEditing(false);
-                setSelectedRecent(r);
-                setMobileShowDetail(true);
-              });
-            }}
-            onSelectDuplicate={(idx) => {
-              guardNavigation(() => {
-                setEditing(false);
-                setSelectedDuplicateIndex(idx);
-                setMobileShowDetail(true);
-              });
-            }}
-            checkedIds={checkedIds}
-            onToggleChecked={(id) =>
-              setCheckedIds((prev) => {
-                const next = new Set(prev);
-                if (next.has(id)) next.delete(id);
-                else next.add(id);
-                return next;
-              })
-            }
-            onToggleSelectAll={() => {
-              const allSelected =
-                contacts.length > 0 &&
-                contacts.every((c) => checkedIds.has(c.id));
-              if (allSelected) {
-                setCheckedIds(new Set());
-              } else {
-                setCheckedIds(new Set(contacts.map((c) => c.id)));
-              }
-            }}
-            onClearChecked={() => setCheckedIds(new Set())}
-            onBulkCompose={handleBulkCompose}
-            onBulkExportVcf={handleBulkExportVcf}
-            onBulkAddGroup={handleBulkAddGroup}
-            onBulkRemoveGroup={handleBulkRemoveGroup}
-            onBulkDelete={handleBulkDelete}
             busy={busy}
-          />
-        </div>
-
-        <div
-          className={`${
-            mobileShowDetail ? "flex" : "hidden md:flex"
-          } flex-1 min-w-0 min-h-0`}
-        >
-          <ContactsDetailPane
-            view={view}
-            editing={editing}
-            editingContact={editingContact}
-            draft={draft}
-            onChangeDraft={setDraft}
-            onSubmitDraft={handleSubmitDraft}
-            onCancelEdit={() => {
-              guardNavigation(() => {
-                setEditing(false);
-                setEditingContact(null);
-                if (
-                  !selectedContact &&
-                  view !== "recent" &&
-                  view !== "duplicates"
-                ) {
-                  setMobileShowDetail(false);
+            onBackToMail={() => guardNavigation(onBackToMail)}
+            onNewContact={handleNewContact}
+            onSelectView={handleSelectView}
+            onCreateGroup={async (name) => {
+              await runMutation(() => createPeopleGroup(name));
+            }}
+            onRenameGroup={async (id, name) => {
+              await runMutation(
+                () => renamePeopleGroup(id, name),
+                t("webmail_next.contacts_group_renamed"),
+              );
+            }}
+            onDeleteGroup={async (id) => {
+              await runMutation(async () => {
+                await deletePeopleGroup(id);
+                if (view === "group" && selectedGroupId === id) {
+                  setView("all");
+                  setSelectedGroupId(null);
                 }
               });
             }}
-            selectedContact={selectedContact}
-            selectedCorp={selectedCorp}
-            selectedRecent={selectedRecent}
-            recentRecipients={filteredRecent}
-            duplicateGroups={duplicateGroups}
-            selectedDuplicateIndex={selectedDuplicateIndex}
-            groups={groups}
-            busy={busy}
-            onStartEdit={handleStartEdit}
-            onDeleteContact={handleDeleteContact}
-            onComposeTo={onComposeTo}
-            onViewCorrespondence={onViewCorrespondence}
-            onSelectGroupFilter={(gid) => handleSelectView("group", gid)}
-            onAddRecentToContacts={(recent) => {
-              const nextDraft = draftFromRecent(recent);
-              setEditing(true);
-              setEditingContact(null);
-              setDraft(nextDraft);
-              setInitialDraft(nextDraft);
-              setMobileShowDetail(true);
-            }}
-            onRemoveRecent={async (id) => {
-              await runMutation(async () => {
-                await deleteRecentRecipient(id);
-                if (selectedRecent?.id === id) setSelectedRecent(null);
-              });
-            }}
-            onSaveCopyFromCorporate={async (corp) => {
-              await runMutation(async () => {
-                await savePeopleContact(
-                  sanitizeDraftForSave(draftFromCorporate(corp)),
-                );
-              }, t("webmail_next.contacts_saved_edit"));
-            }}
-            onMergeDuplicates={async (body) => {
-              await runMutation(async () => {
-                await mergeContacts(body);
-                setSelectedDuplicateIndex(0);
-              }, t("webmail_next.contacts_merged"));
-            }}
-            onDismissDuplicate={handleDismissDuplicate}
-            onExportSingleVcf={(c) => {
-              const safeName =
-                c.display_name?.trim().replace(/[^a-zA-Z0-9._-]+/g, "_") ||
-                `contact-${c.id}`;
-              downloadVcfFile([c], `${safeName}.vcf`);
-            }}
-            onBackMobile={() => setMobileShowDetail(false)}
-          />
-        </div>
-      </div>
-
-      <ContactsImportDialog
-        isOpen={importOpen}
-        groups={groups}
-        onClose={() => setImportOpen(false)}
-        onCommitted={async (targetGroupId, result) => {
-          if (targetGroupId && targetGroupId > 0 && result?.names?.length) {
-            try {
-              const nameSet = new Set(
-                result.names.map((n) => n.trim().toLowerCase()),
-              );
-              const latest = await peopleContacts(0);
-              const matchedIds = (latest?.contacts ?? [])
-                .filter((c) =>
-                  nameSet.has((c.display_name || "").trim().toLowerCase()),
-                )
-                .map((c) => c.id);
-              if (matchedIds.length > 0) {
-                await bulkPeopleContacts({
-                  action: "add_group",
-                  contact_ids: matchedIds,
-                  group_id: targetGroupId,
-                });
-              }
-            } catch {
-              // Best-effort group assignment after import
+            onExportGroupVcf={(group) => void handleExportGroupVcf(group)}
+            onExportVcf={() =>
+              void handleExport("/contacts/export.vcf", "contacts.vcf")
             }
-          }
-          await invalidateContactsCaches(queryClient);
-          setNotice(t("people.import_complete"));
-        }}
-      />
+            onExportCsv={() =>
+              void handleExport("/contacts/export.csv", "contacts.csv")
+            }
+            onOpenImport={() => setImportOpen(true)}
+            mobileOpen={mobileSidebarOpen}
+            onCloseMobile={() => setMobileSidebarOpen(false)}
+            hideBackToMail={hideBackToMail}
+          />
 
-      <ConfirmDialog
-        open={pendingNavAction !== null}
-        onOpenChange={(open) => {
-          if (!open) setPendingNavAction(null);
-        }}
-        title={t("webmail_next.contacts_unsaved_title")}
-        description={t("webmail_next.contacts_unsaved_desc")}
-        confirmLabel={t("webmail_next.contacts_unsaved_discard")}
-        destructive
-        onConfirm={() => {
-          const action = pendingNavAction;
-          setPendingNavAction(null);
-          setEditing(false);
-          setEditingContact(null);
-          action?.();
-        }}
-      />
-    </section>
+          <div
+            className={`${
+              mobileShowDetail ? "hidden md:flex" : "flex"
+            } w-full md:w-auto min-h-0`}
+          >
+            <ContactsListPane
+              view={view}
+              selectedGroupId={selectedGroupId}
+              searchInput={searchInput}
+              onSearchInputChange={setSearchInput}
+              searchInputRef={searchInputRef}
+              sortBy={sortBy}
+              onSortByChange={setSortBy}
+              totalCountLabel={listTotalLabel}
+              loading={listLoading}
+              contacts={contacts}
+              hasMoreContacts={Boolean(contactsQuery.hasNextPage)}
+              onLoadMoreContacts={() => void contactsQuery.fetchNextPage()}
+              recentRecipients={filteredRecent}
+              duplicateGroups={duplicateGroups}
+              corpContacts={corpContacts}
+              groups={groups}
+              selectedContactId={selectedContactId}
+              selectedCorpId={selectedCorp?.id ?? null}
+              selectedRecentId={selectedRecent?.id ?? null}
+              selectedDuplicateIndex={selectedDuplicateIndex}
+              onSelectContact={(c) => {
+                guardNavigation(() => {
+                  setEditing(false);
+                  setEditingContact(null);
+                  setSelectedContactId(c.id);
+                  setMobileShowDetail(true);
+                });
+              }}
+              onSelectCorp={(c) => {
+                guardNavigation(() => {
+                  setEditing(false);
+                  setSelectedCorp(c);
+                  setMobileShowDetail(true);
+                });
+              }}
+              onSelectRecent={(r) => {
+                guardNavigation(() => {
+                  setEditing(false);
+                  setSelectedRecent(r);
+                  setMobileShowDetail(true);
+                });
+              }}
+              onSelectDuplicate={(idx) => {
+                guardNavigation(() => {
+                  setEditing(false);
+                  setSelectedDuplicateIndex(idx);
+                  setMobileShowDetail(true);
+                });
+              }}
+              checkedIds={checkedIds}
+              onToggleChecked={(id) =>
+                setCheckedIds((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(id)) next.delete(id);
+                  else next.add(id);
+                  return next;
+                })
+              }
+              onToggleSelectAll={() => {
+                const allSelected =
+                  contacts.length > 0 &&
+                  contacts.every((c) => checkedIds.has(c.id));
+                if (allSelected) {
+                  setCheckedIds(new Set());
+                } else {
+                  setCheckedIds(new Set(contacts.map((c) => c.id)));
+                }
+              }}
+              onClearChecked={() => setCheckedIds(new Set())}
+              onBulkCompose={handleBulkCompose}
+              onBulkExportVcf={handleBulkExportVcf}
+              onBulkAddGroup={handleBulkAddGroup}
+              onBulkRemoveGroup={handleBulkRemoveGroup}
+              onBulkDelete={handleBulkDelete}
+              busy={busy}
+            />
+          </div>
+
+          <div
+            className={`${
+              mobileShowDetail ? "flex" : "hidden md:flex"
+            } flex-1 min-w-0 min-h-0`}
+          >
+            <ContactsDetailPane
+              view={view}
+              editing={editing}
+              editingContact={editingContact}
+              draft={draft}
+              onChangeDraft={setDraft}
+              onSubmitDraft={handleSubmitDraft}
+              onCancelEdit={() => {
+                guardNavigation(() => {
+                  setEditing(false);
+                  setEditingContact(null);
+                  if (
+                    !selectedContact &&
+                    view !== "recent" &&
+                    view !== "duplicates"
+                  ) {
+                    setMobileShowDetail(false);
+                  }
+                });
+              }}
+              selectedContact={selectedContact}
+              selectedCorp={selectedCorp}
+              selectedRecent={selectedRecent}
+              recentRecipients={filteredRecent}
+              duplicateGroups={duplicateGroups}
+              selectedDuplicateIndex={selectedDuplicateIndex}
+              groups={groups}
+              busy={busy}
+              onStartEdit={handleStartEdit}
+              onDeleteContact={handleDeleteContact}
+              onComposeTo={onComposeTo}
+              onViewCorrespondence={onViewCorrespondence}
+              onSelectGroupFilter={(gid) => handleSelectView("group", gid)}
+              onAddRecentToContacts={(recent) => {
+                const nextDraft = draftFromRecent(recent);
+                setEditing(true);
+                setEditingContact(null);
+                setDraft(nextDraft);
+                setInitialDraft(nextDraft);
+                setMobileShowDetail(true);
+              }}
+              onRemoveRecent={async (id) => {
+                await runMutation(async () => {
+                  await deleteRecentRecipient(id);
+                  if (selectedRecent?.id === id) setSelectedRecent(null);
+                });
+              }}
+              onSaveCopyFromCorporate={async (corp) => {
+                await runMutation(async () => {
+                  await savePeopleContact(
+                    sanitizeDraftForSave(draftFromCorporate(corp)),
+                  );
+                }, t("webmail_next.contacts_saved_edit"));
+              }}
+              onMergeDuplicates={async (body) => {
+                await runMutation(async () => {
+                  await mergeContacts(body);
+                  setSelectedDuplicateIndex(0);
+                }, t("webmail_next.contacts_merged"));
+              }}
+              onDismissDuplicate={handleDismissDuplicate}
+              onExportSingleVcf={(c) => {
+                const safeName =
+                  c.display_name?.trim().replace(/[^a-zA-Z0-9._-]+/g, "_") ||
+                  `contact-${c.id}`;
+                downloadVcfFile([c], `${safeName}.vcf`);
+              }}
+              onBackMobile={() => setMobileShowDetail(false)}
+            />
+          </div>
+        </div>
+
+        <ContactsImportDialog
+          isOpen={importOpen}
+          groups={groups}
+          onClose={() => setImportOpen(false)}
+          onCommitted={async (targetGroupId, result) => {
+            if (targetGroupId && targetGroupId > 0 && result?.names?.length) {
+              try {
+                const nameSet = new Set(
+                  result.names.map((n) => n.trim().toLowerCase()),
+                );
+                const latest = await peopleContacts(0);
+                const matchedIds = (latest?.contacts ?? [])
+                  .filter((c) =>
+                    nameSet.has((c.display_name || "").trim().toLowerCase()),
+                  )
+                  .map((c) => c.id);
+                if (matchedIds.length > 0) {
+                  await bulkPeopleContacts({
+                    action: "add_group",
+                    contact_ids: matchedIds,
+                    group_id: targetGroupId,
+                  });
+                }
+              } catch {
+                // Best-effort group assignment after import
+              }
+            }
+            await invalidateContactsCaches(queryClient);
+            setNotice(t("people.import_complete"));
+          }}
+        />
+
+        <ConfirmDialog
+          open={pendingNavAction !== null}
+          onOpenChange={(open) => {
+            if (!open) setPendingNavAction(null);
+          }}
+          title={t("webmail_next.contacts_unsaved_title")}
+          description={t("webmail_next.contacts_unsaved_desc")}
+          confirmLabel={t("webmail_next.contacts_unsaved_discard")}
+          destructive
+          onConfirm={() => {
+            const action = pendingNavAction;
+            setPendingNavAction(null);
+            setEditing(false);
+            setEditingContact(null);
+            action?.();
+          }}
+        />
+      </section>
+    </ContactsAppDataProvider>
   );
 }
 

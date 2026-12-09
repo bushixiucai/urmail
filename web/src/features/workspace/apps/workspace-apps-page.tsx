@@ -212,10 +212,15 @@ function isConsentRequired(app: NormalizedWorkspaceAppItem): boolean {
 
 export function isSettingsOnlyWorkspaceApp(
   app:
-    | (Pick<
+    | Pick<
         WorkspaceAppItem,
-        "plugin_id" | "provides" | "ui_slots" | "slots" | "ui_role" | "nav_placement"
-      >)
+        | "plugin_id"
+        | "provides"
+        | "ui_slots"
+        | "slots"
+        | "ui_role"
+        | "nav_placement"
+      >
     | undefined,
   _capabilitiesMap?: Record<string, string[]>,
 ): boolean {
@@ -705,121 +710,102 @@ export function WorkspaceAppsPage() {
             data-testid="workspace-apps-grid"
             className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
           >
-          {apps.map((app) => {
-            const needsConsent = isConsentRequired(app);
-            const scopes = app.delegated_scopes ?? [];
-            const displayName = getLocalizedAppName(app, t);
-            const displayDescription = getLocalizedAppDescription(app, t);
+            {apps.map((app) => {
+              const needsConsent = isConsentRequired(app);
+              const scopes = app.delegated_scopes ?? [];
+              const displayName = getLocalizedAppName(app, t);
+              const displayDescription = getLocalizedAppDescription(app, t);
 
-            return (
-              <Card
-                key={app.plugin_id}
-                data-testid={`workspace-app-card-${app.plugin_id}`}
-                className="flex flex-col justify-between border-border"
-              >
-                <CardHeader className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 space-y-1">
-                      <CardTitle className="truncate text-base">
-                        {displayName}
-                      </CardTitle>
-                      {(app.publisher || app.version) && (
-                        <p className="truncate text-xs tabular-nums text-muted-foreground">
-                          {app.publisher
-                            ? `${app.publisher}${app.version ? " · " : ""}`
-                            : ""}
-                          {app.version ? `v${app.version}` : ""}
-                        </p>
-                      )}
+              return (
+                <Card
+                  key={app.plugin_id}
+                  data-testid={`workspace-app-card-${app.plugin_id}`}
+                  className="flex flex-col justify-between border-border"
+                >
+                  <CardHeader className="space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 space-y-1">
+                        <CardTitle className="truncate text-base">
+                          {displayName}
+                        </CardTitle>
+                        {(app.publisher || app.version) && (
+                          <p className="truncate text-xs tabular-nums text-muted-foreground">
+                            {app.publisher
+                              ? `${app.publisher}${app.version ? " · " : ""}`
+                              : ""}
+                            {app.version ? `v${app.version}` : ""}
+                          </p>
+                        )}
+                      </div>
+                      <Badge
+                        variant={needsConsent ? "secondary" : "default"}
+                        className="shrink-0"
+                      >
+                        {needsConsent ? (
+                          t("workspace.apps.status_not_connected")
+                        ) : (
+                          <span className="inline-flex items-center gap-1">
+                            <CheckCircle2 className="h-3 w-3" />
+                            {t("workspace.apps.status_connected")}
+                          </span>
+                        )}
+                      </Badge>
                     </div>
-                    <Badge
-                      variant={needsConsent ? "secondary" : "default"}
-                      className="shrink-0"
-                    >
-                      {needsConsent ? (
-                        t("workspace.apps.status_not_connected")
-                      ) : (
-                        <span className="inline-flex items-center gap-1">
-                          <CheckCircle2 className="h-3 w-3" />
-                          {t("workspace.apps.status_connected")}
-                        </span>
-                      )}
-                    </Badge>
-                  </div>
-                  <CardDescription className="line-clamp-2 text-sm">
-                    {displayDescription}
-                  </CardDescription>
-                </CardHeader>
+                    <CardDescription className="line-clamp-2 text-sm">
+                      {displayDescription}
+                    </CardDescription>
+                  </CardHeader>
 
-                <CardContent className="space-y-2">
-                  <div className="text-xs font-medium text-muted-foreground">
-                    {t("workspace.apps.delegated_scopes")}
-                  </div>
-                  {scopes.length > 0 ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      {scopes.map((scope) => (
-                        <Badge
-                          key={scope}
-                          variant="outline"
-                          title={scope}
-                          className="text-[11px]"
-                        >
-                          {formatScopeLabel(scope, t)}
-                        </Badge>
-                      ))}
+                  <CardContent className="space-y-2">
+                    <div className="text-xs font-medium text-muted-foreground">
+                      {t("workspace.apps.delegated_scopes")}
                     </div>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      {t("workspace.apps.no_scopes")}
-                    </p>
-                  )}
-                </CardContent>
+                    {scopes.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {scopes.map((scope) => (
+                          <Badge
+                            key={scope}
+                            variant="outline"
+                            title={scope}
+                            className="text-[11px]"
+                          >
+                            {formatScopeLabel(scope, t)}
+                          </Badge>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">
+                        {t("workspace.apps.no_scopes")}
+                      </p>
+                    )}
+                  </CardContent>
 
-                <CardFooter className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-4">
-                  {needsConsent ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => handleOpenOrAdd(app)}
-                      data-testid={`workspace-app-add-${app.plugin_id}`}
-                    >
-                      <ShieldCheck className="mr-1.5 h-4 w-4" />
-                      {t("workspace.apps.add_open")}
-                    </Button>
-                  ) : isSettingsOnlyWorkspaceApp(app) ? (
-                    <>
+                  <CardFooter className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-4">
+                    {needsConsent ? (
                       <Button
                         type="button"
-                        variant="outline"
                         size="sm"
-                        disabled={revokeMutation.isPending}
-                        onClick={() => revokeMutation.mutate(app)}
-                        data-testid={`workspace-app-revoke-${app.plugin_id}`}
+                        onClick={() => handleOpenOrAdd(app)}
+                        data-testid={`workspace-app-add-${app.plugin_id}`}
                       >
-                        <Unlink className="mr-1.5 h-4 w-4" />
-                        {t("workspace.apps.revoke_access")}
+                        <ShieldCheck className="mr-1.5 h-4 w-4" />
+                        {t("workspace.apps.add_open")}
                       </Button>
-                      <Button
-                        asChild
-                        size="sm"
-                        data-testid={`workspace-app-settings-${app.plugin_id}`}
-                      >
-                        <Link
-                          to={`/workspace/settings?tab=${encodeURIComponent(`plugin:${app.plugin_id}`)}`}
+                    ) : isSettingsOnlyWorkspaceApp(app) ? (
+                      <>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={revokeMutation.isPending}
+                          onClick={() => revokeMutation.mutate(app)}
+                          data-testid={`workspace-app-revoke-${app.plugin_id}`}
                         >
-                          <Settings className="mr-1.5 h-4 w-4" />
-                          {t("workspace.apps.manage_settings", {
-                            defaultValue: "管理设置",
-                          })}
-                        </Link>
-                      </Button>
-                    </>
-                  ) : (
-                    <>
-                      {hasSettingsSlot(app) && (
+                          <Unlink className="mr-1.5 h-4 w-4" />
+                          {t("workspace.apps.revoke_access")}
+                        </Button>
                         <Button
                           asChild
-                          variant="outline"
                           size="sm"
                           data-testid={`workspace-app-settings-${app.plugin_id}`}
                         >
@@ -827,36 +813,55 @@ export function WorkspaceAppsPage() {
                             to={`/workspace/settings?tab=${encodeURIComponent(`plugin:${app.plugin_id}`)}`}
                           >
                             <Settings className="mr-1.5 h-4 w-4" />
-                            {t("workspace.apps.settings")}
+                            {t("workspace.apps.manage_settings", {
+                              defaultValue: "管理设置",
+                            })}
                           </Link>
                         </Button>
-                      )}
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={revokeMutation.isPending}
-                        onClick={() => revokeMutation.mutate(app)}
-                        data-testid={`workspace-app-revoke-${app.plugin_id}`}
-                      >
-                        <Unlink className="mr-1.5 h-4 w-4" />
-                        {t("workspace.apps.revoke_access")}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => handleOpenOrAdd(app)}
-                        data-testid={`workspace-app-open-${app.plugin_id}`}
-                      >
-                        <ExternalLink className="mr-1.5 h-4 w-4" />
-                        {t("workspace.apps.open")}
-                      </Button>
-                    </>
-                  )}
-                </CardFooter>
-              </Card>
-            );
-          })}
+                      </>
+                    ) : (
+                      <>
+                        {hasSettingsSlot(app) && (
+                          <Button
+                            asChild
+                            variant="outline"
+                            size="sm"
+                            data-testid={`workspace-app-settings-${app.plugin_id}`}
+                          >
+                            <Link
+                              to={`/workspace/settings?tab=${encodeURIComponent(`plugin:${app.plugin_id}`)}`}
+                            >
+                              <Settings className="mr-1.5 h-4 w-4" />
+                              {t("workspace.apps.settings")}
+                            </Link>
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={revokeMutation.isPending}
+                          onClick={() => revokeMutation.mutate(app)}
+                          data-testid={`workspace-app-revoke-${app.plugin_id}`}
+                        >
+                          <Unlink className="mr-1.5 h-4 w-4" />
+                          {t("workspace.apps.revoke_access")}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => handleOpenOrAdd(app)}
+                          data-testid={`workspace-app-open-${app.plugin_id}`}
+                        >
+                          <ExternalLink className="mr-1.5 h-4 w-4" />
+                          {t("workspace.apps.open")}
+                        </Button>
+                      </>
+                    )}
+                  </CardFooter>
+                </Card>
+              );
+            })}
           </div>
         )}
       </section>

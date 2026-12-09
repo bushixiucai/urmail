@@ -1,4 +1,5 @@
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
+import { Region } from "@urmail/ui";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -1061,7 +1062,7 @@ export function WebmailMessageList({
   return (
     <div
       data-testid="webmail-message-list"
-      className="h-full flex flex-col bg-[var(--vellum-surface)] overflow-hidden select-none"
+      className="h-full flex flex-col bg-[var(--um-surface)] overflow-hidden select-none"
     >
       {catchupFailed && !nextPageFailed && items.length > 0 && (
         <div
@@ -1084,7 +1085,7 @@ export function WebmailMessageList({
       {cursorReset && (
         <p
           role="status"
-          className="px-3 py-1 text-xs text-[var(--vellum-ink-secondary)]"
+          className="px-3 py-1 text-xs text-[var(--um-ink-secondary)]"
         >
           {t("webmail_next.list_reset")}
         </p>
@@ -1099,7 +1100,7 @@ export function WebmailMessageList({
             size="sm"
             data-testid="select-matching"
             disabled={bulkBusy}
-            className="h-auto justify-start rounded-none px-3 py-2 text-left text-xs font-normal underline bg-[var(--vellum-surface-muted)]"
+            className="h-auto justify-start rounded-none px-3 py-2 text-left text-xs font-normal underline bg-[var(--um-surface-muted)]"
             onClick={async () => {
               const frozen = await onSelectMatching();
               if (frozen?.count) setSnapshot(frozen);
@@ -1120,7 +1121,7 @@ export function WebmailMessageList({
           aria-busy={bulkBusy}
           inert={bulkBusy || undefined}
           data-testid="webmail-bulk-bar"
-          className="h-10 px-3 border-b border-[var(--vellum-border)] bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] flex items-center justify-between text-xs shrink-0 max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-20 max-md:border-b-0 max-md:border-t"
+          className="h-10 px-3 border-b border-[var(--um-border)] bg-[var(--um-ink)] text-[var(--um-cta-foreground)] flex items-center justify-between text-xs shrink-0 max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-20 max-md:border-b-0 max-md:border-t"
         >
           <div className="flex items-center gap-2">
             <Button
@@ -1129,7 +1130,7 @@ export function WebmailMessageList({
               variant="ghost"
               size="icon"
               onClick={handleToggleSelectAll}
-              className="h-7 w-7 p-1.5 rounded text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-foreground)]/10 hover:text-[var(--vellum-cta-foreground)]"
+              className="h-7 w-7 p-1.5 rounded text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-foreground)]/10 hover:text-[var(--um-cta-foreground)]"
               aria-label={
                 isAllSelected
                   ? t("webmail_next.deselect_all")
@@ -1165,7 +1166,7 @@ export function WebmailMessageList({
               variant="ghost"
               size="icon"
               data-testid="bulk-archive"
-              className="h-7 w-7 p-1.5 rounded text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-foreground)]/10 hover:text-[var(--vellum-cta-foreground)]"
+              className="h-7 w-7 p-1.5 rounded text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-foreground)]/10 hover:text-[var(--um-cta-foreground)]"
               aria-label={t("webmail_next.bulk_archive")}
               onClick={() => runBulk("archive", onBulkArchive)}
             >
@@ -1176,7 +1177,7 @@ export function WebmailMessageList({
               variant="ghost"
               size="icon"
               data-testid="bulk-trash"
-              className="h-7 w-7 p-1.5 rounded text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-foreground)]/10 hover:text-[var(--vellum-cta-foreground)]"
+              className="h-7 w-7 p-1.5 rounded text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-foreground)]/10 hover:text-[var(--um-cta-foreground)]"
               aria-label={t("webmail_next.bulk_trash")}
               onClick={() => runBulk("trash", onBulkTrash)}
             >
@@ -1187,7 +1188,7 @@ export function WebmailMessageList({
               variant="ghost"
               size="icon"
               data-testid="bulk-read"
-              className="h-7 w-7 p-1.5 rounded text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-foreground)]/10 hover:text-[var(--vellum-cta-foreground)]"
+              className="h-7 w-7 p-1.5 rounded text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-foreground)]/10 hover:text-[var(--um-cta-foreground)]"
               aria-label={t("webmail_next.bulk_read")}
               onClick={() => runBulk("read", onBulkRead)}
             >
@@ -1198,7 +1199,7 @@ export function WebmailMessageList({
               variant="ghost"
               size="icon"
               data-testid="bulk-unread"
-              className="h-7 w-7 p-1.5 rounded text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-foreground)]/10 hover:text-[var(--vellum-cta-foreground)]"
+              className="h-7 w-7 p-1.5 rounded text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-foreground)]/10 hover:text-[var(--um-cta-foreground)]"
               aria-label={t("webmail_next.bulk_unread")}
               onClick={() => runBulk("unread", onBulkUnread)}
             >
@@ -1209,7 +1210,7 @@ export function WebmailMessageList({
               variant="ghost"
               size="icon"
               data-testid="bulk-star"
-              className="h-7 w-7 p-1.5 rounded text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-foreground)]/10 hover:text-[var(--vellum-cta-foreground)]"
+              className="h-7 w-7 p-1.5 rounded text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-foreground)]/10 hover:text-[var(--um-cta-foreground)]"
               aria-label={t("webmail_next.bulk_star")}
               onClick={() => runBulk("star", onBulkStar)}
             >
@@ -1220,7 +1221,7 @@ export function WebmailMessageList({
                 ref={bulkMoveButtonRef}
                 type="button"
                 data-testid="bulk-move"
-                className="p-1.5 rounded hover:bg-[var(--vellum-cta-foreground)]/10"
+                className="p-1.5 rounded hover:bg-[var(--um-cta-foreground)]/10"
                 aria-label={t("webmail_next.bulk_move")}
                 onClick={() => setMoveOpen((open) => !open)}
               >
@@ -1229,7 +1230,7 @@ export function WebmailMessageList({
               {moveOpen && (
                 <div
                   data-testid="bulk-move-menu"
-                  className="absolute right-0 top-7 z-20 min-w-36 bg-[var(--vellum-surface)] text-[var(--vellum-ink)] border border-[var(--vellum-border)] rounded shadow-lg py-1"
+                  className="absolute right-0 top-7 z-20 min-w-36 bg-[var(--um-surface)] text-[var(--um-ink)] border border-[var(--um-border)] rounded shadow-lg py-1"
                 >
                   {moveFolders
                     .filter(
@@ -1247,7 +1248,7 @@ export function WebmailMessageList({
                         key={folder.name_enc}
                         type="button"
                         variant="ghost"
-                        className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs hover:bg-[var(--vellum-surface-muted)]"
+                        className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs hover:bg-[var(--um-surface-muted)]"
                         onClick={() => {
                           if (!runSelection("move", folder)) {
                             onBulkMove?.(selectedList, folder.name);
@@ -1268,7 +1269,7 @@ export function WebmailMessageList({
                   ref={bulkLabelButtonRef}
                   type="button"
                   data-testid="bulk-label"
-                  className="p-1.5 rounded hover:bg-[var(--vellum-cta-foreground)]/10"
+                  className="p-1.5 rounded hover:bg-[var(--um-cta-foreground)]/10"
                   aria-label={t("webmail_next.labels_title", "Labels")}
                   title={t("webmail_next.labels_title", "Labels")}
                   onClick={() => setBulkLabelOpen((open) => !open)}
@@ -1278,14 +1279,14 @@ export function WebmailMessageList({
                 {bulkLabelOpen && (
                   <div
                     data-testid="bulk-label-menu"
-                    className="absolute right-0 top-7 z-20 min-w-40 bg-[var(--vellum-surface)] text-[var(--vellum-ink)] border border-[var(--vellum-border)] rounded shadow-lg py-1"
+                    className="absolute right-0 top-7 z-20 min-w-40 bg-[var(--um-surface)] text-[var(--um-ink)] border border-[var(--um-border)] rounded shadow-lg py-1"
                   >
                     {labels.map((lbl) => (
                       <Button
                         key={lbl.id}
                         type="button"
                         variant="ghost"
-                        className="w-full h-auto rounded-none justify-start font-normal flex items-center gap-2 text-left px-3 py-1.5 text-xs hover:bg-[var(--vellum-surface-muted)]"
+                        className="w-full h-auto rounded-none justify-start font-normal flex items-center gap-2 text-left px-3 py-1.5 text-xs hover:bg-[var(--um-surface-muted)]"
                         onClick={() => {
                           onBulkLabel(selectedList, lbl.keyword);
                           clearSelection();
@@ -1308,7 +1309,7 @@ export function WebmailMessageList({
                   ref={bulkSnoozeButtonRef}
                   type="button"
                   data-testid="bulk-snooze"
-                  className="p-1.5 rounded hover:bg-[var(--vellum-cta-foreground)]/10"
+                  className="p-1.5 rounded hover:bg-[var(--um-cta-foreground)]/10"
                   aria-label={t("webmail_next.snooze", "Snooze")}
                   title={t("webmail_next.snooze", "Snooze")}
                   onClick={() => setBulkSnoozeOpen((open) => !open)}
@@ -1318,7 +1319,7 @@ export function WebmailMessageList({
                 {bulkSnoozeOpen && (
                   <div
                     data-testid="bulk-snooze-menu"
-                    className="absolute right-0 top-7 z-20 min-w-44 bg-[var(--vellum-surface)] text-[var(--vellum-ink)] border border-[var(--vellum-border)] rounded shadow-lg py-1"
+                    className="absolute right-0 top-7 z-20 min-w-44 bg-[var(--um-surface)] text-[var(--um-ink)] border border-[var(--um-border)] rounded shadow-lg py-1"
                   >
                     {[
                       {
@@ -1358,7 +1359,7 @@ export function WebmailMessageList({
                         key={opt.label}
                         type="button"
                         variant="ghost"
-                        className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs hover:bg-[var(--vellum-surface-muted)]"
+                        className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs hover:bg-[var(--um-surface-muted)]"
                         onClick={() => {
                           onBulkSnooze(selectedList, opt.at().toISOString());
                           clearSelection();
@@ -1375,7 +1376,7 @@ export function WebmailMessageList({
           </div>
         </div>
       ) : (
-        <div className="@container/list-header min-h-10 px-3 py-1 gap-x-2 gap-y-1 border-b border-[var(--vellum-border)] bg-[var(--vellum-ground)]/70 flex flex-wrap items-center justify-between text-xs text-[var(--vellum-ink-secondary)] shrink-0">
+        <div className="@container/list-header min-h-10 px-3 py-1 gap-x-2 gap-y-1 border-b border-[var(--um-border)] bg-[var(--um-ground)]/70 flex flex-wrap items-center justify-between text-xs text-[var(--um-ink-secondary)] shrink-0">
           <div className="flex flex-auto basis-max max-w-full flex-wrap items-center gap-x-2 gap-y-1">
             <Button
               data-testid="select-all-button"
@@ -1383,7 +1384,7 @@ export function WebmailMessageList({
               variant="ghost"
               size="icon"
               onClick={handleToggleSelectAll}
-              className="h-7 w-7 p-1.5 rounded hover:bg-[var(--vellum-border)] hover:text-[var(--vellum-ink)] transition-colors"
+              className="h-7 w-7 p-1.5 rounded hover:bg-[var(--um-border)] hover:text-[var(--um-ink)] transition-colors"
               aria-label={
                 isAllSelected
                   ? t("webmail_next.deselect_all")
@@ -1391,20 +1392,20 @@ export function WebmailMessageList({
               }
             >
               {isAllSelected ? (
-                <CheckSquare className="w-3.5 h-3.5 text-[var(--vellum-cta)]" />
+                <CheckSquare className="w-3.5 h-3.5 text-[var(--um-cta)]" />
               ) : (
                 <Square className="w-3.5 h-3.5" />
               )}
             </Button>
             <span
               data-testid="folder-name-header"
-              className="max-w-full font-semibold text-[var(--vellum-ink)] [overflow-wrap:anywhere]"
+              className="max-w-full font-semibold text-[var(--um-ink)] [overflow-wrap:anywhere]"
             >
               {decodeFolderName(folderName)}
             </span>
             <span
               data-testid="loaded-range"
-              className="max-w-full text-xs text-[var(--vellum-ink-secondary)] [overflow-wrap:anywhere]"
+              className="max-w-full text-xs text-[var(--um-ink-secondary)] [overflow-wrap:anywhere]"
             >
               <span className="hidden @min-[27rem]/list-header:inline">
                 {loadedLabel}
@@ -1416,6 +1417,14 @@ export function WebmailMessageList({
           </div>
 
           <div className="ml-auto flex items-center gap-1.5 shrink-0">
+            <Region
+              name="workspace.mail.list.toolbar"
+              layout="horizontal"
+              context={{
+                folder: folderName,
+                selectedCount: selected.size,
+              }}
+            />
             {onOpenFilters && (
               <Button
                 type="button"
@@ -1423,7 +1432,7 @@ export function WebmailMessageList({
                 size="icon"
                 data-testid="list-filter-button"
                 onClick={onOpenFilters}
-                className="h-6 w-6 rounded p-1 hover:bg-[var(--vellum-border)]"
+                className="h-6 w-6 rounded p-1 hover:bg-[var(--um-border)]"
                 aria-label={t("webmail_next.advanced_filter")}
                 title={t("webmail_next.advanced_filter")}
               >
@@ -1442,7 +1451,7 @@ export function WebmailMessageList({
                   direction as "asc" | "desc",
                 );
               }}
-              className="w-auto shrink-0 rounded bg-transparent py-1 text-xs whitespace-nowrap hover:bg-[var(--vellum-border)]"
+              className="w-auto shrink-0 rounded bg-transparent py-1 text-xs whitespace-nowrap hover:bg-[var(--um-border)]"
             >
               {sortFields.map((field) =>
                 (["desc", "asc"] as const).map((direction) => (
@@ -1463,7 +1472,7 @@ export function WebmailMessageList({
                 size="icon"
                 onClick={onRefresh}
                 disabled={isRefreshing}
-                className={`h-7 w-7 touch-target p-1.5 rounded hover:bg-[var(--vellum-border)] hover:text-[var(--vellum-ink)] ${
+                className={`h-7 w-7 touch-target p-1.5 rounded hover:bg-[var(--um-border)] hover:text-[var(--um-ink)] ${
                   isRefreshing ? "animate-spin" : ""
                 }`}
                 aria-label={t("webmail_next.refresh")}
@@ -1495,7 +1504,7 @@ export function WebmailMessageList({
               key="list-error"
               data-testid="list-load-error"
               role="alert"
-              className="h-full flex flex-col items-center justify-center gap-2 text-xs text-[var(--vellum-ink-secondary)] px-6 text-center"
+              className="h-full flex flex-col items-center justify-center gap-2 text-xs text-[var(--um-ink-secondary)] px-6 text-center"
             >
               <Mail className="w-6 h-6 opacity-40" />
               <p>
@@ -1515,7 +1524,7 @@ export function WebmailMessageList({
                   variant="outline"
                   size="sm"
                   onClick={onRefresh}
-                  className="h-auto px-3 py-1 rounded border-[var(--vellum-border)] text-xs font-normal text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)] transition-colors"
+                  className="h-auto px-3 py-1 rounded border-[var(--um-border)] text-xs font-normal text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)] transition-colors"
                 >
                   <span>{t("action.retry")}</span>
                 </Button>
@@ -1594,7 +1603,7 @@ export function WebmailMessageList({
         {allCaughtUp && (
           <div
             data-testid="list-all-caught-up"
-            className="py-8 border-t border-[var(--vellum-border)]"
+            className="py-8 border-t border-[var(--um-border)]"
           >
             <WebmailEmptyState
               icon={CheckCircle2}
@@ -1619,7 +1628,7 @@ export function WebmailMessageList({
               variant="ghost"
               size="sm"
               data-testid="list-load-more"
-              className="h-auto rounded px-3 py-1.5 text-xs font-normal hover:bg-[var(--vellum-row-hover)]"
+              className="h-auto rounded px-3 py-1.5 text-xs font-normal hover:bg-[var(--um-row-hover)]"
               onClick={onNearEnd}
             >
               {t(
@@ -1661,7 +1670,7 @@ export function WebmailMessageList({
         <div
           ref={quickRowMenuRef}
           data-testid="row-quick-action-menu"
-          className="fixed z-50 w-48 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-xl py-1 text-xs"
+          className="fixed z-50 w-48 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-xl py-1 text-xs"
           style={{ left: quickRowMenu.x, top: quickRowMenu.y }}
         >
           {quickRowMenu.type === "snooze" &&
@@ -1698,7 +1707,7 @@ export function WebmailMessageList({
                 key={opt.label}
                 type="button"
                 variant="ghost"
-                className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
+                className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
                 onClick={() => {
                   onSnoozeRow(
                     quickRowMenu.uid,
@@ -1720,7 +1729,7 @@ export function WebmailMessageList({
                   key={lbl.id}
                   type="button"
                   variant="ghost"
-                  className="w-full h-auto rounded-none font-normal px-3 py-1.5 text-xs flex items-center justify-between gap-2 text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
+                  className="w-full h-auto rounded-none font-normal px-3 py-1.5 text-xs flex items-center justify-between gap-2 text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
                   onClick={() => {
                     onToggleRowLabel(
                       quickRowMenu.uid,

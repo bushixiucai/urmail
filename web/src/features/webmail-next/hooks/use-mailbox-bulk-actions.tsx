@@ -377,7 +377,7 @@ export function useMailboxBulkActions({
       {status && (
         <div
           role="status"
-          className="flex items-center gap-2 px-3 py-1 text-xs bg-[var(--vellum-surface-muted)]"
+          className="flex items-center gap-2 px-3 py-1 text-xs bg-[var(--um-surface-muted)]"
         >
           <span>{status}</span>
           {undo && !busy && (

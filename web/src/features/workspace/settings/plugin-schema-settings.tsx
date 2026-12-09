@@ -107,10 +107,8 @@ interface ActionResultState {
 interface PluginStatusLinkItem {
   id?: string | number;
   chat_id?: string | number;
-  telegram_chat_id?: string | number;
   external_chat_id?: string | number;
   username?: string;
-  telegram_username?: string;
   external_username?: string;
   label?: string;
   name?: string;
@@ -139,7 +137,10 @@ function dispatchPluginStateChanged(pluginId: string): void {
   );
 }
 
-function normalizeRpcPath(rawPath: string | undefined, fallback: string): string {
+function normalizeRpcPath(
+  rawPath: string | undefined,
+  fallback: string,
+): string {
   const chosen = (rawPath ?? "").trim() || fallback;
   const withoutLeading = chosen.replace(/^\/+/, "");
   return withoutLeading ? `/${withoutLeading}` : "";
@@ -266,7 +267,9 @@ function isFieldVisible(
 ): boolean {
   if (!ruleOrRules) return true;
   if (Array.isArray(ruleOrRules)) {
-    return ruleOrRules.every((r) => evaluateVisibleRule(r, rootValue, defaults));
+    return ruleOrRules.every((r) =>
+      evaluateVisibleRule(r, rootValue, defaults),
+    );
   }
   return evaluateVisibleRule(ruleOrRules, rootValue, defaults);
 }
@@ -372,7 +375,12 @@ export function PluginSchemaSettings({
   const [confirmUnlinkId, setConfirmUnlinkId] = useState<string | null>(null);
 
   const queryKey = useMemo(
-    () => ["workspace", "plugin-schema-settings", pluginId, endpointConfig.getPath],
+    () => [
+      "workspace",
+      "plugin-schema-settings",
+      pluginId,
+      endpointConfig.getPath,
+    ],
     [pluginId, endpointConfig.getPath],
   );
   const statusQueryKey = useMemo(
@@ -498,7 +506,8 @@ export function PluginSchemaSettings({
           rpcUrl,
           {
             method: actionMethod,
-            body: actionMethod === "GET" ? undefined : (action.body ?? formValues),
+            body:
+              actionMethod === "GET" ? undefined : (action.body ?? formValues),
           },
         );
         const payload = res && typeof res === "object" ? res : {};
@@ -522,7 +531,9 @@ export function PluginSchemaSettings({
                     : undefined;
         const msg =
           typeof payload.message_key === "string"
-            ? String(t(payload.message_key, { defaultValue: payload.message_key }))
+            ? String(
+                t(payload.message_key, { defaultValue: payload.message_key }),
+              )
             : typeof payload.message === "string"
               ? payload.message
               : undefined;
@@ -635,7 +646,10 @@ export function PluginSchemaSettings({
           const label = action.label_key
             ? t(action.label_key, { defaultValue: action.label ?? action.id })
             : (action.label ?? action.id);
-          if (action.variant === "destructive" && confirmActionId === action.id) {
+          if (
+            action.variant === "destructive" &&
+            confirmActionId === action.id
+          ) {
             return (
               <div key={action.id} className="inline-flex items-center gap-1.5">
                 <Button
@@ -649,7 +663,9 @@ export function PluginSchemaSettings({
                   }}
                   data-testid={`plugin-schema-action-confirm-${action.id}`}
                 >
-                  {isRunning && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                  {isRunning && (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  )}
                   {t("workspace.settings.plugin_action_confirm", {
                     label,
                     defaultValue: `Confirm ${label}`,
@@ -684,7 +700,9 @@ export function PluginSchemaSettings({
               }}
               data-testid={`plugin-schema-action-${action.id}`}
             >
-              {isRunning && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+              {isRunning && (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              )}
               {label}
             </Button>
           );
@@ -740,7 +758,8 @@ export function PluginSchemaSettings({
 
     if (Array.isArray(prop.enum) && prop.enum.length > 0) {
       const EMPTY_SENTINEL = "__urmail_empty__";
-      const toSelectValue = (raw: string) => (raw === "" ? EMPTY_SENTINEL : raw);
+      const toSelectValue = (raw: string) =>
+        raw === "" ? EMPTY_SENTINEL : raw;
       const fromSelectValue = (sel: string) =>
         sel === EMPTY_SENTINEL ? "" : sel;
       const rawVal = String(currentVal ?? prop.enum[0] ?? "");
@@ -858,7 +877,10 @@ export function PluginSchemaSettings({
   if (settingsQuery.isError) {
     return (
       <>
-        <Card className="border-border" data-testid={`plugin-schema-settings-error-${pluginId}`}>
+        <Card
+          className="border-border"
+          data-testid={`plugin-schema-settings-error-${pluginId}`}
+        >
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <ShieldAlert className="h-4 w-4 text-destructive" />
@@ -999,24 +1021,15 @@ export function PluginSchemaSettings({
               <ul className="divide-y divide-border rounded-md border border-border">
                 {statusLinks.map((link, idx) => {
                   const rawId =
-                    link.id ??
-                    link.chat_id ??
-                    link.telegram_chat_id ??
-                    link.external_chat_id;
+                    link.id ?? link.chat_id ?? link.external_chat_id;
                   const linkId =
                     rawId !== undefined && rawId !== null ? String(rawId) : "";
-                  const rawUsername =
-                    link.username ??
-                    link.telegram_username ??
-                    link.external_username;
+                  const rawUsername = link.username ?? link.external_username;
                   const username =
                     typeof rawUsername === "string" && rawUsername.trim()
                       ? `@${rawUsername.trim().replace(/^@/, "")}`
                       : "";
-                  const rawChatId =
-                    link.chat_id ??
-                    link.telegram_chat_id ??
-                    link.external_chat_id;
+                  const rawChatId = link.chat_id ?? link.external_chat_id;
                   const chatId =
                     rawChatId !== undefined && rawChatId !== null
                       ? String(rawChatId)
@@ -1044,8 +1057,8 @@ export function PluginSchemaSettings({
                           </div>
                         )}
                       </div>
-                      {linkId && (
-                        confirmUnlinkId === linkId ? (
+                      {linkId &&
+                        (confirmUnlinkId === linkId ? (
                           <div className="inline-flex items-center gap-1.5">
                             <Button
                               type="button"
@@ -1096,8 +1109,7 @@ export function PluginSchemaSettings({
                               defaultValue: "Unlink",
                             })}
                           </Button>
-                        )
-                      )}
+                        ))}
                     </li>
                   );
                 })}
@@ -1113,71 +1125,77 @@ export function PluginSchemaSettings({
         </div>
       )}
 
-      {actionResult && (actionResult.code || actionResult.url || actionResult.message) && (
-        <Card
-          data-testid="plugin-schema-action-result"
-          className="border-border bg-muted/30"
-        >
-          <CardContent className="flex flex-wrap items-center justify-between gap-3 py-3">
-            <div className="min-w-0 space-y-1">
-              {actionResult.message && (
-                <p className="text-xs font-medium text-foreground">
-                  {actionResult.message}
-                </p>
-              )}
-              {actionResult.code && (
-                <div className="flex items-center gap-2">
-                  <Badge variant="secondary" className="font-mono text-xs">
-                    {actionResult.code}
-                  </Badge>
-                </div>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              {actionResult.code && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void handleCopyCode(actionResult.code!)}
-                  data-testid="plugin-schema-copy-code-btn"
-                >
-                  {copiedCode ? (
-                    <Check className="mr-1.5 h-3.5 w-3.5" />
-                  ) : (
-                    <Copy className="mr-1.5 h-3.5 w-3.5" />
-                  )}
-                  {copiedCode
-                    ? t("workspace.settings.plugin_copied", {
-                        defaultValue: "Copied",
-                      })
-                    : t("workspace.settings.plugin_copy", {
-                        defaultValue: "Copy",
-                      })}
-                </Button>
-              )}
-              {actionResult.url && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => openExternalSafe(actionResult.url!, onAction)}
-                  data-testid="plugin-schema-open-url-btn"
-                >
-                  <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
-                  {t("workspace.apps.open", { defaultValue: "Open" })}
-                </Button>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-      )}
+      {actionResult &&
+        (actionResult.code || actionResult.url || actionResult.message) && (
+          <Card
+            data-testid="plugin-schema-action-result"
+            className="border-border bg-muted/30"
+          >
+            <CardContent className="flex flex-wrap items-center justify-between gap-3 py-3">
+              <div className="min-w-0 space-y-1">
+                {actionResult.message && (
+                  <p className="text-xs font-medium text-foreground">
+                    {actionResult.message}
+                  </p>
+                )}
+                {actionResult.code && (
+                  <div className="flex items-center gap-2">
+                    <Badge variant="secondary" className="font-mono text-xs">
+                      {actionResult.code}
+                    </Badge>
+                  </div>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {actionResult.code && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void handleCopyCode(actionResult.code!)}
+                    data-testid="plugin-schema-copy-code-btn"
+                  >
+                    {copiedCode ? (
+                      <Check className="mr-1.5 h-3.5 w-3.5" />
+                    ) : (
+                      <Copy className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    {copiedCode
+                      ? t("workspace.settings.plugin_copied", {
+                          defaultValue: "Copied",
+                        })
+                      : t("workspace.settings.plugin_copy", {
+                          defaultValue: "Copy",
+                        })}
+                  </Button>
+                )}
+                {actionResult.url && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      openExternalSafe(actionResult.url!, onAction)
+                    }
+                    data-testid="plugin-schema-open-url-btn"
+                  >
+                    <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
+                    {t("workspace.apps.open", { defaultValue: "Open" })}
+                  </Button>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
       {resolvedSections.map((sec) => {
         const renderedFields = sec.keys
           .map((k) => (props?.[k] ? renderField(k, props[k]) : null))
           .filter(Boolean);
-        if (renderedFields.length === 0 && (!sec.actions || sec.actions.length === 0)) {
+        if (
+          renderedFields.length === 0 &&
+          (!sec.actions || sec.actions.length === 0)
+        ) {
           return null;
         }
         return (

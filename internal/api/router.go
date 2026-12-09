@@ -248,6 +248,10 @@ func New(opts Options) *gin.Engine {
 	engine.GET("/_plugin-sdk/ui-base.css", handlers.GetPluginSDKUIBaseCSS)
 	engine.GET("/_plugin-sdk/plugin-ui-sdk.js", handlers.GetPluginSDKUIJS)
 
+	extAssetsHandler := &handlers.ExtAssetsHandler{PlatformPool: opts.PlatformPool}
+	engine.GET("/_ext/plugins/:plugin_id/:version/*filepath", extAssetsHandler.GetPluginAsset)
+	engine.GET("/_ext/themes/:theme_id/:version/*filepath", extAssetsHandler.GetThemeAsset)
+
 	themeServeHandler := &handlers.ThemeServeHandler{
 		PlatformPool: opts.PlatformPool,
 		SigningKey:   themePreviewKey,
@@ -706,6 +710,13 @@ func New(opts Options) *gin.Engine {
 		v1.GET("/themes/:id/assets/*filepath", themeBootstrapHandler.GetThemeAsset)
 		v1.GET("/appearance/assets/:sha256", appearanceHandler.GetAsset)
 		v1.GET("/i18n/:locale", i18nCatalog(opts))
+		i18nDomainHandler := &handlers.I18nDomainHandler{
+			PlatformPool: opts.PlatformPool,
+			Messages:     opts.Messages,
+		}
+		v1.GET("/i18n/core/:locale", i18nDomainHandler.GetCoreI18n)
+		v1.GET("/i18n/plugins/:plugin_id/:locale", i18nDomainHandler.GetPluginI18n)
+		v1.GET("/i18n/themes/:theme_id/:locale", i18nDomainHandler.GetThemeI18n)
 		v1.GET("/oauth/plugin/:plugin_id/callback", handlers.HandleGenericPluginOAuthCallback)
 
 		// Cold-start setup & unified auth
@@ -949,6 +960,12 @@ func New(opts Options) *gin.Engine {
 		platformOps.GET("/console/appearance/slots", middleware.RequirePermission(rbac.PermAppearanceRead), appearanceSlotsHandler.GetSlots)
 		consolePluginsHandler := &handlers.MailboxPluginsHandler{PlatformPool: opts.PlatformPool}
 		platformOps.GET("/console/plugins/:plugin_id/i18n/:locale", middleware.RequirePermission(rbac.PermPluginsRead), consolePluginsHandler.GetPluginI18n)
+		esmAuthHandler := &handlers.ESMAuthHandler{
+			PlatformPool:   opts.PlatformPool,
+			StepUpVerifier: handlers.NewLocalStepUpVerifier(),
+		}
+		platformOps.POST("/console/plugins/:plugin_id/esm-auth", middleware.RequireSuperAdmin(), esmAuthHandler.AuthorizePluginESM)
+		platformOps.POST("/console/themes/:theme_id/esm-auth", middleware.RequireSuperAdmin(), esmAuthHandler.AuthorizeThemeESM)
 
 		protected := v1.Group("")
 		if opts.Audit != nil {

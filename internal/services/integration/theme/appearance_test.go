@@ -52,45 +52,61 @@ func TestMergeIdentityAndOptions(t *testing.T) {
 	if out.ColorModeLocked == nil || !*out.ColorModeLocked || out.ColorModeDefault != "dark" {
 		t.Fatalf("expected locked dark mode, got %+v", out)
 	}
-	if out.ExtensionLayout.MailAccountsStyle != "tree" || out.ExtensionLayout.AIPanelPosition != "sidebar" || out.ExtensionLayout.BannerStyle != "inline" {
-		t.Fatalf("expected default extension_layout, got %+v", out.ExtensionLayout)
-	}
 }
 
-func TestValidateAndMergeExtensionLayout(t *testing.T) {
-	if _, err := ValidateThemeOptions(ThemeOptionsPayload{
-		ExtensionLayout: ThemeExtensionLayout{MailAccountsStyle: "invalid"},
-	}); !errors.Is(err, ErrInvalidAppearance) {
-		t.Fatalf("expected ErrInvalidAppearance for invalid mail_accounts_style, got %v", err)
+func TestMergeThemeConfig4Layer(t *testing.T) {
+	coreDefaults := ThemeOptionsPayload{
+		Radius:           "standard",
+		FontStack:        "system",
+		ColorModeDefault: "system",
+		Custom: map[string]any{
+			"core_key":    "core",
+			"plugin_key":  "from_core",
+			"theme_key":   "from_core",
+			"user_key":    "from_core",
+		},
 	}
-	if _, err := ValidateThemeOptions(ThemeOptionsPayload{
-		ExtensionLayout: ThemeExtensionLayout{AIPanelPosition: "bottom"},
-	}); !errors.Is(err, ErrInvalidAppearance) {
-		t.Fatalf("expected ErrInvalidAppearance for invalid ai_panel_position, got %v", err)
+	pluginLayer := ThemeOptionsPayload{
+		Radius:    "rounded",
+		FontStack: "sans",
+		Custom: map[string]any{
+			"plugin_key": "from_plugin",
+			"theme_key":  "from_plugin",
+			"user_key":   "from_plugin",
+		},
 	}
-	if _, err := ValidateThemeOptions(ThemeOptionsPayload{
-		ExtensionLayout: ThemeExtensionLayout{BannerStyle: "toast"},
-	}); !errors.Is(err, ErrInvalidAppearance) {
-		t.Fatalf("expected ErrInvalidAppearance for invalid banner_style, got %v", err)
+	themeLayer := ThemeOptionsPayload{
+		Radius: "sharp",
+		Layout: ThemeLayoutOptions{Sidebar: "rail"},
+		Custom: map[string]any{
+			"theme_key": "from_theme",
+			"user_key":  "from_theme",
+		},
+	}
+	userLayer := ThemeOptionsPayload{
+		ColorModeDefault: "dark",
+		Custom: map[string]any{
+			"user_key": "from_user",
+		},
 	}
 
-	valid, err := ValidateThemeOptions(ThemeOptionsPayload{
-		ExtensionLayout: ThemeExtensionLayout{
-			MailAccountsStyle: "switcher",
-			AIPanelPosition:   "drawer",
-			BannerStyle:       "card",
-		},
-	})
-	if err != nil {
-		t.Fatalf("expected valid extension_layout, got %v", err)
+	merged := MergeThemeConfig4Layer(coreDefaults, pluginLayer, themeLayer, userLayer)
+	if merged.Radius != "sharp" {
+		t.Fatalf("expected themeLayer to override pluginLayer radius, got %q", merged.Radius)
 	}
-	merged := MergeThemeOptions(
-		ThemeOptionsPayload{ExtensionLayout: ThemeExtensionLayout{MailAccountsStyle: "tree", BannerStyle: "inline"}},
-		valid,
-	)
-	if merged.ExtensionLayout.MailAccountsStyle != "switcher" ||
-		merged.ExtensionLayout.AIPanelPosition != "drawer" ||
-		merged.ExtensionLayout.BannerStyle != "card" {
-		t.Fatalf("unexpected merged extension_layout: %+v", merged.ExtensionLayout)
+	if merged.FontStack != "sans" {
+		t.Fatalf("expected pluginLayer to override coreDefaults font_stack, got %q", merged.FontStack)
+	}
+	if merged.ColorModeDefault != "dark" {
+		t.Fatalf("expected userLayer to override coreDefaults color_mode_default, got %q", merged.ColorModeDefault)
+	}
+	if merged.Layout.Sidebar != "rail" {
+		t.Fatalf("expected themeLayer sidebar rail, got %q", merged.Layout.Sidebar)
+	}
+	if merged.Custom["core_key"] != "core" ||
+		merged.Custom["plugin_key"] != "from_plugin" ||
+		merged.Custom["theme_key"] != "from_theme" ||
+		merged.Custom["user_key"] != "from_user" {
+		t.Fatalf("unexpected merged custom keys: %+v", merged.Custom)
 	}
 }

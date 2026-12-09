@@ -49,7 +49,10 @@ function applyThemeToDocument(
 ): void {
   const root = document.documentElement;
   if (suppressTransitions) {
-    if (rafRef.current !== null && typeof window.cancelAnimationFrame === "function") {
+    if (
+      rafRef.current !== null &&
+      typeof window.cancelAnimationFrame === "function"
+    ) {
       window.cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
@@ -117,7 +120,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     return () => {
-      if (rafRef.current !== null && typeof window.cancelAnimationFrame === "function") {
+      if (
+        rafRef.current !== null &&
+        typeof window.cancelAnimationFrame === "function"
+      ) {
         window.cancelAnimationFrame(rafRef.current);
       }
       document.documentElement.classList.remove("theme-switching");

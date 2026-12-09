@@ -55,6 +55,7 @@ Usage:
   urmailctl theme pack|install|list|assign|remove [OPTIONS]
   urmailctl apikey create|list|revoke [OPTIONS]
   urmailctl auth|login|logout|profile [OPTIONS]
+  urmailctl safe-mode enable --reason "..."|disable|status [--json]
 `
 
 func main() {
@@ -149,6 +150,8 @@ func run(args []string) error {
 		return runLogout(ctx, args[1:])
 	case "profile":
 		return runProfile(ctx, args[1:])
+	case "safe-mode":
+		return runSafeMode(ctx, args[1:])
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil

@@ -90,10 +90,10 @@ export function WebmailReauthModal({
       aria-modal="true"
       className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4"
     >
-      <div className="w-full max-w-sm rounded-xl border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] p-5 space-y-4 shadow-xl">
+      <div className="w-full max-w-sm rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-surface)] p-5 space-y-4 shadow-xl">
         <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--vellum-ink)]">
-            <Lock className="w-4 h-4 text-[var(--vellum-warning-strong)]" />
+          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--um-ink)]">
+            <Lock className="w-4 h-4 text-[var(--um-warning-strong)]" />
             <span>
               {t("webmail_next.reauth_title", "Unlock Mailbox Session")}
             </span>
@@ -101,14 +101,14 @@ export function WebmailReauthModal({
           <button
             type="button"
             onClick={onDismiss}
-            className="p-1 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface-muted)]"
+            className="p-1 rounded text-[var(--um-ink-secondary)] hover:bg-[var(--um-surface-muted)]"
             aria-label={t("common.close", "Close")}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <p className="text-xs text-[var(--vellum-ink-secondary)] leading-relaxed">
+        <p className="text-xs text-[var(--um-ink-secondary)] leading-relaxed">
           {t(
             "webmail_next.reauth_desc",
             "Your mailbox credential vault expired. Re-enter your password to continue without losing open drafts.",
@@ -118,7 +118,7 @@ export function WebmailReauthModal({
         <form onSubmit={handleSubmit} className="space-y-3">
           <div>
             {addressProp ? (
-              <div className="text-xs text-[var(--vellum-ink-secondary)] mb-1">
+              <div className="text-xs text-[var(--um-ink-secondary)] mb-1">
                 {address}
               </div>
             ) : (
@@ -127,7 +127,7 @@ export function WebmailReauthModal({
                 value={addressInput}
                 onChange={(e) => setAddressInput(e.target.value)}
                 placeholder="you@domain.com"
-                className="w-full h-9 px-3 mb-2 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-xs text-[var(--vellum-ink)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
+                className="w-full h-9 px-3 mb-2 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
               />
             )}
             <input
@@ -137,12 +137,12 @@ export function WebmailReauthModal({
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={t("webmail_next.reauth_password_ph", "Password")}
-              className="w-full h-9 px-3 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-xs text-[var(--vellum-ink)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
+              className="w-full h-9 px-3 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
             />
             {mfaStep && (
               <div className="mt-2 space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-[var(--vellum-ink-secondary)]">
+                  <span className="text-[var(--um-ink-secondary)]">
                     {useRecoveryCode
                       ? t("webmail_next.reauth_recovery_ph", "Recovery code")
                       : t("webmail_next.reauth_totp_ph", "Authenticator code")}
@@ -153,7 +153,7 @@ export function WebmailReauthModal({
                       setUseRecoveryCode((v) => !v);
                       setMfaCode("");
                     }}
-                    className="underline text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                    className="underline text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
                   >
                     {useRecoveryCode
                       ? t("webmail_next.reauth_use_totp", "Use TOTP")
@@ -166,13 +166,13 @@ export function WebmailReauthModal({
                   value={mfaCode}
                   onChange={(e) => setMfaCode(e.target.value)}
                   placeholder={useRecoveryCode ? "xxxxxx-xxxxxx" : "123456"}
-                  className="w-full h-9 px-3 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-xs text-[var(--vellum-ink)] tabular-nums focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
+                  className="w-full h-9 px-3 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)] tabular-nums focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
                 />
               </div>
             )}
           </div>
           {error && (
-            <div className="text-xs text-[var(--vellum-danger-text)] bg-[var(--vellum-danger-fill-soft)] border border-[var(--vellum-danger-border)] rounded px-2.5 py-1.5">
+            <div className="text-xs text-[var(--um-danger-text)] bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded px-2.5 py-1.5">
               {error}
             </div>
           )}
@@ -180,14 +180,14 @@ export function WebmailReauthModal({
             <button
               type="button"
               onClick={onDismiss}
-              className="h-8 px-3 rounded-md border border-[var(--vellum-border-strong)] text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface-muted)]"
+              className="h-8 px-3 rounded-md border border-[var(--um-border-strong)] text-xs text-[var(--um-ink-secondary)] hover:bg-[var(--um-surface-muted)]"
             >
               {t("common.cancel", "Cancel")}
             </button>
             <button
               type="submit"
               disabled={busy || !password}
-              className="h-8 px-4 rounded-md bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-medium disabled:opacity-50 flex items-center gap-1.5"
+              className="h-8 px-4 rounded-md bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-xs font-medium disabled:opacity-50 flex items-center gap-1.5"
             >
               {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <span>{t("webmail_next.reauth_submit", "Unlock")}</span>

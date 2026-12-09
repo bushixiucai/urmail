@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -481,5 +482,159 @@ func TestWasmOnHookAndOnUpgradeEndToEnd(t *testing.T) {
 	rt, ok := m.Get("wasm-hook")
 	if !ok || rt.Status().Version != "1.1.0" {
 		t.Fatalf("expected version to remain 1.1.0 after failed upgrade, got %+v", rt.Status())
+	}
+}
+
+type stubRecoveryChecker struct {
+	active bool
+	reason string
+}
+
+func (s *stubRecoveryChecker) IsRecoveryModeActive(_ context.Context) (bool, string, error) {
+	return s.active, s.reason, nil
+}
+
+func TestExecuteFilterPipelineOrderingFaultIsolationAndRecovery(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	m := NewHostManager(logger, nil)
+
+	registerTestRuntime(t, m, PluginSpec{
+		PluginID:    "filter-b",
+		DomainScope: "all",
+		ApprovedBackendHooks: []ApprovedHookSpec{
+			{Stage: "mail.compose.subject", Priority: 10, FailPolicy: "fail-open", Enabled: true},
+		},
+	})
+	registerTestRuntime(t, m, PluginSpec{
+		PluginID:    "filter-a",
+		DomainScope: "all",
+		ApprovedBackendHooks: []ApprovedHookSpec{
+			{Stage: "mail.compose.subject", Priority: 10, FailPolicy: "fail-open", Enabled: true},
+		},
+	})
+	registerTestRuntime(t, m, PluginSpec{
+		PluginID:    "filter-err",
+		DomainScope: "all",
+		ApprovedBackendHooks: []ApprovedHookSpec{
+			{Stage: "mail.compose.subject", Priority: 20, FailPolicy: "fail-open", Enabled: true},
+		},
+	})
+	registerTestRuntime(t, m, PluginSpec{
+		PluginID:       "filter-other-domain",
+		DomainScope:    "selected",
+		AllowedDomains: []string{"other.example"},
+		ApprovedBackendHooks: []ApprovedHookSpec{
+			{Stage: "mail.compose.subject", Priority: 5, FailPolicy: "fail-open", Enabled: true},
+		},
+	})
+
+	var order []string
+	m.SetFilterInvoker(func(_ context.Context, rt *PluginRuntime, inv plugingo.HookInvocation, timeout time.Duration) (plugingo.FilterResult, error) {
+		order = append(order, rt.spec.PluginID)
+		if timeout != DefaultSingleHookTimeout {
+			return plugingo.FilterResult{}, errors.New("unexpected timeout")
+		}
+		var val string
+		if err := json.Unmarshal(inv.Value, &val); err != nil {
+			return plugingo.FilterResult{}, err
+		}
+		if rt.spec.PluginID == "filter-err" {
+			return plugingo.FilterResult{}, errors.New("boom")
+		}
+		next, _ := json.Marshal(val + "+" + rt.spec.PluginID)
+		return plugingo.FilterResult{Value: next}, nil
+	})
+
+	res, err := m.ExecuteFilterPipeline(context.Background(), "mail.compose.subject", "Hello", nil, plugingo.HookContext{
+		Domain: "team.example",
+	})
+	if err != nil {
+		t.Fatalf("ExecuteFilterPipeline: %v", err)
+	}
+	if res.Canceled {
+		t.Fatalf("expected Canceled=false, got %+v", res)
+	}
+	wantOrder := []string{"filter-a", "filter-b", "filter-err"}
+	if strings.Join(order, ",") != strings.Join(wantOrder, ",") {
+		t.Fatalf("execution order = %v, want %v", order, wantOrder)
+	}
+	var finalVal string
+	if err := json.Unmarshal(res.Value, &finalVal); err != nil {
+		t.Fatalf("unmarshal final value: %v", err)
+	}
+	if finalVal != "Hello+filter-a+filter-b" {
+		t.Fatalf("final value = %q, want %q", finalVal, "Hello+filter-a+filter-b")
+	}
+	if len(res.DegradedPlugins) != 1 || res.DegradedPlugins[0] != "filter-err" {
+		t.Fatalf("DegradedPlugins = %v, want [filter-err]", res.DegradedPlugins)
+	}
+
+	// Recovery mode skips non-security-critical hooks, keeps security-critical ones with fail-closed.
+	registerTestRuntime(t, m, PluginSpec{
+		PluginID:    "filter-sec",
+		DomainScope: "all",
+		ApprovedBackendHooks: []ApprovedHookSpec{
+			{Stage: "mail.compose.subject", Priority: 30, TimeoutMS: 1200, FailPolicy: "fail-closed", SecurityCritical: true, Enabled: true},
+		},
+	})
+	m.SetRecoveryModeChecker(&stubRecoveryChecker{active: true, reason: "maintenance"})
+	order = nil
+	m.SetFilterInvoker(func(_ context.Context, rt *PluginRuntime, inv plugingo.HookInvocation, timeout time.Duration) (plugingo.FilterResult, error) {
+		order = append(order, rt.spec.PluginID)
+		if timeout != 1200*time.Millisecond {
+			return plugingo.FilterResult{}, errors.New("expected 1200ms timeout for security_critical")
+		}
+		return plugingo.FilterResult{}, errors.New("security failure")
+	})
+
+	secRes, err := m.ExecuteFilterPipeline(context.Background(), "mail.compose.subject", "Hello", nil, plugingo.HookContext{
+		Domain: "team.example",
+	})
+	if err != nil {
+		t.Fatalf("ExecuteFilterPipeline recovery: %v", err)
+	}
+	if len(order) != 1 || order[0] != "filter-sec" {
+		t.Fatalf("recovery mode order = %v, want [filter-sec]", order)
+	}
+	if !secRes.Canceled || secRes.CanceledBy != "filter-sec" {
+		t.Fatalf("expected fail-closed cancel by filter-sec, got %+v", secRes)
+	}
+}
+
+func TestExecuteHookActionOrderingAndFailClosed(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	m := NewHostManager(logger, nil)
+
+	registerTestRuntime(t, m, PluginSpec{
+		PluginID:    "act-open",
+		DomainScope: "all",
+		ApprovedBackendHooks: []ApprovedHookSpec{
+			{Stage: "auth.login.audit", Priority: 1, FailPolicy: "fail-open", Enabled: true},
+		},
+	})
+	registerTestRuntime(t, m, PluginSpec{
+		PluginID:    "act-closed",
+		DomainScope: "all",
+		ApprovedBackendHooks: []ApprovedHookSpec{
+			{Stage: "auth.login.audit", Priority: 2, FailPolicy: "fail-closed", SecurityCritical: true, Enabled: true},
+		},
+	})
+
+	m.SetHookActionInvoker(func(_ context.Context, rt *PluginRuntime, inv plugingo.HookInvocation, _ time.Duration) (plugingo.HookActionResult, error) {
+		if rt.spec.PluginID == "act-open" {
+			return plugingo.HookActionResult{OK: false, Error: "non-fatal"}, nil
+		}
+		return plugingo.HookActionResult{OK: false, Reason: "blocked by policy"}, nil
+	})
+
+	res, err := m.ExecuteHookAction(context.Background(), "auth.login.audit", map[string]string{"user": "a@b.c"}, plugingo.HookContext{})
+	if err != nil {
+		t.Fatalf("ExecuteHookAction: %v", err)
+	}
+	if !res.Blocked || res.BlockedBy != "act-closed" || res.Reason != "blocked by policy" {
+		t.Fatalf("unexpected HookActionPipelineResult: %+v", res)
+	}
+	if len(res.DegradedPlugins) != 1 || res.DegradedPlugins[0] != "act-open" {
+		t.Fatalf("DegradedPlugins = %v, want [act-open]", res.DegradedPlugins)
 	}
 }

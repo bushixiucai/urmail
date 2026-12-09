@@ -142,12 +142,12 @@ export function ImportMigrationSection() {
 
   return (
     <div className="space-y-6" data-testid="import-migration-section">
-      <div className="border-b border-[var(--vellum-border)] pb-4">
-        <h3 className="text-base font-semibold text-[var(--vellum-ink)] flex items-center gap-2">
-          <Upload className="w-5 h-5 text-[var(--vellum-ink-secondary)]" />
+      <div className="border-b border-[var(--um-border)] pb-4">
+        <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
+          <Upload className="w-5 h-5 text-[var(--um-ink-secondary)]" />
           <span>{t("settings.import.title", "Import & Export")}</span>
         </h3>
-        <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1">
+        <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
           {t(
             "settings.import.subtitle",
             "Import contacts (vCard/CSV) and calendar events (ICS), or export your mailbox data.",
@@ -156,22 +156,22 @@ export function ImportMigrationSection() {
       </div>
 
       {error && (
-        <div className="p-3 bg-[var(--vellum-danger-fill-soft)] border border-[var(--vellum-danger-border)] rounded-lg text-[var(--vellum-danger-text)] text-xs flex items-center gap-2">
+        <div className="p-3 bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded-lg text-[var(--um-danger-text)] text-xs flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {success && (
-        <div className="p-3 bg-[var(--vellum-success-fill)] border border-[var(--vellum-success-border)] rounded-lg text-[var(--vellum-color-success)] text-xs flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--vellum-success-text)]" />
+        <div className="p-3 bg-[var(--um-success-fill)] border border-[var(--um-success-border)] rounded-lg text-[var(--um-color-success)] text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--um-success-text)]" />
           <span>{success}</span>
         </div>
       )}
 
       {/* Quick Exports */}
-      <div className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl space-y-3 max-w-xl">
-        <h4 className="text-xs font-semibold text-[var(--vellum-ink)]">
+      <div className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl space-y-3 max-w-xl">
+        <h4 className="text-xs font-semibold text-[var(--um-ink)]">
           {t("settings.import.export_title", "Export Mailbox Data")}
         </h4>
         <div className="flex flex-wrap gap-2">
@@ -182,7 +182,7 @@ export function ImportMigrationSection() {
             onClick={() =>
               void exportFile("/contacts/export.vcf", "contacts.vcf")
             }
-            className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs font-normal hover:bg-[var(--vellum-ground)] gap-1.5"
+            className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-normal hover:bg-[var(--um-ground)] gap-1.5"
           >
             <Download className="w-3.5 h-3.5" />
             <span>
@@ -202,7 +202,7 @@ export function ImportMigrationSection() {
                 "calendar.ics",
               );
             }}
-            className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs font-normal hover:bg-[var(--vellum-ground)] gap-1.5"
+            className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-normal hover:bg-[var(--um-ground)] gap-1.5"
           >
             <Download className="w-3.5 h-3.5" />
             <span>
@@ -213,14 +213,14 @@ export function ImportMigrationSection() {
       </div>
 
       {/* Import Form */}
-      <div className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl space-y-3 max-w-xl">
-        <h4 className="text-xs font-semibold text-[var(--vellum-ink)]">
+      <div className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl space-y-3 max-w-xl">
+        <h4 className="text-xs font-semibold text-[var(--um-ink)]">
           {t("settings.import.import_title", "Import Data")}
         </h4>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
+            <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
               {t("settings.import.format", "Format")}
             </label>
             <select
@@ -230,7 +230,7 @@ export function ImportMigrationSection() {
                 setFormat(e.target.value as ImportFormat);
                 setPreview(null);
               }}
-              className="w-full h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+              className="w-full h-8 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
             >
               <option value="vcf">vCard (.vcf)</option>
               <option value="csv">
@@ -240,7 +240,7 @@ export function ImportMigrationSection() {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
+            <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
               {t("settings.import.duplicate_mode", "Duplicates")}
             </label>
             <select
@@ -251,7 +251,7 @@ export function ImportMigrationSection() {
                 setPreview(null);
                 setSuccess(null);
               }}
-              className="w-full h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+              className="w-full h-8 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
             >
               <option value="skip">
                 {t("settings.import.mode_skip", "Skip duplicates")}
@@ -268,11 +268,11 @@ export function ImportMigrationSection() {
           type="file"
           accept=".vcf,.csv,.ics,text/vcard,text/csv,text/calendar"
           onChange={handleFileChange}
-          className="h-auto py-1.5 text-xs text-[var(--vellum-ink-secondary)]"
+          className="h-auto py-1.5 text-xs text-[var(--um-ink-secondary)]"
         />
 
         {preview && (
-          <div className="p-3 rounded-lg bg-[var(--vellum-surface)] border border-[var(--vellum-border)] text-xs space-y-1 tabular-nums">
+          <div className="p-3 rounded-lg bg-[var(--um-surface)] border border-[var(--um-border)] text-xs space-y-1 tabular-nums">
             <div>
               {t(
                 "settings.import.preview_summary",
@@ -305,7 +305,7 @@ export function ImportMigrationSection() {
             size="sm"
             disabled={busy || !content.trim()}
             onClick={handlePreview}
-            className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs font-medium"
+            className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-medium"
           >
             {t("settings.import.preview_btn", "Preview")}
           </Button>
@@ -316,7 +316,7 @@ export function ImportMigrationSection() {
               busy || !preview?.valid || !preview.digest || preview.committed
             }
             onClick={handleCommit}
-            className="h-8 px-3 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold"
+            className="h-8 px-3 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold"
           >
             {t("settings.import.commit_btn", "Import Now")}
           </Button>
@@ -339,17 +339,17 @@ export function ImportMigrationSection() {
       )}
       {history.length > 0 && (
         <div className="space-y-2 max-w-xl">
-          <h4 className="text-xs font-semibold text-[var(--vellum-ink)] flex items-center gap-1.5">
-            <History className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
+          <h4 className="text-xs font-semibold text-[var(--um-ink)] flex items-center gap-1.5">
+            <History className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
             <span>{t("settings.import.history_title", "Recent Imports")}</span>
           </h4>
           {history.slice(0, 5).map((item) => (
             <div
               key={item.id}
-              className="p-2.5 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-xs flex items-center justify-between tabular-nums"
+              className="p-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] text-xs flex items-center justify-between tabular-nums"
             >
               <span className="font-medium uppercase">{item.kind}</span>
-              <span className="text-[var(--vellum-ink-secondary)]">
+              <span className="text-[var(--um-ink-secondary)]">
                 +{item.result.added} / {item.result.skipped}{" "}
                 {t("settings.import.skipped_label", "skipped")}
               </span>

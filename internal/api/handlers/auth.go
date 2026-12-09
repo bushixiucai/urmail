@@ -295,7 +295,6 @@ func (h *AuthHandler) Login(c *gin.Context) {
 			"mfa_required":            true,
 			"mfa_token":               mfaToken,
 			"push_approval_available": h.pushApprovalAvailable(c.Request.Context(), user.ID),
-			"telegram_push_available": h.pushApprovalAvailable(c.Request.Context(), user.ID),
 		})
 		return
 	}
@@ -874,7 +873,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		"tenants":               tenants,
 		"is_admin":              isAdmin,
 		"admin":                 adminAccess,
-		"current_tenant_id":       currentTenantID,
+		"current_tenant_id":     currentTenantID,
 		"console_allowed":       consoleAllowed,
 		"mfa_setup_required":    mfaSetupRequired,
 		"needs_mailbox_binding": needsMailboxBinding,

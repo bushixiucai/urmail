@@ -28,14 +28,14 @@ import (
 )
 
 type stubUnifiedMailboxAuth struct {
-	tenantID      int64
-	mailboxID     int64
-	address       string
-	hash          string
-	err           error
-	mfaEnabled    bool
-	mfaSecret     pgtype.Text
-	mfaStateErr   error
+	tenantID    int64
+	mailboxID   int64
+	address     string
+	hash        string
+	err         error
+	mfaEnabled  bool
+	mfaSecret   pgtype.Text
+	mfaStateErr error
 }
 
 func (s *stubUnifiedMailboxAuth) Lookup(_ context.Context, addr string) (int64, int64, string, string, error) {
@@ -805,7 +805,7 @@ func TestUnifiedLogin_SingleMFASourceAndChallengeContract(t *testing.T) {
 		h.RegisterRoutes(r)
 		r.POST("/auth/mfa/verify", authHandler.MFAVerify)
 
-		// 1. Password-only returns BOTH mfa_required and mfa_challenge_required plus mfa_token & telegram_push_available
+		// 1. Password-only returns BOTH mfa_required and mfa_challenge_required plus mfa_token & push_approval_available
 		body1, _ := json.Marshal(map[string]string{
 			"email":    "admin@example.com",
 			"password": "correct-horse-battery",
@@ -826,8 +826,8 @@ func TestUnifiedLogin_SingleMFASourceAndChallengeContract(t *testing.T) {
 		if mfaToken == "" {
 			t.Fatalf("expected non-empty mfa_token, got %v", resp1)
 		}
-		if _, hasPush := resp1["telegram_push_available"]; !hasPush {
-			t.Fatalf("expected telegram_push_available in challenge response, got %v", resp1)
+		if _, hasPush := resp1["push_approval_available"]; !hasPush {
+			t.Fatalf("expected push_approval_available in challenge response, got %v", resp1)
 		}
 
 		// 2. Second leg via /auth/mfa/verify with mailbox TOTP code issues BOTH mailbox & admin sessions

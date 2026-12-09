@@ -11,9 +11,19 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 
 	"github.com/bushixiucai/urmail/internal/i18n"
 )
+
+var forbiddenCorePrefixes = []string{
+	"plugin.",
+	"login.telegram",
+	"page.settings.telegram",
+	"page.open_platform.plugins.telegram",
+	"webmail_next.external_mail",
+	"webmail_next.ai.",
+}
 
 func main() {
 	store, err := i18n.NewStore()
@@ -63,8 +73,17 @@ func main() {
 		}
 	}
 
+	for _, key := range reference {
+		for _, prefix := range forbiddenCorePrefixes {
+			if strings.HasPrefix(key, prefix) {
+				fmt.Printf("forbidden plugin-owned key in core catalog: %q (prefix %q)\n", key, prefix)
+				failed = true
+			}
+		}
+	}
+
 	if failed {
-		fmt.Fprintf(os.Stderr, "i18ncheck: the locales disagree; %d key(s) checked\n", len(reference))
+		fmt.Fprintf(os.Stderr, "i18ncheck: failed; %d key(s) checked\n", len(reference))
 		os.Exit(1)
 	}
 

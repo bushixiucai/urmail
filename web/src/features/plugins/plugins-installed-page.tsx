@@ -74,11 +74,7 @@ import {
 } from "./types";
 
 type StatusFilter =
-  | "all"
-  | "running"
-  | "disabled"
-  | "update_available"
-  | "attention";
+  "all" | "running" | "disabled" | "update_available" | "attention";
 
 type StepUpAction =
   | {
@@ -165,10 +161,7 @@ export function PluginsInstalledPage() {
   }, []);
 
   const refreshAfterMutation = useCallback(async () => {
-    await Promise.all([
-      loadAll(),
-      invalidateConsolePluginQueries(queryClient),
-    ]);
+    await Promise.all([loadAll(), invalidateConsolePluginQueries(queryClient)]);
   }, [loadAll, queryClient]);
 
   useEffect(() => {
@@ -539,7 +532,8 @@ export function PluginsInstalledPage() {
       } else {
         toast.warning(
           t("page.plugins.batch_partial", {
-            defaultValue: "Completed: {{succeeded}} succeeded, {{failed}} failed",
+            defaultValue:
+              "Completed: {{succeeded}} succeeded, {{failed}} failed",
             succeeded,
             failed,
           }),
@@ -569,7 +563,8 @@ export function PluginsInstalledPage() {
       } else {
         toast.warning(
           t("page.plugins.batch_partial", {
-            defaultValue: "Completed: {{succeeded}} succeeded, {{failed}} failed",
+            defaultValue:
+              "Completed: {{succeeded}} succeeded, {{failed}} failed",
             succeeded,
             failed,
           }),
@@ -703,7 +698,10 @@ export function PluginsInstalledPage() {
                 })}
               </Button>
             )}
-            <Button size="sm" onClick={() => navigate("/console/plugins/catalog")}>
+            <Button
+              size="sm"
+              onClick={() => navigate("/console/plugins/catalog")}
+            >
               <Store className="h-4 w-4 mr-1.5" />
               {t("page.plugins.browse_catalog", {
                 defaultValue: "Browse Catalog",
@@ -754,11 +752,7 @@ export function PluginsInstalledPage() {
           title={t("common.load_failed", { defaultValue: "Failed to load" })}
           message={loadError}
           action={
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => void loadAll()}
-            >
+            <Button size="sm" variant="outline" onClick={() => void loadAll()}>
               <RefreshCw className="h-3.5 w-3.5 mr-1" />
               {t("action.retry", { defaultValue: "Retry" })}
             </Button>
@@ -792,7 +786,9 @@ export function PluginsInstalledPage() {
                   <span
                     className={cn(
                       "tabular-nums text-[11px]",
-                      active ? "text-primary-foreground/80" : "text-muted-foreground",
+                      active
+                        ? "text-primary-foreground/80"
+                        : "text-muted-foreground",
                     )}
                   >
                     {pill.count}
@@ -882,7 +878,8 @@ export function PluginsInstalledPage() {
                     if (toEnable.length === 0) {
                       toast(
                         t("page.plugins.batch_none_disabled", {
-                          defaultValue: "All selected plugins are already enabled.",
+                          defaultValue:
+                            "All selected plugins are already enabled.",
                         }),
                       );
                       return;
@@ -947,230 +944,240 @@ export function PluginsInstalledPage() {
                   <TableHead className="w-[44%]">
                     {t("page.plugins.col_plugin", { defaultValue: "Plugin" })}
                   </TableHead>
-                <TableHead className="w-[14%]">
-                  {t("page.plugins.col_status", { defaultValue: "Status" })}
-                </TableHead>
-                <TableHead className="w-[14%]">
-                  {t("page.open_platform.plugins.auto_update")}
-                </TableHead>
-                <TableHead className="w-[24%] text-right">
-                  {t("page.open_platform.plugins.actions")}
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filteredPlugins.map((plugin) => {
-                const pid = getPluginId(plugin);
-                const meta = resolvePluginMeta(plugin);
-                const displayName = meta.name;
-                const version = getPluginVersion(plugin);
-                const publisher =
-                  plugin.publisher ?? plugin.manifest?.publisher;
-                const sourceKey = getInstallSourceI18nKey(plugin.install_source);
-                const updateInfo = updateMap.get(pid);
-                const primaryAction = plugin.manifest?.actions?.[0];
-                const isUpgrading = upgradingPluginId === pid;
-                const isRestoring = restoringPluginId === pid;
-                const runtimeStatus = plugin.incompatible_reason
-                  ? "incompatible"
-                  : (plugin.status ?? (plugin.enabled ? "running" : "stopped"));
+                  <TableHead className="w-[14%]">
+                    {t("page.plugins.col_status", { defaultValue: "Status" })}
+                  </TableHead>
+                  <TableHead className="w-[14%]">
+                    {t("page.open_platform.plugins.auto_update")}
+                  </TableHead>
+                  <TableHead className="w-[24%] text-right">
+                    {t("page.open_platform.plugins.actions")}
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredPlugins.map((plugin) => {
+                  const pid = getPluginId(plugin);
+                  const meta = resolvePluginMeta(plugin);
+                  const displayName = meta.name;
+                  const version = getPluginVersion(plugin);
+                  const publisher =
+                    plugin.publisher ?? plugin.manifest?.publisher;
+                  const sourceKey = getInstallSourceI18nKey(
+                    plugin.install_source,
+                  );
+                  const updateInfo = updateMap.get(pid);
+                  const primaryAction = plugin.manifest?.actions?.[0];
+                  const isUpgrading = upgradingPluginId === pid;
+                  const isRestoring = restoringPluginId === pid;
+                  const runtimeStatus = plugin.incompatible_reason
+                    ? "incompatible"
+                    : (plugin.status ??
+                      (plugin.enabled ? "running" : "stopped"));
 
-                return (
-                  <TableRow key={pid} className="align-top">
-                    {canWritePlugins && batchMode && (
-                      <TableCell className="py-3.5">
-                        <Checkbox
-                          checked={selectedIds.has(pid)}
-                          aria-label={t("page.plugins.select_plugin", {
-                            defaultValue: "Select {{name}}",
-                            name: displayName,
-                          })}
-                          onCheckedChange={() => toggleSelectRow(pid)}
-                        />
-                      </TableCell>
-                    )}
-                    <TableCell className="space-y-1.5 py-3.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Link
-                          to={`/console/plugins/${encodeURIComponent(pid)}`}
-                          className="font-semibold text-sm text-foreground hover:underline"
-                        >
-                          {displayName}
-                        </Link>
-                        <span className="font-mono text-xs text-muted-foreground">
-                          v{version}
-                        </span>
-                        {publisher && (
-                          <span className="text-xs text-muted-foreground">
-                            · {publisher}
-                          </span>
-                        )}
-                        {sourceKey && (
-                          <Badge
-                            variant="outline"
-                            className="text-[11px] font-normal text-muted-foreground"
-                          >
-                            {t(sourceKey)}
-                          </Badge>
-                        )}
-                        {plugin.warning_untested && (
-                          <Badge variant="warning" className="text-[11px]">
-                            {t("page.plugins.untested", {
-                              defaultValue: "Untested",
+                  return (
+                    <TableRow key={pid} className="align-top">
+                      {canWritePlugins && batchMode && (
+                        <TableCell className="py-3.5">
+                          <Checkbox
+                            checked={selectedIds.has(pid)}
+                            aria-label={t("page.plugins.select_plugin", {
+                              defaultValue: "Select {{name}}",
+                              name: displayName,
                             })}
-                          </Badge>
-                        )}
-                      </div>
-
-                      {meta.description && (
-                        <p className="text-xs text-muted-foreground line-clamp-2 max-w-2xl">
-                          {meta.description}
-                        </p>
+                            onCheckedChange={() => toggleSelectRow(pid)}
+                          />
+                        </TableCell>
                       )}
-
-                      {updateInfo && (
-                        <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs">
-                          <ArrowUpCircle className="h-3.5 w-3.5 text-primary shrink-0" />
-                          <span>
-                            {t("page.plugins.update_available_inline", {
-                              defaultValue:
-                                "Version {{version}} is available.",
-                              version: updateInfo.release.version,
-                            })}
-                          </span>
-                          {canWritePlugins && (
-                            <button
-                              type="button"
-                              disabled={isUpgrading}
-                              onClick={() => void handleUpgrade(plugin)}
-                              className="font-medium text-primary hover:underline cursor-pointer disabled:opacity-50"
-                            >
-                              {isUpgrading
-                                ? t("page.plugins.updating", {
-                                    defaultValue: "Updating…",
-                                  })
-                                : t("page.plugins.update_now", {
-                                    defaultValue: "Update now",
-                                  })}
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {(plugin.last_error || plugin.incompatible_reason) && (
-                        <div className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-1.5 text-xs text-destructive">
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                          <span className="flex-1 min-w-0 truncate">
-                            {plugin.last_error ||
-                              t("page.plugins.incompatible_inline", {
-                                defaultValue:
-                                  "Incompatible with current core version.",
-                              })}
-                          </span>
-                          {plugin.was_enabled_before_incompat &&
-                            canWritePlugins && (
-                              <button
-                                type="button"
-                                disabled={isRestoring}
-                                onClick={() => void handleRestore(plugin)}
-                                className="inline-flex items-center gap-1 font-medium underline cursor-pointer disabled:opacity-50"
-                              >
-                                <RotateCcw className="h-3 w-3" />
-                                {t("page.plugins.restore", {
-                                  defaultValue: "Restore",
-                                })}
-                              </button>
-                            )}
-                        </div>
-                      )}
-
-                      {canWritePlugins && (
-                        <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-muted-foreground">
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleEnable(plugin)}
-                            className="hover:text-foreground hover:underline cursor-pointer"
-                          >
-                            {plugin.enabled
-                              ? t("page.plugins.action_disable", {
-                                  defaultValue: "Disable",
-                                })
-                              : t("page.plugins.action_enable", {
-                                  defaultValue: "Enable",
-                                })}
-                          </button>
-                          <span aria-hidden="true">|</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPurgeData(false);
-                              setUninstallTarget(plugin);
-                            }}
-                            className="text-destructive hover:underline cursor-pointer"
-                          >
-                            {t("page.plugins.action_delete", {
-                              defaultValue: "Delete",
-                            })}
-                          </button>
-                        </div>
-                      )}
-                    </TableCell>
-
-                    <TableCell className="py-3.5">
-                      <Badge variant={getRuntimeStatusVariant(runtimeStatus)}>
-                        {t(`page.plugins.status_${runtimeStatus}`, {
-                          defaultValue: runtimeStatus,
-                        })}
-                      </Badge>
-                    </TableCell>
-
-                    <TableCell className="py-3.5">
-                      <Switch
-                        checked={Boolean(plugin.auto_update)}
-                        disabled={!canWritePlugins || togglingAutoUpdateId === pid}
-                        aria-label={t("page.open_platform.plugins.auto_update")}
-                        onCheckedChange={(checked) =>
-                          void handleToggleAutoUpdate(plugin, checked)
-                        }
-                      />
-                    </TableCell>
-
-                    <TableCell className="py-3.5 text-right">
-                      <div className="inline-flex flex-wrap items-center justify-end gap-2">
-                        {primaryAction && canWritePlugins && (
-                          <Button
-                            size="sm"
-                            variant={getActionButtonVariant(primaryAction.kind)}
-                            disabled={
-                              !plugin.enabled ||
-                              runningActionKey === `${pid}:${primaryAction.id}`
-                            }
-                            onClick={() =>
-                              void handleRunAction(plugin, primaryAction)
-                            }
-                          >
-                            <Play className="h-3.5 w-3.5 mr-1" />
-                            {t(primaryAction.label_key, {
-                              defaultValue: primaryAction.id,
-                            })}
-                          </Button>
-                        )}
-                        <Button size="sm" variant="outline" asChild>
+                      <TableCell className="space-y-1.5 py-3.5">
+                        <div className="flex flex-wrap items-center gap-2">
                           <Link
                             to={`/console/plugins/${encodeURIComponent(pid)}`}
+                            className="font-semibold text-sm text-foreground hover:underline"
                           >
-                            {t("page.plugins.configure", {
-                              defaultValue: "Configure",
-                            })}
+                            {displayName}
                           </Link>
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+                          <span className="font-mono text-xs text-muted-foreground">
+                            v{version}
+                          </span>
+                          {publisher && (
+                            <span className="text-xs text-muted-foreground">
+                              · {publisher}
+                            </span>
+                          )}
+                          {sourceKey && (
+                            <Badge
+                              variant="outline"
+                              className="text-[11px] font-normal text-muted-foreground"
+                            >
+                              {t(sourceKey)}
+                            </Badge>
+                          )}
+                          {plugin.warning_untested && (
+                            <Badge variant="warning" className="text-[11px]">
+                              {t("page.plugins.untested", {
+                                defaultValue: "Untested",
+                              })}
+                            </Badge>
+                          )}
+                        </div>
+
+                        {meta.description && (
+                          <p className="text-xs text-muted-foreground line-clamp-2 max-w-2xl">
+                            {meta.description}
+                          </p>
+                        )}
+
+                        {updateInfo && (
+                          <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs">
+                            <ArrowUpCircle className="h-3.5 w-3.5 text-primary shrink-0" />
+                            <span>
+                              {t("page.plugins.update_available_inline", {
+                                defaultValue:
+                                  "Version {{version}} is available.",
+                                version: updateInfo.release.version,
+                              })}
+                            </span>
+                            {canWritePlugins && (
+                              <button
+                                type="button"
+                                disabled={isUpgrading}
+                                onClick={() => void handleUpgrade(plugin)}
+                                className="font-medium text-primary hover:underline cursor-pointer disabled:opacity-50"
+                              >
+                                {isUpgrading
+                                  ? t("page.plugins.updating", {
+                                      defaultValue: "Updating…",
+                                    })
+                                  : t("page.plugins.update_now", {
+                                      defaultValue: "Update now",
+                                    })}
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {(plugin.last_error || plugin.incompatible_reason) && (
+                          <div className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-1.5 text-xs text-destructive">
+                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                            <span className="flex-1 min-w-0 truncate">
+                              {plugin.last_error ||
+                                t("page.plugins.incompatible_inline", {
+                                  defaultValue:
+                                    "Incompatible with current core version.",
+                                })}
+                            </span>
+                            {plugin.was_enabled_before_incompat &&
+                              canWritePlugins && (
+                                <button
+                                  type="button"
+                                  disabled={isRestoring}
+                                  onClick={() => void handleRestore(plugin)}
+                                  className="inline-flex items-center gap-1 font-medium underline cursor-pointer disabled:opacity-50"
+                                >
+                                  <RotateCcw className="h-3 w-3" />
+                                  {t("page.plugins.restore", {
+                                    defaultValue: "Restore",
+                                  })}
+                                </button>
+                              )}
+                          </div>
+                        )}
+
+                        {canWritePlugins && (
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-muted-foreground">
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleEnable(plugin)}
+                              className="hover:text-foreground hover:underline cursor-pointer"
+                            >
+                              {plugin.enabled
+                                ? t("page.plugins.action_disable", {
+                                    defaultValue: "Disable",
+                                  })
+                                : t("page.plugins.action_enable", {
+                                    defaultValue: "Enable",
+                                  })}
+                            </button>
+                            <span aria-hidden="true">|</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPurgeData(false);
+                                setUninstallTarget(plugin);
+                              }}
+                              className="text-destructive hover:underline cursor-pointer"
+                            >
+                              {t("page.plugins.action_delete", {
+                                defaultValue: "Delete",
+                              })}
+                            </button>
+                          </div>
+                        )}
+                      </TableCell>
+
+                      <TableCell className="py-3.5">
+                        <Badge variant={getRuntimeStatusVariant(runtimeStatus)}>
+                          {t(`page.plugins.status_${runtimeStatus}`, {
+                            defaultValue: runtimeStatus,
+                          })}
+                        </Badge>
+                      </TableCell>
+
+                      <TableCell className="py-3.5">
+                        <Switch
+                          checked={Boolean(plugin.auto_update)}
+                          disabled={
+                            !canWritePlugins || togglingAutoUpdateId === pid
+                          }
+                          aria-label={t(
+                            "page.open_platform.plugins.auto_update",
+                          )}
+                          onCheckedChange={(checked) =>
+                            void handleToggleAutoUpdate(plugin, checked)
+                          }
+                        />
+                      </TableCell>
+
+                      <TableCell className="py-3.5 text-right">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                          {primaryAction && canWritePlugins && (
+                            <Button
+                              size="sm"
+                              variant={getActionButtonVariant(
+                                primaryAction.kind,
+                              )}
+                              disabled={
+                                !plugin.enabled ||
+                                runningActionKey ===
+                                  `${pid}:${primaryAction.id}`
+                              }
+                              onClick={() =>
+                                void handleRunAction(plugin, primaryAction)
+                              }
+                            >
+                              <Play className="h-3.5 w-3.5 mr-1" />
+                              {t(primaryAction.label_key, {
+                                defaultValue: primaryAction.id,
+                              })}
+                            </Button>
+                          )}
+                          <Button size="sm" variant="outline" asChild>
+                            <Link
+                              to={`/console/plugins/${encodeURIComponent(pid)}`}
+                            >
+                              {t("page.plugins.configure", {
+                                defaultValue: "Configure",
+                              })}
+                            </Link>
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
           </div>
         </div>
       )}
@@ -1198,7 +1205,9 @@ export function PluginsInstalledPage() {
               <Trash2 className="h-4 w-4 text-destructive" />
               {t("page.plugins.uninstall_dialog_title", {
                 defaultValue: "Uninstall {{name}}",
-                name: uninstallTarget ? resolvePluginMeta(uninstallTarget).name : "",
+                name: uninstallTarget
+                  ? resolvePluginMeta(uninstallTarget).name
+                  : "",
               })}
             </DialogTitle>
             <DialogDescription>
@@ -1272,7 +1281,9 @@ export function PluginsInstalledPage() {
             <DialogTitle className="flex items-center gap-2">
               <ShieldAlert className="h-4 w-4 text-primary" />
               {t("page.open_platform.plugins.approval_title", {
-                name: approvalPlugin ? resolvePluginMeta(approvalPlugin).name : "",
+                name: approvalPlugin
+                  ? resolvePluginMeta(approvalPlugin).name
+                  : "",
               })}
             </DialogTitle>
             <DialogDescription>

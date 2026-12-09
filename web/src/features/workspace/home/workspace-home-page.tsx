@@ -1,4 +1,6 @@
 import { useMemo, useState, type FormEvent } from "react";
+import { resolveTemplate } from "@urmail/sdk";
+import { Region } from "@urmail/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
@@ -19,12 +21,7 @@ import { useOptionalAuth } from "@/app/auth-context";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -156,7 +153,7 @@ function ListSkeleton({ rows = 4 }: { rows?: number }) {
   );
 }
 
-export function WorkspaceHomePage() {
+function WorkspaceHomePageDefault() {
   const { t, i18n } = useTranslation();
   const auth = useOptionalAuth();
   const queryClient = useQueryClient();
@@ -1183,6 +1180,20 @@ export function WorkspaceHomePage() {
         apps={appsQuery.data}
         mailboxScope={mailboxScope}
       />
+      <Region
+        name="workspace.home.widgets"
+        layout="vertical"
+        context={{ mailboxScope }}
+      />
     </div>
   );
+}
+
+export function WorkspaceHomePage() {
+  const HomeTemplate = resolveTemplate(
+    "workspace.home",
+    WorkspaceHomePageDefault,
+    ["workspace.home.widgets"],
+  );
+  return <HomeTemplate />;
 }

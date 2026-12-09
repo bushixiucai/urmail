@@ -930,7 +930,9 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
           brandName={publicBrand?.name ?? "urMail"}
           subtitle={t("layout.admin_console", { defaultValue: "管理控制台" })}
           logoUrl={brandLogo}
-          brandBadgeContent={(publicBrand?.name ?? "U").slice(0, 1).toUpperCase()}
+          brandBadgeContent={(publicBrand?.name ?? "U")
+            .slice(0, 1)
+            .toUpperCase()}
           brandBadgeClassName="h-6 w-6"
           brandBadgeStyle={{
             backgroundColor: "var(--console-brand-accent, var(--primary))",
@@ -1005,130 +1007,134 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
       <div className="flex-1 flex flex-col min-w-0">
         {!fullBleed && (
           <header className="h-12 border-b border-border bg-card/80 backdrop-blur-xs flex items-center justify-between gap-3 px-4 sm:px-6 shrink-0 sticky top-0 z-20">
-          <div className="flex items-center gap-2 min-w-0">
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t("layout.open_menu")}
-              className="md:hidden h-8 w-8 shrink-0"
-              onClick={() => setMobileNavOpen(true)}
-            >
-              <Menu className="h-4 w-4" />
-            </Button>
+            <div className="flex items-center gap-2 min-w-0">
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t("layout.open_menu")}
+                className="md:hidden h-8 w-8 shrink-0"
+                onClick={() => setMobileNavOpen(true)}
+              >
+                <Menu className="h-4 w-4" />
+              </Button>
 
-            <nav
-              aria-label={t("console.breadcrumb.aria")}
-              className="flex items-center gap-1.5 text-sm min-w-0"
-            >
-              <span className="hidden lg:inline text-muted-foreground whitespace-nowrap shrink-0">
-                {activeBreadcrumb.group}
-              </span>
-              <ChevronRight className="hidden lg:inline h-3.5 w-3.5 text-muted-foreground/60 shrink-0" />
-              {activeBreadcrumb.isDetail ? (
-                <>
-                  <Link
-                    to={activeBreadcrumb.href}
-                    className="text-muted-foreground hover:text-foreground whitespace-nowrap shrink-0"
-                  >
-                    {activeBreadcrumb.name}
-                  </Link>
-                  <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/60 shrink-0" />
-                  <span className="font-medium text-foreground truncate">
-                    {entityLabel ||
-                      t("console.breadcrumb.detail", { defaultValue: "详情" })}
-                  </span>
-                </>
-              ) : (
-                <span className="font-medium text-foreground truncate">
-                  {activeBreadcrumb.name}
+              <nav
+                aria-label={t("console.breadcrumb.aria")}
+                className="flex items-center gap-1.5 text-sm min-w-0"
+              >
+                <span className="hidden lg:inline text-muted-foreground whitespace-nowrap shrink-0">
+                  {activeBreadcrumb.group}
                 </span>
-              )}
-            </nav>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <Link
-              to={healthConfig.href}
-              aria-label={healthConfig.label}
-              title={healthConfig.label}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            >
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "h-2 w-2 rounded-full shrink-0",
-                  healthConfig.dotClass,
+                <ChevronRight className="hidden lg:inline h-3.5 w-3.5 text-muted-foreground/60 shrink-0" />
+                {activeBreadcrumb.isDetail ? (
+                  <>
+                    <Link
+                      to={activeBreadcrumb.href}
+                      className="text-muted-foreground hover:text-foreground whitespace-nowrap shrink-0"
+                    >
+                      {activeBreadcrumb.name}
+                    </Link>
+                    <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/60 shrink-0" />
+                    <span className="font-medium text-foreground truncate">
+                      {entityLabel ||
+                        t("console.breadcrumb.detail", {
+                          defaultValue: "详情",
+                        })}
+                    </span>
+                  </>
+                ) : (
+                  <span className="font-medium text-foreground truncate">
+                    {activeBreadcrumb.name}
+                  </span>
                 )}
-              />
-              <span className="hidden sm:inline">{healthConfig.label}</span>
-            </Link>
+              </nav>
+            </div>
 
-            {domainScope === "selected" && (
-              <Badge
-                variant="outline"
-                className="hidden sm:inline-flex h-7 text-xs font-medium"
+            <div className="flex items-center gap-2 shrink-0">
+              <Link
+                to={healthConfig.href}
+                aria-label={healthConfig.label}
+                title={healthConfig.label}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               >
-                {t("admins.domain_scope_limited", {
-                  count: allowedDomainIds.length,
-                  defaultValue: `限 ${allowedDomainIds.length} 个域名`,
-                })}
-              </Badge>
-            )}
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "h-2 w-2 rounded-full shrink-0",
+                    healthConfig.dotClass,
+                  )}
+                />
+                <span className="hidden sm:inline">{healthConfig.label}</span>
+              </Link>
 
-            {domains.length > 0 && (
-              <Select
-                value={
-                  selectedDomainId != null ? String(selectedDomainId) : "all"
-                }
-                onValueChange={(value) =>
-                  setSelectedDomainId(value === "all" ? null : Number(value))
-                }
-              >
-                <SelectTrigger
-                  aria-label={t("console.domain_context.label", {
-                    defaultValue: "域名上下文",
-                  })}
-                  className="h-8 w-[116px] sm:w-[180px] text-xs"
+              {domainScope === "selected" && (
+                <Badge
+                  variant="outline"
+                  className="hidden sm:inline-flex h-7 text-xs font-medium"
                 >
-                  <SelectValue
-                    placeholder={t("console.domain_context.all", {
-                      defaultValue: "全部域名",
+                  {t("admins.domain_scope_limited", {
+                    count: allowedDomainIds.length,
+                    defaultValue: `限 ${allowedDomainIds.length} 个域名`,
+                  })}
+                </Badge>
+              )}
+
+              {domains.length > 0 && (
+                <Select
+                  value={
+                    selectedDomainId != null ? String(selectedDomainId) : "all"
+                  }
+                  onValueChange={(value) =>
+                    setSelectedDomainId(value === "all" ? null : Number(value))
+                  }
+                >
+                  <SelectTrigger
+                    aria-label={t("console.domain_context.label", {
+                      defaultValue: "域名上下文",
                     })}
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">
-                    {t("console.domain_context.all", {
-                      defaultValue: "全部域名",
-                    })}
-                  </SelectItem>
-                  {domains.map((domain) => (
-                    <SelectItem key={domain.id} value={String(domain.id)}>
-                      {domain.fqdn}
+                    className="h-8 w-[116px] sm:w-[180px] text-xs"
+                  >
+                    <SelectValue
+                      placeholder={t("console.domain_context.all", {
+                        defaultValue: "全部域名",
+                      })}
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">
+                      {t("console.domain_context.all", {
+                        defaultValue: "全部域名",
+                      })}
                     </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
+                    {domains.map((domain) => (
+                      <SelectItem key={domain.id} value={String(domain.id)}>
+                        {domain.fqdn}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
 
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setCommandOpen(true)}
-              className="h-8 gap-2 px-2.5 text-xs text-muted-foreground shrink-0 whitespace-nowrap"
-            >
-              <Search className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">
-                {t("console.command.trigger", { defaultValue: "快捷跳转..." })}
-              </span>
-              <kbd className="hidden lg:inline-flex items-center rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-mono">
-                ⌘K
-              </kbd>
-            </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setCommandOpen(true)}
+                className="h-8 gap-2 px-2.5 text-xs text-muted-foreground shrink-0 whitespace-nowrap"
+              >
+                <Search className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">
+                  {t("console.command.trigger", {
+                    defaultValue: "快捷跳转...",
+                  })}
+                </span>
+                <kbd className="hidden lg:inline-flex items-center rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-mono">
+                  ⌘K
+                </kbd>
+              </Button>
 
-            <QuickThemeLocaleControls layout="horizontal" />
-          </div>
+              <QuickThemeLocaleControls layout="horizontal" />
+            </div>
           </header>
         )}
 

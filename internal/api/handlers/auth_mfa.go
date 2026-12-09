@@ -656,7 +656,6 @@ func (h *AuthHandler) MFAStatus(c *gin.Context) {
 		"mfa_enabled":             user.MfaEnabled,
 		"pending":                 !user.MfaEnabled && user.MfaSecret.Valid && user.MfaSecret.String != "",
 		"push_approval_available": h.pushApprovalAvailable(c.Request.Context(), userID),
-		"telegram_push_available": h.pushApprovalAvailable(c.Request.Context(), userID),
 	})
 }
 

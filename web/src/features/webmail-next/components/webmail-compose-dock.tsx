@@ -1,4 +1,6 @@
 import React, { useState, useRef, useEffect, useLayoutEffect } from "react";
+import { useHookRegistry } from "@urmail/hooks";
+import { Region } from "@urmail/ui";
 import { useTranslation } from "react-i18next";
 import {
   Minus,
@@ -21,8 +23,6 @@ import {
   type WebmailEditorApi,
 } from "./webmail-editor-tiptap";
 import { useDismissable } from "../hooks/use-dismissable";
-import { MailAIComposeAssist } from "./mail-ai-panels";
-import { ExternalAttachmentPicker } from "./external-attachment-picker";
 import type {
   MailSourceAccount,
   WebmailMailSourceContribution,
@@ -118,6 +118,7 @@ export function WebmailComposeDock({
   externalAccounts = [],
 }: WebmailComposeDockProps) {
   const { t } = useTranslation();
+  const hooks = useHookRegistry();
   const [isMinimized, setIsMinimized] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const [showCc, setShowCc] = useState(initialCc.length > 0);
@@ -493,6 +494,21 @@ export function WebmailComposeDock({
 
     if (submitting.current || undoTimerRef.current) return;
 
+    const filteredDraftResult = hooks.applyFilters<
+      typeof draft & { cancel?: boolean }
+    >("mail.compose.before_send", draft, { from });
+    const filteredDraft =
+      filteredDraftResult &&
+      typeof (filteredDraftResult as unknown as Promise<unknown>).then ===
+        "function"
+        ? await (filteredDraftResult as unknown as Promise<
+            typeof draft & { cancel?: boolean }
+          >)
+        : filteredDraftResult;
+    if (!filteredDraft || filteredDraft.cancel) {
+      return;
+    }
+
     if (
       serverManagedUndo &&
       !direct.attempt.current &&
@@ -739,10 +755,10 @@ export function WebmailComposeDock({
             void addAttachmentFiles(files);
           }
         }}
-        className={`vellum-compose-surface fixed z-50 transition-all duration-200 bg-[var(--vellum-surface)] border shadow-2xl flex flex-col ${
+        className={`vellum-compose-surface fixed z-50 transition-all duration-200 bg-[var(--um-surface)] border shadow-2xl flex flex-col ${
           isDragOverFiles
             ? "border-[var(--brand-primary)] ring-2 ring-[var(--brand-primary)]"
-            : "border-[var(--vellum-border)]"
+            : "border-[var(--um-border)]"
         } ${
           isMaximized
             ? "inset-4 rounded-xl"
@@ -752,7 +768,7 @@ export function WebmailComposeDock({
         }`}
       >
         {/* Dock Header */}
-        <div className="h-10 px-4 bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] flex items-center justify-between shrink-0 select-none rounded-t-lg">
+        <div className="h-10 px-4 bg-[var(--um-ink)] text-[var(--um-cta-foreground)] flex items-center justify-between shrink-0 select-none rounded-t-lg">
           <span className="text-xs font-semibold truncate">
             {draft.subject || t("webmail_next.compose")}
           </span>
@@ -781,7 +797,7 @@ export function WebmailComposeDock({
                 }
                 setIsMinimized((p) => !p);
               }}
-              className="h-6 w-6 p-1 hover:bg-[var(--vellum-cta-foreground)]/20 hover:text-[var(--vellum-cta-foreground)] rounded text-[var(--vellum-cta-foreground)]"
+              className="h-6 w-6 p-1 hover:bg-[var(--um-cta-foreground)]/20 hover:text-[var(--um-cta-foreground)] rounded text-[var(--um-cta-foreground)]"
               aria-label={
                 isMinimized
                   ? t("webmail_next.expand")
@@ -809,7 +825,7 @@ export function WebmailComposeDock({
                   "noopener",
                 );
               }}
-              className="h-6 w-6 p-1 hover:bg-[var(--vellum-cta-foreground)]/20 hover:text-[var(--vellum-cta-foreground)] rounded text-[var(--vellum-cta-foreground)]"
+              className="h-6 w-6 p-1 hover:bg-[var(--um-cta-foreground)]/20 hover:text-[var(--um-cta-foreground)] rounded text-[var(--um-cta-foreground)]"
               aria-label={t("webmail_next.popout_window", "Open in new window")}
               title={t("webmail_next.popout_window", "Open in new window")}
             >
@@ -820,7 +836,7 @@ export function WebmailComposeDock({
               variant="ghost"
               size="icon"
               onClick={() => setIsMaximized((p) => !p)}
-              className="h-6 w-6 p-1 hover:bg-[var(--vellum-cta-foreground)]/20 hover:text-[var(--vellum-cta-foreground)] rounded text-[var(--vellum-cta-foreground)]"
+              className="h-6 w-6 p-1 hover:bg-[var(--um-cta-foreground)]/20 hover:text-[var(--um-cta-foreground)] rounded text-[var(--um-cta-foreground)]"
               aria-label={
                 isMaximized
                   ? t("webmail_next.restore")
@@ -844,7 +860,7 @@ export function WebmailComposeDock({
               variant="ghost"
               size="icon"
               onClick={() => handleClose.current()}
-              className="h-6 w-6 p-1 hover:bg-[var(--vellum-cta-foreground)]/20 hover:text-[var(--vellum-cta-foreground)] rounded text-[var(--vellum-cta-foreground)]"
+              className="h-6 w-6 p-1 hover:bg-[var(--um-cta-foreground)]/20 hover:text-[var(--um-cta-foreground)] rounded text-[var(--um-cta-foreground)]"
               aria-label={t("webmail_next.close")}
               title={t("webmail_next.close")}
             >
@@ -855,14 +871,14 @@ export function WebmailComposeDock({
 
         {/* Dock Body (Hidden when minimized) */}
         {!isMinimized && (
-          <div className="flex-1 flex overflow-hidden bg-[var(--vellum-surface)]">
+          <div className="flex-1 flex overflow-hidden bg-[var(--um-surface)]">
             {/* Left Column: Editor & Form Controls */}
-            <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-[var(--vellum-surface)]">
+            <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-[var(--um-surface)]">
               {/* Header Form: From identity, Recipient chips & Cc/Bcc */}
-              <div className="px-4 pt-2 border-b border-[var(--vellum-border)] space-y-0.5 bg-[var(--vellum-surface)] shrink-0">
+              <div className="px-4 pt-2 border-b border-[var(--um-border)] space-y-0.5 bg-[var(--um-surface)] shrink-0">
                 {(identities.length > 0 || externalAccounts.length > 0) && (
-                  <div className="flex items-center gap-2 py-1 border-b border-[var(--vellum-border-subtle)]">
-                    <span className="text-xs text-[var(--vellum-ink-secondary)] shrink-0">
+                  <div className="flex items-center gap-2 py-1 border-b border-[var(--um-border-subtle)]">
+                    <span className="text-xs text-[var(--um-ink-secondary)] shrink-0">
                       {t("webmail_next.from_label", "From")}
                     </span>
                     <div className="relative flex items-center">
@@ -870,7 +886,7 @@ export function WebmailComposeDock({
                         data-testid="compose-from-select"
                         value={from}
                         onChange={(e) => handleSelectIdentity(e.target.value)}
-                        className="appearance-none bg-transparent pr-5 text-xs font-medium text-[var(--vellum-ink)] focus:outline-none"
+                        className="appearance-none bg-transparent pr-5 text-xs font-medium text-[var(--um-ink)] focus:outline-none"
                       >
                         {identities.map((id) => (
                           <option key={id.address} value={id.address}>
@@ -882,11 +898,12 @@ export function WebmailComposeDock({
                             key={`__ext__:${ea.source.id}:${ea.account.id}`}
                             value={`__ext__:${ea.source.id}:${ea.account.id}:${ea.account.email}`}
                           >
-                            {ea.account.email} ({ea.account.providerLabel || ea.source.id})
+                            {ea.account.email} (
+                            {ea.account.providerLabel || ea.source.id})
                           </option>
                         ))}
                       </select>
-                      <ChevronDown className="w-3 h-3 text-[var(--vellum-ink-secondary)] pointer-events-none -ml-4" />
+                      <ChevronDown className="w-3 h-3 text-[var(--um-ink-secondary)] pointer-events-none -ml-4" />
                     </div>
                   </div>
                 )}
@@ -897,14 +914,14 @@ export function WebmailComposeDock({
                     onChange={(to) => updateDraft({ to })}
                     testId="compose-to-input"
                   />
-                  <div className="absolute right-0 top-1.5 flex items-center gap-2 text-xs text-[var(--vellum-ink-secondary)]">
+                  <div className="absolute right-0 top-1.5 flex items-center gap-2 text-xs text-[var(--um-ink-secondary)]">
                     {!showCc && (
                       <Button
                         type="button"
                         variant="ghost"
                         size="sm"
                         onClick={() => setShowCc(true)}
-                        className="h-auto px-1 py-0 text-xs font-normal hover:bg-transparent hover:text-[var(--vellum-ink)]"
+                        className="h-auto px-1 py-0 text-xs font-normal hover:bg-transparent hover:text-[var(--um-ink)]"
                       >
                         Cc
                       </Button>
@@ -915,7 +932,7 @@ export function WebmailComposeDock({
                         variant="ghost"
                         size="sm"
                         onClick={() => setShowBcc(true)}
-                        className="h-auto px-1 py-0 text-xs font-normal hover:bg-transparent hover:text-[var(--vellum-ink)]"
+                        className="h-auto px-1 py-0 text-xs font-normal hover:bg-transparent hover:text-[var(--um-ink)]"
                       >
                         Bcc
                       </Button>
@@ -948,7 +965,7 @@ export function WebmailComposeDock({
                     value={draft.subject}
                     onChange={(e) => updateDraft({ subject: e.target.value })}
                     placeholder={t("compose.subject_placeholder")}
-                    className="w-full h-auto border-0 shadow-none px-0 bg-transparent text-xs text-[var(--vellum-ink)] font-medium focus-visible:ring-0 py-1"
+                    className="w-full h-auto border-0 shadow-none px-0 bg-transparent text-xs text-[var(--um-ink)] font-medium focus-visible:ring-0 py-1"
                   />
                 </div>
               </div>
@@ -957,7 +974,7 @@ export function WebmailComposeDock({
               {attachmentError && (
                 <div
                   data-testid="attachment-error-notice"
-                  className="px-4 py-1.5 bg-[var(--vellum-danger-fill)] border-b border-[var(--vellum-danger-border)] flex items-center gap-2 text-xs text-[var(--vellum-danger-strong)]"
+                  className="px-4 py-1.5 bg-[var(--um-danger-fill)] border-b border-[var(--um-danger-border)] flex items-center gap-2 text-xs text-[var(--um-danger-strong)]"
                 >
                   <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                   <span>{attachmentError}</span>
@@ -966,13 +983,13 @@ export function WebmailComposeDock({
 
               {/* Attachments Pill List */}
               {draft.attachments && draft.attachments.length > 0 && (
-                <div className="px-4 py-1.5 border-b border-[var(--vellum-border)] flex flex-wrap gap-1.5 max-h-24 overflow-y-auto bg-[var(--vellum-ground)]">
+                <div className="px-4 py-1.5 border-b border-[var(--um-border)] flex flex-wrap gap-1.5 max-h-24 overflow-y-auto bg-[var(--um-ground)]">
                   {draft.attachments.map((att, idx) => (
                     <div
                       key={att.filename + idx}
-                      className="flex items-center gap-1 px-2 py-0.5 bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded text-xs text-[var(--vellum-ink)]"
+                      className="flex items-center gap-1 px-2 py-0.5 bg-[var(--um-surface)] border border-[var(--um-border)] rounded text-xs text-[var(--um-ink)]"
                     >
-                      <Paperclip className="w-3 h-3 text-[var(--vellum-ink-secondary)]" />
+                      <Paperclip className="w-3 h-3 text-[var(--um-ink-secondary)]" />
                       <span className="truncate max-w-[140px]">
                         {att.filename}
                       </span>
@@ -981,7 +998,7 @@ export function WebmailComposeDock({
                         variant="ghost"
                         size="icon"
                         onClick={() => handleRemoveAttachment(idx)}
-                        className="h-4 w-4 p-0.5 hover:bg-transparent hover:text-[var(--vellum-danger-strong)]"
+                        className="h-4 w-4 p-0.5 hover:bg-transparent hover:text-[var(--um-danger-strong)]"
                       >
                         <X className="w-3 h-3" />
                       </Button>
@@ -1001,7 +1018,7 @@ export function WebmailComposeDock({
               />
 
               {/* Dock Bottom Footer Bar */}
-              <div className="h-12 px-4 border-t border-[var(--vellum-border)] bg-[var(--vellum-ground)] flex items-center justify-between shrink-0 select-none">
+              <div className="h-12 px-4 border-t border-[var(--um-border)] bg-[var(--um-ground)] flex items-center justify-between shrink-0 select-none">
                 <div className="flex items-center gap-2">
                   <div
                     className="relative flex items-center"
@@ -1017,7 +1034,7 @@ export function WebmailComposeDock({
                         Boolean(attachmentError) ||
                         (undoToast.visible && undoToast.phase === "sending")
                       }
-                      className="h-auto flex items-center gap-2 px-4 py-1.5 bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-semibold rounded-none rounded-l-lg shadow-sm hover:brightness-105 active:brightness-95 disabled:opacity-50 disabled:pointer-events-none transition-all"
+                      className="h-auto flex items-center gap-2 px-4 py-1.5 bg-[var(--um-cta)] hover:bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-xs font-semibold rounded-none rounded-l-lg shadow-sm hover:brightness-105 active:brightness-95 disabled:opacity-50 disabled:pointer-events-none transition-all"
                     >
                       <Send className="w-3.5 h-3.5" />
                       <span>{t("webmail_next.send")}</span>
@@ -1030,7 +1047,7 @@ export function WebmailComposeDock({
                         draft.to.length === 0 || Boolean(attachmentError)
                       }
                       onClick={() => setScheduleOpen((o) => !o)}
-                      className="px-1.5 py-1.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] border-l border-white/20 rounded-r-lg hover:brightness-105 disabled:opacity-50"
+                      className="px-1.5 py-1.5 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] border-l border-white/20 rounded-r-lg hover:brightness-105 disabled:opacity-50"
                       title={t("webmail_next.schedule_send", "Schedule send")}
                       aria-label={t(
                         "webmail_next.schedule_send",
@@ -1040,7 +1057,7 @@ export function WebmailComposeDock({
                       <Clock className="w-3.5 h-3.5" />
                     </button>
                     {scheduleOpen && (
-                      <div className="absolute bottom-10 left-0 z-40 w-60 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-xl p-2 space-y-1.5 text-xs">
+                      <div className="absolute bottom-10 left-0 z-40 w-60 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-xl p-2 space-y-1.5 text-xs">
                         {[
                           {
                             label: t(
@@ -1073,12 +1090,12 @@ export function WebmailComposeDock({
                             variant="ghost"
                             size="sm"
                             onClick={() => void handleScheduleAt(preset.at())}
-                            className="w-full h-auto justify-start text-left px-2.5 py-1.5 rounded hover:bg-[var(--vellum-surface-muted)] text-xs font-normal text-[var(--vellum-ink)]"
+                            className="w-full h-auto justify-start text-left px-2.5 py-1.5 rounded hover:bg-[var(--um-surface-muted)] text-xs font-normal text-[var(--um-ink)]"
                           >
                             {preset.label}
                           </Button>
                         ))}
-                        <div className="pt-1 border-t border-[var(--vellum-border)] flex items-center gap-1">
+                        <div className="pt-1 border-t border-[var(--um-border)] flex items-center gap-1">
                           <Input
                             type="datetime-local"
                             min={new Date(Date.now() + 60_000)
@@ -1088,7 +1105,7 @@ export function WebmailComposeDock({
                             onChange={(e) =>
                               setCustomScheduleAt(e.target.value)
                             }
-                            className="flex-1 h-7 px-1.5 rounded border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-xs text-[var(--vellum-ink)] shadow-none"
+                            className="flex-1 h-7 px-1.5 rounded border-[var(--um-border)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)] shadow-none"
                           />
                           <Button
                             type="button"
@@ -1097,7 +1114,7 @@ export function WebmailComposeDock({
                             onClick={() =>
                               void handleScheduleAt(customScheduleAt)
                             }
-                            className="px-2 h-7 rounded bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] text-xs font-medium disabled:opacity-50"
+                            className="px-2 h-7 rounded bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] text-xs font-medium disabled:opacity-50"
                           >
                             {t("webmail_next.schedule_go", "Set")}
                           </Button>
@@ -1112,14 +1129,14 @@ export function WebmailComposeDock({
                         ref={snippetsButtonRef}
                         type="button"
                         onClick={() => setSnippetsOpen((o) => !o)}
-                        className="p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-border)] rounded transition-colors"
+                        className="p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-border)] rounded transition-colors"
                         title={t("webmail_next.snippets", "Snippets")}
                         aria-label={t("webmail_next.snippets", "Snippets")}
                       >
                         <FileText className="w-4 h-4" />
                       </button>
                       {snippetsOpen && (
-                        <div className="absolute bottom-10 left-0 z-40 w-56 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-xl py-1">
+                        <div className="absolute bottom-10 left-0 z-40 w-56 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-xl py-1">
                           {snippets.map((s) => (
                             <Button
                               key={s.id}
@@ -1135,12 +1152,12 @@ export function WebmailComposeDock({
                                   });
                                 }
                               }}
-                              className="w-full h-auto rounded-none flex-col items-start text-left px-3 py-1.5 text-xs font-normal hover:bg-[var(--vellum-surface-muted)]"
+                              className="w-full h-auto rounded-none flex-col items-start text-left px-3 py-1.5 text-xs font-normal hover:bg-[var(--um-surface-muted)]"
                             >
-                              <div className="font-medium text-[var(--vellum-ink)] truncate">
+                              <div className="font-medium text-[var(--um-ink)] truncate">
                                 {s.title}
                               </div>
-                              <div className="text-[var(--vellum-ink-secondary)] truncate">
+                              <div className="text-[var(--um-ink-secondary)] truncate">
                                 /{s.shortcut}
                               </div>
                             </Button>
@@ -1151,7 +1168,7 @@ export function WebmailComposeDock({
                   )}
 
                   <label
-                    className="p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-border)] rounded cursor-pointer transition-colors"
+                    className="p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-border)] rounded cursor-pointer transition-colors"
                     title={t(
                       "webmail_next.attach_file_limit",
                       "Attach file (max 5MB single, 10MB total)",
@@ -1168,31 +1185,22 @@ export function WebmailComposeDock({
                     />
                   </label>
 
-                  <ExternalAttachmentPicker
-                    onAttach={(file) => {
-                      const next = [
-                        ...(draft.attachments ?? []),
-                        {
-                          filename: file.filename,
-                          content_type: file.contentType,
-                          content_base64: file.contentBase64,
-                        },
-                      ];
-                      updateDraft({ attachments: next });
-                    }}
-                  />
-
-                  <MailAIComposeAssist
-                    subject={draft.subject}
-                    onInsertText={(text) => {
-                      editorApiRef.current?.insertContent(text);
+                  <Region
+                    name="workspace.mail.compose.toolbar"
+                    layout="horizontal"
+                    context={{
+                      draft,
+                      updateDraft,
+                      appendBody: (text: string) => {
+                        editorApiRef.current?.insertContent(text);
+                      },
                     }}
                   />
 
                   {composeToolbarSlot}
                 </div>
 
-                <div className="flex items-center gap-3 text-xs text-[var(--vellum-ink-secondary)]">
+                <div className="flex items-center gap-3 text-xs text-[var(--um-ink-secondary)]">
                   {readingAttachments ? (
                     <span role="status">
                       {t("page.webmail.compose_reading_attachments")}
@@ -1207,7 +1215,7 @@ export function WebmailComposeDock({
                     <span
                       data-testid="draft-save-error-notice"
                       role="status"
-                      className="flex items-center gap-2 text-[var(--vellum-danger-strong)]"
+                      className="flex items-center gap-2 text-[var(--um-danger-strong)]"
                     >
                       {saveErrorCode
                         ? t(`error.${saveErrorCode}`)
@@ -1218,7 +1226,7 @@ export function WebmailComposeDock({
                         size="sm"
                         data-testid="draft-save-retry"
                         onClick={() => void retrySave()}
-                        className="h-auto p-0 text-xs text-[var(--vellum-danger-strong)] underline underline-offset-2 font-medium hover:opacity-80"
+                        className="h-auto p-0 text-xs text-[var(--um-danger-strong)] underline underline-offset-2 font-medium hover:opacity-80"
                       >
                         {t("webmail_next.draft_retry_save")}
                       </Button>
@@ -1251,7 +1259,7 @@ export function WebmailComposeDock({
                         setDiscarding(false);
                       }
                     }}
-                    className="h-7 w-7 p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-strong)] hover:bg-[var(--vellum-border)] rounded transition-colors"
+                    className="h-7 w-7 p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-strong)] hover:bg-[var(--um-border)] rounded transition-colors"
                     title={t("page.webmail.compose_discard")}
                   >
                     <Trash2 className="w-4 h-4" />
@@ -1269,7 +1277,7 @@ export function WebmailComposeDock({
       {undoToast.visible && (
         <div
           data-testid="undo-send-toast"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[100] px-4 py-2 bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] rounded-lg shadow-2xl flex items-center gap-4 text-xs font-medium animate-in fade-in slide-in-from-bottom-2"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[100] px-4 py-2 bg-[var(--um-ink)] text-[var(--um-cta-foreground)] rounded-lg shadow-2xl flex items-center gap-4 text-xs font-medium animate-in fade-in slide-in-from-bottom-2"
         >
           {undoToast.phase === "submissionUnconfirmed" ? (
             <span data-testid="send-unconfirmed-toast" role="alert">
@@ -1288,7 +1296,7 @@ export function WebmailComposeDock({
             <span
               data-testid="send-failed-toast"
               role="status"
-              className="text-[var(--vellum-danger-strong)]"
+              className="text-[var(--um-danger-strong)]"
             >
               {t("webmail_next.send_failed")}
             </span>
@@ -1309,7 +1317,7 @@ export function WebmailComposeDock({
               variant="ghost"
               size="sm"
               onClick={handleUndo}
-              className="h-auto flex items-center gap-1 px-2 py-0.5 bg-[var(--vellum-cta-foreground)]/20 hover:bg-[var(--vellum-cta-foreground)]/30 hover:text-[var(--vellum-cta-foreground)] text-[var(--vellum-cta-foreground)] rounded text-xs font-bold transition-colors"
+              className="h-auto flex items-center gap-1 px-2 py-0.5 bg-[var(--um-cta-foreground)]/20 hover:bg-[var(--um-cta-foreground)]/30 hover:text-[var(--um-cta-foreground)] text-[var(--um-cta-foreground)] rounded text-xs font-bold transition-colors"
             >
               <RotateCcw className="w-3 h-3" />
               <span>{t("webmail_next.undo_send")}</span>
@@ -1328,7 +1336,7 @@ export function WebmailComposeDock({
                   ? handleScheduleAt(timedRetry.current)
                   : handleSend())
               }
-              className="h-auto flex items-center gap-1 px-2 py-0.5 bg-[var(--vellum-cta-foreground)]/20 hover:bg-[var(--vellum-cta-foreground)]/30 hover:text-[var(--vellum-cta-foreground)] text-[var(--vellum-cta-foreground)] rounded text-xs font-bold transition-colors"
+              className="h-auto flex items-center gap-1 px-2 py-0.5 bg-[var(--um-cta-foreground)]/20 hover:bg-[var(--um-cta-foreground)]/30 hover:text-[var(--um-cta-foreground)] text-[var(--um-cta-foreground)] rounded text-xs font-bold transition-colors"
             >
               <RotateCcw className="w-3 h-3" />
               <span>{t("webmail_next.send_retry")}</span>

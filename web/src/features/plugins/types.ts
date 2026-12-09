@@ -50,6 +50,9 @@ export interface ExtendedPluginManifest extends PluginManifest {
 export interface ExtendedPluginRecord extends Omit<PluginRecord, "manifest"> {
   manifest?: ExtendedPluginManifest;
   install_source?: string;
+  esm_authorized?: boolean;
+  esm_authorized_publisher?: string;
+  esm_authorized_at?: string;
 }
 
 export interface UpgradePreflightReport {

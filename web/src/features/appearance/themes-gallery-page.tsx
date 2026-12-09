@@ -143,8 +143,8 @@ function getCardSwatch(themeId: string): {
   }
   const palettes = [
     {
-      bg: "var(--vellum-ground)",
-      sidebar: "var(--vellum-surface-muted)",
+      bg: "var(--um-ground)",
+      sidebar: "var(--um-surface-muted)",
       accent: "var(--brand-primary)",
     },
     {
@@ -1025,7 +1025,8 @@ export function ThemesGalleryPage() {
               </label>
               <p className="text-xs text-muted-foreground">
                 {t("appearance.gallery.upload_drop_hint", {
-                  defaultValue: "拖拽 .urtheme 文件到此处，或点击下方选择文件。",
+                  defaultValue:
+                    "拖拽 .urtheme 文件到此处，或点击下方选择文件。",
                 })}
               </p>
               <Input
@@ -1188,8 +1189,7 @@ export function ThemesGalleryPage() {
             </DialogTitle>
             <DialogDescription>
               {t("appearance.gallery.delete_dialog_desc", {
-                defaultValue:
-                  "确定要删除主题 {{name}} 吗？此操作无法撤销。",
+                defaultValue: "确定要删除主题 {{name}} 吗？此操作无法撤销。",
                 name: deleteTarget
                   ? getThemeName(deleteTarget, t, i18n?.language ?? "en")
                   : "",

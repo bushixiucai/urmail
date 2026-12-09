@@ -60,7 +60,7 @@ export function WebmailAppRail({
     <>
       <aside
         data-testid="webmail-app-rail"
-        className="max-md:hidden w-12 shrink-0 border-r border-[var(--vellum-border)] bg-[var(--vellum-ground)] flex flex-col items-center justify-between py-2.5 select-none"
+        className="max-md:hidden w-12 shrink-0 border-r border-[var(--um-border)] bg-[var(--um-ground)] flex flex-col items-center justify-between py-2.5 select-none"
       >
         <div className="flex flex-col items-center gap-1.5">
           {items.map((item) => {
@@ -77,8 +77,8 @@ export function WebmailAppRail({
                 aria-current={active ? "page" : undefined}
                 className={
                   active
-                    ? "w-9 h-9 rounded-md flex items-center justify-center bg-[var(--vellum-surface)] border border-[var(--vellum-border-strong)] text-[var(--vellum-ink)] shadow-sm transition-colors"
-                    : "w-9 h-9 rounded-md flex items-center justify-center text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] transition-colors"
+                    ? "w-9 h-9 rounded-md flex items-center justify-center bg-[var(--um-surface)] border border-[var(--um-border-strong)] text-[var(--um-ink)] shadow-sm transition-colors"
+                    : "w-9 h-9 rounded-md flex items-center justify-center text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors"
                 }
               >
                 <Icon className="w-[18px] h-[18px]" />
@@ -95,7 +95,7 @@ export function WebmailAppRail({
               onClick={() => window.location.assign("/console/")}
               title={t("account_menu.admin_console", "Admin Console")}
               aria-label={t("account_menu.admin_console", "Admin Console")}
-              className="w-9 h-9 rounded-md flex items-center justify-center text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] transition-colors"
+              className="w-9 h-9 rounded-md flex items-center justify-center text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors"
             >
               <Building2 className="w-[18px] h-[18px]" />
             </button>
@@ -109,7 +109,7 @@ export function WebmailAppRail({
               }
               title={t("nav.monitoring", "System Monitoring")}
               aria-label={t("nav.monitoring", "System Monitoring")}
-              className="w-9 h-9 rounded-md flex items-center justify-center text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] transition-colors"
+              className="w-9 h-9 rounded-md flex items-center justify-center text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors"
             >
               <Activity className="w-[18px] h-[18px]" />
             </button>
@@ -121,7 +121,7 @@ export function WebmailAppRail({
               onClick={onOpenHelp}
               title={t("webmail_next.client_guides", "Client Guides")}
               aria-label={t("webmail_next.client_guides", "Client Guides")}
-              className="w-9 h-9 rounded-md flex items-center justify-center text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] transition-colors"
+              className="w-9 h-9 rounded-md flex items-center justify-center text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors"
             >
               <HelpCircle className="w-[18px] h-[18px]" />
             </button>
@@ -132,7 +132,7 @@ export function WebmailAppRail({
             onClick={onOpenSettings}
             title={t("webmail_next.settings", "Settings")}
             aria-label={t("webmail_next.settings", "Settings")}
-            className="w-9 h-9 rounded-md flex items-center justify-center text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] transition-colors"
+            className="w-9 h-9 rounded-md flex items-center justify-center text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors"
           >
             <Settings className="w-[18px] h-[18px]" />
           </button>
@@ -142,11 +142,11 @@ export function WebmailAppRail({
             onClick={onLogout}
             title={t("webmail_next.logout", "Sign out")}
             aria-label={t("webmail_next.logout", "Sign out")}
-            className="w-9 h-9 rounded-md flex items-center justify-center text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-danger-fill-soft)] hover:text-[var(--vellum-danger-text)] transition-colors"
+            className="w-9 h-9 rounded-md flex items-center justify-center text-[var(--um-ink-secondary)] hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-text)] transition-colors"
           >
             <LogOut className="w-[18px] h-[18px]" />
           </button>
-          <div className="pt-1 border-t border-[var(--vellum-border)]">
+          <div className="pt-1 border-t border-[var(--um-border)]">
             <AccountMenu
               compact
               currentSurface="webmail"
@@ -159,7 +159,7 @@ export function WebmailAppRail({
       {/* Mobile bottom navigation bar (< 768px) */}
       <nav
         data-testid="webmail-mobile-bottom-nav"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-12 border-t border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center justify-around px-2"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-12 border-t border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-around px-2"
       >
         {items.map((item) => {
           const Icon = item.icon;
@@ -171,8 +171,8 @@ export function WebmailAppRail({
               onClick={() => onSelectModule(item.id)}
               className={
                 active
-                  ? "flex flex-col items-center justify-center gap-0.5 px-3 py-1 text-[11px] font-medium text-[var(--vellum-ink)]"
-                  : "flex flex-col items-center justify-center gap-0.5 px-3 py-1 text-[11px] text-[var(--vellum-ink-secondary)]"
+                  ? "flex flex-col items-center justify-center gap-0.5 px-3 py-1 text-[11px] font-medium text-[var(--um-ink)]"
+                  : "flex flex-col items-center justify-center gap-0.5 px-3 py-1 text-[11px] text-[var(--um-ink-secondary)]"
               }
             >
               <Icon className="w-4 h-4" />
@@ -183,7 +183,7 @@ export function WebmailAppRail({
         <button
           type="button"
           onClick={onOpenSettings}
-          className="flex flex-col items-center justify-center gap-0.5 px-3 py-1 text-[11px] text-[var(--vellum-ink-secondary)]"
+          className="flex flex-col items-center justify-center gap-0.5 px-3 py-1 text-[11px] text-[var(--um-ink-secondary)]"
         >
           <Settings className="w-4 h-4" />
           <span>{t("webmail_next.settings", "Settings")}</span>

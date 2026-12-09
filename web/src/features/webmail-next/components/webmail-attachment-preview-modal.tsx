@@ -110,9 +110,9 @@ export function WebmailAttachmentPreviewModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-4xl max-h-[88vh] rounded-xl border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] flex flex-col overflow-hidden shadow-2xl">
-        <div className="h-12 px-4 border-b border-[var(--vellum-border)] flex items-center justify-between gap-3 shrink-0">
-          <span className="text-xs font-semibold text-[var(--vellum-ink)] truncate">
+      <div className="w-full max-w-4xl max-h-[88vh] rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-surface)] flex flex-col overflow-hidden shadow-2xl">
+        <div className="h-12 px-4 border-b border-[var(--um-border)] flex items-center justify-between gap-3 shrink-0">
+          <span className="text-xs font-semibold text-[var(--um-ink)] truncate">
             {attachment.filename}
           </span>
           <div className="flex items-center gap-2 shrink-0">
@@ -127,7 +127,7 @@ export function WebmailAttachmentPreviewModal({
                   uidValidity,
                 )
               }
-              className="h-7 px-2.5 rounded border border-[var(--vellum-border-strong)] text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)] flex items-center gap-1.5"
+              className="h-7 px-2.5 rounded border border-[var(--um-border-strong)] text-xs text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)] flex items-center gap-1.5"
             >
               <Download className="w-3.5 h-3.5" />
               <span>{t("common.download", "Download")}</span>
@@ -135,7 +135,7 @@ export function WebmailAttachmentPreviewModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface-muted)]"
+              className="p-1.5 rounded text-[var(--um-ink-secondary)] hover:bg-[var(--um-surface-muted)]"
               aria-label={t("common.close", "Close")}
             >
               <X className="w-4 h-4" />
@@ -143,14 +143,12 @@ export function WebmailAttachmentPreviewModal({
           </div>
         </div>
 
-        <div className="flex-1 overflow-auto p-4 flex items-center justify-center bg-[var(--vellum-ground)] min-h-[240px]">
+        <div className="flex-1 overflow-auto p-4 flex items-center justify-center bg-[var(--um-ground)] min-h-[240px]">
           {loading && (
-            <Loader2 className="w-6 h-6 animate-spin text-[var(--vellum-ink-secondary)]" />
+            <Loader2 className="w-6 h-6 animate-spin text-[var(--um-ink-secondary)]" />
           )}
           {error && (
-            <div className="text-xs text-[var(--vellum-danger-text)]">
-              {error}
-            </div>
+            <div className="text-xs text-[var(--um-danger-text)]">{error}</div>
           )}
           {!loading && !error && ct.startsWith("image/") && objectUrl && (
             <img
@@ -163,14 +161,14 @@ export function WebmailAttachmentPreviewModal({
             <iframe
               title={attachment.filename}
               src={objectUrl}
-              className="w-full h-[72vh] rounded border border-[var(--vellum-border)] bg-[var(--vellum-surface)]"
+              className="w-full h-[72vh] rounded border border-[var(--um-border)] bg-[var(--um-surface)]"
             />
           )}
           {!loading &&
             !error &&
             ct.startsWith("text/") &&
             textContent != null && (
-              <pre className="w-full max-h-[72vh] overflow-auto p-3 rounded border border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-xs text-[var(--vellum-ink)] whitespace-pre-wrap break-words font-mono">
+              <pre className="w-full max-h-[72vh] overflow-auto p-3 rounded border border-[var(--um-border)] bg-[var(--um-surface)] text-xs text-[var(--um-ink)] whitespace-pre-wrap break-words font-mono">
                 {textContent}
               </pre>
             )}

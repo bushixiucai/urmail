@@ -98,7 +98,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const [admin, setAdmin] = useState<AdminAccess | null>(null);
   const [mailbox, setMailbox] = useState<MailboxInfo | null>(null);
-  const [needsMailboxBinding, setNeedsMailboxBinding] = useState<boolean>(false);
+  const [needsMailboxBinding, setNeedsMailboxBinding] =
+    useState<boolean>(false);
   const authEpochRef = useRef(0);
   const lastRefreshAtRef = useRef(0);
 

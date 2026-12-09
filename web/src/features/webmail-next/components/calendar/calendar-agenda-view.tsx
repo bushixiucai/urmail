@@ -107,19 +107,19 @@ export function CalendarAgendaView({
     return (
       <div
         data-testid="calendar-agenda-view"
-        className="flex flex-1 flex-col items-center justify-center gap-3 bg-[var(--vellum-ground)] p-8 text-center"
+        className="flex flex-1 flex-col items-center justify-center gap-3 bg-[var(--um-ground)] p-8 text-center"
       >
-        <span className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] text-[var(--vellum-ai-accent-strong)]">
+        <span className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--um-border)] bg-[var(--um-surface-muted)] text-[var(--um-ai-accent-strong)]">
           <Calendar className="h-5 w-5" />
         </span>
-        <p className="max-w-sm text-sm text-[var(--vellum-ink-secondary)]">
+        <p className="max-w-sm text-sm text-[var(--um-ink-secondary)]">
           {t("people.events_empty")}
         </p>
         <Button
           type="button"
           size="sm"
           onClick={onCreateNew}
-          className="bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
+          className="bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
         >
           <Plus className="mr-1.5 h-3.5 w-3.5" />
           {t("webmail_next.calendar_new_event")}
@@ -131,25 +131,25 @@ export function CalendarAgendaView({
   return (
     <div
       data-testid="calendar-agenda-view"
-      className="flex-1 overflow-y-auto bg-[var(--vellum-ground)] p-4 sm:p-6"
+      className="flex-1 overflow-y-auto bg-[var(--um-ground)] p-4 sm:p-6"
     >
       <div className="mx-auto max-w-4xl space-y-6">
         {grouped.map((group) => {
           const isToday = isSameLocalDay(group.date, today);
           return (
             <section key={group.dateKey} className="space-y-2">
-              <header className="flex items-center gap-2 border-b border-[var(--vellum-border)] pb-1.5">
+              <header className="flex items-center gap-2 border-b border-[var(--um-border)] pb-1.5">
                 {isToday && (
-                  <span className="rounded-full bg-[var(--vellum-ai-accent-strong)] px-2 py-0.5 text-[11px] font-semibold text-white">
+                  <span className="rounded-full bg-[var(--um-ai-accent-strong)] px-2 py-0.5 text-[11px] font-semibold text-white">
                     {t("webmail_next.calendar_today")}
                   </span>
                 )}
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--vellum-ink-secondary)]">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--um-ink-secondary)]">
                   {formatDateHeader(group.date)}
                 </h3>
               </header>
 
-              <ul className="divide-y divide-[var(--vellum-border)] rounded-xl border border-[var(--vellum-border)] bg-[var(--vellum-surface)]">
+              <ul className="divide-y divide-[var(--um-border)] rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)]">
                 {group.items.map((occ) => {
                   const calName = calendarsById.get(occ.calendarId)?.name;
                   const attendeeCount = occ.event.attendees?.length ?? 0;
@@ -157,7 +157,7 @@ export function CalendarAgendaView({
                     <li
                       key={occ.key}
                       data-testid={`agenda-event-${occ.event.id}`}
-                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--vellum-row-hover)] transition-colors"
+                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--um-row-hover)] transition-colors"
                     >
                       <div
                         role="button"
@@ -181,30 +181,30 @@ export function CalendarAgendaView({
                         />
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-xs text-[var(--vellum-ink-secondary)]">
+                            <span className="font-mono text-xs text-[var(--um-ink-secondary)]">
                               {formatTimeSpan(occ)}
                             </span>
                             {calName && (
-                              <span className="rounded-full border border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--vellum-ink-secondary)]">
+                              <span className="rounded-full border border-[var(--um-border)] bg-[var(--um-surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--um-ink-secondary)]">
                                 {calName}
                               </span>
                             )}
                             {occ.isRecurring && (
                               <span
                                 title={occ.event.rrule}
-                                className="inline-flex items-center text-[var(--vellum-ink-secondary)]"
+                                className="inline-flex items-center text-[var(--um-ink-secondary)]"
                               >
                                 <Repeat className="h-3.5 w-3.5" />
                               </span>
                             )}
                           </div>
 
-                          <p className="break-words text-sm font-semibold text-[var(--vellum-ink)]">
+                          <p className="break-words text-sm font-semibold text-[var(--um-ink)]">
                             {occ.summary}
                           </p>
 
                           {(occ.location || attendeeCount > 0) && (
-                            <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--vellum-ink-secondary)]">
+                            <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--um-ink-secondary)]">
                               {occ.location && (
                                 <span className="inline-flex items-center gap-1">
                                   <MapPin className="h-3.5 w-3.5 shrink-0" />
@@ -231,7 +231,7 @@ export function CalendarAgendaView({
                           onClick={() =>
                             (onEditOccurrence ?? onSelectOccurrence)(occ)
                           }
-                          className="h-8 px-2 text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
+                          className="h-8 px-2 text-xs text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
@@ -243,7 +243,7 @@ export function CalendarAgendaView({
                           onClick={() =>
                             onExportEvent(occ.event.id, occ.summary)
                           }
-                          className="h-8 px-2 text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
+                          className="h-8 px-2 text-xs text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
                         >
                           <Download className="h-3.5 w-3.5" />
                         </Button>
@@ -253,7 +253,7 @@ export function CalendarAgendaView({
                           variant="ghost"
                           aria-label={t("action.delete")}
                           onClick={() => onDeleteOccurrence(occ)}
-                          className="h-8 px-2 text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-danger-fill-soft)] hover:text-[var(--vellum-danger-strong)]"
+                          className="h-8 px-2 text-xs text-[var(--um-ink-secondary)] hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-strong)]"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>

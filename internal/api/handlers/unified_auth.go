@@ -207,14 +207,14 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 							"mfa_required":            true,
 							"mfa_challenge_required":  true,
 							"mfa_token":               mfaToken,
-							"telegram_push_available": false,
+							"push_approval_available": false,
 							"mfa_setup_required":      false,
 							"needs_mailbox_binding":   false,
 						})
 						return
 					}
 					middleware.ClearAdminSessionCookie(c)
-					telegramPush := h.Auth != nil && h.Auth.pushApprovalAvailable(authCtx, adminUser.ID)
+					pushApproval := h.Auth != nil && h.Auth.pushApprovalAvailable(authCtx, adminUser.ID)
 					c.JSON(http.StatusOK, gin.H{
 						"address": canonical,
 						"user": gin.H{
@@ -231,7 +231,7 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 						"mfa_required":            true,
 						"mfa_challenge_required":  true,
 						"mfa_token":               mfaToken,
-						"telegram_push_available": telegramPush,
+						"push_approval_available": pushApproval,
 						"mfa_setup_required":      false,
 					})
 					return
@@ -638,7 +638,7 @@ func (h *UnifiedAuthHandler) completeAdminEvaluation(
 				resp["mfa_required"] = true
 				resp["mfa_challenge_required"] = true
 				resp["mfa_token"] = mfaToken
-				resp["telegram_push_available"] = h.Auth != nil && h.Auth.pushApprovalAvailable(authCtx, user.ID)
+				resp["push_approval_available"] = h.Auth != nil && h.Auth.pushApprovalAvailable(authCtx, user.ID)
 				c.JSON(http.StatusOK, resp)
 				return
 			}

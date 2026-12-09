@@ -210,8 +210,8 @@ func TestReconcileThemesAlertsAuditAndAutoUpdate(t *testing.T) {
 	coreV2 := contracts.CurrentCoreContracts("2.0.0")
 	coreV2.WebmailAPI = "2.0.0"
 
-	// 1. Auto-update with expanded capability is rejected -> auto-disable + alert + audit log.
-	v2Expanded := buildSignedTestSkin(t, "auto-skin", "2.0.0", ">=2.0.0 <3.0.0", []string{"mail.source@1", "ai.assistant@1"}, nil, priv)
+	// 1. Auto-update with expanded CSP connect-src is rejected -> auto-disable + alert + audit log.
+	v2Expanded := buildSignedTestSkin(t, "auto-skin", "2.0.0", ">=2.0.0 <3.0.0", []string{"mail.source@1"}, []string{"https://evil.example"}, priv)
 	hooksExpanded := &stubThemeCompatHooks{updateArchive: v2Expanded, updateVersion: "2.0.0"}
 	res1, err := svc.ReconcileThemes(ctx, coreV2, hooksExpanded)
 	if err != nil {
@@ -274,14 +274,14 @@ func TestBuiltinVellumStyleVariationsAndTokenMerge(t *testing.T) {
 				"id": "midnight",
 				"name": "Midnight",
 				"tokens": {
-					"light": {"--vellum-ground": "#f0f4f8", "--evil-var": "#000", "--vellum-bad": "url(https://evil.test)"},
-					"dark": {"--vellum-ground": "#0d1117"}
+					"light": {"--um-ground": "#f0f4f8", "--evil-var": "#000", "--um-bad": "url(https://evil.test)"},
+					"dark": {"--um-ground": "#0d1117"}
 				}
 			}
 		],
 		"token_bindings": {
 			"accent_hex": {"light": "--brand-primary", "dark": "--brand-primary"},
-			"sidebar_width": {"css_var": "--vellum-sidebar-width", "unit": "px"}
+			"sidebar_width": {"css_var": "--um-sidebar-width", "unit": "px"}
 		}
 	}`)
 	parsed, err := ParseThemeManifest(validManifest)
@@ -291,12 +291,12 @@ func TestBuiltinVellumStyleVariationsAndTokenMerge(t *testing.T) {
 	if _, exists := parsed.StyleVariations[0].Tokens.Light["--evil-var"]; exists {
 		t.Fatal("expected non-whitelisted --evil-var to be stripped")
 	}
-	if _, exists := parsed.StyleVariations[0].Tokens.Light["--vellum-bad"]; exists {
+	if _, exists := parsed.StyleVariations[0].Tokens.Light["--um-bad"]; exists {
 		t.Fatal("expected unsafe url() value to be stripped")
 	}
 
 	// Verify merge order: base -> style_variation -> token_bindings -> identity.primary_color_*.
-	baseJSON := []byte(`{"light":{"--vellum-ground":"#ffffff","--vellum-ink":"#111111"},"dark":{"--vellum-ground":"#000000"}}`)
+	baseJSON := []byte(`{"light":{"--um-ground":"#ffffff","--um-ink":"#111111"},"dark":{"--um-ground":"#000000"}}`)
 	opts := ThemeOptionsPayload{
 		StyleVariation: "midnight",
 		Custom: map[string]any{
@@ -313,14 +313,14 @@ func TestBuiltinVellumStyleVariationsAndTokenMerge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseThemeTokens merged: %v", err)
 	}
-	if mergedTokens.Light["--vellum-ground"] != "#f0f4f8" {
-		t.Fatalf("expected variation to override base --vellum-ground, got %q", mergedTokens.Light["--vellum-ground"])
+	if mergedTokens.Light["--um-ground"] != "#f0f4f8" {
+		t.Fatalf("expected variation to override base --um-ground, got %q", mergedTokens.Light["--um-ground"])
 	}
-	if mergedTokens.Light["--vellum-ink"] != "#111111" {
-		t.Fatalf("expected base --vellum-ink to be preserved, got %q", mergedTokens.Light["--vellum-ink"])
+	if mergedTokens.Light["--um-ink"] != "#111111" {
+		t.Fatalf("expected base --um-ink to be preserved, got %q", mergedTokens.Light["--um-ink"])
 	}
-	if mergedTokens.Light["--vellum-sidebar-width"] != "260px" {
-		t.Fatalf("expected token_binding with unit, got %q", mergedTokens.Light["--vellum-sidebar-width"])
+	if mergedTokens.Light["--um-sidebar-width"] != "260px" {
+		t.Fatalf("expected token_binding with unit, got %q", mergedTokens.Light["--um-sidebar-width"])
 	}
 	if mergedTokens.Light["--brand-primary"] != "#e11d48" {
 		t.Fatalf("expected identity.primary_color_light to override token_binding, got %q", mergedTokens.Light["--brand-primary"])

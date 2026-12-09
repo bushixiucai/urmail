@@ -81,7 +81,9 @@ describe("PluginDetailPage", () => {
 
   it("renders plugin name, 5-tab navigation, and JsonSchemaForm for :pluginId route", async () => {
     const { container } = render(
-      <MemoryRouter initialEntries={["/console/plugins/external-mail?tab=settings"]}>
+      <MemoryRouter
+        initialEntries={["/console/plugins/external-mail?tab=settings"]}
+      >
         <Routes>
           <Route
             path="/console/plugins/:pluginId"
@@ -92,7 +94,9 @@ describe("PluginDetailPage", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "External Mail" })).toBeTruthy();
+      expect(
+        screen.getByRole("heading", { name: "External Mail" }),
+      ).toBeTruthy();
     });
 
     expect(screen.getByRole("tab", { name: "Overview" })).toBeTruthy();

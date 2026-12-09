@@ -3,7 +3,15 @@ import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ColumnDef, type RowSelectionState } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
-import { HardDrive, KeyRound, ListChecks, Mail, Plus, Power, Trash2 } from "lucide-react";
+import {
+  HardDrive,
+  KeyRound,
+  ListChecks,
+  Mail,
+  Plus,
+  Power,
+  Trash2,
+} from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import { useOptionalConsoleDomain } from "@/app/console-context";
 import { request } from "@/lib/api/client";

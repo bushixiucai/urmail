@@ -142,11 +142,7 @@ export interface DeclarativeWidgetPayload {
   badge?: string;
   badge_key?: string;
   badge_variant?:
-    | "default"
-    | "secondary"
-    | "destructive"
-    | "outline"
-    | "success";
+    "default" | "secondary" | "destructive" | "outline" | "success";
   action_route?: string;
   action_label?: string;
   action_label_key?: string;
@@ -220,7 +216,10 @@ export interface ResolvedHomeWidget extends WorkspaceHomeWidgetManifest {
 
 function useMasonryColumns(): number {
   const getCols = () => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
       return 3;
     }
     if (window.matchMedia("(min-width: 1024px)").matches) return 3;
@@ -231,7 +230,10 @@ function useMasonryColumns(): number {
   const [cols, setCols] = useState<number>(getCols);
 
   useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
       return;
     }
     const lg = window.matchMedia("(min-width: 1024px)");
@@ -265,8 +267,8 @@ function getSchemaProperties(
   if (!schema || typeof schema !== "object") return [];
   const props = schema.properties;
   if (!props || typeof props !== "object") return [];
-  return Object.entries(props as Record<string, unknown>).filter(
-    ([, val]) => Boolean(val && typeof val === "object"),
+  return Object.entries(props as Record<string, unknown>).filter(([, val]) =>
+    Boolean(val && typeof val === "object"),
   ) as Array<[string, SchemaPropertyDef]>;
 }
 
@@ -366,18 +368,12 @@ function DeclarativeWidgetCard({
   );
   const actionRoute = normalizeSafeRoute(data?.action_route);
   const actionLabel =
-    resolveI18nText(
-      t,
-      data?.action_label_key,
-      undefined,
-      data?.action_label,
-    ) ?? t("workspace.home.view_all");
+    resolveI18nText(t, data?.action_label_key, undefined, data?.action_label) ??
+    t("workspace.home.view_all");
   const items = Array.isArray(data?.items) ? data.items : [];
   const actions = Array.isArray(data?.actions) ? data.actions : [];
   const showEmpty =
-    Boolean(data?.empty) &&
-    items.length === 0 &&
-    displayValue === undefined;
+    Boolean(data?.empty) && items.length === 0 && displayValue === undefined;
 
   if (widget.slot === "kpi") {
     const kpiBody = (
@@ -886,8 +882,10 @@ function WidgetConfigForm({
   );
 }
 
-interface DeclaredWidgetMeta
-  extends Omit<ResolvedHomeWidget, "enabled" | "order" | "size" | "config"> {
+interface DeclaredWidgetMeta extends Omit<
+  ResolvedHomeWidget,
+  "enabled" | "order" | "size" | "config"
+> {
   default_size: HomeWidgetSize;
   default_enabled_val: boolean;
   default_config: Record<string, unknown>;
@@ -1099,9 +1097,7 @@ export function WorkspaceHomeWidgets({
 
     for (const item of rawPlugins) {
       const app = appById.get(item.plugin_id);
-      const pluginName = app
-        ? getLocalizedAppName(app, t)
-        : item.plugin_id;
+      const pluginName = app ? getLocalizedAppName(app, t) : item.plugin_id;
       const consentRequired = Boolean(item.consent_required);
       const granted =
         typeof item.granted === "boolean" ? item.granted : !consentRequired;
@@ -1172,16 +1168,18 @@ export function WorkspaceHomeWidgets({
       ),
     onMutate: async (nextPrefs) => {
       await queryClient.cancelQueries({ queryKey: prefsQueryKey });
-      const prev = queryClient.getQueryData<AppearancePrefsResponse>(
+      const prev =
+        queryClient.getQueryData<AppearancePrefsResponse>(prefsQueryKey);
+      queryClient.setQueryData<AppearancePrefsResponse>(
         prefsQueryKey,
+        (old) => ({
+          ...old,
+          preferences: {
+            ...old?.preferences,
+            home_widgets: nextPrefs,
+          },
+        }),
       );
-      queryClient.setQueryData<AppearancePrefsResponse>(prefsQueryKey, (old) => ({
-        ...old,
-        preferences: {
-          ...old?.preferences,
-          home_widgets: nextPrefs,
-        },
-      }));
       return { prev };
     },
     onError: (_err, _vars, ctx) => {
@@ -1304,10 +1302,7 @@ export function WorkspaceHomeWidgets({
     setActiveDragId(String(event.active.id));
   };
 
-  const handleZoneDragEnd = (
-    zone: "kpi" | "overview",
-    event: DragEndEvent,
-  ) => {
+  const handleZoneDragEnd = (zone: "kpi" | "overview", event: DragEndEvent) => {
     setActiveDragId(null);
     const { active, over } = event;
     if (!over || active.id === over.id) return;
@@ -1332,10 +1327,7 @@ export function WorkspaceHomeWidgets({
   const renderWidgetBody = (widget: ResolvedHomeWidget) => {
     if (widget.is_core && widget.core_def) {
       return (
-        <div
-          data-testid={`home-widget-${widget.pref_id}`}
-          className="min-w-0"
-        >
+        <div data-testid={`home-widget-${widget.pref_id}`} className="min-w-0">
           {widget.core_def.render({
             size: widget.size,
             config: widget.config,
@@ -1755,7 +1747,8 @@ export function WorkspaceHomeWidgets({
             {activeDragWidget && activeDragWidget.slot !== "kpi" ? (
               <Card className="w-72 border-primary/50 bg-card/95 shadow-xl ring-2 ring-primary/20">
                 <CardHeader className="flex flex-row items-center gap-2 space-y-0 py-3">
-                  {activeDragWidget.is_core && activeDragWidget.core_def?.icon ? (
+                  {activeDragWidget.is_core &&
+                  activeDragWidget.core_def?.icon ? (
                     <span className="shrink-0 text-primary">
                       {activeDragWidget.core_def.icon}
                     </span>

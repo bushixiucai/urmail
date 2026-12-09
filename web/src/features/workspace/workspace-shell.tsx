@@ -99,7 +99,6 @@ import {
   applyThemeBootstrapTokens,
   type ThemeBootstrapIdentity,
   type ThemeBootstrapOptions,
-  type ThemeExtensionLayout,
   type ThemeUserChoice,
 } from "@/features/webmail-next/theme-tokens";
 import type { UserAppearanceSyncPayload } from "@/features/webmail-next/use-webmail-preferences";
@@ -107,7 +106,9 @@ import type {
   WorkspaceCommandActionManifest,
   WorkspaceHomeWidgetManifest,
 } from "@/features/workspace/apps/workspace-apps-page";
-import { PluginSlotHost } from "@/features/webmail-next/extensions/plugin-slot-host";
+import { loadTextdomain } from "@urmail/i18n";
+import { loadWorkspaceExtensions, resolveTemplate } from "@urmail/sdk";
+import { Region } from "@urmail/ui";
 
 export interface WorkspaceThemeUISlotAction {
   type?: string;
@@ -157,15 +158,13 @@ export interface ThemeBootstrapPreview {
   theme_id?: string;
 }
 
-export interface WorkspaceHomeWidgetBootstrapItem
-  extends WorkspaceHomeWidgetManifest {
+export interface WorkspaceHomeWidgetBootstrapItem extends WorkspaceHomeWidgetManifest {
   plugin_id: string;
   granted?: boolean;
   consent_required?: boolean;
 }
 
-export interface WorkspaceCommandActionBootstrapItem
-  extends WorkspaceCommandActionManifest {
+export interface WorkspaceCommandActionBootstrapItem extends WorkspaceCommandActionManifest {
   plugin_id: string;
   granted?: boolean;
   consent_required?: boolean;
@@ -188,7 +187,6 @@ interface PluginRuntimeResponse {
 
 export interface WorkspaceThemeContextValue {
   themeOptions?: ThemeBootstrapOptions;
-  extensionLayout?: ThemeExtensionLayout;
   themeIdentity?: ThemeBootstrapIdentity;
   themeStylesheets?: string[];
   themePreview?: ThemeBootstrapPreview;
@@ -397,7 +395,7 @@ function userInitials(email: string, displayName?: string): string {
   return source.slice(0, 2).toUpperCase();
 }
 
-export function WorkspaceShell() {
+function WorkspaceShellDefault() {
   const { t, i18n } = useTranslation();
   const { locale, setLocale } = useI18nLocale();
   const auth = useOptionalAuth();
@@ -451,7 +449,7 @@ export function WorkspaceShell() {
     readStoredHiddenCoreApps(),
   );
   const userEditedHiddenCoreRef = useRef(false);
-  const loadedPluginI18nRef = useRef<Set<string>>(new Set());
+  const loadedExtensionsRef = useRef<string[]>([]);
 
   const mainRef = useRef<HTMLElement>(null);
 
@@ -672,7 +670,10 @@ export function WorkspaceShell() {
         );
         if (!userToggledSidebarRef.current) {
           const serverSidebarMode = data.user_preferences?.sidebar_mode;
-          if (serverSidebarMode === "rail" || serverSidebarMode === "expanded") {
+          if (
+            serverSidebarMode === "rail" ||
+            serverSidebarMode === "expanded"
+          ) {
             setSidebarMode(serverSidebarMode);
             writeStorageValue(SIDEBAR_MODE_STORAGE_KEY, serverSidebarMode);
           } else if (!readStoredSidebarMode()) {
@@ -686,7 +687,8 @@ export function WorkspaceShell() {
           Array.isArray(data.user_preferences?.pinned_apps)
         ) {
           const serverPinned = data.user_preferences.pinned_apps.filter(
-            (id): id is string => typeof id === "string" && id.trim().length > 0,
+            (id): id is string =>
+              typeof id === "string" && id.trim().length > 0,
           );
           setPinnedAppIds(serverPinned);
           writeStorageValue(
@@ -699,7 +701,8 @@ export function WorkspaceShell() {
           Array.isArray(data.user_preferences?.hidden_core_apps)
         ) {
           const serverHidden = data.user_preferences.hidden_core_apps.filter(
-            (id): id is string => typeof id === "string" && id.trim().length > 0,
+            (id): id is string =>
+              typeof id === "string" && id.trim().length > 0,
           );
           setHiddenCoreApps(serverHidden);
           writeStorageValue(
@@ -750,7 +753,9 @@ export function WorkspaceShell() {
           Array.isArray(data.home_widgets) ? data.home_widgets : undefined,
         );
         setCommandActions(
-          Array.isArray(data.command_actions) ? data.command_actions : undefined,
+          Array.isArray(data.command_actions)
+            ? data.command_actions
+            : undefined,
         );
         setCapabilities(
           data.capabilities && typeof data.capabilities === "object"
@@ -769,63 +774,53 @@ export function WorkspaceShell() {
   }, [bootstrapReloadNonce]);
 
   useEffect(() => {
-    if (!i18n) return;
-    const locale = (i18n.language || "en").trim() || "en";
-    const ids = new Set<string>();
-    if (capabilities) {
-      for (const list of Object.values(capabilities)) {
-        if (Array.isArray(list)) {
-          for (const id of list) {
-            if (typeof id === "string" && id.trim()) ids.add(id.trim());
-          }
-        }
-      }
-    }
-    if (uiSlots) {
-      for (const s of uiSlots) {
-        if (typeof s.plugin_id === "string" && s.plugin_id.trim()) {
-          ids.add(s.plugin_id.trim());
-        }
-      }
-    }
-    if (ids.size === 0 || typeof fetch !== "function") return;
     let cancelled = false;
-    const token = getMailboxToken();
-    const headers: Record<string, string> = { Accept: "application/json" };
-    if (token) headers.Authorization = `Bearer ${token}`;
-
-    for (const pluginId of ids) {
-      const cacheKey = `${pluginId}:${locale}`;
-      if (loadedPluginI18nRef.current.has(cacheKey)) continue;
-      loadedPluginI18nRef.current.add(cacheKey);
-      void fetch(
-        `/api/v1/mailbox/plugins/${encodeURIComponent(pluginId)}/i18n/${encodeURIComponent(locale)}`,
-        { method: "GET", credentials: "include", headers },
-      )
-        .then(async (res) => {
-          if (!res || !res.ok || cancelled) return;
-          const dict = (await res.json()) as Record<string, unknown> | null;
-          if (
-            cancelled ||
-            !dict ||
-            typeof dict !== "object" ||
-            Array.isArray(dict)
-          ) {
-            return;
-          }
-          if (typeof i18n.addResourceBundle === "function") {
-            i18n.addResourceBundle(locale, "translation", dict, true, false);
-          }
-        })
-        .catch(() => {
-          loadedPluginI18nRef.current.delete(cacheKey);
-        });
-    }
+    void loadWorkspaceExtensions({
+      pathname: location.pathname,
+      contextOptions: { locale },
+    })
+      .then((result) => {
+        if (cancelled || result.skipped) return;
+        loadedExtensionsRef.current = result.loaded;
+      })
+      .catch(() => {
+        // Extension loader failures are isolated per-extension.
+      });
 
     return () => {
       cancelled = true;
     };
-  }, [capabilities, uiSlots, i18n]);
+  }, [location.pathname, locale, bootstrapReloadNonce]);
+
+  useEffect(() => {
+    const textdomains = new Set<string>();
+    for (const ns of loadedExtensionsRef.current) {
+      if (ns) textdomains.add(ns);
+    }
+    if (capabilities) {
+      for (const list of Object.values(capabilities)) {
+        if (Array.isArray(list)) {
+          for (const id of list) {
+            if (typeof id === "string" && id.trim()) {
+              textdomains.add(`plugin:${id.trim()}`);
+            }
+          }
+        }
+      }
+    }
+    if (textdomains.size === 0) return;
+    let cancelled = false;
+    for (const domain of textdomains) {
+      void loadTextdomain(domain, locale).catch(() => {
+        if (!cancelled) {
+          // Non-fatal: extensions without locale bundles fall back to defaults.
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [capabilities, locale]);
 
   useEffect(() => {
     if (!themeCtx) return;
@@ -1158,21 +1153,9 @@ export function WorkspaceShell() {
     [hiddenCoreApps],
   );
 
-  const extensionLayout = useMemo<ThemeExtensionLayout>(
-    () => ({
-      mail_accounts_style:
-        themeOptions?.extension_layout?.mail_accounts_style ?? "tree",
-      ai_panel_position:
-        themeOptions?.extension_layout?.ai_panel_position ?? "sidebar",
-      banner_style: themeOptions?.extension_layout?.banner_style ?? "inline",
-    }),
-    [themeOptions?.extension_layout],
-  );
-
   const themeContextValue = useMemo<WorkspaceThemeContextValue>(
     () => ({
       themeOptions,
-      extensionLayout,
       themeIdentity,
       themeStylesheets,
       themePreview,
@@ -1188,7 +1171,6 @@ export function WorkspaceShell() {
     }),
     [
       themeOptions,
-      extensionLayout,
       themeIdentity,
       themeStylesheets,
       themePreview,
@@ -1218,9 +1200,6 @@ export function WorkspaceShell() {
         <div
           data-radius={themeOptions?.radius ?? "standard"}
           data-font-stack={themeOptions?.font_stack ?? "system"}
-          data-ext-mail-accounts={extensionLayout.mail_accounts_style ?? "tree"}
-          data-ext-ai-panel={extensionLayout.ai_panel_position ?? "sidebar"}
-          data-ext-banner-style={extensionLayout.banner_style ?? "inline"}
           className="vellum-shell flex h-dvh w-full flex-col md:flex-row overflow-hidden bg-background text-foreground"
         >
           <BrandAppearance brand={effectiveBrand} applyTitle={false} />
@@ -1230,7 +1209,9 @@ export function WorkspaceShell() {
             data-sidebar-mode={sidebarMode}
             className={[
               "hidden md:flex shrink-0 border-r border-border bg-muted/30 flex-col justify-between py-3 overflow-y-auto overflow-x-hidden select-none z-40 transition-[width] duration-200 ease-out",
-              isExpanded ? "w-[220px] items-stretch px-2" : "w-[68px] items-center px-1",
+              isExpanded
+                ? "w-[220px] items-stretch px-2"
+                : "w-[68px] items-center px-1",
             ].join(" ")}
           >
             <div
@@ -1316,7 +1297,8 @@ export function WorkspaceShell() {
                 const label = t(item.labelKey);
                 const isItemActive = isNavItemActive(item, location.pathname);
                 const showMailBadge = item.id === "mail" && unreadMailCount > 0;
-                const showTasksBadge = item.id === "tasks" && openTasksCount > 0;
+                const showTasksBadge =
+                  item.id === "tasks" && openTasksCount > 0;
 
                 if (isExpanded) {
                   return (
@@ -1364,17 +1346,17 @@ export function WorkspaceShell() {
                 return (
                   <Tooltip key={item.id}>
                     <TooltipTrigger asChild>
-                        <NavLink
-                          to={item.to}
-                          data-testid={`workspace-nav-${item.id}`}
-                          aria-label={label}
-                          className={[
-                            "relative flex w-full flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-[11px] leading-tight font-medium transition-colors",
-                            isItemActive
-                              ? "bg-accent text-accent-foreground shadow-sm"
-                              : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                          ].join(" ")}
-                        >
+                      <NavLink
+                        to={item.to}
+                        data-testid={`workspace-nav-${item.id}`}
+                        aria-label={label}
+                        className={[
+                          "relative flex w-full flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-[11px] leading-tight font-medium transition-colors",
+                          isItemActive
+                            ? "bg-accent text-accent-foreground shadow-sm"
+                            : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                        ].join(" ")}
+                      >
                         <Icon className="h-4 w-4 shrink-0" />
                         <span className="max-w-full truncate text-center">
                           {label}
@@ -1424,9 +1406,7 @@ export function WorkspaceShell() {
                             ref={managePinnedBtnRef}
                             type="button"
                             data-testid="workspace-manage-pinned-btn"
-                            onClick={() =>
-                              setManagePinnedOpen((prev) => !prev)
-                            }
+                            onClick={() => setManagePinnedOpen((prev) => !prev)}
                             aria-expanded={managePinnedOpen}
                             aria-label={t("workspace.nav.manage_pinned", {
                               defaultValue: "Manage Pinned",
@@ -1597,17 +1577,17 @@ export function WorkspaceShell() {
                     return (
                       <Tooltip key={app.plugin_id}>
                         <TooltipTrigger asChild>
-                        <NavLink
-                          to={appTo}
-                          data-testid={`workspace-pinned-app-${app.plugin_id}`}
-                          aria-label={appLabel}
-                          className={[
-                            "flex w-full flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-[10px] leading-tight font-medium transition-colors",
-                            isAppActive
-                              ? "bg-accent text-accent-foreground shadow-sm"
-                              : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                          ].join(" ")}
-                        >
+                          <NavLink
+                            to={appTo}
+                            data-testid={`workspace-pinned-app-${app.plugin_id}`}
+                            aria-label={appLabel}
+                            className={[
+                              "flex w-full flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-[10px] leading-tight font-medium transition-colors",
+                              isAppActive
+                                ? "bg-accent text-accent-foreground shadow-sm"
+                                : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                            ].join(" ")}
+                          >
                             <PluginIcon
                               name={appIcon}
                               className="h-4 w-4 shrink-0"
@@ -1624,10 +1604,14 @@ export function WorkspaceShell() {
                 </>
               )}
 
-              <PluginSlotHost
-                slot="workspace.sidebar.nav@1"
-                slots={dedupedSidebarSlots}
-                layout={sidebarMode}
+              <Region
+                name="workspace.shell.nav"
+                layout="vertical"
+                context={{
+                  sidebarMode,
+                  isExpanded,
+                  pathname: location.pathname,
+                }}
               />
             </div>
 
@@ -1637,6 +1621,15 @@ export function WorkspaceShell() {
                 isExpanded ? "items-stretch" : "items-center px-0.5",
               ].join(" ")}
             >
+              <Region
+                name="workspace.shell.sidebar.footer"
+                layout="vertical"
+                context={{
+                  sidebarMode,
+                  isExpanded,
+                  pathname: location.pathname,
+                }}
+              />
               {isExpanded ? (
                 <Link
                   to="/workspace/settings"
@@ -1650,7 +1643,9 @@ export function WorkspaceShell() {
                   ].join(" ")}
                 >
                   <Settings className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{t("workspace.nav.settings")}</span>
+                  <span className="truncate">
+                    {t("workspace.nav.settings")}
+                  </span>
                 </Link>
               ) : (
                 <Tooltip>
@@ -1719,7 +1714,10 @@ export function WorkspaceShell() {
               </div>
 
               <div className={isExpanded ? "mt-1" : "mt-1 flex justify-center"}>
-                <DropdownMenu open={userMenuOpen} onOpenChange={setUserMenuOpen}>
+                <DropdownMenu
+                  open={userMenuOpen}
+                  onOpenChange={setUserMenuOpen}
+                >
                   <DropdownMenuTrigger asChild>
                     <button
                       type="button"
@@ -1750,450 +1748,472 @@ export function WorkspaceShell() {
                       )}
                     </button>
                   </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  side="right"
-                  align="end"
-                  sideOffset={8}
-                  data-testid="workspace-user-menu"
-                  className="w-56"
+                  <DropdownMenuContent
+                    side="right"
+                    align="end"
+                    sideOffset={8}
+                    data-testid="workspace-user-menu"
+                    className="w-56"
+                  >
+                    {userEmail && (
+                      <>
+                        <DropdownMenuLabel className="font-normal">
+                          <div
+                            data-testid="workspace-user-email"
+                            className="text-xs font-medium text-foreground truncate"
+                          >
+                            {userEmail}
+                          </div>
+                        </DropdownMenuLabel>
+                        <DropdownMenuSeparator />
+                      </>
+                    )}
+                    <DropdownMenuGroup>
+                      <DropdownMenuSub>
+                        <DropdownMenuSubTrigger>
+                          <Globe className="h-3.5 w-3.5 text-muted-foreground" />
+                          <span className="flex-1">
+                            {t("appearance.language")}
+                          </span>
+                          <span className="text-[11px] text-muted-foreground">
+                            {locale === "en" ? "EN" : "中文"}
+                          </span>
+                        </DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent>
+                          <DropdownMenuRadioGroup
+                            value={locale}
+                            onValueChange={(value) => setLocale(value)}
+                          >
+                            <DropdownMenuRadioItem value="zh-CN">
+                              简体中文
+                            </DropdownMenuRadioItem>
+                            <DropdownMenuRadioItem value="en">
+                              English
+                            </DropdownMenuRadioItem>
+                          </DropdownMenuRadioGroup>
+                        </DropdownMenuSubContent>
+                      </DropdownMenuSub>
+
+                      <DropdownMenuSub>
+                        <DropdownMenuSubTrigger disabled={colorModeLocked}>
+                          <ThemeModeIcon className="h-3.5 w-3.5 text-muted-foreground" />
+                          <span className="flex-1">
+                            {t("appearance.theme")}
+                          </span>
+                          <span className="text-[11px] text-muted-foreground">
+                            {themeMode === "system"
+                              ? t("appearance.system")
+                              : themeMode === "dark"
+                                ? t("appearance.dark")
+                                : t("appearance.light")}
+                          </span>
+                        </DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent>
+                          <DropdownMenuRadioGroup
+                            value={themeMode}
+                            onValueChange={(value) =>
+                              applyAndPersistThemeMode(value as ThemeMode)
+                            }
+                          >
+                            <DropdownMenuRadioItem value="light">
+                              {t("appearance.light")}
+                            </DropdownMenuRadioItem>
+                            <DropdownMenuRadioItem value="dark">
+                              {t("appearance.dark")}
+                            </DropdownMenuRadioItem>
+                            <DropdownMenuRadioItem value="system">
+                              {t("appearance.system")}
+                            </DropdownMenuRadioItem>
+                          </DropdownMenuRadioGroup>
+                        </DropdownMenuSubContent>
+                      </DropdownMenuSub>
+                    </DropdownMenuGroup>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem asChild>
+                      <Link
+                        to="/workspace/mail?guides=1"
+                        data-testid="workspace-user-help"
+                        className="flex w-full items-center gap-2 text-xs"
+                      >
+                        <HelpCircle className="h-3.5 w-3.5 text-muted-foreground" />
+                        <span>{t("workspace.nav.help")}</span>
+                      </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      data-testid="workspace-sign-out"
+                      onSelect={() => void handleSignOut()}
+                      className="flex w-full items-center gap-2 text-xs text-destructive focus:bg-destructive/10 focus:text-destructive"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>{t("workspace.nav.sign_out")}</span>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            </div>
+          </aside>
+
+          <main
+            ref={mainRef}
+            className="flex min-w-0 min-h-0 flex-1 flex-col overflow-auto animate-in fade-in duration-150"
+          >
+            <Region
+              name="workspace.shell.header.actions"
+              layout="horizontal"
+              context={{ pathname: location.pathname }}
+              className="shrink-0 justify-end px-4 py-1.5 border-b border-border/60"
+            />
+            {pendingDnsDomain && (
+              <div
+                role="status"
+                data-testid="workspace-dns-pending-banner"
+                className="shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span className="truncate">
+                    {t("workspace.dns_pending_banner", {
+                      domain:
+                        pendingDnsDomain.display_fqdn || pendingDnsDomain.fqdn,
+                      defaultValue:
+                        "域名 {{domain}} 的 DNS 解析尚未完成，暂不可收发外部邮件。",
+                    })}
+                  </span>
+                </div>
+                <Link
+                  to={`/console/domains/${pendingDnsDomain.id}`}
+                  className="shrink-0 font-medium underline underline-offset-2 hover:opacity-80"
+                >
+                  {t("workspace.dns_pending_cta", {
+                    defaultValue: "去完成 DNS 配置",
+                  })}
+                </Link>
+              </div>
+            )}
+            <Outlet />
+          </main>
+
+          {/* Mobile bottom navigation bar (< md) */}
+          <nav
+            data-testid="workspace-mobile-bar"
+            aria-label={t("workspace.nav.mobile_nav", "Workspace navigation")}
+            className="md:hidden relative shrink-0 border-t border-border bg-muted/30 flex items-center justify-around px-1 h-14 select-none z-40"
+          >
+            {visibleNavItems.slice(0, 5).map((item) => {
+              const Icon = item.icon;
+              const label = t(item.labelKey);
+              const isItemActive = isNavItemActive(item, location.pathname);
+              const showMailBadge = item.id === "mail" && unreadMailCount > 0;
+              const showTasksBadge = item.id === "tasks" && openTasksCount > 0;
+              return (
+                <NavLink
+                  key={item.id}
+                  to={item.to}
+                  data-testid={`workspace-mobile-nav-${item.id}`}
+                  aria-label={label}
+                  className={() =>
+                    [
+                      "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1 text-[10px] leading-tight font-medium transition-colors",
+                      isItemActive
+                        ? "text-primary font-semibold"
+                        : "text-muted-foreground hover:text-foreground",
+                    ].join(" ")
+                  }
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="truncate max-w-full">{label}</span>
+                  {showMailBadge && (
+                    <span
+                      data-testid="workspace-mobile-nav-mail-badge"
+                      className="absolute right-1.5 top-0.5 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-primary px-1 text-[9px] font-semibold leading-none text-primary-foreground tabular-nums"
+                    >
+                      {formatBadgeCount(unreadMailCount)}
+                    </span>
+                  )}
+                  {showTasksBadge && (
+                    <span
+                      data-testid="workspace-mobile-nav-tasks-badge"
+                      className={[
+                        "absolute right-1.5 top-0.5 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-none tabular-nums",
+                        hasOverdueTasks
+                          ? "bg-destructive text-destructive-foreground"
+                          : "bg-muted-foreground/20 text-foreground",
+                      ].join(" ")}
+                    >
+                      {formatBadgeCount(openTasksCount)}
+                    </span>
+                  )}
+                </NavLink>
+              );
+            })}
+
+            <div className="relative flex flex-1 justify-center">
+              <button
+                ref={mobileMenuBtnRef}
+                type="button"
+                data-testid="workspace-mobile-more-btn"
+                onClick={() => setMobileMenuOpen((prev) => !prev)}
+                aria-haspopup="menu"
+                aria-expanded={mobileMenuOpen}
+                aria-label={t("workspace.nav.account_menu")}
+                className={[
+                  "flex flex-col items-center justify-center gap-0.5 rounded-md px-2 py-1 text-[10px] leading-tight font-medium transition-colors",
+                  isMobileMoreActive
+                    ? "text-primary font-semibold"
+                    : "text-muted-foreground hover:text-foreground",
+                ].join(" ")}
+              >
+                <MoreHorizontal className="h-4 w-4 shrink-0" />
+                <span className="truncate">
+                  {t("workspace.nav.more", "More")}
+                </span>
+              </button>
+
+              {mobileMenuOpen && (
+                <div
+                  ref={mobileMenuRef}
+                  role="menu"
+                  data-testid="workspace-mobile-menu"
+                  className="absolute bottom-full right-1 mb-2 z-50 w-60 max-h-[70dvh] overflow-y-auto rounded-lg border border-border bg-popover text-popover-foreground shadow-lg py-1.5"
                 >
                   {userEmail && (
-                    <>
-                      <DropdownMenuLabel className="font-normal">
-                        <div
-                          data-testid="workspace-user-email"
-                          className="text-xs font-medium text-foreground truncate"
-                        >
-                          {userEmail}
-                        </div>
-                      </DropdownMenuLabel>
-                      <DropdownMenuSeparator />
-                    </>
+                    <div className="px-3 py-2 border-b border-border">
+                      <div className="text-xs font-medium text-foreground truncate">
+                        {userEmail}
+                      </div>
+                    </div>
                   )}
-                  <DropdownMenuGroup>
-                    <DropdownMenuSub>
-                      <DropdownMenuSubTrigger>
-                        <Globe className="h-3.5 w-3.5 text-muted-foreground" />
-                        <span className="flex-1">
-                          {t("appearance.language")}
-                        </span>
-                        <span className="text-[11px] text-muted-foreground">
-                          {locale === "en" ? "EN" : "中文"}
-                        </span>
-                      </DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent>
-                        <DropdownMenuRadioGroup
-                          value={locale}
-                          onValueChange={(value) => setLocale(value)}
-                        >
-                          <DropdownMenuRadioItem value="zh-CN">
-                            简体中文
-                          </DropdownMenuRadioItem>
-                          <DropdownMenuRadioItem value="en">
-                            English
-                          </DropdownMenuRadioItem>
-                        </DropdownMenuRadioGroup>
-                      </DropdownMenuSubContent>
-                    </DropdownMenuSub>
-
-                    <DropdownMenuSub>
-                      <DropdownMenuSubTrigger disabled={colorModeLocked}>
-                        <ThemeModeIcon className="h-3.5 w-3.5 text-muted-foreground" />
-                        <span className="flex-1">{t("appearance.theme")}</span>
-                        <span className="text-[11px] text-muted-foreground">
-                          {themeMode === "system"
-                            ? t("appearance.system")
-                            : themeMode === "dark"
-                              ? t("appearance.dark")
-                              : t("appearance.light")}
-                        </span>
-                      </DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent>
-                        <DropdownMenuRadioGroup
-                          value={themeMode}
-                          onValueChange={(value) =>
-                            applyAndPersistThemeMode(value as ThemeMode)
-                          }
-                        >
-                          <DropdownMenuRadioItem value="light">
-                            {t("appearance.light")}
-                          </DropdownMenuRadioItem>
-                          <DropdownMenuRadioItem value="dark">
-                            {t("appearance.dark")}
-                          </DropdownMenuRadioItem>
-                          <DropdownMenuRadioItem value="system">
-                            {t("appearance.system")}
-                          </DropdownMenuRadioItem>
-                        </DropdownMenuRadioGroup>
-                      </DropdownMenuSubContent>
-                    </DropdownMenuSub>
-                  </DropdownMenuGroup>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem asChild>
-                    <Link
-                      to="/workspace/mail?guides=1"
-                      data-testid="workspace-user-help"
-                      className="flex w-full items-center gap-2 text-xs"
-                    >
-                      <HelpCircle className="h-3.5 w-3.5 text-muted-foreground" />
-                      <span>{t("workspace.nav.help")}</span>
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    data-testid="workspace-sign-out"
-                    onSelect={() => void handleSignOut()}
-                    className="flex w-full items-center gap-2 text-xs text-destructive focus:bg-destructive/10 focus:text-destructive"
-                  >
-                    <LogOut className="h-3.5 w-3.5" />
-                    <span>{t("workspace.nav.sign_out")}</span>
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          </div>
-        </aside>
-
-        <main
-          ref={mainRef}
-          className="flex min-w-0 min-h-0 flex-1 flex-col overflow-auto animate-in fade-in duration-150"
-        >
-          {pendingDnsDomain && (
-            <div
-              role="status"
-              data-testid="workspace-dns-pending-banner"
-              className="shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-                <span className="truncate">
-                  {t("workspace.dns_pending_banner", {
-                    domain:
-                      pendingDnsDomain.display_fqdn || pendingDnsDomain.fqdn,
-                    defaultValue:
-                      "域名 {{domain}} 的 DNS 解析尚未完成，暂不可收发外部邮件。",
-                  })}
-                </span>
-              </div>
-              <Link
-                to={`/console/domains/${pendingDnsDomain.id}`}
-                className="shrink-0 font-medium underline underline-offset-2 hover:opacity-80"
-              >
-                {t("workspace.dns_pending_cta", {
-                  defaultValue: "去完成 DNS 配置",
-                })}
-              </Link>
-            </div>
-          )}
-          <Outlet />
-        </main>
-
-        {/* Mobile bottom navigation bar (< md) */}
-        <nav
-          data-testid="workspace-mobile-bar"
-          aria-label={t("workspace.nav.mobile_nav", "Workspace navigation")}
-          className="md:hidden relative shrink-0 border-t border-border bg-muted/30 flex items-center justify-around px-1 h-14 select-none z-40"
-        >
-          {visibleNavItems.slice(0, 5).map((item) => {
-            const Icon = item.icon;
-            const label = t(item.labelKey);
-            const isItemActive = isNavItemActive(item, location.pathname);
-            const showMailBadge = item.id === "mail" && unreadMailCount > 0;
-            const showTasksBadge = item.id === "tasks" && openTasksCount > 0;
-            return (
-              <NavLink
-                key={item.id}
-                to={item.to}
-                data-testid={`workspace-mobile-nav-${item.id}`}
-                aria-label={label}
-                className={() =>
-                  [
-                    "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1 text-[10px] leading-tight font-medium transition-colors",
-                    isItemActive
-                      ? "text-primary font-semibold"
-                      : "text-muted-foreground hover:text-foreground",
-                  ].join(" ")
-                }
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate max-w-full">{label}</span>
-                {showMailBadge && (
-                  <span
-                    data-testid="workspace-mobile-nav-mail-badge"
-                    className="absolute right-1.5 top-0.5 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-primary px-1 text-[9px] font-semibold leading-none text-primary-foreground tabular-nums"
-                  >
-                    {formatBadgeCount(unreadMailCount)}
-                  </span>
-                )}
-                {showTasksBadge && (
-                  <span
-                    data-testid="workspace-mobile-nav-tasks-badge"
-                    className={[
-                      "absolute right-1.5 top-0.5 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-none tabular-nums",
-                      hasOverdueTasks
-                        ? "bg-destructive text-destructive-foreground"
-                        : "bg-muted-foreground/20 text-foreground",
-                    ].join(" ")}
-                  >
-                    {formatBadgeCount(openTasksCount)}
-                  </span>
-                )}
-              </NavLink>
-            );
-          })}
-
-          <div className="relative flex flex-1 justify-center">
-            <button
-              ref={mobileMenuBtnRef}
-              type="button"
-              data-testid="workspace-mobile-more-btn"
-              onClick={() => setMobileMenuOpen((prev) => !prev)}
-              aria-haspopup="menu"
-              aria-expanded={mobileMenuOpen}
-              aria-label={t("workspace.nav.account_menu")}
-              className={[
-                "flex flex-col items-center justify-center gap-0.5 rounded-md px-2 py-1 text-[10px] leading-tight font-medium transition-colors",
-                isMobileMoreActive
-                  ? "text-primary font-semibold"
-                  : "text-muted-foreground hover:text-foreground",
-              ].join(" ")}
-            >
-              <MoreHorizontal className="h-4 w-4 shrink-0" />
-              <span className="truncate">
-                {t("workspace.nav.more", "More")}
-              </span>
-            </button>
-
-            {mobileMenuOpen && (
-              <div
-                ref={mobileMenuRef}
-                role="menu"
-                data-testid="workspace-mobile-menu"
-                className="absolute bottom-full right-1 mb-2 z-50 w-60 max-h-[70dvh] overflow-y-auto rounded-lg border border-border bg-popover text-popover-foreground shadow-lg py-1.5"
-              >
-                {userEmail && (
-                  <div className="px-3 py-2 border-b border-border">
-                    <div className="text-xs font-medium text-foreground truncate">
-                      {userEmail}
-                    </div>
-                  </div>
-                )}
-                <div className="px-3 py-1.5 border-b border-border">
-                  <QuickThemeLocaleControls
-                    layout="vertical"
-                    colorModeLocked={colorModeLocked}
-                    onThemeModeChange={applyAndPersistThemeMode}
-                    onAction={() => setMobileMenuOpen(false)}
-                  />
-                </div>
-                <button
-                  type="button"
-                  role="menuitem"
-                  data-testid="workspace-mobile-command-trigger"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setCommandOpen(true);
-                  }}
-                  className="flex w-full items-center justify-between gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
-                >
-                  <span className="flex items-center gap-2">
-                    <Search className="h-3.5 w-3.5 text-muted-foreground" />
-                    <span>
-                      {t("workspace.command.open", {
-                        defaultValue: "Quick search",
-                      })}
-                    </span>
-                  </span>
-                  <kbd className="rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-mono text-muted-foreground">
-                    ⌘K
-                  </kbd>
-                </button>
-                {visibleNavItems.slice(5).map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <Link
-                      key={item.id}
-                      to={item.to}
-                      role="menuitem"
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
-                    >
-                      <Icon className="h-3.5 w-3.5 text-muted-foreground" />
-                      <span>{t(item.labelKey)}</span>
-                    </Link>
-                  );
-                })}
-                {(pinnedApps.length > 0 || dedupedSidebarSlots.length > 0) && (
-                  <div
-                    data-testid="workspace-mobile-apps-section"
-                    className="my-1 border-t border-border pt-1"
-                  >
-                    <div className="px-3 py-1 text-[11px] font-medium text-muted-foreground">
-                      {t("workspace.nav.pinned_apps", {
-                        defaultValue: "Pinned Apps",
-                      })}
-                    </div>
-                    {pinnedApps.map((app) => {
-                      const appLabel = getAppLabel(app, t, i18n);
-                      const isSettingsOnly = isSettingsOnlyWorkspaceApp(
-                        app,
-                        capabilities,
-                      );
-                      const appTo = isSettingsOnly
-                        ? `/workspace/settings?tab=${encodeURIComponent(`plugin:${app.plugin_id}`)}`
-                        : `/workspace/apps/${encodeURIComponent(app.plugin_id)}`;
-                      return (
-                        <Link
-                          key={app.plugin_id}
-                          to={appTo}
-                          role="menuitem"
-                          data-testid={`workspace-mobile-pinned-app-${app.plugin_id}`}
-                          onClick={() => setMobileMenuOpen(false)}
-                          className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
-                        >
-                          <PluginIcon
-                            name={getAppIconName(app)}
-                            className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-                          />
-                          <span className="truncate">{appLabel}</span>
-                        </Link>
-                      );
-                    })}
-                    <PluginSlotHost
-                      slot="workspace.sidebar.nav@1"
-                      slots={dedupedSidebarSlots}
-                      layout="expanded"
-                      onItemClick={() => setMobileMenuOpen(false)}
+                  <div className="px-3 py-1.5 border-b border-border">
+                    <QuickThemeLocaleControls
+                      layout="vertical"
+                      colorModeLocked={colorModeLocked}
+                      onThemeModeChange={applyAndPersistThemeMode}
+                      onAction={() => setMobileMenuOpen(false)}
                     />
                   </div>
-                )}
-                <Link
-                  to="/workspace/settings"
-                  role="menuitem"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
-                >
-                  <Settings className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span>{t("workspace.nav.settings")}</span>
-                </Link>
-                {isAdmin && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="workspace-mobile-command-trigger"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setCommandOpen(true);
+                    }}
+                    className="flex w-full items-center justify-between gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Search className="h-3.5 w-3.5 text-muted-foreground" />
+                      <span>
+                        {t("workspace.command.open", {
+                          defaultValue: "Quick search",
+                        })}
+                      </span>
+                    </span>
+                    <kbd className="rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-mono text-muted-foreground">
+                      ⌘K
+                    </kbd>
+                  </button>
+                  {visibleNavItems.slice(5).map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <Link
+                        key={item.id}
+                        to={item.to}
+                        role="menuitem"
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
+                      >
+                        <Icon className="h-3.5 w-3.5 text-muted-foreground" />
+                        <span>{t(item.labelKey)}</span>
+                      </Link>
+                    );
+                  })}
+                  {(pinnedApps.length > 0 ||
+                    dedupedSidebarSlots.length > 0) && (
+                    <div
+                      data-testid="workspace-mobile-apps-section"
+                      className="my-1 border-t border-border pt-1"
+                    >
+                      <div className="px-3 py-1 text-[11px] font-medium text-muted-foreground">
+                        {t("workspace.nav.pinned_apps", {
+                          defaultValue: "Pinned Apps",
+                        })}
+                      </div>
+                      {pinnedApps.map((app) => {
+                        const appLabel = getAppLabel(app, t, i18n);
+                        const isSettingsOnly = isSettingsOnlyWorkspaceApp(
+                          app,
+                          capabilities,
+                        );
+                        const appTo = isSettingsOnly
+                          ? `/workspace/settings?tab=${encodeURIComponent(`plugin:${app.plugin_id}`)}`
+                          : `/workspace/apps/${encodeURIComponent(app.plugin_id)}`;
+                        return (
+                          <Link
+                            key={app.plugin_id}
+                            to={appTo}
+                            role="menuitem"
+                            data-testid={`workspace-mobile-pinned-app-${app.plugin_id}`}
+                            onClick={() => setMobileMenuOpen(false)}
+                            className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
+                          >
+                            <PluginIcon
+                              name={getAppIconName(app)}
+                              className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                            />
+                            <span className="truncate">{appLabel}</span>
+                          </Link>
+                        );
+                      })}
+                      <Region
+                        name="workspace.shell.nav"
+                        layout="vertical"
+                        context={{
+                          sidebarMode: "expanded",
+                          isExpanded: true,
+                          pathname: location.pathname,
+                          onNavigate: () => setMobileMenuOpen(false),
+                        }}
+                      />
+                    </div>
+                  )}
                   <Link
-                    to="/console"
+                    to="/workspace/settings"
                     role="menuitem"
                     onClick={() => setMobileMenuOpen(false)}
-                    onMouseEnter={prefetchConsoleShell}
-                    onFocus={prefetchConsoleShell}
                     className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
                   >
-                    <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
-                    <span>{t("workspace.nav.console")}</span>
+                    <Settings className="h-3.5 w-3.5 text-muted-foreground" />
+                    <span>{t("workspace.nav.settings")}</span>
                   </Link>
-                )}
-                <div className="my-1 border-t border-border px-3 py-1.5">
-                  <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-                    <Globe className="h-3 w-3" />
-                    <span>{t("appearance.language")}</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1">
-                    <button
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={locale === "zh-CN"}
-                      onClick={() => {
-                        setLocale("zh-CN");
-                        setMobileMenuOpen(false);
-                      }}
-                      className={[
-                        "rounded px-2 py-1 text-xs transition-colors",
-                        locale === "zh-CN"
-                          ? "bg-accent text-accent-foreground font-medium"
-                          : "text-foreground hover:bg-muted",
-                      ].join(" ")}
+                  {isAdmin && (
+                    <Link
+                      to="/console"
+                      role="menuitem"
+                      onClick={() => setMobileMenuOpen(false)}
+                      onMouseEnter={prefetchConsoleShell}
+                      onFocus={prefetchConsoleShell}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
                     >
-                      简体中文
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={locale === "en"}
-                      onClick={() => {
-                        setLocale("en");
-                        setMobileMenuOpen(false);
-                      }}
-                      className={[
-                        "rounded px-2 py-1 text-xs transition-colors",
-                        locale === "en"
-                          ? "bg-accent text-accent-foreground font-medium"
-                          : "text-foreground hover:bg-muted",
-                      ].join(" ")}
-                    >
-                      English
-                    </button>
-                  </div>
-                </div>
-                <div className="my-1 border-t border-border px-3 py-1.5">
-                  <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-                    <ThemeModeIcon className="h-3 w-3" />
-                    <span>{t("appearance.theme")}</span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1">
-                    {(["light", "dark", "system"] as const).map((m) => (
+                      <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
+                      <span>{t("workspace.nav.console")}</span>
+                    </Link>
+                  )}
+                  <div className="my-1 border-t border-border px-3 py-1.5">
+                    <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                      <Globe className="h-3 w-3" />
+                      <span>{t("appearance.language")}</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
                       <button
-                        key={m}
                         type="button"
                         role="menuitemradio"
-                        aria-checked={themeMode === m}
-                        disabled={colorModeLocked}
+                        aria-checked={locale === "zh-CN"}
                         onClick={() => {
-                          applyAndPersistThemeMode(m);
+                          setLocale("zh-CN");
                           setMobileMenuOpen(false);
                         }}
                         className={[
-                          "rounded px-1.5 py-1 text-[11px] transition-colors disabled:opacity-40",
-                          themeMode === m
+                          "rounded px-2 py-1 text-xs transition-colors",
+                          locale === "zh-CN"
                             ? "bg-accent text-accent-foreground font-medium"
                             : "text-foreground hover:bg-muted",
                         ].join(" ")}
                       >
-                        {t(`appearance.${m}`)}
+                        简体中文
                       </button>
-                    ))}
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={locale === "en"}
+                        onClick={() => {
+                          setLocale("en");
+                          setMobileMenuOpen(false);
+                        }}
+                        className={[
+                          "rounded px-2 py-1 text-xs transition-colors",
+                          locale === "en"
+                            ? "bg-accent text-accent-foreground font-medium"
+                            : "text-foreground hover:bg-muted",
+                        ].join(" ")}
+                      >
+                        English
+                      </button>
+                    </div>
                   </div>
+                  <div className="my-1 border-t border-border px-3 py-1.5">
+                    <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                      <ThemeModeIcon className="h-3 w-3" />
+                      <span>{t("appearance.theme")}</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(["light", "dark", "system"] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={themeMode === m}
+                          disabled={colorModeLocked}
+                          onClick={() => {
+                            applyAndPersistThemeMode(m);
+                            setMobileMenuOpen(false);
+                          }}
+                          className={[
+                            "rounded px-1.5 py-1 text-[11px] transition-colors disabled:opacity-40",
+                            themeMode === m
+                              ? "bg-accent text-accent-foreground font-medium"
+                              : "text-foreground hover:bg-muted",
+                          ].join(" ")}
+                        >
+                          {t(`appearance.${m}`)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <Link
+                    to="/workspace/mail?guides=1"
+                    role="menuitem"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
+                  >
+                    <HelpCircle className="h-3.5 w-3.5 text-muted-foreground" />
+                    <span>{t("workspace.nav.help")}</span>
+                  </Link>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      void handleSignOut();
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-xs text-destructive hover:bg-destructive/10 transition-colors"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>{t("workspace.nav.sign_out")}</span>
+                  </button>
                 </div>
-                <Link
-                  to="/workspace/mail?guides=1"
-                  role="menuitem"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
-                >
-                  <HelpCircle className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span>{t("workspace.nav.help")}</span>
-                </Link>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    void handleSignOut();
-                  }}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-xs text-destructive hover:bg-destructive/10 transition-colors"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span>{t("workspace.nav.sign_out")}</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </nav>
-      </div>
+              )}
+            </div>
+          </nav>
+        </div>
 
-      <WorkspaceCommandPalette
-        open={commandOpen}
-        onOpenChange={setCommandOpen}
-        apps={connectedApps}
-        commandActions={commandActions}
-        isAdmin={isAdmin}
-      />
+        <WorkspaceCommandPalette
+          open={commandOpen}
+          onOpenChange={setCommandOpen}
+          apps={connectedApps}
+          commandActions={commandActions}
+          isAdmin={isAdmin}
+        />
       </TooltipProvider>
     </WorkspaceThemeContext.Provider>
   );
+}
+
+export function WorkspaceShell() {
+  const ShellTemplate = resolveTemplate(
+    "workspace.shell",
+    WorkspaceShellDefault,
+    ["workspace.shell.nav"],
+  );
+  return <ShellTemplate />;
 }

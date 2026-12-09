@@ -359,7 +359,7 @@ func TestPluginSDKUIBaseCSS(t *testing.T) {
 		t.Fatalf("unexpected Cache-Control: %q", cc)
 	}
 	body := rec.Body.String()
-	for _, token := range []string{"--vellum-primary", "--vellum-radius", ".primary", ".secondary", ".danger", ".card", ".badge", ".tabs", ".alert", "table"} {
+	for _, token := range []string{"--um-primary", "--um-radius", ".primary", ".secondary", ".danger", ".card", ".badge", ".tabs", ".alert", "table"} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("expected CSS to contain %q", token)
 		}

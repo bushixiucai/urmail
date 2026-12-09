@@ -17,7 +17,9 @@ vi.mock("react-router-dom", async () => {
 });
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (_k: string, fallback?: string) => fallback || _k }),
+  useTranslation: () => ({
+    t: (_k: string, fallback?: string) => fallback || _k,
+  }),
 }));
 
 vi.mock("./mailbox-standalone-read", () => ({

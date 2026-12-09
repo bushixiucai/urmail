@@ -163,7 +163,11 @@ export function DNSRecordsTable({
                                     ? "truncate text-foreground"
                                     : "break-all text-foreground"
                                 }
-                                title={isLong && !isExpanded ? rec.expected : undefined}
+                                title={
+                                  isLong && !isExpanded
+                                    ? rec.expected
+                                    : undefined
+                                }
                               >
                                 {rec.expected}
                               </span>
@@ -220,7 +224,9 @@ export function DNSRecordsTable({
                           ))}
                         </div>
                       ) : (
-                        <span className="font-sans text-muted-foreground">—</span>
+                        <span className="font-sans text-muted-foreground">
+                          —
+                        </span>
                       )}
                       {rec.message && (
                         <p className="mt-1 font-sans text-[11px] text-muted-foreground">

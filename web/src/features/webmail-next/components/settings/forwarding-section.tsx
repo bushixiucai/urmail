@@ -89,8 +89,8 @@ export function ForwardingSection() {
 
   const isLegacyReadOnly = Boolean(
     rulesView?.state === "legacy_managesieve" ||
-      rulesView?.legacy ||
-      rulesView?.read_only,
+    rulesView?.legacy ||
+    rulesView?.read_only,
   );
   const legacyForwarding = rulesView?.parsed_rules?.forwarding?.enabled
     ? rulesView.parsed_rules.forwarding
@@ -257,12 +257,12 @@ export function ForwardingSection() {
 
   return (
     <div className="space-y-6" data-testid="forwarding-section">
-      <div className="border-b border-[var(--vellum-border)] pb-4">
-        <h3 className="text-base font-semibold text-[var(--vellum-ink)] flex items-center gap-2">
-          <Forward className="w-5 h-5 text-[var(--vellum-ink-secondary)]" />
+      <div className="border-b border-[var(--um-border)] pb-4">
+        <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
+          <Forward className="w-5 h-5 text-[var(--um-ink-secondary)]" />
           <span>{t("settings.forwarding.title", "Email Auto-Forwarding")}</span>
         </h3>
-        <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1">
+        <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
           {t(
             "settings.forwarding.subtitle",
             "Automatically redirect inbound messages to a verified external email destination.",
@@ -271,7 +271,7 @@ export function ForwardingSection() {
       </div>
 
       {loading ? (
-        <div className="p-6 text-center text-xs text-[var(--vellum-ink-secondary)]">
+        <div className="p-6 text-center text-xs text-[var(--um-ink-secondary)]">
           {t("common.loading", "Loading forwarding settings...")}
         </div>
       ) : (
@@ -279,18 +279,18 @@ export function ForwardingSection() {
           {isLegacyReadOnly && (
             <div
               data-testid="legacy-forwarding-banner"
-              className="p-4 rounded-xl border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] space-y-3"
+              className="p-4 rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-ground)] space-y-3"
             >
               <div className="flex items-start gap-2.5">
-                <ShieldAlert className="w-4 h-4 text-[var(--vellum-ink-secondary)] mt-0.5 shrink-0" />
+                <ShieldAlert className="w-4 h-4 text-[var(--um-ink-secondary)] mt-0.5 shrink-0" />
                 <div className="space-y-1 flex-1">
-                  <p className="text-xs font-semibold text-[var(--vellum-ink)]">
+                  <p className="text-xs font-semibold text-[var(--um-ink)]">
                     {t(
                       "settings.forwarding.legacy_title",
                       "Legacy Sieve forwarding script is active (read-only)",
                     )}
                   </p>
-                  <p className="text-xs text-[var(--vellum-ink-secondary)]">
+                  <p className="text-xs text-[var(--um-ink-secondary)]">
                     {t(
                       "settings.forwarding.legacy_desc",
                       "Import the legacy script into managed mode to edit or disable forwarding here.",
@@ -299,7 +299,7 @@ export function ForwardingSection() {
                   {legacyForwarding?.target && (
                     <p
                       data-testid="legacy-forwarding-target"
-                      className="text-xs font-medium text-[var(--vellum-ink)]"
+                      className="text-xs font-medium text-[var(--um-ink)]"
                     >
                       {t(
                         "settings.forwarding.legacy_target",
@@ -316,21 +316,18 @@ export function ForwardingSection() {
                 size="sm"
                 disabled={takingOver}
                 onClick={handleLegacyTakeover}
-                className="h-8 px-3 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold"
+                className="h-8 px-3 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold"
               >
-                {t(
-                  "settings.forwarding.takeover_btn",
-                  "Import & take over",
-                )}
+                {t("settings.forwarding.takeover_btn", "Import & take over")}
               </Button>
             </div>
           )}
 
           {/* Verified Forwarding Destinations */}
-          <div className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl space-y-3">
+          <div className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl space-y-3">
             <div>
-              <h4 className="text-xs font-semibold text-[var(--vellum-ink)] flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-[var(--vellum-ink-secondary)]" />
+              <h4 className="text-xs font-semibold text-[var(--um-ink)] flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-[var(--um-ink-secondary)]" />
                 <span>
                   {t(
                     "settings.forwarding.verified_targets_title",
@@ -338,7 +335,7 @@ export function ForwardingSection() {
                   )}
                 </span>
               </h4>
-              <p className="text-xs text-[var(--vellum-ink-secondary)] mt-0.5">
+              <p className="text-xs text-[var(--um-ink-secondary)] mt-0.5">
                 {t(
                   "settings.forwarding.verified_targets_desc",
                   "Add an external address and confirm the 6-digit verification code sent to it before enabling forwarding.",
@@ -356,14 +353,14 @@ export function ForwardingSection() {
                   "settings.forwarding.target_placeholder",
                   "backup@example.com",
                 )}
-                className="flex-1 h-8 px-3 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+                className="flex-1 h-8 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
               />
               <Button
                 data-testid="btn-add-forwarding-target"
                 type="submit"
                 size="sm"
                 disabled={addingTarget || !newTargetEmail.trim()}
-                className="px-3 h-8 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold gap-1"
+                className="px-3 h-8 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold gap-1"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{t("settings.forwarding.add_target", "Add")}</span>
@@ -376,19 +373,19 @@ export function ForwardingSection() {
                   <div
                     key={item.id}
                     data-testid={`forwarding-target-${item.id}`}
-                    className="p-2.5 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] space-y-2"
+                    className="p-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] space-y-2"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="text-xs font-medium text-[var(--vellum-ink)] truncate">
+                          <span className="text-xs font-medium text-[var(--um-ink)] truncate">
                             {item.target_email}
                           </span>
                           <span
                             className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${
                               item.verified
-                                ? "bg-[var(--vellum-success-fill)] text-[var(--vellum-success-text)]"
-                                : "bg-[var(--vellum-warning-fill)] text-[var(--vellum-warning-text)]"
+                                ? "bg-[var(--um-success-fill)] text-[var(--um-success-text)]"
+                                : "bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]"
                             }`}
                           >
                             {item.verified
@@ -403,7 +400,7 @@ export function ForwardingSection() {
                           </span>
                         </div>
                         {(item.last_forwarded_at || item.last_error) && (
-                          <div className="text-[11px] text-[var(--vellum-ink-secondary)] mt-0.5 flex flex-wrap gap-2">
+                          <div className="text-[11px] text-[var(--um-ink-secondary)] mt-0.5 flex flex-wrap gap-2">
                             {item.last_forwarded_at && (
                               <span>
                                 {t(
@@ -418,7 +415,7 @@ export function ForwardingSection() {
                               </span>
                             )}
                             {item.last_error && (
-                              <span className="text-[var(--vellum-danger-text)]">
+                              <span className="text-[var(--um-danger-text)]">
                                 {item.last_error}
                               </span>
                             )}
@@ -433,7 +430,7 @@ export function ForwardingSection() {
                             size="sm"
                             variant="outline"
                             onClick={() => setTarget(item.target_email)}
-                            className="h-auto px-2 py-1 text-[11px] font-normal border-[var(--vellum-border-strong)] hover:bg-[var(--vellum-ground)]"
+                            className="h-auto px-2 py-1 text-[11px] font-normal border-[var(--um-border-strong)] hover:bg-[var(--um-ground)]"
                           >
                             {t("settings.forwarding.use_target", "Use")}
                           </Button>
@@ -443,7 +440,7 @@ export function ForwardingSection() {
                           size="icon"
                           variant="ghost"
                           onClick={() => handleDeleteTarget(item.id)}
-                          className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
+                          className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-text)]"
                           aria-label={t("common.delete", "Delete")}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -468,14 +465,14 @@ export function ForwardingSection() {
                             "settings.forwarding.code_placeholder",
                             "6-digit code",
                           )}
-                          className="w-32 h-7 px-2 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] tabular-nums"
+                          className="w-32 h-7 px-2 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] tabular-nums"
                         />
                         <Button
                           type="button"
                           size="sm"
                           disabled={verifyingEmail === item.target_email}
                           onClick={() => handleVerifyTarget(item.target_email)}
-                          className="px-2.5 h-7 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold"
+                          className="px-2.5 h-7 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold"
                         >
                           {t("settings.forwarding.verify_btn", "Verify")}
                         </Button>
@@ -489,15 +486,15 @@ export function ForwardingSection() {
 
           <form onSubmit={handlePreSave} className="space-y-5">
             {error && (
-              <div className="p-3 bg-[var(--vellum-danger-fill-soft)] border border-[var(--vellum-danger-border)] rounded-lg text-[var(--vellum-danger-text)] text-xs flex items-center gap-2">
+              <div className="p-3 bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded-lg text-[var(--um-danger-text)] text-xs flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0" />
                 <span>{error}</span>
               </div>
             )}
 
             {success && (
-              <div className="p-3 bg-[var(--vellum-success-fill)] border border-[var(--vellum-success-border)] rounded-lg text-[var(--vellum-color-success)] text-xs flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--vellum-success-text)]" />
+              <div className="p-3 bg-[var(--um-success-fill)] border border-[var(--um-success-border)] rounded-lg text-[var(--um-color-success)] text-xs flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--um-success-text)]" />
                 <span>
                   {t(
                     "settings.forwarding.saved_success",
@@ -508,15 +505,15 @@ export function ForwardingSection() {
             )}
 
             {/* Master Toggle */}
-            <div className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl flex items-center justify-between">
+            <div className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl flex items-center justify-between">
               <div>
-                <span className="text-xs font-semibold text-[var(--vellum-ink)]">
+                <span className="text-xs font-semibold text-[var(--um-ink)]">
                   {t(
                     "settings.forwarding.enable_toggle",
                     "Enable Automatic Forwarding",
                   )}
                 </span>
-                <p className="text-xs text-[var(--vellum-ink-secondary)] mt-0.5">
+                <p className="text-xs text-[var(--um-ink-secondary)] mt-0.5">
                   {enabled
                     ? t(
                         "settings.forwarding.status_active",
@@ -536,7 +533,7 @@ export function ForwardingSection() {
                   onChange={(e) => setEnabled(e.target.checked)}
                   className="sr-only peer"
                 />
-                <div className="w-11 h-6 bg-[var(--vellum-border)] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--vellum-cta)]" />
+                <div className="w-11 h-6 bg-[var(--um-border)] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--um-cta)]" />
               </label>
             </div>
 
@@ -547,7 +544,7 @@ export function ForwardingSection() {
             >
               {/* Target Address */}
               <div>
-                <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
+                <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
                   {t(
                     "settings.forwarding.target_address",
                     "Forward Inbound Mail To",
@@ -562,7 +559,7 @@ export function ForwardingSection() {
                     "settings.forwarding.forward_placeholder",
                     "colleague@example.com",
                   )}
-                  className="h-9 px-3 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+                  className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
                 />
               </div>
 
@@ -577,7 +574,7 @@ export function ForwardingSection() {
                 />
                 <label
                   htmlFor="keep-copy-checkbox"
-                  className="text-xs text-[var(--vellum-ink-emphasis)] cursor-pointer"
+                  className="text-xs text-[var(--um-ink-emphasis)] cursor-pointer"
                 >
                   <span className="font-semibold">
                     {t(
@@ -585,7 +582,7 @@ export function ForwardingSection() {
                       "Keep a copy in this mailbox",
                     )}
                   </span>
-                  <p className="text-xs text-[var(--vellum-ink-secondary)] mt-0.5">
+                  <p className="text-xs text-[var(--um-ink-secondary)] mt-0.5">
                     {t(
                       "settings.forwarding.keep_copy_desc",
                       "A copy will remain in your Inbox when mail is forwarded to the remote address.",
@@ -600,7 +597,7 @@ export function ForwardingSection() {
               type="submit"
               size="sm"
               disabled={saving}
-              className="h-9 px-4 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
+              className="h-9 px-4 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
             >
               <Save className="w-3.5 h-3.5" />
               <span>
@@ -626,16 +623,16 @@ export function ForwardingSection() {
             return (
               <div
                 data-testid="forwarding-conditional-rules-summary"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-4 py-3 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--um-border)] bg-[var(--um-ground)] px-4 py-3 text-xs"
               >
                 <div className="space-y-0.5">
-                  <p className="font-semibold text-[var(--vellum-ink)]">
+                  <p className="font-semibold text-[var(--um-ink)]">
                     {t(
                       "settings.forwarding.conditional_rules_title",
                       "Conditional forwarding in Sieve rules",
                     )}
                   </p>
-                  <p className="text-[var(--vellum-ink-secondary)]">
+                  <p className="text-[var(--um-ink-secondary)]">
                     {ruleForwards.join(", ")}
                   </p>
                 </div>
@@ -657,10 +654,10 @@ export function ForwardingSection() {
           data-testid="forwarding-confirm-modal"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4"
         >
-          <div className="bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-xl max-w-md w-full p-5 space-y-4 shadow-xl">
-            <div className="flex items-center gap-2 text-[var(--vellum-color-danger)]">
+          <div className="bg-[var(--um-surface)] border border-[var(--um-border)] rounded-xl max-w-md w-full p-5 space-y-4 shadow-xl">
+            <div className="flex items-center gap-2 text-[var(--um-color-danger)]">
               <ShieldAlert className="w-5 h-5" />
-              <h4 className="text-sm font-bold text-[var(--vellum-ink)]">
+              <h4 className="text-sm font-bold text-[var(--um-ink)]">
                 {t(
                   "settings.forwarding.security_alert_title",
                   "Security Confirmation",
@@ -668,7 +665,7 @@ export function ForwardingSection() {
               </h4>
             </div>
 
-            <p className="text-xs text-[var(--vellum-ink-secondary)] leading-relaxed">
+            <p className="text-xs text-[var(--um-ink-secondary)] leading-relaxed">
               {t(
                 "settings.forwarding.security_alert_text",
                 "All inbound messages will be automatically forwarded to the specified destination ({{target}}). Please confirm that this address is fully trusted and authorized by you.",
@@ -682,7 +679,7 @@ export function ForwardingSection() {
                 variant="outline"
                 size="sm"
                 onClick={() => setShowConfirmModal(false)}
-                className="h-8 px-3 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] border-[var(--vellum-border)]"
+                className="h-8 px-3 text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] border-[var(--um-border)]"
               >
                 {t("common.cancel", "Cancel")}
               </Button>
@@ -692,7 +689,7 @@ export function ForwardingSection() {
                 variant="destructive"
                 size="sm"
                 onClick={() => void executeSave()}
-                className="h-8 px-3 text-xs bg-[var(--vellum-danger-strong)] text-white font-semibold shadow-sm hover:bg-[var(--vellum-danger-strong-hover)]"
+                className="h-8 px-3 text-xs bg-[var(--um-danger-strong)] text-white font-semibold shadow-sm hover:bg-[var(--um-danger-strong-hover)]"
               >
                 {t(
                   "settings.forwarding.confirm_btn",
@@ -717,16 +714,16 @@ export function ForwardingSection() {
             return (
               <div
                 data-testid="forwarding-conditional-rules-summary"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-4 py-3 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--um-border)] bg-[var(--um-ground)] px-4 py-3 text-xs"
               >
                 <div className="space-y-0.5">
-                  <p className="font-semibold text-[var(--vellum-ink)]">
+                  <p className="font-semibold text-[var(--um-ink)]">
                     {t(
                       "settings.forwarding.conditional_rules_title",
                       "Conditional forwarding in Sieve rules",
                     )}
                   </p>
-                  <p className="text-[var(--vellum-ink-secondary)]">
+                  <p className="text-[var(--um-ink-secondary)]">
                     {ruleForwards.join(", ")}
                   </p>
                 </div>

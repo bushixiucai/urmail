@@ -317,3 +317,36 @@ type LifecycleEventResponse struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error,omitempty"`
 }
+
+// HookContext carries execution metadata for filter and action hook invocations.
+type HookContext struct {
+	TenantID    int64          `json:"tenant_id,omitempty"`
+	Domain      string         `json:"domain,omitempty"`
+	UserID      int64          `json:"user_id,omitempty"`
+	MailboxID   int64          `json:"mailbox_id,omitempty"`
+	MailboxAddr string         `json:"mailbox_addr,omitempty"`
+	RequestID   string         `json:"request_id,omitempty"`
+	Metadata    map[string]any `json:"metadata,omitempty"`
+}
+
+// HookInvocation is passed as JSON to the plugin's on_filter and on_hook_action exports.
+type HookInvocation struct {
+	Hook    string          `json:"hook"`
+	Value   json.RawMessage `json:"value,omitempty"`
+	Args    json.RawMessage `json:"args,omitempty"`
+	Context HookContext     `json:"context"`
+}
+
+// FilterResult is returned as JSON from the plugin's on_filter export.
+type FilterResult struct {
+	Value  json.RawMessage `json:"value,omitempty"`
+	Cancel bool            `json:"cancel,omitempty"`
+	Reason string          `json:"reason,omitempty"`
+}
+
+// HookActionResult is returned as JSON from the plugin's on_hook_action export.
+type HookActionResult struct {
+	OK     bool   `json:"ok"`
+	Error  string `json:"error,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}

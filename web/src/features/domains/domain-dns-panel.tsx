@@ -502,18 +502,20 @@ export function DomainDNSPanel({
                       );
                     })}
                   </div>
-                  {canWrite && plan.kind === "provider" && plan.status === "draft" && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={allConflictsSelected ? "default" : "outline"}
-                      disabled={busy}
-                      onClick={() => void handlePreviewProvider()}
-                    >
-                      <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
-                      {t("page.dns.preview_only")}
-                    </Button>
-                  )}
+                  {canWrite &&
+                    plan.kind === "provider" &&
+                    plan.status === "draft" && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={allConflictsSelected ? "default" : "outline"}
+                        disabled={busy}
+                        onClick={() => void handlePreviewProvider()}
+                      >
+                        <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+                        {t("page.dns.preview_only")}
+                      </Button>
+                    )}
                 </div>
               )}
 
@@ -887,195 +889,205 @@ export function DomainDNSPanel({
                 {canWrite && (
                   <>
                     <div className="flex flex-wrap gap-2 pt-1">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={credSource === "platform" ? "default" : "outline"}
-                    disabled={platformCredentials.length === 0}
-                    onClick={() => setCredSource("platform")}
-                  >
-                    {t("dns.vault.use_platform")}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={credSource === "custom" ? "default" : "outline"}
-                    onClick={() => setCredSource("custom")}
-                  >
-                    {t("dns.vault.use_custom")}
-                  </Button>
-                </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={
+                          credSource === "platform" ? "default" : "outline"
+                        }
+                        disabled={platformCredentials.length === 0}
+                        onClick={() => setCredSource("platform")}
+                      >
+                        {t("dns.vault.use_platform")}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={
+                          credSource === "custom" ? "default" : "outline"
+                        }
+                        onClick={() => setCredSource("custom")}
+                      >
+                        {t("dns.vault.use_custom")}
+                      </Button>
+                    </div>
 
-                {credSource === "platform" && platformCredentials.length > 0 ? (
-                  <div className="space-y-3 pt-2">
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <label className="text-xs space-y-1">
-                        <span className="font-medium">
-                          {t("dns.vault.title")}
-                        </span>
-                        <select
-                          className={selectClass}
-                          value={selectedPlatformCredId}
-                          onChange={(e) => {
-                            setSelectedPlatformCredId(e.target.value);
-                            setZoneMatch(null);
-                          }}
-                        >
-                          {platformCredentials.map((pc) => (
-                            <option key={pc.id} value={String(pc.id)}>
-                              {pc.name} ({pc.provider})
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="text-xs space-y-1">
-                        <span className="font-medium">
-                          {t("page.dns.zone")}
-                        </span>
-                        <div className="flex gap-2">
-                          <Input
-                            className="h-9"
-                            value={zone}
-                            onChange={(e) => setZone(e.target.value)}
-                            autoComplete="off"
-                          />
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={matchingZone || !selectedPlatformCredId}
-                            onClick={() => void handleMatchZone()}
-                          >
-                            <Search className="h-3.5 w-3.5 mr-1" />
-                            {t("dns.vault.match_zone", {
-                              defaultValue: "自动匹配 Zone",
-                            })}
-                          </Button>
+                    {credSource === "platform" &&
+                    platformCredentials.length > 0 ? (
+                      <div className="space-y-3 pt-2">
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <label className="text-xs space-y-1">
+                            <span className="font-medium">
+                              {t("dns.vault.title")}
+                            </span>
+                            <select
+                              className={selectClass}
+                              value={selectedPlatformCredId}
+                              onChange={(e) => {
+                                setSelectedPlatformCredId(e.target.value);
+                                setZoneMatch(null);
+                              }}
+                            >
+                              {platformCredentials.map((pc) => (
+                                <option key={pc.id} value={String(pc.id)}>
+                                  {pc.name} ({pc.provider})
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="text-xs space-y-1">
+                            <span className="font-medium">
+                              {t("page.dns.zone")}
+                            </span>
+                            <div className="flex gap-2">
+                              <Input
+                                className="h-9"
+                                value={zone}
+                                onChange={(e) => setZone(e.target.value)}
+                                autoComplete="off"
+                              />
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={
+                                  matchingZone || !selectedPlatformCredId
+                                }
+                                onClick={() => void handleMatchZone()}
+                              >
+                                <Search className="h-3.5 w-3.5 mr-1" />
+                                {t("dns.vault.match_zone", {
+                                  defaultValue: "自动匹配 Zone",
+                                })}
+                              </Button>
+                            </div>
+                          </label>
                         </div>
-                      </label>
-                    </div>
-                    {zoneMatch && (
-                      <p className="text-xs text-muted-foreground">
-                        {zoneMatch.matched && zoneMatch.zone_name
-                          ? t("dns.vault.matched_zone", {
-                              zone: zoneMatch.zone_name,
-                            })
-                          : t("dns.vault.unmatched_zone", {
-                              defaultValue:
-                                "未匹配到托管 Zone，请手动确认 Zone 名称。",
-                            })}
-                      </p>
-                    )}
-                    <p className="text-xs text-muted-foreground">
-                      {t("domain.wizard.auto_verify_note")}
-                    </p>
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={busy || !selectedPlatformCredId || !zone}
-                      onClick={() => void handleBindPlatformCredential()}
-                    >
-                      {t("page.dns.probe_save")}
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="space-y-3 pt-2">
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <label className="text-xs space-y-1">
-                        <span className="font-medium">
-                          {t("page.dns.provider")}
-                        </span>
-                        <select
-                          className={selectClass}
-                          value={provider}
-                          onChange={(e) => {
-                            setProvider(e.target.value);
-                            setToken("");
-                            setKeyID("");
-                            setKeySecret("");
-                          }}
+                        {zoneMatch && (
+                          <p className="text-xs text-muted-foreground">
+                            {zoneMatch.matched && zoneMatch.zone_name
+                              ? t("dns.vault.matched_zone", {
+                                  zone: zoneMatch.zone_name,
+                                })
+                              : t("dns.vault.unmatched_zone", {
+                                  defaultValue:
+                                    "未匹配到托管 Zone，请手动确认 Zone 名称。",
+                                })}
+                          </p>
+                        )}
+                        <p className="text-xs text-muted-foreground">
+                          {t("domain.wizard.auto_verify_note")}
+                        </p>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={busy || !selectedPlatformCredId || !zone}
+                          onClick={() => void handleBindPlatformCredential()}
                         >
-                          {["cloudflare", "aliyun", "dnspod", "tencent"].map(
-                            (value) => (
-                              <option key={value} value={value}>
-                                {t(`page.dns.provider.${value}`)}
-                              </option>
-                            ),
-                          )}
-                        </select>
-                      </label>
-                      <label className="text-xs space-y-1">
-                        <span className="font-medium">
-                          {t("page.dns.zone")}
-                        </span>
-                        <Input
-                          className="h-9"
-                          value={zone}
-                          onChange={(e) => setZone(e.target.value)}
-                          autoComplete="off"
-                        />
-                      </label>
-                    </div>
-                    {provider === "cloudflare" || provider === "dnspod" ? (
-                      <label className="block text-xs space-y-1">
-                        <span className="font-medium">
-                          {t(
-                            provider === "dnspod"
-                              ? "page.dns.legacy_token"
-                              : "page.dns.token",
-                          )}
-                        </span>
-                        <Input
-                          className="h-9"
-                          type="password"
-                          value={token}
-                          onChange={(e) => setToken(e.target.value)}
-                          autoComplete="new-password"
-                        />
-                      </label>
+                          {t("page.dns.probe_save")}
+                        </Button>
+                      </div>
                     ) : (
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <label className="text-xs space-y-1">
-                          <span className="font-medium">
-                            {t("page.dns.key_id")}
-                          </span>
-                          <Input
-                            className="h-9"
-                            value={keyID}
-                            onChange={(e) => setKeyID(e.target.value)}
-                            autoComplete="off"
-                          />
-                        </label>
-                        <label className="text-xs space-y-1">
-                          <span className="font-medium">
-                            {t("page.dns.key_secret")}
-                          </span>
-                          <Input
-                            className="h-9"
-                            type="password"
-                            value={keySecret}
-                            onChange={(e) => setKeySecret(e.target.value)}
-                            autoComplete="new-password"
-                          />
-                        </label>
+                      <div className="space-y-3 pt-2">
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <label className="text-xs space-y-1">
+                            <span className="font-medium">
+                              {t("page.dns.provider")}
+                            </span>
+                            <select
+                              className={selectClass}
+                              value={provider}
+                              onChange={(e) => {
+                                setProvider(e.target.value);
+                                setToken("");
+                                setKeyID("");
+                                setKeySecret("");
+                              }}
+                            >
+                              {[
+                                "cloudflare",
+                                "aliyun",
+                                "dnspod",
+                                "tencent",
+                              ].map((value) => (
+                                <option key={value} value={value}>
+                                  {t(`page.dns.provider.${value}`)}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="text-xs space-y-1">
+                            <span className="font-medium">
+                              {t("page.dns.zone")}
+                            </span>
+                            <Input
+                              className="h-9"
+                              value={zone}
+                              onChange={(e) => setZone(e.target.value)}
+                              autoComplete="off"
+                            />
+                          </label>
+                        </div>
+                        {provider === "cloudflare" || provider === "dnspod" ? (
+                          <label className="block text-xs space-y-1">
+                            <span className="font-medium">
+                              {t(
+                                provider === "dnspod"
+                                  ? "page.dns.legacy_token"
+                                  : "page.dns.token",
+                              )}
+                            </span>
+                            <Input
+                              className="h-9"
+                              type="password"
+                              value={token}
+                              onChange={(e) => setToken(e.target.value)}
+                              autoComplete="new-password"
+                            />
+                          </label>
+                        ) : (
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <label className="text-xs space-y-1">
+                              <span className="font-medium">
+                                {t("page.dns.key_id")}
+                              </span>
+                              <Input
+                                className="h-9"
+                                value={keyID}
+                                onChange={(e) => setKeyID(e.target.value)}
+                                autoComplete="off"
+                              />
+                            </label>
+                            <label className="text-xs space-y-1">
+                              <span className="font-medium">
+                                {t("page.dns.key_secret")}
+                              </span>
+                              <Input
+                                className="h-9"
+                                type="password"
+                                value={keySecret}
+                                onChange={(e) => setKeySecret(e.target.value)}
+                                autoComplete="new-password"
+                              />
+                            </label>
+                          </div>
+                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={
+                            busy ||
+                            !zone ||
+                            (provider === "cloudflare" || provider === "dnspod"
+                              ? !token
+                              : !keyID || !keySecret)
+                          }
+                          onClick={() => void handleBindCustomCredential()}
+                        >
+                          {t("page.dns.probe_save")}
+                        </Button>
                       </div>
                     )}
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={
-                        busy ||
-                        !zone ||
-                        (provider === "cloudflare" || provider === "dnspod"
-                          ? !token
-                          : !keyID || !keySecret)
-                      }
-                      onClick={() => void handleBindCustomCredential()}
-                    >
-                      {t("page.dns.probe_save")}
-                    </Button>
-                  </div>
-                )}
                   </>
                 )}
               </div>
@@ -1083,36 +1095,36 @@ export function DomainDNSPanel({
               {/* Step 1: Preview Diff */}
               {canWrite && (
                 <div className="space-y-3 rounded-lg border p-4">
-                <h4 className="text-sm font-semibold">
-                  {t("page.dns.preview")}
-                </h4>
-                <div className="flex flex-col gap-2 text-xs">
-                  <label className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={includeDmarc}
-                      onChange={(e) => setIncludeDmarc(e.target.checked)}
-                    />
-                    <span>{t("dns.optional.include_dmarc")}</span>
-                  </label>
-                  <label className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={includeAutoconfig}
-                      onChange={(e) => setIncludeAutoconfig(e.target.checked)}
-                    />
-                    <span>{t("dns.optional.include_autoconfig")}</span>
-                  </label>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={busy || domainDisabled}
-                  onClick={() => void handlePreviewProvider()}
-                >
-                  <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
-                  {t("page.dns.preview_only")}
-                </Button>
+                  <h4 className="text-sm font-semibold">
+                    {t("page.dns.preview")}
+                  </h4>
+                  <div className="flex flex-col gap-2 text-xs">
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={includeDmarc}
+                        onChange={(e) => setIncludeDmarc(e.target.checked)}
+                      />
+                      <span>{t("dns.optional.include_dmarc")}</span>
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={includeAutoconfig}
+                        onChange={(e) => setIncludeAutoconfig(e.target.checked)}
+                      />
+                      <span>{t("dns.optional.include_autoconfig")}</span>
+                    </label>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy || domainDisabled}
+                    onClick={() => void handlePreviewProvider()}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+                    {t("page.dns.preview_only")}
+                  </Button>
                 </div>
               )}
 

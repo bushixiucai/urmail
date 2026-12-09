@@ -107,12 +107,12 @@ export function SnippetsSection() {
 
   return (
     <div className="space-y-6" data-testid="snippets-section">
-      <div className="border-b border-[var(--vellum-border)] pb-4">
-        <h3 className="text-base font-semibold text-[var(--vellum-ink)] flex items-center gap-2">
-          <FileText className="w-5 h-5 text-[var(--vellum-ink-secondary)]" />
+      <div className="border-b border-[var(--um-border)] pb-4">
+        <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
+          <FileText className="w-5 h-5 text-[var(--um-ink-secondary)]" />
           <span>{t("settings.snippets.title", "Reusable Snippets")}</span>
         </h3>
-        <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1">
+        <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
           {t(
             "settings.snippets.subtitle",
             "Save common replies and templates to insert quickly in the composer.",
@@ -121,26 +121,26 @@ export function SnippetsSection() {
       </div>
 
       {error && (
-        <div className="p-3 bg-[var(--vellum-danger-fill-soft)] border border-[var(--vellum-danger-border)] rounded-lg text-[var(--vellum-danger-text)] text-xs flex items-center gap-2">
+        <div className="p-3 bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded-lg text-[var(--um-danger-text)] text-xs flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {success && (
-        <div className="p-3 bg-[var(--vellum-success-fill)] border border-[var(--vellum-success-border)] rounded-lg text-[var(--vellum-color-success)] text-xs flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--vellum-success-text)]" />
+        <div className="p-3 bg-[var(--um-success-fill)] border border-[var(--um-success-border)] rounded-lg text-[var(--um-color-success)] text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--um-success-text)]" />
           <span>{success}</span>
         </div>
       )}
 
       <form
         onSubmit={handleSubmit}
-        className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl space-y-3 max-w-xl"
+        className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl space-y-3 max-w-xl"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
+            <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
               {t("settings.snippets.field_title", "Title")}
             </label>
             <Input
@@ -153,11 +153,11 @@ export function SnippetsSection() {
                 "e.g. Support Follow-up",
               )}
               required
-              className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+              className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
+            <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
               {t("settings.snippets.field_shortcut", "Shortcut (optional)")}
             </label>
             <Input
@@ -166,13 +166,13 @@ export function SnippetsSection() {
               value={shortcut}
               onChange={(e) => setShortcut(e.target.value)}
               placeholder="/followup"
-              className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+              className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
             />
           </div>
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
+          <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
             {t("settings.snippets.field_content", "Template Body")}
           </label>
           <textarea
@@ -185,7 +185,7 @@ export function SnippetsSection() {
               "settings.snippets.content_placeholder",
               "Write reusable message text...",
             )}
-            className="w-full p-2.5 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+            className="w-full p-2.5 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
           />
         </div>
 
@@ -196,7 +196,7 @@ export function SnippetsSection() {
               size="sm"
               variant="ghost"
               onClick={resetForm}
-              className="h-8 px-3 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+              className="h-8 px-3 text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
             >
               {t("common.cancel", "Cancel")}
             </Button>
@@ -206,7 +206,7 @@ export function SnippetsSection() {
             type="submit"
             size="sm"
             disabled={saving}
-            className="h-8 px-3 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
+            className="h-8 px-3 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
           >
             {editingId != null ? (
               <Save className="w-3.5 h-3.5" />
@@ -223,11 +223,11 @@ export function SnippetsSection() {
       </form>
 
       {loading ? (
-        <div className="p-4 text-xs text-[var(--vellum-ink-secondary)]">
+        <div className="p-4 text-xs text-[var(--um-ink-secondary)]">
           {t("common.loading", "Loading...")}
         </div>
       ) : snippets.length === 0 ? (
-        <div className="p-6 text-center border border-dashed border-[var(--vellum-border-strong)] rounded-xl text-xs text-[var(--vellum-ink-secondary)] max-w-xl">
+        <div className="p-6 text-center border border-dashed border-[var(--um-border-strong)] rounded-xl text-xs text-[var(--um-ink-secondary)] max-w-xl">
           {t("settings.snippets.empty", "No snippets created yet.")}
         </div>
       ) : (
@@ -236,20 +236,20 @@ export function SnippetsSection() {
             <div
               key={item.id}
               data-testid={`snippet-item-${item.id}`}
-              className="p-3.5 rounded-xl border border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-start justify-between gap-3"
+              className="p-3.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] flex items-start justify-between gap-3"
             >
               <div className="space-y-1 min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-[var(--vellum-ink)]">
+                  <span className="text-xs font-semibold text-[var(--um-ink)]">
                     {item.title}
                   </span>
                   {item.shortcut && (
-                    <code className="px-1.5 py-0.5 rounded bg-[var(--vellum-ground)] text-[11px] text-[var(--vellum-ink-secondary)]">
+                    <code className="px-1.5 py-0.5 rounded bg-[var(--um-ground)] text-[11px] text-[var(--um-ink-secondary)]">
                       {item.shortcut}
                     </code>
                   )}
                 </div>
-                <p className="text-xs text-[var(--vellum-ink-secondary)] whitespace-pre-wrap line-clamp-3">
+                <p className="text-xs text-[var(--um-ink-secondary)] whitespace-pre-wrap line-clamp-3">
                   {item.content}
                 </p>
               </div>
@@ -264,7 +264,7 @@ export function SnippetsSection() {
                     setShortcut(item.shortcut || "");
                     setContent(item.content);
                   }}
-                  className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                  className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
                   aria-label={t("action.edit", "Edit")}
                 >
                   <Pencil className="w-3.5 h-3.5" />
@@ -274,7 +274,7 @@ export function SnippetsSection() {
                   size="icon"
                   variant="ghost"
                   onClick={() => handleDelete(item.id)}
-                  className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
+                  className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-text)]"
                   aria-label={t("common.delete", "Delete")}
                 >
                   <Trash2 className="w-3.5 h-3.5" />

@@ -64,20 +64,25 @@ type UserChoiceThemeItem struct {
 	ThemeType string `json:"theme_type"`
 }
 
+// PluginThemeConfigFilter applies the "theme.config.plugins" filter hook to compute
+// the plugin layer of the 4-layer theme configuration merge.
+type PluginThemeConfigFilter func(ctx context.Context, base theme.ThemeOptionsPayload, domainID int64, themeID string) (theme.ThemeOptionsPayload, error)
+
 // ThemeBootstrapHandler serves pure theme bootstrap metadata, public login skin tokens,
 // and theme package static assets.
 type ThemeBootstrapHandler struct {
-	PlatformPool    *db.Pool
-	Themes          *theme.Service
-	ThemeStore      theme.Store
-	AppearanceStore theme.AppearanceStore
-	SettingsStore   MailboxSelfSettingsStore
-	DomainResolver  ThemeDomainResolver
-	BrandResolver   ThemeBrandResolver
-	AppName         string
-	PrimaryHost     string
-	CoreVersion     string
-	SigningKey      []byte
+	PlatformPool       *db.Pool
+	Themes             *theme.Service
+	ThemeStore         theme.Store
+	AppearanceStore    theme.AppearanceStore
+	SettingsStore      MailboxSelfSettingsStore
+	DomainResolver     ThemeDomainResolver
+	BrandResolver      ThemeBrandResolver
+	PluginConfigFilter PluginThemeConfigFilter
+	AppName            string
+	PrimaryHost        string
+	CoreVersion        string
+	SigningKey         []byte
 }
 
 func (h *ThemeBootstrapHandler) settingsStore() MailboxSelfSettingsStore {
@@ -116,7 +121,11 @@ func (h *ThemeBootstrapHandler) resolveAppearance(ctx context.Context, domainID 
 			manifestOpts = rec.Manifest.DefaultOptionsPayload()
 		}
 	}
-	options := resolveThemeOptionsWithManifest(ctx, aStore, domainID, themeID, manifestOpts)
+	var filter PluginThemeConfigFilter
+	if h != nil {
+		filter = h.PluginConfigFilter
+	}
+	options := resolveThemeOptionsWithPluginFilter(ctx, aStore, domainID, themeID, manifestOpts, filter)
 	return identity, options, gin.H{
 		"enabled":   ucEnabled,
 		"theme_ids": ucThemeIDs,
@@ -157,6 +166,17 @@ func resolveThemeOptions(ctx context.Context, aStore theme.AppearanceStore, doma
 }
 
 func resolveThemeOptionsWithManifest(ctx context.Context, aStore theme.AppearanceStore, domainID int64, themeID string, manifestOpts theme.ThemeOptionsPayload) theme.ThemeOptionsPayload {
+	return resolveThemeOptionsWithPluginFilter(ctx, aStore, domainID, themeID, manifestOpts, nil)
+}
+
+func resolveThemeOptionsWithPluginFilter(
+	ctx context.Context,
+	aStore theme.AppearanceStore,
+	domainID int64,
+	themeID string,
+	manifestOpts theme.ThemeOptionsPayload,
+	pluginFilter PluginThemeConfigFilter,
+) theme.ThemeOptionsPayload {
 	var platformOpts, domainOpts theme.ThemeOptionsRecord
 	if aStore != nil && themeID != "" {
 		if po, err := aStore.GetThemeOptions(ctx, theme.ScopePlatform, nil, themeID); err == nil {
@@ -172,7 +192,14 @@ func resolveThemeOptionsWithManifest(ctx context.Context, aStore theme.Appearanc
 	if b, ok := theme.GetBuiltinTheme(themeID); ok && len(b.DefaultOptions) > 0 {
 		_ = json.Unmarshal(b.DefaultOptions, &baseOpts)
 	}
-	return theme.MergeThemeOptions(baseOpts, manifestOpts, platformOpts.Options, domainOpts.Options)
+	var pluginLayer theme.ThemeOptionsPayload
+	if pluginFilter != nil {
+		if filtered, err := pluginFilter(ctx, pluginLayer, domainID, themeID); err == nil {
+			pluginLayer = filtered
+		}
+	}
+	userLayer := theme.MergeThemeOptionLayers(platformOpts.Options, domainOpts.Options)
+	return theme.MergeThemeConfig4Layer(baseOpts, pluginLayer, manifestOpts, userLayer)
 }
 
 func (h *ThemeBootstrapHandler) themeServiceAndStore() (*theme.Service, theme.Store) {
@@ -274,7 +301,7 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 	} else {
 		manifestOpts = resolvedManifest.DefaultOptionsPayload()
 	}
-	options := resolveThemeOptionsWithManifest(ctx, aStore, domainID, resolved.ID, manifestOpts)
+	options := resolveThemeOptionsWithPluginFilter(ctx, aStore, domainID, resolved.ID, manifestOpts, h.PluginConfigFilter)
 	mergedTokens, activeVariation := theme.MergeAndResolveTokens(resolved.Tokens, resolvedManifest, options, identity)
 	resolved.Tokens = mergedTokens
 

@@ -21,16 +21,16 @@ export function WebmailThreadNewerBar({
   return (
     <div
       data-testid="thread-newer-bar"
-      className="h-10 mx-auto max-w-[720px] mt-2 flex items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--vellum-border)] bg-[var(--vellum-surface-subtle)] px-3"
+      className="h-10 mx-auto max-w-[720px] mt-2 flex items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-3"
     >
-      <span className="text-xs text-[var(--vellum-ink-secondary)] truncate">
+      <span className="text-xs text-[var(--um-ink-secondary)] truncate">
         {t("webmail_next.thread_newer_count", { count: newerCount })}
       </span>
       <button
         type="button"
         data-testid="thread-load-newer"
         onClick={onLoadNewer}
-        className="h-7 px-2.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] border border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center gap-1"
+        className="h-7 px-2.5 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] border border-[var(--um-border)] bg-[var(--um-surface)] flex items-center gap-1"
       >
         <ArrowDown className="w-3.5 h-3.5" />
         <span>{t("webmail_next.thread_load_newer")}</span>

@@ -32,11 +32,7 @@ export function QuickThemeLocaleControls({
   const nextLocale = locale === "en" ? "zh-CN" : "en";
 
   const ThemeIcon =
-    currentMode === "system"
-      ? Monitor
-      : resolvedTheme === "dark"
-        ? Moon
-        : Sun;
+    currentMode === "system" ? Monitor : resolvedTheme === "dark" ? Moon : Sun;
 
   const currentModeLabel = t(`appearance.${currentMode}`);
   const nextModeLabel = t(`appearance.${nextMode}`);
@@ -131,10 +127,7 @@ export function QuickThemeLocaleControls({
           <ThemeIcon className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{currentModeLabel}</span>
         </button>
-        <span
-          aria-hidden="true"
-          className="h-4 w-px shrink-0 bg-border/70"
-        />
+        <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border/70" />
         <button
           type="button"
           data-testid="quick-locale-toggle"
@@ -175,10 +168,7 @@ export function QuickThemeLocaleControls({
       >
         <ThemeIcon className="h-3.5 w-3.5 shrink-0" />
       </button>
-      <span
-        aria-hidden="true"
-        className="h-4 w-px shrink-0 bg-border/70"
-      />
+      <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border/70" />
       <button
         type="button"
         data-testid="quick-locale-toggle"

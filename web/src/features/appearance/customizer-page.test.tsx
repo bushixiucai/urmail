@@ -303,8 +303,8 @@ describe("CustomizerPage", () => {
 
   it("selects theme from ?theme= query param and passes fetched skin tokens to preview", async () => {
     const frostTokens = {
-      light: { "--vellum-ground": "#f4f7fb", "--brand-primary": "#0284c7" },
-      dark: { "--vellum-ground": "#0b111e", "--brand-primary": "#38bdf8" },
+      light: { "--um-ground": "#f4f7fb", "--brand-primary": "#0284c7" },
+      dark: { "--um-ground": "#0b111e", "--brand-primary": "#38bdf8" },
     };
     vi.mocked(appearanceApi.getAppearanceSettings).mockResolvedValue({
       ...makeSettingsResponse("frost"),

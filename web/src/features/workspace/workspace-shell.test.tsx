@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { registerRegionItem } from "@urmail/sdk";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import * as mailboxApi from "@/features/webmail/mailbox-api";
 import * as tasksApi from "@/features/workspace/tasks/api";
@@ -182,8 +183,8 @@ describe("WorkspaceShell", () => {
         theme: {
           theme_type: "skin",
           tokens: {
-            light: { "--vellum-surface": "#fafafa" },
-            dark: { "--vellum-surface": "#111111" },
+            light: { "--um-surface": "#fafafa" },
+            dark: { "--um-surface": "#111111" },
           },
         },
       }),
@@ -233,35 +234,40 @@ describe("WorkspaceShell", () => {
   });
 
   it("mounts theme stylesheets for complete themes and cleans them up on unmount", async () => {
-    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
-      const url = typeof input === "string" ? input : input.toString();
-      if (url.startsWith("/api/v1/mailbox/theme/bootstrap")) {
-        return new Response(
-          JSON.stringify({
-            theme: {
-              theme_type: "complete",
-              stylesheets: ["/themes/obsidian/main.css", "/themes/obsidian/tokens.css"],
-              tokens: {
-                light: { "--vellum-surface": "#f4f4f5" },
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.startsWith("/api/v1/mailbox/theme/bootstrap")) {
+          return new Response(
+            JSON.stringify({
+              theme: {
+                theme_type: "complete",
+                stylesheets: [
+                  "/themes/obsidian/main.css",
+                  "/themes/obsidian/tokens.css",
+                ],
+                tokens: {
+                  light: { "--um-surface": "#f4f4f5" },
+                },
               },
-            },
-          }),
-          { status: 200 },
-        );
-      }
-      if (url === "/api/v1/mailbox/plugins/runtime") {
-        return new Response(
-          JSON.stringify({
-            ui_slots: [],
-            home_widgets: [],
-            command_actions: [],
-            capabilities: {},
-          }),
-          { status: 200 },
-        );
-      }
-      return new Response(JSON.stringify({}), { status: 200 });
-    });
+            }),
+            { status: 200 },
+          );
+        }
+        if (url === "/api/v1/mailbox/plugins/runtime") {
+          return new Response(
+            JSON.stringify({
+              ui_slots: [],
+              home_widgets: [],
+              command_actions: [],
+              capabilities: {},
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      });
     vi.stubGlobal("fetch", fetchMock);
 
     try {
@@ -281,7 +287,9 @@ describe("WorkspaceShell", () => {
         ) as HTMLLinkElement[];
         expect(links.length).toBe(2);
         expect(links[0].getAttribute("href")).toBe("/themes/obsidian/main.css");
-        expect(links[1].getAttribute("href")).toBe("/themes/obsidian/tokens.css");
+        expect(links[1].getAttribute("href")).toBe(
+          "/themes/obsidian/tokens.css",
+        );
         expect(document.documentElement.getAttribute("data-urmail-skin")).toBe(
           "active",
         );
@@ -591,37 +599,45 @@ describe("WorkspaceShell", () => {
         },
       ],
     });
-    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
-      const url = typeof input === "string" ? input : input.toString();
-      if (url === "/api/v1/mailbox/plugins/runtime") {
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "/api/v1/mailbox/plugins/runtime") {
+          return new Response(
+            JSON.stringify({
+              ui_slots: [
+                {
+                  plugin_id: "app-1",
+                  slot: "workspace.sidebar.nav@1",
+                  label: "App One Slot",
+                  icon: "sparkles",
+                },
+                {
+                  plugin_id: "extra-slot",
+                  slot: "workspace.sidebar.nav@1",
+                  label: "Extra Slot",
+                  icon: "bot",
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
         return new Response(
           JSON.stringify({
-            ui_slots: [
-              {
-                plugin_id: "app-1",
-                slot: "workspace.sidebar.nav@1",
-                label: "App One Slot",
-                icon: "sparkles",
-              },
-              {
-                plugin_id: "extra-slot",
-                slot: "workspace.sidebar.nav@1",
-                label: "Extra Slot",
-                icon: "bot",
-              },
-            ],
+            options: { layout: { sidebar: "full" } },
           }),
           { status: 200 },
         );
-      }
-      return new Response(
-        JSON.stringify({
-          options: { layout: { sidebar: "full" } },
-        }),
-        { status: 200 },
-      );
-    });
+      });
     vi.stubGlobal("fetch", fetchMock);
+
+    const unregisterNav = registerRegionItem("workspace.shell.nav", {
+      id: "extra-nav",
+      namespace: "plugin:extra-slot",
+      render: () => <span data-testid="region-nav-extra-slot">Extra Slot</span>,
+    });
 
     try {
       renderWithQuery(
@@ -636,15 +652,17 @@ describe("WorkspaceShell", () => {
 
       await waitFor(() => {
         expect(
-          screen.getByTestId("workspace-app-rail").getAttribute("data-sidebar-mode"),
+          screen
+            .getByTestId("workspace-app-rail")
+            .getAttribute("data-sidebar-mode"),
         ).toBe("expanded");
       });
 
-      // Pinned app-1 should NOT be duplicated by workspace.sidebar.nav@1
+      // Pinned app-1 renders in pinned apps section; region item renders in workspace.shell.nav
       expect(screen.getByTestId("workspace-pinned-app-app-1")).toBeTruthy();
-      expect(screen.queryByTestId("plugin-slot-nav-app-1")).toBeNull();
-      // Non-pinned slot item should still render with Lucide icon
-      expect(screen.getByTestId("plugin-slot-nav-extra-slot")).toBeTruthy();
+      expect(
+        screen.getAllByTestId("region-nav-extra-slot").length,
+      ).toBeGreaterThan(0);
 
       // Open Manage Pinned popover and unpin app-1
       fireEvent.click(screen.getByTestId("workspace-manage-pinned-btn"));
@@ -665,6 +683,7 @@ describe("WorkspaceShell", () => {
         );
       });
     } finally {
+      unregisterNav();
       vi.unstubAllGlobals();
     }
   });
@@ -730,24 +749,29 @@ describe("WorkspaceShell", () => {
         { plugin_id: "telegram-bot", name: "Telegram", connected: true },
       ],
     });
-    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
-      const url = typeof input === "string" ? input : input.toString();
-      if (url === "/api/v1/mailbox/themes/bootstrap") {
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "/api/v1/mailbox/themes/bootstrap") {
+          return new Response(
+            JSON.stringify({
+              options: { layout: { sidebar: "full" } },
+              user_preferences: {
+                sidebar_mode: "expanded",
+                pinned_apps: ["telegram-bot", "external-mail"],
+              },
+            }),
+            { status: 200 },
+          );
+        }
         return new Response(
-          JSON.stringify({
-            options: { layout: { sidebar: "full" } },
-            user_preferences: {
-              sidebar_mode: "expanded",
-              pinned_apps: ["telegram-bot", "external-mail"],
-            },
-          }),
-          { status: 200 },
+          JSON.stringify({ options: { layout: { sidebar: "full" } } }),
+          {
+            status: 200,
+          },
         );
-      }
-      return new Response(JSON.stringify({ options: { layout: { sidebar: "full" } } }), {
-        status: 200,
       });
-    });
     vi.stubGlobal("fetch", fetchMock);
     window.localStorage.setItem(
       "urmail.workspace.pinned_apps",
@@ -780,12 +804,18 @@ describe("WorkspaceShell", () => {
         "workspace-pin-toggle-external-mail",
       ]);
       expect(
-        (screen.getByTestId("workspace-pin-up-telegram-bot") as HTMLButtonElement)
-          .disabled,
+        (
+          screen.getByTestId(
+            "workspace-pin-up-telegram-bot",
+          ) as HTMLButtonElement
+        ).disabled,
       ).toBe(true);
       expect(
-        (screen.getByTestId("workspace-pin-down-external-mail") as HTMLButtonElement)
-          .disabled,
+        (
+          screen.getByTestId(
+            "workspace-pin-down-external-mail",
+          ) as HTMLButtonElement
+        ).disabled,
       ).toBe(true);
     } finally {
       window.localStorage.removeItem("urmail.workspace.pinned_apps");

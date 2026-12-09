@@ -185,14 +185,14 @@ export function ContactsImportDialog({
     >
       <DialogContent
         data-testid="contacts-import-dialog"
-        className="max-w-md border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)] p-0 overflow-hidden gap-0"
+        className="max-w-md border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink)] p-0 overflow-hidden gap-0"
       >
-        <DialogHeader className="px-5 py-3.5 border-b border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-left">
-          <DialogTitle className="flex items-center gap-2 text-sm font-semibold text-[var(--vellum-ink)]">
-            <Upload className="w-4 h-4 text-[var(--vellum-ink-secondary)]" />
+        <DialogHeader className="px-5 py-3.5 border-b border-[var(--um-border)] bg-[var(--um-ground)] text-left">
+          <DialogTitle className="flex items-center gap-2 text-sm font-semibold text-[var(--um-ink)]">
+            <Upload className="w-4 h-4 text-[var(--um-ink-secondary)]" />
             <span>{t("webmail_next.contacts_import_btn")}</span>
           </DialogTitle>
-          <DialogDescription className="text-xs text-[var(--vellum-ink-secondary)] leading-relaxed pt-1">
+          <DialogDescription className="text-xs text-[var(--um-ink-secondary)] leading-relaxed pt-1">
             {t("people.import_help")}
           </DialogDescription>
         </DialogHeader>
@@ -202,7 +202,7 @@ export function ContactsImportDialog({
             <div
               role="alert"
               data-testid="contacts-import-error"
-              className="p-2.5 rounded-lg border border-[var(--vellum-danger-border)] bg-[var(--vellum-danger-fill-soft)] text-[var(--vellum-danger-text)] flex items-center gap-2"
+              className="p-2.5 rounded-lg border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] text-[var(--um-danger-text)] flex items-center gap-2"
             >
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
@@ -212,7 +212,7 @@ export function ContactsImportDialog({
           {done && (
             <div
               data-testid="contacts-import-done"
-              className="p-2.5 rounded-lg border border-[var(--vellum-success-border)] bg-[var(--vellum-success-fill)] text-[var(--vellum-success-text)] flex items-center gap-2"
+              className="p-2.5 rounded-lg border border-[var(--um-success-border)] bg-[var(--um-success-fill)] text-[var(--um-success-text)] flex items-center gap-2"
             >
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>
@@ -227,7 +227,7 @@ export function ContactsImportDialog({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
                 {t("settings.import.format")}
               </label>
               <select
@@ -240,14 +240,14 @@ export function ContactsImportDialog({
                   setConfirmed(false);
                   setDone(null);
                 }}
-                className="w-full h-8 px-2 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                className="w-full h-8 px-2 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
               >
                 <option value="vcf">vCard (.vcf)</option>
                 <option value="csv">CSV (.csv)</option>
               </select>
             </div>
             <div>
-              <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
                 {t("settings.import.duplicate_mode")}
               </label>
               <select
@@ -260,7 +260,7 @@ export function ContactsImportDialog({
                   setConfirmed(false);
                   setDone(null);
                 }}
-                className="w-full h-8 px-2 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                className="w-full h-8 px-2 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
               >
                 <option value="skip">{t("people.skip_duplicates")}</option>
                 <option value="keep_both">{t("people.keep_both")}</option>
@@ -270,7 +270,7 @@ export function ContactsImportDialog({
 
           {groups.length > 0 && (
             <div>
-              <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
                 {t("webmail_next.contacts_import_target_group")}
               </label>
               <Select
@@ -280,7 +280,7 @@ export function ContactsImportDialog({
               >
                 <SelectTrigger
                   data-testid="contacts-import-group-select"
-                  className="h-8 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                  className="h-8 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
                 >
                   <SelectValue
                     placeholder={t("webmail_next.contacts_import_no_group")}
@@ -301,7 +301,7 @@ export function ContactsImportDialog({
           )}
 
           <div>
-            <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
+            <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
               {t("people.import_file")}
             </label>
             <Input
@@ -310,9 +310,9 @@ export function ContactsImportDialog({
               disabled={busy}
               accept=".vcf,.csv,text/vcard,text/csv"
               onChange={handleFileChange}
-              className="h-auto py-1.5 text-xs text-[var(--vellum-ink-secondary)]"
+              className="h-auto py-1.5 text-xs text-[var(--um-ink-secondary)]"
             />
-            <p className="mt-1 text-[11px] text-[var(--vellum-ink-muted)]">
+            <p className="mt-1 text-[11px] text-[var(--um-ink-muted)]">
               {t("webmail_next.contacts_import_file_hint")}
             </p>
           </div>
@@ -320,15 +320,15 @@ export function ContactsImportDialog({
           {preview && (
             <div
               data-testid="contacts-import-preview"
-              className="p-3 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-ground)] space-y-2 tabular-nums"
+              className="p-3 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)] space-y-2 tabular-nums"
             >
-              <div className="font-medium text-[var(--vellum-ink)]">
+              <div className="font-medium text-[var(--um-ink)]">
                 {t("people.import_preview", {
                   count: preview.valid,
                   failed: preview.errors?.length ?? 0,
                 })}
               </div>
-              <div className="text-[var(--vellum-ink-secondary)]">
+              <div className="text-[var(--um-ink-secondary)]">
                 {t("settings.import.preview_summary", {
                   valid: preview.valid,
                   added: preview.added,
@@ -337,21 +337,21 @@ export function ContactsImportDialog({
               </div>
 
               {preview.names && preview.names.length > 0 && (
-                <div className="pt-1 border-t border-[var(--vellum-border-subtle)] space-y-1">
-                  <div className="text-[11px] font-medium text-[var(--vellum-ink-secondary)]">
+                <div className="pt-1 border-t border-[var(--um-border-subtle)] space-y-1">
+                  <div className="text-[11px] font-medium text-[var(--um-ink-secondary)]">
                     {t("webmail_next.contacts_import_preview_names")}
                   </div>
                   <div className="flex flex-wrap gap-1">
                     {preview.names.slice(0, 8).map((name, i) => (
                       <span
                         key={i}
-                        className="px-1.5 py-0.5 rounded bg-[var(--vellum-surface)] border border-[var(--vellum-border)] text-[11px] text-[var(--vellum-ink)]"
+                        className="px-1.5 py-0.5 rounded bg-[var(--um-surface)] border border-[var(--um-border)] text-[11px] text-[var(--um-ink)]"
                       >
                         {name}
                       </span>
                     ))}
                     {preview.names.length > 8 && (
-                      <span className="text-[11px] text-[var(--vellum-ink-muted)]">
+                      <span className="text-[11px] text-[var(--um-ink-muted)]">
                         +{preview.names.length - 8}
                       </span>
                     )}
@@ -362,12 +362,12 @@ export function ContactsImportDialog({
               {preview.errors && preview.errors.length > 0 && (
                 <div
                   data-testid="contacts-import-row-errors"
-                  className="pt-1 border-t border-[var(--vellum-border-subtle)] space-y-1"
+                  className="pt-1 border-t border-[var(--um-border-subtle)] space-y-1"
                 >
-                  <div className="text-[11px] font-medium text-[var(--vellum-danger-text)]">
+                  <div className="text-[11px] font-medium text-[var(--um-danger-text)]">
                     {t("webmail_next.contacts_import_row_errors")}
                   </div>
-                  <ul className="max-h-24 overflow-y-auto space-y-0.5 text-[11px] text-[var(--vellum-danger-text)]">
+                  <ul className="max-h-24 overflow-y-auto space-y-0.5 text-[11px] text-[var(--um-danger-text)]">
                     {preview.errors.map((rowErr, idx) => (
                       <li key={idx}>
                         #{rowErr.index + 1}: {t(rowErr.key)}
@@ -378,7 +378,7 @@ export function ContactsImportDialog({
               )}
 
               {!preview.committed && preview.valid > 0 && (
-                <label className="pt-2 border-t border-[var(--vellum-border-subtle)] flex items-center gap-2 cursor-pointer text-[var(--vellum-ink)]">
+                <label className="pt-2 border-t border-[var(--um-border-subtle)] flex items-center gap-2 cursor-pointer text-[var(--um-ink)]">
                   <Checkbox
                     data-testid="contacts-import-confirm-checkbox"
                     checked={confirmed}
@@ -391,14 +391,14 @@ export function ContactsImportDialog({
           )}
         </div>
 
-        <DialogFooter className="px-5 py-3 border-t border-[var(--vellum-border)] bg-[var(--vellum-ground)] flex-row items-center justify-end gap-2">
+        <DialogFooter className="px-5 py-3 border-t border-[var(--um-border)] bg-[var(--um-ground)] flex-row items-center justify-end gap-2">
           <Button
             type="button"
             variant="ghost"
             size="sm"
             data-testid="contacts-import-cancel-btn"
             onClick={resetAndClose}
-            className="h-8 px-3 text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
+            className="h-8 px-3 text-xs text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)]"
           >
             {t("action.cancel")}
           </Button>
@@ -409,7 +409,7 @@ export function ContactsImportDialog({
             data-testid="contacts-import-preview-btn"
             disabled={busy || !content.trim()}
             onClick={() => void handlePreview()}
-            className="h-8 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] px-3 text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+            className="h-8 border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
           >
             {t("people.preview_import")}
           </Button>

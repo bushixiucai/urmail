@@ -6,6 +6,12 @@ import {
   useRef,
   useState,
 } from "react";
+import { useHookRegistry } from "@urmail/hooks";
+import {
+  CalendarAppDataProvider,
+  resolveTemplate,
+  type CalendarSourceItem,
+} from "@urmail/sdk";
 import { UNSAFE_LocationContext } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -77,7 +83,6 @@ import {
   type WeekStartDay,
 } from "./calendar-utils";
 import { CalendarSidebar } from "./calendar-sidebar";
-import { useCalendarSources } from "@/features/workspace/capabilities/calendar-source-client";
 import { CalendarMonthView } from "./calendar-month-view";
 import { CalendarTimeGrid } from "./calendar-time-grid";
 import { CalendarAgendaView } from "./calendar-agenda-view";
@@ -119,12 +124,13 @@ const VIEW_MODES: readonly {
   { id: "agenda", labelKey: "webmail_next.calendar_view_agenda" },
 ];
 
-export function WebmailCalendarWorkspace({
+function WebmailCalendarWorkspaceDefault({
   onBackToMail,
   initialView = "month",
   hideBackToMail = false,
 }: WebmailCalendarWorkspaceProps) {
   const { t, i18n } = useTranslation();
+  const hooks = useHookRegistry();
   const cache = useQueryClient();
   const apiError = useApiErrorMessage();
   const locationCtx = useContext(UNSAFE_LocationContext);
@@ -273,23 +279,6 @@ export function WebmailCalendarWorkspace({
     return visibleCalendarIds;
   }, [calendars.length, visibleCalendarIds]);
 
-  const calendarSources = useCalendarSources();
-  const externalEventsQuery = useQuery({
-    queryKey: [
-      "external-calendar-events",
-      calendarSources.providers.join(","),
-      range.startISO,
-      range.endISO,
-    ],
-    queryFn: () =>
-      calendarSources.listEvents({
-        startIso: range.startISO,
-        endIso: range.endISO,
-      }),
-    enabled: calendarSources.available,
-    staleTime: 60_000,
-  });
-
   const nativeOccurrences = useMemo(
     () =>
       expandEventsToOccurrences(
@@ -312,48 +301,19 @@ export function WebmailCalendarWorkspace({
     ],
   );
 
-  const occurrences = useMemo(() => {
-    const extEvents = externalEventsQuery.data ?? [];
-    if (extEvents.length === 0) return nativeOccurrences;
-    const extOccurrences: CalendarOccurrence[] = [];
-    extEvents.forEach((ev, idx) => {
-      const startMs = Date.parse(ev.start_iso);
-      const endMs = Date.parse(ev.end_iso);
-      if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return;
-      extOccurrences.push({
-        key: `ext:${ev.source_id}:${ev.calendar_id}:${ev.id}:${idx}`,
-        event: {
-          id: -(idx + 1),
-          calendar_id: -(idx + 1),
-          uid: ev.id,
-          title: ev.title,
-          description: ev.description ?? "",
-          location: ev.location ?? "",
-          start_at: ev.start_iso,
-          end_at: ev.end_iso,
-          all_day: Boolean(ev.all_day),
-          rrule: "",
-          status: "confirmed",
-        } as unknown as PeopleEvent,
-        recurrenceId: "",
-        isRecurring: false,
-        summary: ev.title,
-        description: ev.description ?? "",
-        location: ev.location ?? "",
-        startsAt: ev.start_iso,
-        endsAt: ev.end_iso,
-        startMs,
-        endMs,
-        allDay: Boolean(ev.all_day),
-        status: "confirmed",
-        calendarId: -(idx + 1),
-        color: "#0284c7",
-      });
+  const occurrences = nativeOccurrences;
+
+  const calendarSources = useMemo(() => {
+    const base: CalendarSourceItem[] = calendars.map((cal) => ({
+      id: String(cal.id),
+      name: cal.name,
+      color: cal.color,
+      visible: visibleCalendarIds.has(cal.id),
+    }));
+    return hooks.applyFilters<CalendarSourceItem[]>("calendar.sources", base, {
+      calendars,
     });
-    return [...nativeOccurrences, ...extOccurrences].sort(
-      (a, b) => a.startMs - b.startMs,
-    );
-  }, [nativeOccurrences, externalEventsQuery.data]);
+  }, [hooks, calendars, visibleCalendarIds]);
 
   const eventDateKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -987,417 +947,463 @@ export function WebmailCalendarWorkspace({
   const singleDay = useMemo(() => [anchorDate], [anchorDate]);
 
   return (
-    <section
-      data-testid="webmail-calendar-workspace"
-      className="flex h-full flex-1 flex-col overflow-hidden bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+    <CalendarAppDataProvider
+      calendars={{
+        calendars: calendarSources,
+        activeCalendarId: defaultCalendarId ? String(defaultCalendarId) : null,
+        isLoading: calendarsQuery.isLoading,
+      }}
+      events={{
+        events: occurrences.map((occ) => ({
+          uid: occ.event.uid || occ.key,
+          calendar_id: String(occ.calendarId),
+          summary: occ.summary,
+          description: occ.description,
+          location: occ.location,
+          start: occ.startsAt,
+          end: occ.endsAt,
+          all_day: occ.allDay,
+        })),
+        selectedEvent: previewOccurrence
+          ? {
+              uid: previewOccurrence.event.uid || previewOccurrence.key,
+              calendar_id: String(previewOccurrence.calendarId),
+              summary: previewOccurrence.summary,
+              description: previewOccurrence.description,
+              location: previewOccurrence.location,
+              start: previewOccurrence.startsAt,
+              end: previewOccurrence.endsAt,
+              all_day: previewOccurrence.allDay,
+            }
+          : null,
+        rangeStart: range.startISO,
+        rangeEnd: range.endISO,
+        isLoading: eventsQuery.isLoading,
+        refresh: () => void eventsQuery.refetch(),
+      }}
     >
-      {/* Top Toolbar */}
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] px-3 py-2 shrink-0 min-w-0">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          {!hideBackToMail && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              data-testid="btn-calendar-back-to-mail"
-              onClick={onBackToMail}
-              className="h-8 gap-1.5 border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-2.5 text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>{t("people.back_to_mail")}</span>
-            </Button>
-          )}
+      <section
+        data-testid="webmail-calendar-workspace"
+        className="flex h-full flex-1 flex-col overflow-hidden bg-[var(--um-ground)] text-[var(--um-ink)]"
+      >
+        {/* Top Toolbar */}
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--um-border)] bg-[var(--um-surface-muted)] px-3 py-2 shrink-0 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            {!hideBackToMail && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="btn-calendar-back-to-mail"
+                onClick={onBackToMail}
+                className="h-8 gap-1.5 border-[var(--um-border)] bg-[var(--um-ground)] px-2.5 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>{t("people.back_to_mail")}</span>
+              </Button>
+            )}
 
-          <Button
-            type="button"
-            size="icon"
-            variant="outline"
-            aria-label={t("webmail_next.calendar_my_calendars")}
-            onClick={() => setSidebarOpen((o) => !o)}
-            className="h-8 w-8 border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] md:hidden"
-          >
-            <PanelLeft className="h-4 w-4" />
-          </Button>
-
-          <div className="hidden sm:flex items-center gap-1.5 px-1 text-[var(--vellum-ink)]">
-            <CalendarIcon className="h-4 w-4 text-[var(--vellum-ai-accent-strong)]" />
-            <h1 className="text-base font-semibold tracking-tight">
-              {t("webmail_next.calendar_title")}
-            </h1>
-          </div>
-
-          <div className="flex items-center gap-1">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setAnchorDate(new Date())}
-              className="h-8 border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-2.5 text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
-            >
-              {t("webmail_next.calendar_today")}
-            </Button>
             <Button
               type="button"
               size="icon"
               variant="outline"
-              data-testid="btn-calendar-prev"
-              aria-label={t("page.webmail.prev_page")}
-              onClick={() => navigateStep(-1)}
-              className="h-8 w-8 border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
+              aria-label={t("webmail_next.calendar_my_calendars")}
+              onClick={() => setSidebarOpen((o) => !o)}
+              className="h-8 w-8 border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] md:hidden"
             >
-              <ChevronLeft className="h-4 w-4" />
+              <PanelLeft className="h-4 w-4" />
             </Button>
-            <Button
-              type="button"
-              size="icon"
-              variant="outline"
-              data-testid="btn-calendar-next"
-              aria-label={t("page.webmail.next_page")}
-              onClick={() => navigateStep(1)}
-              className="h-8 w-8 border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          </div>
 
-          <h2
-            data-testid="calendar-heading"
-            className="px-1 text-sm font-semibold text-[var(--vellum-ink)]"
-          >
-            {formattedHeading}
-          </h2>
-        </div>
+            <div className="hidden sm:flex items-center gap-1.5 px-1 text-[var(--um-ink)]">
+              <CalendarIcon className="h-4 w-4 text-[var(--um-ai-accent-strong)]" />
+              <h1 className="text-base font-semibold tracking-tight">
+                {t("webmail_next.calendar_title")}
+              </h1>
+            </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
-          {/* Search */}
-          <div className="relative w-28 sm:w-32 xl:w-44">
-            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--vellum-ink-secondary)]" />
-            <Input
-              type="search"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder={t("webmail_next.calendar_search")}
-              aria-label={t("webmail_next.calendar_search")}
-              className="h-8 border-[var(--vellum-border)] bg-[var(--vellum-ground)] pl-8 pr-2 text-xs"
-            />
-          </div>
-
-          {/* 4-View Switcher */}
-          <div
-            role="tablist"
-            aria-label={t("webmail_next.calendar_title")}
-            className="flex items-center rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-ground)] p-0.5 text-xs"
-          >
-            {VIEW_MODES.map((item) => {
-              const active = view === item.id;
-              return (
-                <Button
-                  key={item.id}
-                  type="button"
-                  size="sm"
-                  variant={active ? "default" : "ghost"}
-                  role="tab"
-                  aria-selected={active}
-                  data-testid={`calendar-view-tab-${item.id}`}
-                  onClick={() => setView(item.id)}
-                  className={`h-7 rounded-md px-2 sm:px-2.5 py-1 text-xs font-medium transition-colors ${
-                    active
-                      ? "bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] shadow-2xs hover:bg-[var(--vellum-cta-hover)]"
-                      : "text-[var(--vellum-ink-secondary)] hover:bg-transparent hover:text-[var(--vellum-ink)]"
-                  }`}
-                >
-                  {t(item.labelKey)}
-                </Button>
-              );
-            })}
-          </div>
-
-          {/* Import / Export (hidden on < sm, collapsed into dropdown) */}
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => setImportOpen(true)}
-            className="hidden sm:inline-flex h-8 border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-2.5 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
-          >
-            <Upload className="mr-1.5 h-3.5 w-3.5" />
-            <span className="hidden lg:inline">
-              {t("webmail_next.calendar_import_btn")}
-            </span>
-          </Button>
-
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => void handleExportICS()}
-            className="hidden sm:inline-flex h-8 border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-2.5 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
-          >
-            <Download className="mr-1.5 h-3.5 w-3.5" />
-            <span className="hidden lg:inline">
-              {t("webmail_next.calendar_export_ics")}
-            </span>
-          </Button>
-
-          {/* Compact mobile Import/Export dropdown (< sm) */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setAnchorDate(new Date())}
+                className="h-8 border-[var(--um-border)] bg-[var(--um-ground)] px-2.5 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+              >
+                {t("webmail_next.calendar_today")}
+              </Button>
               <Button
                 type="button"
                 size="icon"
                 variant="outline"
-                aria-label={t("workspace.nav.more")}
-                className="h-8 w-8 border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] sm:hidden"
+                data-testid="btn-calendar-prev"
+                aria-label={t("page.webmail.prev_page")}
+                onClick={() => navigateStep(-1)}
+                className="h-8 w-8 border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
               >
-                <MoreHorizontal className="h-4 w-4" />
+                <ChevronLeft className="h-4 w-4" />
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => setImportOpen(true)}>
-                <Upload className="mr-2 h-3.5 w-3.5" />
+              <Button
+                type="button"
+                size="icon"
+                variant="outline"
+                data-testid="btn-calendar-next"
+                aria-label={t("page.webmail.next_page")}
+                onClick={() => navigateStep(1)}
+                className="h-8 w-8 border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+
+            <h2
+              data-testid="calendar-heading"
+              className="px-1 text-sm font-semibold text-[var(--um-ink)]"
+            >
+              {formattedHeading}
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+            {/* Search */}
+            <div className="relative w-28 sm:w-32 xl:w-44">
+              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--um-ink-secondary)]" />
+              <Input
+                type="search"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder={t("webmail_next.calendar_search")}
+                aria-label={t("webmail_next.calendar_search")}
+                className="h-8 border-[var(--um-border)] bg-[var(--um-ground)] pl-8 pr-2 text-xs"
+              />
+            </div>
+
+            {/* 4-View Switcher */}
+            <div
+              role="tablist"
+              aria-label={t("webmail_next.calendar_title")}
+              className="flex items-center rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)] p-0.5 text-xs"
+            >
+              {VIEW_MODES.map((item) => {
+                const active = view === item.id;
+                return (
+                  <Button
+                    key={item.id}
+                    type="button"
+                    size="sm"
+                    variant={active ? "default" : "ghost"}
+                    role="tab"
+                    aria-selected={active}
+                    data-testid={`calendar-view-tab-${item.id}`}
+                    onClick={() => setView(item.id)}
+                    className={`h-7 rounded-md px-2 sm:px-2.5 py-1 text-xs font-medium transition-colors ${
+                      active
+                        ? "bg-[var(--um-cta)] text-[var(--um-cta-foreground)] shadow-2xs hover:bg-[var(--um-cta-hover)]"
+                        : "text-[var(--um-ink-secondary)] hover:bg-transparent hover:text-[var(--um-ink)]"
+                    }`}
+                  >
+                    {t(item.labelKey)}
+                  </Button>
+                );
+              })}
+            </div>
+
+            {/* Import / Export (hidden on < sm, collapsed into dropdown) */}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setImportOpen(true)}
+              className="hidden sm:inline-flex h-8 border-[var(--um-border)] bg-[var(--um-ground)] px-2.5 text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+            >
+              <Upload className="mr-1.5 h-3.5 w-3.5" />
+              <span className="hidden lg:inline">
                 {t("webmail_next.calendar_import_btn")}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void handleExportICS()}>
-                <Download className="mr-2 h-3.5 w-3.5" />
+              </span>
+            </Button>
+
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => void handleExportICS()}
+              className="hidden sm:inline-flex h-8 border-[var(--um-border)] bg-[var(--um-ground)] px-2.5 text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+            >
+              <Download className="mr-1.5 h-3.5 w-3.5" />
+              <span className="hidden lg:inline">
                 {t("webmail_next.calendar_export_ics")}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+              </span>
+            </Button>
 
-          <Button
-            type="button"
-            size="sm"
-            data-testid="btn-calendar-new-event"
-            aria-label={t("webmail_next.calendar_new_event")}
-            onClick={() =>
-              setModalTarget({
-                mode: "create",
-                initialStart: new Date(
-                  anchorDate.getFullYear(),
-                  anchorDate.getMonth(),
-                  anchorDate.getDate(),
-                  9,
-                  0,
-                  0,
-                  0,
-                ),
-                initialEnd: new Date(
-                  anchorDate.getFullYear(),
-                  anchorDate.getMonth(),
-                  anchorDate.getDate(),
-                  10,
-                  0,
-                  0,
-                  0,
-                ),
-                defaultCalendarId,
-              })
-            }
-            className="h-8 bg-[var(--vellum-cta)] px-2.5 sm:px-3 text-xs font-medium text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
-          >
-            <Plus className="h-3.5 w-3.5 sm:mr-1.5" />
-            <span className="hidden sm:inline">
-              {t("webmail_next.calendar_new_event")}
-            </span>
-          </Button>
-        </div>
-      </header>
-
-      {(error || eventsQuery.error || calendarsQuery.error || notice) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-4 py-1.5 text-xs">
-          {(error || eventsQuery.error || calendarsQuery.error) && (
-            <span role="alert" className="text-[var(--vellum-danger-text)]">
-              {error || apiError(eventsQuery.error || calendarsQuery.error)}
-            </span>
-          )}
-          {notice && !error && (
-            <span
-              role="status"
-              className="font-medium text-[var(--vellum-success-text)]"
-            >
-              {notice}
-            </span>
-          )}
-        </div>
-      )}
-
-      {/* Main Split: Left Sidebar + 4-View Surface */}
-      <div className="flex flex-1 flex-col md:flex-row overflow-hidden">
-        {sidebarOpen && (
-          <CalendarSidebar
-            selectedDate={anchorDate}
-            onSelectDate={(date) => setAnchorDate(date)}
-            calendars={calendars}
-            visibleCalendarIds={visibleCalendarIds}
-            onToggleCalendar={handleToggleCalendar}
-            onCreateCalendar={handleCreateCalendar}
-            onUpdateCalendar={handleUpdateCalendar}
-            onDeleteCalendar={handleDeleteCalendar}
-            weekStartsOn={weekStartsOn}
-            onWeekStartsOnChange={handleWeekStartsOnChange}
-            eventDateKeys={eventDateKeys}
-            busy={busy}
-            onClose={() => setSidebarOpen(false)}
-          />
-        )}
-
-        <div className="flex flex-1 flex-col overflow-hidden">
-          {effectiveView === "month" && (
-            <CalendarMonthView
-              anchorDate={anchorDate}
-              occurrences={occurrences}
-              weekStartsOn={weekStartsOn}
-              onCreateAtDate={handleCreateAtDate}
-              onSelectOccurrence={handleSelectOccurrence}
-              onDoubleClickOccurrence={handleEditOccurrence}
-              onRescheduleOccurrence={handleRescheduleOccurrence}
-            />
-          )}
-
-          {effectiveView === "week" && (
-            <CalendarTimeGrid
-              days={weekDays}
-              occurrences={occurrences}
-              onCreateSlot={handleCreateSlot}
-              onCreateAllDay={handleCreateAllDay}
-              onSelectOccurrence={handleSelectOccurrence}
-              onDoubleClickOccurrence={handleEditOccurrence}
-              onRescheduleOccurrence={handleRescheduleOccurrence}
-            />
-          )}
-
-          {effectiveView === "day" && (
-            <CalendarTimeGrid
-              days={singleDay}
-              occurrences={occurrences}
-              onCreateSlot={handleCreateSlot}
-              onCreateAllDay={handleCreateAllDay}
-              onSelectOccurrence={handleSelectOccurrence}
-              onDoubleClickOccurrence={handleEditOccurrence}
-              onRescheduleOccurrence={handleRescheduleOccurrence}
-            />
-          )}
-
-          {effectiveView === "agenda" && (
-            <CalendarAgendaView
-              occurrences={occurrences}
-              calendarsById={calendarsById}
-              onSelectOccurrence={handleSelectOccurrence}
-              onEditOccurrence={handleEditOccurrence}
-              onDeleteOccurrence={handleDeleteOccurrence}
-              onExportEvent={(id, summary) =>
-                void handleExportSingleEvent(id, summary)
-              }
-              onCreateNew={() => handleCreateAtDate(anchorDate)}
-            />
-          )}
-        </div>
-      </div>
-
-      {/* Single-click Event Preview Popover */}
-      <CalendarEventPreview
-        occurrence={previewOccurrence}
-        calendarsById={calendarsById}
-        busy={busy}
-        onClose={() => setPreviewOccurrence(null)}
-        onEdit={handleEditOccurrence}
-        onDelete={handleDeleteOccurrence}
-        onQuickRsvp={handleQuickRsvp}
-      />
-
-      {/* Create / Edit Event Modal */}
-      <CalendarEventModal
-        open={Boolean(modalTarget)}
-        target={modalTarget}
-        calendars={calendars}
-        onClose={() => setModalTarget(null)}
-        onSaved={async (msg) => {
-          setNotice(msg);
-          await refreshEvents();
-        }}
-      />
-
-      {/* Import .ics / .csv Modal */}
-      <CalendarImportModal
-        open={importOpen}
-        onOpenChange={setImportOpen}
-        onImported={refreshEvents}
-        calendars={calendars}
-        defaultCalendarId={defaultCalendarId}
-      />
-
-      {/* Delete Confirmation for Non-Recurring Events */}
-      {deleteConfirmTarget && !deleteConfirmTarget.event.attendees?.length && (
-        <ConfirmDialog
-          open={Boolean(deleteConfirmTarget)}
-          onOpenChange={(next) => {
-            if (!next && !busy) setDeleteConfirmTarget(null);
-          }}
-          title={t("people.delete_event")}
-          description={t("people.delete_event_help")}
-          confirmLabel={t("action.delete")}
-          destructive
-          onConfirm={handleConfirmNonRecurringDelete}
-        />
-      )}
-
-      {deleteConfirmTarget &&
-        Boolean(deleteConfirmTarget.event.attendees?.length) && (
-          <Dialog
-            open={Boolean(deleteConfirmTarget)}
-            onOpenChange={(next) => {
-              if (!next && !busy) setDeleteConfirmTarget(null);
-            }}
-          >
-            <DialogContent
-              data-testid="calendar-delete-confirm-dialog"
-              className="sm:max-w-md border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
-            >
-              <DialogHeader>
-                <DialogTitle>{t("people.delete_event")}</DialogTitle>
-                <DialogDescription className="text-xs text-[var(--vellum-ink-secondary)]">
-                  {t("people.delete_event_help")}
-                </DialogDescription>
-              </DialogHeader>
-              <label className="flex items-center gap-2 text-xs text-[var(--vellum-ink)]">
-                <Checkbox
-                  checked={notifyCancelOnDelete}
-                  onCheckedChange={(checked) =>
-                    setNotifyCancelOnDelete(checked === true)
-                  }
-                />
-                <span>{t("people.notify_cancel")}</span>
-              </label>
-              <DialogFooter>
+            {/* Compact mobile Import/Export dropdown (< sm) */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
                 <Button
                   type="button"
+                  size="icon"
                   variant="outline"
-                  disabled={busy}
-                  onClick={() => setDeleteConfirmTarget(null)}
+                  aria-label={t("workspace.nav.more")}
+                  className="h-8 w-8 border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] sm:hidden"
                 >
-                  {t("action.cancel")}
+                  <MoreHorizontal className="h-4 w-4" />
                 </Button>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  disabled={busy}
-                  onClick={() => void handleConfirmNonRecurringDelete()}
-                >
-                  {t("action.delete")}
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => setImportOpen(true)}>
+                  <Upload className="mr-2 h-3.5 w-3.5" />
+                  {t("webmail_next.calendar_import_btn")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => void handleExportICS()}>
+                  <Download className="mr-2 h-3.5 w-3.5" />
+                  {t("webmail_next.calendar_export_ics")}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            <Button
+              type="button"
+              size="sm"
+              data-testid="btn-calendar-new-event"
+              aria-label={t("webmail_next.calendar_new_event")}
+              onClick={() =>
+                setModalTarget({
+                  mode: "create",
+                  initialStart: new Date(
+                    anchorDate.getFullYear(),
+                    anchorDate.getMonth(),
+                    anchorDate.getDate(),
+                    9,
+                    0,
+                    0,
+                    0,
+                  ),
+                  initialEnd: new Date(
+                    anchorDate.getFullYear(),
+                    anchorDate.getMonth(),
+                    anchorDate.getDate(),
+                    10,
+                    0,
+                    0,
+                    0,
+                  ),
+                  defaultCalendarId,
+                })
+              }
+              className="h-8 bg-[var(--um-cta)] px-2.5 sm:px-3 text-xs font-medium text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
+            >
+              <Plus className="h-3.5 w-3.5 sm:mr-1.5" />
+              <span className="hidden sm:inline">
+                {t("webmail_next.calendar_new_event")}
+              </span>
+            </Button>
+          </div>
+        </header>
+
+        {(error || eventsQuery.error || calendarsQuery.error || notice) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--um-border)] bg-[var(--um-ground)] px-4 py-1.5 text-xs">
+            {(error || eventsQuery.error || calendarsQuery.error) && (
+              <span role="alert" className="text-[var(--um-danger-text)]">
+                {error || apiError(eventsQuery.error || calendarsQuery.error)}
+              </span>
+            )}
+            {notice && !error && (
+              <span
+                role="status"
+                className="font-medium text-[var(--um-success-text)]"
+              >
+                {notice}
+              </span>
+            )}
+          </div>
         )}
 
-      {/* Recurring Instance Scope Prompt */}
-      <CalendarRecurrencePrompt
-        open={Boolean(pendingRecurrence)}
-        mode={pendingRecurrence?.kind === "delete" ? "delete" : "edit"}
-        summary={pendingRecurrence?.occ.summary ?? ""}
-        onSelect={(scope) => void handleRecurrenceChoice(scope)}
-        onCancel={() => setPendingRecurrence(null)}
-      />
-    </section>
+        {/* Main Split: Left Sidebar + 4-View Surface */}
+        <div className="flex flex-1 flex-col md:flex-row overflow-hidden">
+          {sidebarOpen && (
+            <CalendarSidebar
+              selectedDate={anchorDate}
+              onSelectDate={(date) => setAnchorDate(date)}
+              calendars={calendars}
+              visibleCalendarIds={visibleCalendarIds}
+              onToggleCalendar={handleToggleCalendar}
+              onCreateCalendar={handleCreateCalendar}
+              onUpdateCalendar={handleUpdateCalendar}
+              onDeleteCalendar={handleDeleteCalendar}
+              weekStartsOn={weekStartsOn}
+              onWeekStartsOnChange={handleWeekStartsOnChange}
+              eventDateKeys={eventDateKeys}
+              busy={busy}
+              onClose={() => setSidebarOpen(false)}
+            />
+          )}
+
+          <div className="flex flex-1 flex-col overflow-hidden">
+            {effectiveView === "month" && (
+              <CalendarMonthView
+                anchorDate={anchorDate}
+                occurrences={occurrences}
+                weekStartsOn={weekStartsOn}
+                onCreateAtDate={handleCreateAtDate}
+                onSelectOccurrence={handleSelectOccurrence}
+                onDoubleClickOccurrence={handleEditOccurrence}
+                onRescheduleOccurrence={handleRescheduleOccurrence}
+              />
+            )}
+
+            {effectiveView === "week" && (
+              <CalendarTimeGrid
+                days={weekDays}
+                occurrences={occurrences}
+                onCreateSlot={handleCreateSlot}
+                onCreateAllDay={handleCreateAllDay}
+                onSelectOccurrence={handleSelectOccurrence}
+                onDoubleClickOccurrence={handleEditOccurrence}
+                onRescheduleOccurrence={handleRescheduleOccurrence}
+              />
+            )}
+
+            {effectiveView === "day" && (
+              <CalendarTimeGrid
+                days={singleDay}
+                occurrences={occurrences}
+                onCreateSlot={handleCreateSlot}
+                onCreateAllDay={handleCreateAllDay}
+                onSelectOccurrence={handleSelectOccurrence}
+                onDoubleClickOccurrence={handleEditOccurrence}
+                onRescheduleOccurrence={handleRescheduleOccurrence}
+              />
+            )}
+
+            {effectiveView === "agenda" && (
+              <CalendarAgendaView
+                occurrences={occurrences}
+                calendarsById={calendarsById}
+                onSelectOccurrence={handleSelectOccurrence}
+                onEditOccurrence={handleEditOccurrence}
+                onDeleteOccurrence={handleDeleteOccurrence}
+                onExportEvent={(id, summary) =>
+                  void handleExportSingleEvent(id, summary)
+                }
+                onCreateNew={() => handleCreateAtDate(anchorDate)}
+              />
+            )}
+          </div>
+        </div>
+
+        {/* Single-click Event Preview Popover */}
+        <CalendarEventPreview
+          occurrence={previewOccurrence}
+          calendarsById={calendarsById}
+          busy={busy}
+          onClose={() => setPreviewOccurrence(null)}
+          onEdit={handleEditOccurrence}
+          onDelete={handleDeleteOccurrence}
+          onQuickRsvp={handleQuickRsvp}
+        />
+
+        {/* Create / Edit Event Modal */}
+        <CalendarEventModal
+          open={Boolean(modalTarget)}
+          target={modalTarget}
+          calendars={calendars}
+          onClose={() => setModalTarget(null)}
+          onSaved={async (msg) => {
+            setNotice(msg);
+            await refreshEvents();
+          }}
+        />
+
+        {/* Import .ics / .csv Modal */}
+        <CalendarImportModal
+          open={importOpen}
+          onOpenChange={setImportOpen}
+          onImported={refreshEvents}
+          calendars={calendars}
+          defaultCalendarId={defaultCalendarId}
+        />
+
+        {/* Delete Confirmation for Non-Recurring Events */}
+        {deleteConfirmTarget &&
+          !deleteConfirmTarget.event.attendees?.length && (
+            <ConfirmDialog
+              open={Boolean(deleteConfirmTarget)}
+              onOpenChange={(next) => {
+                if (!next && !busy) setDeleteConfirmTarget(null);
+              }}
+              title={t("people.delete_event")}
+              description={t("people.delete_event_help")}
+              confirmLabel={t("action.delete")}
+              destructive
+              onConfirm={handleConfirmNonRecurringDelete}
+            />
+          )}
+
+        {deleteConfirmTarget &&
+          Boolean(deleteConfirmTarget.event.attendees?.length) && (
+            <Dialog
+              open={Boolean(deleteConfirmTarget)}
+              onOpenChange={(next) => {
+                if (!next && !busy) setDeleteConfirmTarget(null);
+              }}
+            >
+              <DialogContent
+                data-testid="calendar-delete-confirm-dialog"
+                className="sm:max-w-md border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+              >
+                <DialogHeader>
+                  <DialogTitle>{t("people.delete_event")}</DialogTitle>
+                  <DialogDescription className="text-xs text-[var(--um-ink-secondary)]">
+                    {t("people.delete_event_help")}
+                  </DialogDescription>
+                </DialogHeader>
+                <label className="flex items-center gap-2 text-xs text-[var(--um-ink)]">
+                  <Checkbox
+                    checked={notifyCancelOnDelete}
+                    onCheckedChange={(checked) =>
+                      setNotifyCancelOnDelete(checked === true)
+                    }
+                  />
+                  <span>{t("people.notify_cancel")}</span>
+                </label>
+                <DialogFooter>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => setDeleteConfirmTarget(null)}
+                  >
+                    {t("action.cancel")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    disabled={busy}
+                    onClick={() => void handleConfirmNonRecurringDelete()}
+                  >
+                    {t("action.delete")}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          )}
+
+        {/* Recurring Instance Scope Prompt */}
+        <CalendarRecurrencePrompt
+          open={Boolean(pendingRecurrence)}
+          mode={pendingRecurrence?.kind === "delete" ? "delete" : "edit"}
+          summary={pendingRecurrence?.occ.summary ?? ""}
+          onSelect={(scope) => void handleRecurrenceChoice(scope)}
+          onCancel={() => setPendingRecurrence(null)}
+        />
+      </section>
+    </CalendarAppDataProvider>
   );
+}
+
+export function WebmailCalendarWorkspace(props: WebmailCalendarWorkspaceProps) {
+  const Template = resolveTemplate(
+    "workspace.calendar",
+    WebmailCalendarWorkspaceDefault,
+    ["workspace.calendar.sidebar"],
+  );
+  return <Template {...props} />;
 }

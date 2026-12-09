@@ -24,29 +24,18 @@ vi.mock("@/lib/api/client", () => ({
   request: (...args: unknown[]) => mockRequest(...args),
 }));
 
-describe("MfaSettingsPage Telegram Bot status", () => {
+describe("MfaSettingsPage", () => {
   beforeEach(() => {
     mockRequest.mockReset();
   });
 
-  it("shows active badge and workspace link when telegram-bot is present in workspace apps", async () => {
+  it("renders MFA status without Telegram card or third-party plugin calls", async () => {
     mockRequest.mockImplementation((url: string) => {
       if (url === "/api/v1/auth/mfa/status") {
-        return Promise.resolve({ mfa_enabled: false, pending: false });
+        return Promise.resolve({ mfa_enabled: true, pending: false });
       }
       if (url === "/api/v1/auth/sessions") {
         return Promise.resolve({ sessions: [] });
-      }
-      if (url === "/api/v1/mailbox/workspace/apps") {
-        return Promise.resolve({
-          apps: [
-            {
-              plugin_id: "telegram-bot",
-              connected: false,
-              provides: ["approval.channel@1"],
-            },
-          ],
-        });
       }
       return Promise.reject(new Error(`Unexpected URL: ${url}`));
     });
@@ -54,78 +43,12 @@ describe("MfaSettingsPage Telegram Bot status", () => {
     render(<MfaSettingsPage section="mfa" />);
 
     await waitFor(() => {
-      expect(
-        screen.getByText("page.settings.telegram.plugin_active"),
-      ).toBeTruthy();
+      expect(screen.getByText("page.settings.mfa.status_enabled")).toBeTruthy();
     });
-    const link = screen
-      .getByText("page.settings.telegram.open_workspace_app")
-      .closest("a");
-    expect(link?.getAttribute("href")).toBe("/workspace/apps/telegram-bot");
 
+    expect(screen.queryByText("page.settings.telegram.title")).toBeNull();
     const calledUrls = mockRequest.mock.calls.map((c) => c[0]);
     expect(calledUrls).not.toContain("/api/v1/auth/telegram/binding");
-    expect(calledUrls).not.toContain("/api/v1/plugins");
-  });
-
-  it("falls back to /api/open/v1/plugins and recognizes status=running", async () => {
-    mockRequest.mockImplementation((url: string) => {
-      if (url === "/api/v1/auth/mfa/status") {
-        return Promise.resolve({ mfa_enabled: false, pending: false });
-      }
-      if (url === "/api/v1/auth/sessions") {
-        return Promise.resolve({ sessions: [] });
-      }
-      if (url === "/api/v1/mailbox/workspace/apps") {
-        return Promise.reject(new Error("403"));
-      }
-      if (url === "/api/open/v1/plugins") {
-        return Promise.resolve({
-          plugins: [
-            {
-              id: "telegram-bot",
-              enabled: true,
-              status: "running",
-              provides: ["approval.channel@1"],
-            },
-          ],
-        });
-      }
-      return Promise.reject(new Error(`Unexpected URL: ${url}`));
-    });
-
-    render(<MfaSettingsPage section="mfa" />);
-
-    await waitFor(() => {
-      expect(
-        screen.getByText("page.settings.telegram.plugin_active"),
-      ).toBeTruthy();
-    });
-  });
-
-  it("shows plugin_disabled when telegram-bot is absent from both endpoints", async () => {
-    mockRequest.mockImplementation((url: string) => {
-      if (url === "/api/v1/auth/mfa/status") {
-        return Promise.resolve({ mfa_enabled: false, pending: false });
-      }
-      if (url === "/api/v1/auth/sessions") {
-        return Promise.resolve({ sessions: [] });
-      }
-      if (url === "/api/v1/mailbox/workspace/apps") {
-        return Promise.resolve({ apps: [] });
-      }
-      if (url === "/api/open/v1/plugins") {
-        return Promise.resolve({ plugins: [] });
-      }
-      return Promise.reject(new Error(`Unexpected URL: ${url}`));
-    });
-
-    render(<MfaSettingsPage section="mfa" />);
-
-    await waitFor(() => {
-      expect(
-        screen.getByText("page.settings.telegram.plugin_disabled"),
-      ).toBeTruthy();
-    });
+    expect(calledUrls).not.toContain("/api/v1/mailbox/workspace/apps");
   });
 });

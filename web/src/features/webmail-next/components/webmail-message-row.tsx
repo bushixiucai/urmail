@@ -142,11 +142,11 @@ function WebmailMessageRowView({
         });
 
   const senderColor = item.isUnread
-    ? "font-[650] text-[var(--vellum-ink)]"
-    : "font-medium text-[var(--vellum-ink-read)]";
+    ? "font-[650] text-[var(--um-ink)]"
+    : "font-medium text-[var(--um-ink-read)]";
   const subjectColor = item.isUnread
-    ? "font-[650] text-[var(--vellum-ink)]"
-    : "font-normal text-[var(--vellum-ink-secondary)]";
+    ? "font-[650] text-[var(--um-ink)]"
+    : "font-normal text-[var(--um-ink-secondary)]";
 
   return (
     <div
@@ -184,17 +184,17 @@ function WebmailMessageRowView({
             }
           : undefined
       }
-      className={`mail-row-item group relative flex items-center border-b border-[var(--vellum-border)] cursor-pointer select-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:-outline-offset-2 ${
+      className={`mail-row-item group relative flex items-center border-b border-[var(--um-border)] cursor-pointer select-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:-outline-offset-2 ${
         metrics.row
       } ${
         isActive
-          ? "bg-[var(--vellum-row-active)]"
+          ? "bg-[var(--um-row-active)]"
           : isSelected
-            ? "bg-[var(--vellum-row-selected)]"
+            ? "bg-[var(--um-row-selected)]"
             : isChild
-              ? "bg-[var(--vellum-surface-subtle)]"
-              : "bg-[var(--vellum-surface)]"
-      } hover:bg-[var(--vellum-row-hover)] transition-[background-color] duration-[120ms] ease-out`}
+              ? "bg-[var(--um-surface-subtle)]"
+              : "bg-[var(--um-surface)]"
+      } hover:bg-[var(--um-row-hover)] transition-[background-color] duration-[120ms] ease-out`}
     >
       {/* Active Left Indicator Bar */}
       {isActive && (
@@ -208,13 +208,13 @@ function WebmailMessageRowView({
         <>
           <span
             aria-hidden
-            className={`pointer-events-none absolute left-8 w-px bg-[var(--vellum-border)] ${
+            className={`pointer-events-none absolute left-8 w-px bg-[var(--um-border)] ${
               item.isLastThreadChild ? "top-0 h-1/2" : "-top-2 bottom-0"
             }`}
           />
           <span
             aria-hidden
-            className="pointer-events-none absolute left-8 top-1/2 h-px w-2 -translate-y-1/2 bg-[var(--vellum-border)]"
+            className="pointer-events-none absolute left-8 top-1/2 h-px w-2 -translate-y-1/2 bg-[var(--um-border)]"
           />
         </>
       )}
@@ -243,10 +243,10 @@ function WebmailMessageRowView({
             event.stopPropagation();
             onToggleCheck(event);
           }}
-          className="touch-target p-0.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+          className="touch-target p-0.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
         >
           {isSelected ? (
-            <CheckSquare className="w-3.5 h-3.5 text-[var(--vellum-cta)]" />
+            <CheckSquare className="w-3.5 h-3.5 text-[var(--um-cta)]" />
           ) : (
             <Square className="w-3.5 h-3.5" />
           )}
@@ -255,16 +255,16 @@ function WebmailMessageRowView({
         <button
           type="button"
           onClick={onToggleStar}
-          className={`touch-target p-1 rounded hover:text-[var(--vellum-star)] transition-colors ${
+          className={`touch-target p-1 rounded hover:text-[var(--um-star)] transition-colors ${
             item.isStarred
-              ? "text-[var(--vellum-star)]"
-              : "text-[var(--vellum-ink-secondary)]"
+              ? "text-[var(--um-star)]"
+              : "text-[var(--um-ink-secondary)]"
           }`}
           aria-label={starLabel}
           title={starLabel}
         >
           <Star
-            className={`w-4 h-4 ${item.isStarred ? "fill-[var(--vellum-star)]" : ""}`}
+            className={`w-4 h-4 ${item.isStarred ? "fill-[var(--um-star)]" : ""}`}
           />
         </button>
       </div>
@@ -283,8 +283,8 @@ function WebmailMessageRowView({
             <span
               className={`shrink-0 mr-1 ${
                 isChildSystemSender
-                  ? "text-[11px] text-[var(--vellum-ink-muted)]"
-                  : "text-xs text-[var(--vellum-ink-secondary)]"
+                  ? "text-[11px] text-[var(--um-ink-muted)]"
+                  : "text-xs text-[var(--um-ink-secondary)]"
               }`}
             >
               {t("webmail_next.reply")}
@@ -309,7 +309,7 @@ function WebmailMessageRowView({
                 aria-label={t("webmail_next.conversation_unread", {
                   count: item.unreadCount,
                 })}
-                className="h-4 px-1.5 inline-flex items-center rounded-full text-[11px] leading-none font-semibold tabular-nums bg-[var(--vellum-brand-soft)] text-[var(--brand-primary)] shrink-0"
+                className="h-4 px-1.5 inline-flex items-center rounded-full text-[11px] leading-none font-semibold tabular-nums bg-[var(--um-brand-soft)] text-[var(--brand-primary)] shrink-0"
               >
                 {item.unreadCount}
               </span>
@@ -322,7 +322,7 @@ function WebmailMessageRowView({
               aria-expanded={
                 item.conversationId ? undefined : Boolean(item.isThreadExpanded)
               }
-              className="h-4 px-1 rounded-full text-[11px] font-[650] bg-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-border-subtle)] flex items-center gap-0.5 shrink-0"
+              className="h-4 px-1 rounded-full text-[11px] font-[650] bg-[var(--um-border)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-border-subtle)] flex items-center gap-0.5 shrink-0"
               title={threadTitle}
             >
               <span>
@@ -360,17 +360,17 @@ function WebmailMessageRowView({
           {item.folder ? (
             <span
               data-testid={`mail-folder-${item.uid}`}
-              className="shrink-0 text-xs text-[var(--vellum-ink-secondary)]"
+              className="shrink-0 text-xs text-[var(--um-ink-secondary)]"
             >
               {decodeFolderName(item.folder)}
             </span>
           ) : null}
           {item.hasAttachments && (
-            <Paperclip className="w-4 h-4 text-[var(--vellum-ink-secondary)] shrink-0" />
+            <Paperclip className="w-4 h-4 text-[var(--um-ink-secondary)] shrink-0" />
           )}
 
           {/* Timestamp / Quick Action Hover Bar */}
-          <span className="shrink-0 ml-2 text-xs text-[var(--vellum-ink-secondary)] flex items-center gap-1.5">
+          <span className="shrink-0 ml-2 text-xs text-[var(--um-ink-secondary)] flex items-center gap-1.5">
             <span title={dateTitle}>
               {dateLabel}
               {showArrival && missingSentDate
@@ -398,7 +398,7 @@ function WebmailMessageRowView({
                   type="button"
                   data-testid={`row-label-${item.uid}`}
                   onClick={onLabel}
-                  className="p-0.5 hover:text-[var(--vellum-ink)] rounded hover:bg-[var(--vellum-border)]"
+                  className="p-0.5 hover:text-[var(--um-ink)] rounded hover:bg-[var(--um-border)]"
                   aria-label={t("webmail_next.labels_title", "Labels")}
                   title={t("webmail_next.labels_title", "Labels")}
                 >
@@ -410,7 +410,7 @@ function WebmailMessageRowView({
                   type="button"
                   data-testid={`row-snooze-${item.uid}`}
                   onClick={onSnooze}
-                  className="p-0.5 hover:text-[var(--vellum-ink)] rounded hover:bg-[var(--vellum-border)]"
+                  className="p-0.5 hover:text-[var(--um-ink)] rounded hover:bg-[var(--um-border)]"
                   aria-label={t("webmail_next.snooze", "Snooze")}
                   title={t("webmail_next.snooze", "Snooze")}
                 >
@@ -421,7 +421,7 @@ function WebmailMessageRowView({
                 <button
                   type="button"
                   onClick={onToggleRead}
-                  className="p-0.5 hover:text-[var(--vellum-ink)] rounded hover:bg-[var(--vellum-border)]"
+                  className="p-0.5 hover:text-[var(--um-ink)] rounded hover:bg-[var(--um-border)]"
                   aria-label={readLabel}
                   title={readLabel}
                 >
@@ -436,7 +436,7 @@ function WebmailMessageRowView({
                 <button
                   type="button"
                   onClick={onDelete}
-                  className="p-0.5 hover:text-[var(--vellum-danger-strong)] rounded hover:bg-[var(--vellum-border)]"
+                  className="p-0.5 hover:text-[var(--um-danger-strong)] rounded hover:bg-[var(--um-border)]"
                   aria-label={deleteLabel}
                   title={deleteLabel}
                 >
@@ -451,7 +451,7 @@ function WebmailMessageRowView({
             never collapses; an empty preview keeps a non-breaking space. */}
         <p
           data-testid={`mail-snippet-${item.uid}`}
-          className={`truncate font-normal text-[var(--vellum-ink-secondary)] ${metrics.line2}`}
+          className={`truncate font-normal text-[var(--um-ink-secondary)] ${metrics.line2}`}
         >
           {item.snippet ? item.snippet : " "}
         </p>

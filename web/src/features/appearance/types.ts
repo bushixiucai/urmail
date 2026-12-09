@@ -17,15 +17,6 @@ export type ListRowLayout = "compact" | "two_line" | "card";
 export type ReadingPaneLayout = "flat" | "card";
 export type ComposeLayout = "dock" | "modal" | "fullscreen";
 export type TopbarLayout = "standalone" | "merged";
-export type ExtMailAccountsStyle = "tree" | "switcher";
-export type ExtAIPanelPosition = "sidebar" | "drawer";
-export type ExtBannerStyle = "inline" | "card";
-
-export interface ThemeExtensionLayout {
-  mail_accounts_style?: ExtMailAccountsStyle;
-  ai_panel_position?: ExtAIPanelPosition;
-  banner_style?: ExtBannerStyle;
-}
 
 export interface ThemeLayoutOptions {
   sidebar?: SidebarLayout;
@@ -177,7 +168,6 @@ export interface ThemeOptionsPayload {
   login_background?: LoginBackground;
   login_tagline?: LoginTagline;
   layout?: ThemeLayoutOptions;
-  extension_layout?: ThemeExtensionLayout;
   custom?: Record<string, unknown>;
 }
 
@@ -192,6 +182,9 @@ export interface AppearanceThemeSummary {
   install_source?: string;
   auto_update: boolean;
   status: string;
+  esm_authorized?: boolean;
+  esm_authorized_publisher?: string;
+  esm_authorized_at?: string;
   warning_untested?: boolean;
   manifest?: {
     name?: string;

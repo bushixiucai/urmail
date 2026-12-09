@@ -25,10 +25,10 @@ export function HomePage() {
       <BrandAppearance brand={brand} />
       <style>{`
         .home-surface {
-          --home-paper: var(--vellum-ground);
-          --home-ink: var(--vellum-ink);
-          --home-mute: var(--vellum-ink-secondary);
-          --home-line: var(--vellum-border);
+          --home-paper: var(--um-ground);
+          --home-ink: var(--um-ink);
+          --home-mute: var(--um-ink-secondary);
+          --home-line: var(--um-border);
           --home-accent: var(--primary);
           --home-accent-fg: var(--primary-foreground);
         }
@@ -217,7 +217,7 @@ export function HomePage() {
         </div>
       </section>
 
-      <section className="border-t border-[var(--home-line)] bg-[var(--vellum-surface-muted)]">
+      <section className="border-t border-[var(--home-line)] bg-[var(--um-surface-muted)]">
         <div className="mx-auto max-w-6xl space-y-10 px-5 py-20 sm:px-10">
           <div className="max-w-2xl space-y-3">
             <h2 className="home-display text-3xl font-semibold tracking-[-0.02em]">

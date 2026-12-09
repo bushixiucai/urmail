@@ -2,7 +2,7 @@
 // - WEBMAIL-BATCH2-SPEC.md 2.3 R3/R4：hex ratchet、`dark:` 前缀类为 0
 // - BRAND-REGRESS-REVIEW-20261128 BR-013：扫描面扩至 web/src（排除 test 与
 //   theme-vellum.css），阈值按扩面后基线冻结（ratchet，只许下降）
-// - BRAND-REGRESS-REVIEW-20261128 BR-014：--brand-primary / --vellum-brand-*
+// - BRAND-REGRESS-REVIEW-20261128 BR-014：--brand-primary / --um-brand-*
 //   消费白名单＝预算三类（未读点 / 3px 阅读指示条 / 焦点环）＋ 搜索 chips
 //   选中 outline（BR-011 判定预算内）；越界即红，新消费须走「单点注册 +
 //   白名单扩充」流程
@@ -114,7 +114,7 @@ try {
     "grep",
     [
       "-rnE",
-      "var\(--brand-primary|var\(--vellum-brand",
+      "var\(--brand-primary|var\(--um-brand",
       TARGET,
       "--include=*.tsx",
       "--exclude=*.test.*",
@@ -132,8 +132,7 @@ for (const line of brandLines.split("\n").filter(Boolean)) {
   const badTokens = stripped
     .split(/[\s"'`]/)
     .filter(
-      (tok) =>
-        tok.includes("--brand-primary") || tok.includes("--vellum-brand"),
+      (tok) => tok.includes("--brand-primary") || tok.includes("--um-brand"),
     )
     .filter((tok) => !ALLOWED_TOKENS.has(tok));
   if (badTokens.length > 0) {

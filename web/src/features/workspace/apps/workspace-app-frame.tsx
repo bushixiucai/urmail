@@ -55,8 +55,7 @@ export function executeWorkspaceFrameAction(
       const parsed = new URL(rawUrl, window.location.origin);
       const isSafeHttps = parsed.protocol === "https:";
       const isSameOriginHttp =
-        parsed.protocol === "http:" &&
-        parsed.origin === window.location.origin;
+        parsed.protocol === "http:" && parsed.origin === window.location.origin;
       if (isSafeHttps || isSameOriginHttp) {
         window.open(parsed.toString(), "_blank", "noopener,noreferrer");
       }
@@ -66,8 +65,7 @@ export function executeWorkspaceFrameAction(
     return;
   }
   if (type === "toast") {
-    const message =
-      typeof data.message === "string" ? data.message : undefined;
+    const message = typeof data.message === "string" ? data.message : undefined;
     if (message) {
       if (data.level === "error") toast.error(message);
       else if (data.level === "warning") toast.warning(message);
@@ -121,19 +119,19 @@ const KNOWN_THEME_TOKENS = [
   "--input",
   "--ring",
   "--radius",
-  "--vellum-ground",
-  "--vellum-surface",
-  "--vellum-surface-muted",
-  "--vellum-border",
-  "--vellum-ink",
-  "--vellum-ink-secondary",
-  "--vellum-ink-muted",
-  "--vellum-cta",
-  "--vellum-cta-foreground",
-  "--vellum-radius-sm",
-  "--vellum-radius-md",
-  "--vellum-radius-lg",
-  "--vellum-font-family",
+  "--um-ground",
+  "--um-surface",
+  "--um-surface-muted",
+  "--um-border",
+  "--um-ink",
+  "--um-ink-secondary",
+  "--um-ink-muted",
+  "--um-cta",
+  "--um-cta-foreground",
+  "--um-radius-sm",
+  "--um-radius-md",
+  "--um-radius-lg",
+  "--um-font-family",
   "--brand-primary",
 ];
 

@@ -1,4 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Routes, Route, Navigate } from "react-router-dom";
 import {
@@ -13,12 +19,22 @@ const guardMocks = vi.hoisted(() => ({
     isAuthenticated: false,
     isLoading: false,
     sessionUnavailable: false,
-    user: null as { id: number; email: string; display_name: string; locale: string } | null,
+    user: null as {
+      id: number;
+      email: string;
+      display_name: string;
+      locale: string;
+    } | null,
     tenants: [],
     currentTenant: null,
     isAdmin: false,
     admin: null,
-    mailbox: null as { id: number; address: string; display_name?: string; mfa_enabled?: boolean } | null,
+    mailbox: null as {
+      id: number;
+      address: string;
+      display_name?: string;
+      mfa_enabled?: boolean;
+    } | null,
     needsMailboxBinding: false,
     isSuperAdmin: false,
     hasPermission: () => false,
@@ -42,7 +58,9 @@ vi.mock("@/app/surface-prefetch", () => ({
     ConsoleLayout: () => <div data-testid="console-layout" />,
   }),
   loadWorkspaceShell: async () => ({
-    WorkspaceShell: () => <div data-testid="workspace-shell">WorkspaceShell</div>,
+    WorkspaceShell: () => (
+      <div data-testid="workspace-shell">WorkspaceShell</div>
+    ),
   }),
 }));
 
@@ -199,7 +217,10 @@ describe("WorkspaceGuard", () => {
   });
 
   it("treats cookie-backed mailbox session (empty token, non-empty address) as active", () => {
-    setMailboxSession({ token: "", address: "cookie@domain.test", expires_at: "" }, true);
+    setMailboxSession(
+      { token: "", address: "cookie@domain.test", expires_at: "" },
+      true,
+    );
     expect(hasMailboxSession()).toBe(true);
   });
 
@@ -245,7 +266,9 @@ describe("WorkspaceGuard", () => {
     guardMocks.auth.isAdmin = true;
     guardMocks.auth.needsMailboxBinding = true;
     guardMocks.auth.mailbox = null;
-    guardMocks.request.mockResolvedValueOnce({ mailbox: { id: 11, address: "admin@domain.test" } });
+    guardMocks.request.mockResolvedValueOnce({
+      mailbox: { id: 11, address: "admin@domain.test" },
+    });
 
     render(
       <MemoryRouter initialEntries={["/workspace"]}>
@@ -257,12 +280,17 @@ describe("WorkspaceGuard", () => {
     );
 
     expect(screen.getByTestId("bind-mailbox-card")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "workspace.bind_mailbox.action" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "workspace.bind_mailbox.action" }),
+    );
 
     await waitFor(() => {
-      expect(guardMocks.request).toHaveBeenCalledWith("/api/v1/auth/bind-mailbox", {
-        method: "POST",
-      });
+      expect(guardMocks.request).toHaveBeenCalledWith(
+        "/api/v1/auth/bind-mailbox",
+        {
+          method: "POST",
+        },
+      );
       expect(guardMocks.auth.refresh).toHaveBeenCalledTimes(1);
     });
   });

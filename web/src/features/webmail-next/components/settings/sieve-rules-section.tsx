@@ -196,8 +196,8 @@ export function SieveRulesSection({
 
   const isLegacyReadOnly = Boolean(
     rulesData?.state === "legacy_managesieve" ||
-      rulesData?.legacy ||
-      rulesData?.read_only,
+    rulesData?.legacy ||
+    rulesData?.read_only,
   );
   const legacyScriptPreview =
     rulesData?.legacy_script || rulesData?.legacy_source_preview || "";
@@ -482,13 +482,13 @@ export function SieveRulesSection({
 
   return (
     <div className="space-y-6" data-testid="sieve-rules-section">
-      <div className="border-b border-[var(--vellum-border)] pb-4 flex flex-wrap items-center justify-between gap-2">
+      <div className="border-b border-[var(--um-border)] pb-4 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-base font-semibold text-[var(--vellum-ink)] flex items-center gap-2">
-            <Filter className="w-5 h-5 text-[var(--vellum-ink-secondary)]" />
+          <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
+            <Filter className="w-5 h-5 text-[var(--um-ink-secondary)]" />
             <span>{t("settings.rules.title", "Sieve Filter Rules")}</span>
           </h3>
-          <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1">
+          <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
             {t(
               "settings.rules.subtitle",
               "Automate incoming mail sorting, labels, forwarding, and flagging with server-side Sieve filters.",
@@ -506,7 +506,7 @@ export function SieveRulesSection({
                 size="sm"
                 disabled={applying || saving}
                 onClick={handleApplyExisting}
-                className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)] text-xs font-medium hover:bg-[var(--vellum-ground)] gap-1.5"
+                className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] text-xs font-medium hover:bg-[var(--um-ground)] gap-1.5"
               >
                 <Play className="w-3.5 h-3.5" />
                 <span>
@@ -521,7 +521,7 @@ export function SieveRulesSection({
               type="button"
               size="sm"
               onClick={() => setShowNewForm(!showNewForm)}
-              className="h-8 px-3 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold shadow-sm gap-1"
+              className="h-8 px-3 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>{t("settings.rules.new_rule", "Add Filter")}</span>
@@ -531,21 +531,21 @@ export function SieveRulesSection({
       </div>
 
       {error && (
-        <div className="p-3 bg-[var(--vellum-danger-fill-soft)] border border-[var(--vellum-danger-border)] rounded-lg text-[var(--vellum-danger-text)] text-xs flex items-center gap-2">
+        <div className="p-3 bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded-lg text-[var(--um-danger-text)] text-xs flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {success && (
-        <div className="p-3 bg-[var(--vellum-success-fill)] border border-[var(--vellum-success-border)] rounded-lg text-[var(--vellum-color-success)] text-xs flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--vellum-success-text)]" />
+        <div className="p-3 bg-[var(--um-success-fill)] border border-[var(--um-success-border)] rounded-lg text-[var(--um-color-success)] text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--um-success-text)]" />
           <span>{success}</span>
         </div>
       )}
 
       {loading ? (
-        <div className="p-6 text-center text-xs text-[var(--vellum-ink-secondary)]">
+        <div className="p-6 text-center text-xs text-[var(--um-ink-secondary)]">
           {t("common.loading", "Loading filter rules...")}
         </div>
       ) : (
@@ -554,10 +554,10 @@ export function SieveRulesSection({
             rulesData.rules.forwarding.target && (
               <div
                 data-testid="rules-global-forwarding-banner"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-3.5 py-2.5 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--um-border)] bg-[var(--um-ground)] px-3.5 py-2.5 text-xs"
               >
-                <div className="flex items-center gap-2 text-[var(--vellum-ink)]">
-                  <Forward className="w-4 h-4 shrink-0 text-[var(--vellum-ink-secondary)]" />
+                <div className="flex items-center gap-2 text-[var(--um-ink)]">
+                  <Forward className="w-4 h-4 shrink-0 text-[var(--um-ink-secondary)]" />
                   <span>
                     {t(
                       "settings.rules.global_forwarding_banner",
@@ -578,18 +578,18 @@ export function SieveRulesSection({
           {isLegacyReadOnly && (
             <div
               data-testid="legacy-sieve-banner"
-              className="p-4 rounded-xl border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] space-y-3"
+              className="p-4 rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-ground)] space-y-3"
             >
               <div className="flex items-start gap-2.5">
-                <ShieldAlert className="w-4 h-4 text-[var(--vellum-ink-secondary)] mt-0.5 shrink-0" />
+                <ShieldAlert className="w-4 h-4 text-[var(--um-ink-secondary)] mt-0.5 shrink-0" />
                 <div className="space-y-1 flex-1">
-                  <p className="text-xs font-semibold text-[var(--vellum-ink)]">
+                  <p className="text-xs font-semibold text-[var(--um-ink)]">
                     {t(
                       "settings.rules.legacy_title",
                       "Custom or legacy Sieve script is active (read-only)",
                     )}
                   </p>
-                  <p className="text-xs text-[var(--vellum-ink-secondary)]">
+                  <p className="text-xs text-[var(--um-ink-secondary)]">
                     {t(
                       "settings.rules.legacy_desc",
                       "To prevent overwriting custom rules, editing is locked until you import supported rules or start fresh.",
@@ -601,7 +601,7 @@ export function SieveRulesSection({
                   {(parsedForwardTarget || parsedRulesCount > 0) && (
                     <p
                       data-testid="legacy-sieve-summary"
-                      className="text-xs font-medium text-[var(--vellum-ink)]"
+                      className="text-xs font-medium text-[var(--um-ink)]"
                     >
                       {parsedForwardTarget
                         ? t(
@@ -630,7 +630,7 @@ export function SieveRulesSection({
                     variant="link"
                     size="sm"
                     onClick={() => setShowLegacySource((v) => !v)}
-                    className="h-auto p-0 text-xs underline text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                    className="h-auto p-0 text-xs underline text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
                   >
                     {showLegacySource
                       ? t(
@@ -643,7 +643,7 @@ export function SieveRulesSection({
                         )}
                   </Button>
                   {showLegacySource && (
-                    <pre className="mt-2 p-2.5 rounded border border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-[11px] font-mono overflow-x-auto max-h-40">
+                    <pre className="mt-2 p-2.5 rounded border border-[var(--um-border)] bg-[var(--um-surface)] text-[11px] font-mono overflow-x-auto max-h-40">
                       {legacyScriptPreview}
                     </pre>
                   )}
@@ -657,7 +657,7 @@ export function SieveRulesSection({
                   size="sm"
                   disabled={takingOver}
                   onClick={() => handleTakeover(true)}
-                  className="h-8 px-3 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold"
+                  className="h-8 px-3 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold"
                 >
                   {t(
                     "settings.rules.takeover_parsed",
@@ -671,7 +671,7 @@ export function SieveRulesSection({
                   size="sm"
                   disabled={takingOver}
                   onClick={() => handleTakeover(false)}
-                  className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)] text-xs font-medium"
+                  className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] text-xs font-medium"
                 >
                   {t("settings.rules.takeover_fresh", "Start fresh")}
                 </Button>
@@ -684,14 +684,14 @@ export function SieveRulesSection({
             <form
               data-testid="new-rule-form"
               onSubmit={handleAddRule}
-              className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border-strong)] rounded-xl space-y-4"
+              className="p-4 bg-[var(--um-ground)] border border-[var(--um-border-strong)] rounded-xl space-y-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[var(--vellum-ink)]">
+                <span className="text-xs font-bold text-[var(--um-ink)]">
                   {t("settings.rules.create_rule", "Create New Rule")}
                 </span>
                 <div className="flex items-center gap-2 text-xs">
-                  <span className="text-[var(--vellum-ink-secondary)]">
+                  <span className="text-[var(--um-ink-secondary)]">
                     {t("settings.rules.match_mode", "Match:")}
                   </span>
                   <select
@@ -703,7 +703,7 @@ export function SieveRulesSection({
                         match_type: e.target.value as "all" | "any",
                       })
                     }
-                    className="h-7 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+                    className="h-7 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
                   >
                     <option value="all">
                       {t("settings.rules.match_all", "All conditions (AND)")}
@@ -729,7 +729,7 @@ export function SieveRulesSection({
                           header: e.target.value as RuleHeader,
                         })
                       }
-                      className="sm:col-span-3 h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+                      className="sm:col-span-3 h-8 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
                     >
                       <option value="from">
                         {t("settings.rules.header_from", "From")}
@@ -768,52 +768,55 @@ export function SieveRulesSection({
 
                     {cond.header !== "has_attachment" &&
                       cond.header !== "always" && (
-                      <select
-                        data-testid={`select-cond-match-${cIdx}`}
-                        value={cond.match}
-                        onChange={(e) =>
-                          updateDraftCondition(cIdx, {
-                            match: e.target.value as RuleMatchOperator,
-                          })
-                        }
-                        className="sm:col-span-3 h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
-                      >
-                        {cond.header === "size" ? (
-                          <>
-                            <option value="over">
-                              {t("settings.rules.match_over", "Greater than")}
-                            </option>
-                            <option value="under">
-                              {t("settings.rules.match_under", "Less than")}
-                            </option>
-                          </>
-                        ) : (
-                          <>
-                            <option value="contains">
-                              {t("settings.rules.match_contains", "Contains")}
-                            </option>
-                            <option value="not_contains">
-                              {t(
-                                "settings.rules.match_not_contains",
-                                "Does not contain",
-                              )}
-                            </option>
-                            <option value="is">
-                              {t("settings.rules.match_is", "Equals")}
-                            </option>
-                            <option value="is_not">
-                              {t(
-                                "settings.rules.match_is_not",
-                                "Does not equal",
-                              )}
-                            </option>
-                            <option value="matches">
-                              {t("settings.rules.match_matches", "Matches (*)")}
-                            </option>
-                          </>
-                        )}
-                      </select>
-                    )}
+                        <select
+                          data-testid={`select-cond-match-${cIdx}`}
+                          value={cond.match}
+                          onChange={(e) =>
+                            updateDraftCondition(cIdx, {
+                              match: e.target.value as RuleMatchOperator,
+                            })
+                          }
+                          className="sm:col-span-3 h-8 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+                        >
+                          {cond.header === "size" ? (
+                            <>
+                              <option value="over">
+                                {t("settings.rules.match_over", "Greater than")}
+                              </option>
+                              <option value="under">
+                                {t("settings.rules.match_under", "Less than")}
+                              </option>
+                            </>
+                          ) : (
+                            <>
+                              <option value="contains">
+                                {t("settings.rules.match_contains", "Contains")}
+                              </option>
+                              <option value="not_contains">
+                                {t(
+                                  "settings.rules.match_not_contains",
+                                  "Does not contain",
+                                )}
+                              </option>
+                              <option value="is">
+                                {t("settings.rules.match_is", "Equals")}
+                              </option>
+                              <option value="is_not">
+                                {t(
+                                  "settings.rules.match_is_not",
+                                  "Does not equal",
+                                )}
+                              </option>
+                              <option value="matches">
+                                {t(
+                                  "settings.rules.match_matches",
+                                  "Matches (*)",
+                                )}
+                              </option>
+                            </>
+                          )}
+                        </select>
+                      )}
 
                     {cond.header !== "has_attachment" &&
                     cond.header !== "always" ? (
@@ -833,10 +836,10 @@ export function SieveRulesSection({
                               )
                         }
                         required
-                        className="sm:col-span-5 h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+                        className="sm:col-span-5 h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
                       />
                     ) : (
-                      <span className="sm:col-span-8 text-xs text-[var(--vellum-ink-secondary)] px-1">
+                      <span className="sm:col-span-8 text-xs text-[var(--um-ink-secondary)] px-1">
                         {cond.header === "always"
                           ? t(
                               "settings.rules.always_hint",
@@ -862,7 +865,7 @@ export function SieveRulesSection({
                             ),
                           })
                         }
-                        className="sm:col-span-1 h-7 w-7 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
+                        className="sm:col-span-1 h-7 w-7 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-text)]"
                         aria-label={t("common.delete", "Delete")}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -885,16 +888,16 @@ export function SieveRulesSection({
                       ],
                     })
                   }
-                  className="h-auto p-0 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] underline"
+                  className="h-auto p-0 text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] underline"
                 >
                   + {t("settings.rules.add_condition", "Add condition")}
                 </Button>
               </div>
 
               {/* Multi-Action Builder */}
-              <div className="space-y-2 pt-3 border-t border-[var(--vellum-border)]">
+              <div className="space-y-2 pt-3 border-t border-[var(--um-border)]">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[var(--vellum-ink-emphasis)]">
+                  <span className="text-xs font-semibold text-[var(--um-ink-emphasis)]">
                     {t("settings.rules.then_action", "Actions")}
                   </span>
                 </div>
@@ -912,7 +915,7 @@ export function SieveRulesSection({
                           type: e.target.value as DraftAction["type"],
                         })
                       }
-                      className="sm:col-span-5 h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+                      className="sm:col-span-5 h-8 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
                     >
                       <option value="fileinto">
                         {t("settings.rules.action_fileinto", "Move to Folder")}
@@ -927,10 +930,7 @@ export function SieveRulesSection({
                         {t("settings.rules.action_label", "Apply label")}
                       </option>
                       <option value="forward">
-                        {t(
-                          "settings.rules.action_forward",
-                          "Forward copy to",
-                        )}
+                        {t("settings.rules.action_forward", "Forward copy to")}
                       </option>
                       <option value="keep">
                         {t("settings.rules.action_keep", "Keep in Inbox")}
@@ -947,7 +947,7 @@ export function SieveRulesSection({
                         onChange={(e) =>
                           updateDraftAction(aIdx, { folder: e.target.value })
                         }
-                        className="sm:col-span-6 h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+                        className="sm:col-span-6 h-8 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
                       >
                         <option value="INBOX">INBOX</option>
                         {folders
@@ -966,7 +966,7 @@ export function SieveRulesSection({
                           onChange={(e) =>
                             updateDraftAction(aIdx, { keyword: e.target.value })
                           }
-                          className="sm:col-span-6 h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+                          className="sm:col-span-6 h-8 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
                         >
                           {labels.map((lbl) => (
                             <option key={lbl.id} value={lbl.keyword}>
@@ -975,8 +975,11 @@ export function SieveRulesSection({
                           ))}
                         </select>
                       ) : (
-                        <span className="sm:col-span-6 text-xs text-[var(--vellum-ink-secondary)] px-1">
-                          {t("settings.rules.no_labels_hint", "No labels available")}
+                        <span className="sm:col-span-6 text-xs text-[var(--um-ink-secondary)] px-1">
+                          {t(
+                            "settings.rules.no_labels_hint",
+                            "No labels available",
+                          )}
                         </span>
                       )
                     ) : act.type === "forward" ? (
@@ -991,7 +994,7 @@ export function SieveRulesSection({
                           onChange={(e) =>
                             updateDraftAction(aIdx, { target: e.target.value })
                           }
-                          className="sm:col-span-6 h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+                          className="sm:col-span-6 h-8 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
                         >
                           {forwardingTargets.map((ft) => (
                             <option key={ft.id} value={ft.target_email}>
@@ -1024,7 +1027,7 @@ export function SieveRulesSection({
                             prev.filter((_, i) => i !== aIdx),
                           )
                         }
-                        className="sm:col-span-1 h-7 w-7 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
+                        className="sm:col-span-1 h-7 w-7 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-text)]"
                         aria-label={t("common.delete", "Delete")}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1041,7 +1044,7 @@ export function SieveRulesSection({
                   onClick={() =>
                     setDraftActions((prev) => [...prev, { type: "mark_read" }])
                   }
-                  className="h-auto p-0 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] underline"
+                  className="h-auto p-0 text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] underline"
                 >
                   + {t("settings.rules.add_action", "Add action")}
                 </Button>
@@ -1049,7 +1052,7 @@ export function SieveRulesSection({
 
               {!draftActions.some((a) => a.type === "discard") && (
                 <div className="flex flex-wrap items-center gap-4">
-                  <label className="flex items-center gap-1.5 text-xs text-[var(--vellum-ink-emphasis)] cursor-pointer">
+                  <label className="flex items-center gap-1.5 text-xs text-[var(--um-ink-emphasis)] cursor-pointer">
                     <Checkbox
                       checked={Boolean(draftRule.continue)}
                       onCheckedChange={(checked) =>
@@ -1075,7 +1078,7 @@ export function SieveRulesSection({
                   variant="ghost"
                   size="sm"
                   onClick={() => setShowNewForm(false)}
-                  className="h-8 px-3 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                  className="h-8 px-3 text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
                 >
                   {t("common.cancel", "Cancel")}
                 </Button>
@@ -1084,7 +1087,7 @@ export function SieveRulesSection({
                   type="submit"
                   size="sm"
                   disabled={saving}
-                  className="h-8 px-3 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold shadow-sm gap-1"
+                  className="h-8 px-3 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1"
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>{t("settings.rules.save_rule", "Save Rule")}</span>
@@ -1095,7 +1098,7 @@ export function SieveRulesSection({
 
           {/* Rules List */}
           {localRules.length === 0 ? (
-            <div className="p-8 text-center border border-dashed border-[var(--vellum-border-strong)] rounded-xl text-xs text-[var(--vellum-ink-secondary)]">
+            <div className="p-8 text-center border border-dashed border-[var(--um-border-strong)] rounded-xl text-xs text-[var(--um-ink-secondary)]">
               {t(
                 "settings.rules.empty",
                 "No filter rules configured yet. Create a rule to automate sorting.",
@@ -1111,13 +1114,13 @@ export function SieveRulesSection({
                   <div
                     key={idx}
                     data-testid={`rule-row-${idx}`}
-                    className={`p-3.5 bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-xl flex items-center justify-between gap-3 ${
+                    className={`p-3.5 bg-[var(--um-surface)] border border-[var(--um-border)] rounded-xl flex items-center justify-between gap-3 ${
                       rule.disabled ? "opacity-60" : ""
                     }`}
                   >
                     <div className="space-y-1 flex-1 min-w-0">
-                      <div className="text-xs font-medium text-[var(--vellum-ink)] flex items-center gap-1.5 flex-wrap">
-                        <span className="px-1.5 py-0.5 rounded bg-[var(--vellum-ground)] text-[11px] font-semibold">
+                      <div className="text-xs font-medium text-[var(--um-ink)] flex items-center gap-1.5 flex-wrap">
+                        <span className="px-1.5 py-0.5 rounded bg-[var(--um-ground)] text-[11px] font-semibold">
                           {rule.match_type === "any" ? "OR" : "AND"}
                         </span>
                         {conds.map((c, ci) => (
@@ -1126,23 +1129,26 @@ export function SieveRulesSection({
                             className="inline-flex items-center gap-1"
                           >
                             {ci > 0 && (
-                              <span className="text-[var(--vellum-ink-secondary)]">
+                              <span className="text-[var(--um-ink-secondary)]">
                                 •
                               </span>
                             )}
                             <span className="font-semibold capitalize">
                               {c.header === "always"
-                                ? t("settings.rules.header_always", "All messages")
+                                ? t(
+                                    "settings.rules.header_always",
+                                    "All messages",
+                                  )
                                 : c.header}
                             </span>
                             {c.header !== "always" && (
-                              <span className="text-[var(--vellum-ink-secondary)]">
+                              <span className="text-[var(--um-ink-secondary)]">
                                 {c.match}
                               </span>
                             )}
                             {c.header !== "has_attachment" &&
                               c.header !== "always" && (
-                                <code className="px-1.5 py-0.5 bg-[var(--vellum-ground)] rounded text-[var(--vellum-ink)]">
+                                <code className="px-1.5 py-0.5 bg-[var(--um-ground)] rounded text-[var(--um-ink)]">
                                   &quot;{c.value}&quot;
                                 </code>
                               )}
@@ -1150,10 +1156,10 @@ export function SieveRulesSection({
                         ))}
                       </div>
 
-                      <div className="text-xs text-[var(--vellum-ink-secondary)] flex items-center gap-2 flex-wrap">
+                      <div className="text-xs text-[var(--um-ink-secondary)] flex items-center gap-2 flex-wrap">
                         <span>→</span>
                         {rule.action === "fileinto" && (
-                          <span className="text-[var(--vellum-ink)] font-medium">
+                          <span className="text-[var(--um-ink)] font-medium">
                             {t("settings.rules.move_to", "Move to")}:{" "}
                             {rule.folder || "INBOX"}
                           </span>
@@ -1164,17 +1170,17 @@ export function SieveRulesSection({
                           </span>
                         )}
                         {rule.action === "discard" && (
-                          <span className="text-[var(--vellum-danger-text)] font-medium">
+                          <span className="text-[var(--um-danger-text)] font-medium">
                             {t("settings.rules.action_discard", "Discard")}
                           </span>
                         )}
                         {rule.mark_read && (
-                          <span className="px-1.5 py-0.5 bg-[var(--vellum-ground)] rounded text-[11px]">
+                          <span className="px-1.5 py-0.5 bg-[var(--um-ground)] rounded text-[11px]">
                             {t("settings.rules.mark_read", "Mark read")}
                           </span>
                         )}
                         {rule.star && (
-                          <span className="px-1.5 py-0.5 bg-[var(--vellum-ground)] rounded text-[11px]">
+                          <span className="px-1.5 py-0.5 bg-[var(--um-ground)] rounded text-[11px]">
                             {t("settings.rules.star", "Star")}
                           </span>
                         )}
@@ -1186,7 +1192,7 @@ export function SieveRulesSection({
                         ).map((ft) => (
                           <span
                             key={ft}
-                            className="px-1.5 py-0.5 bg-[var(--vellum-ground)] rounded text-[11px]"
+                            className="px-1.5 py-0.5 bg-[var(--um-ground)] rounded text-[11px]"
                           >
                             → {ft}
                           </span>
@@ -1194,7 +1200,7 @@ export function SieveRulesSection({
                         {(rule.labels || []).map((slug) => (
                           <span
                             key={slug}
-                            className="px-1.5 py-0.5 bg-[var(--vellum-row-selected)] rounded text-[11px]"
+                            className="px-1.5 py-0.5 bg-[var(--um-row-selected)] rounded text-[11px]"
                           >
                             #{slug}
                           </span>
@@ -1211,8 +1217,8 @@ export function SieveRulesSection({
                           onClick={() => handleToggleRuleDisabled(idx)}
                           className={`h-auto px-2 py-0.5 rounded text-[10px] font-bold tracking-wider transition-colors ${
                             rule.disabled
-                              ? "bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)]"
-                              : "bg-[var(--vellum-success-fill)] text-[var(--vellum-success-text)]"
+                              ? "bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]"
+                              : "bg-[var(--um-success-fill)] text-[var(--um-success-text)]"
                           }`}
                           title={
                             rule.disabled
@@ -1228,7 +1234,7 @@ export function SieveRulesSection({
                           variant="ghost"
                           disabled={idx === 0}
                           onClick={() => handleMoveRule(idx, -1)}
-                          className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                          className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
                           aria-label={t("settings.rules.move_up", "Move up")}
                         >
                           <ArrowUp className="w-3.5 h-3.5" />
@@ -1239,7 +1245,7 @@ export function SieveRulesSection({
                           variant="ghost"
                           disabled={idx === localRules.length - 1}
                           onClick={() => handleMoveRule(idx, 1)}
-                          className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                          className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
                           aria-label={t(
                             "settings.rules.move_down",
                             "Move down",
@@ -1253,7 +1259,7 @@ export function SieveRulesSection({
                           size="icon"
                           variant="ghost"
                           onClick={() => handleDeleteRule(idx)}
-                          className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
+                          className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-text)]"
                           aria-label={t("common.delete", "Delete")}
                         >
                           <Trash2 className="w-4 h-4" />

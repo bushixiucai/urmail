@@ -191,14 +191,14 @@ export function IdentitiesSignaturesSection() {
 
   return (
     <div className="space-y-6" data-testid="identities-signatures-section">
-      <div className="border-b border-[var(--vellum-border)] pb-4">
-        <h3 className="text-base font-semibold text-[var(--vellum-ink)] flex items-center gap-2">
-          <PenTool className="w-5 h-5 text-[var(--vellum-ink-secondary)]" />
+      <div className="border-b border-[var(--um-border)] pb-4">
+        <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
+          <PenTool className="w-5 h-5 text-[var(--um-ink-secondary)]" />
           <span>
             {t("settings.identities.title", "Identities & Signatures")}
           </span>
         </h3>
-        <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1">
+        <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
           {t(
             "settings.identities.subtitle",
             "Configure display names, aliases, and tailored HTML/text signatures for each sending address.",
@@ -207,21 +207,21 @@ export function IdentitiesSignaturesSection() {
       </div>
 
       {loading ? (
-        <div className="p-6 text-center text-xs text-[var(--vellum-ink-secondary)]">
+        <div className="p-6 text-center text-xs text-[var(--um-ink-secondary)]">
           {t("common.loading", "Loading identities...")}
         </div>
       ) : (
         <form onSubmit={handleSave} className="space-y-5 max-w-2xl">
           {error && (
-            <div className="p-3 bg-[var(--vellum-danger-fill-soft)] border border-[var(--vellum-danger-border)] rounded-lg text-[var(--vellum-danger-text)] text-xs flex items-center gap-2">
+            <div className="p-3 bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded-lg text-[var(--um-danger-text)] text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
             </div>
           )}
 
           {success && (
-            <div className="p-3 bg-[var(--vellum-success-fill)] border border-[var(--vellum-success-border)] rounded-lg text-[var(--vellum-color-success)] text-xs flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--vellum-success-text)]" />
+            <div className="p-3 bg-[var(--um-success-fill)] border border-[var(--um-success-border)] rounded-lg text-[var(--um-color-success)] text-xs flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--um-success-text)]" />
               <span>
                 {t(
                   "settings.identities.saved_success",
@@ -233,8 +233,8 @@ export function IdentitiesSignaturesSection() {
 
           {/* Identity Address Dropdown */}
           <div>
-            <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1 flex items-center gap-1.5">
-              <Users className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
+            <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1 flex items-center gap-1.5">
+              <Users className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
               <span>
                 {t("settings.identities.select_identity", "Sending Identity")}
               </span>
@@ -243,7 +243,7 @@ export function IdentitiesSignaturesSection() {
               data-testid="select-identity"
               value={currentAddress}
               onChange={(e) => handleSelectIdentity(e.target.value)}
-              className="w-full max-w-sm h-9 px-3 text-xs rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
+              className="w-full max-w-sm h-9 px-3 text-xs rounded-md border border-[var(--um-border-strong)] bg-[var(--um-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
             >
               {identities.map((id) => (
                 <option key={id.address} value={id.address}>
@@ -256,7 +256,7 @@ export function IdentitiesSignaturesSection() {
 
           {/* Display Name */}
           <div>
-            <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
+            <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
               {t("settings.identities.display_name", "Display Name")}
             </label>
             <Input
@@ -265,13 +265,13 @@ export function IdentitiesSignaturesSection() {
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder={t("webmail_next.settings.identities.name_ph")}
-              className="max-w-sm h-9 px-3 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+              className="max-w-sm h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-2xl">
             <div>
-              <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
+              <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
                 {t("settings.identities.reply_to", "Reply-To Address")}
               </label>
               <Input
@@ -283,12 +283,12 @@ export function IdentitiesSignaturesSection() {
                   "settings.identities.reply_to_placeholder",
                   "Optional Reply-To address",
                 )}
-                className="h-9 px-3 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+                className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
+              <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
                 {t("settings.identities.auto_bcc", "Auto-BCC Address")}
               </label>
               <Input
@@ -300,7 +300,7 @@ export function IdentitiesSignaturesSection() {
                   "settings.identities.auto_bcc_placeholder",
                   "Optional Auto-BCC address",
                 )}
-                className="h-9 px-3 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+                className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
               />
             </div>
           </div>
@@ -308,12 +308,12 @@ export function IdentitiesSignaturesSection() {
           {/* Signature Editor */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-[var(--vellum-ink-emphasis)]">
+              <label className="text-xs font-semibold text-[var(--um-ink-emphasis)]">
                 {t("settings.identities.signature_editor", "Email Signature")}
               </label>
 
               {/* Editor Tabs: Visual / HTML Source */}
-              <div className="flex items-center gap-1 text-xs bg-[var(--vellum-border)] p-0.5 rounded">
+              <div className="flex items-center gap-1 text-xs bg-[var(--um-border)] p-0.5 rounded">
                 <Button
                   type="button"
                   size="sm"
@@ -321,8 +321,8 @@ export function IdentitiesSignaturesSection() {
                   onClick={() => setEditorMode("visual")}
                   className={`h-auto px-2 py-0.5 text-xs rounded transition-colors ${
                     editorMode === "visual"
-                      ? "bg-[var(--vellum-surface)] text-[var(--vellum-ink)] font-semibold shadow-xs hover:bg-[var(--vellum-surface)]"
-                      : "font-normal text-[var(--vellum-ink-secondary)] hover:bg-transparent hover:text-[var(--vellum-ink)]"
+                      ? "bg-[var(--um-surface)] text-[var(--um-ink)] font-semibold shadow-xs hover:bg-[var(--um-surface)]"
+                      : "font-normal text-[var(--um-ink-secondary)] hover:bg-transparent hover:text-[var(--um-ink)]"
                   }`}
                 >
                   <Type className="w-3 h-3 inline mr-1" />
@@ -335,8 +335,8 @@ export function IdentitiesSignaturesSection() {
                   onClick={() => setEditorMode("html")}
                   className={`h-auto px-2 py-0.5 text-xs rounded transition-colors ${
                     editorMode === "html"
-                      ? "bg-[var(--vellum-surface)] text-[var(--vellum-ink)] font-semibold shadow-xs hover:bg-[var(--vellum-surface)]"
-                      : "font-normal text-[var(--vellum-ink-secondary)] hover:bg-transparent hover:text-[var(--vellum-ink)]"
+                      ? "bg-[var(--um-surface)] text-[var(--um-ink)] font-semibold shadow-xs hover:bg-[var(--um-surface)]"
+                      : "font-normal text-[var(--um-ink-secondary)] hover:bg-transparent hover:text-[var(--um-ink)]"
                   }`}
                 >
                   <Code className="w-3 h-3 inline mr-1" />
@@ -346,13 +346,13 @@ export function IdentitiesSignaturesSection() {
             </div>
 
             {/* Quick formatting toolbar */}
-            <div className="flex items-center gap-1 p-1 bg-[var(--vellum-surface-muted)] border border-[var(--vellum-border)] rounded-t-md text-xs">
+            <div className="flex items-center gap-1 p-1 bg-[var(--um-surface-muted)] border border-[var(--um-border)] rounded-t-md text-xs">
               <Button
                 type="button"
                 size="icon"
                 variant="ghost"
                 onClick={() => handleFormatText("<b>", "</b>")}
-                className="h-6 w-6 p-1 hover:bg-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                className="h-6 w-6 p-1 hover:bg-[var(--um-border)] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
                 title={t("webmail_next.settings.identities.bold")}
               >
                 <Bold className="w-3.5 h-3.5" />
@@ -362,7 +362,7 @@ export function IdentitiesSignaturesSection() {
                 size="icon"
                 variant="ghost"
                 onClick={() => handleFormatText("<i>", "</i>")}
-                className="h-6 w-6 p-1 hover:bg-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                className="h-6 w-6 p-1 hover:bg-[var(--um-border)] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
                 title={t("webmail_next.settings.identities.italic")}
               >
                 <Italic className="w-3.5 h-3.5" />
@@ -372,7 +372,7 @@ export function IdentitiesSignaturesSection() {
                 size="icon"
                 variant="ghost"
                 onClick={() => handleFormatText('<a href="https://">', "</a>")}
-                className="h-6 w-6 p-1 hover:bg-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                className="h-6 w-6 p-1 hover:bg-[var(--um-border)] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
                 title={t("webmail_next.settings.identities.insert_link")}
               >
                 <LinkIcon className="w-3.5 h-3.5" />
@@ -393,7 +393,7 @@ export function IdentitiesSignaturesSection() {
                     "settings.identities.signature_placeholder",
                     "Best regards,\nAlex Example\nEmail: alex@example.com",
                   )}
-                  className="w-full p-3 text-xs rounded-b-md border border-t-0 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] focus:outline-none focus:border-[var(--brand-primary)] font-sans"
+                  className="w-full p-3 text-xs rounded-b-md border border-t-0 border-[var(--um-border-strong)] bg-[var(--um-surface)] focus:outline-none focus:border-[var(--brand-primary)] font-sans"
                 />
               </div>
             ) : (
@@ -402,15 +402,15 @@ export function IdentitiesSignaturesSection() {
                 value={signatureHtml}
                 onChange={(e) => setSignatureHtml(e.target.value)}
                 rows={5}
-                className="w-full p-3 text-xs rounded-b-md border border-t-0 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] font-mono text-[var(--vellum-ink)] focus:outline-none focus:border-[var(--brand-primary)]"
+                className="w-full p-3 text-xs rounded-b-md border border-t-0 border-[var(--um-border-strong)] bg-[var(--um-surface)] font-mono text-[var(--um-ink)] focus:outline-none focus:border-[var(--brand-primary)]"
               />
             )}
           </div>
 
           {/* Live Signature Bottom Preview Box */}
-          <div className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl space-y-2">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--vellum-ink-emphasis)]">
-              <Eye className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
+          <div className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--um-ink-emphasis)]">
+              <Eye className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
               <span>
                 {t(
                   "settings.identities.live_preview",
@@ -418,8 +418,8 @@ export function IdentitiesSignaturesSection() {
                 )}
               </span>
             </div>
-            <div className="p-3 bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-lg text-xs">
-              <div className="text-[var(--vellum-ink-secondary)] select-none text-xs mb-2">
+            <div className="p-3 bg-[var(--um-surface)] border border-[var(--um-border)] rounded-lg text-xs">
+              <div className="text-[var(--um-ink-secondary)] select-none text-xs mb-2">
                 ---{" "}
                 {t(
                   "settings.identities.email_content_placeholder",
@@ -427,7 +427,7 @@ export function IdentitiesSignaturesSection() {
                 )}{" "}
                 ---
               </div>
-              <div className="text-[var(--vellum-ink-secondary)] text-xs mb-1.5 select-none">
+              <div className="text-[var(--um-ink-secondary)] text-xs mb-1.5 select-none">
                 --{" "}
               </div>
               {signatureHtml ? (
@@ -445,7 +445,7 @@ export function IdentitiesSignaturesSection() {
                   })}
                 />
               ) : (
-                <div className="text-xs text-[var(--vellum-ink-secondary)] italic">
+                <div className="text-xs text-[var(--um-ink-secondary)] italic">
                   {t(
                     "settings.identities.no_signature",
                     "No signature configured for this identity.",
@@ -461,7 +461,7 @@ export function IdentitiesSignaturesSection() {
             type="submit"
             size="sm"
             disabled={saving}
-            className="h-9 px-4 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
+            className="h-9 px-4 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
           >
             <Save className="w-3.5 h-3.5" />
             <span>

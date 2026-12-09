@@ -64,7 +64,9 @@ describe("MarkdownPreview", () => {
     expect(preview.querySelector("a")?.getAttribute("href")).toBe(
       "https://example.com",
     );
-    expect(preview.querySelector("blockquote")?.textContent).toBe("Quoted text");
+    expect(preview.querySelector("blockquote")?.textContent).toBe(
+      "Quoted text",
+    );
     expect(preview.querySelectorAll("ul li")).toHaveLength(2);
     expect(preview.querySelectorAll("ol li")).toHaveLength(2);
     expect(preview.querySelector("hr")).toBeTruthy();

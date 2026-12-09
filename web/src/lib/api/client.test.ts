@@ -298,10 +298,11 @@ describe("request timeout (FE-006)", () => {
     try {
       vi.stubGlobal(
         "fetch",
-        vi.fn(async () =>
-          new Response(JSON.stringify({ error: { code: "UNAUTHORIZED" } }), {
-            status: 401,
-          }),
+        vi.fn(
+          async () =>
+            new Response(JSON.stringify({ error: { code: "UNAUTHORIZED" } }), {
+              status: 401,
+            }),
         ),
       );
 

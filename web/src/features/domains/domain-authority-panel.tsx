@@ -181,104 +181,104 @@ export function DomainAuthorityPanel({ domain }: { domain: Domain }) {
       {canWrite && (
         <form
           className="grid gap-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!confirm || busy) return;
-          setBusy(true);
-          setError("");
-          setNotice("");
-          setManifest("");
-          void request(path, {
-            method: "POST",
-            body: {
-              action,
-              confirm: true,
-              ...(action === "secondary-configure" ? { secondary } : {}),
-            },
-          })
-            .then(async (result) => {
-              if (action === "backup-manifest")
-                setManifest(JSON.stringify(result, null, 2));
-              setConfirm(false);
-              setNotice(t("domain.authority.changed"));
-              await refresh();
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!confirm || busy) return;
+            setBusy(true);
+            setError("");
+            setNotice("");
+            setManifest("");
+            void request(path, {
+              method: "POST",
+              body: {
+                action,
+                confirm: true,
+                ...(action === "secondary-configure" ? { secondary } : {}),
+              },
             })
-            .catch((e) => setError(apiError(e)))
-            .finally(() => setBusy(false));
-        }}
-      >
-        <label className="grid gap-1 text-sm">
-          {t("domain.authority.operation")}
-          <select
-            className="h-10 rounded-md border bg-background px-3"
-            value={action}
-            disabled={busy}
-            onChange={(event) => {
-              setAction(event.target.value);
-              setConfirm(false);
-            }}
-          >
-            {[
-              "prepare",
-              "enable",
-              "rotate",
-              "retire",
-              "rollback",
-              "disable-check",
-              "disable",
-              "secondary-configure",
-              "secondary-prepare",
-              "backup-manifest",
-            ].map((value) => (
-              <option key={value} value={value}>
-                {t(`domain.authority.action_${value}`)}
-              </option>
-            ))}
-          </select>
-        </label>
-        {action === "secondary-configure" && (
-          <div className="grid gap-2 sm:grid-cols-2">
-            {(
-              [
-                "hostname",
-                "address",
-                "primary_address",
-                "tsig_key_name",
-              ] as const
-            ).map((key) => (
-              <label key={key} className="grid gap-1 text-sm">
-                {t(`domain.authority.${key}`)}
-                <Input
-                  required
-                  maxLength={key === "hostname" ? 253 : 128}
-                  value={secondary[key]}
-                  onChange={(event) =>
-                    setSecondary((previous) => ({
-                      ...previous,
-                      [key]: event.target.value,
-                    }))
-                  }
-                />
-              </label>
-            ))}
-          </div>
-        )}
-        <p className="text-sm text-muted-foreground">
-          {t("domain.authority.operation_help")}
-        </p>
-        <label className="flex items-start gap-2 text-sm">
-          <input
-            className="mt-1"
-            type="checkbox"
-            checked={confirm}
-            onChange={(event) => setConfirm(event.target.checked)}
-          />
-          {t("domain.authority.confirm", { domain: domain.fqdn })}
-        </label>
-        <Button type="submit" disabled={busy || !confirm}>
-          {t(busy ? "state.loading" : "domain.authority.execute")}
-        </Button>
-      </form>
+              .then(async (result) => {
+                if (action === "backup-manifest")
+                  setManifest(JSON.stringify(result, null, 2));
+                setConfirm(false);
+                setNotice(t("domain.authority.changed"));
+                await refresh();
+              })
+              .catch((e) => setError(apiError(e)))
+              .finally(() => setBusy(false));
+          }}
+        >
+          <label className="grid gap-1 text-sm">
+            {t("domain.authority.operation")}
+            <select
+              className="h-10 rounded-md border bg-background px-3"
+              value={action}
+              disabled={busy}
+              onChange={(event) => {
+                setAction(event.target.value);
+                setConfirm(false);
+              }}
+            >
+              {[
+                "prepare",
+                "enable",
+                "rotate",
+                "retire",
+                "rollback",
+                "disable-check",
+                "disable",
+                "secondary-configure",
+                "secondary-prepare",
+                "backup-manifest",
+              ].map((value) => (
+                <option key={value} value={value}>
+                  {t(`domain.authority.action_${value}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {action === "secondary-configure" && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              {(
+                [
+                  "hostname",
+                  "address",
+                  "primary_address",
+                  "tsig_key_name",
+                ] as const
+              ).map((key) => (
+                <label key={key} className="grid gap-1 text-sm">
+                  {t(`domain.authority.${key}`)}
+                  <Input
+                    required
+                    maxLength={key === "hostname" ? 253 : 128}
+                    value={secondary[key]}
+                    onChange={(event) =>
+                      setSecondary((previous) => ({
+                        ...previous,
+                        [key]: event.target.value,
+                      }))
+                    }
+                  />
+                </label>
+              ))}
+            </div>
+          )}
+          <p className="text-sm text-muted-foreground">
+            {t("domain.authority.operation_help")}
+          </p>
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              className="mt-1"
+              type="checkbox"
+              checked={confirm}
+              onChange={(event) => setConfirm(event.target.checked)}
+            />
+            {t("domain.authority.confirm", { domain: domain.fqdn })}
+          </label>
+          <Button type="submit" disabled={busy || !confirm}>
+            {t(busy ? "state.loading" : "domain.authority.execute")}
+          </Button>
+        </form>
       )}
     </section>
   );

@@ -82,12 +82,36 @@ type RuntimeManifest struct {
 	EventsPath string `json:"events_path,omitempty"`
 }
 
-// CompatibilityManifest declares the core platform version ranges required by a v3 plugin.
+// CompatibilityManifest declares the core platform version ranges required by a v3/v4 plugin.
 type CompatibilityManifest struct {
-	HostABI       string `json:"host_abi"`
-	HostAPI       string `json:"host_api"`
+	HostABI       string `json:"host_abi,omitempty"`
+	HostAPI       string `json:"host_api,omitempty"`
+	CoreSDK       string `json:"core_sdk,omitempty"`
 	UrmailVersion string `json:"urmail_version,omitempty"`
 	TestedUpTo    string `json:"tested_up_to,omitempty"`
+}
+
+// BackendHookManifest declares a WordPress-style filter or action hook in manifest v4.
+type BackendHookManifest struct {
+	Hook             string `json:"hook"`
+	Type             string `json:"type"` // "filter" | "action"
+	Priority         int    `json:"priority,omitempty"`
+	TimeoutMS        int    `json:"timeout_ms,omitempty"`
+	FailPolicy       string `json:"fail_policy,omitempty"`
+	SecurityCritical bool   `json:"security_critical,omitempty"`
+}
+
+// FrontendManifest declares frontend rendering and asset configuration for a v4 plugin.
+type FrontendManifest struct {
+	Entry       string   `json:"entry,omitempty"`
+	Stylesheets []string `json:"stylesheets,omitempty"`
+	RenderMode  string   `json:"render_mode,omitempty"` // "esm" | "sandboxed_iframe"
+}
+
+// I18nManifest declares textdomain and locales directory for a v4 plugin.
+type I18nManifest struct {
+	Textdomain string `json:"textdomain"`
+	LocalesDir string `json:"locales_dir,omitempty"`
 }
 
 // WasmManifest declares resource quotas for a WASM plugin in urmail-plugin-host.
@@ -191,7 +215,7 @@ type LocalizedMeta struct {
 	Readme      string `json:"readme,omitempty"`
 }
 
-// Manifest describes a urMail plugin (Manifest v2 or v3).
+// Manifest describes a urMail plugin (Manifest v2, v3, or v4).
 type Manifest struct {
 	SchemaVersion        int                      `json:"schema_version,omitempty"`
 	Kind                 string                   `json:"kind,omitempty"`
@@ -201,31 +225,34 @@ type Manifest struct {
 	Publisher            string                   `json:"publisher,omitempty"`
 	Description          string                   `json:"description,omitempty"`
 	I18n                 map[string]LocalizedMeta `json:"i18n,omitempty"`
-	Author               string                  `json:"author,omitempty"`
-	License              string                  `json:"license,omitempty"`
-	MinHostVersion       string                  `json:"min_host_version,omitempty"`
-	Compatibility        *CompatibilityManifest  `json:"compatibility,omitempty"`
-	Runtime              *RuntimeManifest        `json:"runtime,omitempty"`
-	Wasm                 *WasmManifest           `json:"wasm,omitempty"`
-	HostCapabilities     []string                `json:"host_capabilities,omitempty"`
-	Provides             []string                `json:"provides,omitempty"`
-	Scopes               []string                `json:"scopes"`
-	AccountLinking       *bool                   `json:"account_linking,omitempty"`
-	DelegatedScopes      []string                `json:"delegated_scopes,omitempty"`
-	Events               []string                `json:"events"`
-	Routes               []RouteManifest         `json:"routes,omitempty"`
-	AllowedHosts         []string                `json:"allowed_hosts,omitempty"`
-	Ticks                []TickManifest          `json:"ticks,omitempty"`
-	Actions              []ActionManifest        `json:"actions,omitempty"`
-	Hooks                []HookManifest          `json:"hooks,omitempty"`
-	UISlots              []UISlotManifest        `json:"ui_slots,omitempty"`
-	NavPlacement         string                  `json:"nav_placement,omitempty"`
-	ConsoleMenus         []ConsoleMenuManifest   `json:"console_menus,omitempty"`
-	CommandActions       []CommandActionManifest `json:"command_actions,omitempty"`
-	HomeWidgets          []HomeWidgetManifest    `json:"home_widgets,omitempty"`
-	UserSettingsSchema   json.RawMessage         `json:"user_settings_schema,omitempty"`
-	PlatformConfigSchema json.RawMessage         `json:"platform_config_schema,omitempty"`
-	ConfigSchema         json.RawMessage         `json:"config_schema"`
+	I18nConfig           *I18nManifest            `json:"-"`
+	Author               string                   `json:"author,omitempty"`
+	License              string                   `json:"license,omitempty"`
+	MinHostVersion       string                   `json:"min_host_version,omitempty"`
+	Compatibility        *CompatibilityManifest   `json:"compatibility,omitempty"`
+	Runtime              *RuntimeManifest         `json:"runtime,omitempty"`
+	Wasm                 *WasmManifest            `json:"wasm,omitempty"`
+	HostCapabilities     []string                 `json:"host_capabilities,omitempty"`
+	Provides             []string                 `json:"provides,omitempty"`
+	Scopes               []string                 `json:"scopes"`
+	AccountLinking       *bool                    `json:"account_linking,omitempty"`
+	DelegatedScopes      []string                 `json:"delegated_scopes,omitempty"`
+	Events               []string                 `json:"events"`
+	Routes               []RouteManifest          `json:"routes,omitempty"`
+	AllowedHosts         []string                 `json:"allowed_hosts,omitempty"`
+	Ticks                []TickManifest           `json:"ticks,omitempty"`
+	Actions              []ActionManifest         `json:"actions,omitempty"`
+	Hooks                []HookManifest           `json:"hooks,omitempty"`
+	BackendHooks         []BackendHookManifest    `json:"backend_hooks,omitempty"`
+	Frontend             *FrontendManifest        `json:"frontend,omitempty"`
+	UISlots              []UISlotManifest         `json:"ui_slots,omitempty"`
+	NavPlacement         string                   `json:"nav_placement,omitempty"`
+	ConsoleMenus         []ConsoleMenuManifest    `json:"console_menus,omitempty"`
+	CommandActions       []CommandActionManifest  `json:"command_actions,omitempty"`
+	HomeWidgets          []HomeWidgetManifest     `json:"home_widgets,omitempty"`
+	UserSettingsSchema   json.RawMessage          `json:"user_settings_schema,omitempty"`
+	PlatformConfigSchema json.RawMessage          `json:"platform_config_schema,omitempty"`
+	ConfigSchema         json.RawMessage          `json:"config_schema"`
 }
 
 // ParseManifest decodes and strictly validates a plugin manifest.json payload.
@@ -234,15 +261,21 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("%w: empty manifest", ErrInvalidManifest)
 	}
 
-	var m Manifest
+	type manifestDecode struct {
+		Manifest
+		RawI18n json.RawMessage `json:"i18n,omitempty"`
+	}
+
+	var rawDec manifestDecode
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&m); err != nil {
+	if err := dec.Decode(&rawDec); err != nil {
 		return Manifest{}, fmt.Errorf("%w: decode: %w", ErrInvalidManifest, err)
 	}
 	if dec.More() {
 		return Manifest{}, fmt.Errorf("%w: trailing JSON data", ErrInvalidManifest)
 	}
+	m := rawDec.Manifest
 
 	if !pluginIDPattern.MatchString(m.ID) {
 		return Manifest{}, fmt.Errorf("%w: id %q must be a lowercase slug (2-49 chars, [a-z0-9-])", ErrInvalidManifest, m.ID)
@@ -257,8 +290,12 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("%w: invalid min_host_version %q", ErrInvalidManifest, m.MinHostVersion)
 	}
 
-	if m.SchemaVersion != 0 && m.SchemaVersion != 2 && m.SchemaVersion != 3 {
+	if m.SchemaVersion != 0 && m.SchemaVersion != 2 && m.SchemaVersion != 3 && m.SchemaVersion != 4 {
 		return Manifest{}, fmt.Errorf("%w: unsupported schema_version %d", ErrInvalidManifest, m.SchemaVersion)
+	}
+
+	if err := decodePluginI18n(&m, rawDec.RawI18n); err != nil {
+		return Manifest{}, err
 	}
 
 	if m.SchemaVersion < 3 {
@@ -269,8 +306,24 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		if len(m.UISlots) > 0 {
 			return Manifest{}, fmt.Errorf("%w: ui_slots must be empty", ErrReservedFieldNonEmpty)
 		}
-	} else {
+		if len(m.BackendHooks) > 0 {
+			return Manifest{}, fmt.Errorf("%w: backend_hooks must be empty", ErrReservedFieldNonEmpty)
+		}
+		if m.Frontend != nil {
+			return Manifest{}, fmt.Errorf("%w: frontend must be empty", ErrReservedFieldNonEmpty)
+		}
+	} else if m.SchemaVersion == 3 {
+		if len(m.BackendHooks) > 0 {
+			return Manifest{}, fmt.Errorf("%w: backend_hooks must be empty in schema_version 3", ErrReservedFieldNonEmpty)
+		}
+		if m.Frontend != nil {
+			return Manifest{}, fmt.Errorf("%w: frontend must be empty in schema_version 3", ErrReservedFieldNonEmpty)
+		}
 		if err := validateManifestV3(&m); err != nil {
+			return Manifest{}, err
+		}
+	} else {
+		if err := validateManifestV4(&m); err != nil {
 			return Manifest{}, err
 		}
 	}
@@ -620,6 +673,180 @@ func validateManifestV3(m *Manifest) error {
 		}
 	}
 	return nil
+}
+
+func decodePluginI18n(m *Manifest, raw json.RawMessage) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	if m.SchemaVersion >= 4 {
+		var cfg I18nManifest
+		dec := json.NewDecoder(bytes.NewReader(trimmed))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&cfg); err == nil && (cfg.Textdomain != "" || cfg.LocalesDir != "") {
+			m.I18nConfig = &cfg
+			return nil
+		}
+	}
+	var localized map[string]LocalizedMeta
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&localized); err != nil {
+		return fmt.Errorf("%w: i18n: %w", ErrInvalidManifest, err)
+	}
+	m.I18n = localized
+	return nil
+}
+
+func validateManifestV4(m *Manifest) error {
+	if m.Kind != "" && m.Kind != "plugin" {
+		return fmt.Errorf("%w: kind %q must be \"plugin\" or empty", ErrInvalidManifest, m.Kind)
+	}
+	if m.Compatibility == nil {
+		return fmt.Errorf("%w: compatibility block is required for schema_version 4", ErrInvalidManifest)
+	}
+	hasCoreSDK := strings.TrimSpace(m.Compatibility.CoreSDK) != ""
+	hasHostABI := strings.TrimSpace(m.Compatibility.HostABI) != ""
+	hasHostAPI := strings.TrimSpace(m.Compatibility.HostAPI) != ""
+	if !hasCoreSDK && (!hasHostABI || !hasHostAPI) {
+		return fmt.Errorf("%w: compatibility requires core_sdk or both host_abi and host_api", ErrInvalidManifest)
+	}
+	if hasCoreSDK {
+		if err := contracts.ValidateRange(m.Compatibility.CoreSDK); err != nil {
+			return fmt.Errorf("%w: compatibility.core_sdk %q: %w", ErrInvalidManifest, m.Compatibility.CoreSDK, err)
+		}
+	}
+	if hasHostABI {
+		if err := contracts.ValidateRange(m.Compatibility.HostABI); err != nil {
+			return fmt.Errorf("%w: compatibility.host_abi %q: %w", ErrInvalidManifest, m.Compatibility.HostABI, err)
+		}
+	}
+	if hasHostAPI {
+		if err := contracts.ValidateRange(m.Compatibility.HostAPI); err != nil {
+			return fmt.Errorf("%w: compatibility.host_api %q: %w", ErrInvalidManifest, m.Compatibility.HostAPI, err)
+		}
+	}
+	if strings.TrimSpace(m.Compatibility.UrmailVersion) != "" {
+		if err := contracts.ValidateRange(m.Compatibility.UrmailVersion); err != nil {
+			return fmt.Errorf("%w: compatibility.urmail_version %q: %w", ErrInvalidManifest, m.Compatibility.UrmailVersion, err)
+		}
+	}
+	if strings.TrimSpace(m.Compatibility.TestedUpTo) != "" {
+		if _, err := contracts.ParseSemVer(m.Compatibility.TestedUpTo); err != nil {
+			return fmt.Errorf("%w: compatibility.tested_up_to %q: %w", ErrInvalidManifest, m.Compatibility.TestedUpTo, err)
+		}
+	}
+
+	for i, capID := range m.HostCapabilities {
+		if !contractTokenPattern.MatchString(capID) {
+			return fmt.Errorf("%w: host_capabilities[%d] invalid %q", ErrInvalidManifest, i, capID)
+		}
+	}
+	for i, prov := range m.Provides {
+		if !contractTokenPattern.MatchString(prov) {
+			return fmt.Errorf("%w: provides[%d] invalid %q", ErrInvalidManifest, i, prov)
+		}
+	}
+
+	for i, h := range m.Hooks {
+		if strings.TrimSpace(h.Stage) == "" || !contractTokenPattern.MatchString(h.Stage) {
+			return fmt.Errorf("%w: hooks[%d] invalid stage %q", ErrInvalidManifest, i, h.Stage)
+		}
+		if h.TimeoutMS < 0 || h.TimeoutMS > MaxV3HookTimeoutMS {
+			return fmt.Errorf("%w: hooks[%d] timeout_ms %d must be in [0, %d]", ErrInvalidManifest, i, h.TimeoutMS, MaxV3HookTimeoutMS)
+		}
+		switch h.FailPolicy {
+		case "", FailPolicyOpen:
+		case FailPolicyClosed:
+			if !h.SecurityCritical {
+				return fmt.Errorf("%w: hooks[%d] fail-closed requires security_critical: true", ErrInvalidManifest, i)
+			}
+		default:
+			return fmt.Errorf("%w: hooks[%d] invalid fail_policy %q", ErrInvalidManifest, i, h.FailPolicy)
+		}
+	}
+
+	for i, bh := range m.BackendHooks {
+		if strings.TrimSpace(bh.Hook) == "" || !contractTokenPattern.MatchString(bh.Hook) {
+			return fmt.Errorf("%w: backend_hooks[%d] invalid hook %q", ErrInvalidManifest, i, bh.Hook)
+		}
+		switch bh.Type {
+		case "filter", "action":
+		default:
+			return fmt.Errorf("%w: backend_hooks[%d] type %q must be \"filter\" or \"action\"", ErrInvalidManifest, i, bh.Type)
+		}
+		if bh.TimeoutMS < 0 || bh.TimeoutMS > MaxV3HookTimeoutMS {
+			return fmt.Errorf("%w: backend_hooks[%d] timeout_ms %d must be in [0, %d]", ErrInvalidManifest, i, bh.TimeoutMS, MaxV3HookTimeoutMS)
+		}
+		switch bh.FailPolicy {
+		case "", FailPolicyOpen:
+		case FailPolicyClosed:
+			if !bh.SecurityCritical {
+				return fmt.Errorf("%w: backend_hooks[%d] fail-closed requires security_critical: true", ErrInvalidManifest, i)
+			}
+		default:
+			return fmt.Errorf("%w: backend_hooks[%d] invalid fail_policy %q", ErrInvalidManifest, i, bh.FailPolicy)
+		}
+	}
+
+	if m.Frontend != nil {
+		switch m.Frontend.RenderMode {
+		case "", "esm", "sandboxed_iframe":
+		default:
+			return fmt.Errorf("%w: frontend.render_mode %q must be \"esm\" or \"sandboxed_iframe\"", ErrInvalidManifest, m.Frontend.RenderMode)
+		}
+		if strings.TrimSpace(m.Frontend.Entry) != "" {
+			cleaned, err := sanitizePluginRelPath(m.Frontend.Entry)
+			if err != nil {
+				return fmt.Errorf("%w: frontend.entry %q: %w", ErrInvalidManifest, m.Frontend.Entry, err)
+			}
+			m.Frontend.Entry = cleaned
+		}
+		for i, css := range m.Frontend.Stylesheets {
+			cleaned, err := sanitizePluginRelPath(css)
+			if err != nil {
+				return fmt.Errorf("%w: frontend.stylesheets[%d] %q: %w", ErrInvalidManifest, i, css, err)
+			}
+			if !strings.HasSuffix(strings.ToLower(cleaned), ".css") {
+				return fmt.Errorf("%w: frontend.stylesheets[%d] %q must be a .css file", ErrInvalidManifest, i, css)
+			}
+			m.Frontend.Stylesheets[i] = cleaned
+		}
+	}
+
+	if m.I18nConfig != nil {
+		if !tokenPattern.MatchString(m.I18nConfig.Textdomain) {
+			return fmt.Errorf("%w: i18n.textdomain %q is invalid", ErrInvalidManifest, m.I18nConfig.Textdomain)
+		}
+		if strings.TrimSpace(m.I18nConfig.LocalesDir) != "" {
+			cleaned, err := sanitizePluginRelPath(m.I18nConfig.LocalesDir)
+			if err != nil {
+				return fmt.Errorf("%w: i18n.locales_dir %q: %w", ErrInvalidManifest, m.I18nConfig.LocalesDir, err)
+			}
+			m.I18nConfig.LocalesDir = cleaned
+		}
+	}
+
+	for i, slot := range m.UISlots {
+		if strings.TrimSpace(slot.Slot) == "" || !contractTokenPattern.MatchString(slot.Slot) {
+			return fmt.Errorf("%w: ui_slots[%d] invalid slot %q", ErrInvalidManifest, i, slot.Slot)
+		}
+	}
+	return nil
+}
+
+func sanitizePluginRelPath(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsRune(s, '\\') || strings.HasPrefix(s, "/") {
+		return "", errors.New("path must be relative")
+	}
+	for _, seg := range strings.Split(s, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", errors.New("invalid path segment")
+		}
+	}
+	return s, nil
 }
 
 // EffectiveHostCapabilities returns the host capabilities declared by the manifest,

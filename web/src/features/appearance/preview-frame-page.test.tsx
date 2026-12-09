@@ -65,8 +65,8 @@ describe("PreviewFramePage", () => {
       viewport: "mobile",
       themeId: "vellum",
       tokens: {
-        light: { "--vellum-ink": "#111111" },
-        dark: { "--vellum-ink": "#f4f4f5" },
+        light: { "--um-ink": "#111111" },
+        dark: { "--um-ink": "#f4f4f5" },
       },
       identity: {
         site_name: "Acme Mail",
@@ -207,12 +207,12 @@ describe("PreviewFramePage", () => {
           id: "warm-paper",
           name: "Warm Paper",
           tokens: {
-            light: { "--vellum-ground": "#faf8f5" },
+            light: { "--um-ground": "#faf8f5" },
           },
         },
       ],
       tokenBindings: {
-        card_radius: { css_var: "--vellum-radius", unit: "px" },
+        card_radius: { css_var: "--um-radius", unit: "px" },
       },
       identity: { site_name: "Home Mail" },
       options: {
@@ -234,8 +234,8 @@ describe("PreviewFramePage", () => {
       screen.getByTestId("preview-frame-root").getAttribute("data-view"),
     ).toBe("home");
     const styleEl = document.getElementById("urmail-preview-tokens");
-    expect(styleEl?.textContent).toContain("--vellum-ground: #faf8f5;");
-    expect(styleEl?.textContent).toContain("--vellum-radius: 14px;");
+    expect(styleEl?.textContent).toContain("--um-ground: #faf8f5;");
+    expect(styleEl?.textContent).toContain("--um-radius: 14px;");
 
     act(() => {
       window.dispatchEvent(

@@ -158,39 +158,39 @@ describe("WorkspaceSettingsPage", () => {
   });
 
   it("renders native PluginSchemaSettings when plugin declares user_settings_schema", async () => {
-    mocks.mailboxRequest.mockImplementation(
-      async (url: string) => {
-        if (url === "/api/v1/mailbox/workspace/apps") {
-          return {
-            apps: [
-              {
-                plugin_id: "telegram-bot",
-                name: "Telegram Bot",
-                connected: true,
-                user_settings_schema: {
-                  type: "object",
-                  "x-endpoint": "/settings",
-                  properties: {
-                    digest: { type: "boolean", title: "Daily Digest" },
-                  },
+    mocks.mailboxRequest.mockImplementation(async (url: string) => {
+      if (url === "/api/v1/mailbox/workspace/apps") {
+        return {
+          apps: [
+            {
+              plugin_id: "telegram-bot",
+              name: "Telegram Bot",
+              connected: true,
+              user_settings_schema: {
+                type: "object",
+                "x-endpoint": "/settings",
+                properties: {
+                  digest: { type: "boolean", title: "Daily Digest" },
                 },
               },
-            ],
-          };
-        }
-        if (url === "/api/v1/mailbox/plugins/telegram-bot/rpc/settings") {
-          return { digest: true };
-        }
-        return {};
-      },
-    );
+            },
+          ],
+        };
+      }
+      if (url === "/api/v1/mailbox/plugins/telegram-bot/rpc/settings") {
+        return { digest: true };
+      }
+      return {};
+    });
 
     renderSettings("/workspace/settings?tab=plugin:telegram-bot");
 
     expect(
       await screen.findByTestId("plugin-schema-settings-telegram-bot"),
     ).toBeTruthy();
-    expect(screen.queryByTestId("workspace-app-iframe-telegram-bot")).toBeNull();
+    expect(
+      screen.queryByTestId("workspace-app-iframe-telegram-bot"),
+    ).toBeNull();
   });
 
   it("renders only PluginSchemaSettings (not duplicate iframe) when plugin declares both schema and settings nav slot", async () => {
@@ -238,7 +238,9 @@ describe("WorkspaceSettingsPage", () => {
     expect(screen.queryByTestId("workspace-app-iframe-urmail-ai")).toBeNull();
 
     // Switch to iframe-only plugin (no user_settings_schema) -> renders WorkspaceAppFrame
-    fireEvent.click(screen.getByTestId("workspace-settings-nav-plugin:external-mail"));
+    fireEvent.click(
+      screen.getByTestId("workspace-settings-nav-plugin:external-mail"),
+    );
     expect(
       await screen.findByTestId("workspace-app-iframe-external-mail"),
     ).toBeTruthy();

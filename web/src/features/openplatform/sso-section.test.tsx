@@ -120,9 +120,7 @@ describe("SsoSection", () => {
       expect(
         screen.getByText("page.open_platform.sso.saml_metadata"),
       ).toBeTruthy();
-      expect(
-        screen.getByText("page.open_platform.sso.sync_runs"),
-      ).toBeTruthy();
+      expect(screen.getByText("page.open_platform.sso.sync_runs")).toBeTruthy();
     } finally {
       authState.permissions = new Set(["sso:write"]);
     }

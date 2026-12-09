@@ -1,11 +1,13 @@
 import {
   ChangeEvent,
+  ReactNode,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { useHookRegistry } from "@urmail/hooks";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -85,10 +87,17 @@ import {
   ThemeOptionsPayload,
   ThemeStyleVariation,
   TopbarLayout,
-  ExtMailAccountsStyle,
-  ExtAIPanelPosition,
-  ExtBannerStyle,
 } from "./types";
+
+interface CustomizerFilterSection {
+  id: string;
+  title: string;
+  schema?: Record<string, unknown>;
+  render?: (ctx: {
+    options: ThemeOptionsPayload;
+    onChange: (nextCustom: Record<string, unknown>) => void;
+  }) => ReactNode;
+}
 
 interface DomainSummary {
   id: number;
@@ -100,15 +109,6 @@ interface DomainSummary {
 function getDomainLabel(d: DomainSummary): string {
   return d.fqdn || d.display_fqdn || d.name || `#${d.id}`;
 }
-
-type SectionId =
-  | "identity"
-  | "theme"
-  | "typography"
-  | "layout"
-  | "login"
-  | "custom"
-  | "user_choice";
 
 function hasAnyDraft(res: AppearanceSettingsResponse | null): boolean {
   if (!res) return false;
@@ -260,10 +260,10 @@ function VisualOptionGroup<T extends string>({
 }
 
 interface AccordionSectionProps {
-  id: SectionId;
+  id: string;
   title: string;
   isOpen: boolean;
-  onToggle: (id: SectionId) => void;
+  onToggle: (id: string) => void;
   children: React.ReactNode;
 }
 
@@ -353,7 +353,7 @@ export function CustomizerPage() {
   const [uploadingField, setUploadingField] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [openSections, setOpenSections] = useState<Record<SectionId, boolean>>({
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     identity: true,
     theme: true,
     typography: false,
@@ -362,6 +362,8 @@ export function CustomizerPage() {
     custom: false,
     user_choice: false,
   });
+
+  const hookRegistry = useHookRegistry();
 
   // Preview toolbar state
   const [previewViewport, setPreviewViewport] = useState<"desktop" | "mobile">(
@@ -374,7 +376,7 @@ export function CustomizerPage() {
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
-  const toggleSection = useCallback((id: SectionId) => {
+  const toggleSection = useCallback((id: string) => {
     setOpenSections((prev) => {
       const nextOpen = !prev[id];
       if (id === "login" && nextOpen) {
@@ -663,22 +665,6 @@ export function CustomizerPage() {
     setIsDirty(true);
   };
 
-  const updateExtensionLayoutField = <
-    K extends keyof NonNullable<ThemeOptionsPayload["extension_layout"]>,
-  >(
-    key: K,
-    value: NonNullable<ThemeOptionsPayload["extension_layout"]>[K],
-  ) => {
-    setOptionsDraft((prev) => ({
-      ...prev,
-      extension_layout: {
-        ...(prev.extension_layout ?? {}),
-        [key]: value,
-      },
-    }));
-    setIsDirty(true);
-  };
-
   const handleUploadAsset = async (
     event: ChangeEvent<HTMLInputElement>,
     target: "logo" | "favicon" | "login_bg",
@@ -899,21 +885,6 @@ export function CustomizerPage() {
     setIsDirty(true);
   };
 
-  const handleResetExtensionLayoutField = (
-    key: keyof NonNullable<ThemeOptionsPayload["extension_layout"]>,
-  ) => {
-    if (scope !== "domain" || !selectedDomainId) return;
-    setOptionsDraft((prev) => {
-      const nextExt = { ...(prev.extension_layout ?? {}) };
-      delete nextExt[key];
-      return {
-        ...prev,
-        extension_layout: nextExt,
-      };
-    });
-    setIsDirty(true);
-  };
-
   const handleSelectStyleVariation = (variation: ThemeStyleVariation) => {
     setOptionsDraft((prev) => ({
       ...prev,
@@ -973,13 +944,6 @@ export function CustomizerPage() {
     return optionsDraft.layout?.[key] === undefined;
   };
 
-  const isExtensionLayoutInherited = (
-    key: keyof NonNullable<ThemeOptionsPayload["extension_layout"]>,
-  ): boolean => {
-    if (scope !== "domain") return false;
-    return optionsDraft.extension_layout?.[key] === undefined;
-  };
-
   const inheritedLabel = t("appearance.customizer.inherited_from_platform", {
     defaultValue: "Inherited from platform",
   });
@@ -993,7 +957,7 @@ export function CustomizerPage() {
 
   const loginBg: LoginBackground = effectiveOptions.login_background ?? {
     type: "solid",
-    value: "var(--vellum-ground)",
+    value: "var(--um-ground)",
   };
 
   return (
@@ -1168,7 +1132,6 @@ export function CustomizerPage() {
 
         {/* Scrollable Accordion Controls */}
         <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-2.5">
-
           {loadError && (
             <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
               {loadError}
@@ -1604,9 +1567,9 @@ export function CustomizerPage() {
                         variation.swatches && variation.swatches.length > 0
                           ? variation.swatches.slice(0, 3)
                           : [
-                              variation.tokens?.light?.["--vellum-ground"] ??
+                              variation.tokens?.light?.["--um-ground"] ??
                                 "var(--background)",
-                              variation.tokens?.light?.["--vellum-surface"] ??
+                              variation.tokens?.light?.["--um-surface"] ??
                                 "var(--card)",
                               variation.tokens?.light?.["--brand-primary"] ??
                                 "var(--primary)",
@@ -2124,155 +2087,6 @@ export function CustomizerPage() {
                   ]}
                 />
               </div>
-
-              <div className="space-y-1.5 pt-2 border-t">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium">
-                    {t("appearance.customizer.ext_mail_accounts_style", {
-                      defaultValue: "External Mail Accounts",
-                    })}
-                  </label>
-                  <InheritanceBadge
-                    show={scope === "domain"}
-                    inherited={isExtensionLayoutInherited("mail_accounts_style")}
-                    onReset={() =>
-                      handleResetExtensionLayoutField("mail_accounts_style")
-                    }
-                    inheritedLabel={inheritedLabel}
-                    resetLabel={resetLabel}
-                  />
-                </div>
-                <VisualOptionGroup
-                  columns={2}
-                  ariaLabel={t("appearance.customizer.ext_mail_accounts_style", {
-                    defaultValue: "External Mail Accounts",
-                  })}
-                  value={
-                    effectiveOptions.extension_layout?.mail_accounts_style ??
-                    "tree"
-                  }
-                  onChange={(val) =>
-                    updateExtensionLayoutField(
-                      "mail_accounts_style",
-                      val as ExtMailAccountsStyle,
-                    )
-                  }
-                  options={[
-                    {
-                      value: "tree",
-                      label: t("appearance.customizer.opt_ext_accounts_tree", {
-                        defaultValue: "Folder Tree",
-                      }),
-                    },
-                    {
-                      value: "switcher",
-                      label: t(
-                        "appearance.customizer.opt_ext_accounts_switcher",
-                        {
-                          defaultValue: "Switcher",
-                        },
-                      ),
-                    },
-                  ]}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium">
-                    {t("appearance.customizer.ext_ai_panel_position", {
-                      defaultValue: "AI Assistant Panel",
-                    })}
-                  </label>
-                  <InheritanceBadge
-                    show={scope === "domain"}
-                    inherited={isExtensionLayoutInherited("ai_panel_position")}
-                    onReset={() =>
-                      handleResetExtensionLayoutField("ai_panel_position")
-                    }
-                    inheritedLabel={inheritedLabel}
-                    resetLabel={resetLabel}
-                  />
-                </div>
-                <VisualOptionGroup
-                  columns={2}
-                  ariaLabel={t("appearance.customizer.ext_ai_panel_position", {
-                    defaultValue: "AI Assistant Panel",
-                  })}
-                  value={
-                    effectiveOptions.extension_layout?.ai_panel_position ??
-                    "sidebar"
-                  }
-                  onChange={(val) =>
-                    updateExtensionLayoutField(
-                      "ai_panel_position",
-                      val as ExtAIPanelPosition,
-                    )
-                  }
-                  options={[
-                    {
-                      value: "sidebar",
-                      label: t("appearance.customizer.opt_ext_ai_sidebar", {
-                        defaultValue: "Sidebar",
-                      }),
-                    },
-                    {
-                      value: "drawer",
-                      label: t("appearance.customizer.opt_ext_ai_drawer", {
-                        defaultValue: "Drawer",
-                      }),
-                    },
-                  ]}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium">
-                    {t("appearance.customizer.ext_banner_style", {
-                      defaultValue: "Plugin Banner Style",
-                    })}
-                  </label>
-                  <InheritanceBadge
-                    show={scope === "domain"}
-                    inherited={isExtensionLayoutInherited("banner_style")}
-                    onReset={() =>
-                      handleResetExtensionLayoutField("banner_style")
-                    }
-                    inheritedLabel={inheritedLabel}
-                    resetLabel={resetLabel}
-                  />
-                </div>
-                <VisualOptionGroup
-                  columns={2}
-                  ariaLabel={t("appearance.customizer.ext_banner_style", {
-                    defaultValue: "Plugin Banner Style",
-                  })}
-                  value={
-                    effectiveOptions.extension_layout?.banner_style ?? "inline"
-                  }
-                  onChange={(val) =>
-                    updateExtensionLayoutField(
-                      "banner_style",
-                      val as ExtBannerStyle,
-                    )
-                  }
-                  options={[
-                    {
-                      value: "inline",
-                      label: t("appearance.customizer.opt_ext_banner_inline", {
-                        defaultValue: "Inline",
-                      }),
-                    },
-                    {
-                      value: "card",
-                      label: t("appearance.customizer.opt_ext_banner_card", {
-                        defaultValue: "Card",
-                      }),
-                    },
-                  ]}
-                />
-              </div>
             </AccordionSection>
 
             {/* 5. Login Page */}
@@ -2423,8 +2237,8 @@ export function CustomizerPage() {
                       value={loginBg.value ?? ""}
                       placeholder={
                         loginBg.type === "gradient"
-                          ? "linear-gradient(135deg, var(--vellum-ground) 0%, var(--vellum-surface-muted) 100%)"
-                          : "var(--vellum-ground)"
+                          ? "linear-gradient(135deg, var(--um-ground) 0%, var(--um-surface-muted) 100%)"
+                          : "var(--um-ground)"
                       }
                       onChange={(e) =>
                         updateOptionsField("login_background", {
@@ -2520,6 +2334,49 @@ export function CustomizerPage() {
               </AccordionSection>
             )}
 
+            {/* 6b. Extension / Theme Customizer Filter Sections */}
+            {hookRegistry
+              .applyFilters<CustomizerFilterSection[]>(
+                "theme.customizer.sections",
+                [],
+                {
+                  theme: selectedTheme,
+                  scope,
+                  options: effectiveOptions,
+                },
+              )
+              .map((section) => (
+                <AccordionSection
+                  key={section.id}
+                  id={section.id}
+                  title={section.title}
+                  isOpen={Boolean(openSections[section.id])}
+                  onToggle={toggleSection}
+                >
+                  {section.render ? (
+                    section.render({
+                      options: effectiveOptions,
+                      onChange: (nextCustom) =>
+                        updateOptionsField("custom", {
+                          ...(effectiveOptions.custom ?? {}),
+                          ...nextCustom,
+                        }),
+                    })
+                  ) : section.schema ? (
+                    <JsonSchemaForm
+                      schema={section.schema}
+                      value={effectiveOptions.custom ?? {}}
+                      onChange={(next) =>
+                        updateOptionsField("custom", {
+                          ...(effectiveOptions.custom ?? {}),
+                          ...next,
+                        })
+                      }
+                    />
+                  ) : null}
+                </AccordionSection>
+              ))}
+
             {/* 7. User Self-Selection */}
             <AccordionSection
               id="user_choice"
@@ -2556,8 +2413,8 @@ export function CustomizerPage() {
                         ),
                       );
                       setUserChoiceThemeIds(
-                        settingsRes?.platform_baseline
-                          ?.user_choice_theme_ids ?? [],
+                        settingsRes?.platform_baseline?.user_choice_theme_ids ??
+                          [],
                       );
                       setIsDirty(true);
                     }}
@@ -2618,177 +2475,177 @@ export function CustomizerPage() {
 
       {/* Right Panel: Live Preview */}
       <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
-          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b bg-card px-4 py-2">
-            <div className="flex items-center gap-1.5">
-              <Button
-                type="button"
-                size="sm"
-                className="h-7 text-xs"
-                variant={previewViewport === "desktop" ? "default" : "outline"}
-                onClick={() => setPreviewViewport("desktop")}
-              >
-                <Laptop className="mr-1.5 h-3.5 w-3.5" />
-                {t("appearance.customizer.preview_desktop", {
-                  defaultValue: "Desktop",
-                })}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="h-7 text-xs"
-                variant={previewViewport === "mobile" ? "default" : "outline"}
-                onClick={() => setPreviewViewport("mobile")}
-              >
-                <Smartphone className="mr-1.5 h-3.5 w-3.5" />
-                {t("appearance.customizer.preview_mobile", {
-                  defaultValue: "Mobile",
-                })}
-              </Button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1">
-              <Button
-                type="button"
-                size="sm"
-                className="h-7 text-xs"
-                variant={previewView === "home" ? "default" : "outline"}
-                onClick={() => setPreviewView("home")}
-              >
-                <Home className="mr-1.5 h-3.5 w-3.5" />
-                {t("appearance.customizer.preview_home", {
-                  defaultValue: "首页",
-                })}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="h-7 text-xs"
-                variant={
-                  previewView === "webmail" || previewView === "mail"
-                    ? "default"
-                    : "outline"
-                }
-                onClick={() => setPreviewView("mail")}
-              >
-                <Mail className="mr-1.5 h-3.5 w-3.5" />
-                {t("appearance.customizer.preview_mail", {
-                  defaultValue: "邮件",
-                })}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="h-7 text-xs"
-                variant={previewView === "compose" ? "default" : "outline"}
-                onClick={() => setPreviewView("compose")}
-              >
-                <PenSquare className="mr-1.5 h-3.5 w-3.5" />
-                {t("appearance.customizer.preview_compose", {
-                  defaultValue: "写信",
-                })}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="h-7 text-xs"
-                variant={previewView === "calendar" ? "default" : "outline"}
-                onClick={() => setPreviewView("calendar")}
-              >
-                <Calendar className="mr-1.5 h-3.5 w-3.5" />
-                {t("appearance.customizer.preview_calendar", {
-                  defaultValue: "日历",
-                })}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="h-7 text-xs"
-                variant={previewView === "tasks" ? "default" : "outline"}
-                onClick={() => setPreviewView("tasks")}
-              >
-                <CheckSquare className="mr-1.5 h-3.5 w-3.5" />
-                {t("appearance.customizer.preview_tasks", {
-                  defaultValue: "任务",
-                })}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="h-7 text-xs"
-                variant={previewView === "notes" ? "default" : "outline"}
-                onClick={() => setPreviewView("notes")}
-              >
-                <FileText className="mr-1.5 h-3.5 w-3.5" />
-                {t("appearance.customizer.preview_notes", {
-                  defaultValue: "笔记",
-                })}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="h-7 text-xs"
-                variant={previewView === "contacts" ? "default" : "outline"}
-                onClick={() => setPreviewView("contacts")}
-              >
-                <Users className="mr-1.5 h-3.5 w-3.5" />
-                {t("appearance.customizer.preview_contacts", {
-                  defaultValue: "通讯录",
-                })}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="h-7 text-xs"
-                variant={previewView === "login" ? "default" : "outline"}
-                onClick={() => setPreviewView("login")}
-              >
-                <LogIn className="mr-1.5 h-3.5 w-3.5" />
-                {t("appearance.customizer.preview_login", {
-                  defaultValue: "登录",
-                })}
-              </Button>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <Button
-                type="button"
-                size="sm"
-                className="h-7 text-xs"
-                variant={previewColorMode === "light" ? "default" : "outline"}
-                onClick={() => setPreviewColorMode("light")}
-              >
-                <Sun className="mr-1.5 h-3.5 w-3.5" />
-                {t("appearance.customizer.preview_light", {
-                  defaultValue: "Light",
-                })}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="h-7 text-xs"
-                variant={previewColorMode === "dark" ? "default" : "outline"}
-                onClick={() => setPreviewColorMode("dark")}
-              >
-                <Moon className="mr-1.5 h-3.5 w-3.5" />
-                {t("appearance.customizer.preview_dark", {
-                  defaultValue: "Dark",
-                })}
-              </Button>
-            </div>
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b bg-card px-4 py-2">
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              className="h-7 text-xs"
+              variant={previewViewport === "desktop" ? "default" : "outline"}
+              onClick={() => setPreviewViewport("desktop")}
+            >
+              <Laptop className="mr-1.5 h-3.5 w-3.5" />
+              {t("appearance.customizer.preview_desktop", {
+                defaultValue: "Desktop",
+              })}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="h-7 text-xs"
+              variant={previewViewport === "mobile" ? "default" : "outline"}
+              onClick={() => setPreviewViewport("mobile")}
+            >
+              <Smartphone className="mr-1.5 h-3.5 w-3.5" />
+              {t("appearance.customizer.preview_mobile", {
+                defaultValue: "Mobile",
+              })}
+            </Button>
           </div>
 
-          <div className="flex-1 min-h-0 bg-muted/20 p-3 flex flex-col">
-            <iframe
-              ref={iframeRef}
-              title={t("appearance.customizer.preview_iframe_title", {
-                defaultValue: "Appearance Preview",
+          <div className="flex flex-wrap items-center gap-1">
+            <Button
+              type="button"
+              size="sm"
+              className="h-7 text-xs"
+              variant={previewView === "home" ? "default" : "outline"}
+              onClick={() => setPreviewView("home")}
+            >
+              <Home className="mr-1.5 h-3.5 w-3.5" />
+              {t("appearance.customizer.preview_home", {
+                defaultValue: "首页",
               })}
-              src="/console/appearance/preview-frame"
-              onLoad={postPreviewSnapshot}
-              className="w-full flex-1 min-h-[480px] lg:min-h-0 rounded-md border bg-background"
-            />
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="h-7 text-xs"
+              variant={
+                previewView === "webmail" || previewView === "mail"
+                  ? "default"
+                  : "outline"
+              }
+              onClick={() => setPreviewView("mail")}
+            >
+              <Mail className="mr-1.5 h-3.5 w-3.5" />
+              {t("appearance.customizer.preview_mail", {
+                defaultValue: "邮件",
+              })}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="h-7 text-xs"
+              variant={previewView === "compose" ? "default" : "outline"}
+              onClick={() => setPreviewView("compose")}
+            >
+              <PenSquare className="mr-1.5 h-3.5 w-3.5" />
+              {t("appearance.customizer.preview_compose", {
+                defaultValue: "写信",
+              })}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="h-7 text-xs"
+              variant={previewView === "calendar" ? "default" : "outline"}
+              onClick={() => setPreviewView("calendar")}
+            >
+              <Calendar className="mr-1.5 h-3.5 w-3.5" />
+              {t("appearance.customizer.preview_calendar", {
+                defaultValue: "日历",
+              })}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="h-7 text-xs"
+              variant={previewView === "tasks" ? "default" : "outline"}
+              onClick={() => setPreviewView("tasks")}
+            >
+              <CheckSquare className="mr-1.5 h-3.5 w-3.5" />
+              {t("appearance.customizer.preview_tasks", {
+                defaultValue: "任务",
+              })}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="h-7 text-xs"
+              variant={previewView === "notes" ? "default" : "outline"}
+              onClick={() => setPreviewView("notes")}
+            >
+              <FileText className="mr-1.5 h-3.5 w-3.5" />
+              {t("appearance.customizer.preview_notes", {
+                defaultValue: "笔记",
+              })}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="h-7 text-xs"
+              variant={previewView === "contacts" ? "default" : "outline"}
+              onClick={() => setPreviewView("contacts")}
+            >
+              <Users className="mr-1.5 h-3.5 w-3.5" />
+              {t("appearance.customizer.preview_contacts", {
+                defaultValue: "通讯录",
+              })}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="h-7 text-xs"
+              variant={previewView === "login" ? "default" : "outline"}
+              onClick={() => setPreviewView("login")}
+            >
+              <LogIn className="mr-1.5 h-3.5 w-3.5" />
+              {t("appearance.customizer.preview_login", {
+                defaultValue: "登录",
+              })}
+            </Button>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              className="h-7 text-xs"
+              variant={previewColorMode === "light" ? "default" : "outline"}
+              onClick={() => setPreviewColorMode("light")}
+            >
+              <Sun className="mr-1.5 h-3.5 w-3.5" />
+              {t("appearance.customizer.preview_light", {
+                defaultValue: "Light",
+              })}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="h-7 text-xs"
+              variant={previewColorMode === "dark" ? "default" : "outline"}
+              onClick={() => setPreviewColorMode("dark")}
+            >
+              <Moon className="mr-1.5 h-3.5 w-3.5" />
+              {t("appearance.customizer.preview_dark", {
+                defaultValue: "Dark",
+              })}
+            </Button>
           </div>
         </div>
+
+        <div className="flex-1 min-h-0 bg-muted/20 p-3 flex flex-col">
+          <iframe
+            ref={iframeRef}
+            title={t("appearance.customizer.preview_iframe_title", {
+              defaultValue: "Appearance Preview",
+            })}
+            src="/console/appearance/preview-frame"
+            onLoad={postPreviewSnapshot}
+            className="w-full flex-1 min-h-[480px] lg:min-h-0 rounded-md border bg-background"
+          />
+        </div>
+      </div>
     </div>
   );
 }

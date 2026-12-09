@@ -206,10 +206,7 @@ export function I18nProvider({
   useEffect(() => {
     if (!ready || typeof window === "undefined") return;
     const alt = locale.startsWith("en") ? "zh-CN" : "en";
-    if (
-      i18n.isInitialized &&
-      i18n.hasResourceBundle(alt, "translation")
-    ) {
+    if (i18n.isInitialized && i18n.hasResourceBundle(alt, "translation")) {
       return;
     }
     let cancelled = false;

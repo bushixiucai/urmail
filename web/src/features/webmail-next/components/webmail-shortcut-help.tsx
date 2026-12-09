@@ -52,18 +52,18 @@ export function WebmailShortcutHelp({
         aria-modal="true"
         aria-label={t("webmail_next.shortcut_help_title")}
         data-testid="webmail-shortcut-help"
-        className="w-[520px] max-w-[92vw] bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-lg shadow-xl p-5"
+        className="w-[520px] max-w-[92vw] bg-[var(--um-surface)] border border-[var(--um-border)] rounded-lg shadow-xl p-5"
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-sm font-semibold text-[var(--vellum-ink)]">
+          <h2 className="text-sm font-semibold text-[var(--um-ink)]">
             {t("webmail_next.shortcut_help_title")}
           </h2>
           <button
             type="button"
             data-testid="shortcut-help-close"
             onClick={onClose}
-            className="text-xs text-[var(--vellum-ink-secondary)]"
+            className="text-xs text-[var(--um-ink-secondary)]"
           >
             Esc
           </button>
@@ -71,7 +71,7 @@ export function WebmailShortcutHelp({
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           {GROUPS.map((group) => (
             <section key={group.title}>
-              <h3 className="text-xs font-semibold text-[var(--vellum-ink)] mb-2">
+              <h3 className="text-xs font-semibold text-[var(--um-ink)] mb-2">
                 {t(group.title)}
               </h3>
               <ul className="space-y-1.5">
@@ -80,10 +80,10 @@ export function WebmailShortcutHelp({
                     key={keys}
                     className="flex items-center justify-between gap-2 text-xs"
                   >
-                    <span className="font-mono text-[var(--vellum-ink)]">
+                    <span className="font-mono text-[var(--um-ink)]">
                       {keys}
                     </span>
-                    <span className="text-[var(--vellum-ink-secondary)] text-right">
+                    <span className="text-[var(--um-ink-secondary)] text-right">
                       {t(label)}
                     </span>
                   </li>

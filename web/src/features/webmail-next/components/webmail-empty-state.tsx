@@ -25,13 +25,13 @@ export function WebmailEmptyState({
       data-testid={testId}
       className="h-full flex flex-col items-center justify-center text-center px-6 mx-auto max-w-[320px]"
     >
-      <div className="w-12 h-12 rounded-full bg-[var(--vellum-surface-muted)] flex items-center justify-center">
-        <Icon className="w-6 h-6 text-[var(--vellum-ink-secondary)]" />
+      <div className="w-12 h-12 rounded-full bg-[var(--um-surface-muted)] flex items-center justify-center">
+        <Icon className="w-6 h-6 text-[var(--um-ink-secondary)]" />
       </div>
-      <p className="mt-3 text-sm font-semibold leading-[22px] text-[var(--vellum-ink)]">
+      <p className="mt-3 text-sm font-semibold leading-[22px] text-[var(--um-ink)]">
         {title}
       </p>
-      <p className="mt-1 text-xs leading-4 text-[var(--vellum-ink-secondary)] max-w-[32ch]">
+      <p className="mt-1 text-xs leading-4 text-[var(--um-ink-secondary)] max-w-[32ch]">
         {description}
       </p>
       {actionLabel && onAction && (
@@ -39,7 +39,7 @@ export function WebmailEmptyState({
           type="button"
           size="sm"
           onClick={onAction}
-          className="mt-4 h-8 px-3 rounded-md bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] text-xs font-medium hover:bg-[var(--vellum-cta-hover)] hover:opacity-90 transition-opacity"
+          className="mt-4 h-8 px-3 rounded-md bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-xs font-medium hover:bg-[var(--um-cta-hover)] hover:opacity-90 transition-opacity"
         >
           {actionLabel}
         </Button>

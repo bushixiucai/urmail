@@ -28,10 +28,16 @@ vi.mock("@/lib/auth-sync", () => ({
   subscribeAuthSync: () => () => {},
 }));
 
-function Probe({ onAuth }: { onAuth: (auth: ReturnType<typeof useAuth>) => void }) {
+function Probe({
+  onAuth,
+}: {
+  onAuth: (auth: ReturnType<typeof useAuth>) => void;
+}) {
   const auth = useAuth();
   onAuth(auth);
-  return <div data-testid="auth-status">{auth.isAuthenticated ? "in" : "out"}</div>;
+  return (
+    <div data-testid="auth-status">{auth.isAuthenticated ? "in" : "out"}</div>
+  );
 }
 
 beforeEach(() => {
@@ -69,7 +75,12 @@ it("purges client caches on 401 from fetchAuthMe and on logout", async () => {
 
 it("clears auth state and purges caches when urmail:admin-session-expired fires", async () => {
   mocks.request.mockResolvedValueOnce({
-    user: { id: 1, email: "admin@example.test", display_name: "Admin", locale: "en" },
+    user: {
+      id: 1,
+      email: "admin@example.test",
+      display_name: "Admin",
+      locale: "en",
+    },
     tenants: [],
     is_admin: true,
     admin: {
@@ -100,7 +111,12 @@ it("clears auth state and purges caches when urmail:admin-session-expired fires"
 
 it("hydrates mailbox and syncs cookie-backed mailbox session from /api/v1/auth/me", async () => {
   mocks.request.mockResolvedValueOnce({
-    user: { id: 2, email: "member@example.test", display_name: "Member", locale: "en" },
+    user: {
+      id: 2,
+      email: "member@example.test",
+      display_name: "Member",
+      locale: "en",
+    },
     tenants: [],
     is_admin: false,
     mailbox: {
@@ -133,7 +149,12 @@ it("hydrates mailbox and syncs cookie-backed mailbox session from /api/v1/auth/m
 
 it("hydrates needsMailboxBinding when /api/v1/auth/me reports legacy admin without mailbox", async () => {
   mocks.request.mockResolvedValueOnce({
-    user: { id: 1, email: "legacy@example.test", display_name: "Legacy", locale: "en" },
+    user: {
+      id: 1,
+      email: "legacy@example.test",
+      display_name: "Legacy",
+      locale: "en",
+    },
     tenants: [],
     is_admin: true,
     mailbox: null,

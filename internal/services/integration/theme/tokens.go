@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-var tokenNamePattern = regexp.MustCompile(`^--(vellum|brand)-[a-z0-9-]+$`)
+var tokenNamePattern = regexp.MustCompile(`^--(um|brand)-[a-z0-9-]+$`)
 
 // ThemeTokens holds normalized light and dark CSS custom property maps for a theme.
 type ThemeTokens struct { //nolint:revive // public API type name specified by theme contract
@@ -78,7 +78,7 @@ func ParseThemeTokens(raw []byte) (ThemeTokens, error) {
 }
 
 // SanitizeThemeTokens filters Light and Dark maps to only whitelisted token names
-// (--vellum-* or --brand-*) with safe CSS property values (trimmed length 1..256,
+// (--um-*, --vellum-*, or --brand-*) with safe CSS property values (trimmed length 1..256,
 // no '{', '}', ';', '<', '>', or case-insensitive 'url(', '@import', 'expression(').
 func SanitizeThemeTokens(t ThemeTokens) ThemeTokens {
 	return ThemeTokens{

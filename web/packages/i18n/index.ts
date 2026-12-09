@@ -5,3 +5,13 @@ export {
   useI18nLocale,
 } from "@/app/providers";
 export { adaptCatalogue } from "@/app/catalogue";
+export {
+  clearTextdomainCache,
+  getCachedTextdomain,
+  loadTextdomain,
+  resolveTextdomainUrl,
+  useExtensionTranslation,
+  type LoadTextdomainOptions,
+  type Textdomain,
+  type UseExtensionTranslationResult,
+} from "./loader";

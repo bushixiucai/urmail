@@ -175,11 +175,11 @@ export function WebmailAdvancedSearchPopover({
           triggerRef?.current?.focus();
         }
       }}
-      className="absolute right-0 top-full mt-2 w-[min(420px,calc(100vw-2rem))] max-md:fixed max-md:inset-x-4 max-md:top-14 max-md:max-h-[75dvh] max-md:overflow-y-auto bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-xl shadow-2xl z-40 p-5 space-y-4 select-none text-xs"
+      className="absolute right-0 top-full mt-2 w-[min(420px,calc(100vw-2rem))] max-md:fixed max-md:inset-x-4 max-md:top-14 max-md:max-h-[75dvh] max-md:overflow-y-auto bg-[var(--um-surface)] border border-[var(--um-border)] rounded-xl shadow-2xl z-40 p-5 space-y-4 select-none text-xs"
     >
-      <div className="flex items-center justify-between border-b border-[var(--vellum-border)] pb-2">
-        <div className="flex items-center gap-2 font-bold text-[var(--vellum-ink)] text-xs">
-          <SlidersHorizontal className="w-4 h-4 text-[var(--vellum-ink-secondary)]" />
+      <div className="flex items-center justify-between border-b border-[var(--um-border)] pb-2">
+        <div className="flex items-center gap-2 font-bold text-[var(--um-ink)] text-xs">
+          <SlidersHorizontal className="w-4 h-4 text-[var(--um-ink-secondary)]" />
           <span>
             {t("search.advanced_filter_title", "Advanced Mail Filters")}
           </span>
@@ -189,7 +189,7 @@ export function WebmailAdvancedSearchPopover({
           variant="ghost"
           size="icon"
           onClick={onClose}
-          className="h-6 w-6 p-1 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
+          className="h-6 w-6 p-1 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
         >
           <X className="w-4 h-4" />
         </Button>
@@ -198,7 +198,7 @@ export function WebmailAdvancedSearchPopover({
       <form onSubmit={handleSubmit} className="space-y-3">
         {/* From */}
         <div className="flex items-center gap-2 min-w-0">
-          <label className="w-24 whitespace-nowrap text-[var(--vellum-ink-secondary)] font-medium shrink-0">
+          <label className="w-24 whitespace-nowrap text-[var(--um-ink-secondary)] font-medium shrink-0">
             {t("search.from", "From:")}
           </label>
           <Input
@@ -207,13 +207,13 @@ export function WebmailAdvancedSearchPopover({
             value={from}
             onChange={(e) => setFrom(e.target.value)}
             placeholder="sender@domain.com"
-            className="flex-1 min-w-0 h-8 px-2 text-xs rounded border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus-visible:ring-0 shadow-none"
+            className="flex-1 min-w-0 h-8 px-2 text-xs rounded border-[var(--um-ink-disabled)] bg-[var(--um-surface-muted)] focus:bg-[var(--um-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus-visible:ring-0 shadow-none"
           />
         </div>
 
         {/* To */}
         <div className="flex items-center gap-2 min-w-0">
-          <label className="w-24 whitespace-nowrap text-[var(--vellum-ink-secondary)] font-medium shrink-0">
+          <label className="w-24 whitespace-nowrap text-[var(--um-ink-secondary)] font-medium shrink-0">
             {t("search.to", "To:")}
           </label>
           <Input
@@ -222,13 +222,13 @@ export function WebmailAdvancedSearchPopover({
             value={to}
             onChange={(e) => setTo(e.target.value)}
             placeholder="recipient@domain.com"
-            className="flex-1 min-w-0 h-8 px-2 text-xs rounded border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus-visible:ring-0 shadow-none"
+            className="flex-1 min-w-0 h-8 px-2 text-xs rounded border-[var(--um-ink-disabled)] bg-[var(--um-surface-muted)] focus:bg-[var(--um-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus-visible:ring-0 shadow-none"
           />
         </div>
 
         {/* Subject */}
         <div className="flex items-center gap-2 min-w-0">
-          <label className="w-24 whitespace-nowrap text-[var(--vellum-ink-secondary)] font-medium shrink-0">
+          <label className="w-24 whitespace-nowrap text-[var(--um-ink-secondary)] font-medium shrink-0">
             {t("search.subject", "Subject:")}
           </label>
           <Input
@@ -237,13 +237,13 @@ export function WebmailAdvancedSearchPopover({
             value={subject}
             onChange={(e) => setSubject(e.target.value)}
             placeholder={t("search.subject_placeholder", "Keywords in subject")}
-            className="flex-1 min-w-0 h-8 px-2 text-xs rounded border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus-visible:ring-0 shadow-none"
+            className="flex-1 min-w-0 h-8 px-2 text-xs rounded border-[var(--um-ink-disabled)] bg-[var(--um-surface-muted)] focus:bg-[var(--um-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus-visible:ring-0 shadow-none"
           />
         </div>
 
         {/* Body content */}
         <div className="flex items-center gap-2 min-w-0">
-          <label className="w-24 whitespace-nowrap text-[var(--vellum-ink-secondary)] font-medium shrink-0">
+          <label className="w-24 whitespace-nowrap text-[var(--um-ink-secondary)] font-medium shrink-0">
             {t("search.body", "Has words:")}
           </label>
           <Input
@@ -252,13 +252,13 @@ export function WebmailAdvancedSearchPopover({
             value={body}
             onChange={(e) => setBody(e.target.value)}
             placeholder={t("search.body_placeholder", "Keywords in body")}
-            className="flex-1 min-w-0 h-8 px-2 text-xs rounded border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus-visible:ring-0 shadow-none"
+            className="flex-1 min-w-0 h-8 px-2 text-xs rounded border-[var(--um-ink-disabled)] bg-[var(--um-surface-muted)] focus:bg-[var(--um-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus-visible:ring-0 shadow-none"
           />
         </div>
 
         {/* Folder scope */}
         <div className="flex items-center gap-2 min-w-0">
-          <label className="w-24 whitespace-nowrap text-[var(--vellum-ink-secondary)] font-medium shrink-0 flex items-center gap-1">
+          <label className="w-24 whitespace-nowrap text-[var(--um-ink-secondary)] font-medium shrink-0 flex items-center gap-1">
             <Folder className="w-3 h-3 shrink-0" />
             <span>{t("search.folder", "Folder:")}</span>
           </label>
@@ -276,7 +276,7 @@ export function WebmailAdvancedSearchPopover({
                 data-testid="search-select-folder"
                 value={folder}
                 onChange={(e) => setFolder(e.target.value)}
-                className="flex-1 min-w-0 w-full max-w-full truncate h-8 px-2 rounded border border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus:outline-none"
+                className="flex-1 min-w-0 w-full max-w-full truncate h-8 px-2 rounded border border-[var(--um-ink-disabled)] bg-[var(--um-surface-muted)] focus:bg-[var(--um-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus:outline-none"
               >
                 <option value="">
                   {t("search.all_folders", "All Mailboxes (Cross-Folder)")}
@@ -298,9 +298,9 @@ export function WebmailAdvancedSearchPopover({
         </div>
 
         {/* Attachments filter */}
-        <div className="pt-1 border-t border-[var(--vellum-row-hover)] space-y-2">
+        <div className="pt-1 border-t border-[var(--um-row-hover)] space-y-2">
           <div className="flex items-center justify-between">
-            <label className="flex items-center gap-2 cursor-pointer font-medium text-[var(--vellum-ink)]">
+            <label className="flex items-center gap-2 cursor-pointer font-medium text-[var(--um-ink)]">
               <Checkbox
                 data-testid="search-checkbox-attachments"
                 checked={hasAttachment}
@@ -309,7 +309,7 @@ export function WebmailAdvancedSearchPopover({
                 }
               />
               <span className="flex items-center gap-1">
-                <Paperclip className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
+                <Paperclip className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
                 {t("search.has_attachments", "Has attachment")}
               </span>
             </label>
@@ -319,15 +319,15 @@ export function WebmailAdvancedSearchPopover({
               value={filenameExt}
               onChange={(e) => setFilenameExt(e.target.value)}
               placeholder={t("webmail_next.search.ext_ph")}
-              className="w-32 h-7 px-2 text-xs rounded border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus-visible:ring-0 shadow-none"
+              className="w-32 h-7 px-2 text-xs rounded border-[var(--um-ink-disabled)] bg-[var(--um-surface-muted)] focus:bg-[var(--um-surface)] focus-visible:ring-0 shadow-none"
             />
           </div>
         </div>
 
         {/* Date Range */}
-        <div className="pt-1 border-t border-[var(--vellum-row-hover)] space-y-2">
+        <div className="pt-1 border-t border-[var(--um-row-hover)] space-y-2">
           <div className="flex items-center gap-2 min-w-0">
-            <label className="w-24 whitespace-nowrap text-[var(--vellum-ink-secondary)] font-medium shrink-0 flex items-center gap-1">
+            <label className="w-24 whitespace-nowrap text-[var(--um-ink-secondary)] font-medium shrink-0 flex items-center gap-1">
               <Calendar className="w-3 h-3 shrink-0" />
               <span>{t("search.date", "Arrival date:")}</span>
             </label>
@@ -339,7 +339,7 @@ export function WebmailAdvancedSearchPopover({
                   e.target.value as "all" | "7d" | "30d" | "1y" | "custom",
                 )
               }
-              className="flex-1 min-w-0 w-full max-w-full truncate h-8 px-2 rounded border border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus:outline-none"
+              className="flex-1 min-w-0 w-full max-w-full truncate h-8 px-2 rounded border border-[var(--um-ink-disabled)] bg-[var(--um-surface-muted)] focus:bg-[var(--um-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus:outline-none"
             >
               <option value="all">{t("search.date_all", "Any time")}</option>
               <option value="7d">{t("search.date_7d", "Past 7 days")}</option>
@@ -362,7 +362,7 @@ export function WebmailAdvancedSearchPopover({
                 aria-label={t("search.arrival_from")}
                 max={dateTo || undefined}
                 onChange={(e) => setDateFrom(e.target.value)}
-                className="h-7 px-2 text-xs rounded border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] shadow-none"
+                className="h-7 px-2 text-xs rounded border-[var(--um-ink-disabled)] bg-[var(--um-surface-muted)] shadow-none"
               />
               <Input
                 data-testid="search-input-date-to"
@@ -371,13 +371,13 @@ export function WebmailAdvancedSearchPopover({
                 aria-label={t("search.arrival_to")}
                 min={dateFrom || undefined}
                 onChange={(e) => setDateTo(e.target.value)}
-                className="h-7 px-2 text-xs rounded border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] shadow-none"
+                className="h-7 px-2 text-xs rounded border-[var(--um-ink-disabled)] bg-[var(--um-surface-muted)] shadow-none"
               />
             </div>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-4 pt-1 border-t border-[var(--vellum-row-hover)]">
+        <div className="flex flex-wrap items-center gap-4 pt-1 border-t border-[var(--um-row-hover)]">
           <label className="flex items-center gap-2 cursor-pointer">
             <Checkbox
               data-testid="search-checkbox-unread"
@@ -406,7 +406,7 @@ export function WebmailAdvancedSearchPopover({
 
         {labels.length > 0 && (
           <div className="flex items-center gap-2">
-            <label className="w-16 text-[var(--vellum-ink-secondary)] font-medium shrink-0 flex items-center gap-1">
+            <label className="w-16 text-[var(--um-ink-secondary)] font-medium shrink-0 flex items-center gap-1">
               <Tag className="w-3 h-3" />
               <span>{t("webmail_next.labels_title", "Labels")}</span>
             </label>
@@ -414,7 +414,7 @@ export function WebmailAdvancedSearchPopover({
               data-testid="search-select-label"
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              className="flex-1 h-8 px-2 rounded border border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus:outline-none"
+              className="flex-1 h-8 px-2 rounded border border-[var(--um-ink-disabled)] bg-[var(--um-surface-muted)] focus:bg-[var(--um-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus:outline-none"
             >
               <option value="">{t("search.all_labels", "Any label")}</option>
               {labels.map((lbl) => (
@@ -426,14 +426,14 @@ export function WebmailAdvancedSearchPopover({
           </div>
         )}
         {/* Buttons */}
-        <div className="pt-3 border-t border-[var(--vellum-border)] flex items-center justify-between">
+        <div className="pt-3 border-t border-[var(--um-border)] flex items-center justify-between">
           <Button
             data-testid="btn-reset-filters"
             type="button"
             variant="ghost"
             size="sm"
             onClick={handleReset}
-            className="h-auto flex items-center gap-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] text-xs font-normal px-2 py-1 rounded"
+            className="h-auto flex items-center gap-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] text-xs font-normal px-2 py-1 rounded"
           >
             <RotateCcw className="w-3 h-3" />
             <span>{t("common.reset", "Reset")}</span>
@@ -444,7 +444,7 @@ export function WebmailAdvancedSearchPopover({
               variant="outline"
               size="sm"
               onClick={onClose}
-              className="h-auto px-3 py-1.5 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded border-[var(--vellum-border)]"
+              className="h-auto px-3 py-1.5 text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded border-[var(--um-border)]"
             >
               {t("common.cancel", "Cancel")}
             </Button>
@@ -452,7 +452,7 @@ export function WebmailAdvancedSearchPopover({
               data-testid="btn-submit-advanced-search"
               type="submit"
               size="sm"
-              className="h-auto px-4 py-1.5 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] font-semibold text-xs rounded-md shadow-xs hover:bg-[var(--vellum-cta)] hover:brightness-105 flex items-center gap-1.5"
+              className="h-auto px-4 py-1.5 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] font-semibold text-xs rounded-md shadow-xs hover:bg-[var(--um-cta)] hover:brightness-105 flex items-center gap-1.5"
             >
               <Search className="w-3.5 h-3.5" />
               <span>{t("search.submit_search", "Search")}</span>

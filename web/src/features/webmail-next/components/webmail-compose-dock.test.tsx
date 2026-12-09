@@ -257,7 +257,6 @@ describe("WebmailComposeDock", () => {
     expect(blockquotes.length).toBeGreaterThan(0);
     expect(document.body.textContent).toContain("Hello original email");
   });
-
 });
 
 describe("draft autosave failure visibility", () => {

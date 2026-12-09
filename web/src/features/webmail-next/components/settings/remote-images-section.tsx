@@ -172,12 +172,12 @@ export function RemoteImagesSection({
 
   return (
     <div className="space-y-6" data-testid="remote-images-section">
-      <div className="border-b border-[var(--vellum-border)] pb-4">
-        <h3 className="text-base font-semibold text-[var(--vellum-ink)] flex items-center gap-2">
-          <ShieldCheck className="w-5 h-5 text-[var(--vellum-ink-secondary)]" />
+      <div className="border-b border-[var(--um-border)] pb-4">
+        <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
+          <ShieldCheck className="w-5 h-5 text-[var(--um-ink-secondary)]" />
           <span>{t("settings.privacy.title", "Privacy & Remote Content")}</span>
         </h3>
-        <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1">
+        <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
           {t(
             "settings.privacy.subtitle",
             "Manage loading policies for external images and remote tracking content.",
@@ -188,11 +188,11 @@ export function RemoteImagesSection({
       {/* Privacy Warning Banner */}
       <div
         data-testid="privacy-warning-banner"
-        className="p-4 bg-[var(--vellum-warning-fill)]/40 border border-[var(--vellum-warning-border)] rounded-xl flex items-start gap-3 text-xs text-[var(--vellum-warning-text)]"
+        className="p-4 bg-[var(--um-warning-fill)]/40 border border-[var(--um-warning-border)] rounded-xl flex items-start gap-3 text-xs text-[var(--um-warning-text)]"
       >
-        <ShieldAlert className="w-5 h-5 text-[var(--vellum-color-warning)] shrink-0 mt-0.5" />
+        <ShieldAlert className="w-5 h-5 text-[var(--um-color-warning)] shrink-0 mt-0.5" />
         <div className="space-y-1">
-          <h4 className="font-semibold text-[var(--vellum-warning-text-deep)]">
+          <h4 className="font-semibold text-[var(--um-warning-text-deep)]">
             {t("settings.privacy.warning_title", "Privacy Advisory")}
           </h4>
           <p className="leading-relaxed">
@@ -205,19 +205,19 @@ export function RemoteImagesSection({
       </div>
 
       {/* Main Switch Card */}
-      <div className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl space-y-3">
+      <div className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl space-y-3">
         <div className="flex items-center justify-between gap-4">
           <div className="flex-1 space-y-1">
             <span
               id="remote-images-switch-label"
-              className="text-sm font-semibold text-[var(--vellum-ink)] block"
+              className="text-sm font-semibold text-[var(--um-ink)] block"
             >
               {t(
                 "settings.privacy.remote_images_title",
                 "Automatically load remote images for all messages",
               )}
             </span>
-            <p className="text-xs text-[var(--vellum-ink-secondary)] leading-relaxed">
+            <p className="text-xs text-[var(--um-ink-secondary)] leading-relaxed">
               {t(
                 "settings.privacy.remote_images_desc",
                 "When enabled, remote images in opened emails will be loaded automatically. When disabled, you can manually load images per message.",
@@ -245,8 +245,8 @@ export function RemoteImagesSection({
               loading || saving ? "opacity-50 cursor-not-allowed" : ""
             } ${
               isEnabled
-                ? "bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta)]"
-                : "bg-[var(--vellum-border-strong)] hover:bg-[var(--vellum-border-strong)]"
+                ? "bg-[var(--um-cta)] hover:bg-[var(--um-cta)]"
+                : "bg-[var(--um-border-strong)] hover:bg-[var(--um-border-strong)]"
             }`}
           >
             <span
@@ -261,7 +261,7 @@ export function RemoteImagesSection({
         {saving && (
           <div
             data-testid="privacy-status-saving"
-            className="flex items-center gap-1.5 text-xs text-[var(--vellum-ink-secondary)] pt-1"
+            className="flex items-center gap-1.5 text-xs text-[var(--um-ink-secondary)] pt-1"
           >
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
             <span>{t("settings.privacy.saving", "Saving settings...")}</span>
@@ -271,7 +271,7 @@ export function RemoteImagesSection({
         {success && (
           <div
             data-testid="privacy-status-success"
-            className="flex items-center gap-1.5 text-xs text-[var(--vellum-success-text)] pt-1"
+            className="flex items-center gap-1.5 text-xs text-[var(--um-success-text)] pt-1"
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
             <span>{t("settings.privacy.saved", "Settings saved")}</span>
@@ -281,7 +281,7 @@ export function RemoteImagesSection({
         {isConflict && (
           <div
             data-testid="privacy-status-conflict"
-            className="flex items-center gap-1.5 text-xs text-[var(--vellum-color-danger)] pt-1"
+            className="flex items-center gap-1.5 text-xs text-[var(--um-color-danger)] pt-1"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>{error}</span>
@@ -291,7 +291,7 @@ export function RemoteImagesSection({
         {error && !isConflict && (
           <div
             data-testid="privacy-status-error"
-            className="flex items-center gap-1.5 text-xs text-[var(--vellum-color-danger)] pt-1"
+            className="flex items-center gap-1.5 text-xs text-[var(--um-color-danger)] pt-1"
           >
             <AlertCircle className="w-3.5 h-3.5" />
             <span>{error}</span>
@@ -300,12 +300,12 @@ export function RemoteImagesSection({
       </div>
 
       {/* Undo Send Window */}
-      <div className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl flex items-center justify-between gap-4">
+      <div className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl flex items-center justify-between gap-4">
         <div>
-          <span className="text-sm font-semibold text-[var(--vellum-ink)] block">
+          <span className="text-sm font-semibold text-[var(--um-ink)] block">
             {t("settings.privacy.undo_send_title", "Undo Send Delay")}
           </span>
-          <p className="text-xs text-[var(--vellum-ink-secondary)] mt-0.5">
+          <p className="text-xs text-[var(--um-ink-secondary)] mt-0.5">
             {t(
               "settings.privacy.undo_send_desc",
               "Hold outbound messages briefly so you can cancel before delivery.",
@@ -318,7 +318,7 @@ export function RemoteImagesSection({
           onChange={(e) =>
             setUndoSendDelay(Number(e.target.value) as UndoSendDelay)
           }
-          className="h-8 px-2.5 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] tabular-nums"
+          className="h-8 px-2.5 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)] tabular-nums"
         >
           <option value={0}>{t("settings.privacy.undo_off", "Off")}</option>
           <option value={5}>5 s</option>
@@ -328,15 +328,15 @@ export function RemoteImagesSection({
       </div>
 
       {/* Sender Allow / Block Rules */}
-      <div className="p-4 bg-[var(--vellum-ground)] border border-[var(--vellum-border)] rounded-xl space-y-3">
+      <div className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl space-y-3">
         <div>
-          <h4 className="text-sm font-semibold text-[var(--vellum-ink)]">
+          <h4 className="text-sm font-semibold text-[var(--um-ink)]">
             {t(
               "settings.privacy.sender_rules_title",
               "Spam Allow & Block List",
             )}
           </h4>
-          <p className="text-xs text-[var(--vellum-ink-secondary)] mt-0.5">
+          <p className="text-xs text-[var(--um-ink-secondary)] mt-0.5">
             {t(
               "settings.privacy.sender_rules_desc",
               "Enter an email address (user@domain.com) or domain (domain.com) to always allow or block.",
@@ -379,12 +379,12 @@ export function RemoteImagesSection({
               "settings.privacy.sender_rule_placeholder",
               "sender@example.com or example.com",
             )}
-            className="flex-1 min-w-[180px] h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+            className="flex-1 min-w-[180px] h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
           />
           <select
             value={ruleList}
             onChange={(e) => setRuleList(e.target.value as "allow" | "deny")}
-            className="h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+            className="h-8 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
           >
             <option value="allow">
               {t("settings.privacy.rule_allow", "Allow")}
@@ -397,7 +397,7 @@ export function RemoteImagesSection({
             type="submit"
             size="sm"
             disabled={savingSenderRule || !ruleValue.trim()}
-            className="px-3 h-8 bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)] text-xs font-semibold gap-1"
+            className="px-3 h-8 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold gap-1"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{t("settings.privacy.add_rule", "Add")}</span>
@@ -411,14 +411,14 @@ export function RemoteImagesSection({
               return (
                 <div
                   key={`${rule.scope}-${rule.list}-${target}-${i}`}
-                  className="px-3 py-2 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center justify-between gap-2 text-xs"
+                  className="px-3 py-2 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between gap-2 text-xs"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <span
                       className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${
                         rule.list === "allow"
-                          ? "bg-[var(--vellum-success-fill)] text-[var(--vellum-success-text)]"
-                          : "bg-[var(--vellum-danger-fill-soft)] text-[var(--vellum-danger-text)]"
+                          ? "bg-[var(--um-success-fill)] text-[var(--um-success-text)]"
+                          : "bg-[var(--um-danger-fill-soft)] text-[var(--um-danger-text)]"
                       }`}
                     >
                       {rule.list === "allow"
@@ -444,7 +444,7 @@ export function RemoteImagesSection({
                         }));
                         setSenderRules(refreshed.rules || []);
                       }}
-                      className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
+                      className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-text)]"
                       aria-label={t("common.delete", "Delete")}
                     >
                       <Trash2 className="w-3.5 h-3.5" />

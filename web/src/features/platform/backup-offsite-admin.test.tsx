@@ -640,7 +640,9 @@ it("hides write controls when backup:manage permission is absent", async () => {
     expect(screen.queryByTestId("backup-save")).toBeNull();
     expect(screen.queryByTestId("backup-test-connection")).toBeNull();
     expect(
-      screen.queryByRole("button", { name: /platform_backup_offsite\.trigger_now/ }),
+      screen.queryByRole("button", {
+        name: /platform_backup_offsite\.trigger_now/,
+      }),
     ).toBeNull();
   } finally {
     state.permissions = new Set(["backup:manage"]);

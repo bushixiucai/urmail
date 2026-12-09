@@ -8,7 +8,12 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (
       _key: string,
-      opts?: { defaultValue?: string; occupied?: number; total?: number; count?: number },
+      opts?: {
+        defaultValue?: string;
+        occupied?: number;
+        total?: number;
+        count?: number;
+      },
     ) => {
       let text = opts?.defaultValue ?? _key;
       if (typeof opts?.occupied === "number") {

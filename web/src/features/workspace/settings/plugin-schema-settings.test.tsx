@@ -148,9 +148,7 @@ describe("PluginSchemaSettings", () => {
       screen.getByTestId("plugin-schema-action-generate_link_code"),
     );
     await waitFor(() => {
-      expect(
-        screen.getByTestId("plugin-schema-action-result"),
-      ).toBeTruthy();
+      expect(screen.getByTestId("plugin-schema-action-result")).toBeTruthy();
       expect(screen.getByText("TG-9988")).toBeTruthy();
     });
   });
@@ -197,9 +195,7 @@ describe("PluginSchemaSettings", () => {
           return {
             configured: true,
             bot_username: "urmail_test_bot",
-            links: [
-              { id: "link-1", username: "alice_tg", chat_id: "1001" },
-            ],
+            links: [{ id: "link-1", username: "alice_tg", chat_id: "1001" }],
           };
         }
         if (
@@ -247,7 +243,8 @@ describe("PluginSchemaSettings", () => {
         ).toBeTruthy();
       });
       expect(
-        screen.getByTestId("plugin-schema-status-badge-telegram-bot").textContent,
+        screen.getByTestId("plugin-schema-status-badge-telegram-bot")
+          .textContent,
       ).toBe("已配置运行中");
       expect(screen.getByText("@urmail_test_bot")).toBeTruthy();
       expect(screen.getByText("@alice_tg")).toBeTruthy();
@@ -259,7 +256,9 @@ describe("PluginSchemaSettings", () => {
         "/api/v1/mailbox/plugins/telegram-bot/rpc/links/link-1",
         { method: "DELETE" },
       );
-      fireEvent.click(screen.getByTestId("plugin-schema-unlink-confirm-link-1"));
+      fireEvent.click(
+        screen.getByTestId("plugin-schema-unlink-confirm-link-1"),
+      );
 
       await waitFor(() => {
         expect(mocks.mailboxRequest).toHaveBeenCalledWith(
@@ -339,7 +338,7 @@ describe("PluginSchemaSettings", () => {
     });
   });
 
-  it("renders telegram_username and telegram_chat_id in status links and sends action body", async () => {
+  it("renders external_username and external_chat_id in status links and sends action body", async () => {
     mocks.mailboxRequest.mockImplementation(async (url: string) => {
       if (url === "/api/v1/mailbox/plugins/telegram-bot/rpc/preferences") {
         return { provider: "openai" };
@@ -351,8 +350,8 @@ describe("PluginSchemaSettings", () => {
           links: [
             {
               id: 1,
-              telegram_username: "tigerton_lee",
-              telegram_chat_id: 5131924767,
+              external_username: "tigerton_lee",
+              external_chat_id: 5131924767,
             },
           ],
         };
@@ -388,7 +387,10 @@ describe("PluginSchemaSettings", () => {
                 type: "string",
                 title: "Provider",
                 enum: ["openai", "ollama"],
-                "x-enum-labels": { openai: "OpenAI / Compatible", ollama: "Ollama" },
+                "x-enum-labels": {
+                  openai: "OpenAI / Compatible",
+                  ollama: "Ollama",
+                },
               },
             },
           }}

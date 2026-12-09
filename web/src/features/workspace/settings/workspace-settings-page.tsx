@@ -698,86 +698,89 @@ export function WorkspaceSettingsPage() {
             {activeTab === "privacy" && <RemoteImagesSection />}
             {activeTab === "import" && <ImportMigrationSection />}
 
-            {activePluginId ? (() => {
-              const hasSchema = Boolean(
-                activePluginApp?.user_settings_schema &&
-                  typeof activePluginApp.user_settings_schema === "object" &&
-                  Object.keys(activePluginApp.user_settings_schema).length > 0,
-              );
-              const hasIframeSlot = Boolean(
-                activePluginApp &&
-                  (activePluginApp.slot === SETTINGS_NAV_SLOT ||
-                    [
-                      ...(activePluginApp.ui_slots ?? []),
-                      ...(activePluginApp.slots ?? []),
-                    ].some(
-                      (s) =>
-                        s.slot === SETTINGS_NAV_SLOT ||
-                        s.id === SETTINGS_NAV_SLOT,
-                    )),
-              );
-              const isPluginConnected = Boolean(
-                activePluginApp &&
-                  activePluginApp.connected &&
-                  !activePluginApp.needs_consent,
-              );
+            {activePluginId
+              ? (() => {
+                  const hasSchema = Boolean(
+                    activePluginApp?.user_settings_schema &&
+                    typeof activePluginApp.user_settings_schema === "object" &&
+                    Object.keys(activePluginApp.user_settings_schema).length >
+                      0,
+                  );
+                  const hasIframeSlot = Boolean(
+                    activePluginApp &&
+                    (activePluginApp.slot === SETTINGS_NAV_SLOT ||
+                      [
+                        ...(activePluginApp.ui_slots ?? []),
+                        ...(activePluginApp.slots ?? []),
+                      ].some(
+                        (s) =>
+                          s.slot === SETTINGS_NAV_SLOT ||
+                          s.id === SETTINGS_NAV_SLOT,
+                      )),
+                  );
+                  const isPluginConnected = Boolean(
+                    activePluginApp &&
+                    activePluginApp.connected &&
+                    !activePluginApp.needs_consent,
+                  );
 
-              if (hasSchema && activePluginApp) {
-                return (
-                  <PluginSchemaSettings
-                    pluginId={activePluginApp.plugin_id}
-                    pluginName={getLocalizedAppName(activePluginApp, t)}
-                    schema={activePluginApp.user_settings_schema!}
-                    onAction={handleFrameAction}
-                  />
-                );
-              }
+                  if (hasSchema && activePluginApp) {
+                    return (
+                      <PluginSchemaSettings
+                        pluginId={activePluginApp.plugin_id}
+                        pluginName={getLocalizedAppName(activePluginApp, t)}
+                        schema={activePluginApp.user_settings_schema!}
+                        onAction={handleFrameAction}
+                      />
+                    );
+                  }
 
-              if (hasIframeSlot && isPluginConnected && activePluginApp) {
-                return (
-                  <WorkspaceAppFrame
-                    borderless
-                    pluginId={activePluginApp.plugin_id}
-                    slots={
-                      activePluginApp.ui_slots ?? activePluginApp.slots
-                    }
-                    slot={SETTINGS_NAV_SLOT}
-                    title={getLocalizedAppName(activePluginApp, t)}
-                    grantedScopes={
-                      activePluginApp.granted_scopes ??
-                      activePluginApp.delegated_scopes ??
-                      []
-                    }
-                    onAction={handleFrameAction}
-                    className="min-h-[520px]"
-                  />
-                );
-              }
+                  if (hasIframeSlot && isPluginConnected && activePluginApp) {
+                    return (
+                      <WorkspaceAppFrame
+                        borderless
+                        pluginId={activePluginApp.plugin_id}
+                        slots={
+                          activePluginApp.ui_slots ?? activePluginApp.slots
+                        }
+                        slot={SETTINGS_NAV_SLOT}
+                        title={getLocalizedAppName(activePluginApp, t)}
+                        grantedScopes={
+                          activePluginApp.granted_scopes ??
+                          activePluginApp.delegated_scopes ??
+                          []
+                        }
+                        onAction={handleFrameAction}
+                        className="min-h-[520px]"
+                      />
+                    );
+                  }
 
-              return (
-                <Card className="border-border">
-                  <CardHeader>
-                    <CardTitle className="text-base">
-                      {activePluginApp
-                        ? getLocalizedAppName(activePluginApp, t)
-                        : t(`plugin.${activePluginId}.name`, {
-                            defaultValue: activePluginId,
-                          })}
-                    </CardTitle>
-                    <CardDescription>
-                      {t("workspace.settings.plugin_not_connected_desc")}
-                    </CardDescription>
-                  </CardHeader>
-                  <CardFooter>
-                    <Button asChild size="sm">
-                      <Link to="/workspace/apps">
-                        {t("workspace.settings.go_to_apps")}
-                      </Link>
-                    </Button>
-                  </CardFooter>
-                </Card>
-              );
-            })() : null}
+                  return (
+                    <Card className="border-border">
+                      <CardHeader>
+                        <CardTitle className="text-base">
+                          {activePluginApp
+                            ? getLocalizedAppName(activePluginApp, t)
+                            : t(`plugin.${activePluginId}.name`, {
+                                defaultValue: activePluginId,
+                              })}
+                        </CardTitle>
+                        <CardDescription>
+                          {t("workspace.settings.plugin_not_connected_desc")}
+                        </CardDescription>
+                      </CardHeader>
+                      <CardFooter>
+                        <Button asChild size="sm">
+                          <Link to="/workspace/apps">
+                            {t("workspace.settings.go_to_apps")}
+                          </Link>
+                        </Button>
+                      </CardFooter>
+                    </Card>
+                  );
+                })()
+              : null}
           </Suspense>
         </div>
       </div>

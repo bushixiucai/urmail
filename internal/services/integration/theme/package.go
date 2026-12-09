@@ -90,7 +90,8 @@ func PackThemeArchive(pkg ThemeArchive, privKey ed25519.PrivateKey) (archiveByte
 			return nil, "", "", fmt.Errorf("%w: marshal manifest: %w", ErrInvalidPackage, err)
 		}
 	}
-	if _, err = ParseThemeManifest(manifestRaw); err != nil {
+	parsedManifest, err := ParseThemeManifest(manifestRaw)
+	if err != nil {
 		return nil, "", "", fmt.Errorf("%w: %w", ErrInvalidPackage, err)
 	}
 
@@ -123,7 +124,7 @@ func PackThemeArchive(pkg ThemeArchive, privKey ed25519.PrivateKey) (archiveByte
 		if err != nil {
 			return nil, "", "", fmt.Errorf("%w: dist path %q: %w", ErrInvalidPackage, rel, err)
 		}
-		if err := validateThemeAssetFile("dist/"+cleanRel, data); err != nil {
+		if err := validateThemeDistFile(parsedManifest.SchemaVersion, "dist/"+cleanRel, data); err != nil {
 			return nil, "", "", err
 		}
 		entries["dist/"+cleanRel] = data
@@ -287,7 +288,7 @@ func UnpackThemeArchive(raw []byte) (ThemeArchive, error) {
 			assetFiles[rel] = v
 		case strings.HasPrefix(k, "dist/"):
 			rel := strings.TrimPrefix(k, "dist/")
-			if err := validateThemeAssetFile(k, v); err != nil {
+			if err := validateThemeDistFile(manifest.SchemaVersion, k, v); err != nil {
 				return ThemeArchive{}, err
 			}
 			distFiles[rel] = v
@@ -339,6 +340,17 @@ var forbiddenSVGPattern = regexp.MustCompile(`(?i)(on[a-z]+\s*=|<foreignobject|j
 
 func validateSkinDistFile(rel string, data []byte) error {
 	return validateThemeAssetFile(rel, data)
+}
+
+func validateThemeDistFile(schemaVersion int, archivePath string, data []byte) error {
+	ext := strings.ToLower(path.Ext(archivePath))
+	if schemaVersion >= 2 && ext == ".mjs" {
+		if bytes.Contains(bytes.ToLower(data), []byte("<script")) {
+			return fmt.Errorf("%w: <script> tag found in %q", ErrSkinScriptForbidden, archivePath)
+		}
+		return nil
+	}
+	return validateThemeAssetFile(archivePath, data)
 }
 
 func validateThemeAssetFile(archivePath string, data []byte) error {

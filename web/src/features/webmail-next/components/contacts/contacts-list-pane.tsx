@@ -160,10 +160,10 @@ export function ContactsListPane({
         key={contact.id}
         data-testid={`contact-row-${contact.id}`}
         data-active={isActive ? "true" : undefined}
-        className={`px-3 py-2 flex items-center gap-2.5 border-b border-[var(--vellum-border-subtle)] transition-colors cursor-pointer ${
+        className={`px-3 py-2 flex items-center gap-2.5 border-b border-[var(--um-border-subtle)] transition-colors cursor-pointer ${
           isActive
-            ? "bg-[var(--vellum-row-selected)] border-l-2 border-l-[var(--vellum-ai-accent-strong)]"
-            : "hover:bg-[var(--vellum-row-hover)]"
+            ? "bg-[var(--um-row-selected)] border-l-2 border-l-[var(--um-ai-accent-strong)]"
+            : "hover:bg-[var(--um-row-hover)]"
         }`}
         onClick={() => onSelectContact(contact)}
       >
@@ -178,10 +178,10 @@ export function ContactsListPane({
             e.stopPropagation();
             onToggleChecked(contact.id);
           }}
-          className="h-5 w-5 p-0.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] shrink-0"
+          className="h-5 w-5 p-0.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] shrink-0"
         >
           {isChecked ? (
-            <CheckSquare className="w-4 h-4 text-[var(--vellum-ai-accent-strong)]" />
+            <CheckSquare className="w-4 h-4 text-[var(--um-ai-accent-strong)]" />
           ) : (
             <Square className="w-4 h-4" />
           )}
@@ -191,20 +191,20 @@ export function ContactsListPane({
           <img
             src={contact.photo}
             alt={title}
-            className="w-8 h-8 rounded-full object-cover border border-[var(--vellum-border)] shrink-0"
+            className="w-8 h-8 rounded-full object-cover border border-[var(--um-border)] shrink-0"
           />
         ) : (
-          <div className="w-8 h-8 rounded-full bg-[var(--vellum-ai-accent-soft)] text-[var(--vellum-ai-accent-strong)] font-semibold text-xs flex items-center justify-center shrink-0">
+          <div className="w-8 h-8 rounded-full bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)] font-semibold text-xs flex items-center justify-center shrink-0">
             {avatarInitial(contact.display_name, primaryEmail)}
           </div>
         )}
 
         <div className="min-w-0 flex-1">
-          <div className="text-xs font-semibold text-[var(--vellum-ink)] truncate">
+          <div className="text-xs font-semibold text-[var(--um-ink)] truncate">
             {title}
           </div>
           {subtitle && (
-            <div className="text-[11px] text-[var(--vellum-ink-secondary)] truncate">
+            <div className="text-[11px] text-[var(--um-ink-secondary)] truncate">
               {subtitle}
             </div>
           )}
@@ -216,13 +216,13 @@ export function ContactsListPane({
   return (
     <section
       data-testid="contacts-list-pane"
-      className="w-full md:w-[300px] shrink-0 h-full flex flex-col border-r border-[var(--vellum-border)] bg-[var(--vellum-surface)] overflow-hidden"
+      className="w-full md:w-[300px] shrink-0 h-full flex flex-col border-r border-[var(--um-border)] bg-[var(--um-surface)] overflow-hidden"
     >
       {/* Search header */}
-      <div className="p-3 border-b border-[var(--vellum-border)] bg-[var(--vellum-ground)] space-y-2 shrink-0">
+      <div className="p-3 border-b border-[var(--um-border)] bg-[var(--um-ground)] space-y-2 shrink-0">
         {view !== "duplicates" && (
           <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-[var(--vellum-ink-secondary)] pointer-events-none" />
+            <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-[var(--um-ink-secondary)] pointer-events-none" />
             <Input
               ref={searchInputRef}
               data-testid="contacts-search-input"
@@ -234,7 +234,7 @@ export function ContactsListPane({
                   ? t("webmail_next.contacts_search_dir")
                   : t("webmail_next.contacts_search_placeholder")
               }
-              className="h-8 pl-8 pr-7 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)] placeholder:text-[var(--vellum-ink-muted)]"
+              className="h-8 pl-8 pr-7 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] placeholder:text-[var(--um-ink-muted)]"
             />
             {searchInput && (
               <Button
@@ -243,7 +243,7 @@ export function ContactsListPane({
                 variant="ghost"
                 aria-label={t("action.close")}
                 onClick={() => onSearchInputChange("")}
-                className="h-5 w-5 absolute right-1.5 top-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                className="h-5 w-5 absolute right-1.5 top-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
               >
                 <X className="w-3.5 h-3.5" />
               </Button>
@@ -260,10 +260,10 @@ export function ContactsListPane({
                 variant="ghost"
                 data-testid="contacts-select-all"
                 onClick={onToggleSelectAll}
-                className="h-auto p-0 gap-1.5 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:bg-transparent hover:text-[var(--vellum-ink)] shrink-0"
+                className="h-auto p-0 gap-1.5 text-xs font-normal text-[var(--um-ink-secondary)] hover:bg-transparent hover:text-[var(--um-ink)] shrink-0"
               >
                 {allVisibleChecked ? (
-                  <CheckSquare className="w-3.5 h-3.5 text-[var(--vellum-ai-accent-strong)]" />
+                  <CheckSquare className="w-3.5 h-3.5 text-[var(--um-ai-accent-strong)]" />
                 ) : (
                   <Square className="w-3.5 h-3.5" />
                 )}
@@ -272,7 +272,7 @@ export function ContactsListPane({
               {totalCountLabel && (
                 <span
                   data-testid="contacts-list-total"
-                  className="text-[11px] tabular-nums text-[var(--vellum-ink-muted)]"
+                  className="text-[11px] tabular-nums text-[var(--um-ink-muted)]"
                 >
                   ({totalCountLabel})
                 </span>
@@ -286,7 +286,7 @@ export function ContactsListPane({
                     onClearChecked();
                     setConfirmBulkDelete(false);
                   }}
-                  className="h-auto p-0 text-[11px] font-normal text-[var(--vellum-ink-secondary)] hover:bg-transparent hover:text-[var(--vellum-ink)]"
+                  className="h-auto p-0 text-[11px] font-normal text-[var(--um-ink-secondary)] hover:bg-transparent hover:text-[var(--um-ink)]"
                 >
                   {t("webmail_next.deselect_all")}
                 </Button>
@@ -299,7 +299,7 @@ export function ContactsListPane({
               <SelectTrigger
                 data-testid="contacts-sort-select"
                 aria-label={t("webmail_next.contacts_sort_label")}
-                className="h-6 w-auto min-w-[96px] px-2 text-[11px] border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
+                className="h-6 w-auto min-w-[96px] px-2 text-[11px] border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)]"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -322,10 +322,10 @@ export function ContactsListPane({
         {isPersonalList && checkedIds.size > 0 && (
           <div
             data-testid="contacts-bulk-bar"
-            className="p-2 rounded-lg border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] space-y-2 text-xs"
+            className="p-2 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-surface)] space-y-2 text-xs"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-[var(--vellum-ink)] tabular-nums">
+              <span className="font-semibold text-[var(--um-ink)] tabular-nums">
                 {t("webmail_next.contacts_selected_count", {
                   count: checkedIds.size,
                 })}
@@ -337,7 +337,7 @@ export function ContactsListPane({
                   variant="outline"
                   data-testid="btn-bulk-compose"
                   onClick={onBulkCompose}
-                  className="h-auto px-2 py-1 border-[var(--vellum-border-strong)] hover:bg-[var(--vellum-row-hover)] gap-1 text-[11px] font-normal"
+                  className="h-auto px-2 py-1 border-[var(--um-border-strong)] hover:bg-[var(--um-row-hover)] gap-1 text-[11px] font-normal"
                 >
                   <Mail className="w-3 h-3" />
                   <span>{t("webmail_next.contacts_bulk_compose")}</span>
@@ -349,7 +349,7 @@ export function ContactsListPane({
                     variant="outline"
                     data-testid="btn-bulk-export-vcf"
                     onClick={onBulkExportVcf}
-                    className="h-auto px-2 py-1 border-[var(--vellum-border-strong)] hover:bg-[var(--vellum-row-hover)] gap-1 text-[11px] font-normal"
+                    className="h-auto px-2 py-1 border-[var(--um-border-strong)] hover:bg-[var(--um-row-hover)] gap-1 text-[11px] font-normal"
                   >
                     <Download className="w-3 h-3" />
                     <span>{t("webmail_next.contacts_export_vcf_short")}</span>
@@ -362,7 +362,7 @@ export function ContactsListPane({
                   data-testid="btn-bulk-delete"
                   disabled={busy}
                   onClick={() => setConfirmBulkDelete(true)}
-                  className="h-auto px-2 py-1 border-[var(--vellum-danger-border)] text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill-soft)] hover:text-[var(--vellum-danger-text)] gap-1 text-[11px] font-normal"
+                  className="h-auto px-2 py-1 border-[var(--um-danger-border)] text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-text)] gap-1 text-[11px] font-normal"
                 >
                   <Trash2 className="w-3 h-3" />
                   <span>{t("webmail_next.contacts_bulk_delete")}</span>
@@ -377,7 +377,7 @@ export function ContactsListPane({
                   value={bulkGroupTarget}
                   onChange={(e) => setBulkGroupTarget(e.target.value)}
                   aria-label={t("people.choose_group")}
-                  className="flex-1 h-7 px-2 text-[11px] rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                  className="flex-1 h-7 px-2 text-[11px] rounded border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
                 >
                   <option value="">{t("people.choose_group")}</option>
                   {groups.map((g) => (
@@ -396,7 +396,7 @@ export function ContactsListPane({
                     const gid = Number(bulkGroupTarget);
                     if (gid > 0) void onBulkAddGroup(gid);
                   }}
-                  className="px-2 h-7 border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] hover:bg-[var(--vellum-row-hover)] text-[11px] font-normal"
+                  className="px-2 h-7 border-[var(--um-border-strong)] bg-[var(--um-ground)] hover:bg-[var(--um-row-hover)] text-[11px] font-normal"
                 >
                   {t("people.add_to_group")}
                 </Button>
@@ -408,7 +408,7 @@ export function ContactsListPane({
                     data-testid="btn-bulk-remove-group"
                     disabled={busy}
                     onClick={() => void onBulkRemoveGroup(selectedGroupId)}
-                    className="px-2 h-7 border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] hover:bg-[var(--vellum-row-hover)] text-[11px] font-normal"
+                    className="px-2 h-7 border-[var(--um-border-strong)] bg-[var(--um-ground)] hover:bg-[var(--um-row-hover)] text-[11px] font-normal"
                   >
                     {t("people.remove_from_group")}
                   </Button>
@@ -419,9 +419,9 @@ export function ContactsListPane({
             {confirmBulkDelete && (
               <div
                 data-testid="bulk-delete-confirm-box"
-                className="p-2 rounded border border-[var(--vellum-danger-border)] bg-[var(--vellum-danger-fill-soft)] space-y-1.5"
+                className="p-2 rounded border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] space-y-1.5"
               >
-                <p className="text-[11px] text-[var(--vellum-danger-text)]">
+                <p className="text-[11px] text-[var(--um-danger-text)]">
                   {t("webmail_next.contacts_bulk_delete_confirm", {
                     count: checkedIds.size,
                   })}
@@ -432,7 +432,7 @@ export function ContactsListPane({
                     size="sm"
                     variant="ghost"
                     onClick={() => setConfirmBulkDelete(false)}
-                    className="h-auto px-2 py-0.5 text-[11px] font-normal text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface)]"
+                    className="h-auto px-2 py-0.5 text-[11px] font-normal text-[var(--um-ink-secondary)] hover:bg-[var(--um-surface)]"
                   >
                     {t("action.cancel")}
                   </Button>
@@ -461,12 +461,12 @@ export function ContactsListPane({
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <div className="flex-1 overflow-y-auto">
           {loading ? (
-            <div className="p-6 text-center text-xs text-[var(--vellum-ink-secondary)]">
+            <div className="p-6 text-center text-xs text-[var(--um-ink-secondary)]">
               {t("common.loading")}
             </div>
           ) : isPersonalList ? (
             contacts.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[var(--vellum-ink-secondary)]">
+              <div className="p-6 text-center text-xs text-[var(--um-ink-secondary)]">
                 {searchInput.trim()
                   ? t("webmail_next.contacts_no_results")
                   : t("people.contacts_empty")}
@@ -481,7 +481,7 @@ export function ContactsListPane({
                     }}
                     data-testid={`contact-letter-${letter}`}
                   >
-                    <div className="sticky top-0 z-10 px-3 py-1 text-[11px] font-semibold bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)] border-b border-[var(--vellum-border)]">
+                    <div className="sticky top-0 z-10 px-3 py-1 text-[11px] font-semibold bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] border-b border-[var(--um-border)]">
                       {letter}
                     </div>
                     {groupedByLetter[letter].map(renderContactRow)}
@@ -493,7 +493,7 @@ export function ContactsListPane({
             )
           ) : view === "recent" ? (
             recentRecipients.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[var(--vellum-ink-secondary)]">
+              <div className="p-6 text-center text-xs text-[var(--um-ink-secondary)]">
                 {t("webmail_next.contacts_recent_empty")}
               </div>
             ) : (
@@ -506,24 +506,24 @@ export function ContactsListPane({
                       type="button"
                       data-testid={`recent-row-${r.id}`}
                       onClick={() => onSelectRecent(r)}
-                      className={`w-full px-3 py-2.5 flex items-center gap-2.5 border-b border-[var(--vellum-border-subtle)] text-left transition-colors ${
+                      className={`w-full px-3 py-2.5 flex items-center gap-2.5 border-b border-[var(--um-border-subtle)] text-left transition-colors ${
                         isActive
-                          ? "bg-[var(--vellum-row-selected)] border-l-2 border-l-[var(--vellum-ai-accent-strong)]"
-                          : "hover:bg-[var(--vellum-row-hover)]"
+                          ? "bg-[var(--um-row-selected)] border-l-2 border-l-[var(--um-ai-accent-strong)]"
+                          : "hover:bg-[var(--um-row-hover)]"
                       }`}
                     >
-                      <div className="w-8 h-8 rounded-full bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)] font-semibold text-xs flex items-center justify-center shrink-0">
+                      <div className="w-8 h-8 rounded-full bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] font-semibold text-xs flex items-center justify-center shrink-0">
                         {avatarInitial(r.display_name, r.email)}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold text-[var(--vellum-ink)] truncate">
+                        <div className="text-xs font-semibold text-[var(--um-ink)] truncate">
                           {r.display_name || r.email}
                         </div>
-                        <div className="text-[11px] text-[var(--vellum-ink-secondary)] truncate">
+                        <div className="text-[11px] text-[var(--um-ink-secondary)] truncate">
                           {r.email}
                         </div>
                       </div>
-                      <span className="text-[11px] tabular-nums text-[var(--vellum-ink-muted)] shrink-0">
+                      <span className="text-[11px] tabular-nums text-[var(--um-ink-muted)] shrink-0">
                         ×{r.use_count}
                       </span>
                     </button>
@@ -533,7 +533,7 @@ export function ContactsListPane({
             )
           ) : view === "corporate" ? (
             corpContacts.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[var(--vellum-ink-secondary)]">
+              <div className="p-6 text-center text-xs text-[var(--um-ink-secondary)]">
                 {t("webmail_next.contacts_dir_empty")}
               </div>
             ) : (
@@ -550,21 +550,21 @@ export function ContactsListPane({
                       type="button"
                       data-testid={`corp-row-${c.id}`}
                       onClick={() => onSelectCorp(c)}
-                      className={`w-full px-3 py-2.5 flex items-center gap-2.5 border-b border-[var(--vellum-border-subtle)] text-left transition-colors ${
+                      className={`w-full px-3 py-2.5 flex items-center gap-2.5 border-b border-[var(--um-border-subtle)] text-left transition-colors ${
                         isActive
-                          ? "bg-[var(--vellum-row-selected)] border-l-2 border-l-[var(--vellum-ai-accent-strong)]"
-                          : "hover:bg-[var(--vellum-row-hover)]"
+                          ? "bg-[var(--um-row-selected)] border-l-2 border-l-[var(--um-ai-accent-strong)]"
+                          : "hover:bg-[var(--um-row-hover)]"
                       }`}
                     >
-                      <div className="w-8 h-8 rounded-full bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)] font-semibold text-xs flex items-center justify-center shrink-0">
+                      <div className="w-8 h-8 rounded-full bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] font-semibold text-xs flex items-center justify-center shrink-0">
                         {avatarInitial(c.display_name, primaryEmail)}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold text-[var(--vellum-ink)] truncate">
+                        <div className="text-xs font-semibold text-[var(--um-ink)] truncate">
                           {c.display_name || primaryEmail}
                         </div>
                         {sub && (
-                          <div className="text-[11px] text-[var(--vellum-ink-secondary)] truncate">
+                          <div className="text-[11px] text-[var(--um-ink-secondary)] truncate">
                             {sub}
                           </div>
                         )}
@@ -575,7 +575,7 @@ export function ContactsListPane({
               </div>
             )
           ) : duplicateGroups.length === 0 ? (
-            <div className="p-6 text-center text-xs text-[var(--vellum-ink-secondary)]">
+            <div className="p-6 text-center text-xs text-[var(--um-ink-secondary)]">
               {t("webmail_next.contacts_duplicates_empty")}
             </div>
           ) : (
@@ -594,20 +594,20 @@ export function ContactsListPane({
                     type="button"
                     data-testid={`duplicate-cluster-row-${idx}`}
                     onClick={() => onSelectDuplicate(idx)}
-                    className={`w-full px-3 py-2.5 flex items-center gap-2.5 border-b border-[var(--vellum-border-subtle)] text-left transition-colors ${
+                    className={`w-full px-3 py-2.5 flex items-center gap-2.5 border-b border-[var(--um-border-subtle)] text-left transition-colors ${
                       isActive
-                        ? "bg-[var(--vellum-row-selected)] border-l-2 border-l-[var(--vellum-ai-accent-strong)]"
-                        : "hover:bg-[var(--vellum-row-hover)]"
+                        ? "bg-[var(--um-row-selected)] border-l-2 border-l-[var(--um-ai-accent-strong)]"
+                        : "hover:bg-[var(--um-row-hover)]"
                     }`}
                   >
-                    <div className="w-8 h-8 rounded-full bg-[var(--vellum-ai-accent-soft)] text-[var(--vellum-ai-accent-strong)] flex items-center justify-center shrink-0">
+                    <div className="w-8 h-8 rounded-full bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)] flex items-center justify-center shrink-0">
                       <Users className="w-4 h-4" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs font-semibold text-[var(--vellum-ink)] truncate">
+                      <div className="text-xs font-semibold text-[var(--um-ink)] truncate">
                         {dup.key}
                       </div>
-                      <div className="text-[11px] text-[var(--vellum-ink-secondary)] truncate">
+                      <div className="text-[11px] text-[var(--um-ink-secondary)] truncate">
                         {t("webmail_next.contacts_duplicates_desc", {
                           reason: t(reasonKey),
                           key: (dup.contacts ?? []).length,
@@ -629,7 +629,7 @@ export function ContactsListPane({
                 data-testid="btn-contacts-load-more"
                 onClick={onLoadMoreContacts}
                 disabled={busy}
-                className="h-auto px-3 py-1.5 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                className="h-auto px-3 py-1.5 border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
               >
                 {t("people.load_more")}
               </Button>
@@ -641,7 +641,7 @@ export function ContactsListPane({
         {showAlphabetRail && (
           <div
             data-testid="contacts-az-rail"
-            className="w-6 py-2 px-0.5 border-l border-[var(--vellum-border-subtle)] bg-[var(--vellum-ground)] flex flex-col items-center justify-between text-[10px] font-medium text-[var(--vellum-ink-muted)] select-none shrink-0 overflow-y-auto"
+            className="w-6 py-2 px-0.5 border-l border-[var(--um-border-subtle)] bg-[var(--um-ground)] flex flex-col items-center justify-between text-[10px] font-medium text-[var(--um-ink-muted)] select-none shrink-0 overflow-y-auto"
           >
             {ALPHABET.map((letter) => {
               const hasBucket = Boolean(groupedByLetter[letter]?.length);
@@ -660,7 +660,7 @@ export function ContactsListPane({
                   }}
                   className={`w-4 h-4 p-0 text-[10px] font-medium rounded flex items-center justify-center ${
                     hasBucket
-                      ? "text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                      ? "text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                       : "opacity-35 cursor-default"
                   }`}
                 >

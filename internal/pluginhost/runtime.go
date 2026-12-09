@@ -114,6 +114,16 @@ type ActionSpec struct {
 	Kind     string `json:"kind,omitempty"`
 }
 
+// BackendHookSpec declares a WordPress-style filter or action hook in manifest v4.
+type BackendHookSpec struct {
+	Hook             string `json:"hook"`
+	Type             string `json:"type"` // "filter" | "action"
+	Priority         int    `json:"priority,omitempty"`
+	TimeoutMS        int    `json:"timeout_ms,omitempty"`
+	FailPolicy       string `json:"fail_policy,omitempty"`
+	SecurityCritical bool   `json:"security_critical,omitempty"`
+}
+
 // ManifestV2 is the subset of manifest.json v2/v3 needed by the WASM host.
 type ManifestV2 struct {
 	SchemaVersion    int                          `json:"schema_version,omitempty"`
@@ -132,6 +142,7 @@ type ManifestV2 struct {
 	HostCapabilities []string                     `json:"host_capabilities,omitempty"`
 	Provides         []string                     `json:"provides,omitempty"`
 	Hooks            []contracts.HookCompatSpec   `json:"hooks,omitempty"`
+	BackendHooks     []BackendHookSpec            `json:"backend_hooks,omitempty"`
 	UISlots          []struct {
 		Slot string `json:"slot"`
 	} `json:"ui_slots,omitempty"`
@@ -349,6 +360,7 @@ type PluginSpec struct {
 	DomainScope              string
 	AllowedDomains           []string
 	ApprovedHooks            []ApprovedHookSpec
+	ApprovedBackendHooks     []ApprovedHookSpec
 	ExplicitAllowedOrigins   []string
 	OAuthClientID            string
 	OAuthClientSecret        string
@@ -536,30 +548,50 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 		return nil, fmt.Errorf("pluginhost: compile wasm for %s: %w", spec.PluginID, err)
 	}
 
-	if len(contents.Manifest.Hooks) > 0 {
+	needOnHook := len(contents.Manifest.Hooks) > 0
+	var needOnFilter, needOnHookAction bool
+	for _, bh := range contents.Manifest.BackendHooks {
+		switch bh.Type {
+		case "action":
+			needOnHookAction = true
+		case "filter", "":
+			needOnFilter = true
+		}
+	}
+	if needOnHook || needOnFilter || needOnHookAction {
 		probeInst, probeErr := compiled.Instance(ctx, extism.PluginInstanceConfig{})
 		if probeErr != nil {
 			_ = compiled.Close(context.Background())
 			return nil, fmt.Errorf("pluginhost: instantiate %s for hook probe: %w", spec.PluginID, probeErr)
 		}
-		hasOnHook := probeInst.FunctionExists("on_hook")
+		var missing []contracts.FailedContract
+		for _, check := range []struct {
+			needed bool
+			export string
+		}{
+			{needOnHook, "on_hook"},
+			{needOnFilter, "on_filter"},
+			{needOnHookAction, "on_hook_action"},
+		} {
+			if check.needed && !probeInst.FunctionExists(check.export) {
+				missing = append(missing, contracts.FailedContract{
+					Kind:     "hook_export",
+					ID:       check.export,
+					Required: "exported",
+					Actual:   "missing",
+				})
+			}
+		}
 		_ = probeInst.Close(context.Background())
-		if !hasOnHook {
+		if len(missing) > 0 {
 			_ = compiled.Close(context.Background())
 			return nil, &IncompatibleLoadError{
 				PluginID: spec.PluginID,
 				Report: contracts.CompatibilityReport{
-					Compatible:     false,
-					CheckedCoreVer: coreVer,
-					CheckedAt:      time.Now().UTC(),
-					FailedContracts: []contracts.FailedContract{
-						{
-							Kind:     "hook_export",
-							ID:       "on_hook",
-							Required: "exported",
-							Actual:   "missing",
-						},
-					},
+					Compatible:      false,
+					CheckedCoreVer:  coreVer,
+					CheckedAt:       time.Now().UTC(),
+					FailedContracts: missing,
 				},
 			}
 		}
@@ -851,12 +883,15 @@ func (r *PluginRuntime) recordSuccess() {
 
 // HostManager manages all active PluginRuntime instances in urmail-plugin-host.
 type HostManager struct {
-	mu              sync.RWMutex
-	plugins         map[string]*PluginRuntime
-	logger          *slog.Logger
-	onStatusChange  StatusChangeCallback
-	safeModeChecker SafeModeChecker
-	hookInvoker     HookInvoker
+	mu                  sync.RWMutex
+	plugins             map[string]*PluginRuntime
+	logger              *slog.Logger
+	onStatusChange      StatusChangeCallback
+	safeModeChecker     SafeModeChecker
+	recoveryModeChecker RecoveryModeChecker
+	hookInvoker         HookInvoker
+	filterInvoker       FilterInvoker
+	hookActionInvoker   HookActionInvoker
 }
 
 // NewHostManager creates a new HostManager.
@@ -889,6 +924,7 @@ func (m *HostManager) LoadOrUpdate(ctx context.Context, spec PluginSpec) error {
 		existing.spec.DomainScope == spec.DomainScope &&
 		slicesEqual(existing.spec.AllowedDomains, spec.AllowedDomains) &&
 		approvedHooksEqual(existing.spec.ApprovedHooks, spec.ApprovedHooks) &&
+		approvedHooksEqual(existing.spec.ApprovedBackendHooks, spec.ApprovedBackendHooks) &&
 		slicesEqual(existing.spec.ApprovedHosts, spec.ApprovedHosts) &&
 		slicesEqual(existing.spec.ApprovedHostCapabilities, spec.ApprovedHostCapabilities) &&
 		existing.spec.OAuthClientID == spec.OAuthClientID &&

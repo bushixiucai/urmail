@@ -15,6 +15,9 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(webRoot, "./src"),
+      "@urmail/hooks": path.resolve(webRoot, "./packages/hooks/index.ts"),
+      "@urmail/sdk/apps": path.resolve(webRoot, "./packages/sdk/apps.ts"),
+      "@urmail/sdk": path.resolve(webRoot, "./packages/sdk/index.ts"),
       "@urmail/ui": path.resolve(webRoot, "./packages/ui/index.ts"),
       "@urmail/i18n": path.resolve(webRoot, "./packages/i18n/index.ts"),
     },
@@ -82,7 +85,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
-    include: ["src/**/*.test.{ts,tsx}"],
+    include: ["src/**/*.test.{ts,tsx}", "packages/**/*.test.{ts,tsx}"],
     testTimeout: 20000,
     setupFiles: ["src/test-setup.ts"],
   },

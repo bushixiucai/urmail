@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useHookRegistry } from "@urmail/hooks";
+import { resolveTemplate, TasksAppDataProvider } from "@urmail/sdk";
+import { Region } from "@urmail/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -63,8 +73,9 @@ function formatDueDate(iso?: string | null): string | null {
   return match ? match[1] : iso;
 }
 
-export function TasksPage() {
+export function TasksPageDefault() {
   const { t } = useTranslation();
+  const hooks = useHookRegistry();
   const { toast } = useToast();
   const formatApiError = useApiErrorMessage();
   const toastRef = useRef(toast);
@@ -361,502 +372,575 @@ export function TasksPage() {
   }, [filteredTasks]);
 
   return (
-    <div
-      data-testid="workspace-tasks-page"
-      className="flex h-full min-h-0 flex-1 flex-col overflow-hidden"
-    >
-      <div className="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-col gap-4 p-4 md:p-6">
-        <WorkspacePageHeader
-          title={t("workspace.tasks.title")}
-          subtitle={t("workspace.tasks.subtitle")}
-          borderless
-          className="px-0 py-0 md:px-0"
-          actions={
-            <>
-              <div
-                role="group"
-                aria-label={t("workspace.tasks.view_mode_label")}
-                className="inline-flex rounded-md border border-border bg-muted/40 p-0.5"
-              >
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={viewMode === "list" ? "secondary" : "ghost"}
-                  data-testid="tasks-view-list-btn"
-                  onClick={() => setViewMode("list")}
-                  className="h-7 gap-1.5 px-2.5 text-xs"
-                >
-                  <List className="h-3.5 w-3.5" />
-                  {t("workspace.tasks.view.list")}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={viewMode === "board" ? "secondary" : "ghost"}
-                  data-testid="tasks-view-board-btn"
-                  onClick={() => setViewMode("board")}
-                  className="h-7 gap-1.5 px-2.5 text-xs"
-                >
-                  <Kanban className="h-3.5 w-3.5" />
-                  {t("workspace.tasks.view.board")}
-                </Button>
-              </div>
-
-              <Button
-                type="button"
-                size="sm"
-                data-testid="tasks-new-btn"
-                onClick={openCreateDialog}
-                className="h-8 gap-1.5"
-              >
-                <Plus className="h-4 w-4" />
-                {t("workspace.tasks.action.create")}
-              </Button>
-            </>
+    <TasksAppDataProvider
+      taskLists={{
+        tasks: filteredTasks,
+        activeStatusFilter: statusFilter,
+        activeScopeFilter: scopeFilter,
+        isLoading: loading,
+        refresh: () =>
+          void queryClient.invalidateQueries({ queryKey: tasksQueryKey }),
+      }}
+      activeTask={{
+        task: editingTask,
+        isLoading: saving,
+        selectTask: (tItem) => {
+          if (!tItem) {
+            setEditingTask(null);
+            return;
           }
-        />
+          const found = tasks.find((x) => x.id === tItem.id);
+          if (found) openEditDialog(found);
+        },
+        updateTask: async (id, patch) => {
+          const updated = await updateTask(id, patch as Partial<WorkspaceTask>);
+          queryClient.setQueryData<WorkspaceTask[]>(
+            tasksQueryKey,
+            (prev = []) =>
+              prev.map((item) => (item.id === updated.id ? updated : item)),
+          );
+        },
+      }}
+    >
+      <div
+        data-testid="workspace-tasks-page"
+        className="flex h-full min-h-0 flex-1 flex-col overflow-hidden"
+      >
+        <div className="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-col gap-4 p-4 md:p-6">
+          <WorkspacePageHeader
+            title={t("workspace.tasks.title")}
+            subtitle={t("workspace.tasks.subtitle")}
+            borderless
+            className="px-0 py-0 md:px-0"
+            actions={
+              <>
+                <div
+                  role="group"
+                  aria-label={t("workspace.tasks.view_mode_label")}
+                  className="inline-flex rounded-md border border-border bg-muted/40 p-0.5"
+                >
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={viewMode === "list" ? "secondary" : "ghost"}
+                    data-testid="tasks-view-list-btn"
+                    onClick={() => setViewMode("list")}
+                    className="h-7 gap-1.5 px-2.5 text-xs"
+                  >
+                    <List className="h-3.5 w-3.5" />
+                    {t("workspace.tasks.view.list")}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={viewMode === "board" ? "secondary" : "ghost"}
+                    data-testid="tasks-view-board-btn"
+                    onClick={() => setViewMode("board")}
+                    className="h-7 gap-1.5 px-2.5 text-xs"
+                  >
+                    <Kanban className="h-3.5 w-3.5" />
+                    {t("workspace.tasks.view.board")}
+                  </Button>
+                </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[200px] flex-1 max-w-xs">
-            <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input
-              data-testid="tasks-search-input"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={t("workspace.tasks.filter.search_placeholder")}
-              className="h-9 pl-8 text-sm"
-            />
-          </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  data-testid="tasks-new-btn"
+                  onClick={openCreateDialog}
+                  className="h-8 gap-1.5"
+                >
+                  <Plus className="h-4 w-4" />
+                  {t("workspace.tasks.action.create")}
+                </Button>
+              </>
+            }
+          />
 
-          {viewMode === "list" && (
-            <Select value={statusFilter} onValueChange={setStatusFilter}>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[200px] flex-1 max-w-xs">
+              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input
+                data-testid="tasks-search-input"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={t("workspace.tasks.filter.search_placeholder")}
+                className="h-9 pl-8 text-sm"
+              />
+            </div>
+
+            {viewMode === "list" && (
+              <Select value={statusFilter} onValueChange={setStatusFilter}>
+                <SelectTrigger
+                  data-testid="tasks-status-filter"
+                  className="h-9 w-[150px]"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">
+                    {t("workspace.tasks.filter.all_statuses")}
+                  </SelectItem>
+                  <SelectItem value="todo">
+                    {t("workspace.tasks.status.todo")}
+                  </SelectItem>
+                  <SelectItem value="in_progress">
+                    {t("workspace.tasks.status.in_progress")}
+                  </SelectItem>
+                  <SelectItem value="done">
+                    {t("workspace.tasks.status.done")}
+                  </SelectItem>
+                  <SelectItem value="archived">
+                    {t("workspace.tasks.status.archived")}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            )}
+
+            <Select value={scopeFilter} onValueChange={setScopeFilter}>
               <SelectTrigger
-                data-testid="tasks-status-filter"
+                data-testid="tasks-scope-filter"
                 className="h-9 w-[150px]"
               >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">
-                  {t("workspace.tasks.filter.all_statuses")}
+                  {t("workspace.tasks.filter.all_scopes")}
                 </SelectItem>
-                <SelectItem value="todo">
-                  {t("workspace.tasks.status.todo")}
+                <SelectItem value="personal">
+                  {t("workspace.tasks.scope.personal")}
                 </SelectItem>
-                <SelectItem value="in_progress">
-                  {t("workspace.tasks.status.in_progress")}
+                <SelectItem value="department">
+                  {t("workspace.tasks.scope.department")}
                 </SelectItem>
-                <SelectItem value="done">
-                  {t("workspace.tasks.status.done")}
+                <SelectItem value="group">
+                  {t("workspace.tasks.scope.group")}
                 </SelectItem>
-                <SelectItem value="archived">
-                  {t("workspace.tasks.status.archived")}
+                <SelectItem value="team">
+                  {t("workspace.tasks.scope.team")}
                 </SelectItem>
               </SelectContent>
             </Select>
-          )}
 
-          <Select value={scopeFilter} onValueChange={setScopeFilter}>
-            <SelectTrigger
-              data-testid="tasks-scope-filter"
-              className="h-9 w-[150px]"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">
-                {t("workspace.tasks.filter.all_scopes")}
-              </SelectItem>
-              <SelectItem value="personal">
-                {t("workspace.tasks.scope.personal")}
-              </SelectItem>
-              <SelectItem value="department">
-                {t("workspace.tasks.scope.department")}
-              </SelectItem>
-              <SelectItem value="group">
-                {t("workspace.tasks.scope.group")}
-              </SelectItem>
-              <SelectItem value="team">
-                {t("workspace.tasks.scope.team")}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-
-          {assigneeFilter && (
-            <Badge
-              variant="secondary"
-              data-testid="tasks-assignee-filter-chip"
-              className="gap-1.5 py-1 text-xs"
-            >
-              <User className="h-3 w-3" />
-              <span>{assigneeFilter}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setAssigneeFilter("");
-                  if (searchParams.has("assignee")) {
-                    const next = new URLSearchParams(searchParams);
-                    next.delete("assignee");
-                    setSearchParams(next, { replace: true });
-                  }
-                }}
-                aria-label={t("action.clear")}
-                className="ml-1 rounded-sm hover:text-foreground"
+            {assigneeFilter && (
+              <Badge
+                variant="secondary"
+                data-testid="tasks-assignee-filter-chip"
+                className="gap-1.5 py-1 text-xs"
               >
-                ×
-              </button>
-            </Badge>
+                <User className="h-3 w-3" />
+                <span>{assigneeFilter}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAssigneeFilter("");
+                    if (searchParams.has("assignee")) {
+                      const next = new URLSearchParams(searchParams);
+                      next.delete("assignee");
+                      setSearchParams(next, { replace: true });
+                    }
+                  }}
+                  aria-label={t("action.clear")}
+                  className="ml-1 rounded-sm hover:text-foreground"
+                >
+                  ×
+                </button>
+              </Badge>
+            )}
+          </div>
+
+          {loading ? (
+            <div
+              data-testid="tasks-loading"
+              className="flex flex-1 items-center justify-center text-sm text-muted-foreground"
+            >
+              {t("workspace.tasks.loading")}
+            </div>
+          ) : filteredTasks.length === 0 && viewMode === "list" ? (
+            <EmptyState
+              title={t("workspace.tasks.empty_title")}
+              description={t("workspace.tasks.empty_desc")}
+              action={
+                <Button type="button" size="sm" onClick={openCreateDialog}>
+                  <Plus className="mr-1.5 h-4 w-4" />
+                  {t("workspace.tasks.action.create")}
+                </Button>
+              }
+            />
+          ) : viewMode === "list" ? (
+            <div
+              data-testid="tasks-list-view"
+              className="flex flex-col divide-y divide-border overflow-auto rounded-lg border border-border bg-card"
+            >
+              {filteredTasks.map((task) => {
+                const dueLabel = formatDueDate(task.due_at);
+                const isDone = task.status === "done";
+                return (
+                  <div
+                    key={task.id}
+                    data-testid={`task-row-${task.id}`}
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-muted/30 transition-colors"
+                  >
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <button
+                        type="button"
+                        data-testid={`task-toggle-${task.id}`}
+                        aria-label={t("workspace.tasks.action.toggle_done")}
+                        onClick={() =>
+                          void handleStatusChange(
+                            task,
+                            isDone ? "todo" : "done",
+                          )
+                        }
+                        className="mt-0.5 shrink-0 text-muted-foreground hover:text-primary transition-colors"
+                      >
+                        {isDone ? (
+                          <CheckCircle2 className="h-4 w-4 text-primary" />
+                        ) : (
+                          <Circle className="h-4 w-4" />
+                        )}
+                      </button>
+
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`text-sm font-medium ${
+                              isDone
+                                ? "line-through text-muted-foreground"
+                                : "text-foreground"
+                            }`}
+                          >
+                            {task.title}
+                          </span>
+
+                          <Badge
+                            variant={PRIORITY_BADGE_VARIANTS[task.priority]}
+                          >
+                            {t(`workspace.tasks.priority.${task.priority}`)}
+                          </Badge>
+
+                          <Badge variant="outline" className="text-[11px]">
+                            {t(`workspace.tasks.scope.${task.scope_type}`)}
+                          </Badge>
+                          {hooks.applyFilters<ReactNode[]>(
+                            "tasks.item.badges",
+                            [],
+                            { task },
+                          )}
+
+                          {task.source_subject &&
+                            (task.source_folder && task.source_message_uid ? (
+                              <Link
+                                to={`/workspace/mail/read?folder=${encodeURIComponent(task.source_folder)}&uid=${task.source_message_uid}`}
+                                data-testid={`task-source-badge-${task.id}`}
+                                className="inline-flex max-w-[260px] items-center gap-1 rounded-md border border-transparent bg-secondary px-2 py-0.5 text-[11px] font-semibold text-secondary-foreground transition-colors hover:bg-secondary/80"
+                              >
+                                <Mail className="h-3 w-3 shrink-0" />
+                                <span className="truncate">
+                                  {task.source_subject}
+                                </span>
+                              </Link>
+                            ) : (
+                              <Badge
+                                variant="secondary"
+                                data-testid={`task-source-badge-${task.id}`}
+                                className="gap-1 text-[11px] max-w-[260px] truncate"
+                              >
+                                <Mail className="h-3 w-3 shrink-0" />
+                                <span className="truncate">
+                                  {task.source_subject}
+                                </span>
+                              </Badge>
+                            ))}
+                        </div>
+
+                        {task.description && (
+                          <p className="line-clamp-1 text-xs text-muted-foreground">
+                            {task.description}
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                          {task.assignee_email && (
+                            <span className="inline-flex items-center gap-1">
+                              <User className="h-3 w-3" />
+                              {task.assignee_email}
+                            </span>
+                          )}
+                          {dueLabel && (
+                            <span className="inline-flex items-center gap-1 tabular-nums">
+                              <Calendar className="h-3 w-3" />
+                              {dueLabel}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Region
+                        name="workspace.tasks.item.actions"
+                        layout="horizontal"
+                        context={{ task }}
+                      />
+                      <Select
+                        value={task.status}
+                        onValueChange={(v) =>
+                          void handleStatusChange(task, v as TaskStatus)
+                        }
+                      >
+                        <SelectTrigger
+                          data-testid={`task-row-status-${task.id}`}
+                          className="h-8 w-[125px] text-xs"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {BOARD_COLUMNS.map((col) => (
+                            <SelectItem key={col} value={col}>
+                              {t(`workspace.tasks.status.${col}`)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        data-testid={`task-edit-${task.id}`}
+                        aria-label={t("action.edit")}
+                        onClick={() => openEditDialog(task)}
+                        className="h-8 w-8"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        data-testid={`task-delete-${task.id}`}
+                        aria-label={t("action.delete")}
+                        onClick={() => setDeleteTarget(task)}
+                        className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div
+              data-testid="tasks-board-view"
+              className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-auto md:grid-cols-2 xl:grid-cols-4"
+            >
+              {BOARD_COLUMNS.map((columnStatus) => {
+                const colTasks = tasksByStatus[columnStatus];
+                return (
+                  <Card
+                    key={columnStatus}
+                    data-testid={`tasks-board-column-${columnStatus}`}
+                    className="flex min-h-[260px] flex-col border-border bg-muted/20"
+                  >
+                    <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b border-border px-3 py-2.5">
+                      <CardTitle className="text-xs font-semibold text-foreground">
+                        {t(`workspace.tasks.status.${columnStatus}`)}
+                      </CardTitle>
+                      <Badge
+                        variant="secondary"
+                        className="text-[11px] tabular-nums"
+                      >
+                        {colTasks.length}
+                      </Badge>
+                    </CardHeader>
+                    <CardContent className="flex flex-1 flex-col gap-2.5 overflow-auto p-3">
+                      {colTasks.length === 0 ? (
+                        <div className="flex flex-1 items-center justify-center rounded-md border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                          {t("workspace.tasks.board.empty_column")}
+                        </div>
+                      ) : (
+                        colTasks.map((task) => {
+                          const dueLabel = formatDueDate(task.due_at);
+                          return (
+                            <div
+                              key={task.id}
+                              data-testid={`task-card-${task.id}`}
+                              className="rounded-md border border-border bg-card p-3 shadow-sm space-y-2"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="text-sm font-medium text-foreground leading-snug">
+                                  {task.title}
+                                </span>
+                                <div className="flex items-center gap-0.5 shrink-0">
+                                  <Region
+                                    name="workspace.tasks.item.actions"
+                                    layout="horizontal"
+                                    context={{ task }}
+                                  />
+                                  <Button
+                                    type="button"
+                                    size="icon"
+                                    variant="ghost"
+                                    data-testid={`task-card-edit-${task.id}`}
+                                    aria-label={t("action.edit")}
+                                    onClick={() => openEditDialog(task)}
+                                    className="h-6 w-6"
+                                  >
+                                    <Edit3 className="h-3 w-3" />
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="icon"
+                                    variant="ghost"
+                                    data-testid={`task-card-delete-${task.id}`}
+                                    aria-label={t("action.delete")}
+                                    onClick={() => setDeleteTarget(task)}
+                                    className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </Button>
+                                </div>
+                              </div>
+
+                              {task.description && (
+                                <p className="line-clamp-2 text-xs text-muted-foreground">
+                                  {task.description}
+                                </p>
+                              )}
+
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Badge
+                                  variant={
+                                    PRIORITY_BADGE_VARIANTS[task.priority]
+                                  }
+                                >
+                                  {t(
+                                    `workspace.tasks.priority.${task.priority}`,
+                                  )}
+                                </Badge>
+                                <Badge
+                                  variant="outline"
+                                  className="text-[11px]"
+                                >
+                                  {t(
+                                    `workspace.tasks.scope.${task.scope_type}`,
+                                  )}
+                                </Badge>
+                                {hooks.applyFilters<ReactNode[]>(
+                                  "tasks.item.badges",
+                                  [],
+                                  { task },
+                                )}
+                                {task.source_subject &&
+                                  (task.source_folder &&
+                                  task.source_message_uid ? (
+                                    <Link
+                                      to={`/workspace/mail/read?folder=${encodeURIComponent(task.source_folder)}&uid=${task.source_message_uid}`}
+                                      data-testid={`task-source-badge-${task.id}`}
+                                      className="inline-flex max-w-full items-center gap-1 rounded-md border border-transparent bg-secondary px-2 py-0.5 text-[11px] font-semibold text-secondary-foreground transition-colors hover:bg-secondary/80"
+                                    >
+                                      <Mail className="h-3 w-3 shrink-0" />
+                                      <span className="truncate">
+                                        {task.source_subject}
+                                      </span>
+                                    </Link>
+                                  ) : (
+                                    <Badge
+                                      variant="secondary"
+                                      data-testid={`task-source-badge-${task.id}`}
+                                      className="gap-1 text-[11px] max-w-full truncate"
+                                    >
+                                      <Mail className="h-3 w-3 shrink-0" />
+                                      <span className="truncate">
+                                        {task.source_subject}
+                                      </span>
+                                    </Badge>
+                                  ))}
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-muted-foreground">
+                                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                  {task.assignee_email && (
+                                    <span className="inline-flex items-center gap-1 truncate max-w-[140px]">
+                                      <User className="h-3 w-3 shrink-0" />
+                                      {task.assignee_email}
+                                    </span>
+                                  )}
+                                  {dueLabel && (
+                                    <span className="inline-flex items-center gap-1 tabular-nums">
+                                      <Calendar className="h-3 w-3 shrink-0" />
+                                      {dueLabel}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <Select
+                                  value={task.status}
+                                  onValueChange={(v) =>
+                                    void handleStatusChange(
+                                      task,
+                                      v as TaskStatus,
+                                    )
+                                  }
+                                >
+                                  <SelectTrigger className="h-6 w-[105px] px-2 text-[11px]">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {BOARD_COLUMNS.map((col) => (
+                                      <SelectItem key={col} value={col}>
+                                        {t(`workspace.tasks.status.${col}`)}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </div>
           )}
         </div>
 
-        {loading ? (
-          <div
-            data-testid="tasks-loading"
-            className="flex flex-1 items-center justify-center text-sm text-muted-foreground"
-          >
-            {t("workspace.tasks.loading")}
-          </div>
-        ) : filteredTasks.length === 0 && viewMode === "list" ? (
-          <EmptyState
-            title={t("workspace.tasks.empty_title")}
-            description={t("workspace.tasks.empty_desc")}
-            action={
-              <Button type="button" size="sm" onClick={openCreateDialog}>
-                <Plus className="mr-1.5 h-4 w-4" />
-                {t("workspace.tasks.action.create")}
-              </Button>
-            }
-          />
-        ) : viewMode === "list" ? (
-          <div
-            data-testid="tasks-list-view"
-            className="flex flex-col divide-y divide-border overflow-auto rounded-lg border border-border bg-card"
-          >
-            {filteredTasks.map((task) => {
-              const dueLabel = formatDueDate(task.due_at);
-              const isDone = task.status === "done";
-              return (
-                <div
-                  key={task.id}
-                  data-testid={`task-row-${task.id}`}
-                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-muted/30 transition-colors"
-                >
-                  <div className="flex min-w-0 flex-1 items-start gap-3">
-                    <button
-                      type="button"
-                      data-testid={`task-toggle-${task.id}`}
-                      aria-label={t("workspace.tasks.action.toggle_done")}
-                      onClick={() =>
-                        void handleStatusChange(task, isDone ? "todo" : "done")
-                      }
-                      className="mt-0.5 shrink-0 text-muted-foreground hover:text-primary transition-colors"
-                    >
-                      {isDone ? (
-                        <CheckCircle2 className="h-4 w-4 text-primary" />
-                      ) : (
-                        <Circle className="h-4 w-4" />
-                      )}
-                    </button>
+        <TaskDialog
+          open={dialogOpen}
+          onOpenChange={(open) => {
+            setDialogOpen(open);
+            if (!open) clearHandoffParams();
+          }}
+          editingTask={editingTask}
+          initialPrefill={prefill}
+          saving={saving}
+          onSubmit={handleSubmitDialog}
+        />
 
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={`text-sm font-medium ${
-                            isDone
-                              ? "line-through text-muted-foreground"
-                              : "text-foreground"
-                          }`}
-                        >
-                          {task.title}
-                        </span>
-
-                        <Badge variant={PRIORITY_BADGE_VARIANTS[task.priority]}>
-                          {t(`workspace.tasks.priority.${task.priority}`)}
-                        </Badge>
-
-                        <Badge variant="outline" className="text-[11px]">
-                          {t(`workspace.tasks.scope.${task.scope_type}`)}
-                        </Badge>
-
-                        {task.source_subject &&
-                          (task.source_folder && task.source_message_uid ? (
-                            <Link
-                              to={`/workspace/mail/read?folder=${encodeURIComponent(task.source_folder)}&uid=${task.source_message_uid}`}
-                              data-testid={`task-source-badge-${task.id}`}
-                              className="inline-flex max-w-[260px] items-center gap-1 rounded-md border border-transparent bg-secondary px-2 py-0.5 text-[11px] font-semibold text-secondary-foreground transition-colors hover:bg-secondary/80"
-                            >
-                              <Mail className="h-3 w-3 shrink-0" />
-                              <span className="truncate">
-                                {task.source_subject}
-                              </span>
-                            </Link>
-                          ) : (
-                            <Badge
-                              variant="secondary"
-                              data-testid={`task-source-badge-${task.id}`}
-                              className="gap-1 text-[11px] max-w-[260px] truncate"
-                            >
-                              <Mail className="h-3 w-3 shrink-0" />
-                              <span className="truncate">
-                                {task.source_subject}
-                              </span>
-                            </Badge>
-                          ))}
-                      </div>
-
-                      {task.description && (
-                        <p className="line-clamp-1 text-xs text-muted-foreground">
-                          {task.description}
-                        </p>
-                      )}
-
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                        {task.assignee_email && (
-                          <span className="inline-flex items-center gap-1">
-                            <User className="h-3 w-3" />
-                            {task.assignee_email}
-                          </span>
-                        )}
-                        {dueLabel && (
-                          <span className="inline-flex items-center gap-1 tabular-nums">
-                            <Calendar className="h-3 w-3" />
-                            {dueLabel}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <Select
-                      value={task.status}
-                      onValueChange={(v) =>
-                        void handleStatusChange(task, v as TaskStatus)
-                      }
-                    >
-                      <SelectTrigger
-                        data-testid={`task-row-status-${task.id}`}
-                        className="h-8 w-[125px] text-xs"
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {BOARD_COLUMNS.map((col) => (
-                          <SelectItem key={col} value={col}>
-                            {t(`workspace.tasks.status.${col}`)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      data-testid={`task-edit-${task.id}`}
-                      aria-label={t("action.edit")}
-                      onClick={() => openEditDialog(task)}
-                      className="h-8 w-8"
-                    >
-                      <Edit3 className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      data-testid={`task-delete-${task.id}`}
-                      aria-label={t("action.delete")}
-                      onClick={() => setDeleteTarget(task)}
-                      className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div
-            data-testid="tasks-board-view"
-            className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-auto md:grid-cols-2 xl:grid-cols-4"
-          >
-            {BOARD_COLUMNS.map((columnStatus) => {
-              const colTasks = tasksByStatus[columnStatus];
-              return (
-                <Card
-                  key={columnStatus}
-                  data-testid={`tasks-board-column-${columnStatus}`}
-                  className="flex min-h-[260px] flex-col border-border bg-muted/20"
-                >
-                  <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b border-border px-3 py-2.5">
-                    <CardTitle className="text-xs font-semibold text-foreground">
-                      {t(`workspace.tasks.status.${columnStatus}`)}
-                    </CardTitle>
-                    <Badge
-                      variant="secondary"
-                      className="text-[11px] tabular-nums"
-                    >
-                      {colTasks.length}
-                    </Badge>
-                  </CardHeader>
-                  <CardContent className="flex flex-1 flex-col gap-2.5 overflow-auto p-3">
-                    {colTasks.length === 0 ? (
-                      <div className="flex flex-1 items-center justify-center rounded-md border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-                        {t("workspace.tasks.board.empty_column")}
-                      </div>
-                    ) : (
-                      colTasks.map((task) => {
-                        const dueLabel = formatDueDate(task.due_at);
-                        return (
-                          <div
-                            key={task.id}
-                            data-testid={`task-card-${task.id}`}
-                            className="rounded-md border border-border bg-card p-3 shadow-sm space-y-2"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <span className="text-sm font-medium text-foreground leading-snug">
-                                {task.title}
-                              </span>
-                              <div className="flex items-center gap-0.5 shrink-0">
-                                <Button
-                                  type="button"
-                                  size="icon"
-                                  variant="ghost"
-                                  data-testid={`task-card-edit-${task.id}`}
-                                  aria-label={t("action.edit")}
-                                  onClick={() => openEditDialog(task)}
-                                  className="h-6 w-6"
-                                >
-                                  <Edit3 className="h-3 w-3" />
-                                </Button>
-                                <Button
-                                  type="button"
-                                  size="icon"
-                                  variant="ghost"
-                                  data-testid={`task-card-delete-${task.id}`}
-                                  aria-label={t("action.delete")}
-                                  onClick={() => setDeleteTarget(task)}
-                                  className="h-6 w-6 text-muted-foreground hover:text-destructive"
-                                >
-                                  <Trash2 className="h-3 w-3" />
-                                </Button>
-                              </div>
-                            </div>
-
-                            {task.description && (
-                              <p className="line-clamp-2 text-xs text-muted-foreground">
-                                {task.description}
-                              </p>
-                            )}
-
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Badge
-                                variant={PRIORITY_BADGE_VARIANTS[task.priority]}
-                              >
-                                {t(`workspace.tasks.priority.${task.priority}`)}
-                              </Badge>
-                              <Badge variant="outline" className="text-[11px]">
-                                {t(`workspace.tasks.scope.${task.scope_type}`)}
-                              </Badge>
-                              {task.source_subject &&
-                                (task.source_folder &&
-                                task.source_message_uid ? (
-                                  <Link
-                                    to={`/workspace/mail/read?folder=${encodeURIComponent(task.source_folder)}&uid=${task.source_message_uid}`}
-                                    data-testid={`task-source-badge-${task.id}`}
-                                    className="inline-flex max-w-full items-center gap-1 rounded-md border border-transparent bg-secondary px-2 py-0.5 text-[11px] font-semibold text-secondary-foreground transition-colors hover:bg-secondary/80"
-                                  >
-                                    <Mail className="h-3 w-3 shrink-0" />
-                                    <span className="truncate">
-                                      {task.source_subject}
-                                    </span>
-                                  </Link>
-                                ) : (
-                                  <Badge
-                                    variant="secondary"
-                                    data-testid={`task-source-badge-${task.id}`}
-                                    className="gap-1 text-[11px] max-w-full truncate"
-                                  >
-                                    <Mail className="h-3 w-3 shrink-0" />
-                                    <span className="truncate">
-                                      {task.source_subject}
-                                    </span>
-                                  </Badge>
-                                ))}
-                            </div>
-
-                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-muted-foreground">
-                              <div className="flex flex-wrap items-center gap-2 min-w-0">
-                                {task.assignee_email && (
-                                  <span className="inline-flex items-center gap-1 truncate max-w-[140px]">
-                                    <User className="h-3 w-3 shrink-0" />
-                                    {task.assignee_email}
-                                  </span>
-                                )}
-                                {dueLabel && (
-                                  <span className="inline-flex items-center gap-1 tabular-nums">
-                                    <Calendar className="h-3 w-3 shrink-0" />
-                                    {dueLabel}
-                                  </span>
-                                )}
-                              </div>
-
-                              <Select
-                                value={task.status}
-                                onValueChange={(v) =>
-                                  void handleStatusChange(task, v as TaskStatus)
-                                }
-                              >
-                                <SelectTrigger className="h-6 w-[105px] px-2 text-[11px]">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {BOARD_COLUMNS.map((col) => (
-                                    <SelectItem key={col} value={col}>
-                                      {t(`workspace.tasks.status.${col}`)}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </CardContent>
-                </Card>
-              );
-            })}
-          </div>
-        )}
+        <ConfirmDialog
+          open={Boolean(deleteTarget)}
+          onOpenChange={(open) => {
+            if (!open) setDeleteTarget(null);
+          }}
+          title={t("action.delete")}
+          description={deleteTarget?.title}
+          confirmLabel={t("action.delete")}
+          destructive
+          onConfirm={handleConfirmDeleteTask}
+        />
       </div>
-
-      <TaskDialog
-        open={dialogOpen}
-        onOpenChange={(open) => {
-          setDialogOpen(open);
-          if (!open) clearHandoffParams();
-        }}
-        editingTask={editingTask}
-        initialPrefill={prefill}
-        saving={saving}
-        onSubmit={handleSubmitDialog}
-      />
-
-      <ConfirmDialog
-        open={Boolean(deleteTarget)}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
-        title={t("action.delete")}
-        description={deleteTarget?.title}
-        confirmLabel={t("action.delete")}
-        destructive
-        onConfirm={handleConfirmDeleteTask}
-      />
-    </div>
+    </TasksAppDataProvider>
   );
+}
+
+export function TasksPage() {
+  const Template = resolveTemplate("workspace.tasks", TasksPageDefault);
+  return <Template />;
 }
 
 export default TasksPage;

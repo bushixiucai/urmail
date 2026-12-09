@@ -430,7 +430,7 @@ func TestThemeCLI_PackRejectsMissingAppEntryAndSkinJS(t *testing.T) {
 	}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := runThemeWithStore(ctx, []string{"pack", "--dir", missingEntryDir}, &out, nil); err == nil || !strings.Contains(err.Error(), "no longer supported") {
+	if err := runThemeWithStore(ctx, []string{"pack", "--dir", missingEntryDir}, &out, nil); err == nil || !strings.Contains(err.Error(), "theme_type must be") {
 		t.Fatalf("expected app theme rejection error, got %v", err)
 	}
 

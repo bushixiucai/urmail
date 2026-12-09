@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"path"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
@@ -44,10 +43,28 @@ var (
 
 // ThemeCompatibilityManifest declares the core platform version ranges required by a theme.
 type ThemeCompatibilityManifest struct { //nolint:revive // public API type name specified by theme contract
-	WebmailAPI    string `json:"webmail_api"`
+	WebmailAPI    string `json:"webmail_api,omitempty"`
 	ThemeSDK      string `json:"theme_sdk,omitempty"`
+	CoreSDK       string `json:"core_sdk,omitempty"`
 	UrmailVersion string `json:"urmail_version,omitempty"`
 	TestedUpTo    string `json:"tested_up_to,omitempty"`
+}
+
+// ThemeFrontendManifest declares the frontend entry module for a v2 theme.
+type ThemeFrontendManifest struct { //nolint:revive // public API type name specified by theme contract
+	Entry string `json:"entry,omitempty"`
+}
+
+// ThemeRegionManifest declares a named layout region exposed by a v2 theme.
+type ThemeRegionManifest struct { //nolint:revive // public API type name specified by theme contract
+	ID          string `json:"id"`
+	Description string `json:"description,omitempty"`
+}
+
+// ThemeI18nManifest declares textdomain and locales directory for a v2 theme.
+type ThemeI18nManifest struct { //nolint:revive // public API type name specified by theme contract
+	Textdomain string `json:"textdomain"`
+	LocalesDir string `json:"locales_dir,omitempty"`
 }
 
 // ThemeStyleVariation declares a named style preset (palette/tokens/defaults) within a theme.
@@ -76,7 +93,7 @@ type LocalizedMeta struct {
 	Readme      string `json:"readme,omitempty"`
 }
 
-// ThemeManifest describes a urMail Theme Manifest v1 payload.
+// ThemeManifest describes a urMail Theme Manifest v1 or v2 payload.
 type ThemeManifest struct { //nolint:revive // public API type name specified by theme contract
 	SchemaVersion         int                          `json:"schema_version"`
 	Kind                  string                       `json:"kind"`
@@ -87,9 +104,12 @@ type ThemeManifest struct { //nolint:revive // public API type name specified by
 	Publisher             string                       `json:"publisher,omitempty"`
 	Description           string                       `json:"description,omitempty"`
 	I18n                  map[string]LocalizedMeta     `json:"i18n,omitempty"`
+	I18nConfig            *ThemeI18nManifest           `json:"-"`
 	License               string                       `json:"license,omitempty"`
 	Compatibility         *ThemeCompatibilityManifest  `json:"compatibility,omitempty"`
 	Entry                 string                       `json:"entry,omitempty"`
+	Frontend              *ThemeFrontendManifest       `json:"frontend,omitempty"`
+	Regions               []ThemeRegionManifest        `json:"regions,omitempty"`
 	Stylesheets           []string                     `json:"stylesheets,omitempty"`
 	SupportedUISlots      []string                     `json:"supported_ui_slots,omitempty"`
 	SupportedCapabilities []string                     `json:"supported_capabilities,omitempty"`
@@ -106,29 +126,34 @@ func ParseThemeManifest(raw []byte) (ThemeManifest, error) {
 		return ThemeManifest{}, fmt.Errorf("%w: empty manifest", ErrInvalidManifest)
 	}
 
-	var m ThemeManifest
+	type themeManifestDecode struct {
+		ThemeManifest
+		RawI18n json.RawMessage `json:"i18n,omitempty"`
+	}
+
+	var rawDec themeManifestDecode
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&m); err != nil {
+	if err := dec.Decode(&rawDec); err != nil {
 		return ThemeManifest{}, fmt.Errorf("%w: decode: %w", ErrInvalidManifest, err)
 	}
 	if dec.More() {
 		return ThemeManifest{}, fmt.Errorf("%w: trailing JSON data", ErrInvalidManifest)
 	}
+	m := rawDec.ThemeManifest
 
-	if m.SchemaVersion != 1 {
-		return ThemeManifest{}, fmt.Errorf("%w: schema_version must be 1, got %d", ErrInvalidManifest, m.SchemaVersion)
+	if m.SchemaVersion != 1 && m.SchemaVersion != 2 {
+		return ThemeManifest{}, fmt.Errorf("%w: schema_version must be 1 or 2, got %d", ErrInvalidManifest, m.SchemaVersion)
+	}
+	if err := decodeThemeI18n(&m, rawDec.RawI18n); err != nil {
+		return ThemeManifest{}, err
 	}
 	if m.Kind != "theme" {
 		return ThemeManifest{}, fmt.Errorf("%w: kind must be \"theme\", got %q", ErrInvalidManifest, m.Kind)
 	}
-	switch m.ThemeType {
-	case ThemeTypeTheme:
-	case ThemeTypeSkin:
+	if m.ThemeType == "" || m.ThemeType == ThemeTypeSkin {
 		m.ThemeType = ThemeTypeTheme
-	case ThemeTypeApp:
-		return ThemeManifest{}, fmt.Errorf("%w: theme_type %q (SPA replacement) is no longer supported; use %q", ErrInvalidManifest, m.ThemeType, ThemeTypeTheme)
-	default:
+	} else if m.ThemeType != ThemeTypeTheme {
 		return ThemeManifest{}, fmt.Errorf("%w: theme_type must be %q, got %q", ErrInvalidManifest, ThemeTypeTheme, m.ThemeType)
 	}
 	if !themeIDPattern.MatchString(m.ID) {
@@ -150,19 +175,11 @@ func ParseThemeManifest(raw []byte) (ThemeManifest, error) {
 	if err := validateThemeEntry(&m); err != nil {
 		return ThemeManifest{}, err
 	}
-	if err := validateThemeStylesheets(&m); err != nil {
+	if err := validateThemeV2Fields(&m); err != nil {
 		return ThemeManifest{}, err
 	}
-
-	for i, slot := range m.SupportedUISlots {
-		if !contractTokenPattern.MatchString(slot) {
-			return ThemeManifest{}, fmt.Errorf("%w: supported_ui_slots[%d] invalid %q", ErrInvalidManifest, i, slot)
-		}
-	}
-	for i, capID := range m.SupportedCapabilities {
-		if !contractTokenPattern.MatchString(capID) {
-			return ThemeManifest{}, fmt.Errorf("%w: supported_capabilities[%d] invalid %q", ErrInvalidManifest, i, capID)
-		}
+	if err := validateThemeStylesheets(&m); err != nil {
+		return ThemeManifest{}, err
 	}
 
 	for i, src := range m.CSPConnectSrc {
@@ -199,8 +216,17 @@ func validateThemeCompatibility(m *ThemeManifest) error {
 	if m.Compatibility == nil {
 		return fmt.Errorf("%w: compatibility block is required", ErrInvalidManifest)
 	}
-	if err := contracts.ValidateRange(m.Compatibility.WebmailAPI); err != nil {
-		return fmt.Errorf("%w: compatibility.webmail_api %q: %w", ErrInvalidManifest, m.Compatibility.WebmailAPI, err)
+	hasWebmailAPI := strings.TrimSpace(m.Compatibility.WebmailAPI) != ""
+	hasCoreSDK := strings.TrimSpace(m.Compatibility.CoreSDK) != ""
+	if m.SchemaVersion == 1 || hasWebmailAPI || !hasCoreSDK {
+		if err := contracts.ValidateRange(m.Compatibility.WebmailAPI); err != nil {
+			return fmt.Errorf("%w: compatibility.webmail_api %q: %w", ErrInvalidManifest, m.Compatibility.WebmailAPI, err)
+		}
+	}
+	if hasCoreSDK {
+		if err := contracts.ValidateRange(m.Compatibility.CoreSDK); err != nil {
+			return fmt.Errorf("%w: compatibility.core_sdk %q: %w", ErrInvalidManifest, m.Compatibility.CoreSDK, err)
+		}
 	}
 	if strings.TrimSpace(m.Compatibility.ThemeSDK) != "" {
 		if err := contracts.ValidateRange(m.Compatibility.ThemeSDK); err != nil {
@@ -215,6 +241,77 @@ func validateThemeCompatibility(m *ThemeManifest) error {
 	if strings.TrimSpace(m.Compatibility.TestedUpTo) != "" {
 		if _, err := contracts.ParseSemVer(m.Compatibility.TestedUpTo); err != nil {
 			return fmt.Errorf("%w: compatibility.tested_up_to %q: %w", ErrInvalidManifest, m.Compatibility.TestedUpTo, err)
+		}
+	}
+	return nil
+}
+
+func decodeThemeI18n(m *ThemeManifest, raw json.RawMessage) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	if m.SchemaVersion >= 2 {
+		var cfg ThemeI18nManifest
+		dec := json.NewDecoder(bytes.NewReader(trimmed))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&cfg); err == nil && (cfg.Textdomain != "" || cfg.LocalesDir != "") {
+			m.I18nConfig = &cfg
+			return nil
+		}
+	}
+	var localized map[string]LocalizedMeta
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&localized); err != nil {
+		return fmt.Errorf("%w: i18n: %w", ErrInvalidManifest, err)
+	}
+	m.I18n = localized
+	return nil
+}
+
+func validateThemeV2Fields(m *ThemeManifest) error {
+	if m.SchemaVersion < 2 {
+		if m.Frontend != nil {
+			return fmt.Errorf("%w: frontend is only supported in schema_version 2", ErrInvalidManifest)
+		}
+		if len(m.Regions) > 0 {
+			return fmt.Errorf("%w: regions is only supported in schema_version 2", ErrInvalidManifest)
+		}
+		return nil
+	}
+
+	if m.Frontend != nil && strings.TrimSpace(m.Frontend.Entry) != "" {
+		cleaned, err := sanitizeArchiveRelPath(strings.TrimSpace(m.Frontend.Entry))
+		if err != nil {
+			return fmt.Errorf("%w: frontend.entry %q: %w", ErrInvalidManifest, m.Frontend.Entry, err)
+		}
+		m.Frontend.Entry = cleaned
+	}
+
+	seenRegions := make(map[string]struct{}, len(m.Regions))
+	for i, r := range m.Regions {
+		id := strings.TrimSpace(r.ID)
+		if id == "" || !contractTokenPattern.MatchString(id) {
+			return fmt.Errorf("%w: regions[%d].id %q is invalid", ErrInvalidManifest, i, r.ID)
+		}
+		if _, dup := seenRegions[id]; dup {
+			return fmt.Errorf("%w: duplicate region id %q", ErrInvalidManifest, id)
+		}
+		seenRegions[id] = struct{}{}
+		m.Regions[i].ID = id
+	}
+
+	if m.I18nConfig != nil {
+		if strings.TrimSpace(m.I18nConfig.Textdomain) == "" || !contractTokenPattern.MatchString(m.I18nConfig.Textdomain) {
+			return fmt.Errorf("%w: i18n.textdomain %q is invalid", ErrInvalidManifest, m.I18nConfig.Textdomain)
+		}
+		if strings.TrimSpace(m.I18nConfig.LocalesDir) != "" {
+			cleaned, err := sanitizeArchiveRelPath(strings.TrimSpace(m.I18nConfig.LocalesDir))
+			if err != nil {
+				return fmt.Errorf("%w: i18n.locales_dir %q: %w", ErrInvalidManifest, m.I18nConfig.LocalesDir, err)
+			}
+			m.I18nConfig.LocalesDir = cleaned
 		}
 	}
 	return nil
@@ -278,10 +375,11 @@ func normalizeCSPConnectOrigin(raw string) (string, error) {
 
 // EffectiveCompatibility converts a ThemeManifest into contracts.ThemeCompatInput.
 func (m ThemeManifest) EffectiveCompatibility() contracts.ThemeCompatInput {
-	var webmailAPI, themeSDK, urmailVer, testedUpTo string
+	var webmailAPI, themeSDK, coreSDK, urmailVer, testedUpTo string
 	if m.Compatibility != nil {
 		webmailAPI = m.Compatibility.WebmailAPI
 		themeSDK = m.Compatibility.ThemeSDK
+		coreSDK = m.Compatibility.CoreSDK
 		urmailVer = m.Compatibility.UrmailVersion
 		testedUpTo = m.Compatibility.TestedUpTo
 	}
@@ -289,13 +387,12 @@ func (m ThemeManifest) EffectiveCompatibility() contracts.ThemeCompatInput {
 		urmailVer = "*"
 	}
 	return contracts.ThemeCompatInput{
-		ThemeType:             m.ThemeType,
-		WebmailAPI:            webmailAPI,
-		ThemeSDK:              themeSDK,
-		UrmailVersion:         urmailVer,
-		TestedUpTo:            testedUpTo,
-		SupportedUISlots:      slices.Clone(m.SupportedUISlots),
-		SupportedCapabilities: slices.Clone(m.SupportedCapabilities),
+		ThemeType:     m.ThemeType,
+		WebmailAPI:    webmailAPI,
+		ThemeSDK:      themeSDK,
+		CoreSDK:       coreSDK,
+		UrmailVersion: urmailVer,
+		TestedUpTo:    testedUpTo,
 	}
 }
 
@@ -305,7 +402,6 @@ var allowedManifestDefaultOptionKeys = map[string]bool{
 	"radius":             true,
 	"font_stack":         true,
 	"layout":             true,
-	"extension_layout":   true,
 	"style_variation":    true,
 }
 

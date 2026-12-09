@@ -96,7 +96,9 @@ export function extractPluginConsentRequired(
       ? record.required_scopes
       : fallback?.requiredScopes;
   const requiredScopes = Array.isArray(rawScopes)
-    ? rawScopes.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+    ? rawScopes.filter(
+        (s): s is string => typeof s === "string" && s.trim().length > 0,
+      )
     : [];
 
   return {

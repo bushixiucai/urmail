@@ -238,7 +238,9 @@ describe("ConsoleLayout", () => {
     expect(screen.queryByText("主题库")).toBeNull();
 
     const governanceLink = screen.getByRole("link", { name: "目录源与治理" });
-    expect(governanceLink.getAttribute("href")).toBe("/console/plugins/sources");
+    expect(governanceLink.getAttribute("href")).toBe(
+      "/console/plugins/sources",
+    );
     expect(governanceLink.className).toContain("bg-accent");
   });
 
@@ -364,9 +366,17 @@ describe("ConsoleLayout", () => {
         return {
           updates: [
             { id: "frost", kind: "theme", release: { version: "1.1.0" } },
-            { id: "not-installed", kind: "plugin", release: { version: "1.0.0" } },
+            {
+              id: "not-installed",
+              kind: "plugin",
+              release: { version: "1.0.0" },
+            },
             // Already counted via degraded-plugin above; must not double-count
-            { id: "degraded-plugin", kind: "plugin", release: { version: "2.0.0" } },
+            {
+              id: "degraded-plugin",
+              kind: "plugin",
+              release: { version: "2.0.0" },
+            },
           ],
         };
       }

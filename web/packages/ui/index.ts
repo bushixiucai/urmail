@@ -15,3 +15,8 @@ export * from "@/components/ui/switch";
 export * from "@/components/ui/table";
 export * from "@/components/ui/toast";
 export * from "@/components/ui/tooltip";
+export {
+  ExtensionErrorBoundary,
+  type ExtensionErrorBoundaryProps,
+} from "./error-boundary";
+export { Region, type RegionProps } from "./region";

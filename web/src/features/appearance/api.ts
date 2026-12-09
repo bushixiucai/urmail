@@ -23,9 +23,12 @@ export async function getAppearanceSlots(
     qs.set("domain_id", String(domainId));
   }
   const query = qs.toString();
-  return request(`/api/v1/console/appearance/slots${query ? `?${query}` : ""}`, {
-    cache: "no-store",
-  });
+  return request(
+    `/api/v1/console/appearance/slots${query ? `?${query}` : ""}`,
+    {
+      cache: "no-store",
+    },
+  );
 }
 
 export async function listAppearanceThemes(): Promise<{
@@ -256,11 +259,35 @@ export async function deleteTheme(
   purgeData?: boolean,
 ): Promise<void> {
   const query = purgeData ? "?purge_data=true" : "";
-  await request(
-    `/api/open/v1/themes/${encodeURIComponent(themeId)}${query}`,
+  await request(`/api/open/v1/themes/${encodeURIComponent(themeId)}${query}`, {
+    method: "DELETE",
+    headers: { "X-UrMail-Step-Up": stepUpToken },
+  });
+}
+
+export interface ThemeESMAuthRecord {
+  esm_authorized: boolean;
+  esm_authorized_publisher?: string;
+  esm_authorized_at?: string;
+  esm_authorized_by?: number;
+}
+
+export async function authorizeThemeESM(
+  themeId: string,
+  authorized: boolean,
+  stepUpToken: string,
+  reason?: string,
+): Promise<ThemeESMAuthRecord> {
+  return request<ThemeESMAuthRecord>(
+    `/api/v1/console/themes/${encodeURIComponent(themeId)}/esm-auth`,
     {
-      method: "DELETE",
+      method: "POST",
       headers: { "X-UrMail-Step-Up": stepUpToken },
+      body: {
+        authorized,
+        step_up_token: stepUpToken,
+        ...(reason ? { reason } : {}),
+      },
     },
   );
 }

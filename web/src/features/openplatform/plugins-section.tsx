@@ -1737,7 +1737,7 @@ export function PluginsSection() {
                             ) : plugin.status === "pending_reapproval" ? (
                               <Badge
                                 variant="outline"
-                                className="border-[var(--vellum-warning-border)] text-[var(--vellum-warning-text)]"
+                                className="border-[var(--um-warning-border)] text-[var(--um-warning-text)]"
                               >
                                 {t(
                                   "page.open_platform.plugins.status_pending_reapproval",
@@ -1856,7 +1856,7 @@ export function PluginsSection() {
                               <Button
                                 variant="outline"
                                 size="sm"
-                                className="h-7 text-xs gap-1 border-[var(--vellum-warning-border)] text-[var(--vellum-warning-text)]"
+                                className="h-7 text-xs gap-1 border-[var(--um-warning-border)] text-[var(--um-warning-text)]"
                                 disabled={restoringPluginId === pid}
                                 onClick={() => {
                                   setReapprovalPlugin(plugin);
@@ -2126,7 +2126,10 @@ export function PluginsSection() {
                           entry={entry}
                           title={resolvedTitle}
                           authMode="console"
-                          context={{ plugin_id: configPid, slot: slotItem.slot }}
+                          context={{
+                            plugin_id: configPid,
+                            slot: slotItem.slot,
+                          }}
                           rpcBasePath={`/api/open/v1/plugins/${encodeURIComponent(configPid)}/actions`}
                         />
                       </div>
@@ -2643,8 +2646,8 @@ export function PluginsSection() {
 
             {preflightReport && (
               <div className="space-y-3 text-xs">
-                <div className="rounded-md border border-[var(--vellum-success-border)] bg-[var(--vellum-success-fill)] p-3 space-y-1.5">
-                  <div className="font-semibold text-[var(--vellum-success-text)]">
+                <div className="rounded-md border border-[var(--um-success-border)] bg-[var(--um-success-fill)] p-3 space-y-1.5">
+                  <div className="font-semibold text-[var(--um-success-text)]">
                     {t(
                       "page.open_platform.plugins.upgrade_preflight_compatible",
                     )}{" "}

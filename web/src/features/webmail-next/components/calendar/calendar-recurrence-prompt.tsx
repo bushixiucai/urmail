@@ -37,11 +37,11 @@ export function CalendarRecurrencePrompt({
     >
       <DialogContent
         data-testid="calendar-recurrence-prompt"
-        className="sm:max-w-md border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+        className="sm:max-w-md border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink)]"
       >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
-            <Repeat className="h-4 w-4 text-[var(--vellum-ai-accent-strong)]" />
+            <Repeat className="h-4 w-4 text-[var(--um-ai-accent-strong)]" />
             <span>
               {mode === "delete"
                 ? t("webmail_next.calendar_recurrence_delete_title")
@@ -50,7 +50,7 @@ export function CalendarRecurrencePrompt({
           </DialogTitle>
         </DialogHeader>
 
-        <p className="text-sm font-medium text-[var(--vellum-ink)] break-words">
+        <p className="text-sm font-medium text-[var(--um-ink)] break-words">
           {summary}
         </p>
 
@@ -60,7 +60,7 @@ export function CalendarRecurrencePrompt({
             variant="outline"
             data-testid="btn-recurrence-single"
             onClick={() => onSelect("single")}
-            className="justify-start border-[var(--vellum-border)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink)]"
+            className="justify-start border-[var(--um-border)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] text-[var(--um-ink)]"
           >
             {t("webmail_next.calendar_recurrence_single")}
           </Button>
@@ -69,7 +69,7 @@ export function CalendarRecurrencePrompt({
             variant="outline"
             data-testid="btn-recurrence-following"
             onClick={() => onSelect("following")}
-            className="justify-start border-[var(--vellum-border)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink)]"
+            className="justify-start border-[var(--um-border)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] text-[var(--um-ink)]"
           >
             {t("webmail_next.calendar_recurrence_following")}
           </Button>
@@ -78,7 +78,7 @@ export function CalendarRecurrencePrompt({
             variant="outline"
             data-testid="btn-recurrence-series"
             onClick={() => onSelect("series")}
-            className="justify-start border-[var(--vellum-border)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-[var(--vellum-ink)]"
+            className="justify-start border-[var(--um-border)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] text-[var(--um-ink)]"
           >
             {t("webmail_next.calendar_recurrence_series")}
           </Button>
@@ -89,7 +89,7 @@ export function CalendarRecurrencePrompt({
             type="button"
             variant="ghost"
             onClick={onCancel}
-            className="text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
+            className="text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)]"
           >
             {t("action.cancel")}
           </Button>

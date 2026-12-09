@@ -99,9 +99,9 @@ func buildTestAppThemeArchive(t *testing.T, id, publisher string, priv ed25519.P
 	}
 	raw, _, _, err := theme.PackThemeArchive(theme.ThemeArchive{
 		Manifest:   manifest,
-		TokensJSON: []byte(`{"light":{"--vellum-ground":"#123456"},"dark":{}}`),
+		TokensJSON: []byte(`{"light":{"--um-ground":"#123456"},"dark":{}}`),
 		DistFiles: map[string][]byte{
-			"theme.css": []byte(`:root { --vellum-ground: #123456; }`),
+			"theme.css": []byte(`:root { --um-ground: #123456; }`),
 		},
 	}, priv)
 	if err != nil {
@@ -137,14 +137,14 @@ func setupAppearancePrefsTestEnv(t *testing.T) (
 	}
 
 	oceanArchive := buildTestSkinArchive(t, "ocean-skin", "acme", map[string]string{
-		"--vellum-ground": "#0b192c",
+		"--um-ground": "#0b192c",
 	}, priv)
 	if _, err := tSvc.InstallPackage(context.Background(), oceanArchive, false); err != nil {
 		t.Fatalf("InstallPackage ocean: %v", err)
 	}
 
 	sunsetArchive := buildTestSkinArchive(t, "sunset-skin", "acme", map[string]string{
-		"--vellum-ground": "#3a1c1a",
+		"--um-ground": "#3a1c1a",
 	}, priv)
 	if _, err := tSvc.InstallPackage(context.Background(), sunsetArchive, false); err != nil {
 		t.Fatalf("InstallPackage sunset: %v", err)
@@ -156,7 +156,7 @@ func setupAppearancePrefsTestEnv(t *testing.T) (
 	}
 
 	incompatArchive := buildTestSkinArchive(t, "broken-skin", "acme", map[string]string{
-		"--vellum-ground": "#000000",
+		"--um-ground": "#000000",
 	}, priv)
 	if _, err := tSvc.InstallPackage(context.Background(), incompatArchive, false); err != nil {
 		t.Fatalf("InstallPackage broken: %v", err)
@@ -444,7 +444,7 @@ func TestGetMailboxBootstrap_AppliesUserSelectedSkin(t *testing.T) {
 		t.Fatalf("expected resolved theme sunset-skin, got %s", body.Theme.ID)
 	}
 	var tokens theme.ThemeTokens
-	if err := json.Unmarshal(body.Theme.Tokens, &tokens); err != nil || tokens.Light["--vellum-ground"] != "#3a1c1a" {
+	if err := json.Unmarshal(body.Theme.Tokens, &tokens); err != nil || tokens.Light["--um-ground"] != "#3a1c1a" {
 		t.Fatalf("expected sunset-skin tokens, got %s", string(body.Theme.Tokens))
 	}
 	if !body.UserChoice.Enabled || body.UserChoice.SelectedThemeID != "sunset-skin" {

@@ -170,7 +170,7 @@ export function WebmailRowContextMenu({
   };
 
   const itemClass =
-    "w-full justify-start flex items-center gap-2.5 px-3 h-8 rounded-none font-normal text-left text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)] disabled:opacity-40 disabled:pointer-events-none";
+    "w-full justify-start flex items-center gap-2.5 px-3 h-8 rounded-none font-normal text-left text-xs text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)] disabled:opacity-40 disabled:pointer-events-none";
 
   const item = (
     label: string,
@@ -221,11 +221,11 @@ export function WebmailRowContextMenu({
       }}
       aria-label={t("webmail_next.context_menu")}
       data-testid="webmail-row-context-menu"
-      className="fixed z-50 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-lg py-1 select-none"
+      className="fixed z-50 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-lg py-1 select-none"
       style={{ left: pos.x, top: pos.y, width: MENU_WIDTH }}
     >
       {!single && (
-        <p className="px-3 py-1 text-xs text-[var(--vellum-ink-secondary)]">
+        <p className="px-3 py-1 text-xs text-[var(--um-ink-secondary)]">
           {t("webmail_next.selected_matching", { count: state.count })}
         </p>
       )}
@@ -238,7 +238,7 @@ export function WebmailRowContextMenu({
                 ? "webmail_next.edit_draft"
                 : "webmail_next.open_message",
           ),
-          <ExternalLink className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />,
+          <ExternalLink className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />,
           () => handlers.onOpen(state.uid, state.folder_enc),
           "ctx-open",
         )}
@@ -246,19 +246,19 @@ export function WebmailRowContextMenu({
         <>
           {item(
             t("webmail_next.reply"),
-            <Reply className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />,
+            <Reply className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />,
             () => handlers.onReply(state.uid, state.folder_enc),
             "ctx-reply",
           )}
           {item(
             t("webmail_next.forward"),
-            <Forward className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />,
+            <Forward className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />,
             () => handlers.onForward(state.uid, state.folder_enc),
             "ctx-forward",
           )}
           {item(
             t("workspace.tasks.action.create_from_mail"),
-            <CheckSquare className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />,
+            <CheckSquare className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />,
             () => {
               if (handlers.onCreateTask) {
                 handlers.onCreateTask(
@@ -280,7 +280,7 @@ export function WebmailRowContextMenu({
           )}
           {item(
             t("webmail_next.create_event_from_mail"),
-            <Calendar className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />,
+            <Calendar className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />,
             () => {
               if (handlers.onCreateEvent) {
                 handlers.onCreateEvent(
@@ -299,14 +299,14 @@ export function WebmailRowContextMenu({
             "ctx-create-event",
           )}
           <div
-            className="my-1 border-t border-[var(--vellum-border-subtle)]"
+            className="my-1 border-t border-[var(--um-border-subtle)]"
             role="separator"
           />
         </>
       )}
       {item(
         t("webmail_next.bulk_archive"),
-        <Archive className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />,
+        <Archive className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />,
         () => run("archive", () => handlers.onArchive(uids, state.folder_enc)),
         "ctx-archive",
       )}
@@ -316,7 +316,7 @@ export function WebmailRowContextMenu({
             ? "webmail_next.permanent_delete_confirm"
             : "webmail_next.move_to_trash",
         ),
-        <Trash2 className="w-3.5 h-3.5 text-[var(--vellum-danger-strong)]" />,
+        <Trash2 className="w-3.5 h-3.5 text-[var(--um-danger-strong)]" />,
         () =>
           run(state.isTrash ? "expunge" : "trash", () =>
             handlers.onDelete(uids, state.folder_enc),
@@ -328,9 +328,9 @@ export function WebmailRowContextMenu({
           ? t("webmail_next.mark_read")
           : t("webmail_next.mark_unread"),
         state.isUnread ? (
-          <MailOpen className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
+          <MailOpen className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
         ) : (
-          <Mail className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
+          <Mail className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
         ),
         () =>
           run(!single || state.isUnread ? "read" : "unread", () =>
@@ -346,7 +346,7 @@ export function WebmailRowContextMenu({
           "ctx-unread",
         )}
       <div
-        className="my-1 border-t border-[var(--vellum-border-subtle)]"
+        className="my-1 border-t border-[var(--um-border-subtle)]"
         role="separator"
       />
       <div className="relative">
@@ -373,16 +373,16 @@ export function WebmailRowContextMenu({
             }
           }}
         >
-          <FolderInput className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)]" />
+          <FolderInput className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
           <span className="truncate flex-1">{moveLabel}</span>
-          <ChevronRight className="w-3 h-3 text-[var(--vellum-ink-secondary)]" />
+          <ChevronRight className="w-3 h-3 text-[var(--um-ink-secondary)]" />
         </Button>
         {moveOpen && (
           <div
             role="menu"
             aria-label={moveLabel}
             data-testid="ctx-move-submenu"
-            className="absolute rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-lg py-1"
+            className="absolute rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-lg py-1"
             style={{
               left:
                 window.innerWidth < MENU_WIDTH + MOVE_SUB_WIDTH + 16
@@ -395,7 +395,7 @@ export function WebmailRowContextMenu({
             }}
           >
             {destinations.length === 0 && (
-              <div className="px-3 py-1.5 text-xs text-[var(--vellum-ink-secondary)]">
+              <div className="px-3 py-1.5 text-xs text-[var(--um-ink-secondary)]">
                 {t("webmail_next.no_move_destinations")}
               </div>
             )}

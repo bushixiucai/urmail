@@ -1,4 +1,11 @@
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -53,6 +60,7 @@ import { PluginVisibilityPanel } from "@/features/openplatform/plugin-visibility
 import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
 import { PluginIframeHost } from "@/features/webmail-next/extensions/plugin-iframe-host";
 import {
+  authorizePluginESM,
   disablePlugin,
   enablePlugin,
   getPluginConfig,
@@ -84,7 +92,8 @@ import {
   type PluginPackageVersion,
 } from "./types";
 
-type DetailTab = "overview" | "settings" | "access" | "permissions" | "versions";
+type DetailTab =
+  "overview" | "settings" | "access" | "permissions" | "versions";
 
 type StepUpAction =
   | {
@@ -94,7 +103,8 @@ type StepUpAction =
     }
   | { kind: "enable" }
   | { kind: "restore_reapproval" }
-  | { kind: "upgrade" };
+  | { kind: "upgrade" }
+  | { kind: "esm_auth"; authorized: boolean };
 
 export function PluginDetailPage() {
   const { pluginId, id } = useParams<{ pluginId?: string; id?: string }>();
@@ -109,6 +119,7 @@ export function PluginDetailPage() {
 
   const auth = useOptionalAuth();
   const canWritePlugins = auth ? auth.hasPermission("plugins:write") : true;
+  const isSuperAdmin = auth ? Boolean(auth.isSuperAdmin) : false;
 
   const [plugin, setPlugin] = useState<ExtendedPluginRecord | null>(null);
   const [catalogUpdate, setCatalogUpdate] =
@@ -140,6 +151,7 @@ export function PluginDetailPage() {
   );
   const [upgrading, setUpgrading] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [esmAuthSaving, setEsmAuthSaving] = useState(false);
 
   // Approval & Step-Up
   const [approvalOpen, setApprovalOpen] = useState(false);
@@ -186,9 +198,7 @@ export function PluginDetailPage() {
         setDomainScope(found.domain_scope === "selected" ? "selected" : "all");
         setSelectedDomainIds(found.domain_ids ?? []);
       }
-      setCatalogUpdate(
-        updates.find((u) => u.id === pluginIdParam) ?? null,
-      );
+      setCatalogUpdate(updates.find((u) => u.id === pluginIdParam) ?? null);
     } catch (err: unknown) {
       setLoadError(errorMessageRef.current(err));
     } finally {
@@ -377,6 +387,25 @@ export function PluginDetailPage() {
         toast.error(errorMessage(err));
       } finally {
         setUpgrading(false);
+      }
+    } else if (action.kind === "esm_auth") {
+      setEsmAuthSaving(true);
+      try {
+        await authorizePluginESM(pid, action.authorized, stepUpToken);
+        toast.success(
+          action.authorized
+            ? t("page.plugins.esm_auth_granted", {
+                defaultValue: "ESM extension execution authorized",
+              })
+            : t("page.plugins.esm_auth_revoked", {
+                defaultValue: "ESM extension execution revoked",
+              }),
+        );
+        await refreshAfterMutation();
+      } catch (err: unknown) {
+        toast.error(errorMessage(err));
+      } finally {
+        setEsmAuthSaving(false);
       }
     }
   };
@@ -615,6 +644,17 @@ export function PluginDetailPage() {
                   </Badge>
                 ) : null;
               })()}
+              {plugin.esm_authorized && (
+                <Badge
+                  variant="secondary"
+                  className="text-[11px] font-normal"
+                  data-testid="plugin-esm-authorized-badge"
+                >
+                  {t("page.plugins.esm_authorized_badge", {
+                    defaultValue: "ESM Authorized",
+                  })}
+                </Badge>
+              )}
             </div>
           }
         />
@@ -791,8 +831,7 @@ export function PluginDetailPage() {
                             size="sm"
                             variant={getActionButtonVariant(action.kind)}
                             disabled={
-                              !plugin.enabled ||
-                              runningActionId === action.id
+                              !plugin.enabled || runningActionId === action.id
                             }
                             onClick={() => void handleRunAction(action.id)}
                           >
@@ -1016,13 +1055,51 @@ export function PluginDetailPage() {
 
         {activeTab === "permissions" && (
           <div className="space-y-4">
+            <section className="rounded-lg border border-border bg-card p-4 flex items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <h4 className="text-xs font-semibold text-foreground">
+                    {t("page.plugins.esm_auth_title", {
+                      defaultValue: "ESM Runtime Authorization",
+                    })}
+                  </h4>
+                  <Badge
+                    variant={plugin.esm_authorized ? "success" : "secondary"}
+                    className="text-[10px]"
+                  >
+                    {plugin.esm_authorized
+                      ? t("page.plugins.esm_auth_enabled", {
+                          defaultValue: "Authorized",
+                        })
+                      : t("page.plugins.esm_auth_disabled", {
+                          defaultValue: "Not Authorized",
+                        })}
+                  </Badge>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {t("page.plugins.esm_auth_desc", {
+                    defaultValue:
+                      "Allow this plugin to serve first-party/signed ESM UI extensions. Requires Super Admin Step-Up verification.",
+                  })}
+                </p>
+              </div>
+              <Switch
+                checked={Boolean(plugin.esm_authorized)}
+                disabled={!isSuperAdmin || esmAuthSaving}
+                onCheckedChange={(next) =>
+                  setStepUpAction({ kind: "esm_auth", authorized: next })
+                }
+                aria-label={t("page.plugins.esm_auth_aria", {
+                  defaultValue: "Toggle ESM authorization",
+                })}
+                data-testid="plugin-esm-auth-switch"
+              />
+            </section>
             <PermissionTagGroup
               title={t("page.plugins.approved_scopes", {
                 defaultValue: "Approved Platform Scopes",
               })}
-              items={
-                plugin.approved_scopes ?? plugin.manifest?.scopes ?? []
-              }
+              items={plugin.approved_scopes ?? plugin.manifest?.scopes ?? []}
               mono
             />
             <PermissionTagGroup
@@ -1196,7 +1273,10 @@ export function PluginDetailPage() {
                           <TableCell className="font-mono text-xs">
                             v{pkg.version}
                             {isCurrent && (
-                              <Badge variant="success" className="ml-2 text-[10px]">
+                              <Badge
+                                variant="success"
+                                className="ml-2 text-[10px]"
+                              >
                                 {t("page.plugins.current", {
                                   defaultValue: "Current",
                                 })}

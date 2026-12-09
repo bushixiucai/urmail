@@ -401,3 +401,137 @@ func TestParseManifestLocalizedMeta(t *testing.T) {
 		t.Fatalf("m.I18n = %+v, want %+v", m.I18n, want)
 	}
 }
+
+func TestParseManifestV4(t *testing.T) {
+	raw := []byte(`{
+		"schema_version": 4,
+		"kind": "plugin",
+		"id": "v4-sample",
+		"name": "V4 Sample",
+		"version": "2.0.0",
+		"compatibility": {
+			"core_sdk": "^2.0.0",
+			"urmail_version": ">=2.0.0"
+		},
+		"backend_hooks": [
+			{
+				"hook": "mail.compose.subject",
+				"type": "filter",
+				"priority": 10,
+				"timeout_ms": 400,
+				"fail_policy": "fail-open"
+			},
+			{
+				"hook": "auth.login.audit",
+				"type": "action",
+				"priority": 5,
+				"timeout_ms": 1000,
+				"fail_policy": "fail-closed",
+				"security_critical": true
+			}
+		],
+		"frontend": {
+			"entry": "dist/index.mjs",
+			"stylesheets": ["dist/style.css"],
+			"render_mode": "esm"
+		},
+		"i18n": {
+			"textdomain": "v4-sample",
+			"locales_dir": "locales"
+		},
+		"scopes": [],
+		"events": [],
+		"config_schema": {}
+	}`)
+
+	m, err := ParseManifest(raw)
+	if err != nil {
+		t.Fatalf("ParseManifest v4 unexpected error: %v", err)
+	}
+	if m.SchemaVersion != 4 {
+		t.Fatalf("SchemaVersion = %d, want 4", m.SchemaVersion)
+	}
+	if m.Compatibility == nil || m.Compatibility.CoreSDK != "^2.0.0" {
+		t.Fatalf("Compatibility = %+v", m.Compatibility)
+	}
+	if len(m.BackendHooks) != 2 || m.BackendHooks[0].Type != "filter" || m.BackendHooks[1].Type != "action" {
+		t.Fatalf("BackendHooks = %+v", m.BackendHooks)
+	}
+	if m.Frontend == nil || m.Frontend.RenderMode != "esm" || m.Frontend.Entry != "dist/index.mjs" {
+		t.Fatalf("Frontend = %+v", m.Frontend)
+	}
+	if m.I18nConfig == nil || m.I18nConfig.Textdomain != "v4-sample" || m.I18nConfig.LocalesDir != "locales" {
+		t.Fatalf("I18nConfig = %+v", m.I18nConfig)
+	}
+}
+
+func TestParseManifestV4RejectsInvalidFields(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "invalid backend hook type",
+			raw: `{
+				"schema_version": 4,
+				"id": "bad-hook",
+				"version": "1.0.0",
+				"compatibility": {"core_sdk": "^2.0.0"},
+				"backend_hooks": [{"hook": "x.y", "type": "unknown"}],
+				"scopes": [], "events": [], "config_schema": {}
+			}`,
+		},
+		{
+			name: "fail-closed without security_critical",
+			raw: `{
+				"schema_version": 4,
+				"id": "bad-fail-policy",
+				"version": "1.0.0",
+				"compatibility": {"core_sdk": "^2.0.0"},
+				"backend_hooks": [{"hook": "x.y", "type": "filter", "fail_policy": "fail-closed"}],
+				"scopes": [], "events": [], "config_schema": {}
+			}`,
+		},
+		{
+			name: "invalid frontend render_mode",
+			raw: `{
+				"schema_version": 4,
+				"id": "bad-render-mode",
+				"version": "1.0.0",
+				"compatibility": {"core_sdk": "^2.0.0"},
+				"frontend": {"render_mode": "raw_dom"},
+				"scopes": [], "events": [], "config_schema": {}
+			}`,
+		},
+		{
+			name: "frontend entry path traversal",
+			raw: `{
+				"schema_version": 4,
+				"id": "bad-entry",
+				"version": "1.0.0",
+				"compatibility": {"core_sdk": "^2.0.0"},
+				"frontend": {"entry": "../escape.js", "render_mode": "esm"},
+				"scopes": [], "events": [], "config_schema": {}
+			}`,
+		},
+		{
+			name: "v3 rejects backend_hooks",
+			raw: `{
+				"schema_version": 3,
+				"id": "v3-reserved",
+				"version": "1.0.0",
+				"compatibility": {"host_abi": "^2.0.0", "host_api": "^1.0.0"},
+				"backend_hooks": [{"hook": "x.y", "type": "filter"}],
+				"scopes": [], "events": [], "config_schema": {}
+			}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseManifest([]byte(tc.raw)); err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.name)
+			}
+		})
+	}
+}

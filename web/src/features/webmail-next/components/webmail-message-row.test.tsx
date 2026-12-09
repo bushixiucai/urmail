@@ -179,8 +179,8 @@ describe("Q1/Q2 thread decisions (interview 2026-11-26)", () => {
     });
     const prefix = screen.getByText("webmail_next.reply");
     expect(prefix.className).toContain("text-[11px]");
-    expect(prefix.className).toContain("var(--vellum-ink-muted)");
-    expect(prefix.className).not.toContain("var(--vellum-ink-secondary)");
+    expect(prefix.className).toContain("var(--um-ink-muted)");
+    expect(prefix.className).not.toContain("var(--um-ink-secondary)");
   });
 
   it("keeps the regular reply prefix on human child rows", () => {
@@ -191,7 +191,7 @@ describe("Q1/Q2 thread decisions (interview 2026-11-26)", () => {
     });
     const prefix = screen.getByText("webmail_next.reply");
     expect(prefix.className).toContain("text-xs");
-    expect(prefix.className).toContain("var(--vellum-ink-secondary)");
+    expect(prefix.className).toContain("var(--um-ink-secondary)");
     expect(prefix.className).not.toContain("text-[11px]");
   });
 
@@ -219,7 +219,9 @@ describe("Q1/Q2 thread decisions (interview 2026-11-26)", () => {
       unreadCount: 1,
       threadCount: 1,
     });
-    expect(screen.queryByLabelText("webmail_next.conversation_unread")).toBeNull();
+    expect(
+      screen.queryByLabelText("webmail_next.conversation_unread"),
+    ).toBeNull();
 
     rerender(
       <WebmailMessageRow

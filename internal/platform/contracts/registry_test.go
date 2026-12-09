@@ -10,67 +10,26 @@ func TestCurrentCoreContracts(t *testing.T) {
 	if c.PluginHostABI != CurrentPluginHostABI ||
 		c.PluginHostAPI != CurrentPluginHostAPI ||
 		c.WebmailAPI != CurrentWebmailAPI ||
-		c.ThemeSDK != CurrentThemeSDK {
+		c.ThemeSDK != CurrentThemeSDK ||
+		c.CoreSDK != CurrentCoreSDK {
 		t.Fatalf("unexpected core version constants: %+v", c)
 	}
 
 	if got := c.Hooks["message.before_store@1"]; got.HostedBy != "smtp.inbound@1" || got.State != StateActive {
 		t.Fatalf("unexpected message.before_store@1 entry: %+v", got)
 	}
-	if got := c.Capabilities["ai.assistant@1"]; got.Cardinality != CardinalitySingle {
-		t.Fatalf("unexpected ai.assistant@1 entry: %+v", got)
-	}
-	if got := c.Capabilities["mail.source@1"]; got.Cardinality != CardinalityMulti {
-		t.Fatalf("unexpected mail.source@1 entry: %+v", got)
-	}
-	if got := c.UISlots["console.plugin.settings@1"]; got.ScopedTo != "console.plugin.detail" {
-		t.Fatalf("unexpected console.plugin.settings@1 entry: %+v", got)
-	}
 
 	if len(c.Hooks) != 6 {
 		t.Fatalf("len(Hooks) = %d, want 6", len(c.Hooks))
 	}
-	if len(c.Capabilities) != 7 {
-		t.Fatalf("len(Capabilities) = %d, want 7", len(c.Capabilities))
-	}
-	for _, capID := range []string{"calendar.source@1", "contacts.source@1", "attachment.source@1"} {
-		if got := c.Capabilities[capID]; got.Cardinality != CardinalityMulti || got.State != StateActive {
-			t.Fatalf("unexpected %s entry: %+v", capID, got)
-		}
+	if len(c.Capabilities) != 0 {
+		t.Fatalf("len(Capabilities) = %d, want 0 (dynamic capabilities)", len(c.Capabilities))
 	}
 	if len(c.Events) != 16 {
 		t.Fatalf("len(Events) = %d, want 16", len(c.Events))
 	}
 	if len(c.HostCapabilities) != 4 {
 		t.Fatalf("len(HostCapabilities) = %d, want 4", len(c.HostCapabilities))
-	}
-	if len(c.UISlots) != 20 {
-		t.Fatalf("len(UISlots) = %d, want 20", len(c.UISlots))
-	}
-	activeWorkspaceSlots := []string{
-		"workspace.app@1",
-		"workspace.sidebar.nav@1",
-		"workspace.mail.message.toolbar@1",
-		"workspace.mail.message.banner@1",
-		"workspace.mail.compose.toolbar@1",
-		"workspace.settings.nav@1",
-		"console.menu@1",
-		"workspace.home.widget@1",
-		"workspace.command.action@1",
-		"workspace.mail.reading.sidebar@1",
-		"workspace.calendar.event.toolbar@1",
-		"workspace.contacts.detail.panel@1",
-		"workspace.tasks.item.action@1",
-		"workspace.notes.editor.toolbar@1",
-	}
-	for _, id := range activeWorkspaceSlots {
-		got, ok := c.UISlots[id]
-		if !ok {
-			t.Fatalf("missing workspace slot %q", id)
-		}
-		if got.Kind != "ui_slot" || got.Version != "1" || got.State != StateActive {
-			t.Fatalf("unexpected %s entry: %+v", id, got)
-		}
 	}
 	for _, id := range []string{"mail.compose.before_send@1", "mail.message.render_meta@1"} {
 		got, ok := c.Hooks[id]
@@ -89,22 +48,6 @@ func TestCurrentCoreContracts(t *testing.T) {
 		got, ok := c.Events[id]
 		if !ok || got.Kind != "event" || got.State != StateActive {
 			t.Fatalf("unexpected event %s: %+v", id, got)
-		}
-	}
-	deprecatedWebmailSlots := map[string]string{
-		"webmail.sidebar.nav@1":     "workspace.sidebar.nav@1",
-		"webmail.message.toolbar@1": "workspace.mail.message.toolbar@1",
-		"webmail.message.banner@1":  "workspace.mail.message.banner@1",
-		"webmail.compose.toolbar@1": "workspace.mail.compose.toolbar@1",
-		"webmail.settings.nav@1":    "workspace.settings.nav@1",
-	}
-	for id, wantReplacedBy := range deprecatedWebmailSlots {
-		got, ok := c.UISlots[id]
-		if !ok {
-			t.Fatalf("missing deprecated webmail slot %q", id)
-		}
-		if got.State != StateDeprecated || got.ReplacedBy != wantReplacedBy {
-			t.Fatalf("unexpected deprecated slot %s: %+v, want replaced_by=%q", id, got, wantReplacedBy)
 		}
 	}
 	if len(c.WebmailFeatures) != 1 {
@@ -150,7 +93,7 @@ func TestValidateLifecycleTransition(t *testing.T) {
 	t.Run("minor bump rejects deleting contract", func(t *testing.T) {
 		prev := CurrentCoreContracts("1.0.0")
 		next := CurrentCoreContracts("1.2.0")
-		delete(next.UISlots, "webmail.message.banner@1")
+		delete(next.Events, "backup.failed.v1")
 
 		if err := ValidateLifecycleTransition(prev, next); err == nil {
 			t.Fatal("expected D-E15 error when deleting contract in minor bump")
@@ -160,7 +103,7 @@ func TestValidateLifecycleTransition(t *testing.T) {
 	t.Run("major bump rejects removing active contract", func(t *testing.T) {
 		prev := CurrentCoreContracts("1.2.0")
 		next := CurrentCoreContracts("2.0.0")
-		delete(next.Capabilities, "storage.archive@1")
+		delete(next.Hooks, "smtp.inbound@1")
 
 		if err := ValidateLifecycleTransition(prev, next); err == nil {
 			t.Fatal("expected D-E15 error when removing active contract on major bump")
@@ -202,13 +145,15 @@ func TestValidateLifecycleTransition(t *testing.T) {
 
 	t.Run("major bump allows deleting deprecated contract with replaced_by", func(t *testing.T) {
 		prev := CurrentCoreContracts("1.2.0")
-		c := prev.Capabilities["ai.assistant@1"]
-		c.State = StateDeprecated
-		c.ReplacedBy = "ai.assistant@2"
-		prev.Capabilities["ai.assistant@1"] = c
+		prev.Capabilities["ai.assistant@1"] = ContractEntry{
+			ID:         "ai.assistant@1",
+			Kind:       "capability",
+			Version:    "1",
+			State:      StateDeprecated,
+			ReplacedBy: "ai.assistant@2",
+		}
 
 		next := CurrentCoreContracts("2.0.0")
-		delete(next.Capabilities, "ai.assistant@1")
 
 		if err := ValidateLifecycleTransition(prev, next); err != nil {
 			t.Fatalf("unexpected error: %v", err)

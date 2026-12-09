@@ -484,9 +484,9 @@ export const WebmailRecipientChips = forwardRef<
   return (
     <div
       ref={containerRef}
-      className="relative flex flex-wrap items-center gap-1.5 py-1 text-xs border-b border-[var(--vellum-row-hover)]"
+      className="relative flex flex-wrap items-center gap-1.5 py-1 text-xs border-b border-[var(--um-row-hover)]"
     >
-      <span className="w-12 text-[var(--vellum-ink-secondary)] shrink-0 font-medium">
+      <span className="w-12 text-[var(--um-ink-secondary)] shrink-0 font-medium">
         {label}:
       </span>
       <div className="flex-1 flex flex-wrap items-center gap-1 relative">
@@ -502,8 +502,8 @@ export const WebmailRecipientChips = forwardRef<
               }
               className={`flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full text-xs font-medium border ${
                 valid
-                  ? "bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)] border-[var(--vellum-border)]"
-                  : "bg-[var(--vellum-danger-fill-soft)] text-[var(--vellum-danger-text)] border-[var(--vellum-danger-border)]"
+                  ? "bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] border-[var(--um-border)]"
+                  : "bg-[var(--um-danger-fill-soft)] text-[var(--um-danger-text)] border-[var(--um-danger-border)]"
               }`}
             >
               {!valid && <AlertCircle className="w-3 h-3 shrink-0" />}
@@ -513,8 +513,8 @@ export const WebmailRecipientChips = forwardRef<
                 onClick={() => handleRemove(email)}
                 className={`p-0.5 rounded-full ${
                   valid
-                    ? "hover:bg-[var(--vellum-border-subtle)] text-[var(--vellum-ink-secondary)]"
-                    : "hover:bg-[var(--vellum-danger-border)]/20 text-[var(--vellum-danger-text)]"
+                    ? "hover:bg-[var(--um-border-subtle)] text-[var(--um-ink-secondary)]"
+                    : "hover:bg-[var(--um-danger-border)]/20 text-[var(--um-danger-text)]"
                 }`}
               >
                 <X className="w-3 h-3" />
@@ -541,14 +541,14 @@ export const WebmailRecipientChips = forwardRef<
               ? (placeholder ?? t("compose.recipient_placeholder"))
               : ""
           }
-          className="flex-1 min-w-[120px] bg-transparent outline-none text-xs text-[var(--vellum-ink)] py-0.5"
+          className="flex-1 min-w-[120px] bg-transparent outline-none text-xs text-[var(--um-ink)] py-0.5"
         />
 
         {/* Autocomplete Dropdown Card */}
         {isDropdownOpen && suggestions.length > 0 && (
           <div
             data-testid="corporate-autocomplete-dropdown"
-            className="absolute left-0 top-full mt-1 w-80 max-h-64 overflow-y-auto bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-lg shadow-xl z-50 py-1"
+            className="absolute left-0 top-full mt-1 w-80 max-h-64 overflow-y-auto bg-[var(--um-surface)] border border-[var(--um-border)] rounded-lg shadow-xl z-50 py-1"
           >
             {suggestions.map((item, idx) => {
               const isSelected = idx === selectedIndex;
@@ -563,11 +563,11 @@ export const WebmailRecipientChips = forwardRef<
                     onMouseEnter={() => setSelectedIndex(idx)}
                     className={`px-3 py-2 cursor-pointer flex items-center gap-2 transition-colors ${
                       isSelected
-                        ? "bg-[var(--vellum-row-selected)] text-[var(--vellum-ink)]"
-                        : "hover:bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                        ? "bg-[var(--um-row-selected)] text-[var(--um-ink)]"
+                        : "hover:bg-[var(--um-ground)] text-[var(--um-ink)]"
                     }`}
                   >
-                    <div className="w-7 h-7 rounded-full bg-[var(--vellum-ai-accent-soft)] text-[var(--vellum-ai-accent-strong)] flex items-center justify-center shrink-0">
+                    <div className="w-7 h-7 rounded-full bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)] flex items-center justify-center shrink-0">
                       <Users className="w-3.5 h-3.5" />
                     </div>
                     <div className="flex-1 min-w-0">
@@ -575,7 +575,7 @@ export const WebmailRecipientChips = forwardRef<
                         <span className="font-semibold text-xs truncate">
                           {item.group.name}
                         </span>
-                        <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-[var(--vellum-ai-accent-soft)] text-[var(--vellum-ai-accent-strong)] shrink-0">
+                        <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)] shrink-0">
                           {t("webmail_next.contacts_chip_group", {
                             count: item.group.count ?? 0,
                           })}
@@ -602,11 +602,11 @@ export const WebmailRecipientChips = forwardRef<
                   onMouseEnter={() => setSelectedIndex(idx)}
                   className={`px-3 py-2 cursor-pointer flex items-center gap-2 transition-colors ${
                     isSelected
-                      ? "bg-[var(--vellum-row-selected)] text-[var(--vellum-ink)]"
-                      : "hover:bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                      ? "bg-[var(--um-row-selected)] text-[var(--um-ink)]"
+                      : "hover:bg-[var(--um-ground)] text-[var(--um-ink)]"
                   }`}
                 >
-                  <div className="w-7 h-7 rounded-full bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)] font-bold text-xs flex items-center justify-center shrink-0">
+                  <div className="w-7 h-7 rounded-full bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] font-bold text-xs flex items-center justify-center shrink-0">
                     {item.displayName.trim() ? (
                       avatarInitial(item.displayName, item.email)
                     ) : (
@@ -621,18 +621,18 @@ export const WebmailRecipientChips = forwardRef<
                           {item.displayName.trim() || item.email}
                         </span>
                         {item.subtitle && (
-                          <span className="text-xs text-[var(--vellum-ink-secondary)] truncate">
+                          <span className="text-xs text-[var(--um-ink-secondary)] truncate">
                             · {item.subtitle}
                           </span>
                         )}
                       </div>
                       {sourceBadge && (
-                        <span className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--vellum-surface-muted)] border border-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] shrink-0">
+                        <span className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--um-surface-muted)] border border-[var(--um-border)] text-[var(--um-ink-secondary)] shrink-0">
                           {sourceBadge}
                         </span>
                       )}
                     </div>
-                    <div className="text-xs text-[var(--vellum-ink-secondary)] truncate font-mono">
+                    <div className="text-xs text-[var(--um-ink-secondary)] truncate font-mono">
                       {item.email}
                       {item.emailLabel ? ` (${item.emailLabel})` : ""}
                     </div>

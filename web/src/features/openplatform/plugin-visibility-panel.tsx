@@ -26,11 +26,7 @@ import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 
 export type PluginVisibilityMode =
-  | "all"
-  | "domains"
-  | "departments"
-  | "groups"
-  | "custom";
+  "all" | "domains" | "departments" | "groups" | "custom";
 
 export interface PluginVisibilityPolicy {
   plugin_id?: string;
@@ -115,9 +111,9 @@ export function PluginVisibilityPanel({
   const [groupIds, setGroupIds] = useState<number[]>([]);
 
   const [domainOptions, setDomainOptions] = useState<VisibilityOption[]>([]);
-  const [departmentOptions, setDepartmentOptions] = useState<VisibilityOption[]>(
-    [],
-  );
+  const [departmentOptions, setDepartmentOptions] = useState<
+    VisibilityOption[]
+  >([]);
   const [groupOptions, setGroupOptions] = useState<VisibilityOption[]>([]);
 
   const loadPolicyAndOptions = useCallback(async () => {
@@ -130,10 +126,9 @@ export function PluginVisibilityPanel({
             `/api/v1/plugins/${encodeURIComponent(pluginId)}/visibility`,
             { cache: "no-store" },
           ),
-          request<{ domains?: Array<{ id: number; fqdn?: string; name?: string }> }>(
-            "/api/v1/domains?page_size=100",
-            { cache: "no-store" },
-          ),
+          request<{
+            domains?: Array<{ id: number; fqdn?: string; name?: string }>;
+          }>("/api/v1/domains?page_size=100", { cache: "no-store" }),
           request<{ departments?: Array<{ id: number; name?: string }> }>(
             "/api/v1/org/departments",
             { cache: "no-store" },

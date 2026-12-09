@@ -35,8 +35,9 @@ type HookCompatSpec struct {
 
 // PluginCompatInput holds the contract requirements declared by a plugin manifest.
 type PluginCompatInput struct {
-	HostABI          string           `json:"host_abi"`
-	HostAPI          string           `json:"host_api"`
+	HostABI          string           `json:"host_abi,omitempty"`
+	HostAPI          string           `json:"host_api,omitempty"`
+	CoreSDK          string           `json:"core_sdk,omitempty"`
 	UrmailVersion    string           `json:"urmail_version"`
 	TestedUpTo       string           `json:"tested_up_to,omitempty"`
 	Hooks            []HookCompatSpec `json:"hooks,omitempty"`
@@ -44,25 +45,34 @@ type PluginCompatInput struct {
 	Events           []string         `json:"events,omitempty"`
 	HostCapabilities []string         `json:"host_capabilities,omitempty"`
 	UISlots          []string         `json:"ui_slots,omitempty"`
+	Regions          []string         `json:"regions,omitempty"`
 }
 
 // ThemeCompatInput holds the contract requirements declared by a theme manifest.
 type ThemeCompatInput struct {
-	ThemeType             string   `json:"theme_type"`
-	WebmailAPI            string   `json:"webmail_api"`
-	ThemeSDK              string   `json:"theme_sdk,omitempty"`
-	UrmailVersion         string   `json:"urmail_version"`
-	TestedUpTo            string   `json:"tested_up_to,omitempty"`
-	SupportedUISlots      []string `json:"supported_ui_slots,omitempty"`
-	SupportedCapabilities []string `json:"supported_capabilities,omitempty"`
+	ThemeType     string   `json:"theme_type"`
+	WebmailAPI    string   `json:"webmail_api,omitempty"`
+	ThemeSDK      string   `json:"theme_sdk,omitempty"`
+	CoreSDK       string   `json:"core_sdk,omitempty"`
+	UrmailVersion string   `json:"urmail_version"`
+	TestedUpTo    string   `json:"tested_up_to,omitempty"`
+	Regions       []string `json:"regions,omitempty"`
 }
 
 // EvaluatePlugin checks whether a plugin's declared requirements are satisfied by core.
 func EvaluatePlugin(core CoreContracts, in PluginCompatInput) CompatibilityReport {
 	var failed []FailedContract
 
-	checkVersionConstraint(&failed, "host_abi", "plugin_host_abi", in.HostABI, core.PluginHostABI)
-	checkVersionConstraint(&failed, "host_api", "plugin_host_api", in.HostAPI, core.PluginHostAPI)
+	hasCoreSDK := strings.TrimSpace(in.CoreSDK) != ""
+	if hasCoreSDK {
+		checkVersionConstraint(&failed, "core_sdk", "core_sdk", in.CoreSDK, core.CoreSDK)
+	}
+	if !hasCoreSDK || strings.TrimSpace(in.HostABI) != "" {
+		checkVersionConstraint(&failed, "host_abi", "plugin_host_abi", in.HostABI, core.PluginHostABI)
+	}
+	if !hasCoreSDK || strings.TrimSpace(in.HostAPI) != "" {
+		checkVersionConstraint(&failed, "host_api", "plugin_host_api", in.HostAPI, core.PluginHostAPI)
+	}
 	checkVersionConstraint(&failed, "urmail_version", "urmail_version", in.UrmailVersion, core.UrmailVersion)
 
 	hookIDs := make([]string, 0, len(in.Hooks))
@@ -70,10 +80,8 @@ func EvaluatePlugin(core CoreContracts, in PluginCompatInput) CompatibilityRepor
 		hookIDs = append(hookIDs, h.Stage)
 	}
 	checkContractRefs(&failed, "hook", core.Hooks, hookIDs)
-	checkContractRefs(&failed, "capability", core.Capabilities, in.Provides)
 	checkContractRefs(&failed, "event", core.Events, in.Events)
 	checkContractRefs(&failed, "host_capability", core.HostCapabilities, in.HostCapabilities)
-	checkContractRefs(&failed, "ui_slot", core.UISlots, in.UISlots)
 
 	return CompatibilityReport{
 		Compatible:      len(failed) == 0,
@@ -85,18 +93,21 @@ func EvaluatePlugin(core CoreContracts, in PluginCompatInput) CompatibilityRepor
 }
 
 // EvaluateTheme checks whether a theme's declared requirements are satisfied by core.
-// theme_sdk is optional and checked only when declared.
+// theme_sdk and core_sdk are optional and checked when declared.
 func EvaluateTheme(core CoreContracts, in ThemeCompatInput) CompatibilityReport {
 	var failed []FailedContract
 
-	checkVersionConstraint(&failed, "webmail_api", "webmail_api", in.WebmailAPI, core.WebmailAPI)
+	hasCoreSDK := strings.TrimSpace(in.CoreSDK) != ""
+	if hasCoreSDK {
+		checkVersionConstraint(&failed, "core_sdk", "core_sdk", in.CoreSDK, core.CoreSDK)
+	}
+	if !hasCoreSDK || strings.TrimSpace(in.WebmailAPI) != "" {
+		checkVersionConstraint(&failed, "webmail_api", "webmail_api", in.WebmailAPI, core.WebmailAPI)
+	}
 	if strings.TrimSpace(in.ThemeSDK) != "" {
 		checkVersionConstraint(&failed, "theme_sdk", "theme_sdk", in.ThemeSDK, core.ThemeSDK)
 	}
 	checkVersionConstraint(&failed, "urmail_version", "urmail_version", in.UrmailVersion, core.UrmailVersion)
-
-	checkContractRefs(&failed, "ui_slot", core.UISlots, in.SupportedUISlots)
-	checkContractRefs(&failed, "capability", core.Capabilities, in.SupportedCapabilities)
 
 	return CompatibilityReport{
 		Compatible:      len(failed) == 0,

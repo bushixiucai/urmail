@@ -58,11 +58,6 @@ const DEFAULT_SNAPSHOT: PreviewFrameSnapshot = {
       compose: "dock",
       topbar: "standalone",
     },
-    extension_layout: {
-      mail_accounts_style: "tree",
-      ai_panel_position: "sidebar",
-      banner_style: "inline",
-    },
   },
 };
 
@@ -229,10 +224,10 @@ export function PreviewFramePage() {
   const activeTokens =
     snapshot.colorMode === "dark" ? mergedTokens.dark : mergedTokens.light;
   const ctaForeground =
-    (typeof activeTokens["--vellum-cta-foreground"] === "string" &&
-      activeTokens["--vellum-cta-foreground"].trim()) ||
+    (typeof activeTokens["--um-cta-foreground"] === "string" &&
+      activeTokens["--um-cta-foreground"].trim()) ||
     getContrastForeground(activeTokens["--brand-primary"]) ||
-    "var(--vellum-cta-foreground)";
+    "var(--um-cta-foreground)";
 
   const locale = i18n?.language || "zh-CN";
   const sample = useMemo(() => getPreviewSampleData(locale), [locale]);
@@ -264,8 +259,8 @@ export function PreviewFramePage() {
       data-testid="preview-frame-view-tabs"
       className="fixed bottom-3 right-3 z-20 flex flex-wrap max-w-[92vw] items-center gap-1 rounded-full border px-1.5 py-1 shadow-md backdrop-blur-sm"
       style={{
-        backgroundColor: "var(--vellum-surface)",
-        borderColor: "var(--vellum-border)",
+        backgroundColor: "var(--um-surface)",
+        borderColor: "var(--um-border)",
       }}
     >
       {(
@@ -343,7 +338,7 @@ export function PreviewFramePage() {
               backgroundColor: isCurrent
                 ? "var(--brand-primary)"
                 : "transparent",
-              color: isCurrent ? ctaForeground : "var(--vellum-ink-secondary)",
+              color: isCurrent ? ctaForeground : "var(--um-ink-secondary)",
             }}
           >
             <Icon className="h-3 w-3" />
@@ -364,10 +359,7 @@ export function PreviewFramePage() {
       sample.loginDefaultTagline;
 
     const bgStyle: React.CSSProperties = { fontFamily };
-    if (
-      loginBg?.type === "solid" &&
-      isSafeCssColorOrGradient(loginBg.value)
-    ) {
+    if (loginBg?.type === "solid" && isSafeCssColorOrGradient(loginBg.value)) {
       bgStyle.backgroundColor = loginBg.value.trim();
     } else if (
       loginBg?.type === "gradient" &&
@@ -395,10 +387,10 @@ export function PreviewFramePage() {
         style={bgStyle}
       >
         <div
-          className="w-full max-w-sm border bg-[var(--vellum-surface)] p-6 shadow-sm"
+          className="w-full max-w-sm border bg-[var(--um-surface)] p-6 shadow-sm"
           style={{
             borderRadius: radiusCss,
-            borderColor: "var(--vellum-border)",
+            borderColor: "var(--um-border)",
           }}
         >
           <div className="mb-6 flex flex-col items-center text-center gap-2">
@@ -421,9 +413,7 @@ export function PreviewFramePage() {
               </div>
             )}
             <h1 className="text-lg font-semibold tracking-tight">{siteName}</h1>
-            <p className="text-xs text-[var(--vellum-ink-secondary)]">
-              {tagline}
-            </p>
+            <p className="text-xs text-[var(--um-ink-secondary)]">{tagline}</p>
           </div>
 
           <div className="space-y-3">
@@ -438,7 +428,7 @@ export function PreviewFramePage() {
                 className="w-full border bg-transparent px-3 py-2 text-xs outline-none"
                 style={{
                   borderRadius: radiusCss,
-                  borderColor: "var(--vellum-border)",
+                  borderColor: "var(--um-border)",
                 }}
               />
             </div>
@@ -453,7 +443,7 @@ export function PreviewFramePage() {
                 className="w-full border bg-transparent px-3 py-2 text-xs outline-none"
                 style={{
                   borderRadius: radiusCss,
-                  borderColor: "var(--vellum-border)",
+                  borderColor: "var(--um-border)",
                 }}
               />
             </div>
@@ -488,15 +478,6 @@ export function PreviewFramePage() {
       data-layout-topbar={topbarMode}
       data-radius={radiusPreset}
       data-font-stack={fontStackPreset}
-      data-ext-mail-accounts={
-        snapshot.options.extension_layout?.mail_accounts_style ?? "tree"
-      }
-      data-ext-ai-panel={
-        snapshot.options.extension_layout?.ai_panel_position ?? "sidebar"
-      }
-      data-ext-banner-style={
-        snapshot.options.extension_layout?.banner_style ?? "inline"
-      }
       className={`webmail-vellum-root min-h-screen flex flex-col ${containerWidthClass}`}
       style={{ fontFamily }}
     >
@@ -504,8 +485,8 @@ export function PreviewFramePage() {
         <header
           className="flex h-12 shrink-0 items-center justify-between border-b px-4"
           style={{
-            borderColor: "var(--vellum-border)",
-            backgroundColor: "var(--vellum-surface)",
+            borderColor: "var(--um-border)",
+            backgroundColor: "var(--um-surface)",
           }}
         >
           <div className="flex items-center gap-2.5">
@@ -531,7 +512,7 @@ export function PreviewFramePage() {
           </div>
           {!isMobile && (
             <div
-              className="flex w-64 items-center gap-2 border px-2.5 py-1 text-xs text-[var(--vellum-ink-secondary)]"
+              className="flex w-64 items-center gap-2 border px-2.5 py-1 text-xs text-[var(--um-ink-secondary)]"
               style={{ borderRadius: radiusCss }}
             >
               <Search className="h-3.5 w-3.5 shrink-0" />
@@ -556,11 +537,13 @@ export function PreviewFramePage() {
           <aside
             data-testid="preview-workspace-rail"
             className={`shrink-0 border-r flex flex-col gap-2 py-3 px-2 ${
-              sidebarMode === "floating" ? "m-2 rounded-lg border shadow-sm" : ""
+              sidebarMode === "floating"
+                ? "m-2 rounded-lg border shadow-sm"
+                : ""
             } w-14 items-center`}
             style={{
-              borderColor: "var(--vellum-border)",
-              backgroundColor: "var(--vellum-surface-muted)",
+              borderColor: "var(--um-border)",
+              backgroundColor: "var(--um-surface-muted)",
               borderRadius: sidebarMode === "floating" ? radiusCss : undefined,
             }}
           >
@@ -650,11 +633,11 @@ export function PreviewFramePage() {
                   style={{
                     borderRadius: radiusCss,
                     backgroundColor: isCurrent
-                      ? "var(--vellum-brand-soft)"
+                      ? "var(--um-brand-soft)"
                       : "transparent",
                     color: isCurrent
                       ? "var(--brand-primary)"
-                      : "var(--vellum-ink-secondary)",
+                      : "var(--um-ink-secondary)",
                   }}
                 >
                   <Icon className="h-4 w-4 shrink-0" />
@@ -681,9 +664,10 @@ export function PreviewFramePage() {
                     : "w-44"
               }`}
               style={{
-                borderColor: "var(--vellum-border)",
-                backgroundColor: "var(--vellum-surface-muted)",
-                borderRadius: sidebarMode === "floating" ? radiusCss : undefined,
+                borderColor: "var(--um-border)",
+                backgroundColor: "var(--um-surface-muted)",
+                borderRadius:
+                  sidebarMode === "floating" ? radiusCss : undefined,
               }}
             >
               <button
@@ -717,7 +701,7 @@ export function PreviewFramePage() {
                       style={{
                         borderRadius: radiusCss,
                         backgroundColor: active
-                          ? "var(--vellum-brand-soft)"
+                          ? "var(--um-brand-soft)"
                           : "transparent",
                         color: active ? "var(--brand-primary)" : "inherit",
                       }}
@@ -755,8 +739,8 @@ export function PreviewFramePage() {
                 className="border p-4 flex flex-wrap items-center justify-between gap-3"
                 style={{
                   borderRadius: radiusCss,
-                  borderColor: "var(--vellum-border)",
-                  backgroundColor: "var(--vellum-surface)",
+                  borderColor: "var(--um-border)",
+                  backgroundColor: "var(--um-surface)",
                 }}
               >
                 <div>
@@ -766,7 +750,7 @@ export function PreviewFramePage() {
                       site: siteName,
                     })}
                   </h2>
-                  <p className="text-xs text-[var(--vellum-ink-secondary)] mt-1">
+                  <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
                     {t("appearance.customizer.preview_home_summary", {
                       defaultValue: "今日有 3 封未读邮件与 2 项待处理日程。",
                     })}
@@ -819,11 +803,11 @@ export function PreviewFramePage() {
                     className="border p-3 text-left transition-colors hover:opacity-90 cursor-pointer"
                     style={{
                       borderRadius: radiusCss,
-                      borderColor: "var(--vellum-border)",
-                      backgroundColor: "var(--vellum-surface)",
+                      borderColor: "var(--um-border)",
+                      backgroundColor: "var(--um-surface)",
                     }}
                   >
-                    <div className="text-xs text-[var(--vellum-ink-secondary)]">
+                    <div className="text-xs text-[var(--um-ink-secondary)]">
                       {widget.label}
                     </div>
                     <div
@@ -843,12 +827,15 @@ export function PreviewFramePage() {
                   className="border divide-y"
                   style={{
                     borderRadius: radiusCss,
-                    borderColor: "var(--vellum-border)",
-                    backgroundColor: "var(--vellum-surface)",
+                    borderColor: "var(--um-border)",
+                    backgroundColor: "var(--um-surface)",
                   }}
                 >
                   <div className="px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5">
-                    <Mail className="h-3.5 w-3.5" style={{ color: "var(--brand-primary)" }} />
+                    <Mail
+                      className="h-3.5 w-3.5"
+                      style={{ color: "var(--brand-primary)" }}
+                    />
                     <span>
                       {t("appearance.customizer.preview_widget_recent_mail", {
                         defaultValue: "最新邮件",
@@ -864,11 +851,11 @@ export function PreviewFramePage() {
                         <div className="font-medium truncate">
                           {email.subject}
                         </div>
-                        <div className="text-[11px] text-[var(--vellum-ink-secondary)] truncate">
+                        <div className="text-[11px] text-[var(--um-ink-secondary)] truncate">
                           {email.senderName} · {email.snippet}
                         </div>
                       </div>
-                      <span className="text-[11px] shrink-0 text-[var(--vellum-ink-secondary)]">
+                      <span className="text-[11px] shrink-0 text-[var(--um-ink-secondary)]">
                         {email.time}
                       </span>
                     </div>
@@ -879,12 +866,15 @@ export function PreviewFramePage() {
                   className="border divide-y"
                   style={{
                     borderRadius: radiusCss,
-                    borderColor: "var(--vellum-border)",
-                    backgroundColor: "var(--vellum-surface)",
+                    borderColor: "var(--um-border)",
+                    backgroundColor: "var(--um-surface)",
                   }}
                 >
                   <div className="px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5">
-                    <Calendar className="h-3.5 w-3.5" style={{ color: "var(--brand-primary)" }} />
+                    <Calendar
+                      className="h-3.5 w-3.5"
+                      style={{ color: "var(--brand-primary)" }}
+                    />
                     <span>
                       {t("appearance.customizer.preview_widget_upcoming", {
                         defaultValue: "即将开始",
@@ -919,7 +909,7 @@ export function PreviewFramePage() {
                         className="text-[11px] font-mono px-1.5 py-0.5"
                         style={{
                           borderRadius: radiusCss,
-                          backgroundColor: "var(--vellum-brand-soft)",
+                          backgroundColor: "var(--um-brand-soft)",
                           color: "var(--brand-primary)",
                         }}
                       >
@@ -940,7 +930,7 @@ export function PreviewFramePage() {
                       defaultValue: "2026 年 12 月",
                     })}
                   </h2>
-                  <p className="text-xs text-[var(--vellum-ink-secondary)]">
+                  <p className="text-xs text-[var(--um-ink-secondary)]">
                     {t("appearance.customizer.preview_calendar_subheading", {
                       defaultValue: "团队日程与会议室安排",
                     })}
@@ -967,15 +957,15 @@ export function PreviewFramePage() {
                 className="border overflow-hidden"
                 style={{
                   borderRadius: radiusCss,
-                  borderColor: "var(--vellum-border)",
-                  backgroundColor: "var(--vellum-surface)",
+                  borderColor: "var(--um-border)",
+                  backgroundColor: "var(--um-surface)",
                 }}
               >
                 <div
-                  className="grid grid-cols-7 border-b text-[11px] font-medium text-center py-2 text-[var(--vellum-ink-secondary)]"
+                  className="grid grid-cols-7 border-b text-[11px] font-medium text-center py-2 text-[var(--um-ink-secondary)]"
                   style={{
-                    borderColor: "var(--vellum-border)",
-                    backgroundColor: "var(--vellum-surface-muted)",
+                    borderColor: "var(--um-border)",
+                    backgroundColor: "var(--um-surface-muted)",
                   }}
                 >
                   {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(
@@ -993,7 +983,7 @@ export function PreviewFramePage() {
                       <div
                         key={day}
                         className="min-h-[76px] p-1.5 text-xs flex flex-col gap-1"
-                        style={{ borderColor: "var(--vellum-border)" }}
+                        style={{ borderColor: "var(--um-border)" }}
                       >
                         <span
                           className="inline-flex h-5 w-5 items-center justify-center text-[11px] font-medium"
@@ -1012,7 +1002,7 @@ export function PreviewFramePage() {
                             className="px-1.5 py-0.5 text-[10px] font-medium truncate"
                             style={{
                               borderRadius: radiusCss,
-                              backgroundColor: "var(--vellum-brand-soft)",
+                              backgroundColor: "var(--um-brand-soft)",
                               color: "var(--brand-primary)",
                             }}
                           >
@@ -1046,7 +1036,7 @@ export function PreviewFramePage() {
                       defaultValue: "我的任务",
                     })}
                   </h2>
-                  <p className="text-xs text-[var(--vellum-ink-secondary)]">
+                  <p className="text-xs text-[var(--um-ink-secondary)]">
                     {t("appearance.customizer.preview_tasks_subheading", {
                       defaultValue: "按优先级与截止时间跟踪团队待办",
                     })}
@@ -1073,8 +1063,8 @@ export function PreviewFramePage() {
                 className="border divide-y"
                 style={{
                   borderRadius: radiusCss,
-                  borderColor: "var(--vellum-border)",
-                  backgroundColor: "var(--vellum-surface)",
+                  borderColor: "var(--um-border)",
+                  backgroundColor: "var(--um-surface)",
                 }}
               >
                 {[
@@ -1129,7 +1119,7 @@ export function PreviewFramePage() {
                         });
                       }}
                       className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left text-xs cursor-pointer"
-                      style={{ borderColor: "var(--vellum-border)" }}
+                      style={{ borderColor: "var(--um-border)" }}
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <span
@@ -1138,7 +1128,7 @@ export function PreviewFramePage() {
                             borderRadius: radiusCss,
                             borderColor: done
                               ? "var(--brand-primary)"
-                              : "var(--vellum-border)",
+                              : "var(--um-border)",
                             backgroundColor: done
                               ? "var(--brand-primary)"
                               : "transparent",
@@ -1150,7 +1140,7 @@ export function PreviewFramePage() {
                         <span
                           className={`truncate font-medium ${
                             done
-                              ? "line-through text-[var(--vellum-ink-secondary)]"
+                              ? "line-through text-[var(--um-ink-secondary)]"
                               : ""
                           }`}
                         >
@@ -1162,13 +1152,13 @@ export function PreviewFramePage() {
                           className="px-1.5 py-0.5 text-[10px] font-medium"
                           style={{
                             borderRadius: radiusCss,
-                            backgroundColor: "var(--vellum-brand-soft)",
+                            backgroundColor: "var(--um-brand-soft)",
                             color: "var(--brand-primary)",
                           }}
                         >
                           {task.priority}
                         </span>
-                        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--vellum-ink-secondary)]">
+                        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--um-ink-secondary)]">
                           <Clock className="h-3 w-3" />
                           {task.due}
                         </span>
@@ -1185,8 +1175,8 @@ export function PreviewFramePage() {
                   isMobile ? "col-span-1" : "col-span-4 border-r"
                 } overflow-y-auto divide-y`}
                 style={{
-                  borderColor: "var(--vellum-border)",
-                  backgroundColor: "var(--vellum-surface)",
+                  borderColor: "var(--um-border)",
+                  backgroundColor: "var(--um-surface)",
                 }}
               >
                 {[
@@ -1197,7 +1187,7 @@ export function PreviewFramePage() {
                     updated: "10:15",
                     body: t("appearance.customizer.preview_note_1_body", {
                       defaultValue:
-                        "# 工作台视觉规范\n\n- 主色 Token：`--brand-primary`\n- 纸面背景：`--vellum-surface`\n- 圆角支持 Sharp / Standard / Rounded 三档切换。",
+                        "# 工作台视觉规范\n\n- 主色 Token：`--brand-primary`\n- 纸面背景：`--um-surface`\n- 圆角支持 Sharp / Standard / Rounded 三档切换。",
                     }),
                   },
                   {
@@ -1223,7 +1213,7 @@ export function PreviewFramePage() {
                           ? "3px solid var(--brand-primary)"
                           : undefined,
                         backgroundColor: selected
-                          ? "var(--vellum-brand-soft)"
+                          ? "var(--um-brand-soft)"
                           : "transparent",
                       }}
                     >
@@ -1232,11 +1222,11 @@ export function PreviewFramePage() {
                           <StickyNote className="h-3.5 w-3.5 shrink-0" />
                           <span className="truncate">{note.title}</span>
                         </span>
-                        <span className="text-[11px] text-[var(--vellum-ink-secondary)] shrink-0">
+                        <span className="text-[11px] text-[var(--um-ink-secondary)] shrink-0">
                           {note.updated}
                         </span>
                       </div>
-                      <p className="text-[11px] text-[var(--vellum-ink-secondary)] line-clamp-2 mt-1">
+                      <p className="text-[11px] text-[var(--um-ink-secondary)] line-clamp-2 mt-1">
                         {note.body.replace(/[#\n]/g, " ")}
                       </p>
                     </button>
@@ -1246,7 +1236,7 @@ export function PreviewFramePage() {
               {!isMobile && (
                 <main
                   className="col-span-8 p-5 overflow-y-auto"
-                  style={{ backgroundColor: "var(--vellum-surface)" }}
+                  style={{ backgroundColor: "var(--um-surface)" }}
                 >
                   {(() => {
                     const notes = [
@@ -1257,7 +1247,7 @@ export function PreviewFramePage() {
                         updated: "10:15",
                         body: t("appearance.customizer.preview_note_1_body", {
                           defaultValue:
-                            "# 工作台视觉规范\n\n- 主色 Token：`--brand-primary`\n- 纸面背景：`--vellum-surface`\n- 圆角支持 Sharp / Standard / Rounded 三档切换。",
+                            "# 工作台视觉规范\n\n- 主色 Token：`--brand-primary`\n- 纸面背景：`--um-surface`\n- 圆角支持 Sharp / Standard / Rounded 三档切换。",
                         }),
                       },
                       {
@@ -1276,16 +1266,16 @@ export function PreviewFramePage() {
                       <article className="space-y-3">
                         <div
                           className="border-b pb-2 flex items-center justify-between"
-                          style={{ borderColor: "var(--vellum-border)" }}
+                          style={{ borderColor: "var(--um-border)" }}
                         >
                           <h2 className="text-base font-semibold">
                             {activeNote.title}
                           </h2>
-                          <span className="text-xs text-[var(--vellum-ink-secondary)]">
+                          <span className="text-xs text-[var(--um-ink-secondary)]">
                             {activeNote.updated}
                           </span>
                         </div>
-                        <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-[var(--vellum-ink-secondary)]">
+                        <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-[var(--um-ink-secondary)]">
                           {activeNote.body}
                         </pre>
                       </article>
@@ -1301,8 +1291,8 @@ export function PreviewFramePage() {
                   isMobile ? "col-span-1" : "col-span-5 border-r"
                 } overflow-y-auto divide-y`}
                 style={{
-                  borderColor: "var(--vellum-border)",
-                  backgroundColor: "var(--vellum-surface)",
+                  borderColor: "var(--um-border)",
+                  backgroundColor: "var(--um-surface)",
                 }}
               >
                 {[
@@ -1355,7 +1345,7 @@ export function PreviewFramePage() {
                           ? "3px solid var(--brand-primary)"
                           : undefined,
                         backgroundColor: selected
-                          ? "var(--vellum-brand-soft)"
+                          ? "var(--um-brand-soft)"
                           : "transparent",
                       }}
                     >
@@ -1372,7 +1362,7 @@ export function PreviewFramePage() {
                         <div className="font-semibold truncate">
                           {contact.name}
                         </div>
-                        <div className="text-[11px] text-[var(--vellum-ink-secondary)] truncate">
+                        <div className="text-[11px] text-[var(--um-ink-secondary)] truncate">
                           {contact.email}
                         </div>
                       </div>
@@ -1383,45 +1373,72 @@ export function PreviewFramePage() {
               {!isMobile && (
                 <main
                   className="col-span-7 p-5 overflow-y-auto"
-                  style={{ backgroundColor: "var(--vellum-surface)" }}
+                  style={{ backgroundColor: "var(--um-surface)" }}
                 >
                   {(() => {
                     const contacts = [
                       {
-                        name: t("appearance.customizer.preview_contact_1_name", {
-                          defaultValue: "林晓 (Claire Lin)",
-                        }),
+                        name: t(
+                          "appearance.customizer.preview_contact_1_name",
+                          {
+                            defaultValue: "林晓 (Claire Lin)",
+                          },
+                        ),
                         email: "linxiao@example.cn",
-                        role: t("appearance.customizer.preview_contact_1_role", {
-                          defaultValue: "产品设计负责人",
-                        }),
-                        dept: t("appearance.customizer.preview_contact_1_dept", {
-                          defaultValue: "设计体验部",
-                        }),
+                        role: t(
+                          "appearance.customizer.preview_contact_1_role",
+                          {
+                            defaultValue: "产品设计负责人",
+                          },
+                        ),
+                        dept: t(
+                          "appearance.customizer.preview_contact_1_dept",
+                          {
+                            defaultValue: "设计体验部",
+                          },
+                        ),
                       },
                       {
-                        name: t("appearance.customizer.preview_contact_2_name", {
-                          defaultValue: "陈默 (Mo Chen)",
-                        }),
+                        name: t(
+                          "appearance.customizer.preview_contact_2_name",
+                          {
+                            defaultValue: "陈默 (Mo Chen)",
+                          },
+                        ),
                         email: "chenmo@example.cn",
-                        role: t("appearance.customizer.preview_contact_2_role", {
-                          defaultValue: "平台架构师",
-                        }),
-                        dept: t("appearance.customizer.preview_contact_2_dept", {
-                          defaultValue: "基础设施部",
-                        }),
+                        role: t(
+                          "appearance.customizer.preview_contact_2_role",
+                          {
+                            defaultValue: "平台架构师",
+                          },
+                        ),
+                        dept: t(
+                          "appearance.customizer.preview_contact_2_dept",
+                          {
+                            defaultValue: "基础设施部",
+                          },
+                        ),
                       },
                       {
-                        name: t("appearance.customizer.preview_contact_3_name", {
-                          defaultValue: "安全审计组",
-                        }),
+                        name: t(
+                          "appearance.customizer.preview_contact_3_name",
+                          {
+                            defaultValue: "安全审计组",
+                          },
+                        ),
                         email: "security@example.cn",
-                        role: t("appearance.customizer.preview_contact_3_role", {
-                          defaultValue: "安全与合规",
-                        }),
-                        dept: t("appearance.customizer.preview_contact_3_dept", {
-                          defaultValue: "安全中心",
-                        }),
+                        role: t(
+                          "appearance.customizer.preview_contact_3_role",
+                          {
+                            defaultValue: "安全与合规",
+                          },
+                        ),
+                        dept: t(
+                          "appearance.customizer.preview_contact_3_dept",
+                          {
+                            defaultValue: "安全中心",
+                          },
+                        ),
                       },
                     ];
                     const c = contacts[selectedContactIdx] ?? contacts[0];
@@ -1430,7 +1447,7 @@ export function PreviewFramePage() {
                         className="border p-5 space-y-4"
                         style={{
                           borderRadius: radiusCss,
-                          borderColor: "var(--vellum-border)",
+                          borderColor: "var(--um-border)",
                         }}
                       >
                         <div className="flex items-center gap-3">
@@ -1444,23 +1461,31 @@ export function PreviewFramePage() {
                             {c.name.slice(0, 1).toUpperCase()}
                           </div>
                           <div>
-                            <h2 className="text-base font-semibold">{c.name}</h2>
-                            <p className="text-xs text-[var(--vellum-ink-secondary)]">
+                            <h2 className="text-base font-semibold">
+                              {c.name}
+                            </h2>
+                            <p className="text-xs text-[var(--um-ink-secondary)]">
                               {c.role} · {c.dept}
                             </p>
                           </div>
                         </div>
-                        <dl className="grid grid-cols-2 gap-3 text-xs pt-2 border-t" style={{ borderColor: "var(--vellum-border)" }}>
+                        <dl
+                          className="grid grid-cols-2 gap-3 text-xs pt-2 border-t"
+                          style={{ borderColor: "var(--um-border)" }}
+                        >
                           <div>
-                            <dt className="text-[var(--vellum-ink-secondary)]">
-                              {t("appearance.customizer.preview_contact_email", {
-                                defaultValue: "邮箱",
-                              })}
+                            <dt className="text-[var(--um-ink-secondary)]">
+                              {t(
+                                "appearance.customizer.preview_contact_email",
+                                {
+                                  defaultValue: "邮箱",
+                                },
+                              )}
                             </dt>
                             <dd className="font-mono mt-0.5">{c.email}</dd>
                           </div>
                           <div>
-                            <dt className="text-[var(--vellum-ink-secondary)]">
+                            <dt className="text-[var(--um-ink-secondary)]">
                               {t("appearance.customizer.preview_contact_dept", {
                                 defaultValue: "部门",
                               })}
@@ -1485,44 +1510,44 @@ export function PreviewFramePage() {
               }`}
               style={{
                 borderRadius: radiusCss,
-                borderColor: "var(--vellum-border)",
-                backgroundColor: "var(--vellum-surface)",
+                borderColor: "var(--um-border)",
+                backgroundColor: "var(--um-surface)",
               }}
             >
               <div
                 className="px-4 py-2.5 border-b flex items-center justify-between text-xs font-semibold"
                 style={{
-                  borderColor: "var(--vellum-border)",
-                  backgroundColor: "var(--vellum-surface-muted)",
+                  borderColor: "var(--um-border)",
+                  backgroundColor: "var(--um-surface-muted)",
                 }}
               >
                 <span>{sample.composeLabel}</span>
-                <span className="text-[11px] font-normal text-[var(--vellum-ink-secondary)]">
+                <span className="text-[11px] font-normal text-[var(--um-ink-secondary)]">
                   {composeMode}
                 </span>
               </div>
               <div className="p-4 space-y-3 text-xs">
                 <div
                   className="border-b pb-2 flex items-center gap-2"
-                  style={{ borderColor: "var(--vellum-border)" }}
+                  style={{ borderColor: "var(--um-border)" }}
                 >
-                  <span className="text-[var(--vellum-ink-secondary)] w-12">
+                  <span className="text-[var(--um-ink-secondary)] w-12">
                     To:
                   </span>
                   <span>team@example.com</span>
                 </div>
                 <div
                   className="border-b pb-2 flex items-center gap-2"
-                  style={{ borderColor: "var(--vellum-border)" }}
+                  style={{ borderColor: "var(--um-border)" }}
                 >
-                  <span className="text-[var(--vellum-ink-secondary)] w-12">
+                  <span className="text-[var(--um-ink-secondary)] w-12">
                     Subject:
                   </span>
                   <span className="font-medium">
                     {sample.emails[0]?.subject}
                   </span>
                 </div>
-                <p className="min-h-[140px] text-[var(--vellum-ink-secondary)] leading-relaxed">
+                <p className="min-h-[140px] text-[var(--um-ink-secondary)] leading-relaxed">
                   {sample.emails[0]?.bodyParagraphs[0]}
                 </p>
                 <div className="flex justify-end">
@@ -1546,7 +1571,7 @@ export function PreviewFramePage() {
                 className={`${
                   isMobile ? "col-span-1" : "col-span-5 border-r"
                 } overflow-y-auto ${listRowMode === "card" ? "p-2 space-y-1.5" : "divide-y"}`}
-                style={{ borderColor: "var(--vellum-border)" }}
+                style={{ borderColor: "var(--um-border)" }}
               >
                 {sample.emails.map((email) => {
                   const selected = email.id === selectedEmail.id;
@@ -1565,13 +1590,13 @@ export function PreviewFramePage() {
                       style={{
                         borderRadius:
                           listRowMode === "card" ? radiusCss : undefined,
-                        borderColor: "var(--vellum-border)",
+                        borderColor: "var(--um-border)",
                         borderLeft: selected
                           ? "3px solid var(--brand-primary)"
                           : undefined,
                         backgroundColor: selected
-                          ? "var(--vellum-brand-soft)"
-                          : "var(--vellum-surface)",
+                          ? "var(--um-brand-soft)"
+                          : "var(--um-surface)",
                       }}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -1592,7 +1617,7 @@ export function PreviewFramePage() {
                             {email.senderName}
                           </span>
                         </div>
-                        <span className="text-[11px] shrink-0 text-[var(--vellum-ink-secondary)]">
+                        <span className="text-[11px] shrink-0 text-[var(--um-ink-secondary)]">
                           {email.time}
                         </span>
                       </div>
@@ -1604,7 +1629,7 @@ export function PreviewFramePage() {
                         {email.subject}
                       </div>
                       {listRowMode !== "compact" && (
-                        <div className="text-[11px] text-[var(--vellum-ink-secondary)] line-clamp-1 mt-0.5">
+                        <div className="text-[11px] text-[var(--um-ink-secondary)] line-clamp-1 mt-0.5">
                           {email.snippet}
                         </div>
                       )}
@@ -1621,8 +1646,8 @@ export function PreviewFramePage() {
                   style={{
                     backgroundColor:
                       readingPaneMode === "card"
-                        ? "var(--vellum-surface-muted)"
-                        : "var(--vellum-surface)",
+                        ? "var(--um-surface-muted)"
+                        : "var(--um-surface)",
                   }}
                 >
                   <article
@@ -1633,8 +1658,8 @@ export function PreviewFramePage() {
                       readingPaneMode === "card"
                         ? {
                             borderRadius: radiusCss,
-                            borderColor: "var(--vellum-border)",
-                            backgroundColor: "var(--vellum-surface)",
+                            borderColor: "var(--um-border)",
+                            backgroundColor: "var(--um-surface)",
                           }
                         : undefined
                     }
@@ -1643,8 +1668,8 @@ export function PreviewFramePage() {
                       {selectedEmail.subject}
                     </h2>
                     <div
-                      className="mt-2 flex items-center justify-between text-xs text-[var(--vellum-ink-secondary)] border-b pb-3"
-                      style={{ borderColor: "var(--vellum-border)" }}
+                      className="mt-2 flex items-center justify-between text-xs text-[var(--um-ink-secondary)] border-b pb-3"
+                      style={{ borderColor: "var(--um-border)" }}
                     >
                       <span>
                         {selectedEmail.senderName} &lt;

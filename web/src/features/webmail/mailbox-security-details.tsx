@@ -115,7 +115,7 @@ export function MailboxSecurityDetails({
         <div
           id={id}
           data-testid="security-details-popover"
-          className="absolute left-0 top-full mt-1.5 z-30 w-72 max-w-[calc(100vw-2rem)] space-y-1 rounded-lg border border-[var(--vellum-border,var(--border))] bg-[var(--vellum-surface,var(--background))] p-2.5 text-muted-foreground shadow-lg break-words"
+          className="absolute left-0 top-full mt-1.5 z-30 w-72 max-w-[calc(100vw-2rem)] space-y-1 rounded-lg border border-[var(--um-border,var(--border))] bg-[var(--um-surface,var(--background))] p-2.5 text-muted-foreground shadow-lg break-words"
         >
           {record && (
             <div>

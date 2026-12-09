@@ -44,10 +44,7 @@ import {
 } from "./webmail-folder-context-menu";
 import { isHiddenInternalFolder, sameMailbox } from "../lib/folder-names";
 import { MAILBOX_DRAG_TYPE } from "./webmail-message-list";
-import {
-  ExternalMailAccountsNav,
-  type ExternalAccountBundle,
-} from "./external-mail-accounts-nav";
+import { Region } from "@urmail/ui";
 import {
   UNIFIED_INBOX_VIEW,
   type WebmailMailSourceContribution,
@@ -115,7 +112,6 @@ interface WebmailNavigationRailProps {
   onDeleteLabel?: (id: number) => Promise<void> | void;
   mailSources?: WebmailMailSourceContribution[];
   extMailAccountsStyle?: string;
-  onExternalAccountsLoaded?: (bundles: ExternalAccountBundle[]) => void;
 }
 
 const SYSTEM: Array<{
@@ -204,7 +200,6 @@ export function WebmailNavigationRail({
   onDeleteLabel,
   mailSources,
   extMailAccountsStyle,
-  onExternalAccountsLoaded,
 }: WebmailNavigationRailProps) {
   const { t } = useTranslation();
   const [labelFormOpen, setLabelFormOpen] = useState(false);
@@ -314,8 +309,8 @@ export function WebmailNavigationRail({
       hasMenu && !isCollapsed ? "group-hover:pr-7 group-focus-within:pr-7" : ""
     } ${
       active
-        ? "bg-[var(--vellum-row-selected)] text-[var(--vellum-ink)] font-semibold"
-        : "font-normal text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+        ? "bg-[var(--um-row-selected)] text-[var(--um-ink)] font-semibold"
+        : "font-normal text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
     }`;
 
   const folderMenuHandlers = (
@@ -360,7 +355,7 @@ export function WebmailNavigationRail({
         size="icon"
         aria-haspopup="menu"
         aria-label={t("webmail_next.folder_menu_label", { folder: name })}
-        className="absolute right-1.5 top-1/2 -translate-y-1/2 h-5 w-5 shrink-0 rounded p-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-[var(--vellum-row-active)]"
+        className="absolute right-1.5 top-1/2 -translate-y-1/2 h-5 w-5 shrink-0 rounded p-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-[var(--um-row-active)]"
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
           setFolderMenu({
@@ -445,17 +440,20 @@ export function WebmailNavigationRail({
       <aside
         data-testid="webmail-navigation-rail"
         data-collapsed={isCollapsed ? "true" : "false"}
-        className={`vellum-sidebar border-r border-[var(--vellum-border)] bg-[var(--vellum-ground)] flex flex-col justify-between transition-all duration-200 shrink-0 select-none ${
+        className={`vellum-sidebar border-r border-[var(--um-border)] bg-[var(--um-ground)] flex flex-col justify-between transition-all duration-200 shrink-0 select-none ${
           isCollapsed ? "w-16 items-center" : "w-56"
         }`}
       >
         <div className="p-3 pb-0 w-full shrink-0">
-          <CollapsedTooltip enabled={isCollapsed} label={t("webmail_next.compose")}>
+          <CollapsedTooltip
+            enabled={isCollapsed}
+            label={t("webmail_next.compose")}
+          >
             <Button
               data-testid="webmail-compose-button"
               type="button"
               onClick={onCompose}
-              className={`w-full flex items-center justify-center gap-2 bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] font-medium rounded-lg hover:brightness-105 active:brightness-95 transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:outline-offset-2 ${
+              className={`w-full flex items-center justify-center gap-2 bg-[var(--um-cta)] hover:bg-[var(--um-cta)] text-[var(--um-cta-foreground)] font-medium rounded-lg hover:brightness-105 active:brightness-95 transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:outline-offset-2 ${
                 isCollapsed ? "h-10 px-0" : "h-10 px-4"
               }`}
               aria-label={t("webmail_next.compose")}
@@ -471,356 +469,308 @@ export function WebmailNavigationRail({
           </CollapsedTooltip>
         </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-3 w-full">
-        <nav className="mt-4 space-y-0.5 w-full">
-          {mailSources &&
-            mailSources.length > 0 &&
-            mailSourceMeta.supportsUnifiedInbox && (
-              <div className="group relative flex items-center">
-                <CollapsedTooltip
-                  enabled={isCollapsed}
-                  label={unifiedInboxLabel}
-                >
-                  <Button
-                    data-testid="ext-unified-inbox-btn"
-                    type="button"
-                    variant="ghost"
-                    onClick={() => onSelectFolder(UNIFIED_INBOX_VIEW)}
-                    aria-current={
-                      activeFolder === UNIFIED_INBOX_VIEW ? "page" : undefined
-                    }
-                    className={itemClass(
-                      activeFolder === UNIFIED_INBOX_VIEW,
-                      false,
-                    )}
-                    title={unifiedInboxLabel}
+        <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-3 w-full">
+          <nav className="mt-4 space-y-0.5 w-full">
+            {mailSources &&
+              mailSources.length > 0 &&
+              mailSourceMeta.supportsUnifiedInbox && (
+                <div className="group relative flex items-center">
+                  <CollapsedTooltip
+                    enabled={isCollapsed}
+                    label={unifiedInboxLabel}
                   >
-                    <Layers className="w-4 h-4 shrink-0" />
-                    {!isCollapsed && (
-                      <span className="truncate">{unifiedInboxLabel}</span>
-                    )}
-                  </Button>
-                </CollapsedTooltip>
-              </div>
-            )}
-          {resolved.map((item) => {
-            const folder = item.folder;
-            if (!folder) return null;
-            const Icon = item.icon;
-            const isActive = sameMailbox(activeFolder, folder.name_enc);
-            const isInbox = item.flag === "\\Inbox";
-            const unread = folder.unseen ?? (isInbox ? inboxUnread : 0);
-            const hasMenu = !isCollapsed && Boolean(onFolderAction);
-            const systemLabel = `${t(item.labelKey)}${unread > 0 ? ` (${unread})` : ""}`;
-            return (
-              <div
-                className="group relative flex items-center"
-                key={item.testId}
-              >
-                <CollapsedTooltip enabled={isCollapsed} label={systemLabel}>
-                  <Button
-                    data-testid={`nav-folder-${item.testId}`}
-                    type="button"
-                    variant="ghost"
-                    onClick={() => onSelectFolder(folder.name_enc)}
-                    aria-current={isActive ? "page" : undefined}
-                    className={itemClass(isActive, hasMenu)}
-                    style={
-                      dropTargetEnc === folder.name_enc
-                        ? { backgroundColor: "var(--vellum-row-active)" }
-                        : undefined
-                    }
-                    title={t(item.labelKey)}
-                    {...folderMenuHandlers(
-                      folder,
-                      t(item.labelKey),
-                      true,
-                      item.flag === "\\Trash",
-                    )}
-                    {...dropHandlers(folder.name_enc)}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    {!isCollapsed && (
-                      <div className="flex-1 flex items-center justify-between overflow-hidden">
-                        <span className="truncate">{t(item.labelKey)}</span>
-                        {unread > 0 && (
-                          <span
-                            data-testid={
-                              isInbox
-                                ? "inbox-unread-badge"
-                                : "folder-unread-badge"
-                            }
-                            className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] font-bold tabular-nums leading-none"
-                          >
-                            {unread}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </Button>
-                </CollapsedTooltip>
-                {moreFolderActions(
-                  folder,
-                  t(item.labelKey),
-                  true,
-                  item.flag === "\\Trash",
-                )}
-              </div>
-            );
-          })}
-
-          <CollapsedTooltip
-            enabled={isCollapsed}
-            label={t("webmail_next.scheduled")}
-          >
-            <Button
-              data-testid="nav-folder-scheduled"
-              type="button"
-              variant="ghost"
-              onClick={() => onSelectFolder(SCHEDULED_VIEW)}
-              className={itemClass(activeFolder === SCHEDULED_VIEW)}
-              title={t("webmail_next.scheduled")}
-            >
-              <Clock className="w-4 h-4 shrink-0" />
-              {!isCollapsed && (
-                <span className="truncate">{t("webmail_next.scheduled")}</span>
-              )}
-            </Button>
-          </CollapsedTooltip>
-
-          <CollapsedTooltip
-            enabled={isCollapsed}
-            label={t("webmail_next.folder_snoozed", "Snoozed")}
-          >
-            <Button
-              data-testid="nav-folder-snoozed"
-              type="button"
-              variant="ghost"
-              onClick={() => onSelectFolder(SNOOZED_VIEW)}
-              className={itemClass(activeFolder === SNOOZED_VIEW)}
-              title={t("webmail_next.folder_snoozed", "Snoozed")}
-            >
-              <AlarmClock className="w-4 h-4 shrink-0" />
-              {!isCollapsed && (
-                <span className="truncate">
-                  {t("webmail_next.folder_snoozed", "Snoozed")}
-                </span>
-              )}
-            </Button>
-          </CollapsedTooltip>
-        </nav>
-
-        {(custom.length > 0 || (onCreateFolder && !isCollapsed)) && (
-          <div className="mt-3 pt-3 border-t border-[var(--vellum-border)] space-y-1">
-            {!isCollapsed && (
-              <div className="px-2 pb-1 text-xs font-medium text-[var(--vellum-ink-secondary)]">
-                {t("page.webmail.folders", "Folders")}
-              </div>
-            )}
-            <div className="space-y-0.5 w-full">
-              {custom.map((folder) =>
-                renaming?.nameEnc === folder.name_enc ? (
-                  <Input
-                    key={folder.name_enc}
-                    data-testid="folder-rename-input"
-                    autoFocus
-                    value={renameValue}
-                    onChange={(event) => setRenameValue(event.target.value)}
-                    onBlur={submitRename}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") void submitRename();
-                      if (event.key === "Escape") setRenaming(null);
-                    }}
-                    className="w-full h-auto px-2 py-1.5 rounded-md border-[var(--vellum-border-strong)] text-xs bg-[var(--vellum-surface)] shadow-none"
-                    aria-label={t("webmail_next.rename_folder")}
-                  />
-                ) : (
-                  <div
-                    className="group relative flex items-center"
-                    key={folder.name_enc}
-                  >
-                    <CollapsedTooltip
-                      enabled={isCollapsed}
-                      label={`${folder.name}${folder.unseen ? ` (${folder.unseen})` : ""}`}
-                    >
-                      <Button
-                        data-testid={`nav-folder-${folder.name_enc}`}
-                        type="button"
-                        variant="ghost"
-                        onClick={() => onSelectFolder(folder.name_enc)}
-                        {...folderMenuHandlers(folder, folder.name)}
-                        className={itemClass(
-                          sameMailbox(activeFolder, folder.name_enc),
-                          true,
-                        )}
-                        style={
-                          dropTargetEnc === folder.name_enc
-                            ? { backgroundColor: "var(--vellum-row-active)" }
-                            : undefined
-                        }
-                        title={folder.name}
-                        {...dropHandlers(folder.name_enc)}
-                      >
-                        <Folder className="w-4 h-4 shrink-0" />
-                        {!isCollapsed && (
-                          <div className="flex-1 flex items-center justify-between overflow-hidden">
-                            <span className="truncate">{folder.name}</span>
-                            {!!folder.unseen && (
-                              <span
-                                data-testid="folder-unread-badge"
-                                className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] font-bold tabular-nums leading-none"
-                              >
-                                {folder.unseen}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </Button>
-                    </CollapsedTooltip>
-                    {moreFolderActions(folder, folder.name)}
-                  </div>
-                ),
-              )}
-            </div>
-
-            {/* P1-7: create folder at the bottom of the folder list. */}
-            {onCreateFolder && !isCollapsed && (
-              <div className="pt-0.5">
-                {createOpen ? (
-                  <Input
-                    data-testid="folder-create-input"
-                    autoFocus
-                    value={createName}
-                    placeholder={t("webmail_next.new_folder")}
-                    aria-label={t("webmail_next.new_folder")}
-                    onChange={(event) => setCreateName(event.target.value)}
-                    onBlur={() => void submitCreate()}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") void submitCreate();
-                      if (event.key === "Escape") {
-                        setCreateOpen(false);
-                        setCreateName("");
+                    <Button
+                      data-testid="ext-unified-inbox-btn"
+                      type="button"
+                      variant="ghost"
+                      onClick={() => onSelectFolder(UNIFIED_INBOX_VIEW)}
+                      aria-current={
+                        activeFolder === UNIFIED_INBOX_VIEW ? "page" : undefined
                       }
-                    }}
-                    className="w-full h-auto px-2 py-1.5 rounded-md border-[var(--vellum-border-strong)] text-xs bg-[var(--vellum-surface)] shadow-none"
-                  />
-                ) : (
-                  <Button
-                    data-testid="folder-create-button"
-                    type="button"
-                    variant="ghost"
-                    onClick={() => {
-                      setCreateName("");
-                      setCreateOpen(true);
-                    }}
-                    className="w-full h-auto justify-start flex items-center gap-2 px-3 py-2 rounded-md text-xs font-normal text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
-                  >
-                    <FolderPlus className="w-4 h-4 shrink-0" />
-                    <span className="truncate">
-                      {t("webmail_next.new_folder")}
-                    </span>
-                  </Button>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {!isCollapsed &&
-          (onSelectLabel || labels.length > 0 || onCreateLabel) && (
-            <div className="mt-4 pt-3 border-t border-[var(--vellum-border)] space-y-1">
-              <div className="px-2 flex items-center justify-between text-xs font-medium text-[var(--vellum-ink-secondary)]">
-                <span className="flex items-center gap-1.5">
-                  <Tag className="w-3.5 h-3.5" />
-                  <span>{t("webmail_next.labels_title", "Labels")}</span>
-                </span>
-                {onCreateLabel && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    data-testid="label-create-toggle"
-                    onClick={() => setLabelFormOpen((o) => !o)}
-                    className="h-5 w-5 p-0.5 rounded hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
-                    title={t("webmail_next.label_new", "New label")}
-                    aria-label={t("webmail_next.label_new", "New label")}
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </Button>
-                )}
-              </div>
-
-              {labelFormOpen && onCreateLabel && (
-                <form
-                  className="p-2 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] space-y-2"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const name = newLabelName.trim();
-                    if (!name) return;
-                    void onCreateLabel(name, newLabelColor);
-                    setNewLabelName("");
-                    setLabelFormOpen(false);
-                  }}
+                      className={itemClass(
+                        activeFolder === UNIFIED_INBOX_VIEW,
+                        false,
+                      )}
+                      title={unifiedInboxLabel}
+                    >
+                      <Layers className="w-4 h-4 shrink-0" />
+                      {!isCollapsed && (
+                        <span className="truncate">{unifiedInboxLabel}</span>
+                      )}
+                    </Button>
+                  </CollapsedTooltip>
+                </div>
+              )}
+            {resolved.map((item) => {
+              const folder = item.folder;
+              if (!folder) return null;
+              const Icon = item.icon;
+              const isActive = sameMailbox(activeFolder, folder.name_enc);
+              const isInbox = item.flag === "\\Inbox";
+              const unread = folder.unseen ?? (isInbox ? inboxUnread : 0);
+              const hasMenu = !isCollapsed && Boolean(onFolderAction);
+              const systemLabel = `${t(item.labelKey)}${unread > 0 ? ` (${unread})` : ""}`;
+              return (
+                <div
+                  className="group relative flex items-center"
+                  key={item.testId}
                 >
-                  <Input
-                    type="text"
-                    value={newLabelName}
-                    onChange={(e) => setNewLabelName(e.target.value)}
-                    placeholder={t("webmail_next.label_name_ph", "Label name")}
-                    className="w-full h-7 px-2 rounded border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-xs text-[var(--vellum-ink)] shadow-none focus-visible:ring-0 focus:border-[var(--brand-primary)]"
-                  />
-                  <div className="flex items-center justify-between gap-1">
-                    <div className="flex items-center gap-1">
-                      {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
+                  <CollapsedTooltip enabled={isCollapsed} label={systemLabel}>
+                    <Button
+                      data-testid={`nav-folder-${item.testId}`}
+                      type="button"
+                      variant="ghost"
+                      onClick={() => onSelectFolder(folder.name_enc)}
+                      aria-current={isActive ? "page" : undefined}
+                      className={itemClass(isActive, hasMenu)}
+                      style={
+                        dropTargetEnc === folder.name_enc
+                          ? { backgroundColor: "var(--um-row-active)" }
+                          : undefined
+                      }
+                      title={t(item.labelKey)}
+                      {...folderMenuHandlers(
+                        folder,
+                        t(item.labelKey),
+                        true,
+                        item.flag === "\\Trash",
+                      )}
+                      {...dropHandlers(folder.name_enc)}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      {!isCollapsed && (
+                        <div className="flex-1 flex items-center justify-between overflow-hidden">
+                          <span className="truncate">{t(item.labelKey)}</span>
+                          {unread > 0 && (
+                            <span
+                              data-testid={
+                                isInbox
+                                  ? "inbox-unread-badge"
+                                  : "folder-unread-badge"
+                              }
+                              className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--um-ink)] text-[var(--um-cta-foreground)] font-bold tabular-nums leading-none"
+                            >
+                              {unread}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </Button>
+                  </CollapsedTooltip>
+                  {moreFolderActions(
+                    folder,
+                    t(item.labelKey),
+                    true,
+                    item.flag === "\\Trash",
+                  )}
+                </div>
+              );
+            })}
+
+            <CollapsedTooltip
+              enabled={isCollapsed}
+              label={t("webmail_next.scheduled")}
+            >
+              <Button
+                data-testid="nav-folder-scheduled"
+                type="button"
+                variant="ghost"
+                onClick={() => onSelectFolder(SCHEDULED_VIEW)}
+                className={itemClass(activeFolder === SCHEDULED_VIEW)}
+                title={t("webmail_next.scheduled")}
+              >
+                <Clock className="w-4 h-4 shrink-0" />
+                {!isCollapsed && (
+                  <span className="truncate">
+                    {t("webmail_next.scheduled")}
+                  </span>
+                )}
+              </Button>
+            </CollapsedTooltip>
+
+            <CollapsedTooltip
+              enabled={isCollapsed}
+              label={t("webmail_next.folder_snoozed", "Snoozed")}
+            >
+              <Button
+                data-testid="nav-folder-snoozed"
+                type="button"
+                variant="ghost"
+                onClick={() => onSelectFolder(SNOOZED_VIEW)}
+                className={itemClass(activeFolder === SNOOZED_VIEW)}
+                title={t("webmail_next.folder_snoozed", "Snoozed")}
+              >
+                <AlarmClock className="w-4 h-4 shrink-0" />
+                {!isCollapsed && (
+                  <span className="truncate">
+                    {t("webmail_next.folder_snoozed", "Snoozed")}
+                  </span>
+                )}
+              </Button>
+            </CollapsedTooltip>
+          </nav>
+
+          {(custom.length > 0 || (onCreateFolder && !isCollapsed)) && (
+            <div className="mt-3 pt-3 border-t border-[var(--um-border)] space-y-1">
+              {!isCollapsed && (
+                <div className="px-2 pb-1 text-xs font-medium text-[var(--um-ink-secondary)]">
+                  {t("page.webmail.folders", "Folders")}
+                </div>
+              )}
+              <div className="space-y-0.5 w-full">
+                {custom.map((folder) =>
+                  renaming?.nameEnc === folder.name_enc ? (
+                    <Input
+                      key={folder.name_enc}
+                      data-testid="folder-rename-input"
+                      autoFocus
+                      value={renameValue}
+                      onChange={(event) => setRenameValue(event.target.value)}
+                      onBlur={submitRename}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") void submitRename();
+                        if (event.key === "Escape") setRenaming(null);
+                      }}
+                      className="w-full h-auto px-2 py-1.5 rounded-md border-[var(--um-border-strong)] text-xs bg-[var(--um-surface)] shadow-none"
+                      aria-label={t("webmail_next.rename_folder")}
+                    />
+                  ) : (
+                    <div
+                      className="group relative flex items-center"
+                      key={folder.name_enc}
+                    >
+                      <CollapsedTooltip
+                        enabled={isCollapsed}
+                        label={`${folder.name}${folder.unseen ? ` (${folder.unseen})` : ""}`}
+                      >
                         <Button
-                          key={idx}
+                          data-testid={`nav-folder-${folder.name_enc}`}
                           type="button"
                           variant="ghost"
-                          size="icon"
-                          onClick={() => setNewLabelColor(idx)}
-                          className={`w-3.5 h-3.5 p-0 rounded-full vellum-label-dot-${idx} ${
-                            newLabelColor === idx
-                              ? "ring-2 ring-offset-1 ring-[var(--vellum-ink)]"
-                              : ""
-                          }`}
-                          aria-label={`Color ${idx}`}
-                        />
-                      ))}
+                          onClick={() => onSelectFolder(folder.name_enc)}
+                          {...folderMenuHandlers(folder, folder.name)}
+                          className={itemClass(
+                            sameMailbox(activeFolder, folder.name_enc),
+                            true,
+                          )}
+                          style={
+                            dropTargetEnc === folder.name_enc
+                              ? { backgroundColor: "var(--um-row-active)" }
+                              : undefined
+                          }
+                          title={folder.name}
+                          {...dropHandlers(folder.name_enc)}
+                        >
+                          <Folder className="w-4 h-4 shrink-0" />
+                          {!isCollapsed && (
+                            <div className="flex-1 flex items-center justify-between overflow-hidden">
+                              <span className="truncate">{folder.name}</span>
+                              {!!folder.unseen && (
+                                <span
+                                  data-testid="folder-unread-badge"
+                                  className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--um-ink)] text-[var(--um-cta-foreground)] font-bold tabular-nums leading-none"
+                                >
+                                  {folder.unseen}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </Button>
+                      </CollapsedTooltip>
+                      {moreFolderActions(folder, folder.name)}
                     </div>
-                    <Button
-                      type="submit"
-                      size="sm"
-                      className="h-auto px-2 py-0.5 rounded bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] text-xs font-medium"
-                    >
-                      {t("webmail_next.label_add", "Add")}
-                    </Button>
-                  </div>
-                </form>
-              )}
+                  ),
+                )}
+              </div>
 
-              {labels.map((label) =>
-                editingLabelId === label.id && onUpdateLabel ? (
+              {/* P1-7: create folder at the bottom of the folder list. */}
+              {onCreateFolder && !isCollapsed && (
+                <div className="pt-0.5">
+                  {createOpen ? (
+                    <Input
+                      data-testid="folder-create-input"
+                      autoFocus
+                      value={createName}
+                      placeholder={t("webmail_next.new_folder")}
+                      aria-label={t("webmail_next.new_folder")}
+                      onChange={(event) => setCreateName(event.target.value)}
+                      onBlur={() => void submitCreate()}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") void submitCreate();
+                        if (event.key === "Escape") {
+                          setCreateOpen(false);
+                          setCreateName("");
+                        }
+                      }}
+                      className="w-full h-auto px-2 py-1.5 rounded-md border-[var(--um-border-strong)] text-xs bg-[var(--um-surface)] shadow-none"
+                    />
+                  ) : (
+                    <Button
+                      data-testid="folder-create-button"
+                      type="button"
+                      variant="ghost"
+                      onClick={() => {
+                        setCreateName("");
+                        setCreateOpen(true);
+                      }}
+                      className="w-full h-auto justify-start flex items-center gap-2 px-3 py-2 rounded-md text-xs font-normal text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                    >
+                      <FolderPlus className="w-4 h-4 shrink-0" />
+                      <span className="truncate">
+                        {t("webmail_next.new_folder")}
+                      </span>
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {!isCollapsed &&
+            (onSelectLabel || labels.length > 0 || onCreateLabel) && (
+              <div className="mt-4 pt-3 border-t border-[var(--um-border)] space-y-1">
+                <div className="px-2 flex items-center justify-between text-xs font-medium text-[var(--um-ink-secondary)]">
+                  <span className="flex items-center gap-1.5">
+                    <Tag className="w-3.5 h-3.5" />
+                    <span>{t("webmail_next.labels_title", "Labels")}</span>
+                  </span>
+                  {onCreateLabel && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      data-testid="label-create-toggle"
+                      onClick={() => setLabelFormOpen((o) => !o)}
+                      className="h-5 w-5 p-0.5 rounded hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                      title={t("webmail_next.label_new", "New label")}
+                      aria-label={t("webmail_next.label_new", "New label")}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </Button>
+                  )}
+                </div>
+
+                {labelFormOpen && onCreateLabel && (
                   <form
-                    key={label.id}
-                    data-testid={`label-edit-form-${label.id}`}
-                    className="p-2 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] space-y-2"
+                    className="p-2 rounded-md border border-[var(--um-border)] bg-[var(--um-surface)] space-y-2"
                     onSubmit={(e) => {
                       e.preventDefault();
-                      const trimmed = editingLabelName.trim();
-                      if (!trimmed) return;
-                      void onUpdateLabel(label.id, {
-                        name: trimmed,
-                        color_idx: editingLabelColor,
-                      });
-                      setEditingLabelId(null);
+                      const name = newLabelName.trim();
+                      if (!name) return;
+                      void onCreateLabel(name, newLabelColor);
+                      setNewLabelName("");
+                      setLabelFormOpen(false);
                     }}
                   >
                     <Input
                       type="text"
-                      value={editingLabelName}
-                      onChange={(e) => setEditingLabelName(e.target.value)}
-                      aria-label={t("webmail_next.label_name_ph", "Label name")}
-                      className="w-full h-7 px-2 rounded border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-xs text-[var(--vellum-ink)] shadow-none focus-visible:ring-0 focus:border-[var(--brand-primary)]"
+                      value={newLabelName}
+                      onChange={(e) => setNewLabelName(e.target.value)}
+                      placeholder={t(
+                        "webmail_next.label_name_ph",
+                        "Label name",
+                      )}
+                      className="w-full h-7 px-2 rounded border-[var(--um-border)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)] shadow-none focus-visible:ring-0 focus:border-[var(--brand-primary)]"
                     />
                     <div className="flex items-center justify-between gap-1">
                       <div className="flex items-center gap-1">
@@ -830,187 +780,245 @@ export function WebmailNavigationRail({
                             type="button"
                             variant="ghost"
                             size="icon"
-                            onClick={() => setEditingLabelColor(idx)}
+                            onClick={() => setNewLabelColor(idx)}
                             className={`w-3.5 h-3.5 p-0 rounded-full vellum-label-dot-${idx} ${
-                              editingLabelColor === idx
-                                ? "ring-2 ring-offset-1 ring-[var(--vellum-ink)]"
+                              newLabelColor === idx
+                                ? "ring-2 ring-offset-1 ring-[var(--um-ink)]"
                                 : ""
                             }`}
                             aria-label={`Color ${idx}`}
                           />
                         ))}
                       </div>
-                      <div className="flex items-center gap-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setEditingLabelId(null)}
-                          className="h-auto px-1.5 py-0.5 rounded text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
-                        >
-                          {t("action.cancel")}
-                        </Button>
-                        <Button
-                          type="submit"
-                          size="sm"
-                          className="h-auto px-2 py-0.5 rounded bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] text-xs font-medium"
-                        >
-                          {t("action.save", "Save")}
-                        </Button>
-                      </div>
+                      <Button
+                        type="submit"
+                        size="sm"
+                        className="h-auto px-2 py-0.5 rounded bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] text-xs font-medium"
+                      >
+                        {t("webmail_next.label_add", "Add")}
+                      </Button>
                     </div>
                   </form>
-                ) : (
-                  <div
-                    key={label.id}
-                    className={`group flex items-center justify-between rounded-md px-2 py-1 text-xs cursor-pointer transition-colors ${
-                      activeLabelKeyword === label.keyword
-                        ? "bg-[var(--vellum-row-active)] text-[var(--vellum-ink)] font-medium"
-                        : "text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
-                    }`}
-                    onClick={() => onSelectLabel?.(label.keyword)}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <span
-                        className={`w-2 h-2 rounded-full shrink-0 vellum-label-dot-${label.color_idx % 8}`}
+                )}
+
+                {labels.map((label) =>
+                  editingLabelId === label.id && onUpdateLabel ? (
+                    <form
+                      key={label.id}
+                      data-testid={`label-edit-form-${label.id}`}
+                      className="p-2 rounded-md border border-[var(--um-border)] bg-[var(--um-surface)] space-y-2"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const trimmed = editingLabelName.trim();
+                        if (!trimmed) return;
+                        void onUpdateLabel(label.id, {
+                          name: trimmed,
+                          color_idx: editingLabelColor,
+                        });
+                        setEditingLabelId(null);
+                      }}
+                    >
+                      <Input
+                        type="text"
+                        value={editingLabelName}
+                        onChange={(e) => setEditingLabelName(e.target.value)}
+                        aria-label={t(
+                          "webmail_next.label_name_ph",
+                          "Label name",
+                        )}
+                        className="w-full h-7 px-2 rounded border-[var(--um-border)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)] shadow-none focus-visible:ring-0 focus:border-[var(--brand-primary)]"
                       />
-                      <span className="truncate">{label.name}</span>
-                    </span>
-                    <span className="flex items-center gap-0.5 shrink-0">
-                      {onUpdateLabel && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          data-testid={`label-edit-${label.id}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setEditingLabelId(label.id);
-                            setEditingLabelName(label.name);
-                            setEditingLabelColor(label.color_idx % 8);
-                          }}
-                          className="h-4 w-4 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 p-0.5 rounded hover:text-[var(--vellum-ink)]"
-                          aria-label={t(
-                            "webmail_next.label_edit",
-                            "Edit label",
-                          )}
-                        >
-                          <Pencil className="w-3 h-3" />
-                        </Button>
-                      )}
-                      {onDeleteLabel && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          data-testid={`label-delete-${label.id}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setPendingDeleteLabel(label);
-                          }}
-                          className="h-4 w-4 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 p-0.5 rounded hover:text-[var(--vellum-danger-strong)]"
-                          aria-label={t("webmail_next.delete", "Delete")}
-                        >
-                          <X className="w-3 h-3" />
-                        </Button>
-                      )}
-                    </span>
-                  </div>
-                ),
-              )}
-            </div>
-          )}
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex items-center gap-1">
+                          {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
+                            <Button
+                              key={idx}
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => setEditingLabelColor(idx)}
+                              className={`w-3.5 h-3.5 p-0 rounded-full vellum-label-dot-${idx} ${
+                                editingLabelColor === idx
+                                  ? "ring-2 ring-offset-1 ring-[var(--um-ink)]"
+                                  : ""
+                              }`}
+                              aria-label={`Color ${idx}`}
+                            />
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setEditingLabelId(null)}
+                            className="h-auto px-1.5 py-0.5 rounded text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+                          >
+                            {t("action.cancel")}
+                          </Button>
+                          <Button
+                            type="submit"
+                            size="sm"
+                            className="h-auto px-2 py-0.5 rounded bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] text-xs font-medium"
+                          >
+                            {t("action.save", "Save")}
+                          </Button>
+                        </div>
+                      </div>
+                    </form>
+                  ) : (
+                    <div
+                      key={label.id}
+                      className={`group flex items-center justify-between rounded-md px-2 py-1 text-xs cursor-pointer transition-colors ${
+                        activeLabelKeyword === label.keyword
+                          ? "bg-[var(--um-row-active)] text-[var(--um-ink)] font-medium"
+                          : "text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                      }`}
+                      onClick={() => onSelectLabel?.(label.keyword)}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 vellum-label-dot-${label.color_idx % 8}`}
+                        />
+                        <span className="truncate">{label.name}</span>
+                      </span>
+                      <span className="flex items-center gap-0.5 shrink-0">
+                        {onUpdateLabel && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            data-testid={`label-edit-${label.id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditingLabelId(label.id);
+                              setEditingLabelName(label.name);
+                              setEditingLabelColor(label.color_idx % 8);
+                            }}
+                            className="h-4 w-4 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 p-0.5 rounded hover:text-[var(--um-ink)]"
+                            aria-label={t(
+                              "webmail_next.label_edit",
+                              "Edit label",
+                            )}
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </Button>
+                        )}
+                        {onDeleteLabel && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            data-testid={`label-delete-${label.id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPendingDeleteLabel(label);
+                            }}
+                            className="h-4 w-4 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 p-0.5 rounded hover:text-[var(--um-danger-strong)]"
+                            aria-label={t("webmail_next.delete", "Delete")}
+                          >
+                            <X className="w-3 h-3" />
+                          </Button>
+                        )}
+                      </span>
+                    </div>
+                  ),
+                )}
+              </div>
+            )}
 
-        {mailSources && mailSources.length > 0 && (
-          <ExternalMailAccountsNav
-            sources={mailSources}
-            activeFolder={activeFolder}
-            isCollapsed={isCollapsed}
-            layoutStyle={extMailAccountsStyle}
-            onSelectFolder={onSelectFolder}
-            onAccountsLoaded={onExternalAccountsLoaded}
+          <Region
+            name="workspace.mail.accounts.nav"
+            layout="vertical"
+            context={{
+              activeFolder,
+              isCollapsed,
+              layoutStyle: extMailAccountsStyle,
+              onSelectFolder,
+            }}
           />
+        </div>
+
+        {showQuota && !isCollapsed && (
+          <div
+            data-testid="webmail-quota-bar"
+            className="p-4 border-t border-[var(--um-border)] bg-[var(--um-surface)]/60"
+          >
+            <div className="flex justify-between items-center text-xs text-[var(--um-ink-secondary)] mb-1.5 font-medium">
+              <span>{t("webmail_next.storage")}</span>
+              <span>{quotaPercent}%</span>
+            </div>
+            <div className="w-full h-1.5 bg-[var(--um-border)] rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-300 ${
+                  quotaPercent > 95
+                    ? "bg-[var(--um-danger-strong)]"
+                    : quotaPercent > 80
+                      ? "bg-[var(--um-warning-strong)]"
+                      : "bg-[var(--um-ink-secondary)]"
+                }`}
+                style={{
+                  width: `${Math.min(100, Math.max(0, quotaPercent))}%`,
+                }}
+              />
+            </div>
+            <div className="mt-1 text-xs text-[var(--um-ink-secondary)] truncate">
+              {quotaText}
+            </div>
+          </div>
         )}
-      </div>
+        {showQuota && isCollapsed && (
+          <div
+            data-testid="webmail-quota-bar-mini"
+            className="p-3 border-t border-[var(--um-border)] flex justify-center"
+            title={quotaText}
+          >
+            <div className="w-2.5 h-2.5 rounded-full bg-[var(--um-ink-secondary)]" />
+          </div>
+        )}
 
-      {showQuota && !isCollapsed && (
-        <div
-          data-testid="webmail-quota-bar"
-          className="p-4 border-t border-[var(--vellum-border)] bg-[var(--vellum-surface)]/60"
-        >
-          <div className="flex justify-between items-center text-xs text-[var(--vellum-ink-secondary)] mb-1.5 font-medium">
-            <span>{t("webmail_next.storage")}</span>
-            <span>{quotaPercent}%</span>
-          </div>
-          <div className="w-full h-1.5 bg-[var(--vellum-border)] rounded-full overflow-hidden">
-            <div
-              className={`h-full transition-all duration-300 ${
-                quotaPercent > 95
-                  ? "bg-[var(--vellum-danger-strong)]"
-                  : quotaPercent > 80
-                    ? "bg-[var(--vellum-warning-strong)]"
-                    : "bg-[var(--vellum-ink-secondary)]"
-              }`}
-              style={{ width: `${Math.min(100, Math.max(0, quotaPercent))}%` }}
-            />
-          </div>
-          <div className="mt-1 text-xs text-[var(--vellum-ink-secondary)] truncate">
-            {quotaText}
-          </div>
-        </div>
-      )}
-      {showQuota && isCollapsed && (
-        <div
-          data-testid="webmail-quota-bar-mini"
-          className="p-3 border-t border-[var(--vellum-border)] flex justify-center"
-          title={quotaText}
-        >
-          <div className="w-2.5 h-2.5 rounded-full bg-[var(--vellum-ink-secondary)]" />
-        </div>
-      )}
-
-      {/* P1-7: custom-folder context menu (rename/delete). System folders
+        {/* P1-7: custom-folder context menu (rename/delete). System folders
           never receive this menu, so no delete path exists for them. */}
-      <WebmailFolderContextMenu
-        state={folderMenu}
-        onFolderAction={onFolderAction}
-        onRename={(nameEnc, currentName) => {
-          setRenameValue(currentName);
-          setRenaming({ nameEnc, name: currentName });
-        }}
-        onDelete={(nameEnc, name) => {
-          setDeletePending({ nameEnc, name });
-        }}
-        onClose={() => setFolderMenu(null)}
-      />
-      {deleteConfirmSlot?.({
-        open: deletePending !== null,
-        folderName: deletePending?.name ?? "",
-        onCancel: () => setDeletePending(null),
-        onConfirm: () => {
-          const pending = deletePending;
-          setDeletePending(null);
-          if (pending) void onDeleteFolder?.(pending.nameEnc);
-        },
-      })}
-      <ConfirmDialog
-        open={pendingDeleteLabel !== null}
-        onOpenChange={(open) => {
-          if (!open) setPendingDeleteLabel(null);
-        }}
-        title={t("webmail_next.label_delete_title", "Delete label")}
-        description={t("webmail_next.label_delete_confirm", {
-          defaultValue: 'Delete label "{{name}}"?',
-          name: pendingDeleteLabel?.name ?? "",
+        <WebmailFolderContextMenu
+          state={folderMenu}
+          onFolderAction={onFolderAction}
+          onRename={(nameEnc, currentName) => {
+            setRenameValue(currentName);
+            setRenaming({ nameEnc, name: currentName });
+          }}
+          onDelete={(nameEnc, name) => {
+            setDeletePending({ nameEnc, name });
+          }}
+          onClose={() => setFolderMenu(null)}
+        />
+        {deleteConfirmSlot?.({
+          open: deletePending !== null,
+          folderName: deletePending?.name ?? "",
+          onCancel: () => setDeletePending(null),
+          onConfirm: () => {
+            const pending = deletePending;
+            setDeletePending(null);
+            if (pending) void onDeleteFolder?.(pending.nameEnc);
+          },
         })}
-        confirmLabel={t("webmail_next.delete", "Delete")}
-        destructive
-        onConfirm={async () => {
-          const target = pendingDeleteLabel;
-          setPendingDeleteLabel(null);
-          if (target) await onDeleteLabel?.(target.id);
-        }}
-      />
+        <ConfirmDialog
+          open={pendingDeleteLabel !== null}
+          onOpenChange={(open) => {
+            if (!open) setPendingDeleteLabel(null);
+          }}
+          title={t("webmail_next.label_delete_title", "Delete label")}
+          description={t("webmail_next.label_delete_confirm", {
+            defaultValue: 'Delete label "{{name}}"?',
+            name: pendingDeleteLabel?.name ?? "",
+          })}
+          confirmLabel={t("webmail_next.delete", "Delete")}
+          destructive
+          onConfirm={async () => {
+            const target = pendingDeleteLabel;
+            setPendingDeleteLabel(null);
+            if (target) await onDeleteLabel?.(target.id);
+          }}
+        />
       </aside>
     </TooltipProvider>
   );

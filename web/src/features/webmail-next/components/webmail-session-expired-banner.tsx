@@ -39,7 +39,7 @@ export function WebmailSessionExpiredBanner() {
     <div
       role="alert"
       data-testid="session-expired-banner"
-      className="fixed inset-x-0 top-0 z-[70] flex items-center justify-center gap-3 px-4 py-2 bg-[var(--vellum-danger-fill)] border-b border-[var(--vellum-danger-border)] text-xs text-[var(--vellum-danger-strong)]"
+      className="fixed inset-x-0 top-0 z-[70] flex items-center justify-center gap-3 px-4 py-2 bg-[var(--um-danger-fill)] border-b border-[var(--um-danger-border)] text-xs text-[var(--um-danger-strong)]"
     >
       <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
       <span>{t("webmail_next.session_expired_banner")}</span>

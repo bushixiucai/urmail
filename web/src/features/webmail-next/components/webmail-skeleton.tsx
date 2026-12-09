@@ -1,5 +1,5 @@
 // 批次 2 B2-2（WEBMAIL-BATCH2-SPEC.md §三）：骨架屏。
-// 8 行双条列表骨架 / 阅读区骨架；块底 --vellum-surface-muted、圆角 4px、
+// 8 行双条列表骨架 / 阅读区骨架；块底 --um-surface-muted、圆角 4px、
 // 无描边、无 pulse 循环（PHASE3 规格明令无闪光），整块一次性 opacity 淡入。
 // 宽度用确定性伪随机（index 驱动，±10%），避免每次渲染跳动。
 
@@ -23,7 +23,7 @@ export function SkeletonBlock({
 export function SkeletonRow({ height }: { height: number }) {
   return (
     <div
-      className="flex items-center gap-3 px-4 border-b border-[var(--vellum-border)]"
+      className="flex items-center gap-3 px-4 border-b border-[var(--um-border)]"
       style={{ height }}
     >
       <SkeletonBlock className="w-8 h-8 rounded-full shrink-0" />
@@ -57,7 +57,7 @@ export function MailListSkeleton({
           style={{ animationDelay: `${index * 20}ms` }}
         >
           <div
-            className="flex items-center gap-3 px-4 border-b border-[var(--vellum-border)]"
+            className="flex items-center gap-3 px-4 border-b border-[var(--um-border)]"
             style={{ height: rowHeight }}
           >
             <SkeletonBlock className="w-8 h-8 rounded-full shrink-0" />

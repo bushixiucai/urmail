@@ -7,47 +7,47 @@
 
 :root {
   /* 方向 A：Classic Vellum & Ink (羊皮纸墨) 基底 */
-  --vellum-ground: #faf9f5;
-  --vellum-surface: #ffffff;
-  --vellum-surface-muted: #f6f4ee;
-  --vellum-surface-subtle: var(--vellum-surface-muted);
-  --vellum-border: #ebe8e0;
-  --vellum-border-subtle: #f3f1ec;
-  --vellum-ink: #18181b;
-  --vellum-ink-secondary: #52525b;
-  --vellum-ink-tertiary: #52525b;
-  --vellum-ink-read: var(--vellum-ink-secondary);
-  --vellum-ink-disabled: #d6d3d1;
-  --vellum-ink-hover: #27272c;
+  --um-ground: #faf9f5;
+  --um-surface: #ffffff;
+  --um-surface-muted: #f6f4ee;
+  --um-surface-subtle: var(--um-surface-muted);
+  --um-border: #ebe8e0;
+  --um-border-subtle: #f3f1ec;
+  --um-ink: #18181b;
+  --um-ink-secondary: #52525b;
+  --um-ink-tertiary: #52525b;
+  --um-ink-read: var(--um-ink-secondary);
+  --um-ink-disabled: #d6d3d1;
+  --um-ink-hover: #27272c;
   /* settings 目录令牌迁移（A3，v0.6.20）新增：值取自迁移前 settings 硬编码色；
      ink-emphasis/danger-ring 为 UIUX 复核裁定命名（2026-11-10），单点注册。 */
-  --vellum-border-strong: #d4d4d8;
-  --vellum-border-inset: #e5e7eb;
-  --vellum-surface-inset: #f3f4f6;
-  --vellum-ink-emphasis: #3f3f46;
-  --vellum-ink-muted: #6b7280;
-  --vellum-danger-border-strong: #fca5a5;
-  --vellum-danger-ring: #f87171;
-  --vellum-success-text-strong: #15803d;
-  --vellum-warning-fill-soft: #fffbeb;
-  --vellum-warning-text-deep: #78350f;
+  --um-border-strong: #d4d4d8;
+  --um-border-inset: #e5e7eb;
+  --um-surface-inset: #f3f4f6;
+  --um-ink-emphasis: #3f3f46;
+  --um-ink-muted: #6b7280;
+  --um-danger-border-strong: #fca5a5;
+  --um-danger-ring: #f87171;
+  --um-success-text-strong: #15803d;
+  --um-warning-fill-soft: #fffbeb;
+  --um-warning-text-deep: #78350f;
   /* 行悬停值按批次 2 规格 2.1 注确认为 #f3f1ec（原 #f8f7f2）。 */
-  --vellum-row-hover: #f3f1ec;
-  --vellum-row-selected: #f3f1ec;
-  --vellum-row-active: #eff6ff;
-  --vellum-star: #b45309;
+  --um-row-hover: #f3f1ec;
+  --um-row-selected: #f3f1ec;
+  --um-row-active: #eff6ff;
+  --um-star: #b45309;
 
-  --vellum-radius-sm: 4px;
-  --vellum-radius-md: 6px;
-  --vellum-radius-lg: 8px;
+  --um-radius-sm: 4px;
+  --um-radius-md: 6px;
+  --um-radius-lg: 8px;
 
   --elev-dock: 0 12px 40px rgba(24, 24, 27, 0.16);
 
   /* 状态颜色 */
-  --vellum-color-success: #166534;
-  --vellum-color-warning: #d97706;
-  --vellum-color-danger: #dc2626;
-  --vellum-color-starred: var(--vellum-star);
+  --um-color-success: #166534;
+  --um-color-warning: #d97706;
+  --um-color-danger: #dc2626;
+  --um-color-starred: var(--um-star);
 
   /* 品牌主色：规格要求品牌色只从该令牌取（缺省 #2563EB）。
      未读点、正在读 3px 指示条、列表焦点环等全链消费此值；
@@ -56,34 +56,34 @@
 
   /* 批次 2 语义令牌（WEBMAIL-BATCH2-SPEC.md 2.1；决策①b dark v2 前置）。
      信息类令牌（info）已删除（无消费方），信息场景归并 warning/danger。 */
-  --vellum-brand-strong: #1d4ed8;
-  --vellum-brand-soft: #eff6ff;
-  --vellum-brand-border: #bfdbfe;
-  --vellum-warning-strong: #d97706;
-  --vellum-ai-accent: #d97706;
-  --vellum-ai-accent-strong: #b45309;
+  --um-brand-strong: #1d4ed8;
+  --um-brand-soft: #eff6ff;
+  --um-brand-border: #bfdbfe;
+  --um-warning-strong: #d97706;
+  --um-ai-accent: #d97706;
+  --um-ai-accent-strong: #b45309;
   /* T1 主操作墨色（pm-brand-regress-1 裁定 D1，UIUX 2026-11-28）：
      Ink on Vellum 方向 A 主操作回归墨色系；品牌蓝收缩回注册预算
      （未读点/3px 阅读指示条/焦点环）。值取自既有 ink 词表，零新色。 */
-  --vellum-cta: var(--vellum-ink);
-  --vellum-cta-hover: var(--vellum-ink-hover);
-  --vellum-cta-foreground: #ffffff;
+  --um-cta: var(--um-ink);
+  --um-cta-hover: var(--um-ink-hover);
+  --um-cta-foreground: #ffffff;
   /* T2 AI 强调软底（pm-brand-regress-1 裁定 D2，UIUX 2026-11-28）：
      值 = ai-accent 12% 于纸面的混合，避免消费侧 color-mix。 */
-  --vellum-ai-accent-soft: #fdf3e7;
-  --vellum-warning-fill: #fef3c7;
-  --vellum-warning-border: #fde68a;
-  --vellum-warning-text: #92400e;
-  --vellum-warning-text-strong: #b45309;
-  --vellum-danger-fill: #fee2e2;
-  --vellum-danger-fill-soft: #fef2f2;
-  --vellum-danger-border: #fecaca;
-  --vellum-danger-text: #991b1b;
-  --vellum-danger-strong: #dc2626;
-  --vellum-danger-strong-hover: #b91c1c;
-  --vellum-success-fill: #f0fdf4;
-  --vellum-success-border: #bbf7d0;
-  --vellum-success-text: #166534;
+  --um-ai-accent-soft: #fdf3e7;
+  --um-warning-fill: #fef3c7;
+  --um-warning-border: #fde68a;
+  --um-warning-text: #92400e;
+  --um-warning-text-strong: #b45309;
+  --um-danger-fill: #fee2e2;
+  --um-danger-fill-soft: #fef2f2;
+  --um-danger-border: #fecaca;
+  --um-danger-text: #991b1b;
+  --um-danger-strong: #dc2626;
+  --um-danger-strong-hover: #b91c1c;
+  --um-success-fill: #f0fdf4;
+  --um-success-border: #bbf7d0;
+  --um-success-text: #166534;
 }
 
 /* T3 vellum-shell 桥（pm-brand-regress-1 裁定 D3，UIUX 2026-11-28）：
@@ -114,36 +114,36 @@
 }
 
 [data-urmail-skin="active"] {
-  --background: var(--vellum-ground);
-  --foreground: var(--vellum-ink);
-  --card: var(--vellum-surface);
-  --card-foreground: var(--vellum-ink);
-  --popover: var(--vellum-surface);
-  --popover-foreground: var(--vellum-ink);
-  --muted: var(--vellum-surface-muted);
-  --muted-foreground: var(--vellum-ink-secondary);
-  --border: var(--vellum-border);
-  --input: var(--vellum-border);
+  --background: var(--um-ground);
+  --foreground: var(--um-ink);
+  --card: var(--um-surface);
+  --card-foreground: var(--um-ink);
+  --popover: var(--um-surface);
+  --popover-foreground: var(--um-ink);
+  --muted: var(--um-surface-muted);
+  --muted-foreground: var(--um-ink-secondary);
+  --border: var(--um-border);
+  --input: var(--um-border);
   --primary: var(--brand-primary);
-  --primary-foreground: var(--vellum-cta-foreground);
-  --secondary: var(--vellum-surface-muted);
-  --secondary-foreground: var(--vellum-ink);
-  --destructive: var(--vellum-danger-strong);
-  --destructive-foreground: var(--vellum-cta-foreground);
-  --accent: var(--vellum-row-hover);
-  --accent-foreground: var(--vellum-ink);
+  --primary-foreground: var(--um-cta-foreground);
+  --secondary: var(--um-surface-muted);
+  --secondary-foreground: var(--um-ink);
+  --destructive: var(--um-danger-strong);
+  --destructive-foreground: var(--um-cta-foreground);
+  --accent: var(--um-row-hover);
+  --accent-foreground: var(--um-ink);
   --ring: var(--brand-primary);
-  --radius: var(--vellum-radius-md);
+  --radius: var(--um-radius-md);
 }
 
 .webmail-vellum-root {
-  --vellum-font-family:
+  --um-font-family:
     -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
     "WenQuanYi Micro Hei", sans-serif;
-  background-color: var(--vellum-ground);
-  color: var(--vellum-ink);
-  font-family: var(--vellum-font-family);
+  background-color: var(--um-ground);
+  color: var(--um-ink);
+  font-family: var(--um-font-family);
   height: 100%;
   width: 100%;
   overflow: hidden;
@@ -154,66 +154,66 @@
 /* Radius presets */
 .vellum-shell[data-radius="sharp"],
 .webmail-vellum-root[data-radius="sharp"] {
-  --vellum-radius-sm: 2px;
-  --vellum-radius-md: 4px;
-  --vellum-radius-lg: 6px;
-  --radius: var(--vellum-radius-md);
+  --um-radius-sm: 2px;
+  --um-radius-md: 4px;
+  --um-radius-lg: 6px;
+  --radius: var(--um-radius-md);
 }
 
 .vellum-shell[data-radius="standard"],
 .webmail-vellum-root[data-radius="standard"] {
-  --vellum-radius-sm: 4px;
-  --vellum-radius-md: 6px;
-  --vellum-radius-lg: 8px;
-  --radius: var(--vellum-radius-md);
+  --um-radius-sm: 4px;
+  --um-radius-md: 6px;
+  --um-radius-lg: 8px;
+  --radius: var(--um-radius-md);
 }
 
 .vellum-shell[data-radius="rounded"],
 .webmail-vellum-root[data-radius="rounded"] {
-  --vellum-radius-sm: 8px;
-  --vellum-radius-md: 12px;
-  --vellum-radius-lg: 16px;
-  --radius: var(--vellum-radius-md);
+  --um-radius-sm: 8px;
+  --um-radius-md: 12px;
+  --um-radius-lg: 16px;
+  --radius: var(--um-radius-md);
 }
 
 /* Font-stack presets */
 .vellum-shell[data-font-stack="system"],
 .webmail-vellum-root[data-font-stack="system"] {
-  --vellum-font-family:
+  --um-font-family:
     -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
     "WenQuanYi Micro Hei", sans-serif;
-  font-family: var(--vellum-font-family);
+  font-family: var(--um-font-family);
 }
 
 .vellum-shell[data-font-stack="sans"],
 .vellum-shell[data-font-stack="humanist"],
 .webmail-vellum-root[data-font-stack="sans"],
 .webmail-vellum-root[data-font-stack="humanist"] {
-  --vellum-font-family:
+  --um-font-family:
     ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
     "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
     "WenQuanYi Micro Hei", sans-serif;
-  font-family: var(--vellum-font-family);
+  font-family: var(--um-font-family);
 }
 
 .vellum-shell[data-font-stack="serif"],
 .vellum-shell[data-font-stack="editorial"],
 .webmail-vellum-root[data-font-stack="serif"],
 .webmail-vellum-root[data-font-stack="editorial"] {
-  --vellum-font-family:
+  --um-font-family:
     "Georgia", "Songti SC", "STSong", "Noto Serif CJK SC", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
     "WenQuanYi Micro Hei", serif;
-  font-family: var(--vellum-font-family);
+  font-family: var(--um-font-family);
 }
 
 .vellum-shell[data-font-stack="cjk"],
 .webmail-vellum-root[data-font-stack="cjk"] {
-  --vellum-font-family:
+  --um-font-family:
     "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
     "WenQuanYi Micro Hei", sans-serif;
-  font-family: var(--vellum-font-family);
+  font-family: var(--um-font-family);
 }
 
 /* Axis 1: Sidebar layout */
@@ -246,10 +246,10 @@
 }
 
 .webmail-vellum-root[data-layout-sidebar="floating"] .vellum-sidebar {
-  background-color: var(--vellum-surface);
+  background-color: var(--um-surface);
   margin: 8px;
-  border: 1px solid var(--vellum-border);
-  border-radius: var(--vellum-radius-lg);
+  border: 1px solid var(--um-border);
+  border-radius: var(--um-radius-lg);
   box-shadow: 0 4px 16px rgba(24, 24, 27, 0.08);
   height: calc(100% - 16px);
 }
@@ -267,8 +267,8 @@
 
 .webmail-vellum-root[data-layout-list-row="card"] .mail-row-item {
   margin: 4px 8px;
-  border: 1px solid var(--vellum-border);
-  border-radius: var(--vellum-radius-md);
+  border: 1px solid var(--um-border);
+  border-radius: var(--um-radius-md);
   gap: 8px;
 }
 
@@ -281,9 +281,9 @@
 
 .webmail-vellum-root[data-layout-reading-pane="card"] .vellum-reading-pane {
   margin: 8px;
-  border: 1px solid var(--vellum-border);
-  border-radius: var(--vellum-radius-lg);
-  background-color: var(--vellum-surface);
+  border: 1px solid var(--um-border);
+  border-radius: var(--um-radius-lg);
+  background-color: var(--um-surface);
   box-shadow: 0 2px 10px rgba(24, 24, 27, 0.05);
   height: calc(100% - 16px);
   overflow: hidden;
@@ -296,8 +296,8 @@
 
 .webmail-vellum-root[data-layout-topbar="merged"] .vellum-topbar {
   height: 2.5rem;
-  background-color: var(--vellum-ground);
-  border-bottom-color: var(--vellum-border-subtle);
+  background-color: var(--um-ground);
+  border-bottom-color: var(--um-border-subtle);
 }
 
 /* Axis 5: Compose surface layout */
@@ -314,7 +314,7 @@
   right: auto;
   bottom: auto;
   transform: translate(-50%, -50%);
-  border-radius: var(--vellum-radius-lg);
+  border-radius: var(--um-radius-lg);
   max-height: 85vh;
 }
 
@@ -344,22 +344,22 @@
 
 .mail-row-item {
   overflow: hidden;
-  background-color: var(--vellum-surface);
+  background-color: var(--um-surface);
   transition: background-color 120ms ease-out;
 }
 
 .mail-row-item:hover {
-  background-color: var(--vellum-row-hover);
+  background-color: var(--um-row-hover);
 }
 
 .mail-row-item[data-selected="true"],
 .mail-row-item[data-selected="true"]:hover {
-  background-color: var(--vellum-row-selected);
+  background-color: var(--um-row-selected);
 }
 
 .mail-row-item[data-active="true"],
 .mail-row-item[data-active="true"]:hover {
-  background-color: var(--vellum-row-active);
+  background-color: var(--um-row-active);
 }
 
 .mail-row-item:focus-visible {
@@ -388,8 +388,8 @@
 }
 
 .vellum-skeleton-block {
-  border-radius: var(--vellum-radius-sm);
-  background-color: var(--vellum-surface-muted);
+  border-radius: var(--um-radius-sm);
+  background-color: var(--um-surface-muted);
 }
 
 @keyframes webmail-drawer-in {
@@ -406,56 +406,56 @@
 :root.dark,
 .dark {
   color-scheme: dark;
-  --vellum-ground: #121214;
-  --vellum-surface: #18181b;
-  --vellum-surface-muted: #1f1f23;
-  --vellum-surface-subtle: var(--vellum-surface-muted);
-  --vellum-surface-inset: #27272a;
-  --vellum-border: rgba(255, 255, 255, 0.09);
-  --vellum-border-subtle: rgba(255, 255, 255, 0.05);
-  --vellum-border-strong: rgba(255, 255, 255, 0.18);
-  --vellum-border-inset: rgba(255, 255, 255, 0.12);
-  --vellum-ink: #f4f4f5;
-  --vellum-ink-secondary: #a1a1aa;
-  --vellum-ink-tertiary: #a1a1aa;
-  --vellum-ink-read: var(--vellum-ink-secondary);
-  --vellum-ink-emphasis: #e4e4e7;
-  --vellum-ink-muted: #71717a;
-  --vellum-ink-disabled: #52525b;
-  --vellum-ink-hover: #e4e4e7;
-  --vellum-row-hover: rgba(255, 255, 255, 0.05);
-  --vellum-row-selected: rgba(255, 255, 255, 0.07);
-  --vellum-row-active: rgba(59, 130, 246, 0.14);
-  --vellum-star: #fbbf24;
+  --um-ground: #121214;
+  --um-surface: #18181b;
+  --um-surface-muted: #1f1f23;
+  --um-surface-subtle: var(--um-surface-muted);
+  --um-surface-inset: #27272a;
+  --um-border: rgba(255, 255, 255, 0.09);
+  --um-border-subtle: rgba(255, 255, 255, 0.05);
+  --um-border-strong: rgba(255, 255, 255, 0.18);
+  --um-border-inset: rgba(255, 255, 255, 0.12);
+  --um-ink: #f4f4f5;
+  --um-ink-secondary: #a1a1aa;
+  --um-ink-tertiary: #a1a1aa;
+  --um-ink-read: var(--um-ink-secondary);
+  --um-ink-emphasis: #e4e4e7;
+  --um-ink-muted: #71717a;
+  --um-ink-disabled: #52525b;
+  --um-ink-hover: #e4e4e7;
+  --um-row-hover: rgba(255, 255, 255, 0.05);
+  --um-row-selected: rgba(255, 255, 255, 0.07);
+  --um-row-active: rgba(59, 130, 246, 0.14);
+  --um-star: #fbbf24;
   --elev-dock: 0 12px 40px rgba(0, 0, 0, 0.55);
   --brand-primary: #60a5fa;
-  --vellum-brand-strong: #93c5fd;
-  --vellum-brand-soft: rgba(59, 130, 246, 0.16);
-  --vellum-brand-border: rgba(59, 130, 246, 0.32);
-  --vellum-cta: var(--vellum-ink);
-  --vellum-cta-hover: var(--vellum-ink-hover);
-  --vellum-cta-foreground: #18181b;
-  --vellum-ai-accent: #f59e0b;
-  --vellum-ai-accent-strong: #fbbf24;
-  --vellum-ai-accent-soft: #231f1a;
-  --vellum-warning-fill: rgba(146, 64, 14, 0.25);
-  --vellum-warning-fill-soft: rgba(146, 64, 14, 0.16);
-  --vellum-warning-border: rgba(245, 158, 11, 0.35);
-  --vellum-warning-text: #fbbf24;
-  --vellum-warning-text-strong: #fcd34d;
-  --vellum-warning-text-deep: #fde68a;
-  --vellum-danger-fill: rgba(153, 27, 27, 0.32);
-  --vellum-danger-fill-soft: rgba(153, 27, 27, 0.2);
-  --vellum-danger-border: rgba(248, 113, 113, 0.32);
-  --vellum-danger-border-strong: rgba(248, 113, 113, 0.45);
-  --vellum-danger-ring: #f87171;
-  --vellum-danger-text: #fca5a5;
-  --vellum-danger-strong: #ef4444;
-  --vellum-danger-strong-hover: #f87171;
-  --vellum-success-fill: rgba(22, 101, 52, 0.24);
-  --vellum-success-border: rgba(74, 222, 128, 0.32);
-  --vellum-success-text: #86efac;
-  --vellum-success-text-strong: #4ade80;
+  --um-brand-strong: #93c5fd;
+  --um-brand-soft: rgba(59, 130, 246, 0.16);
+  --um-brand-border: rgba(59, 130, 246, 0.32);
+  --um-cta: var(--um-ink);
+  --um-cta-hover: var(--um-ink-hover);
+  --um-cta-foreground: #18181b;
+  --um-ai-accent: #f59e0b;
+  --um-ai-accent-strong: #fbbf24;
+  --um-ai-accent-soft: #231f1a;
+  --um-warning-fill: rgba(146, 64, 14, 0.25);
+  --um-warning-fill-soft: rgba(146, 64, 14, 0.16);
+  --um-warning-border: rgba(245, 158, 11, 0.35);
+  --um-warning-text: #fbbf24;
+  --um-warning-text-strong: #fcd34d;
+  --um-warning-text-deep: #fde68a;
+  --um-danger-fill: rgba(153, 27, 27, 0.32);
+  --um-danger-fill-soft: rgba(153, 27, 27, 0.2);
+  --um-danger-border: rgba(248, 113, 113, 0.32);
+  --um-danger-border-strong: rgba(248, 113, 113, 0.45);
+  --um-danger-ring: #f87171;
+  --um-danger-text: #fca5a5;
+  --um-danger-strong: #ef4444;
+  --um-danger-strong-hover: #f87171;
+  --um-success-fill: rgba(22, 101, 52, 0.24);
+  --um-success-border: rgba(74, 222, 128, 0.32);
+  --um-success-text: #86efac;
+  --um-success-text-strong: #4ade80;
 }
 
 :root.dark .vellum-shell,
@@ -489,133 +489,133 @@
 :root.dark[data-urmail-skin="active"] .vellum-shell,
 [data-urmail-skin="active"].dark .vellum-shell,
 [data-urmail-skin="active"] .dark .vellum-shell {
-  --background: var(--vellum-ground);
-  --foreground: var(--vellum-ink);
-  --card: var(--vellum-surface);
-  --card-foreground: var(--vellum-ink);
-  --popover: var(--vellum-surface);
-  --popover-foreground: var(--vellum-ink);
-  --muted: var(--vellum-surface-muted);
-  --muted-foreground: var(--vellum-ink-secondary);
-  --accent: var(--vellum-row-hover);
-  --accent-foreground: var(--vellum-ink);
-  --border: var(--vellum-border);
-  --input: var(--vellum-border);
+  --background: var(--um-ground);
+  --foreground: var(--um-ink);
+  --card: var(--um-surface);
+  --card-foreground: var(--um-ink);
+  --popover: var(--um-surface);
+  --popover-foreground: var(--um-ink);
+  --muted: var(--um-surface-muted);
+  --muted-foreground: var(--um-ink-secondary);
+  --accent: var(--um-row-hover);
+  --accent-foreground: var(--um-ink);
+  --border: var(--um-border);
+  --input: var(--um-border);
   --primary: var(--brand-primary);
-  --primary-foreground: var(--vellum-cta-foreground);
-  --secondary: var(--vellum-surface-muted);
-  --secondary-foreground: var(--vellum-ink);
+  --primary-foreground: var(--um-cta-foreground);
+  --secondary: var(--um-surface-muted);
+  --secondary-foreground: var(--um-ink);
   --ring: var(--brand-primary);
-  --radius: var(--vellum-radius-md);
-  --console-sidebar: var(--vellum-surface-muted);
-  --console-sidebar-border: var(--vellum-border);
+  --radius: var(--um-radius-md);
+  --console-sidebar: var(--um-surface-muted);
+  --console-sidebar-border: var(--um-border);
   --console-brand-accent: var(--brand-primary);
-  --console-brand-accent-foreground: var(--vellum-cta-foreground);
+  --console-brand-accent-foreground: var(--um-cta-foreground);
 }
 
 .webmail-vellum-root ::selection {
-  background-color: var(--vellum-brand-soft);
-  color: var(--vellum-ink);
+  background-color: var(--um-brand-soft);
+  color: var(--um-ink);
 }
 
 .webmail-vellum-root * {
   scrollbar-width: thin;
-  scrollbar-color: var(--vellum-border-strong) transparent;
+  scrollbar-color: var(--um-border-strong) transparent;
 }
 
 :root {
-  --vellum-label-0: #64748b;
-  --vellum-label-bg-0: #f1f5f9;
-  --vellum-label-1: #d97706;
-  --vellum-label-bg-1: #fef3c7;
-  --vellum-label-2: #15803d;
-  --vellum-label-bg-2: #dcfce7;
-  --vellum-label-3: #2563eb;
-  --vellum-label-bg-3: #dbeafe;
-  --vellum-label-4: #dc2626;
-  --vellum-label-bg-4: #fee2e2;
-  --vellum-label-5: #7c3aed;
-  --vellum-label-bg-5: #ede9fe;
-  --vellum-label-6: #0d9488;
-  --vellum-label-bg-6: #ccfbf1;
-  --vellum-label-7: #ea580c;
-  --vellum-label-bg-7: #ffedd5;
+  --um-label-0: #64748b;
+  --um-label-bg-0: #f1f5f9;
+  --um-label-1: #d97706;
+  --um-label-bg-1: #fef3c7;
+  --um-label-2: #15803d;
+  --um-label-bg-2: #dcfce7;
+  --um-label-3: #2563eb;
+  --um-label-bg-3: #dbeafe;
+  --um-label-4: #dc2626;
+  --um-label-bg-4: #fee2e2;
+  --um-label-5: #7c3aed;
+  --um-label-bg-5: #ede9fe;
+  --um-label-6: #0d9488;
+  --um-label-bg-6: #ccfbf1;
+  --um-label-7: #ea580c;
+  --um-label-bg-7: #ffedd5;
 }
 
 :root.dark,
 .dark {
-  --vellum-label-0: #94a3b8;
-  --vellum-label-bg-0: rgba(148, 163, 184, 0.18);
-  --vellum-label-1: #fbbf24;
-  --vellum-label-bg-1: rgba(251, 191, 36, 0.16);
-  --vellum-label-2: #4ade80;
-  --vellum-label-bg-2: rgba(74, 222, 128, 0.16);
-  --vellum-label-3: #60a5fa;
-  --vellum-label-bg-3: rgba(96, 165, 250, 0.18);
-  --vellum-label-4: #f87171;
-  --vellum-label-bg-4: rgba(248, 113, 113, 0.18);
-  --vellum-label-5: #a78bfa;
-  --vellum-label-bg-5: rgba(167, 139, 250, 0.18);
-  --vellum-label-6: #2dd4bf;
-  --vellum-label-bg-6: rgba(45, 212, 191, 0.16);
-  --vellum-label-7: #fb923c;
-  --vellum-label-bg-7: rgba(251, 146, 60, 0.16);
+  --um-label-0: #94a3b8;
+  --um-label-bg-0: rgba(148, 163, 184, 0.18);
+  --um-label-1: #fbbf24;
+  --um-label-bg-1: rgba(251, 191, 36, 0.16);
+  --um-label-2: #4ade80;
+  --um-label-bg-2: rgba(74, 222, 128, 0.16);
+  --um-label-3: #60a5fa;
+  --um-label-bg-3: rgba(96, 165, 250, 0.18);
+  --um-label-4: #f87171;
+  --um-label-bg-4: rgba(248, 113, 113, 0.18);
+  --um-label-5: #a78bfa;
+  --um-label-bg-5: rgba(167, 139, 250, 0.18);
+  --um-label-6: #2dd4bf;
+  --um-label-bg-6: rgba(45, 212, 191, 0.16);
+  --um-label-7: #fb923c;
+  --um-label-bg-7: rgba(251, 146, 60, 0.16);
 }
 
 .vellum-label-dot-0 {
-  background-color: var(--vellum-label-0);
+  background-color: var(--um-label-0);
 }
 .vellum-label-dot-1 {
-  background-color: var(--vellum-label-1);
+  background-color: var(--um-label-1);
 }
 .vellum-label-dot-2 {
-  background-color: var(--vellum-label-2);
+  background-color: var(--um-label-2);
 }
 .vellum-label-dot-3 {
-  background-color: var(--vellum-label-3);
+  background-color: var(--um-label-3);
 }
 .vellum-label-dot-4 {
-  background-color: var(--vellum-label-4);
+  background-color: var(--um-label-4);
 }
 .vellum-label-dot-5 {
-  background-color: var(--vellum-label-5);
+  background-color: var(--um-label-5);
 }
 .vellum-label-dot-6 {
-  background-color: var(--vellum-label-6);
+  background-color: var(--um-label-6);
 }
 .vellum-label-dot-7 {
-  background-color: var(--vellum-label-7);
+  background-color: var(--um-label-7);
 }
 
 .vellum-label-chip-0 {
-  color: var(--vellum-label-0);
-  background-color: var(--vellum-label-bg-0);
+  color: var(--um-label-0);
+  background-color: var(--um-label-bg-0);
 }
 .vellum-label-chip-1 {
-  color: var(--vellum-label-1);
-  background-color: var(--vellum-label-bg-1);
+  color: var(--um-label-1);
+  background-color: var(--um-label-bg-1);
 }
 .vellum-label-chip-2 {
-  color: var(--vellum-label-2);
-  background-color: var(--vellum-label-bg-2);
+  color: var(--um-label-2);
+  background-color: var(--um-label-bg-2);
 }
 .vellum-label-chip-3 {
-  color: var(--vellum-label-3);
-  background-color: var(--vellum-label-bg-3);
+  color: var(--um-label-3);
+  background-color: var(--um-label-bg-3);
 }
 .vellum-label-chip-4 {
-  color: var(--vellum-label-4);
-  background-color: var(--vellum-label-bg-4);
+  color: var(--um-label-4);
+  background-color: var(--um-label-bg-4);
 }
 .vellum-label-chip-5 {
-  color: var(--vellum-label-5);
-  background-color: var(--vellum-label-bg-5);
+  color: var(--um-label-5);
+  background-color: var(--um-label-bg-5);
 }
 .vellum-label-chip-6 {
-  color: var(--vellum-label-6);
-  background-color: var(--vellum-label-bg-6);
+  color: var(--um-label-6);
+  background-color: var(--um-label-bg-6);
 }
 .vellum-label-chip-7 {
-  color: var(--vellum-label-7);
-  background-color: var(--vellum-label-bg-7);
+  color: var(--um-label-7);
+  background-color: var(--um-label-bg-7);
 }

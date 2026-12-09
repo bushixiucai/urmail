@@ -279,7 +279,7 @@ func buildTestSkinArchive(t *testing.T, id, publisher string, tokens map[string]
 		Manifest:   manifest,
 		TokensJSON: tokensRaw,
 		DistFiles: map[string][]byte{
-			"theme.css": []byte(":root { --vellum-ground: #112233; }"),
+			"theme.css": []byte(":root { --um-ground: #112233; }"),
 		},
 	}, priv)
 	if err != nil {
@@ -306,21 +306,21 @@ func TestGetMailboxBootstrap(t *testing.T) {
 	}
 
 	oceanArchive := buildTestSkinArchive(t, "ocean-skin", "acme", map[string]string{
-		"--vellum-ground": "#0b192c",
+		"--um-ground": "#0b192c",
 	}, priv)
 	if _, err := tSvc.InstallPackage(context.Background(), oceanArchive, false); err != nil {
 		t.Fatalf("InstallPackage ocean: %v", err)
 	}
 
 	sunsetArchive := buildTestSkinArchive(t, "sunset-skin", "acme", map[string]string{
-		"--vellum-ground": "#3a1c1a",
+		"--um-ground": "#3a1c1a",
 	}, priv)
 	if _, err := tSvc.InstallPackage(context.Background(), sunsetArchive, false); err != nil {
 		t.Fatalf("InstallPackage sunset: %v", err)
 	}
 
 	incompatArchive := buildTestSkinArchive(t, "broken-skin", "acme", map[string]string{
-		"--vellum-ground": "#000000",
+		"--um-ground": "#000000",
 	}, priv)
 	if _, err := tSvc.InstallPackage(context.Background(), incompatArchive, false); err != nil {
 		t.Fatalf("InstallPackage broken: %v", err)
@@ -393,7 +393,7 @@ func TestGetMailboxBootstrap(t *testing.T) {
 			t.Fatalf("unexpected stylesheets: %+v", body.Theme.Stylesheets)
 		}
 		var tokens theme.ThemeTokens
-		if err := json.Unmarshal(body.Theme.Tokens, &tokens); err != nil || tokens.Light["--vellum-ground"] != "#0b192c" {
+		if err := json.Unmarshal(body.Theme.Tokens, &tokens); err != nil || tokens.Light["--um-ground"] != "#0b192c" {
 			t.Fatalf("unexpected theme tokens: %s", string(body.Theme.Tokens))
 		}
 
@@ -406,7 +406,7 @@ func TestGetMailboxBootstrap(t *testing.T) {
 		if assetRec.Code != http.StatusOK {
 			t.Fatalf("expected 200 for theme.css, got %d body=%s", assetRec.Code, assetRec.Body.String())
 		}
-		if !strings.Contains(assetRec.Body.String(), "--vellum-ground") {
+		if !strings.Contains(assetRec.Body.String(), "--um-ground") {
 			t.Fatalf("unexpected theme.css body: %q", assetRec.Body.String())
 		}
 		etag := assetRec.Header().Get("ETag")
@@ -492,7 +492,7 @@ func TestGetMailboxBootstrap(t *testing.T) {
 			t.Fatalf("expected sunset-skin preview, got %+v", body.Theme)
 		}
 		var tokens theme.ThemeTokens
-		if err := json.Unmarshal(body.Theme.Tokens, &tokens); err != nil || tokens.Light["--vellum-ground"] != "#3a1c1a" {
+		if err := json.Unmarshal(body.Theme.Tokens, &tokens); err != nil || tokens.Light["--um-ground"] != "#3a1c1a" {
 			t.Fatalf("unexpected preview tokens: %s", string(body.Theme.Tokens))
 		}
 
@@ -534,7 +534,7 @@ func TestGetPublicLoginSkin(t *testing.T) {
 	}
 
 	skinArchive := buildTestSkinArchive(t, "corp-skin", "acme", map[string]string{
-		"--vellum-cta": "#0055aa",
+		"--um-cta": "#0055aa",
 	}, priv)
 	if _, err := tSvc.InstallPackage(context.Background(), skinArchive, false); err != nil {
 		t.Fatalf("InstallPackage: %v", err)

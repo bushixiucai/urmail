@@ -127,26 +127,26 @@ export function MailboxReminders({
       aria-label={t("reminders.title")}
       className={`space-y-2.5 rounded-lg border p-3 text-sm transition-all shadow-2xs ${
         rows.length > 0
-          ? "border-[var(--vellum-warning-border)] bg-[var(--vellum-ground)]"
-          : "border-[var(--vellum-border)] bg-[var(--vellum-ground)]"
+          ? "border-[var(--um-warning-border)] bg-[var(--um-ground)]"
+          : "border-[var(--um-border)] bg-[var(--um-ground)]"
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           {rows.length > 0 ? (
-            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--vellum-ai-accent-soft)] text-[var(--vellum-ai-accent-strong)]">
+            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)]">
               <Bell className="h-3.5 w-3.5 animate-pulse" />
             </span>
           ) : (
-            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)]">
+            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]">
               <Calendar className="h-3.5 w-3.5" />
             </span>
           )}
-          <h2 className="font-semibold text-sm text-[var(--vellum-ink)]">
+          <h2 className="font-semibold text-sm text-[var(--um-ink)]">
             {t("reminders.title")}
           </h2>
           {rows.length > 0 && (
-            <span className="rounded-full bg-[var(--vellum-ai-accent-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--vellum-ai-accent-strong)]">
+            <span className="rounded-full bg-[var(--um-ai-accent-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--um-ai-accent-strong)]">
               {rows.length}
             </span>
           )}
@@ -155,7 +155,7 @@ export function MailboxReminders({
           type="button"
           size="sm"
           variant="ghost"
-          className="h-7 px-2 text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
+          className="h-7 px-2 text-xs text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
           disabled={reminders.isFetching}
           onClick={() => void reminders.refetch()}
         >
@@ -166,7 +166,7 @@ export function MailboxReminders({
         </Button>
       </div>
 
-      <p className="text-xs text-[var(--vellum-ink-secondary)]">
+      <p className="text-xs text-[var(--um-ink-secondary)]">
         {t("reminders.display_only")}
       </p>
 
@@ -177,25 +177,25 @@ export function MailboxReminders({
       )}
 
       {reminders.isPending ? (
-        <p role="status" className="text-xs text-[var(--vellum-ink-secondary)]">
+        <p role="status" className="text-xs text-[var(--um-ink-secondary)]">
           {t("state.loading")}
         </p>
       ) : !reminders.error && rows.length === 0 ? (
-        <p className="text-xs text-[var(--vellum-ink-secondary)]">
+        <p className="text-xs text-[var(--um-ink-secondary)]">
           {t("reminders.empty")}
         </p>
       ) : null}
 
       {rows.length > 0 && (
-        <ul className="divide-y divide-[var(--vellum-border)]">
+        <ul className="divide-y divide-[var(--um-border)]">
           {rows.map((item) => (
             <li key={item.id} className="space-y-1.5 py-2 first:pt-1 last:pb-0">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <p className="break-words font-medium text-xs sm:text-sm text-[var(--vellum-ink)]">
+                  <p className="break-words font-medium text-xs sm:text-sm text-[var(--um-ink)]">
                     {item.payload.summary}
                   </p>
-                  <p className="text-xs text-[var(--vellum-ink-secondary)]">
+                  <p className="text-xs text-[var(--um-ink-secondary)]">
                     {formatTime(item.payload.starts_at, item.payload.timezone)}{" "}
                     · {item.payload.timezone}
                   </p>
@@ -205,7 +205,7 @@ export function MailboxReminders({
                 <Button
                   type="button"
                   size="sm"
-                  className="h-7 px-2.5 text-xs font-medium bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
+                  className="h-7 px-2.5 text-xs font-medium bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
                   disabled={pending.includes(item.id)}
                   onClick={() => void acknowledge(item.id)}
                 >
@@ -214,7 +214,7 @@ export function MailboxReminders({
                 <Button
                   variant="outline"
                   size="sm"
-                  className="h-7 px-2.5 text-xs border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] hover:bg-[var(--vellum-row-hover)]"
+                  className="h-7 px-2.5 text-xs border-[var(--um-border)] bg-[var(--um-surface-muted)] hover:bg-[var(--um-row-hover)]"
                   asChild
                 >
                   <Link to="/webmail/people?tab=calendar">
@@ -333,13 +333,13 @@ function WebmailReminderBellInner({
           aria-label={t("webmail_next.calendar_reminders")}
           aria-expanded={open}
           onClick={() => setOpen((prev) => !prev)}
-          className="relative flex h-8 w-8 items-center justify-center rounded-md border border-transparent text-[var(--vellum-ink-secondary)] transition-colors hover:border-[var(--vellum-border)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
+          className="relative flex h-8 w-8 items-center justify-center rounded-md border border-transparent text-[var(--um-ink-secondary)] transition-colors hover:border-[var(--um-border)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
         >
           <Bell className="h-4 w-4" />
           {rows.length > 0 && (
             <span
               data-testid="webmail-reminder-badge"
-              className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--vellum-ai-accent-strong)] px-1 text-[10px] font-semibold leading-none text-white"
+              className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--um-ai-accent-strong)] px-1 text-[10px] font-semibold leading-none text-white"
             >
               {rows.length}
             </span>
@@ -351,16 +351,16 @@ function WebmailReminderBellInner({
             role="dialog"
             aria-label={t("webmail_next.calendar_reminders_due")}
             data-testid="webmail-reminder-popover"
-            className="absolute right-0 top-full z-50 mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--vellum-border)] bg-[var(--vellum-ground)] p-3 text-sm text-[var(--vellum-ink)] shadow-lg"
+            className="absolute right-0 top-full z-50 mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--um-border)] bg-[var(--um-ground)] p-3 text-sm text-[var(--um-ink)] shadow-lg"
           >
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--vellum-border)] pb-2">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--um-border)] pb-2">
               <div className="flex items-center gap-2">
-                <Bell className="h-3.5 w-3.5 text-[var(--vellum-ai-accent-strong)]" />
-                <span className="text-xs font-semibold text-[var(--vellum-ink)]">
+                <Bell className="h-3.5 w-3.5 text-[var(--um-ai-accent-strong)]" />
+                <span className="text-xs font-semibold text-[var(--um-ink)]">
                   {t("webmail_next.calendar_reminders_due")}
                 </span>
                 {rows.length > 0 && (
-                  <span className="rounded-full bg-[var(--vellum-ai-accent-soft)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--vellum-ai-accent-strong)]">
+                  <span className="rounded-full bg-[var(--um-ai-accent-soft)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--um-ai-accent-strong)]">
                     {rows.length}
                   </span>
                 )}
@@ -370,7 +370,7 @@ function WebmailReminderBellInner({
                 aria-label={t("reminders.refresh")}
                 disabled={reminders.isFetching}
                 onClick={() => void reminders.refetch()}
-                className="rounded p-1 text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)] disabled:opacity-50"
+                className="rounded p-1 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] disabled:opacity-50"
               >
                 <RefreshCw
                   className={`h-3.5 w-3.5 ${reminders.isFetching ? "animate-spin" : ""}`}
@@ -381,28 +381,28 @@ function WebmailReminderBellInner({
             {(error || reminders.error) && (
               <p
                 role="alert"
-                className="mt-2 rounded-md border border-[var(--vellum-danger-border)] bg-[var(--vellum-danger-fill-soft)] px-2.5 py-1.5 text-xs text-[var(--vellum-danger-text)]"
+                className="mt-2 rounded-md border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] px-2.5 py-1.5 text-xs text-[var(--um-danger-text)]"
               >
                 {error || apiError(reminders.error)}
               </p>
             )}
 
             {rows.length === 0 && !reminders.error ? (
-              <p className="py-5 text-center text-xs text-[var(--vellum-ink-secondary)]">
+              <p className="py-5 text-center text-xs text-[var(--um-ink-secondary)]">
                 {t("webmail_next.calendar_reminders_empty")}
               </p>
             ) : (
-              <ul className="mt-2 max-h-72 divide-y divide-[var(--vellum-border)] overflow-y-auto">
+              <ul className="mt-2 max-h-72 divide-y divide-[var(--um-border)] overflow-y-auto">
                 {rows.map((item) => {
                   const rel = formatRelative(item.payload.starts_at);
                   return (
                     <li key={item.id} className="space-y-2 py-2.5 first:pt-1">
                       <div>
-                        <p className="break-words text-xs font-semibold text-[var(--vellum-ink)]">
+                        <p className="break-words text-xs font-semibold text-[var(--um-ink)]">
                           {item.payload.summary}
                         </p>
-                        <p className="mt-0.5 flex items-center gap-1 text-[11px] text-[var(--vellum-ink-secondary)]">
-                          <Clock className="h-3 w-3 shrink-0 text-[var(--vellum-ai-accent-strong)]" />
+                        <p className="mt-0.5 flex items-center gap-1 text-[11px] text-[var(--um-ink-secondary)]">
+                          <Clock className="h-3 w-3 shrink-0 text-[var(--um-ai-accent-strong)]" />
                           <span>
                             {formatTime(
                               item.payload.starts_at,
@@ -418,7 +418,7 @@ function WebmailReminderBellInner({
                           size="sm"
                           disabled={pending.includes(item.id)}
                           onClick={() => void handleAcknowledge(item.id)}
-                          className="h-7 rounded-md bg-[var(--vellum-cta)] px-2.5 text-xs font-medium text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
+                          className="h-7 rounded-md bg-[var(--um-cta)] px-2.5 text-xs font-medium text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
                         >
                           {t("webmail_next.calendar_reminder_ack")}
                         </Button>
@@ -430,7 +430,7 @@ function WebmailReminderBellInner({
                             setOpen(false);
                             onOpenCalendar();
                           }}
-                          className="h-7 rounded-md border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] px-2.5 text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                          className="h-7 rounded-md border-[var(--um-border)] bg-[var(--um-surface-muted)] px-2.5 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                         >
                           {t("webmail_next.calendar_reminder_open")}
                         </Button>
@@ -456,18 +456,18 @@ function WebmailReminderBellInner({
                 key={item.id}
                 role="status"
                 data-testid={`webmail-reminder-toast-${item.id}`}
-                className="rounded-xl border border-[var(--vellum-border)] bg-[var(--vellum-ground)] p-3 text-sm text-[var(--vellum-ink)] shadow-lg"
+                className="rounded-xl border border-[var(--um-border)] bg-[var(--um-ground)] p-3 text-sm text-[var(--um-ink)] shadow-lg"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-start gap-2.5 min-w-0">
-                    <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--vellum-ai-accent-soft)] text-[var(--vellum-ai-accent-strong)]">
+                    <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)]">
                       <Bell className="h-3.5 w-3.5" />
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate text-xs font-semibold text-[var(--vellum-ink)]">
+                      <p className="truncate text-xs font-semibold text-[var(--um-ink)]">
                         {item.payload.summary}
                       </p>
-                      <p className="mt-0.5 text-[11px] text-[var(--vellum-ink-secondary)]">
+                      <p className="mt-0.5 text-[11px] text-[var(--um-ink-secondary)]">
                         {formatTime(
                           item.payload.starts_at,
                           item.payload.timezone,
@@ -480,7 +480,7 @@ function WebmailReminderBellInner({
                     type="button"
                     aria-label={t("action.close")}
                     onClick={() => dismissToastOnly(item.id)}
-                    className="rounded p-0.5 text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-ink)]"
+                    className="rounded p-0.5 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -491,7 +491,7 @@ function WebmailReminderBellInner({
                     size="sm"
                     disabled={pending.includes(item.id)}
                     onClick={() => void handleAcknowledge(item.id)}
-                    className="h-7 rounded-md bg-[var(--vellum-cta)] px-2.5 text-xs font-medium text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
+                    className="h-7 rounded-md bg-[var(--um-cta)] px-2.5 text-xs font-medium text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
                   >
                     {t("webmail_next.calendar_reminder_ack")}
                   </Button>
@@ -503,7 +503,7 @@ function WebmailReminderBellInner({
                       dismissToastOnly(item.id);
                       onOpenCalendar();
                     }}
-                    className="h-7 rounded-md border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] px-2.5 text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                    className="h-7 rounded-md border-[var(--um-border)] bg-[var(--um-surface-muted)] px-2.5 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                   >
                     {t("webmail_next.calendar_reminder_open")}
                   </Button>

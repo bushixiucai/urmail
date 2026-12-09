@@ -1,4 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExtensionInstallDialog } from "./extension-install-dialog";
@@ -180,7 +186,9 @@ describe("Track 3: Plugin Install Wizard, Batch Ops & Safe Uninstall", () => {
     await waitFor(() => {
       expect(screen.getByText("Installation Complete")).toBeTruthy();
     });
-    expect(screen.getByRole("button", { name: "Go to Configure" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Go to Configure" }),
+    ).toBeTruthy();
     expect(onSuccess).toHaveBeenCalledWith({
       pluginId: "demo-plugin",
       enabled: true,

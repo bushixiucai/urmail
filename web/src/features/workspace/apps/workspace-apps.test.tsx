@@ -663,7 +663,9 @@ describe("isSettingsOnlyWorkspaceApp & role separation", () => {
     expect(
       isSettingsOnlyWorkspaceApp({
         plugin_id: "custom-sync",
-        ui_slots: [{ slot: "workspace.settings.nav@1", ui_role: "settings_only" }],
+        ui_slots: [
+          { slot: "workspace.settings.nav@1", ui_role: "settings_only" },
+        ],
       }),
     ).toBe(true);
     expect(
@@ -678,8 +680,12 @@ describe("isSettingsOnlyWorkspaceApp & role separation", () => {
         { "mail.source@1": ["imap-pull"] },
       ),
     ).toBe(false);
-    expect(isSettingsOnlyWorkspaceApp({ plugin_id: "telegram-bot" })).toBe(false);
-    expect(isSettingsOnlyWorkspaceApp({ plugin_id: "external-mail" })).toBe(false);
+    expect(isSettingsOnlyWorkspaceApp({ plugin_id: "telegram-bot" })).toBe(
+      false,
+    );
+    expect(isSettingsOnlyWorkspaceApp({ plugin_id: "external-mail" })).toBe(
+      false,
+    );
     expect(isSettingsOnlyWorkspaceApp({ plugin_id: "urmail-ai" })).toBe(false);
   });
 
@@ -692,7 +698,9 @@ describe("isSettingsOnlyWorkspaceApp & role separation", () => {
           connected: true,
           needs_consent: false,
           delegated_scopes: ["mail:read"],
-          ui_slots: [{ slot: "workspace.settings.nav@1", ui_role: "settings_only" }],
+          ui_slots: [
+            { slot: "workspace.settings.nav@1", ui_role: "settings_only" },
+          ],
         },
       ],
     });
@@ -723,9 +731,7 @@ describe("isSettingsOnlyWorkspaceApp & role separation", () => {
         screen.getByTestId("workspace-app-settings-telegram-bot"),
       ).toBeTruthy();
     });
-    expect(
-      screen.queryByTestId("workspace-app-open-telegram-bot"),
-    ).toBeNull();
+    expect(screen.queryByTestId("workspace-app-open-telegram-bot")).toBeNull();
     expect(
       screen.getByTestId("workspace-app-settings-telegram-bot").textContent,
     ).toContain("管理设置");
@@ -773,7 +779,9 @@ describe("isSettingsOnlyWorkspaceApp & role separation", () => {
     expect(screen.getByTestId("workspace-builtin-apps-section")).toBeTruthy();
     expect(screen.getByTestId("workspace-plugin-apps-section")).toBeTruthy();
     for (const id of ["mail", "calendar", "contacts", "tasks", "notes"]) {
-      expect(screen.getByTestId(`workspace-builtin-app-card-${id}`)).toBeTruthy();
+      expect(
+        screen.getByTestId(`workspace-builtin-app-card-${id}`),
+      ).toBeTruthy();
       expect(screen.getByTestId(`workspace-builtin-pin-${id}`)).toBeTruthy();
       expect(screen.getByTestId(`workspace-builtin-open-${id}`)).toBeTruthy();
     }

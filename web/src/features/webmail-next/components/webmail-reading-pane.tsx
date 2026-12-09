@@ -44,9 +44,7 @@ import { useDismissable } from "../hooks/use-dismissable";
 import { useDelayedFlag } from "../hooks/use-delayed-flag";
 import { avatarInitial } from "../lib/avatar-initial";
 import { ReadingSkeleton, SkeletonBlock } from "./webmail-skeleton";
-import {
-  MailboxSecurityDetails,
-} from "@/features/webmail/mailbox-security-details";
+import { MailboxSecurityDetails } from "@/features/webmail/mailbox-security-details";
 import { WebmailAttachmentCard } from "./webmail-attachment-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -86,11 +84,9 @@ import {
 import { WebmailThreadNewerBar } from "./webmail-thread-newer-bar";
 import { THREAD_LOAD_STEP } from "../lib/thread-members-api";
 import { Badge } from "@/components/ui/badge";
+import { useHookRegistry } from "@urmail/hooks";
+import { Region } from "@urmail/ui";
 import { useWorkspaceTheme } from "@/features/workspace/workspace-shell";
-import { PluginSlotHost } from "../extensions/plugin-slot-host";
-import { useAIAssistant } from "@/features/workspace/capabilities/ai-assistant-client";
-import { MailAIPhishingBanner, MailAIAssistPanel } from "./mail-ai-panels";
-import { Sparkles } from "lucide-react";
 
 interface RenderMetaBadge {
   plugin_id?: string;
@@ -136,15 +132,15 @@ function getRenderMetaBannerClasses(tone?: string): string {
     case "danger":
     case "error":
     case "destructive":
-      return "bg-[var(--vellum-danger-fill)] border-[var(--vellum-danger-border)] text-[var(--vellum-danger-text)]";
+      return "bg-[var(--um-danger-fill)] border-[var(--um-danger-border)] text-[var(--um-danger-text)]";
     case "warning":
     case "warn":
-      return "bg-[var(--vellum-warning-fill)] border-[var(--vellum-warning-border)] text-[var(--vellum-warning-text)]";
+      return "bg-[var(--um-warning-fill)] border-[var(--um-warning-border)] text-[var(--um-warning-text)]";
     case "success":
     case "ok":
-      return "bg-[var(--vellum-success-fill)] border-[var(--vellum-success-border)] text-[var(--vellum-success-text)]";
+      return "bg-[var(--um-success-fill)] border-[var(--um-success-border)] text-[var(--um-success-text)]";
     default:
-      return "bg-[var(--vellum-surface)] border-[var(--vellum-border)] text-[var(--vellum-ink)]";
+      return "bg-[var(--um-surface)] border-[var(--um-border)] text-[var(--um-ink)]";
   }
 }
 
@@ -412,7 +408,7 @@ function SanitizedHtmlFrame({
       data-testid="mail-body-bucket"
       data-mail-body-bucket="true"
       className={`rounded-lg p-3 sm:p-4 max-w-full ${
-        paperLight ? "bg-white" : "bg-[var(--vellum-surface)]"
+        paperLight ? "bg-white" : "bg-[var(--um-surface)]"
       }`}
     >
       <iframe
@@ -497,14 +493,13 @@ export function WebmailReadingPane({
   messageBannerSlot,
 }: WebmailReadingPaneProps) {
   const { t } = useTranslation();
+  const hooks = useHookRegistry();
   const workspaceTheme = useWorkspaceTheme();
   const contactApiError = useApiErrorMessage("contacts.err_create");
   const queryClient = useContext(QueryClientContext) ?? null;
   const navContext = useContext(UNSAFE_NavigationContext);
   const [bodyReady, setBodyReady] = useState(false);
   const [pluginSidebarOpen, setPluginSidebarOpen] = useState(true);
-  const [aiPanelOpen, setAiPanelOpen] = useState(false);
-  const ai = useAIAssistant();
   const [renderMeta, setRenderMeta] = useState<RenderMetaResponse | null>(null);
   const hasReadingSidebar = Boolean(
     workspaceTheme?.uiSlots?.some(
@@ -514,9 +509,9 @@ export function WebmailReadingPane({
   const hasRenderMetaPlugin = Boolean(
     (workspaceTheme?.capabilities?.["mail.message.render_meta@1"]?.length ??
       0) > 0 ||
-      workspaceTheme?.uiSlots?.some(
-        (s) => s.slot === "mail.message.render_meta@1",
-      ),
+    workspaceTheme?.uiSlots?.some(
+      (s) => s.slot === "mail.message.render_meta@1",
+    ),
   );
   const onFrameReady = useCallback(() => setBodyReady(true), []);
   const onTextMounted = useCallback(
@@ -879,7 +874,7 @@ export function WebmailReadingPane({
       <div
         key="reading-skeleton"
         data-testid="webmail-reading-pane"
-        className="flex-1 h-full bg-[var(--vellum-ground)] p-6"
+        className="flex-1 h-full bg-[var(--um-ground)] p-6"
       >
         <ReadingSkeleton
           testId="reading-skeleton"
@@ -895,10 +890,10 @@ export function WebmailReadingPane({
         key="reading-error"
         data-testid="reading-load-error"
         role="alert"
-        className="flex-1 h-full flex flex-col items-center justify-center gap-2 bg-[var(--vellum-ground)] text-xs text-[var(--vellum-ink-secondary)] px-6 text-center"
+        className="flex-1 h-full flex flex-col items-center justify-center gap-2 bg-[var(--um-ground)] text-xs text-[var(--um-ink-secondary)] px-6 text-center"
       >
-        <div className="w-12 h-12 rounded-full bg-[var(--vellum-row-hover)] flex items-center justify-center mb-1">
-          <Mail className="w-6 h-6 text-[var(--vellum-ink-secondary)]" />
+        <div className="w-12 h-12 rounded-full bg-[var(--um-row-hover)] flex items-center justify-center mb-1">
+          <Mail className="w-6 h-6 text-[var(--um-ink-secondary)]" />
         </div>
         <p>
           <span>
@@ -914,7 +909,7 @@ export function WebmailReadingPane({
             size="sm"
             data-testid="reading-retry-button"
             onClick={onRetry}
-            className="h-auto px-3 py-1 rounded border-[var(--vellum-border)] text-xs font-normal text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)] transition-colors"
+            className="h-auto px-3 py-1 rounded border-[var(--um-border)] text-xs font-normal text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)] transition-colors"
           >
             <span>{t("action.retry")}</span>
           </Button>
@@ -928,15 +923,15 @@ export function WebmailReadingPane({
       <div
         key="reading-empty"
         data-testid="webmail-reading-pane"
-        className="flex-1 h-full flex flex-col items-center justify-center bg-[var(--vellum-ground)] text-xs text-[var(--vellum-ink-secondary)]"
+        className="flex-1 h-full flex flex-col items-center justify-center bg-[var(--um-ground)] text-xs text-[var(--um-ink-secondary)]"
       >
-        <div className="w-12 h-12 rounded-full bg-[var(--vellum-row-hover)] flex items-center justify-center mb-2">
-          <Mail className="w-6 h-6 text-[var(--vellum-ink-secondary)]" />
+        <div className="w-12 h-12 rounded-full bg-[var(--um-row-hover)] flex items-center justify-center mb-2">
+          <Mail className="w-6 h-6 text-[var(--um-ink-secondary)]" />
         </div>
-        <span className="text-sm font-semibold leading-[22px] text-[var(--vellum-ink)]">
+        <span className="text-sm font-semibold leading-[22px] text-[var(--um-ink)]">
           {t("webmail_next.empty_reading_title")}
         </span>
-        <span className="mt-1 text-xs leading-4 text-[var(--vellum-ink-secondary)]">
+        <span className="mt-1 text-xs leading-4 text-[var(--um-ink-secondary)]">
           {t("webmail_next.empty_reading_body")}
         </span>
       </div>
@@ -1039,7 +1034,7 @@ export function WebmailReadingPane({
   const messageDates = (
     <div
       title={dateTitleParts.join("\n")}
-      className="shrink-0 text-right text-xs text-[var(--vellum-ink-secondary)] tabular-nums"
+      className="shrink-0 text-right text-xs text-[var(--um-ink-secondary)] tabular-nums"
     >
       <div className="whitespace-nowrap">
         {primaryDateStr || t("webmail_next.date_missing")}
@@ -1115,10 +1110,7 @@ export function WebmailReadingPane({
           </div>
         )}
         {renderMeta.banners && renderMeta.banners.length > 0 && (
-          <div
-            data-testid="plugin-render-meta-banners"
-            className="space-y-1.5"
-          >
+          <div data-testid="plugin-render-meta-banners" className="space-y-1.5">
             {renderMeta.banners.map((banner, idx) => (
               <div
                 key={`${banner.plugin_id ?? "plugin"}-${idx}`}
@@ -1135,55 +1127,53 @@ export function WebmailReadingPane({
       </div>
     ) : null;
 
-  const readingPluginSidebar =
-    hasReadingSidebar && pluginSidebarOpen ? (
-      <aside
-        data-testid="reading-plugin-sidebar"
-        aria-label={t("webmail_next.plugin_sidebar_title")}
-        className="hidden lg:flex w-72 shrink-0 flex-col border-l border-[var(--vellum-border)] bg-[var(--vellum-surface)] overflow-y-auto p-3 gap-3"
-      >
-        <PluginSlotHost
-          slot="workspace.mail.reading.sidebar@1"
-          layout="expanded"
-          className="flex-col items-stretch gap-3 w-full"
-          context={{
-            folder: folderEnc,
-            uid: message.uid,
-            uid_validity: message.uid_validity,
-            message_id: message.message_id,
-            from: message.from?.[0]?.email,
-            subject: message.subject,
-            body: message.text || message.html || "",
-          }}
-        />
-      </aside>
-    ) : null;
+  const readingPluginSidebar = pluginSidebarOpen ? (
+    <Region
+      name="workspace.mail.reading.sidebar"
+      layout="vertical"
+      className="hidden lg:flex w-72 shrink-0 flex-col border-l border-[var(--um-border)] bg-[var(--um-surface)] overflow-y-auto p-3 gap-3"
+      context={{
+        folder: folderEnc,
+        message,
+        uid: message.uid,
+        uid_validity: message.uid_validity,
+        message_id: message.message_id,
+        from: message.from?.[0]?.email,
+        subject: message.subject,
+        body: message.text || message.html || "",
+      }}
+    />
+  ) : null;
 
   const bodySlot = (
     <>
       {invitationSlot}
-      <details className="mb-2 text-xs text-[var(--vellum-ink-secondary)]">
+      <details className="mb-2 text-xs text-[var(--um-ink-secondary)]">
         <summary className="cursor-pointer py-1">
           {t("page.webmail.message_actions")}
         </summary>
         <MailboxMessageTools folder={folderEnc} message={message} />
       </details>
       {renderMetaSlot}
-      <MailAIPhishingBanner
-        folderEnc={folderEnc}
-        uid={message.uid}
-        subject={message.subject}
-        fromEmail={message.from?.[0]?.email}
-        bannerStyle={workspaceTheme?.extensionLayout?.banner_style ?? "inline"}
+      <Region
+        name="workspace.mail.message.banner"
+        layout="vertical"
+        context={{
+          folder: folderEnc,
+          message,
+          uid: message.uid,
+          subject: message.subject,
+          from: message.from?.[0]?.email,
+        }}
       />
       {messageBannerSlot}
       {hasBlockedImages && (
         <div
           data-testid="remote-images-banner"
-          className="mb-3 p-3 bg-[var(--vellum-warning-fill)] border border-[var(--vellum-warning-border)] rounded-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 sm:gap-3 text-xs text-[var(--vellum-warning-text)]"
+          className="mb-3 p-3 bg-[var(--um-warning-fill)] border border-[var(--um-warning-border)] rounded-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 sm:gap-3 text-xs text-[var(--um-warning-text)]"
         >
           <div className="flex items-center gap-2 min-w-0">
-            <ShieldAlert className="w-4 h-4 text-[var(--vellum-warning-strong)] shrink-0" />
+            <ShieldAlert className="w-4 h-4 text-[var(--um-warning-strong)] shrink-0" />
             <span className="break-words leading-relaxed">
               {t("webmail_next.remote_images_blocked")}
             </span>
@@ -1195,7 +1185,7 @@ export function WebmailReadingPane({
               variant="outline"
               size="sm"
               onClick={handleShowImages}
-              className="h-auto px-2 py-1 bg-[var(--vellum-surface)] border-[var(--vellum-warning-strong)]/30 text-xs text-[var(--vellum-warning-text)] font-medium rounded hover:bg-[var(--vellum-warning-fill)] hover:text-[var(--vellum-warning-text)] transition-colors"
+              className="h-auto px-2 py-1 bg-[var(--um-surface)] border-[var(--um-warning-strong)]/30 text-xs text-[var(--um-warning-text)] font-medium rounded hover:bg-[var(--um-warning-fill)] hover:text-[var(--um-warning-text)] transition-colors"
             >
               {t("webmail_next.show_images")}
             </Button>
@@ -1205,7 +1195,7 @@ export function WebmailReadingPane({
               variant="link"
               size="sm"
               onClick={handleAlwaysTrust}
-              className="h-auto px-2 py-1 text-xs font-normal text-[var(--vellum-warning-text)] hover:underline transition-colors"
+              className="h-auto px-2 py-1 text-xs font-normal text-[var(--um-warning-text)] hover:underline transition-colors"
             >
               {t("webmail_next.always_trust_images")}
             </Button>
@@ -1214,7 +1204,7 @@ export function WebmailReadingPane({
       )}
       <div
         data-testid="mail-body-container"
-        className="select-text text-sm text-[var(--vellum-ink)] leading-relaxed min-h-[220px]"
+        className="select-text text-sm text-[var(--um-ink)] leading-relaxed min-h-[220px]"
       >
         {message.html ? (
           <SanitizedHtmlFrame
@@ -1226,7 +1216,7 @@ export function WebmailReadingPane({
         ) : (
           <pre
             ref={onTextMounted}
-            className="whitespace-pre-wrap font-sans text-sm leading-[22px] text-[var(--vellum-ink)] max-w-[65ch]"
+            className="whitespace-pre-wrap font-sans text-sm leading-[22px] text-[var(--um-ink)] max-w-[65ch]"
           >
             {message.text || "(Empty message)"}
           </pre>
@@ -1234,7 +1224,7 @@ export function WebmailReadingPane({
       </div>
       {message.attachments && message.attachments.length > 0 && (
         <div data-testid="attachments-container" className="pt-2">
-          <div className="text-xs font-semibold text-[var(--vellum-ink-secondary)] mb-3 select-none">
+          <div className="text-xs font-semibold text-[var(--um-ink-secondary)] mb-3 select-none">
             {t("webmail_next.attachments_count", {
               count: message.attachments.length,
             })}
@@ -1260,7 +1250,7 @@ export function WebmailReadingPane({
   const partialThreadNotice = threadBounded && (
     <p
       role="status"
-      className="px-3 py-2 text-xs text-[var(--vellum-ink-secondary)]"
+      className="px-3 py-2 text-xs text-[var(--um-ink-secondary)]"
     >
       {t("webmail_next.thread_partial")}
     </p>
@@ -1274,121 +1264,114 @@ export function WebmailReadingPane({
     return (
       <div
         data-testid="webmail-reading-pane"
-        className="flex-1 h-full flex bg-[var(--vellum-ground)] overflow-hidden"
+        className="flex-1 h-full flex bg-[var(--um-ground)] overflow-hidden"
       >
         <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
-        {(onBack || hasReadingSidebar) && (
-          <div className="h-10 px-3 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center justify-between shrink-0">
-            {onBack && (
-              <Button
-                data-testid="reading-back-button"
-                type="button"
-                variant="ghost"
-                size="icon"
-                onClick={onBack}
-                className="h-7 w-7 md:hidden p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded"
-                aria-label={t("webmail_next.back_to_list")}
-              >
-                <ArrowLeft className="w-4 h-4" />
-              </Button>
-            )}
-            <div className="ml-auto flex items-center gap-1">
-              {hasReadingSidebar && (
-                <Button
-                  data-testid="reading-plugin-sidebar-toggle"
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setPluginSidebarOpen((prev) => !prev)}
-                  aria-expanded={pluginSidebarOpen}
-                  aria-label={t("webmail_next.plugin_sidebar_toggle")}
-                  title={t("webmail_next.plugin_sidebar_toggle")}
-                  className="hidden lg:inline-flex h-7 w-7 p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded hover:bg-[var(--vellum-row-hover)]"
-                >
-                  <PanelRight className="w-4 h-4" />
-                </Button>
-              )}
+          {(onBack || hasReadingSidebar) && (
+            <div className="h-10 px-3 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between shrink-0">
               {onBack && (
                 <Button
-                  data-testid="reading-close-button"
+                  data-testid="reading-back-button"
                   type="button"
                   variant="ghost"
                   size="icon"
                   onClick={onBack}
-                  className="hidden md:inline-flex h-7 w-7 p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded hover:bg-[var(--vellum-row-hover)]"
-                  aria-label={t("webmail_next.close_reading_pane")}
-                  title={t("webmail_next.close_reading_pane")}
+                  className="h-7 w-7 md:hidden p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded"
+                  aria-label={t("webmail_next.back_to_list")}
                 >
-                  <X className="w-4 h-4" />
+                  <ArrowLeft className="w-4 h-4" />
                 </Button>
               )}
+              <div className="ml-auto flex items-center gap-1">
+                {hasReadingSidebar && (
+                  <Button
+                    data-testid="reading-plugin-sidebar-toggle"
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => setPluginSidebarOpen((prev) => !prev)}
+                    aria-expanded={pluginSidebarOpen}
+                    aria-label={t("webmail_next.plugin_sidebar_toggle")}
+                    title={t("webmail_next.plugin_sidebar_toggle")}
+                    className="hidden lg:inline-flex h-7 w-7 p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded hover:bg-[var(--um-row-hover)]"
+                  >
+                    <PanelRight className="w-4 h-4" />
+                  </Button>
+                )}
+                {onBack && (
+                  <Button
+                    data-testid="reading-close-button"
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={onBack}
+                    className="hidden md:inline-flex h-7 w-7 p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded hover:bg-[var(--um-row-hover)]"
+                    aria-label={t("webmail_next.close_reading_pane")}
+                    title={t("webmail_next.close_reading_pane")}
+                  >
+                    <X className="w-4 h-4" />
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
-        )}
-        {partialThreadNotice}
-        {threadSummaryState != null &&
-          ((threadEarlierCount ?? 0) > 0 || threadSummaryState === "error") && (
-            <div className="px-3 sm:px-6 pt-3 shrink-0">
-              <WebmailThreadSummaryBar
-                earlierCount={threadEarlierCount ?? 0}
-                state={threadSummaryState}
-                step={THREAD_LOAD_STEP}
-                onLoadEarlier={() => onLoadThreadEarlier?.()}
-                onRetry={() => onRetryThreadSummary?.()}
+          )}
+          {partialThreadNotice}
+          {threadSummaryState != null &&
+            ((threadEarlierCount ?? 0) > 0 ||
+              threadSummaryState === "error") && (
+              <div className="px-3 sm:px-6 pt-3 shrink-0">
+                <WebmailThreadSummaryBar
+                  earlierCount={threadEarlierCount ?? 0}
+                  state={threadSummaryState}
+                  step={THREAD_LOAD_STEP}
+                  onLoadEarlier={() => onLoadThreadEarlier?.()}
+                  onRetry={() => onRetryThreadSummary?.()}
+                />
+              </div>
+            )}
+          <WebmailThreadStack
+            members={threadMembers}
+            totalOverride={threadTotal}
+            unreadCount={threadUnreadCount}
+            expandedKey={threadExpandedKey}
+            focusKey={threadFocusKey}
+            focusNonce={threadFocusNonce}
+            sentFolderName={threadSentFolderName}
+            folderLabel={threadFolderLabel}
+            serverOrdered={threadServerOrdered}
+            expandedUid={message.uid}
+            expandedDetail={message}
+            isDetailLoading={isLoading}
+            bodySlot={
+              <>
+                {messageDates}
+                {securityDetails}
+                {bodySlot}
+              </>
+            }
+            onExpand={(uid, folderEnc) => onExpandThreadUid?.(uid, folderEnc)}
+            onReply={(msg) => onReply?.(msg)}
+            onReplyAll={(msg) => onReplyAll?.(msg)}
+            onForward={(msg) => onForward?.(msg)}
+            onToggleStar={(uid, folderEnc) => onToggleStar?.(uid, folderEnc)}
+            onDelete={(uid, folderEnc) => onDelete?.(uid, folderEnc)}
+            onMarkThreadRead={() => onMarkThreadRead?.()}
+            onArchiveThread={() => onArchiveThread?.()}
+            onDeleteThread={() => onDeleteThread?.()}
+          />
+          {(threadNewerCount ?? 0) > 0 && (
+            <div className="px-3 sm:px-6 pb-3 shrink-0">
+              <WebmailThreadNewerBar
+                newerCount={threadNewerCount ?? 0}
+                onLoadNewer={() => onLoadThreadNewer?.()}
               />
             </div>
           )}
-        <WebmailThreadStack
-          members={threadMembers}
-          totalOverride={threadTotal}
-          unreadCount={threadUnreadCount}
-          expandedKey={threadExpandedKey}
-          focusKey={threadFocusKey}
-          focusNonce={threadFocusNonce}
-          sentFolderName={threadSentFolderName}
-          folderLabel={threadFolderLabel}
-          serverOrdered={threadServerOrdered}
-          expandedUid={message.uid}
-          expandedDetail={message}
-          isDetailLoading={isLoading}
-          bodySlot={
-            <>
-              {messageDates}
-              {securityDetails}
-              {bodySlot}
-            </>
-          }
-          onExpand={(uid, folderEnc) => onExpandThreadUid?.(uid, folderEnc)}
-          onReply={(msg) => onReply?.(msg)}
-          onReplyAll={(msg) => onReplyAll?.(msg)}
-          onForward={(msg) => onForward?.(msg)}
-          onToggleStar={(uid, folderEnc) => onToggleStar?.(uid, folderEnc)}
-          onDelete={(uid, folderEnc) => onDelete?.(uid, folderEnc)}
-          onMarkThreadRead={() => onMarkThreadRead?.()}
-          onArchiveThread={() => onArchiveThread?.()}
-          onDeleteThread={() => onDeleteThread?.()}
-        />
-        {(threadNewerCount ?? 0) > 0 && (
-          <div className="px-3 sm:px-6 pb-3 shrink-0">
-            <WebmailThreadNewerBar
-              newerCount={threadNewerCount ?? 0}
-              onLoadNewer={() => onLoadThreadNewer?.()}
-            />
-          </div>
-        )}
-        {inlineReplySlot && (
-          <div className="px-3 sm:px-6 pb-4 shrink-0">{inlineReplySlot}</div>
-        )}
+          {inlineReplySlot && (
+            <div className="px-3 sm:px-6 pb-4 shrink-0">{inlineReplySlot}</div>
+          )}
         </div>
         {readingPluginSidebar}
-      {ai.available && aiPanelOpen && (
-        <MailAIAssistPanel
-          subject={message.subject || ""}
-          body={message.text || message.html || ""}
-          position={workspaceTheme?.extensionLayout?.ai_panel_position ?? "sidebar"}
-          onClose={() => setAiPanelOpen(false)}
-        />
-      )}
       </div>
     );
   }
@@ -1396,724 +1379,720 @@ export function WebmailReadingPane({
   return (
     <div
       data-testid="webmail-reading-pane"
-      className="flex-1 h-full flex bg-[var(--vellum-ground)] overflow-hidden"
+      className="flex-1 h-full flex bg-[var(--um-ground)] overflow-hidden"
     >
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-y-auto">
-      {/* 1. Header Toolbar */}
-      <div className="@container h-12 px-3 sm:px-4 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center justify-between gap-2 min-w-0 shrink-0">
-        <div className="flex items-center gap-1 min-w-0">
-          {onBack && (
+        {/* 1. Header Toolbar */}
+        <div className="@container h-12 px-3 sm:px-4 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between gap-2 min-w-0 shrink-0">
+          <div className="flex items-center gap-1 min-w-0">
+            {onBack && (
+              <Button
+                data-testid="reading-back-button"
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={onBack}
+                className="h-7 w-7 md:hidden p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded hover:bg-[var(--um-row-hover)] shrink-0"
+                aria-label={t("webmail_next.back_to_list")}
+                title={t("webmail_next.back_to_list")}
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </Button>
+            )}
             <Button
-              data-testid="reading-back-button"
+              data-testid="reading-reply-button"
               type="button"
               variant="ghost"
-              size="icon"
-              onClick={onBack}
-              className="h-7 w-7 md:hidden p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded hover:bg-[var(--vellum-row-hover)] shrink-0"
-              aria-label={t("webmail_next.back_to_list")}
-              title={t("webmail_next.back_to_list")}
+              size="sm"
+              onClick={() => onReply?.(message)}
+              aria-label={t("webmail_next.reply")}
+              title={t("webmail_next.reply")}
+              className="h-auto flex items-center gap-1.5 px-2 @[720px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors shrink-0"
             >
-              <ArrowLeft className="w-4 h-4" />
+              <Reply className="w-4 h-4 shrink-0" />
+              <span className="hidden @[720px]:inline whitespace-nowrap">
+                {t("webmail_next.reply")}
+              </span>
             </Button>
-          )}
-          <Button
-            data-testid="reading-reply-button"
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => onReply?.(message)}
-            aria-label={t("webmail_next.reply")}
-            title={t("webmail_next.reply")}
-            className="h-auto flex items-center gap-1.5 px-2 @[720px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors shrink-0"
-          >
-            <Reply className="w-4 h-4 shrink-0" />
-            <span className="hidden @[720px]:inline whitespace-nowrap">
-              {t("webmail_next.reply")}
-            </span>
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => onReplyAll?.(message)}
-            aria-label={t("webmail_next.reply_all")}
-            title={t("webmail_next.reply_all")}
-            className="h-auto flex items-center gap-1.5 px-2 @[720px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors shrink-0"
-          >
-            <ReplyAll className="w-4 h-4 shrink-0" />
-            <span className="hidden @[720px]:inline whitespace-nowrap">
-              {t("webmail_next.reply_all")}
-            </span>
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => onForward?.(message)}
-            aria-label={t("webmail_next.forward")}
-            title={t("webmail_next.forward")}
-            className="h-auto flex items-center gap-1.5 px-2 @[720px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors shrink-0"
-          >
-            <Forward className="w-4 h-4 shrink-0" />
-            <span className="hidden @[720px]:inline whitespace-nowrap">
-              {t("webmail_next.forward")}
-            </span>
-          </Button>
-          {onCreateRuleFromMessage && (
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              data-testid="reading-create-rule-button"
-              onClick={() => onCreateRuleFromMessage(message)}
-              aria-label={t("webmail_next.create_rule", "Create rule")}
-              title={t("webmail_next.create_rule", "Create rule")}
-              className="h-auto flex items-center gap-1.5 px-2 @[980px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors shrink-0"
+              onClick={() => onReplyAll?.(message)}
+              aria-label={t("webmail_next.reply_all")}
+              title={t("webmail_next.reply_all")}
+              className="h-auto flex items-center gap-1.5 px-2 @[720px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors shrink-0"
             >
-              <Filter className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden @[980px]:inline whitespace-nowrap">
-                {t("webmail_next.create_rule", "Create rule")}
+              <ReplyAll className="w-4 h-4 shrink-0" />
+              <span className="hidden @[720px]:inline whitespace-nowrap">
+                {t("webmail_next.reply_all")}
               </span>
             </Button>
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            data-testid="reading-create-task-button"
-            onClick={() => {
-              const params = new URLSearchParams();
-              params.set(
-                "from_subject",
-                message.subject || t("page.webmail.no_subject", "(No Subject)"),
-              );
-              params.set("from_folder", folderEnc);
-              params.set("from_uid", String(message.uid));
-              const url = `/workspace/tasks?${params.toString()}`;
-              if (navContext?.navigator) {
-                navContext.navigator.push(url);
-              } else {
-                window.location.assign(url);
-              }
-            }}
-            aria-label={t("workspace.tasks.action.create_from_mail")}
-            title={t("workspace.tasks.action.create_from_mail")}
-            className="h-auto flex items-center gap-1.5 px-2 @[980px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors shrink-0"
-          >
-            <CheckSquare className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden @[980px]:inline whitespace-nowrap">
-              {t("workspace.tasks.action.create_from_mail")}
-            </span>
-          </Button>
-          {ai.available && (
             <Button
-              type="button"
-              variant={aiPanelOpen ? "secondary" : "ghost"}
-              size="sm"
-              data-testid="reading-ai-assist-button"
-              onClick={() => setAiPanelOpen((v) => !v)}
-              aria-label={t("webmail_next.ai_assistant", { defaultValue: "AI" })}
-              title={t("webmail_next.ai_assistant", { defaultValue: "AI Assistant" })}
-              className="h-auto flex items-center gap-1.5 px-2 @[980px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors shrink-0"
-            >
-              <Sparkles className="w-3.5 h-3.5 shrink-0 text-[var(--brand-primary)]" />
-              <span className="hidden @[980px]:inline whitespace-nowrap">
-                {t("webmail_next.ai_assistant", { defaultValue: "AI" })}
-              </span>
-            </Button>
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            data-testid="reading-create-event-button"
-            onClick={() => {
-              const params = new URLSearchParams({ new: "1" });
-              if (message.subject) {
-                params.set("title", message.subject);
-              }
-              const url = `/workspace/calendar?${params.toString()}`;
-              if (navContext?.navigator) {
-                navContext.navigator.push(url);
-              } else {
-                window.location.assign(url);
-              }
-            }}
-            aria-label={t("webmail_next.create_event_from_mail")}
-            title={t("webmail_next.create_event_from_mail")}
-            className="h-auto flex items-center gap-1.5 px-2 @[980px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors shrink-0"
-          >
-            <Calendar className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden @[980px]:inline whitespace-nowrap">
-              {t("webmail_next.create_event_from_mail")}
-            </span>
-          </Button>
-          <div className="shrink-0">{messageToolbarSlot}</div>
-        </div>
-
-        <div className="flex items-center gap-1 shrink-0 relative">
-          {onArchive && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              data-testid="reading-archive-button"
-              onClick={() => onArchive(message.uid, folderEnc)}
-              className="h-7 w-7 p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
-              aria-label={t("webmail_next.archive", "Archive")}
-              title={t("webmail_next.archive", "Archive")}
-            >
-              <Archive className="w-4 h-4" />
-            </Button>
-          )}
-          {onMoveToFolder && folders.length > 0 && (
-            <div className="relative" ref={moveMenuRef}>
-              <button
-                ref={moveButtonRef}
-                type="button"
-                data-testid="reading-move-button"
-                onClick={() => {
-                  setMoveMenuOpen((o) => !o);
-                  setLabelMenuOpen(false);
-                  setSnoozeMenuOpen(false);
-                }}
-                className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
-                aria-label={t("webmail_next.move_to", "Move to")}
-                title={t("webmail_next.move_to", "Move to")}
-              >
-                <FolderInput className="w-4 h-4" />
-              </button>
-              {moveMenuOpen && (
-                <div
-                  data-testid="reading-move-menu"
-                  className="absolute right-0 top-9 z-30 w-48 max-h-60 overflow-y-auto rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-xl py-1"
-                >
-                  {folders
-                    .filter((f) => f.name_enc !== folderEnc)
-                    .map((f) => (
-                      <Button
-                        key={f.name_enc}
-                        type="button"
-                        variant="ghost"
-                        onClick={() => {
-                          setMoveMenuOpen(false);
-                          onMoveToFolder(message.uid, f.name_enc, folderEnc);
-                        }}
-                        className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)] truncate"
-                      >
-                        {f.name}
-                      </Button>
-                    ))}
-                </div>
-              )}
-            </div>
-          )}
-          {onMarkUnread && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              data-testid="reading-mark-unread-button"
-              onClick={() => onMarkUnread(message.uid, folderEnc)}
-              className="h-7 w-7 p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
-              aria-label={t("webmail_next.mark_unread", "Mark as unread")}
-              title={t("webmail_next.mark_unread", "Mark as unread")}
-            >
-              <Mail className="w-4 h-4" />
-            </Button>
-          )}
-          {onReportSpam && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              data-testid="reading-spam-button"
-              onClick={() => onReportSpam(message.uid, folderEnc)}
-              className="h-7 w-7 p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-strong)] hover:bg-[var(--vellum-row-hover)] transition-colors"
-              aria-label={t("webmail_next.report_spam", "Report spam")}
-              title={t("webmail_next.report_spam", "Report spam")}
-            >
-              <OctagonAlert className="w-4 h-4" />
-            </Button>
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            data-testid="reading-print-button"
-            onClick={() => window.print()}
-            className="hidden sm:inline-flex h-7 w-7 p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
-            aria-label={t("webmail_next.print", "Print")}
-            title={t("webmail_next.print", "Print")}
-          >
-            <Printer className="w-4 h-4" />
-          </Button>
-          {labels.length > 0 && onToggleLabel && (
-            <div className="relative" ref={labelMenuRef}>
-              <button
-                ref={labelButtonRef}
-                type="button"
-                data-testid="reading-labels-button"
-                onClick={() => {
-                  setLabelMenuOpen((o) => !o);
-                  setSnoozeMenuOpen(false);
-                  setMoveMenuOpen(false);
-                }}
-                className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
-                aria-label={t("webmail_next.labels_title", "Labels")}
-                title={t("webmail_next.labels_title", "Labels")}
-              >
-                <Tag className="w-4 h-4" />
-              </button>
-              {labelMenuOpen && (
-                <div
-                  data-testid="reading-labels-menu"
-                  className="absolute right-0 top-9 z-30 w-44 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-xl py-1"
-                >
-                  {labels.map((lbl) => {
-                    const active = (message.flags || []).includes(lbl.keyword);
-                    return (
-                      <Button
-                        key={lbl.id}
-                        type="button"
-                        variant="ghost"
-                        onClick={() => {
-                          onToggleLabel(
-                            message.uid,
-                            lbl.keyword,
-                            active,
-                            folderEnc,
-                          );
-                          setLabelMenuOpen(false);
-                        }}
-                        className="w-full h-auto rounded-none font-normal px-3 py-1.5 text-xs flex items-center justify-between gap-2 text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
-                      >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <span
-                            className={`w-2 h-2 rounded-full shrink-0 vellum-label-dot-${lbl.color_idx % 8}`}
-                          />
-                          <span className="truncate">{lbl.name}</span>
-                        </span>
-                        {active && <Check className="w-3.5 h-3.5 shrink-0" />}
-                      </Button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-          {onSnooze && (
-            <div className="relative" ref={snoozeMenuRef}>
-              <button
-                ref={snoozeButtonRef}
-                type="button"
-                data-testid="reading-snooze-button"
-                onClick={() => {
-                  setSnoozeMenuOpen((o) => !o);
-                  setLabelMenuOpen(false);
-                  setMoveMenuOpen(false);
-                }}
-                className="p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
-                aria-label={t("webmail_next.snooze", "Snooze")}
-                title={t("webmail_next.snooze", "Snooze")}
-              >
-                <AlarmClock className="w-4 h-4" />
-              </button>
-              {snoozeMenuOpen && (
-                <div
-                  data-testid="reading-snooze-menu"
-                  className="absolute right-0 top-9 z-30 w-56 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-xl py-1 text-xs"
-                >
-                  {[
-                    {
-                      label: t(
-                        "webmail_next.snooze_later_today",
-                        "Later today (+3h)",
-                      ),
-                      at: () => new Date(Date.now() + 3 * 3600 * 1000),
-                    },
-                    {
-                      label: t(
-                        "webmail_next.snooze_tomorrow",
-                        "Tomorrow 09:00",
-                      ),
-                      at: () => {
-                        const d = new Date();
-                        d.setDate(d.getDate() + 1);
-                        d.setHours(9, 0, 0, 0);
-                        return d;
-                      },
-                    },
-                    {
-                      label: t(
-                        "webmail_next.snooze_next_week",
-                        "Next Monday 09:00",
-                      ),
-                      at: () => {
-                        const d = new Date();
-                        const delta = (8 - d.getDay()) % 7 || 7;
-                        d.setDate(d.getDate() + delta);
-                        d.setHours(9, 0, 0, 0);
-                        return d;
-                      },
-                    },
-                  ].map((opt) => (
-                    <Button
-                      key={opt.label}
-                      type="button"
-                      variant="ghost"
-                      onClick={() => {
-                        setSnoozeMenuOpen(false);
-                        onSnooze(
-                          message.uid,
-                          opt.at().toISOString(),
-                          folderEnc,
-                        );
-                      }}
-                      className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
-                    >
-                      {opt.label}
-                    </Button>
-                  ))}
-                  <div className="mt-1 pt-1.5 px-2.5 pb-1.5 border-t border-[var(--vellum-border)] space-y-1.5">
-                    <div className="text-[11px] font-medium text-[var(--vellum-ink-secondary)]">
-                      {t(
-                        "webmail_next.snooze_pick_datetime",
-                        "Pick date & time",
-                      )}
-                    </div>
-                    <Input
-                      type="datetime-local"
-                      data-testid="reading-snooze-custom-input"
-                      min={new Date(Date.now() + 60_000)
-                        .toISOString()
-                        .slice(0, 16)}
-                      value={customSnoozeAt}
-                      onChange={(e) => setCustomSnoozeAt(e.target.value)}
-                      className="w-full h-auto px-2 py-1 text-xs rounded border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)] shadow-none"
-                    />
-                    <Button
-                      type="button"
-                      size="sm"
-                      data-testid="reading-snooze-custom-apply"
-                      disabled={!customSnoozeAt}
-                      onClick={() => {
-                        if (!customSnoozeAt) return;
-                        const parsed = new Date(customSnoozeAt);
-                        if (Number.isNaN(parsed.getTime())) return;
-                        setSnoozeMenuOpen(false);
-                        setCustomSnoozeAt("");
-                        onSnooze(message.uid, parsed.toISOString(), folderEnc);
-                      }}
-                      className="w-full h-auto px-2 py-1 rounded bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta-hover)] text-[var(--vellum-cta-foreground)] text-xs font-medium disabled:opacity-50"
-                    >
-                      {t("webmail_next.snooze_confirm", "Snooze")}
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-          {message.html && onToggleMailPaperLight && (
-            <Button
-              data-testid="toggle-mail-paper-light"
               type="button"
               variant="ghost"
               size="sm"
-              onClick={onToggleMailPaperLight}
-              aria-label={
-                mailPaperLight
-                  ? t(
-                      "webmail_next.mail_paper_follow_dark",
-                      "Follow theme surface",
-                    )
-                  : t(
-                      "webmail_next.mail_paper_light_guard",
-                      "Original light paper",
-                    )
-              }
-              className="h-auto flex items-center gap-1 px-2 @[980px]:px-2.5 py-1 rounded text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors shrink-0"
-              title={
-                mailPaperLight
-                  ? t(
-                      "webmail_next.mail_paper_follow_dark",
-                      "Follow theme surface",
-                    )
-                  : t(
-                      "webmail_next.mail_paper_light_guard",
-                      "Original light paper",
-                    )
-              }
+              onClick={() => onForward?.(message)}
+              aria-label={t("webmail_next.forward")}
+              title={t("webmail_next.forward")}
+              className="h-auto flex items-center gap-1.5 px-2 @[720px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors shrink-0"
             >
-              {mailPaperLight ? (
-                <Sun className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <Moon className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span className="hidden @[980px]:inline whitespace-nowrap">
-                {mailPaperLight
-                  ? t("webmail_next.mail_paper_light_short", "Light paper")
-                  : t("webmail_next.mail_paper_dark_short", "Dark surface")}
+              <Forward className="w-4 h-4 shrink-0" />
+              <span className="hidden @[720px]:inline whitespace-nowrap">
+                {t("webmail_next.forward")}
               </span>
             </Button>
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={() => onToggleStar?.(message.uid)}
-            className={`h-7 w-7 p-1.5 rounded hover:bg-[var(--vellum-row-hover)] transition-colors ${
-              isStarred
-                ? "text-[var(--vellum-star)]"
-                : "text-[var(--vellum-ink-secondary)]"
-            }`}
-            aria-label={t("webmail_next.star")}
-            title={t("webmail_next.star")}
-          >
-            <Star
-              className={`w-4 h-4 ${isStarred ? "fill-[var(--vellum-star)]" : ""}`}
-            />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={() => onDelete?.(message.uid)}
-            className="h-7 w-7 p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-strong)] hover:bg-[var(--vellum-row-hover)] transition-colors"
-            aria-label={t("webmail_next.delete")}
-            title={t("webmail_next.delete")}
-          >
-            <Trash2 className="w-4 h-4" />
-          </Button>
-          {hasReadingSidebar && (
-            <Button
-              data-testid="reading-plugin-sidebar-toggle"
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => setPluginSidebarOpen((prev) => !prev)}
-              aria-expanded={pluginSidebarOpen}
-              aria-label={t("webmail_next.plugin_sidebar_toggle")}
-              title={t("webmail_next.plugin_sidebar_toggle")}
-              className="hidden lg:inline-flex h-7 w-7 p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
-            >
-              <PanelRight className="w-4 h-4" />
-            </Button>
-          )}
-          {onBack && (
-            <Button
-              data-testid="reading-close-button"
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={onBack}
-              className="hidden md:inline-flex h-7 w-7 p-1.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
-              aria-label={t("webmail_next.close_reading_pane")}
-              title={t("webmail_next.close_reading_pane")}
-            >
-              <X className="w-4 h-4" />
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {/* 2. Message Detail Content — full width like Gmail/Outlook; the
-          readable-measure cap applies to plain-text paragraphs only, never
-          to the body container itself. */}
-      <div className="px-3 sm:px-6 py-3 sm:py-4 w-full space-y-4">
-        {/* Subject & Security */}
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight text-[var(--vellum-ink)] break-words">
-            {message.subject || t("webmail_next.no_subject", "(No subject)")}
-          </h1>
-          {labels.some((lbl) =>
-            (message.flags || []).includes(lbl.keyword),
-          ) && (
-            <div className="flex flex-wrap gap-1.5 mt-2">
-              {labels
-                .filter((lbl) => (message.flags || []).includes(lbl.keyword))
-                .map((lbl) => (
-                  <span
-                    key={lbl.id}
-                    className={`px-2 py-0.5 rounded-full text-xs font-medium vellum-label-chip-${lbl.color_idx % 8}`}
-                  >
-                    {lbl.name}
-                  </span>
-                ))}
-            </div>
-          )}
-          {message.list_unsubscribe &&
-            (message.list_unsubscribe.url ||
-              message.list_unsubscribe.mailto) && (
-              <div
-                data-testid="list-unsubscribe-banner"
-                className="mt-2.5 px-3 py-2 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] flex items-center justify-between gap-2 text-xs"
+            {onCreateRuleFromMessage && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="reading-create-rule-button"
+                onClick={() => onCreateRuleFromMessage(message)}
+                aria-label={t("webmail_next.create_rule", "Create rule")}
+                title={t("webmail_next.create_rule", "Create rule")}
+                className="h-auto flex items-center gap-1.5 px-2 @[980px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors shrink-0"
               >
-                <span className="flex items-center gap-2 text-[var(--vellum-ink-secondary)]">
-                  <BellOff className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    {unsubscribedDone
-                      ? t(
-                          "webmail_next.unsubscribed_done",
-                          "Unsubscribe request sent.",
-                        )
-                      : t(
-                          "webmail_next.unsubscribe_hint",
-                          "This message is from a mailing list.",
-                        )}
-                  </span>
+                <Filter className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden @[980px]:inline whitespace-nowrap">
+                  {t("webmail_next.create_rule", "Create rule")}
                 </span>
-                {!unsubscribedDone &&
-                  (message.list_unsubscribe.url ||
-                    message.list_unsubscribe.mailto) && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={unsubscribing}
-                      onClick={() => {
-                        const targetUrl = message.list_unsubscribe?.url;
-                        const targetMailto = message.list_unsubscribe?.mailto;
-                        if (targetUrl) {
-                          setUnsubscribing(true);
-                          void unsubscribeMessage(targetUrl)
-                            .then(() => setUnsubscribedDone(true))
-                            .catch(() => {
-                              window.open(targetUrl, "_blank", "noopener");
-                            })
-                            .finally(() => setUnsubscribing(false));
-                        } else if (targetMailto) {
-                          const href = targetMailto.startsWith("mailto:")
-                            ? targetMailto
-                            : `mailto:${targetMailto}`;
-                          window.open(href, "_blank", "noopener");
-                          setUnsubscribedDone(true);
-                        }
-                      }}
-                      className="h-auto px-2.5 py-1 rounded border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] disabled:opacity-50"
-                    >
-                      {t("webmail_next.unsubscribe_btn", "Unsubscribe")}
-                    </Button>
-                  )}
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="reading-create-task-button"
+              onClick={() => {
+                const params = new URLSearchParams();
+                params.set(
+                  "from_subject",
+                  message.subject ||
+                    t("page.webmail.no_subject", "(No Subject)"),
+                );
+                params.set("from_folder", folderEnc);
+                params.set("from_uid", String(message.uid));
+                const url = `/workspace/tasks?${params.toString()}`;
+                if (navContext?.navigator) {
+                  navContext.navigator.push(url);
+                } else {
+                  window.location.assign(url);
+                }
+              }}
+              aria-label={t("workspace.tasks.action.create_from_mail")}
+              title={t("workspace.tasks.action.create_from_mail")}
+              className="h-auto flex items-center gap-1.5 px-2 @[980px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors shrink-0"
+            >
+              <CheckSquare className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden @[980px]:inline whitespace-nowrap">
+                {t("workspace.tasks.action.create_from_mail")}
+              </span>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="reading-create-event-button"
+              onClick={() => {
+                const params = new URLSearchParams({ new: "1" });
+                if (message.subject) {
+                  params.set("title", message.subject);
+                }
+                const url = `/workspace/calendar?${params.toString()}`;
+                if (navContext?.navigator) {
+                  navContext.navigator.push(url);
+                } else {
+                  window.location.assign(url);
+                }
+              }}
+              aria-label={t("webmail_next.create_event_from_mail")}
+              title={t("webmail_next.create_event_from_mail")}
+              className="h-auto flex items-center gap-1.5 px-2 @[980px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors shrink-0"
+            >
+              <Calendar className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden @[980px]:inline whitespace-nowrap">
+                {t("webmail_next.create_event_from_mail")}
+              </span>
+            </Button>
+            <div className="shrink-0 flex items-center gap-1">
+              {hooks.applyFilters<React.ReactNode[]>(
+                "mail.message.actions",
+                [],
+                { folder: folderEnc, message },
+              )}
+              <Region
+                name="workspace.mail.message.toolbar"
+                layout="horizontal"
+                context={{ folder: folderEnc, message, uid: message.uid }}
+              />
+              {messageToolbarSlot}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0 relative">
+            {onArchive && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                data-testid="reading-archive-button"
+                onClick={() => onArchive(message.uid, folderEnc)}
+                className="h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                aria-label={t("webmail_next.archive", "Archive")}
+                title={t("webmail_next.archive", "Archive")}
+              >
+                <Archive className="w-4 h-4" />
+              </Button>
+            )}
+            {onMoveToFolder && folders.length > 0 && (
+              <div className="relative" ref={moveMenuRef}>
+                <button
+                  ref={moveButtonRef}
+                  type="button"
+                  data-testid="reading-move-button"
+                  onClick={() => {
+                    setMoveMenuOpen((o) => !o);
+                    setLabelMenuOpen(false);
+                    setSnoozeMenuOpen(false);
+                  }}
+                  className="p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                  aria-label={t("webmail_next.move_to", "Move to")}
+                  title={t("webmail_next.move_to", "Move to")}
+                >
+                  <FolderInput className="w-4 h-4" />
+                </button>
+                {moveMenuOpen && (
+                  <div
+                    data-testid="reading-move-menu"
+                    className="absolute right-0 top-9 z-30 w-48 max-h-60 overflow-y-auto rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-xl py-1"
+                  >
+                    {folders
+                      .filter((f) => f.name_enc !== folderEnc)
+                      .map((f) => (
+                        <Button
+                          key={f.name_enc}
+                          type="button"
+                          variant="ghost"
+                          onClick={() => {
+                            setMoveMenuOpen(false);
+                            onMoveToFolder(message.uid, f.name_enc, folderEnc);
+                          }}
+                          className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)] truncate"
+                        >
+                          {f.name}
+                        </Button>
+                      ))}
+                  </div>
+                )}
               </div>
             )}
-          <div className="flex items-start justify-between gap-3 mt-3 pt-3 border-t border-[var(--vellum-border)]">
-            <div className="flex min-w-0 flex-1 items-start gap-3">
-              <div className="w-9 h-9 mt-0.5 rounded-full bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)] font-bold text-sm flex items-center justify-center shrink-0">
-                {avatarInitial(senderName, senderEmail)}
-              </div>
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                  <span className="text-xs font-semibold text-[var(--vellum-ink)]">
-                    {senderName}
-                  </span>
-                  <span className="break-all text-xs text-[var(--vellum-ink-secondary)]">
-                    &lt;{senderEmail}&gt;
-                  </span>
-                </div>
-                <div className="text-xs text-[var(--vellum-ink-secondary)]">
-                  {message.to && message.to.length > 0
-                    ? t("webmail_next.to_recipients", {
-                        recipients: message.to
-                          .map((recipient) => recipient.name || recipient.email)
-                          .join(", "),
-                      })
-                    : t("webmail_next.to_me")}
-                </div>
-                {message.cc && message.cc.length > 0 && (
+            {onMarkUnread && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                data-testid="reading-mark-unread-button"
+                onClick={() => onMarkUnread(message.uid, folderEnc)}
+                className="h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                aria-label={t("webmail_next.mark_unread", "Mark as unread")}
+                title={t("webmail_next.mark_unread", "Mark as unread")}
+              >
+                <Mail className="w-4 h-4" />
+              </Button>
+            )}
+            {onReportSpam && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                data-testid="reading-spam-button"
+                onClick={() => onReportSpam(message.uid, folderEnc)}
+                className="h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-strong)] hover:bg-[var(--um-row-hover)] transition-colors"
+                aria-label={t("webmail_next.report_spam", "Report spam")}
+                title={t("webmail_next.report_spam", "Report spam")}
+              >
+                <OctagonAlert className="w-4 h-4" />
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              data-testid="reading-print-button"
+              onClick={() => window.print()}
+              className="hidden sm:inline-flex h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+              aria-label={t("webmail_next.print", "Print")}
+              title={t("webmail_next.print", "Print")}
+            >
+              <Printer className="w-4 h-4" />
+            </Button>
+            {labels.length > 0 && onToggleLabel && (
+              <div className="relative" ref={labelMenuRef}>
+                <button
+                  ref={labelButtonRef}
+                  type="button"
+                  data-testid="reading-labels-button"
+                  onClick={() => {
+                    setLabelMenuOpen((o) => !o);
+                    setSnoozeMenuOpen(false);
+                    setMoveMenuOpen(false);
+                  }}
+                  className="p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                  aria-label={t("webmail_next.labels_title", "Labels")}
+                  title={t("webmail_next.labels_title", "Labels")}
+                >
+                  <Tag className="w-4 h-4" />
+                </button>
+                {labelMenuOpen && (
                   <div
-                    data-testid="reading-cc-recipients"
-                    className="text-xs text-[var(--vellum-ink-secondary)]"
+                    data-testid="reading-labels-menu"
+                    className="absolute right-0 top-9 z-30 w-44 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-xl py-1"
                   >
-                    {t("webmail_next.cc_recipients", {
-                      defaultValue: "Cc: {{recipients}}",
-                      recipients: message.cc
-                        .map((recipient) => recipient.name || recipient.email)
-                        .join(", "),
+                    {labels.map((lbl) => {
+                      const active = (message.flags || []).includes(
+                        lbl.keyword,
+                      );
+                      return (
+                        <Button
+                          key={lbl.id}
+                          type="button"
+                          variant="ghost"
+                          onClick={() => {
+                            onToggleLabel(
+                              message.uid,
+                              lbl.keyword,
+                              active,
+                              folderEnc,
+                            );
+                            setLabelMenuOpen(false);
+                          }}
+                          className="w-full h-auto rounded-none font-normal px-3 py-1.5 text-xs flex items-center justify-between gap-2 text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`w-2 h-2 rounded-full shrink-0 vellum-label-dot-${lbl.color_idx % 8}`}
+                            />
+                            <span className="truncate">{lbl.name}</span>
+                          </span>
+                          {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </Button>
+                      );
                     })}
                   </div>
                 )}
-                <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                  {securityDetails}
-                  {contactAdded ? (
-                    <Button
-                      data-testid="btn-contact-saved-pill"
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => navigateToContacts(senderEmail)}
-                      className="h-auto flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-normal border-[var(--vellum-success-border)] text-[var(--vellum-success-text)] bg-[var(--vellum-success-fill)] hover:bg-[var(--vellum-success-fill)] hover:text-[var(--vellum-success-text)] hover:brightness-95 transition-colors"
-                      aria-label={t("webmail_next.contacts_already_saved")}
-                      title={t("webmail_next.contacts_already_saved")}
-                    >
-                      <Check className="w-3 h-3" />
-                      <span>{t("webmail_next.contacts_already_saved")}</span>
-                    </Button>
-                  ) : (
-                    <Button
-                      data-testid="btn-add-contact"
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={handleAddContact}
-                      disabled={!senderEmail || isAddingContact}
-                      className="h-auto flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-border)] transition-colors disabled:opacity-50"
-                      aria-label={t("webmail_next.add_contact")}
-                      title={t("webmail_next.add_contact")}
-                    >
-                      <UserPlus className="w-3 h-3" />
-                      <span>{t("webmail_next.add_contact")}</span>
-                    </Button>
-                  )}
-                  {contactError && (
-                    <span
-                      role="alert"
-                      data-testid="contact-save-error"
-                      className="text-xs text-[var(--vellum-danger-text)]"
-                    >
-                      {contactError}
-                    </span>
-                  )}
-                </div>
               </div>
-            </div>
-
-            {messageDates}
+            )}
+            {onSnooze && (
+              <div className="relative" ref={snoozeMenuRef}>
+                <button
+                  ref={snoozeButtonRef}
+                  type="button"
+                  data-testid="reading-snooze-button"
+                  onClick={() => {
+                    setSnoozeMenuOpen((o) => !o);
+                    setLabelMenuOpen(false);
+                    setMoveMenuOpen(false);
+                  }}
+                  className="p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                  aria-label={t("webmail_next.snooze", "Snooze")}
+                  title={t("webmail_next.snooze", "Snooze")}
+                >
+                  <AlarmClock className="w-4 h-4" />
+                </button>
+                {snoozeMenuOpen && (
+                  <div
+                    data-testid="reading-snooze-menu"
+                    className="absolute right-0 top-9 z-30 w-56 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-xl py-1 text-xs"
+                  >
+                    {[
+                      {
+                        label: t(
+                          "webmail_next.snooze_later_today",
+                          "Later today (+3h)",
+                        ),
+                        at: () => new Date(Date.now() + 3 * 3600 * 1000),
+                      },
+                      {
+                        label: t(
+                          "webmail_next.snooze_tomorrow",
+                          "Tomorrow 09:00",
+                        ),
+                        at: () => {
+                          const d = new Date();
+                          d.setDate(d.getDate() + 1);
+                          d.setHours(9, 0, 0, 0);
+                          return d;
+                        },
+                      },
+                      {
+                        label: t(
+                          "webmail_next.snooze_next_week",
+                          "Next Monday 09:00",
+                        ),
+                        at: () => {
+                          const d = new Date();
+                          const delta = (8 - d.getDay()) % 7 || 7;
+                          d.setDate(d.getDate() + delta);
+                          d.setHours(9, 0, 0, 0);
+                          return d;
+                        },
+                      },
+                    ].map((opt) => (
+                      <Button
+                        key={opt.label}
+                        type="button"
+                        variant="ghost"
+                        onClick={() => {
+                          setSnoozeMenuOpen(false);
+                          onSnooze(
+                            message.uid,
+                            opt.at().toISOString(),
+                            folderEnc,
+                          );
+                        }}
+                        className="w-full h-auto rounded-none justify-start font-normal text-left px-3 py-1.5 text-xs text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
+                      >
+                        {opt.label}
+                      </Button>
+                    ))}
+                    <div className="mt-1 pt-1.5 px-2.5 pb-1.5 border-t border-[var(--um-border)] space-y-1.5">
+                      <div className="text-[11px] font-medium text-[var(--um-ink-secondary)]">
+                        {t(
+                          "webmail_next.snooze_pick_datetime",
+                          "Pick date & time",
+                        )}
+                      </div>
+                      <Input
+                        type="datetime-local"
+                        data-testid="reading-snooze-custom-input"
+                        min={new Date(Date.now() + 60_000)
+                          .toISOString()
+                          .slice(0, 16)}
+                        value={customSnoozeAt}
+                        onChange={(e) => setCustomSnoozeAt(e.target.value)}
+                        className="w-full h-auto px-2 py-1 text-xs rounded border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink)] shadow-none"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        data-testid="reading-snooze-custom-apply"
+                        disabled={!customSnoozeAt}
+                        onClick={() => {
+                          if (!customSnoozeAt) return;
+                          const parsed = new Date(customSnoozeAt);
+                          if (Number.isNaN(parsed.getTime())) return;
+                          setSnoozeMenuOpen(false);
+                          setCustomSnoozeAt("");
+                          onSnooze(
+                            message.uid,
+                            parsed.toISOString(),
+                            folderEnc,
+                          );
+                        }}
+                        className="w-full h-auto px-2 py-1 rounded bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] text-xs font-medium disabled:opacity-50"
+                      >
+                        {t("webmail_next.snooze_confirm", "Snooze")}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+            {message.html && onToggleMailPaperLight && (
+              <Button
+                data-testid="toggle-mail-paper-light"
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={onToggleMailPaperLight}
+                aria-label={
+                  mailPaperLight
+                    ? t(
+                        "webmail_next.mail_paper_follow_dark",
+                        "Follow theme surface",
+                      )
+                    : t(
+                        "webmail_next.mail_paper_light_guard",
+                        "Original light paper",
+                      )
+                }
+                className="h-auto flex items-center gap-1 px-2 @[980px]:px-2.5 py-1 rounded text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors shrink-0"
+                title={
+                  mailPaperLight
+                    ? t(
+                        "webmail_next.mail_paper_follow_dark",
+                        "Follow theme surface",
+                      )
+                    : t(
+                        "webmail_next.mail_paper_light_guard",
+                        "Original light paper",
+                      )
+                }
+              >
+                {mailPaperLight ? (
+                  <Sun className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Moon className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="hidden @[980px]:inline whitespace-nowrap">
+                  {mailPaperLight
+                    ? t("webmail_next.mail_paper_light_short", "Light paper")
+                    : t("webmail_next.mail_paper_dark_short", "Dark surface")}
+                </span>
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => onToggleStar?.(message.uid)}
+              className={`h-7 w-7 p-1.5 rounded hover:bg-[var(--um-row-hover)] transition-colors ${
+                isStarred
+                  ? "text-[var(--um-star)]"
+                  : "text-[var(--um-ink-secondary)]"
+              }`}
+              aria-label={t("webmail_next.star")}
+              title={t("webmail_next.star")}
+            >
+              <Star
+                className={`w-4 h-4 ${isStarred ? "fill-[var(--um-star)]" : ""}`}
+              />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => onDelete?.(message.uid)}
+              className="h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-strong)] hover:bg-[var(--um-row-hover)] transition-colors"
+              aria-label={t("webmail_next.delete")}
+              title={t("webmail_next.delete")}
+            >
+              <Trash2 className="w-4 h-4" />
+            </Button>
+            {hasReadingSidebar && (
+              <Button
+                data-testid="reading-plugin-sidebar-toggle"
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => setPluginSidebarOpen((prev) => !prev)}
+                aria-expanded={pluginSidebarOpen}
+                aria-label={t("webmail_next.plugin_sidebar_toggle")}
+                title={t("webmail_next.plugin_sidebar_toggle")}
+                className="hidden lg:inline-flex h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+              >
+                <PanelRight className="w-4 h-4" />
+              </Button>
+            )}
+            {onBack && (
+              <Button
+                data-testid="reading-close-button"
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={onBack}
+                className="hidden md:inline-flex h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                aria-label={t("webmail_next.close_reading_pane")}
+                title={t("webmail_next.close_reading_pane")}
+              >
+                <X className="w-4 h-4" />
+              </Button>
+            )}
           </div>
         </div>
 
-        {partialThreadNotice}
-        {threadSummaryState === "error" && (
-          <WebmailThreadSummaryBar
-            earlierCount={0}
-            state="error"
-            step={THREAD_LOAD_STEP}
-            onLoadEarlier={() => {}}
-            onRetry={() => onRetryThreadSummary?.()}
-          />
-        )}
+        {/* 2. Message Detail Content — full width like Gmail/Outlook; the
+          readable-measure cap applies to plain-text paragraphs only, never
+          to the body container itself. */}
+        <div className="px-3 sm:px-6 py-3 sm:py-4 w-full space-y-4">
+          {/* Subject & Security */}
+          <div>
+            <h1 className="text-lg font-semibold tracking-tight text-[var(--um-ink)] break-words">
+              {message.subject || t("webmail_next.no_subject", "(No subject)")}
+            </h1>
+            {labels.some((lbl) =>
+              (message.flags || []).includes(lbl.keyword),
+            ) && (
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {labels
+                  .filter((lbl) => (message.flags || []).includes(lbl.keyword))
+                  .map((lbl) => (
+                    <span
+                      key={lbl.id}
+                      className={`px-2 py-0.5 rounded-full text-xs font-medium vellum-label-chip-${lbl.color_idx % 8}`}
+                    >
+                      {lbl.name}
+                    </span>
+                  ))}
+              </div>
+            )}
+            {message.list_unsubscribe &&
+              (message.list_unsubscribe.url ||
+                message.list_unsubscribe.mailto) && (
+                <div
+                  data-testid="list-unsubscribe-banner"
+                  className="mt-2.5 px-3 py-2 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-muted)] flex items-center justify-between gap-2 text-xs"
+                >
+                  <span className="flex items-center gap-2 text-[var(--um-ink-secondary)]">
+                    <BellOff className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {unsubscribedDone
+                        ? t(
+                            "webmail_next.unsubscribed_done",
+                            "Unsubscribe request sent.",
+                          )
+                        : t(
+                            "webmail_next.unsubscribe_hint",
+                            "This message is from a mailing list.",
+                          )}
+                    </span>
+                  </span>
+                  {!unsubscribedDone &&
+                    (message.list_unsubscribe.url ||
+                      message.list_unsubscribe.mailto) && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={unsubscribing}
+                        onClick={() => {
+                          const targetUrl = message.list_unsubscribe?.url;
+                          const targetMailto = message.list_unsubscribe?.mailto;
+                          if (targetUrl) {
+                            setUnsubscribing(true);
+                            void unsubscribeMessage(targetUrl)
+                              .then(() => setUnsubscribedDone(true))
+                              .catch(() => {
+                                window.open(targetUrl, "_blank", "noopener");
+                              })
+                              .finally(() => setUnsubscribing(false));
+                          } else if (targetMailto) {
+                            const href = targetMailto.startsWith("mailto:")
+                              ? targetMailto
+                              : `mailto:${targetMailto}`;
+                            window.open(href, "_blank", "noopener");
+                            setUnsubscribedDone(true);
+                          }
+                        }}
+                        className="h-auto px-2.5 py-1 rounded border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] disabled:opacity-50"
+                      >
+                        {t("webmail_next.unsubscribe_btn", "Unsubscribe")}
+                      </Button>
+                    )}
+                </div>
+              )}
+            <div className="flex items-start justify-between gap-3 mt-3 pt-3 border-t border-[var(--um-border)]">
+              <div className="flex min-w-0 flex-1 items-start gap-3">
+                <div className="w-9 h-9 mt-0.5 rounded-full bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] font-bold text-sm flex items-center justify-center shrink-0">
+                  {avatarInitial(senderName, senderEmail)}
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                    <span className="text-xs font-semibold text-[var(--um-ink)]">
+                      {senderName}
+                    </span>
+                    <span className="break-all text-xs text-[var(--um-ink-secondary)]">
+                      &lt;{senderEmail}&gt;
+                    </span>
+                  </div>
+                  <div className="text-xs text-[var(--um-ink-secondary)]">
+                    {message.to && message.to.length > 0
+                      ? t("webmail_next.to_recipients", {
+                          recipients: message.to
+                            .map(
+                              (recipient) => recipient.name || recipient.email,
+                            )
+                            .join(", "),
+                        })
+                      : t("webmail_next.to_me")}
+                  </div>
+                  {message.cc && message.cc.length > 0 && (
+                    <div
+                      data-testid="reading-cc-recipients"
+                      className="text-xs text-[var(--um-ink-secondary)]"
+                    >
+                      {t("webmail_next.cc_recipients", {
+                        defaultValue: "Cc: {{recipients}}",
+                        recipients: message.cc
+                          .map((recipient) => recipient.name || recipient.email)
+                          .join(", "),
+                      })}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    {securityDetails}
+                    {contactAdded ? (
+                      <Button
+                        data-testid="btn-contact-saved-pill"
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => navigateToContacts(senderEmail)}
+                        className="h-auto flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-normal border-[var(--um-success-border)] text-[var(--um-success-text)] bg-[var(--um-success-fill)] hover:bg-[var(--um-success-fill)] hover:text-[var(--um-success-text)] hover:brightness-95 transition-colors"
+                        aria-label={t("webmail_next.contacts_already_saved")}
+                        title={t("webmail_next.contacts_already_saved")}
+                      >
+                        <Check className="w-3 h-3" />
+                        <span>{t("webmail_next.contacts_already_saved")}</span>
+                      </Button>
+                    ) : (
+                      <Button
+                        data-testid="btn-add-contact"
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleAddContact}
+                        disabled={!senderEmail || isAddingContact}
+                        className="h-auto flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-border)] transition-colors disabled:opacity-50"
+                        aria-label={t("webmail_next.add_contact")}
+                        title={t("webmail_next.add_contact")}
+                      >
+                        <UserPlus className="w-3 h-3" />
+                        <span>{t("webmail_next.add_contact")}</span>
+                      </Button>
+                    )}
+                    {contactError && (
+                      <span
+                        role="alert"
+                        data-testid="contact-save-error"
+                        className="text-xs text-[var(--um-danger-text)]"
+                      >
+                        {contactError}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
 
-        {bodySlot}
-        {inlineReplySlot}
-      </div>
+              {messageDates}
+            </div>
+          </div>
+
+          {partialThreadNotice}
+          {threadSummaryState === "error" && (
+            <WebmailThreadSummaryBar
+              earlierCount={0}
+              state="error"
+              step={THREAD_LOAD_STEP}
+              onLoadEarlier={() => {}}
+              onRetry={() => onRetryThreadSummary?.()}
+            />
+          )}
+
+          {bodySlot}
+          {inlineReplySlot}
+        </div>
       </div>
       {readingPluginSidebar}
-      {ai.available && aiPanelOpen && (
-        <MailAIAssistPanel
-          subject={message.subject || ""}
-          body={message.text || message.html || ""}
-          position={workspaceTheme?.extensionLayout?.ai_panel_position ?? "sidebar"}
-          onClose={() => setAiPanelOpen(false)}
-        />
-      )}
 
       {contactToastVisible && (
         <div
           data-testid="contact-saved-toast"
           role="status"
-          className="fixed bottom-4 right-4 z-50 px-3.5 py-2.5 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-lg flex items-center gap-3 text-xs text-[var(--vellum-ink)]"
+          className="fixed bottom-4 right-4 z-50 px-3.5 py-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-lg flex items-center gap-3 text-xs text-[var(--um-ink)]"
         >
-          <Check className="w-4 h-4 text-[var(--vellum-success-text)] shrink-0" />
+          <Check className="w-4 h-4 text-[var(--um-success-text)] shrink-0" />
           <span>{t("webmail_next.contacts_saved_edit")}</span>
           <Button
             type="button"
@@ -2121,7 +2100,7 @@ export function WebmailReadingPane({
             size="sm"
             data-testid="contact-saved-toast-link"
             onClick={() => navigateToContacts(senderEmail)}
-            className="h-auto p-0 text-xs font-semibold text-[var(--vellum-ai-accent-strong)] hover:underline"
+            className="h-auto p-0 text-xs font-semibold text-[var(--um-ai-accent-strong)] hover:underline"
           >
             {t("contacts.title")}
           </Button>
@@ -2131,7 +2110,7 @@ export function WebmailReadingPane({
             size="icon"
             onClick={() => setContactToastVisible(false)}
             aria-label={t("action.close")}
-            className="h-5 w-5 p-0.5 rounded text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+            className="h-5 w-5 p-0.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
           >
             <X className="w-3.5 h-3.5" />
           </Button>

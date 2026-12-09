@@ -218,11 +218,20 @@ export function ExtensionInstallDialog({
       alreadyInstalled: isUpgrade,
       installedVersion,
     };
-  }, [mode, inspectResult, selectedFile, catalogEntry, isUpgrade, installedVersion]);
+  }, [
+    mode,
+    inspectResult,
+    selectedFile,
+    catalogEntry,
+    isUpgrade,
+    installedVersion,
+  ]);
 
   const canInstall =
     mode === "upload"
-      ? Boolean(packageB64 && inspectResult && !inspecting && previewData?.compatible)
+      ? Boolean(
+          packageB64 && inspectResult && !inspecting && previewData?.compatible,
+        )
       : Boolean(catalogEntry && previewData?.compatible);
 
   const handleStepUpVerified = async (stepUpToken: string) => {

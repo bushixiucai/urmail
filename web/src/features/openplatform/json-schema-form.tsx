@@ -809,8 +809,7 @@ function renderSchemaField(
               <p className="text-[11px] text-muted-foreground">{description}</p>
             )}
           </div>
-          {t &&
-            renderActionButtons(fieldActions, onAction, runningActionId, t)}
+          {t && renderActionButtons(fieldActions, onAction, runningActionId, t)}
         </div>
         <div className="space-y-2.5">
           {Object.entries(prop.properties).map(([childKey, childProp]) =>

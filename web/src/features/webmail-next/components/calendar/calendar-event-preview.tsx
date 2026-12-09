@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { useHookRegistry } from "@urmail/hooks";
+import { Region } from "@urmail/ui";
 import { useTranslation } from "react-i18next";
 import {
   Calendar,
@@ -29,7 +31,6 @@ import {
   extractMeetingUrl,
   formatInclusiveAllDayRange,
 } from "./calendar-utils";
-import { PluginSlotHost } from "../../extensions/plugin-slot-host";
 
 interface CalendarEventPreviewProps {
   occurrence: CalendarOccurrence | null;
@@ -61,6 +62,7 @@ export function CalendarEventPreview({
   onQuickRsvp,
 }: CalendarEventPreviewProps) {
   const { t, i18n } = useTranslation();
+  const hooks = useHookRegistry();
   const [copiedUrl, setCopiedUrl] = useState(false);
 
   if (!occurrence) return null;
@@ -126,7 +128,7 @@ export function CalendarEventPreview({
     >
       <DialogContent
         data-testid="calendar-event-preview"
-        className="sm:max-w-md border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+        className="sm:max-w-md border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink)]"
       >
         <DialogHeader className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2 pr-6">
@@ -138,7 +140,7 @@ export function CalendarEventPreview({
             {calendarName && (
               <Badge
                 variant="outline"
-                className="border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] text-[11px] font-medium text-[var(--vellum-ink-secondary)]"
+                className="border-[var(--um-border)] bg-[var(--um-surface-muted)] text-[11px] font-medium text-[var(--um-ink-secondary)]"
               >
                 <Calendar className="mr-1 h-3 w-3" />
                 {calendarName}
@@ -147,28 +149,28 @@ export function CalendarEventPreview({
             {occurrence.isRecurring && (
               <Badge
                 variant="outline"
-                className="border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] text-[11px] font-medium text-[var(--vellum-ink-secondary)]"
+                className="border-[var(--um-border)] bg-[var(--um-surface-muted)] text-[11px] font-medium text-[var(--um-ink-secondary)]"
               >
                 <Repeat className="mr-1 h-3 w-3" />
                 {t("people.repeat")}
               </Badge>
             )}
           </div>
-          <DialogTitle className="break-words text-base font-semibold text-[var(--vellum-ink)]">
+          <DialogTitle className="break-words text-base font-semibold text-[var(--um-ink)]">
             {occurrence.summary}
           </DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-3 text-xs text-[var(--vellum-ink)]">
+        <div className="space-y-3 text-xs text-[var(--um-ink)]">
           {/* Date & Time */}
-          <div className="flex items-start gap-2 text-[var(--vellum-ink-secondary)]">
-            <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--vellum-ai-accent-strong)]" />
+          <div className="flex items-start gap-2 text-[var(--um-ink-secondary)]">
+            <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--um-ai-accent-strong)]" />
             <span>{formatTimeRange()}</span>
           </div>
 
           {/* Location */}
           {occurrence.location && (
-            <div className="flex items-start gap-2 text-[var(--vellum-ink-secondary)]">
+            <div className="flex items-start gap-2 text-[var(--um-ink-secondary)]">
               <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span className="break-words">{occurrence.location}</span>
             </div>
@@ -176,12 +178,12 @@ export function CalendarEventPreview({
 
           {/* Meeting URL */}
           {meetingUrl && (
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] px-2.5 py-2">
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-muted)] px-2.5 py-2">
               <a
                 href={meetingUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex min-w-0 flex-1 items-center gap-1.5 font-medium text-[var(--vellum-ai-accent-strong)] hover:underline"
+                className="inline-flex min-w-0 flex-1 items-center gap-1.5 font-medium text-[var(--um-ai-accent-strong)] hover:underline"
               >
                 <Video className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">{meetingUrl}</span>
@@ -194,10 +196,10 @@ export function CalendarEventPreview({
                 data-testid="btn-preview-copy-url"
                 aria-label={t("webmail_next.calendar_copy_url")}
                 onClick={() => void handleCopyUrl()}
-                className="h-6 px-2 text-[11px] text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
+                className="h-6 px-2 text-[11px] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)]"
               >
                 {copiedUrl ? (
-                  <Check className="h-3 w-3 text-[var(--vellum-success-text)]" />
+                  <Check className="h-3 w-3 text-[var(--um-success-text)]" />
                 ) : (
                   <Copy className="h-3 w-3" />
                 )}
@@ -207,15 +209,15 @@ export function CalendarEventPreview({
 
           {/* Description */}
           {occurrence.description && (
-            <p className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] p-2 text-[var(--vellum-ink-secondary)]">
+            <p className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-[var(--um-border)] bg-[var(--um-surface)] p-2 text-[var(--um-ink-secondary)]">
               {occurrence.description}
             </p>
           )}
 
           {/* Attendees + Quick RSVP */}
           {attendees.length > 0 && (
-            <div className="space-y-2 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] p-2.5">
-              <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--vellum-ink-secondary)]">
+            <div className="space-y-2 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-muted)] p-2.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--um-ink-secondary)]">
                 <Users className="h-3 w-3" />
                 <span>
                   {t("page.webmail.invitation_attendees")} ({attendees.length})
@@ -230,10 +232,10 @@ export function CalendarEventPreview({
                     <Badge
                       key={att.email}
                       variant="outline"
-                      className="border-[var(--vellum-border)] bg-[var(--vellum-surface)] text-[11px] font-normal text-[var(--vellum-ink)]"
+                      className="border-[var(--um-border)] bg-[var(--um-surface)] text-[11px] font-normal text-[var(--um-ink)]"
                     >
                       <span className="font-mono">{att.email}</span>
-                      <span className="ml-1 text-[var(--vellum-ink-secondary)]">
+                      <span className="ml-1 text-[var(--um-ink-secondary)]">
                         · {t(statusKey)}
                       </span>
                     </Badge>
@@ -242,7 +244,7 @@ export function CalendarEventPreview({
               </div>
 
               {onQuickRsvp && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--vellum-border)]">
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--um-border)]">
                   <Button
                     type="button"
                     size="sm"
@@ -283,6 +285,11 @@ export function CalendarEventPreview({
               )}
             </div>
           )}
+
+          {hooks.applyFilters<ReactNode[]>("calendar.event.fields", [], {
+            occurrence,
+            event: occurrence.event,
+          })}
         </div>
 
         <DialogFooter className="flex flex-wrap items-center justify-between gap-2 pt-2">
@@ -302,9 +309,12 @@ export function CalendarEventPreview({
               <Trash2 className="mr-1.5 h-3.5 w-3.5" />
               {t("action.delete")}
             </Button>
-            <PluginSlotHost
-              slot="workspace.calendar.event.toolbar@1"
+            <Region
+              name="workspace.calendar.event.actions"
+              layout="horizontal"
               context={{
+                occurrence,
+                event: occurrence.event,
                 event_id: occurrence.event.id,
                 calendar_id: occurrence.calendarId,
                 summary: occurrence.summary,
@@ -319,7 +329,7 @@ export function CalendarEventPreview({
               size="sm"
               variant="outline"
               onClick={onClose}
-              className="border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] text-xs hover:bg-[var(--vellum-row-hover)]"
+              className="border-[var(--um-border)] bg-[var(--um-surface-muted)] text-xs hover:bg-[var(--um-row-hover)]"
             >
               {t("action.close")}
             </Button>
@@ -331,7 +341,7 @@ export function CalendarEventPreview({
                 onClose();
                 onEdit(occurrence);
               }}
-              className="bg-[var(--vellum-cta)] text-xs text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
+              className="bg-[var(--um-cta)] text-xs text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
             >
               <Pencil className="mr-1.5 h-3.5 w-3.5" />
               {t("action.edit")}

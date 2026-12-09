@@ -239,10 +239,10 @@ export function WebmailThreadStack({
       {/* §11-1 subject bar — sits above the action bar (header = 96px). */}
       <div
         data-testid="thread-subject-bar"
-        className="h-12 px-4 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center gap-2 shrink-0"
+        className="h-12 px-4 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center gap-2 shrink-0"
       >
         <h2
-          className="text-sm font-[650] text-[var(--vellum-ink)] truncate min-w-0 flex-1"
+          className="text-sm font-[650] text-[var(--um-ink)] truncate min-w-0 flex-1"
           title={subject}
         >
           {subject}
@@ -250,7 +250,7 @@ export function WebmailThreadStack({
         <span
           data-testid="thread-total-badge"
           title={countLabel}
-          className="shrink-0 h-5 px-2 rounded-full bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)] text-[11px] font-semibold leading-5 text-center"
+          className="shrink-0 h-5 px-2 rounded-full bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] text-[11px] font-semibold leading-5 text-center"
         >
           {totalBadgeLabel}
         </span>
@@ -263,7 +263,7 @@ export function WebmailThreadStack({
             title={t("webmail_next.thread_unread_badge", {
               count: unreadBadgeCount,
             })}
-            className="shrink-0 h-5 px-2 rounded-full bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] text-[11px] font-semibold leading-5 text-center"
+            className="shrink-0 h-5 px-2 rounded-full bg-[var(--um-ink)] text-[var(--um-cta-foreground)] text-[11px] font-semibold leading-5 text-center"
           >
             {unreadBadgeCount}
           </span>
@@ -272,14 +272,14 @@ export function WebmailThreadStack({
       {/* Thread action bar — sticky top */}
       <div
         data-testid="thread-action-bar"
-        className="h-12 px-4 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center justify-between shrink-0"
+        className="h-12 px-4 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between shrink-0"
       >
         <div className="flex items-center gap-1">
           <button
             type="button"
             data-testid="thread-mark-read"
             onClick={onMarkThreadRead}
-            className="h-8 px-2.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] flex items-center gap-1.5"
+            className="h-8 px-2.5 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] flex items-center gap-1.5"
           >
             <MailOpen className="w-4 h-4" />
             <span>{t("webmail_next.mark_read")}</span>
@@ -288,7 +288,7 @@ export function WebmailThreadStack({
             type="button"
             data-testid="thread-archive"
             onClick={onArchiveThread}
-            className="h-8 px-2.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] flex items-center gap-1.5"
+            className="h-8 px-2.5 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] flex items-center gap-1.5"
           >
             <Archive className="w-4 h-4" />
             <span>{t("webmail_next.archive")}</span>
@@ -297,7 +297,7 @@ export function WebmailThreadStack({
             type="button"
             data-testid="thread-delete"
             onClick={onDeleteThread}
-            className="h-8 px-2.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-danger-strong)] flex items-center gap-1.5"
+            className="h-8 px-2.5 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-danger-strong)] flex items-center gap-1.5"
           >
             <Trash2 className="w-4 h-4" />
             <span>{t("webmail_next.delete")}</span>
@@ -306,7 +306,7 @@ export function WebmailThreadStack({
         <div className="flex items-center gap-2">
           <span
             data-testid="thread-count-label"
-            className="text-xs text-[var(--vellum-ink-secondary)]"
+            className="text-xs text-[var(--um-ink-secondary)]"
           >
             {countLabel}
           </span>
@@ -316,7 +316,7 @@ export function WebmailThreadStack({
             onClick={goPrev}
             disabled={expandedIndex <= 0}
             aria-disabled={expandedIndex <= 0}
-            className="h-8 px-2.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] flex items-center gap-1 disabled:opacity-40"
+            className="h-8 px-2.5 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] flex items-center gap-1 disabled:opacity-40"
           >
             <ChevronUp className="w-4 h-4" />
             <span>{t("webmail_next.thread_prev")}</span>
@@ -329,7 +329,7 @@ export function WebmailThreadStack({
             aria-disabled={
               expandedIndex < 0 || expandedIndex >= ordered.length - 1
             }
-            className="h-8 px-2.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] flex items-center gap-1 disabled:opacity-40"
+            className="h-8 px-2.5 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] flex items-center gap-1 disabled:opacity-40"
           >
             <span>{t("webmail_next.thread_next")}</span>
             <ChevronDown className="w-4 h-4" />
@@ -341,13 +341,13 @@ export function WebmailThreadStack({
       <div
         ref={scrollRef}
         data-testid="thread-stack-scroll"
-        className="flex-1 overflow-y-auto bg-[var(--vellum-ground)] px-3 sm:px-6 py-3 sm:py-4"
+        className="flex-1 overflow-y-auto bg-[var(--um-ground)] px-3 sm:px-6 py-3 sm:py-4"
       >
         <div className="relative max-w-[720px] mx-auto space-y-2">
           {/* Timeline (decorative) */}
           <div
             aria-hidden
-            className="pointer-events-none absolute left-[26px] top-4 bottom-4 w-px bg-[var(--vellum-border)]"
+            className="pointer-events-none absolute left-[26px] top-4 bottom-4 w-px bg-[var(--um-border)]"
           />
 
           {ordered.map((member) => {
@@ -380,7 +380,7 @@ export function WebmailThreadStack({
                 }}
                 data-testid={`thread-card-${member.uid}`}
                 data-expanded={isExpanded ? "true" : "false"}
-                className="relative bg-[var(--vellum-surface)] border border-[var(--vellum-border)] rounded-lg"
+                className="relative bg-[var(--um-surface)] border border-[var(--um-border)] rounded-lg"
               >
                 {/* Avatar over the timeline (§11-4: Sent members get an ink
                     ring marking "me"; brand blue reserved to budget) */}
@@ -388,10 +388,10 @@ export function WebmailThreadStack({
                   aria-hidden
                   data-testid={`thread-card-avatar-${memberCardKey}`}
                   data-sent={isSentMember ? "true" : undefined}
-                  className={`absolute left-[12px] top-[10px] w-7 h-7 rounded-full bg-[var(--vellum-border)] text-[var(--vellum-ink)] text-xs font-[650] flex items-center justify-center z-10 ${
+                  className={`absolute left-[12px] top-[10px] w-7 h-7 rounded-full bg-[var(--um-border)] text-[var(--um-ink)] text-xs font-[650] flex items-center justify-center z-10 ${
                     isSentMember
-                      ? "ring-2 ring-[var(--vellum-ink)]"
-                      : "ring-2 ring-[var(--vellum-surface)]"
+                      ? "ring-2 ring-[var(--um-ink)]"
+                      : "ring-2 ring-[var(--um-surface)]"
                   }`}
                 >
                   {senderInitial(member)}
@@ -418,8 +418,8 @@ export function WebmailThreadStack({
                   <span
                     className={`truncate max-w-[40%] text-[13px] leading-4 ${
                       unread
-                        ? "font-[650] text-[var(--vellum-ink)]"
-                        : "font-medium text-[var(--vellum-ink-read)]"
+                        ? "font-[650] text-[var(--um-ink)]"
+                        : "font-medium text-[var(--um-ink-read)]"
                     }`}
                   >
                     {name}
@@ -427,7 +427,7 @@ export function WebmailThreadStack({
                   {(isSentMember || (folderLabel && member.folder_enc)) && (
                     <span
                       data-testid={`thread-card-sent-${memberCardKey}`}
-                      className="h-4 px-1 rounded text-[11px] font-medium text-[var(--vellum-ink-secondary)] bg-[var(--vellum-surface-muted)] shrink-0"
+                      className="h-4 px-1 rounded text-[11px] font-medium text-[var(--um-ink-secondary)] bg-[var(--um-surface-muted)] shrink-0"
                     >
                       {folderLabel && member.folder_enc
                         ? folderLabel(member.folder_enc)
@@ -435,7 +435,7 @@ export function WebmailThreadStack({
                     </span>
                   )}
                   {!isExpanded && (
-                    <span className="truncate flex-1 text-xs text-[var(--vellum-ink-secondary)]">
+                    <span className="truncate flex-1 text-xs text-[var(--um-ink-secondary)]">
                       {snippet}
                     </span>
                   )}
@@ -450,7 +450,7 @@ export function WebmailThreadStack({
                         type="button"
                         data-testid="thread-card-reply"
                         onClick={() => onReply(expandedDetail)}
-                        className="h-8 px-2 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] flex items-center gap-1"
+                        className="h-8 px-2 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] flex items-center gap-1"
                       >
                         <Reply className="w-4 h-4" />
                         <span className="hidden sm:inline">
@@ -461,7 +461,7 @@ export function WebmailThreadStack({
                         type="button"
                         data-testid="thread-card-reply-all"
                         onClick={() => onReplyAll(expandedDetail)}
-                        className="h-8 px-2 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] flex items-center gap-1"
+                        className="h-8 px-2 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] flex items-center gap-1"
                       >
                         <ReplyAll className="w-4 h-4" />
                         <span className="hidden sm:inline">
@@ -472,7 +472,7 @@ export function WebmailThreadStack({
                         type="button"
                         data-testid="thread-card-forward"
                         onClick={() => onForward(expandedDetail)}
-                        className="h-8 px-2 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] flex items-center gap-1"
+                        className="h-8 px-2 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] flex items-center gap-1"
                       >
                         <Forward className="w-4 h-4" />
                         <span className="hidden sm:inline">
@@ -501,13 +501,13 @@ export function WebmailThreadStack({
                           }
                           className={`h-8 w-8 rounded-md flex items-center justify-center transition-colors ${
                             isStarred
-                              ? "text-[var(--vellum-star)] hover:bg-[var(--vellum-row-hover)]"
-                              : "text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-star)]"
+                              ? "text-[var(--um-star)] hover:bg-[var(--um-row-hover)]"
+                              : "text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-star)]"
                           }`}
                         >
                           <Star
                             className={`w-4 h-4 ${
-                              isStarred ? "fill-[var(--vellum-star)]" : ""
+                              isStarred ? "fill-[var(--um-star)]" : ""
                             }`}
                           />
                         </button>
@@ -521,7 +521,7 @@ export function WebmailThreadStack({
                           onClick={() =>
                             onDelete(member.uid, member.folder_enc)
                           }
-                          className="h-8 w-8 rounded-md flex items-center justify-center text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)] hover:text-[var(--vellum-danger-strong)] transition-colors"
+                          className="h-8 w-8 rounded-md flex items-center justify-center text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-danger-strong)] transition-colors"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -530,7 +530,7 @@ export function WebmailThreadStack({
                   )}
 
                   <span
-                    className="shrink-0 text-xs text-[var(--vellum-ink-secondary)]"
+                    className="shrink-0 text-xs text-[var(--um-ink-secondary)]"
                     title={fullDate}
                   >
                     {shortDate === "—"
@@ -538,7 +538,7 @@ export function WebmailThreadStack({
                       : shortDate}
                   </span>
                   <ChevronDown
-                    className={`w-4 h-4 shrink-0 text-[var(--vellum-ink-secondary)] transition-transform duration-[120ms] ease-out ${
+                    className={`w-4 h-4 shrink-0 text-[var(--um-ink-secondary)] transition-transform duration-[120ms] ease-out ${
                       isExpanded ? "" : "-rotate-90"
                     }`}
                   />
@@ -549,13 +549,13 @@ export function WebmailThreadStack({
                     role="region"
                     aria-label={name}
                     data-testid={`thread-card-body-${member.uid}`}
-                    className="border-t border-[var(--vellum-border-subtle)] pl-4 sm:pl-12 pr-3 sm:pr-4 py-3 sm:py-4"
+                    className="border-t border-[var(--um-border-subtle)] pl-4 sm:pl-12 pr-3 sm:pr-4 py-3 sm:py-4"
                   >
                     {isDetailLoading && !expandedDetail ? (
                       <div className="vellum-skeleton-fade space-y-2">
-                        <div className="h-3 w-2/3 rounded bg-[var(--vellum-border)]" />
-                        <div className="h-3 w-1/2 rounded bg-[var(--vellum-border)]" />
-                        <div className="h-24 w-full rounded bg-[var(--vellum-border)]" />
+                        <div className="h-3 w-2/3 rounded bg-[var(--um-border)]" />
+                        <div className="h-3 w-1/2 rounded bg-[var(--um-border)]" />
+                        <div className="h-24 w-full rounded bg-[var(--um-border)]" />
                       </div>
                     ) : (
                       bodySlot

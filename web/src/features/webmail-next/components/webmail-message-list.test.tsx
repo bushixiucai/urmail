@@ -126,7 +126,7 @@ describe("WebmailMessageList", () => {
     const child = screen.getByTestId("mail-row-101");
     expect(child.getAttribute("data-thread-child")).toBe("true");
     // Indent (pl-5 = 20px) and subtle background mark the hierarchy.
-    expect(child.className).toContain("bg-[var(--vellum-surface-subtle)]");
+    expect(child.className).toContain("bg-[var(--um-surface-subtle)]");
     // Reply semantic label
     expect(child.textContent).toContain("webmail_next.reply");
     // Connector stubs are present and decorative.

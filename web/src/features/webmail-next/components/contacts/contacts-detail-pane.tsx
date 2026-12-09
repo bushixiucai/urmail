@@ -40,7 +40,7 @@ import {
   resizeImageToAvatarDataUrl,
   type ContactsViewMode,
 } from "./contact-utils";
-import { PluginSlotHost } from "../../extensions/plugin-slot-host";
+import { Region } from "@urmail/ui";
 
 interface ContactsDetailPaneProps {
   view: ContactsViewMode;
@@ -195,7 +195,7 @@ export function ContactsDetailPane({
         variant="ghost"
         size="sm"
         onClick={onBackMobile}
-        className="md:hidden mb-3 h-auto p-0 gap-1.5 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:bg-transparent hover:text-[var(--vellum-ink)]"
+        className="md:hidden mb-3 h-auto p-0 gap-1.5 text-xs font-normal text-[var(--um-ink-secondary)] hover:bg-transparent hover:text-[var(--um-ink)]"
       >
         <ArrowLeft className="w-3.5 h-3.5" />
         <span>{t("webmail_next.back_to_list")}</span>
@@ -207,7 +207,7 @@ export function ContactsDetailPane({
     return (
       <section
         data-testid="contacts-edit-pane"
-        className="flex-1 h-full overflow-y-auto bg-[var(--vellum-surface)] p-4 sm:p-6"
+        className="flex-1 h-full overflow-y-auto bg-[var(--um-surface)] p-4 sm:p-6"
       >
         {renderMobileBack()}
         <form
@@ -215,8 +215,8 @@ export function ContactsDetailPane({
           onSubmit={(e) => void onSubmitDraft(e)}
           className="max-w-2xl mx-auto space-y-5 text-xs"
         >
-          <div className="flex items-center justify-between border-b border-[var(--vellum-border)] pb-3">
-            <h2 className="text-base font-semibold text-[var(--vellum-ink)]">
+          <div className="flex items-center justify-between border-b border-[var(--um-border)] pb-3">
+            <h2 className="text-base font-semibold text-[var(--um-ink)]">
               {editingContact
                 ? t("people.edit_contact")
                 : t("webmail_next.contacts_add")}
@@ -228,7 +228,7 @@ export function ContactsDetailPane({
                 size="sm"
                 data-testid="btn-cancel-contact-edit"
                 onClick={onCancelEdit}
-                className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-xs text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
+                className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)]"
               >
                 {t("action.cancel")}
               </Button>
@@ -251,19 +251,19 @@ export function ContactsDetailPane({
                 src={draft.photo}
                 alt={draft.display_name || t("webmail_next.contacts_photo")}
                 data-testid="contact-avatar-preview"
-                className="w-16 h-16 rounded-full object-cover border border-[var(--vellum-border)] shrink-0"
+                className="w-16 h-16 rounded-full object-cover border border-[var(--um-border)] shrink-0"
               />
             ) : (
-              <div className="w-16 h-16 rounded-full bg-[var(--vellum-ai-accent-soft)] text-[var(--vellum-ai-accent-strong)] font-semibold text-lg flex items-center justify-center shrink-0">
+              <div className="w-16 h-16 rounded-full bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)] font-semibold text-lg flex items-center justify-center shrink-0">
                 {avatarInitial(draft.display_name, draft.emails?.[0]?.address)}
               </div>
             )}
             <div className="space-y-1.5">
-              <div className="font-medium text-[var(--vellum-ink-emphasis)]">
+              <div className="font-medium text-[var(--um-ink-emphasis)]">
                 {t("webmail_next.contacts_photo")}
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <label className="px-2.5 py-1 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] hover:bg-[var(--vellum-row-hover)] cursor-pointer inline-flex items-center gap-1.5 text-[var(--vellum-ink)]">
+                <label className="px-2.5 py-1 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-ground)] hover:bg-[var(--um-row-hover)] cursor-pointer inline-flex items-center gap-1.5 text-[var(--um-ink)]">
                   <ImagePlus className="w-3.5 h-3.5" />
                   <span>{t("webmail_next.contacts_photo_upload")}</span>
                   <input
@@ -283,14 +283,14 @@ export function ContactsDetailPane({
                     onClick={() =>
                       onChangeDraft((prev) => ({ ...prev, photo: "" }))
                     }
-                    className="h-auto px-2.5 py-1 border-[var(--vellum-border)] text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill-soft)]"
+                    className="h-auto px-2.5 py-1 border-[var(--um-border)] text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill-soft)]"
                   >
                     {t("webmail_next.contacts_photo_clear")}
                   </Button>
                 )}
               </div>
               {avatarError && (
-                <p className="text-[11px] text-[var(--vellum-danger-text)]">
+                <p className="text-[11px] text-[var(--um-danger-text)]">
                   {avatarError}
                 </p>
               )}
@@ -300,7 +300,7 @@ export function ContactsDetailPane({
           {/* Core Identity */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="sm:col-span-2">
-              <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
                 {t("webmail_next.contacts_display_name")}
               </label>
               <Input
@@ -313,11 +313,11 @@ export function ContactsDetailPane({
                     display_name: e.target.value,
                   }))
                 }
-                className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
               />
             </div>
             <div>
-              <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
                 {t("people.given_name")}
               </label>
               <Input
@@ -330,11 +330,11 @@ export function ContactsDetailPane({
                     given_name: e.target.value,
                   }))
                 }
-                className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
               />
             </div>
             <div>
-              <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
                 {t("people.family_name")}
               </label>
               <Input
@@ -347,11 +347,11 @@ export function ContactsDetailPane({
                     family_name: e.target.value,
                   }))
                 }
-                className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
               />
             </div>
             <div>
-              <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
                 {t("webmail_next.contacts_org")}
               </label>
               <Input
@@ -364,11 +364,11 @@ export function ContactsDetailPane({
                     organization: e.target.value,
                   }))
                 }
-                className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
               />
             </div>
             <div>
-              <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
                 {t("webmail_next.contacts_dept")}
               </label>
               <Input
@@ -381,11 +381,11 @@ export function ContactsDetailPane({
                     department: e.target.value,
                   }))
                 }
-                className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
               />
             </div>
             <div>
-              <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
                 {t("webmail_next.contacts_job_title")}
               </label>
               <Input
@@ -398,11 +398,11 @@ export function ContactsDetailPane({
                     job_title: e.target.value,
                   }))
                 }
-                className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
               />
             </div>
             <div>
-              <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
                 {t("webmail_next.contacts_birthday")}
               </label>
               <Input
@@ -415,7 +415,7 @@ export function ContactsDetailPane({
                     birthday: e.target.value,
                   }))
                 }
-                className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
               />
             </div>
           </div>
@@ -423,7 +423,7 @@ export function ContactsDetailPane({
           {/* Dynamic Multi-Row Emails */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="font-semibold text-[var(--vellum-ink)]">
+              <span className="font-semibold text-[var(--um-ink)]">
                 {t("webmail_next.contacts_emails")}
               </span>
               <Button
@@ -437,7 +437,7 @@ export function ContactsDetailPane({
                     emails: [...prev.emails, { address: "", label: "work" }],
                   }))
                 }
-                className="h-auto p-0 gap-1 text-xs font-normal text-[var(--vellum-ai-accent-strong)]"
+                className="h-auto p-0 gap-1 text-xs font-normal text-[var(--um-ai-accent-strong)]"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{t("webmail_next.contacts_add_email")}</span>
@@ -455,7 +455,7 @@ export function ContactsDetailPane({
                       ),
                     }))
                   }
-                  className="h-8 px-2 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                  className="h-8 px-2 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
                 >
                   <option value="work">
                     {t("webmail_next.contacts_label_work")}
@@ -480,7 +480,7 @@ export function ContactsDetailPane({
                       ),
                     }))
                   }
-                  className="flex-1 h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                  className="flex-1 h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
                 />
                 <Button
                   type="button"
@@ -493,7 +493,7 @@ export function ContactsDetailPane({
                       emails: prev.emails.filter((_, i) => i !== idx),
                     }))
                   }
-                  className="h-7 w-7 p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill-soft)]"
+                  className="h-7 w-7 p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill-soft)]"
                 >
                   <X className="w-3.5 h-3.5" />
                 </Button>
@@ -504,7 +504,7 @@ export function ContactsDetailPane({
           {/* Dynamic Multi-Row Phones */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="font-semibold text-[var(--vellum-ink)]">
+              <span className="font-semibold text-[var(--um-ink)]">
                 {t("webmail_next.contacts_phones")}
               </span>
               <Button
@@ -518,7 +518,7 @@ export function ContactsDetailPane({
                     phones: [...prev.phones, { number: "", label: "mobile" }],
                   }))
                 }
-                className="h-auto p-0 gap-1 text-xs font-normal text-[var(--vellum-ai-accent-strong)]"
+                className="h-auto p-0 gap-1 text-xs font-normal text-[var(--um-ai-accent-strong)]"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{t("webmail_next.contacts_add_phone")}</span>
@@ -536,7 +536,7 @@ export function ContactsDetailPane({
                       ),
                     }))
                   }
-                  className="h-8 px-2 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                  className="h-8 px-2 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
                 >
                   <option value="mobile">
                     {t("webmail_next.contacts_label_mobile")}
@@ -563,7 +563,7 @@ export function ContactsDetailPane({
                       ),
                     }))
                   }
-                  className="flex-1 h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+                  className="flex-1 h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
                 />
                 <Button
                   type="button"
@@ -576,7 +576,7 @@ export function ContactsDetailPane({
                       phones: prev.phones.filter((_, i) => i !== idx),
                     }))
                   }
-                  className="h-7 w-7 p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill-soft)]"
+                  className="h-7 w-7 p-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill-soft)]"
                 >
                   <X className="w-3.5 h-3.5" />
                 </Button>
@@ -587,7 +587,7 @@ export function ContactsDetailPane({
           {/* Dynamic Multi-Row Addresses */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="font-semibold text-[var(--vellum-ink)]">
+              <span className="font-semibold text-[var(--um-ink)]">
                 {t("webmail_next.contacts_addresses")}
               </span>
               <Button
@@ -611,7 +611,7 @@ export function ContactsDetailPane({
                     ],
                   }))
                 }
-                className="h-auto p-0 gap-1 text-xs font-normal text-[var(--vellum-ai-accent-strong)]"
+                className="h-auto p-0 gap-1 text-xs font-normal text-[var(--um-ai-accent-strong)]"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{t("webmail_next.contacts_add_address")}</span>
@@ -620,7 +620,7 @@ export function ContactsDetailPane({
             {(draft.addresses || []).map((addr, idx) => (
               <div
                 key={idx}
-                className="p-3 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-ground)] space-y-2"
+                className="p-3 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)] space-y-2"
               >
                 <div className="flex items-center justify-between gap-2">
                   <select
@@ -633,7 +633,7 @@ export function ContactsDetailPane({
                         ),
                       }))
                     }
-                    className="h-7 px-2 rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
+                    className="h-7 px-2 rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)]"
                   >
                     <option value="work">
                       {t("webmail_next.contacts_label_work")}
@@ -658,7 +658,7 @@ export function ContactsDetailPane({
                         ),
                       }))
                     }
-                    className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
+                    className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-text)]"
                   >
                     <X className="w-3.5 h-3.5" />
                   </Button>
@@ -675,7 +675,7 @@ export function ContactsDetailPane({
                       ),
                     }))
                   }
-                  className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
+                  className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)]"
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <Input
@@ -690,7 +690,7 @@ export function ContactsDetailPane({
                         ),
                       }))
                     }
-                    className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
+                    className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)]"
                   />
                   <Input
                     type="text"
@@ -704,7 +704,7 @@ export function ContactsDetailPane({
                         ),
                       }))
                     }
-                    className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
+                    className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)]"
                   />
                   <Input
                     type="text"
@@ -718,7 +718,7 @@ export function ContactsDetailPane({
                         ),
                       }))
                     }
-                    className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
+                    className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)]"
                   />
                   <Input
                     type="text"
@@ -732,7 +732,7 @@ export function ContactsDetailPane({
                         ),
                       }))
                     }
-                    className="h-8 px-2.5 text-xs border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] text-[var(--vellum-ink)]"
+                    className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)]"
                   />
                 </div>
               </div>
@@ -742,7 +742,7 @@ export function ContactsDetailPane({
           {/* Group Memberships */}
           {groups.length > 0 && (
             <div className="space-y-2">
-              <div className="font-semibold text-[var(--vellum-ink)]">
+              <div className="font-semibold text-[var(--um-ink)]">
                 {t("webmail_next.contacts_groups")}
               </div>
               <div className="flex flex-wrap gap-2">
@@ -753,8 +753,8 @@ export function ContactsDetailPane({
                       key={g.id}
                       className={`px-2.5 py-1 rounded-full border text-xs cursor-pointer flex items-center gap-1.5 ${
                         checked
-                          ? "border-[var(--vellum-ai-accent-strong)] bg-[var(--vellum-ai-accent-soft)] text-[var(--vellum-ai-accent-strong)] font-medium"
-                          : "border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink-secondary)]"
+                          ? "border-[var(--um-ai-accent-strong)] bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)] font-medium"
+                          : "border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink-secondary)]"
                       }`}
                     >
                       <input
@@ -784,7 +784,7 @@ export function ContactsDetailPane({
 
           {/* Note */}
           <div>
-            <label className="block font-medium text-[var(--vellum-ink-emphasis)] mb-1">
+            <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
               {t("people.note")}
             </label>
             <textarea
@@ -794,7 +794,7 @@ export function ContactsDetailPane({
               onChange={(e) =>
                 onChangeDraft((prev) => ({ ...prev, note: e.target.value }))
               }
-              className="w-full p-2.5 rounded-md border border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] text-[var(--vellum-ink)]"
+              className="w-full p-2.5 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
             />
           </div>
         </form>
@@ -808,7 +808,7 @@ export function ContactsDetailPane({
       return (
         <section
           data-testid="contacts-detail-pane"
-          className="flex-1 h-full flex flex-col items-center justify-center p-6 text-center bg-[var(--vellum-surface)] text-xs text-[var(--vellum-ink-secondary)]"
+          className="flex-1 h-full flex flex-col items-center justify-center p-6 text-center bg-[var(--um-surface)] text-xs text-[var(--um-ink-secondary)]"
         >
           {renderMobileBack()}
           <Merge className="w-8 h-8 mb-2 opacity-40" />
@@ -906,16 +906,16 @@ export function ContactsDetailPane({
     return (
       <section
         data-testid="contacts-duplicates-pane"
-        className="flex-1 h-full overflow-y-auto bg-[var(--vellum-surface)] p-4 sm:p-6 space-y-5 text-xs"
+        className="flex-1 h-full overflow-y-auto bg-[var(--um-surface)] p-4 sm:p-6 space-y-5 text-xs"
       >
         {renderMobileBack()}
         <div className="max-w-3xl mx-auto space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--vellum-border)] pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--um-border)] pb-3">
             <div>
-              <h2 className="text-base font-semibold text-[var(--vellum-ink)]">
+              <h2 className="text-base font-semibold text-[var(--um-ink)]">
                 {t("webmail_next.contacts_merge")}
               </h2>
-              <p className="text-xs text-[var(--vellum-ink-secondary)] mt-0.5">
+              <p className="text-xs text-[var(--um-ink-secondary)] mt-0.5">
                 {t("webmail_next.contacts_duplicates_desc", {
                   reason: t(reasonKey),
                   key: activeDuplicateCluster.key,
@@ -931,7 +931,7 @@ export function ContactsDetailPane({
                   data-testid="btn-dismiss-duplicate"
                   disabled={busy}
                   onClick={() => onDismissDuplicate(activeDuplicateCluster)}
-                  className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-xs text-[var(--vellum-ink-secondary)] gap-1.5"
+                  className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] text-xs text-[var(--um-ink-secondary)] gap-1.5"
                 >
                   <EyeOff className="w-3.5 h-3.5" />
                   <span>{t("webmail_next.contacts_duplicate_dismiss")}</span>
@@ -975,17 +975,17 @@ export function ContactsDetailPane({
                   data-testid={`duplicate-card-${c.id}`}
                   className={`p-4 rounded-xl border space-y-2.5 ${
                     isPrimary
-                      ? "border-[var(--vellum-ai-accent-strong)] bg-[var(--vellum-ai-accent-soft)]/40"
-                      : "border-[var(--vellum-border)] bg-[var(--vellum-ground)]"
+                      ? "border-[var(--um-ai-accent-strong)] bg-[var(--um-ai-accent-soft)]/40"
+                      : "border-[var(--um-border)] bg-[var(--um-ground)]"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="font-semibold text-sm text-[var(--vellum-ink)] truncate">
+                      <div className="font-semibold text-sm text-[var(--um-ink)] truncate">
                         {title}
                       </div>
                       {(c.organization || c.job_title) && (
-                        <div className="text-[11px] text-[var(--vellum-ink-secondary)] truncate">
+                        <div className="text-[11px] text-[var(--um-ink-secondary)] truncate">
                           {[c.organization, c.job_title]
                             .filter(Boolean)
                             .join(" · ")}
@@ -994,7 +994,7 @@ export function ContactsDetailPane({
                     </div>
                   </div>
 
-                  <div className="space-y-1 text-[11px] text-[var(--vellum-ink-secondary)]">
+                  <div className="space-y-1 text-[11px] text-[var(--um-ink-secondary)]">
                     {(c.emails || []).map((e, i) => (
                       <div key={i} className="truncate font-mono">
                         {e.address}
@@ -1006,14 +1006,14 @@ export function ContactsDetailPane({
                       </div>
                     ))}
                     {c.note && (
-                      <div className="line-clamp-2 text-[var(--vellum-ink-muted)]">
+                      <div className="line-clamp-2 text-[var(--um-ink-muted)]">
                         {c.note}
                       </div>
                     )}
                   </div>
 
-                  <div className="pt-2 border-t border-[var(--vellum-border)] flex items-center justify-between gap-2">
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-[var(--vellum-ink)]">
+                  <div className="pt-2 border-t border-[var(--um-border)] flex items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-[var(--um-ink)]">
                       <input
                         type="radio"
                         name="duplicate-primary"
@@ -1034,7 +1034,7 @@ export function ContactsDetailPane({
                       <span>{t("webmail_next.contacts_merge_primary")}</span>
                     </label>
                     {!isPrimary && (
-                      <label className="inline-flex items-center gap-1.5 cursor-pointer text-[var(--vellum-ink-secondary)]">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer text-[var(--um-ink-secondary)]">
                         <Checkbox
                           checked={isIncludedSecondary}
                           onCheckedChange={(checked) => {
@@ -1061,9 +1061,9 @@ export function ContactsDetailPane({
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2">
               <div
                 data-testid="duplicate-field-picker"
-                className="p-4 rounded-xl border border-[var(--vellum-border)] bg-[var(--vellum-ground)] space-y-3"
+                className="p-4 rounded-xl border border-[var(--um-border)] bg-[var(--um-ground)] space-y-3"
               >
-                <div className="font-semibold text-[var(--vellum-ink)]">
+                <div className="font-semibold text-[var(--um-ink)]">
                   {t("webmail_next.contacts_merge_fields")}
                 </div>
                 {mergeFields.map(({ key, label }) => {
@@ -1082,14 +1082,14 @@ export function ContactsDetailPane({
                       : options[0]?.id);
                   return (
                     <div key={key} className="space-y-1">
-                      <div className="text-[11px] font-medium text-[var(--vellum-ink-secondary)]">
+                      <div className="text-[11px] font-medium text-[var(--um-ink-secondary)]">
                         {label}
                       </div>
                       <div className="space-y-1">
                         {options.map((opt) => (
                           <label
                             key={opt.id}
-                            className="flex items-center gap-2 cursor-pointer text-[11px] text-[var(--vellum-ink)]"
+                            className="flex items-center gap-2 cursor-pointer text-[11px] text-[var(--um-ink)]"
                           >
                             <input
                               type="radio"
@@ -1114,18 +1114,18 @@ export function ContactsDetailPane({
 
               <div
                 data-testid="duplicate-merge-preview"
-                className="p-4 rounded-xl border border-[var(--vellum-ai-accent-strong)] bg-[var(--vellum-surface)] space-y-2.5"
+                className="p-4 rounded-xl border border-[var(--um-ai-accent-strong)] bg-[var(--um-surface)] space-y-2.5"
               >
-                <div className="font-semibold text-[var(--vellum-ink)]">
+                <div className="font-semibold text-[var(--um-ink)]">
                   {t("webmail_next.contacts_merge_preview")}
                 </div>
-                <div className="text-sm font-semibold text-[var(--vellum-ink)]">
+                <div className="text-sm font-semibold text-[var(--um-ink)]">
                   {resolveMergedField("display_name") || t("contacts.unnamed")}
                 </div>
                 {(resolveMergedField("organization") ||
                   resolveMergedField("department") ||
                   resolveMergedField("job_title")) && (
-                  <div className="text-[11px] text-[var(--vellum-ink-secondary)]">
+                  <div className="text-[11px] text-[var(--um-ink-secondary)]">
                     {[
                       resolveMergedField("organization"),
                       resolveMergedField("department"),
@@ -1136,7 +1136,7 @@ export function ContactsDetailPane({
                   </div>
                 )}
                 {mergedEmails.length > 0 && (
-                  <div className="space-y-0.5 text-[11px] font-mono text-[var(--vellum-ink-secondary)]">
+                  <div className="space-y-0.5 text-[11px] font-mono text-[var(--um-ink-secondary)]">
                     {mergedEmails.map((em, i) => (
                       <div key={i} className="truncate">
                         {em.address}
@@ -1145,7 +1145,7 @@ export function ContactsDetailPane({
                   </div>
                 )}
                 {mergedPhones.length > 0 && (
-                  <div className="space-y-0.5 text-[11px] font-mono text-[var(--vellum-ink-secondary)]">
+                  <div className="space-y-0.5 text-[11px] font-mono text-[var(--um-ink-secondary)]">
                     {mergedPhones.map((ph, i) => (
                       <div key={i} className="truncate">
                         {ph.number}
@@ -1154,7 +1154,7 @@ export function ContactsDetailPane({
                   </div>
                 )}
                 {resolveMergedField("note") && (
-                  <div className="text-[11px] text-[var(--vellum-ink-muted)] line-clamp-2">
+                  <div className="text-[11px] text-[var(--um-ink-muted)] line-clamp-2">
                     {resolveMergedField("note")}
                   </div>
                 )}
@@ -1172,15 +1172,15 @@ export function ContactsDetailPane({
     return (
       <section
         data-testid="contacts-recent-pane"
-        className="flex-1 h-full overflow-y-auto bg-[var(--vellum-surface)] p-4 sm:p-6 text-xs"
+        className="flex-1 h-full overflow-y-auto bg-[var(--um-surface)] p-4 sm:p-6 text-xs"
       >
         {renderMobileBack()}
         <div className="max-w-2xl mx-auto space-y-3">
-          <h2 className="text-base font-semibold text-[var(--vellum-ink)] border-b border-[var(--vellum-border)] pb-3">
+          <h2 className="text-base font-semibold text-[var(--um-ink)] border-b border-[var(--um-border)] pb-3">
             {t("webmail_next.contacts_recent")}
           </h2>
           {items.length === 0 ? (
-            <p className="py-8 text-center text-[var(--vellum-ink-secondary)]">
+            <p className="py-8 text-center text-[var(--um-ink-secondary)]">
               {t("webmail_next.contacts_recent_empty")}
             </p>
           ) : (
@@ -1189,20 +1189,20 @@ export function ContactsDetailPane({
                 <div
                   key={r.id}
                   data-testid={`recent-detail-${r.id}`}
-                  className="p-4 rounded-xl border border-[var(--vellum-border)] bg-[var(--vellum-ground)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="p-4 rounded-xl border border-[var(--um-border)] bg-[var(--um-ground)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-full bg-[var(--vellum-ai-accent-soft)] text-[var(--vellum-ai-accent-strong)] font-semibold text-sm flex items-center justify-center shrink-0">
+                    <div className="w-10 h-10 rounded-full bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)] font-semibold text-sm flex items-center justify-center shrink-0">
                       {avatarInitial(r.display_name, r.email)}
                     </div>
                     <div className="min-w-0">
-                      <div className="text-sm font-semibold text-[var(--vellum-ink)] truncate">
+                      <div className="text-sm font-semibold text-[var(--um-ink)] truncate">
                         {r.display_name || r.email}
                       </div>
-                      <div className="text-xs text-[var(--vellum-ink-secondary)] truncate font-mono">
+                      <div className="text-xs text-[var(--um-ink-secondary)] truncate font-mono">
                         {r.email}
                       </div>
-                      <div className="text-[11px] text-[var(--vellum-ink-muted)] flex items-center gap-2 mt-0.5 tabular-nums">
+                      <div className="text-[11px] text-[var(--um-ink-muted)] flex items-center gap-2 mt-0.5 tabular-nums">
                         <span className="inline-flex items-center gap-1">
                           <Clock className="w-3 h-3" />
                           {formatH23Date(r.last_used_at)}
@@ -1228,7 +1228,7 @@ export function ContactsDetailPane({
                       variant="outline"
                       data-testid={`btn-recent-compose-${r.id}`}
                       onClick={() => onComposeTo(r.email)}
-                      className="h-auto px-2.5 py-1.5 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-xs font-normal text-[var(--vellum-ink)] gap-1"
+                      className="h-auto px-2.5 py-1.5 border-[var(--um-border-strong)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] text-xs font-normal text-[var(--um-ink)] gap-1"
                     >
                       <Mail className="w-3.5 h-3.5" />
                       <span>{t("webmail_next.contacts_compose")}</span>
@@ -1242,7 +1242,7 @@ export function ContactsDetailPane({
                       onClick={() => void onRemoveRecent(r.id)}
                       title={t("webmail_next.contacts_recent_remove")}
                       aria-label={t("webmail_next.contacts_recent_remove")}
-                      className="h-7 w-7 p-1.5 border-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill-soft)]"
+                      className="h-7 w-7 p-1.5 border-[var(--um-border)] text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill-soft)]"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </Button>
@@ -1262,28 +1262,28 @@ export function ContactsDetailPane({
     return (
       <section
         data-testid="contacts-detail-pane"
-        className="flex-1 h-full overflow-y-auto bg-[var(--vellum-surface)] p-4 sm:p-6 text-xs"
+        className="flex-1 h-full overflow-y-auto bg-[var(--um-surface)] p-4 sm:p-6 text-xs"
       >
         {renderMobileBack()}
         <div className="max-w-2xl mx-auto space-y-5">
-          <div className="p-2.5 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-ground)] text-[var(--vellum-ink-secondary)] flex items-center gap-2">
+          <div className="p-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink-secondary)] flex items-center gap-2">
             <Shield className="w-4 h-4 shrink-0" />
             <span>{t("webmail_next.contacts_dir_readonly")}</span>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--vellum-border)] pb-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--um-border)] pb-4">
             <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-14 h-14 rounded-full bg-[var(--vellum-surface-muted)] text-[var(--vellum-ink-secondary)] font-semibold text-lg flex items-center justify-center shrink-0">
+              <div className="w-14 h-14 rounded-full bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] font-semibold text-lg flex items-center justify-center shrink-0">
                 {avatarInitial(selectedCorp.display_name, primaryEmail)}
               </div>
               <div className="min-w-0">
-                <h2 className="text-lg font-semibold text-[var(--vellum-ink)] truncate">
+                <h2 className="text-lg font-semibold text-[var(--um-ink)] truncate">
                   {selectedCorp.display_name || primaryEmail}
                 </h2>
                 {(selectedCorp.organization ||
                   selectedCorp.department ||
                   selectedCorp.job_title) && (
-                  <p className="text-xs text-[var(--vellum-ink-secondary)] truncate">
+                  <p className="text-xs text-[var(--um-ink-secondary)] truncate">
                     {[
                       selectedCorp.organization,
                       selectedCorp.department,
@@ -1316,7 +1316,7 @@ export function ContactsDetailPane({
                   variant="outline"
                   data-testid="btn-corp-correspondence"
                   onClick={() => onViewCorrespondence(primaryEmail)}
-                  className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-xs font-normal text-[var(--vellum-ink)] gap-1.5"
+                  className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] text-xs font-normal text-[var(--um-ink)] gap-1.5"
                 >
                   <History className="w-3.5 h-3.5" />
                   <span>{t("webmail_next.contacts_view_correspondence")}</span>
@@ -1329,7 +1329,7 @@ export function ContactsDetailPane({
                 data-testid="btn-corp-save-copy"
                 disabled={busy}
                 onClick={() => void onSaveCopyFromCorporate(selectedCorp)}
-                className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-ground)] hover:bg-[var(--vellum-row-hover)] text-xs font-normal text-[var(--vellum-ink)] gap-1.5"
+                className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-ground)] hover:bg-[var(--um-row-hover)] text-xs font-normal text-[var(--um-ink)] gap-1.5"
               >
                 <UserPlus className="w-3.5 h-3.5" />
                 <span>{t("contacts.save_btn")}</span>
@@ -1341,21 +1341,21 @@ export function ContactsDetailPane({
             {(selectedCorp.emails || []).map((em, idx) => (
               <div
                 key={idx}
-                className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-ground)]"
+                className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)]"
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <Mail className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)] shrink-0" />
+                  <Mail className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
                   <button
                     type="button"
                     onClick={() => onComposeTo(em.address)}
-                    className="font-mono text-[var(--vellum-ink)] hover:underline truncate"
+                    className="font-mono text-[var(--um-ink)] hover:underline truncate"
                   >
                     {em.address}
                   </button>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {em.type && (
-                    <span className="text-[11px] text-[var(--vellum-ink-muted)]">
+                    <span className="text-[11px] text-[var(--um-ink-muted)]">
                       {formatFieldLabel(em.type)}
                     </span>
                   )}
@@ -1366,7 +1366,7 @@ export function ContactsDetailPane({
                     onClick={() => copyText(em.address)}
                     aria-label={t("action.copy")}
                     title={t("action.copy")}
-                    className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                    className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                   >
                     <Copy className="w-3.5 h-3.5" />
                   </Button>
@@ -1376,20 +1376,20 @@ export function ContactsDetailPane({
             {(selectedCorp.phones || []).map((ph, idx) => (
               <div
                 key={idx}
-                className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-ground)]"
+                className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)]"
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <Phone className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)] shrink-0" />
+                  <Phone className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
                   <a
                     href={`tel:${ph.number}`}
-                    className="font-mono text-[var(--vellum-ink)] hover:underline truncate"
+                    className="font-mono text-[var(--um-ink)] hover:underline truncate"
                   >
                     {ph.number}
                   </a>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {ph.type && (
-                    <span className="text-[11px] text-[var(--vellum-ink-muted)]">
+                    <span className="text-[11px] text-[var(--um-ink-muted)]">
                       {formatFieldLabel(ph.type)}
                     </span>
                   )}
@@ -1400,7 +1400,7 @@ export function ContactsDetailPane({
                     onClick={() => copyText(ph.number)}
                     aria-label={t("action.copy")}
                     title={t("action.copy")}
-                    className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                    className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                   >
                     <Copy className="w-3.5 h-3.5" />
                   </Button>
@@ -1431,30 +1431,30 @@ export function ContactsDetailPane({
     return (
       <section
         data-testid="contacts-detail-pane"
-        className="flex-1 h-full overflow-y-auto bg-[var(--vellum-surface)] p-4 sm:p-6 text-xs"
+        className="flex-1 h-full overflow-y-auto bg-[var(--um-surface)] p-4 sm:p-6 text-xs"
       >
         {renderMobileBack()}
         <div className="max-w-2xl mx-auto space-y-5">
           {/* Header */}
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-[var(--vellum-border)] pb-4">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-[var(--um-border)] pb-4">
             <div className="flex items-center gap-4 min-w-0">
               {selectedContact.photo ? (
                 <img
                   src={selectedContact.photo}
                   alt={title}
-                  className="w-16 h-16 rounded-full object-cover border border-[var(--vellum-border)] shrink-0"
+                  className="w-16 h-16 rounded-full object-cover border border-[var(--um-border)] shrink-0"
                 />
               ) : (
-                <div className="w-16 h-16 rounded-full bg-[var(--vellum-ai-accent-soft)] text-[var(--vellum-ai-accent-strong)] font-semibold text-xl flex items-center justify-center shrink-0">
+                <div className="w-16 h-16 rounded-full bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)] font-semibold text-xl flex items-center justify-center shrink-0">
                   {avatarInitial(selectedContact.display_name, primaryEmail)}
                 </div>
               )}
               <div className="min-w-0 space-y-1">
-                <h2 className="text-lg font-semibold text-[var(--vellum-ink)] truncate">
+                <h2 className="text-lg font-semibold text-[var(--um-ink)] truncate">
                   {title}
                 </h2>
                 {orgLine && (
-                  <p className="text-xs text-[var(--vellum-ink-secondary)] flex items-center gap-1.5 truncate">
+                  <p className="text-xs text-[var(--um-ink-secondary)] flex items-center gap-1.5 truncate">
                     <Building2 className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">{orgLine}</span>
                   </p>
@@ -1468,7 +1468,7 @@ export function ContactsDetailPane({
                         size="sm"
                         variant="outline"
                         onClick={() => onSelectGroupFilter(g.id)}
-                        className="h-auto px-2 py-0.5 rounded-full text-[11px] font-normal bg-[var(--vellum-surface-muted)] border-[var(--vellum-border)] text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)]"
+                        className="h-auto px-2 py-0.5 rounded-full text-[11px] font-normal bg-[var(--um-surface-muted)] border-[var(--um-border)] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
                       >
                         {g.name}
                       </Button>
@@ -1498,7 +1498,7 @@ export function ContactsDetailPane({
                   variant="outline"
                   data-testid="btn-detail-correspondence"
                   onClick={() => onViewCorrespondence(primaryEmail)}
-                  className="h-8 px-3 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-xs font-normal text-[var(--vellum-ink)] gap-1.5"
+                  className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] text-xs font-normal text-[var(--um-ink)] gap-1.5"
                 >
                   <History className="w-3.5 h-3.5" />
                   <span>{t("webmail_next.contacts_view_correspondence")}</span>
@@ -1511,7 +1511,7 @@ export function ContactsDetailPane({
                   variant="outline"
                   data-testid="btn-detail-export-vcf"
                   onClick={() => onExportSingleVcf(selectedContact)}
-                  className="h-8 px-2.5 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-xs font-normal text-[var(--vellum-ink)] gap-1"
+                  className="h-8 px-2.5 border-[var(--um-border-strong)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] text-xs font-normal text-[var(--um-ink)] gap-1"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>{t("webmail_next.contacts_export_vcf_short")}</span>
@@ -1523,7 +1523,7 @@ export function ContactsDetailPane({
                 variant="outline"
                 data-testid="btn-detail-edit"
                 onClick={() => onStartEdit(selectedContact)}
-                className="h-8 px-2.5 border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)] hover:bg-[var(--vellum-row-hover)] text-xs font-normal text-[var(--vellum-ink)] gap-1"
+                className="h-8 px-2.5 border-[var(--um-border-strong)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] text-xs font-normal text-[var(--um-ink)] gap-1"
               >
                 <Edit3 className="w-3.5 h-3.5" />
                 <span>{t("action.edit")}</span>
@@ -1534,7 +1534,7 @@ export function ContactsDetailPane({
                 variant="outline"
                 data-testid="btn-detail-delete"
                 onClick={() => setConfirmDelete(true)}
-                className="h-8 px-2.5 border-[var(--vellum-danger-border)] text-xs font-normal text-[var(--vellum-danger-text)] hover:bg-[var(--vellum-danger-fill-soft)] hover:text-[var(--vellum-danger-text)] gap-1"
+                className="h-8 px-2.5 border-[var(--um-danger-border)] text-xs font-normal text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-text)] gap-1"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>{t("action.delete")}</span>
@@ -1545,12 +1545,12 @@ export function ContactsDetailPane({
           {confirmDelete && (
             <div
               data-testid="confirm-delete-contact-box"
-              className="p-3 rounded-lg border border-[var(--vellum-danger-border)] bg-[var(--vellum-danger-fill-soft)] space-y-2"
+              className="p-3 rounded-lg border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] space-y-2"
             >
-              <div className="font-semibold text-[var(--vellum-danger-text)]">
+              <div className="font-semibold text-[var(--um-danger-text)]">
                 {t("people.delete_contact")}
               </div>
-              <p className="text-[var(--vellum-danger-text)]">
+              <p className="text-[var(--um-danger-text)]">
                 {t("people.delete_contact_help")}
               </p>
               <div className="flex justify-end gap-2">
@@ -1559,7 +1559,7 @@ export function ContactsDetailPane({
                   size="sm"
                   variant="ghost"
                   onClick={() => setConfirmDelete(false)}
-                  className="h-auto px-2.5 py-1 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-surface)]"
+                  className="h-auto px-2.5 py-1 text-xs font-normal text-[var(--um-ink-secondary)] hover:bg-[var(--um-surface)]"
                 >
                   {t("action.cancel")}
                 </Button>
@@ -1587,24 +1587,24 @@ export function ContactsDetailPane({
               {selectedContact.emails.map((em, idx) => (
                 <div
                   key={idx}
-                  className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-ground)]"
+                  className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)]"
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <Mail className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)] shrink-0" />
+                    <Mail className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
                     <a
                       href={`mailto:${em.address}`}
                       onClick={(e) => {
                         e.preventDefault();
                         onComposeTo(em.address);
                       }}
-                      className="font-mono text-[var(--vellum-ink)] hover:underline truncate"
+                      className="font-mono text-[var(--um-ink)] hover:underline truncate"
                     >
                       {em.address}
                     </a>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {em.label && (
-                      <span className="text-[11px] text-[var(--vellum-ink-muted)]">
+                      <span className="text-[11px] text-[var(--um-ink-muted)]">
                         {formatFieldLabel(em.label)}
                       </span>
                     )}
@@ -1616,7 +1616,7 @@ export function ContactsDetailPane({
                       onClick={() => copyText(em.address)}
                       aria-label={t("action.copy")}
                       title={t("action.copy")}
-                      className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                      className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                     >
                       <Copy className="w-3.5 h-3.5" />
                     </Button>
@@ -1632,20 +1632,20 @@ export function ContactsDetailPane({
               {selectedContact.phones.map((ph, idx) => (
                 <div
                   key={idx}
-                  className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-ground)]"
+                  className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)]"
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <Phone className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)] shrink-0" />
+                    <Phone className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
                     <a
                       href={`tel:${ph.number}`}
-                      className="font-mono text-[var(--vellum-ink)] hover:underline truncate"
+                      className="font-mono text-[var(--um-ink)] hover:underline truncate"
                     >
                       {ph.number}
                     </a>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {ph.label && (
-                      <span className="text-[11px] text-[var(--vellum-ink-muted)]">
+                      <span className="text-[11px] text-[var(--um-ink-muted)]">
                         {formatFieldLabel(ph.label)}
                       </span>
                     )}
@@ -1657,7 +1657,7 @@ export function ContactsDetailPane({
                       onClick={() => copyText(ph.number)}
                       aria-label={t("action.copy")}
                       title={t("action.copy")}
-                      className="h-6 w-6 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                      className="h-6 w-6 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                     >
                       <Copy className="w-3.5 h-3.5" />
                     </Button>
@@ -1684,16 +1684,16 @@ export function ContactsDetailPane({
                 return (
                   <div
                     key={idx}
-                    className="flex items-start justify-between gap-2 p-2.5 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-ground)]"
+                    className="flex items-start justify-between gap-2 p-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)]"
                   >
                     <div className="flex items-start gap-2 min-w-0">
-                      <MapPin className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)] shrink-0 mt-0.5" />
-                      <span className="text-[var(--vellum-ink)] break-words">
+                      <MapPin className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0 mt-0.5" />
+                      <span className="text-[var(--um-ink)] break-words">
                         {formatted}
                       </span>
                     </div>
                     {addr.label && (
-                      <span className="text-[11px] text-[var(--vellum-ink-muted)] shrink-0">
+                      <span className="text-[11px] text-[var(--um-ink-muted)] shrink-0">
                         {formatFieldLabel(addr.label)}
                       </span>
                     )}
@@ -1705,12 +1705,12 @@ export function ContactsDetailPane({
 
           {/* Birthday */}
           {selectedContact.birthday && (
-            <div className="flex items-center gap-2 p-2.5 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-ground)]">
-              <Cake className="w-3.5 h-3.5 text-[var(--vellum-ink-secondary)] shrink-0" />
-              <span className="text-[var(--vellum-ink-secondary)]">
+            <div className="flex items-center gap-2 p-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)]">
+              <Cake className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
+              <span className="text-[var(--um-ink-secondary)]">
                 {t("webmail_next.contacts_birthday")}:
               </span>
-              <span className="text-[var(--vellum-ink)] tabular-nums">
+              <span className="text-[var(--um-ink)] tabular-nums">
                 {selectedContact.birthday}
               </span>
             </div>
@@ -1718,22 +1718,23 @@ export function ContactsDetailPane({
 
           {/* Note */}
           {selectedContact.note && (
-            <div className="p-3 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-ground)] space-y-1">
-              <div className="font-semibold text-[var(--vellum-ink-secondary)]">
+            <div className="p-3 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)] space-y-1">
+              <div className="font-semibold text-[var(--um-ink-secondary)]">
                 {t("people.note")}
               </div>
-              <p className="text-[var(--vellum-ink)] whitespace-pre-wrap leading-relaxed">
+              <p className="text-[var(--um-ink)] whitespace-pre-wrap leading-relaxed">
                 {selectedContact.note}
               </p>
             </div>
           )}
 
-          <PluginSlotHost
-            slot="workspace.contacts.detail.panel@1"
-            layout="expanded"
+          <Region
+            name="workspace.contacts.detail.sections"
+            layout="vertical"
             className="w-full"
             context={{
               source: "personal_contacts",
+              contact: selectedContact,
               contact_id: selectedContact.id,
               email: selectedContact.emails?.[0]?.address,
               display_name: selectedContact.display_name,
@@ -1748,7 +1749,7 @@ export function ContactsDetailPane({
   return (
     <section
       data-testid="contacts-detail-pane"
-      className="flex-1 h-full flex flex-col items-center justify-center p-6 text-center bg-[var(--vellum-surface)] text-xs text-[var(--vellum-ink-secondary)]"
+      className="flex-1 h-full flex flex-col items-center justify-center p-6 text-center bg-[var(--um-surface)] text-xs text-[var(--um-ink-secondary)]"
     >
       {renderMobileBack()}
       <p data-testid="contacts-empty-detail">

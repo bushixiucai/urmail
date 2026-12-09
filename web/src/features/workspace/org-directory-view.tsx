@@ -17,7 +17,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
 import { mailboxRequest } from "@/features/webmail/mailbox-api";
-import { PluginSlotHost } from "@/features/webmail-next/extensions/plugin-slot-host";
+import { Region } from "@urmail/ui";
 import { cn } from "@/lib/utils";
 
 export interface DirectoryDepartmentNode {
@@ -455,9 +455,9 @@ export function OrgDirectoryView() {
                           </Link>
                         </Button>
                       </div>
-                      <PluginSlotHost
-                        slot="workspace.contacts.detail.panel@1"
-                        layout="expanded"
+                      <Region
+                        name="workspace.contacts.detail.sections"
+                        layout="vertical"
                         className="w-full pt-1"
                         context={{
                           source: "org_directory",

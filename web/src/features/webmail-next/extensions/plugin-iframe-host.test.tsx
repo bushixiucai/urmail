@@ -13,12 +13,12 @@ describe("PluginIframeHost", () => {
   afterEach(() => {
     cleanup();
     document.documentElement.classList.remove("dark");
-    document.documentElement.style.removeProperty("--vellum-ground");
+    document.documentElement.style.removeProperty("--um-ground");
     vi.restoreAllMocks();
   });
 
   it("pushes theme CSS variables via postMessage on ready and theme change", async () => {
-    document.documentElement.style.setProperty("--vellum-ground", "#f5f4f0");
+    document.documentElement.style.setProperty("--um-ground", "#f5f4f0");
 
     render(
       <PluginIframeHost
@@ -56,7 +56,7 @@ describe("PluginIframeHost", () => {
           event: "themeChanged",
           theme_mode: "light",
           tokens: expect.objectContaining({
-            "--vellum-ground": "#f5f4f0",
+            "--um-ground": "#f5f4f0",
           }),
         }),
         "*",
@@ -67,7 +67,7 @@ describe("PluginIframeHost", () => {
 
     // Simulate theme change on documentElement
     document.documentElement.classList.add("dark");
-    document.documentElement.style.setProperty("--vellum-ground", "#18181b");
+    document.documentElement.style.setProperty("--um-ground", "#18181b");
 
     await waitFor(() => {
       expect(postMessageMock).toHaveBeenCalledWith(
@@ -76,7 +76,7 @@ describe("PluginIframeHost", () => {
           event: "themeChanged",
           theme_mode: "dark",
           tokens: expect.objectContaining({
-            "--vellum-ground": "#18181b",
+            "--um-ground": "#18181b",
           }),
         }),
         "*",

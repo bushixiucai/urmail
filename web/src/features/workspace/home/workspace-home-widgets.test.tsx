@@ -95,14 +95,16 @@ describe("WorkspaceHomeWidgets", () => {
             preferences: {
               home_widgets: [
                 { id: "plugin:ai-assistant:digest", enabled: true, order: 1 },
-                { id: "plugin:ai-assistant:mini-panel", enabled: true, order: 2 },
+                {
+                  id: "plugin:ai-assistant:mini-panel",
+                  enabled: true,
+                  order: 2,
+                },
               ],
             },
           };
         }
-        if (
-          url === "/api/v1/mailbox/plugins/ai-assistant/rpc/widgets/digest"
-        ) {
+        if (url === "/api/v1/mailbox/plugins/ai-assistant/rpc/widgets/digest") {
           return {
             title: "Morning Digest",
             value: 12,
@@ -170,9 +172,7 @@ describe("WorkspaceHomeWidgets", () => {
       if (url === "/api/v1/mailbox/preferences/appearance") {
         return { preferences: {} };
       }
-      if (
-        url === "/api/v1/mailbox/plugins/ai-assistant/rpc/widgets/digest"
-      ) {
+      if (url === "/api/v1/mailbox/plugins/ai-assistant/rpc/widgets/digest") {
         throw new ApiRequestError(403, {
           error: {
             code: "PLUGIN_CONSENT_REQUIRED",
@@ -211,9 +211,7 @@ describe("WorkspaceHomeWidgets", () => {
       if (url === "/api/v1/mailbox/preferences/appearance") {
         return { preferences: {} };
       }
-      if (
-        url === "/api/v1/mailbox/plugins/ai-assistant/rpc/widgets/digest"
-      ) {
+      if (url === "/api/v1/mailbox/plugins/ai-assistant/rpc/widgets/digest") {
         return { visible: false, title: "Hidden Digest" };
       }
       return {};
@@ -262,10 +260,16 @@ describe("WorkspaceHomeWidgets", () => {
           }
           return { preferences: {} };
         }
-        if (url.startsWith("/api/v1/mailbox/plugins/ai-assistant/rpc/widgets/digest")) {
+        if (
+          url.startsWith(
+            "/api/v1/mailbox/plugins/ai-assistant/rpc/widgets/digest",
+          )
+        ) {
           return { title: "Morning Digest", value: 7 };
         }
-        if (url.startsWith("/api/v1/mailbox/plugins/ai-assistant/rpc/widgets/kpi")) {
+        if (
+          url.startsWith("/api/v1/mailbox/plugins/ai-assistant/rpc/widgets/kpi")
+        ) {
           return { title: "AI Quota", value: "12/30" };
         }
         return {};
@@ -339,7 +343,9 @@ describe("WorkspaceHomeWidgets", () => {
     expect(screen.getByTestId("home-widgets-col-0")).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("customize-home-widgets-btn"));
-    expect(screen.queryByTestId("widget-size-toggle-core:unread-mail")).toBeNull();
+    expect(
+      screen.queryByTestId("widget-size-toggle-core:unread-mail"),
+    ).toBeNull();
 
     // Open plugin widget config form and save config
     fireEvent.click(
@@ -353,11 +359,8 @@ describe("WorkspaceHomeWidgets", () => {
     );
     await waitFor(() => {
       expect(
-        (
-          screen.getByTestId(
-            "reset-home-widgets-btn",
-          ) as HTMLButtonElement
-        ).disabled,
+        (screen.getByTestId("reset-home-widgets-btn") as HTMLButtonElement)
+          .disabled,
       ).toBe(false);
       expect(
         screen.queryByTestId("widget-config-form-plugin:ai-assistant:digest"),
@@ -383,7 +386,11 @@ describe("WorkspaceHomeWidgets", () => {
       if (url === "/api/v1/mailbox/preferences/appearance") {
         return { preferences: {} };
       }
-      if (url.startsWith("/api/v1/mailbox/plugins/ai-assistant/rpc/widgets/digest")) {
+      if (
+        url.startsWith(
+          "/api/v1/mailbox/plugins/ai-assistant/rpc/widgets/digest",
+        )
+      ) {
         return {
           title: "AI Assistant",
           value: "0 / 30",

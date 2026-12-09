@@ -332,7 +332,7 @@ export function CalendarTimeGrid({
       data-testid={
         days.length === 1 ? "calendar-day-view" : "calendar-week-view"
       }
-      className="flex flex-1 flex-col overflow-x-auto overflow-y-hidden bg-[var(--vellum-ground)]"
+      className="flex flex-1 flex-col overflow-x-auto overflow-y-hidden bg-[var(--um-ground)]"
     >
       <div
         className={`flex flex-1 flex-col overflow-hidden ${
@@ -340,9 +340,9 @@ export function CalendarTimeGrid({
         }`}
       >
         {/* Column Day Headers + All-Day Strip */}
-        <div className="shrink-0 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)]">
+        <div className="shrink-0 border-b border-[var(--um-border)] bg-[var(--um-surface-muted)]">
           <div className="flex">
-            <div className="w-14 shrink-0 border-r border-[var(--vellum-border)]" />
+            <div className="w-14 shrink-0 border-r border-[var(--um-border)]" />
             <div
               className="grid flex-1"
               style={{
@@ -355,13 +355,13 @@ export function CalendarTimeGrid({
                 return (
                   <div
                     key={key}
-                    className="border-r border-[var(--vellum-border)] last:border-r-0 px-2 py-2 text-center"
+                    className="border-r border-[var(--um-border)] last:border-r-0 px-2 py-2 text-center"
                   >
                     <span
                       className={`inline-flex items-center justify-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                         isToday
-                          ? "bg-[var(--vellum-ai-accent-strong)] text-white"
-                          : "text-[var(--vellum-ink)]"
+                          ? "bg-[var(--um-ai-accent-strong)] text-white"
+                          : "text-[var(--um-ink)]"
                       }`}
                     >
                       {formatDayHeading(day)}
@@ -373,8 +373,8 @@ export function CalendarTimeGrid({
           </div>
 
           {/* All-day strip (always interactive) */}
-          <div className="flex border-t border-[var(--vellum-border)] bg-[var(--vellum-ground)]">
-            <div className="flex w-14 shrink-0 items-center justify-end border-r border-[var(--vellum-border)] pr-2 text-[10px] font-medium text-[var(--vellum-ink-secondary)]">
+          <div className="flex border-t border-[var(--um-border)] bg-[var(--um-ground)]">
+            <div className="flex w-14 shrink-0 items-center justify-end border-r border-[var(--um-border)] pr-2 text-[10px] font-medium text-[var(--um-ink-secondary)]">
               {t("people.all_day")}
             </div>
             <div
@@ -422,10 +422,10 @@ export function CalendarTimeGrid({
                         targetOcc.endMs + deltaMs,
                       );
                     }}
-                    className={`flex min-h-[28px] cursor-pointer flex-col gap-1 border-r border-[var(--vellum-border)] last:border-r-0 p-1 transition-colors ${
+                    className={`flex min-h-[28px] cursor-pointer flex-col gap-1 border-r border-[var(--um-border)] last:border-r-0 p-1 transition-colors ${
                       isDropTarget
-                        ? "bg-[var(--vellum-ai-accent-soft)]"
-                        : "hover:bg-[var(--vellum-row-hover)]"
+                        ? "bg-[var(--um-ai-accent-soft)]"
+                        : "hover:bg-[var(--um-row-hover)]"
                     }`}
                   >
                     {dayAllDay.map((occ) => (
@@ -472,11 +472,11 @@ export function CalendarTimeGrid({
             style={{ height: `${TOTAL_HEIGHT}px` }}
           >
             {/* Hour gutter */}
-            <div className="w-14 shrink-0 border-r border-[var(--vellum-border)] bg-[var(--vellum-ground)] select-none">
+            <div className="w-14 shrink-0 border-r border-[var(--um-border)] bg-[var(--um-ground)] select-none">
               {Array.from({ length: 24 }, (_, hour) => (
                 <div
                   key={hour}
-                  className="relative pr-2 text-right text-[10px] font-mono text-[var(--vellum-ink-secondary)]"
+                  className="relative pr-2 text-right text-[10px] font-mono text-[var(--um-ink-secondary)]"
                   style={{ height: `${HOUR_HEIGHT}px` }}
                 >
                   <span className="-top-2 relative">
@@ -539,13 +539,13 @@ export function CalendarTimeGrid({
                         moved: false,
                       });
                     }}
-                    className="relative border-r border-[var(--vellum-border)] last:border-r-0 select-none"
+                    className="relative border-r border-[var(--um-border)] last:border-r-0 select-none"
                   >
                     {/* Hour grid hairlines */}
                     {Array.from({ length: 24 }, (_, hour) => (
                       <div
                         key={hour}
-                        className="border-b border-[var(--vellum-border-subtle)]"
+                        className="border-b border-[var(--um-border-subtle)]"
                         style={{ height: `${HOUR_HEIGHT}px` }}
                       />
                     ))}
@@ -557,8 +557,8 @@ export function CalendarTimeGrid({
                         className="pointer-events-none absolute left-0 right-0 z-20 flex items-center"
                         style={{ top: `${currentTimePct}%` }}
                       >
-                        <span className="-ml-1 h-2 w-2 rounded-full bg-[var(--vellum-ai-accent-strong)]" />
-                        <span className="h-[1.5px] flex-1 bg-[var(--vellum-ai-accent-strong)]" />
+                        <span className="-ml-1 h-2 w-2 rounded-full bg-[var(--um-ai-accent-strong)]" />
+                        <span className="h-[1.5px] flex-1 bg-[var(--um-ai-accent-strong)]" />
                       </div>
                     )}
 
@@ -567,7 +567,7 @@ export function CalendarTimeGrid({
                       interaction.moved &&
                       interaction.dayIndex === dayIndex && (
                         <div
-                          className="pointer-events-none absolute left-1 right-1 z-20 rounded-md border border-dashed border-[var(--vellum-ai-accent-strong)] bg-[var(--vellum-ai-accent-soft)]/70"
+                          className="pointer-events-none absolute left-1 right-1 z-20 rounded-md border border-dashed border-[var(--um-ai-accent-strong)] bg-[var(--um-ai-accent-soft)]/70"
                           style={{
                             top: `${(Math.min(interaction.anchorMinutes, interaction.currentMinutes) / 1440) * 100}%`,
                             height: `${(Math.max(15, Math.abs(interaction.currentMinutes - interaction.anchorMinutes)) / 1440) * 100}%`,
@@ -580,7 +580,7 @@ export function CalendarTimeGrid({
                       interaction.moved &&
                       interaction.previewDayIndex === dayIndex && (
                         <div
-                          className="pointer-events-none absolute left-1 right-1 z-30 rounded-md border-2 border-dashed border-[var(--vellum-ai-accent-strong)] bg-[var(--vellum-ai-accent-soft)]/80 px-1.5 py-0.5 text-[11px] font-medium text-[var(--vellum-ink)]"
+                          className="pointer-events-none absolute left-1 right-1 z-30 rounded-md border-2 border-dashed border-[var(--um-ai-accent-strong)] bg-[var(--um-ai-accent-soft)]/80 px-1.5 py-0.5 text-[11px] font-medium text-[var(--um-ink)]"
                           style={{
                             top: `${(interaction.previewStartMinutes / 1440) * 100}%`,
                             height: `${(Math.max(15, interaction.durationMinutes) / 1440) * 100}%`,
@@ -667,7 +667,7 @@ export function CalendarTimeGrid({
                               previewStartMinutes: origStartMinutes,
                             });
                           }}
-                          className={`group absolute z-10 flex flex-col justify-between overflow-hidden rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-1.5 py-0.5 text-left shadow-2xs transition-opacity cursor-grab active:cursor-grabbing ${
+                          className={`group absolute z-10 flex flex-col justify-between overflow-hidden rounded-md border border-[var(--um-border)] bg-[var(--um-surface)] px-1.5 py-0.5 text-left shadow-2xs transition-opacity cursor-grab active:cursor-grabbing ${
                             isBeingMoved ? "opacity-40" : "hover:shadow-sm"
                           }`}
                           style={{
@@ -698,24 +698,24 @@ export function CalendarTimeGrid({
                             }}
                             className="h-2 w-full shrink-0 cursor-ns-resize rounded-t opacity-60 sm:opacity-0 sm:group-hover:opacity-100 flex items-center justify-center"
                           >
-                            <span className="h-0.5 w-6 rounded-full bg-[var(--vellum-border-strong)]" />
+                            <span className="h-0.5 w-6 rounded-full bg-[var(--um-border-strong)]" />
                           </div>
 
                           <div className="min-w-0 flex-1 overflow-hidden">
                             <div className="flex items-center gap-1">
-                              <span className="truncate text-[11px] font-semibold text-[var(--vellum-ink)]">
+                              <span className="truncate text-[11px] font-semibold text-[var(--um-ink)]">
                                 {occ.summary}
                               </span>
                               {occ.isRecurring && (
-                                <Repeat className="h-2.5 w-2.5 shrink-0 text-[var(--vellum-ink-secondary)]" />
+                                <Repeat className="h-2.5 w-2.5 shrink-0 text-[var(--um-ink-secondary)]" />
                               )}
                             </div>
-                            <div className="truncate font-mono text-[10px] text-[var(--vellum-ink-secondary)]">
+                            <div className="truncate font-mono text-[10px] text-[var(--um-ink-secondary)]">
                               {formatTimeShort(occ.startMs)} –{" "}
                               {formatTimeShort(occ.endMs)}
                             </div>
                             {occ.location && (
-                              <div className="truncate text-[10px] text-[var(--vellum-ink-secondary)]">
+                              <div className="truncate text-[10px] text-[var(--um-ink-secondary)]">
                                 {occ.location}
                               </div>
                             )}
@@ -740,7 +740,7 @@ export function CalendarTimeGrid({
                             }}
                             className="h-2 w-full shrink-0 cursor-ns-resize rounded-b opacity-60 sm:opacity-0 sm:group-hover:opacity-100 flex items-center justify-center"
                           >
-                            <span className="h-0.5 w-6 rounded-full bg-[var(--vellum-border-strong)]" />
+                            <span className="h-0.5 w-6 rounded-full bg-[var(--um-border-strong)]" />
                           </div>
                         </div>
                       );

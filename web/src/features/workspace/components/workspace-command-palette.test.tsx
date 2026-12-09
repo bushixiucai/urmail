@@ -263,7 +263,9 @@ describe("WorkspaceCommandPalette", () => {
         plugin_id: "telegram-bot",
         name: "Telegram Bot",
         connected: true,
-        ui_slots: [{ slot: "workspace.settings.nav@1", ui_role: "settings_only" }],
+        ui_slots: [
+          { slot: "workspace.settings.nav@1", ui_role: "settings_only" },
+        ],
       },
     ];
 
@@ -275,7 +277,9 @@ describe("WorkspaceCommandPalette", () => {
 
     const input = screen.getByTestId("workspace-command-input");
     fireEvent.change(input, { target: { value: "Telegram Bot" } });
-    fireEvent.click(screen.getByTestId("workspace-command-item-app-telegram-bot"));
+    fireEvent.click(
+      screen.getByTestId("workspace-command-item-app-telegram-bot"),
+    );
 
     expect(screen.getByTestId("current-location").textContent).toBe(
       "/workspace/settings?tab=plugin%3Atelegram-bot",

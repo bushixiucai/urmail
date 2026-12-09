@@ -105,7 +105,7 @@ export function WebmailFolderContextMenu({
         ]?.focus();
       }}
       data-testid="webmail-folder-context-menu"
-      className="fixed z-50 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface)] shadow-lg py-1 select-none"
+      className="fixed z-50 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-lg py-1 select-none"
       style={{ left: x, top: y, width: 180 }}
     >
       {onFolderAction && (
@@ -113,7 +113,7 @@ export function WebmailFolderContextMenu({
           type="button"
           role="menuitem"
           data-testid="folder-menu-read"
-          className="w-full px-3 h-8 text-left text-xs hover:bg-[var(--vellum-surface-muted)]"
+          className="w-full px-3 h-8 text-left text-xs hover:bg-[var(--um-surface-muted)]"
           onClick={() => runAndClose(() => onFolderAction("read", state))}
         >
           {t("webmail_next.folder_mark_all_read")}
@@ -124,7 +124,7 @@ export function WebmailFolderContextMenu({
           type="button"
           role="menuitem"
           data-testid="folder-menu-empty"
-          className="w-full px-3 h-8 text-left text-xs text-[var(--vellum-danger-strong)] hover:bg-[var(--vellum-surface-muted)]"
+          className="w-full px-3 h-8 text-left text-xs text-[var(--um-danger-strong)] hover:bg-[var(--um-surface-muted)]"
           onClick={() => runAndClose(() => onFolderAction("expunge", state))}
         >
           {t("webmail_next.folder_empty_trash")}
@@ -136,7 +136,7 @@ export function WebmailFolderContextMenu({
             type="button"
             role="menuitem"
             data-testid="folder-menu-rename"
-            className="w-full flex items-center px-3 h-8 text-left text-xs text-[var(--vellum-ink)] hover:bg-[var(--vellum-surface-muted)]"
+            className="w-full flex items-center px-3 h-8 text-left text-xs text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
             onClick={() =>
               runAndClose(() => onRename(state.nameEnc, state.name))
             }
@@ -147,7 +147,7 @@ export function WebmailFolderContextMenu({
             type="button"
             role="menuitem"
             data-testid="folder-menu-delete"
-            className="w-full flex items-center px-3 h-8 text-left text-xs text-[var(--vellum-danger-strong)] hover:bg-[var(--vellum-surface-muted)]"
+            className="w-full flex items-center px-3 h-8 text-left text-xs text-[var(--um-danger-strong)] hover:bg-[var(--um-surface-muted)]"
             onClick={() =>
               runAndClose(() => onDelete(state.nameEnc, state.name))
             }

@@ -58,7 +58,7 @@ interface LoginResponse {
   mfa_challenge_required?: boolean;
   mfa_setup_required?: boolean;
   mfa_token?: string;
-  telegram_push_available?: boolean;
+  push_approval_available?: boolean;
   needs_mailbox_binding?: boolean;
 }
 
@@ -101,8 +101,8 @@ function resolveLoginTagline(
     return raw.trim() || null;
   }
   if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-    const candidates = [language, "zh-CN", "en"].filter(
-      (k): k is string => Boolean(k),
+    const candidates = [language, "zh-CN", "en"].filter((k): k is string =>
+      Boolean(k),
     );
     for (const key of candidates) {
       const val = raw[key];
@@ -174,7 +174,7 @@ export function LoginPage() {
   const [mfaToken, setMfaToken] = useState<string | null>(null);
   const [mfaCode, setMfaCode] = useState("");
   const [mfaSetupPrompt, setMfaSetupPrompt] = useState(false);
-  const [telegramPushAvailable, setTelegramPushAvailable] = useState(false);
+  const [pushApprovalAvailable, setPushApprovalAvailable] = useState(false);
   const [pushChallengeId, setPushChallengeId] = useState<string | null>(null);
   const [pushSecondsLeft, setPushSecondsLeft] = useState(0);
   const [pushStarting, setPushStarting] = useState(false);
@@ -182,9 +182,10 @@ export function LoginPage() {
   const finishLoginRef = useRef<(data: LoginResponse) => void>(() => {});
 
   const [params] = useSearchParams();
+  const isSafeMode = params.get("safe_mode") === "1";
 
   useEffect(() => {
-    if (typeof fetch !== "function") return;
+    if (isSafeMode || typeof fetch !== "function") return;
     let cancelled = false;
     void fetch("/api/v1/themes/public/login-skin", {
       method: "GET",
@@ -203,19 +204,20 @@ export function LoginPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [isSafeMode]);
 
   useEffect(() => {
     if (typeof document !== "undefined") {
-      const name =
-        loginSkin?.identity?.site_name?.trim() ||
-        brand?.name?.trim() ||
-        t("workspace.context.brand_default");
+      const name = isSafeMode
+        ? "urMail"
+        : loginSkin?.identity?.site_name?.trim() ||
+          brand?.name?.trim() ||
+          t("workspace.context.brand_default");
       if (name) {
         document.title = name;
       }
     }
-  }, [brand?.name, loginSkin?.identity?.site_name, t]);
+  }, [brand?.name, isSafeMode, loginSkin?.identity?.site_name, t]);
 
   const persistSession = (data: LoginResponse) => {
     clearMailboxSession({ silent: true });
@@ -357,11 +359,11 @@ export function LoginPage() {
           } else if (res.status === "denied") {
             setPushChallengeId(null);
             setPushSecondsLeft(0);
-            setError(t("login.telegram_push_denied"));
+            setError(t("login.push_approval_denied"));
           } else if (res.status === "expired") {
             setPushChallengeId(null);
             setPushSecondsLeft(0);
-            setError(t("login.telegram_push_expired"));
+            setError(t("login.push_approval_expired"));
           }
         } catch {
           // Ignore transient poll errors; next tick or countdown will resolve.
@@ -376,7 +378,7 @@ export function LoginPage() {
     };
   }, [pushChallengeId, t]);
 
-  const handleStartTelegramPush = async () => {
+  const handleStartPushApproval = async () => {
     if (!mfaToken) return;
     setError(null);
     setPushStarting(true);
@@ -394,11 +396,11 @@ export function LoginPage() {
       if (err instanceof ApiRequestError) {
         setError(
           t(`error.${err.code}`, {
-            defaultValue: t("login.telegram_push_failed"),
+            defaultValue: t("login.push_approval_failed"),
           }),
         );
       } else {
-        setError(t("login.telegram_push_failed"));
+        setError(t("login.push_approval_failed"));
       }
     } finally {
       setPushStarting(false);
@@ -439,7 +441,7 @@ export function LoginPage() {
         data.mfa_token
       ) {
         setMfaToken(data.mfa_token);
-        setTelegramPushAvailable(Boolean(data.telegram_push_available));
+        setPushApprovalAvailable(Boolean(data.push_approval_available));
         setPushChallengeId(null);
         setPushSecondsLeft(0);
         return;
@@ -492,60 +494,67 @@ export function LoginPage() {
   };
 
   const shellStyle: CSSProperties = {};
-  const bg = loginSkin?.login_background;
-  if (typeof bg === "string") {
-    if (isSafeCssColorOrGradient(bg)) {
-      shellStyle.background = bg.trim();
+  if (!isSafeMode) {
+    const bg = loginSkin?.login_background;
+    if (typeof bg === "string") {
+      if (isSafeCssColorOrGradient(bg)) {
+        shellStyle.background = bg.trim();
+      }
+    } else if (bg && typeof bg === "object") {
+      if (bg.type === "solid") {
+        const val = bg.value ?? bg.color;
+        if (isSafeCssColorOrGradient(val)) {
+          shellStyle.backgroundColor = val.trim();
+        }
+      } else if (bg.type === "gradient") {
+        const val = bg.value ?? bg.gradient;
+        if (isSafeCssColorOrGradient(val)) {
+          shellStyle.backgroundImage = val.trim();
+        }
+      } else if (bg.type === "image") {
+        const val = bg.value ?? bg.image_url;
+        if (isSafeSameOriginImageUrl(val)) {
+          shellStyle.backgroundImage = `url("${val.trim()}")`;
+          shellStyle.backgroundSize = "cover";
+          shellStyle.backgroundPosition = "center";
+        }
+      }
     }
-  } else if (bg && typeof bg === "object") {
-    if (bg.type === "solid") {
-      const val = bg.value ?? bg.color;
-      if (isSafeCssColorOrGradient(val)) {
-        shellStyle.backgroundColor = val.trim();
-      }
-    } else if (bg.type === "gradient") {
-      const val = bg.value ?? bg.gradient;
-      if (isSafeCssColorOrGradient(val)) {
-        shellStyle.backgroundImage = val.trim();
-      }
-    } else if (bg.type === "image") {
-      const val = bg.value ?? bg.image_url;
-      if (isSafeSameOriginImageUrl(val)) {
-        shellStyle.backgroundImage = `url("${val.trim()}")`;
-        shellStyle.backgroundSize = "cover";
-        shellStyle.backgroundPosition = "center";
-      }
+    const isDarkMode =
+      typeof document !== "undefined" &&
+      document.documentElement.classList.contains("dark");
+    const rawPrimary = isDarkMode
+      ? loginSkin?.identity?.primary_color_dark ||
+        loginSkin?.identity?.primary_color_light ||
+        loginSkin?.primary_color
+      : loginSkin?.identity?.primary_color_light ||
+        loginSkin?.identity?.primary_color_dark ||
+        loginSkin?.primary_color;
+    const skinPrimary = typeof rawPrimary === "string" ? rawPrimary.trim() : "";
+    if (skinPrimary && SAFE_HEX_COLOR_RE.test(skinPrimary)) {
+      (shellStyle as Record<string, string>)["--brand-primary"] = skinPrimary;
+      (shellStyle as Record<string, string>)["--primary"] = skinPrimary;
     }
   }
-  const isDarkMode =
-    typeof document !== "undefined" &&
-    document.documentElement.classList.contains("dark");
-  const rawPrimary = isDarkMode
-    ? loginSkin?.identity?.primary_color_dark ||
-      loginSkin?.identity?.primary_color_light ||
-      loginSkin?.primary_color
-    : loginSkin?.identity?.primary_color_light ||
-      loginSkin?.identity?.primary_color_dark ||
-      loginSkin?.primary_color;
-  const skinPrimary = typeof rawPrimary === "string" ? rawPrimary.trim() : "";
-  if (skinPrimary && SAFE_HEX_COLOR_RE.test(skinPrimary)) {
-    (shellStyle as Record<string, string>)["--brand-primary"] = skinPrimary;
-    (shellStyle as Record<string, string>)["--primary"] = skinPrimary;
-  }
-  const loginTagline =
-    resolveLoginTagline(loginSkin?.login_tagline, i18n?.language) ||
-    t("login.subtitle");
-  const effectiveSiteName =
-    loginSkin?.identity?.site_name?.trim() || brand?.name?.trim() || "urMail";
-  const effectiveLogoUrl =
-    safeBrandURL(loginSkin?.identity?.logo_url) || safeBrandURL(brand?.logo_url);
+  const loginTagline = isSafeMode
+    ? t("login.subtitle")
+    : resolveLoginTagline(loginSkin?.login_tagline, i18n?.language) ||
+      t("login.subtitle");
+  const effectiveSiteName = isSafeMode
+    ? "urMail"
+    : loginSkin?.identity?.site_name?.trim() || brand?.name?.trim() || "urMail";
+  const effectiveLogoUrl = isSafeMode
+    ? null
+    : safeBrandURL(loginSkin?.identity?.logo_url) ||
+      safeBrandURL(brand?.logo_url);
 
   return (
     <div
       style={shellStyle}
-      className="vellum-shell min-h-screen bg-background text-foreground flex items-center justify-center p-4"
+      data-safe-mode={isSafeMode ? "1" : undefined}
+      className={`${isSafeMode ? "" : "vellum-shell "}min-h-screen bg-background text-foreground flex items-center justify-center p-4`}
     >
-      <BrandAppearance brand={brand} />
+      {!isSafeMode && <BrandAppearance brand={brand} />}
       <Card className="w-full max-w-md shadow-lg border-border">
         <CardHeader className="space-y-1 text-center">
           {effectiveLogoUrl ? (
@@ -565,6 +574,16 @@ export function LoginPage() {
           <CardDescription>{loginTagline}</CardDescription>
         </CardHeader>
         <CardContent>
+          {isSafeMode && (
+            <div
+              role="status"
+              data-testid="login-safe-mode-banner"
+              className="mb-3 rounded-md border border-border bg-muted/60 px-3 py-2 text-xs text-muted-foreground flex items-start gap-2"
+            >
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{t("login.safe_mode_notice")}</span>
+            </div>
+          )}
           {publicStatus.quarantined && (
             <p
               role="alert"
@@ -654,7 +673,7 @@ export function LoginPage() {
                   {t("login.mfa_code_hint")}
                 </p>
               </div>
-              {telegramPushAvailable && (
+              {pushApprovalAvailable && (
                 <div className="rounded-md border border-border bg-muted/30 p-3 space-y-2">
                   <Button
                     type="button"
@@ -663,14 +682,14 @@ export function LoginPage() {
                     disabled={
                       isLoading || pushStarting || Boolean(pushChallengeId)
                     }
-                    onClick={() => void handleStartTelegramPush()}
+                    onClick={() => void handleStartPushApproval()}
                   >
                     <Send className="h-4 w-4 mr-2" />
                     {pushChallengeId
-                      ? t("login.telegram_push_waiting", {
+                      ? t("login.push_approval_waiting", {
                           seconds: pushSecondsLeft,
                         })
-                      : t("login.telegram_push_button")}
+                      : t("login.push_approval_button")}
                   </Button>
                 </div>
               )}
@@ -683,7 +702,7 @@ export function LoginPage() {
                   onClick={() => {
                     setMfaToken(null);
                     setMfaCode("");
-                    setTelegramPushAvailable(false);
+                    setPushApprovalAvailable(false);
                     setPushChallengeId(null);
                     setPushSecondsLeft(0);
                     setError(null);

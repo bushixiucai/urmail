@@ -36,10 +36,7 @@ import {
   getMailboxToken,
   hasMailboxSession,
 } from "@/features/webmail/mailbox-session";
-import {
-  loadConsoleLayout,
-  loadWorkspaceShell,
-} from "@/app/surface-prefetch";
+import { loadConsoleLayout, loadWorkspaceShell } from "@/app/surface-prefetch";
 import {
   RouteProgressBar,
   RouteProgressFallback,

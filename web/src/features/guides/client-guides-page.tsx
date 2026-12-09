@@ -129,7 +129,7 @@ export function ClientGuidesPage() {
               )}
             </section>
           ))}
-          <p className="rounded border border-[var(--vellum-warning-border)] bg-[var(--vellum-warning-fill)] p-3 text-xs text-[var(--vellum-warning-text)]">
+          <p className="rounded border border-[var(--um-warning-border)] bg-[var(--um-warning-fill)] p-3 text-xs text-[var(--um-warning-text)]">
             {t("page.guides.eas_caveat")}
           </p>
           <p className="flex flex-wrap items-center gap-4">

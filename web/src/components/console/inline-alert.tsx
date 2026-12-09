@@ -15,11 +15,11 @@ interface InlineAlertProps {
 const variantStyles: Record<AlertVariant, string> = {
   info: "border-border bg-muted/50 text-foreground",
   success:
-    "border-[var(--vellum-success-border)] bg-[var(--vellum-success-fill)] text-[var(--vellum-success-text)]",
+    "border-[var(--um-success-border)] bg-[var(--um-success-fill)] text-[var(--um-success-text)]",
   warning:
-    "border-[var(--vellum-warning-border)] bg-[var(--vellum-warning-fill)] text-[var(--vellum-warning-text)]",
+    "border-[var(--um-warning-border)] bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]",
   destructive:
-    "border-[var(--vellum-danger-border)] bg-[var(--vellum-danger-fill)] text-[var(--vellum-danger-text)]",
+    "border-[var(--um-danger-border)] bg-[var(--um-danger-fill)] text-[var(--um-danger-text)]",
 };
 
 const variantIcons: Record<

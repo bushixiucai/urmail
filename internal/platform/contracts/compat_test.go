@@ -64,16 +64,34 @@ func TestEvaluatePlugin(t *testing.T) {
 			HostAPI:          "^2.0.0",
 			UrmailVersion:    "^1.0.0",
 			Hooks:            []HookCompatSpec{{Stage: "missing.hook@1"}},
-			Provides:         []string{"missing.cap@1"},
 			Events:           []string{"backup.failed.v1"},
 			HostCapabilities: []string{"missing:cap@1"},
-			UISlots:          []string{"missing.slot@1"},
 		})
 		if rep.Compatible {
 			t.Fatal("expected incompatible")
 		}
-		if len(rep.FailedContracts) != 8 {
-			t.Fatalf("expected 8 failed contracts, got %d: %+v", len(rep.FailedContracts), rep.FailedContracts)
+		if len(rep.FailedContracts) != 6 {
+			t.Fatalf("expected 6 failed contracts, got %d: %+v", len(rep.FailedContracts), rep.FailedContracts)
+		}
+	})
+
+	t.Run("v2 plugin with core_sdk and dynamic regions", func(t *testing.T) {
+		rep := EvaluatePlugin(core, PluginCompatInput{
+			CoreSDK:       "^2.0.0",
+			UrmailVersion: ">=1.0.0",
+			Provides:      []string{"custom.cap@1"},
+			Regions:       []string{"workspace.custom.region"},
+		})
+		if !rep.Compatible {
+			t.Fatalf("expected v2 plugin compatible, failed: %+v", rep.FailedContracts)
+		}
+
+		bad := EvaluatePlugin(core, PluginCompatInput{
+			CoreSDK:       "^3.0.0",
+			UrmailVersion: "*",
+		})
+		if bad.Compatible || len(bad.FailedContracts) != 1 || bad.FailedContracts[0].Kind != "core_sdk" {
+			t.Fatalf("expected core_sdk failure, got %+v", bad)
 		}
 	})
 }
@@ -83,10 +101,10 @@ func TestEvaluateTheme(t *testing.T) {
 
 	t.Run("complete theme without theme_sdk is compatible", func(t *testing.T) {
 		rep := EvaluateTheme(core, ThemeCompatInput{
-			ThemeType:        "theme",
-			WebmailAPI:       "^1.0.0",
-			UrmailVersion:    ">=1.0.0 <2.0.0",
-			SupportedUISlots: []string{"webmail.sidebar.nav@1"},
+			ThemeType:     "theme",
+			WebmailAPI:    "^1.0.0",
+			UrmailVersion: ">=1.0.0 <2.0.0",
+			Regions:       []string{"workspace.sidebar"},
 		})
 		if !rep.Compatible {
 			t.Fatalf("expected complete theme compatible, failed: %+v", rep.FailedContracts)
@@ -108,15 +126,15 @@ func TestEvaluateTheme(t *testing.T) {
 		}
 	})
 
-	t.Run("complete theme with valid theme_sdk and capabilities", func(t *testing.T) {
+	t.Run("complete theme with valid theme_sdk and core_sdk", func(t *testing.T) {
 		rep := EvaluateTheme(core, ThemeCompatInput{
-			ThemeType:             "theme",
-			WebmailAPI:            "^1.0.0",
-			ThemeSDK:              "^1.0.0",
-			UrmailVersion:         "^1.0.0",
-			TestedUpTo:            "1.0.0",
-			SupportedUISlots:      []string{"webmail.message.toolbar@1"},
-			SupportedCapabilities: []string{"ai.assistant@1"},
+			ThemeType:     "theme",
+			WebmailAPI:    "^1.0.0",
+			ThemeSDK:      "^1.0.0",
+			CoreSDK:       "^2.0.0",
+			UrmailVersion: "^1.0.0",
+			TestedUpTo:    "1.0.0",
+			Regions:       []string{"workspace.mail.toolbar", "custom.region"},
 		})
 		if !rep.Compatible {
 			t.Fatalf("expected complete theme compatible, failed: %+v", rep.FailedContracts)
@@ -126,9 +144,23 @@ func TestEvaluateTheme(t *testing.T) {
 		}
 	})
 
+	t.Run("theme with incompatible core_sdk fails", func(t *testing.T) {
+		rep := EvaluateTheme(core, ThemeCompatInput{
+			ThemeType:     "theme",
+			CoreSDK:       "^99.0.0",
+			UrmailVersion: "*",
+		})
+		if rep.Compatible || len(rep.FailedContracts) != 1 || rep.FailedContracts[0].Kind != "core_sdk" {
+			t.Fatalf("expected core_sdk failure, got %+v", rep)
+		}
+	})
+
 	t.Run("webmail_api 1.2.0 accepts ^1.0.0, ^1.1.0, and ^1.2.0 themes", func(t *testing.T) {
 		if core.WebmailAPI != "1.2.0" {
 			t.Fatalf("expected core.WebmailAPI = 1.2.0, got %q", core.WebmailAPI)
+		}
+		if core.CoreSDK != "2.0.0" {
+			t.Fatalf("expected core.CoreSDK = 2.0.0, got %q", core.CoreSDK)
 		}
 		repVellum := EvaluateTheme(core, ThemeCompatInput{
 			ThemeType:     "skin",

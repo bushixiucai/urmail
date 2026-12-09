@@ -175,7 +175,7 @@ function InvitationPanelBody(props: Props) {
     return (
       <p
         role="alert"
-        className="rounded-lg border border-[var(--vellum-danger-border)] bg-[var(--vellum-danger-fill-soft)] px-3 py-2 text-sm text-[var(--vellum-danger-text)]"
+        className="rounded-lg border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] px-3 py-2 text-sm text-[var(--um-danger-text)]"
       >
         {apiError(invitation.error)}
       </p>
@@ -215,30 +215,30 @@ function InvitationPanelBody(props: Props) {
     <section
       key={sourceKey}
       aria-label={t("invitation.title")}
-      className="space-y-3 rounded-xl border border-[var(--vellum-border)] bg-[var(--vellum-ground)] p-4 text-sm text-[var(--vellum-ink)] shadow-2xs"
+      className="space-y-3 rounded-xl border border-[var(--um-border)] bg-[var(--um-ground)] p-4 text-sm text-[var(--um-ink)] shadow-2xs"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--vellum-border)] pb-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--um-border)] pb-2.5">
         <div className="flex items-center gap-2">
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] text-[var(--vellum-ai-accent-strong)]">
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-muted)] text-[var(--um-ai-accent-strong)]">
             <Calendar className="h-4 w-4" />
           </span>
-          <h3 className="font-semibold text-[var(--vellum-ink)]">
+          <h3 className="font-semibold text-[var(--um-ink)]">
             {t("invitation.title")}
           </h3>
           {data.verification === "verified" ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--vellum-success-border)] bg-[var(--vellum-success-fill)] px-2 py-0.5 text-xs font-medium text-[var(--vellum-success-text)]">
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--um-success-border)] bg-[var(--um-success-fill)] px-2 py-0.5 text-xs font-medium text-[var(--um-success-text)]">
               <ShieldCheck className="h-3 w-3 shrink-0" />
               <span>{t("invitation.verified")}</span>
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--vellum-warning-border)] bg-[var(--vellum-warning-fill)] px-2 py-0.5 text-xs font-medium text-[var(--vellum-warning-text)]">
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--um-warning-border)] bg-[var(--um-warning-fill)] px-2 py-0.5 text-xs font-medium text-[var(--um-warning-text)]">
               <AlertTriangle className="h-3 w-3 shrink-0" />
               <span>{t("invitation.unverified")}</span>
             </span>
           )}
         </div>
         <Link
-          className="inline-flex items-center gap-1 rounded-md border border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] px-2.5 py-1 text-xs font-medium text-[var(--vellum-ink)] transition-colors hover:bg-[var(--vellum-row-hover)]"
+          className="inline-flex items-center gap-1 rounded-md border border-[var(--um-border)] bg-[var(--um-surface-muted)] px-2.5 py-1 text-xs font-medium text-[var(--um-ink)] transition-colors hover:bg-[var(--um-row-hover)]"
           to={
             data.linked_event?.id && data.event?.starts_at
               ? `/workspace/calendar?event=${data.linked_event.id}&date=${encodeURIComponent(data.event.starts_at.slice(0, 10))}`
@@ -246,18 +246,18 @@ function InvitationPanelBody(props: Props) {
           }
         >
           <span>{t("webmail_next.app_calendar")}</span>
-          <ExternalLink className="h-3 w-3 text-[var(--vellum-ink-secondary)]" />
+          <ExternalLink className="h-3 w-3 text-[var(--um-ink-secondary)]" />
         </Link>
       </div>
 
       {data.event && (
-        <div className="space-y-1.5 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] p-3">
-          <p className="break-words text-sm font-semibold text-[var(--vellum-ink)]">
+        <div className="space-y-1.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-muted)] p-3">
+          <p className="break-words text-sm font-semibold text-[var(--um-ink)]">
             {data.event.summary}
           </p>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--vellum-ink-secondary)]">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--um-ink-secondary)]">
             <span className="inline-flex items-center gap-1.5">
-              <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--vellum-ai-accent-strong)]" />
+              <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--um-ai-accent-strong)]" />
               <span>
                 {formatDate(data.event.starts_at, data.event.all_day)} –{" "}
                 {formatDate(data.event.ends_at, data.event.all_day)} (
@@ -266,13 +266,13 @@ function InvitationPanelBody(props: Props) {
             </span>
             {data.event.location && (
               <span className="inline-flex items-center gap-1.5 break-words">
-                <MapPin className="h-3.5 w-3.5 shrink-0 text-[var(--vellum-ink-secondary)]" />
+                <MapPin className="h-3.5 w-3.5 shrink-0 text-[var(--um-ink-secondary)]" />
                 <span>{data.event.location}</span>
               </span>
             )}
             {data.organizer && (
               <span className="inline-flex items-center gap-1.5 break-words">
-                <User className="h-3.5 w-3.5 shrink-0 text-[var(--vellum-ink-secondary)]" />
+                <User className="h-3.5 w-3.5 shrink-0 text-[var(--um-ink-secondary)]" />
                 <span>
                   {t("invitation.organizer", { address: data.organizer })}
                 </span>
@@ -283,14 +283,14 @@ function InvitationPanelBody(props: Props) {
       )}
 
       {!data.event && data.organizer && (
-        <p className="break-words text-xs text-[var(--vellum-ink-secondary)]">
+        <p className="break-words text-xs text-[var(--um-ink-secondary)]">
           {t("invitation.organizer", { address: data.organizer })}
         </p>
       )}
 
       {data.recurrence_id && (
-        <p className="inline-flex items-center gap-1.5 text-xs text-[var(--vellum-ink-secondary)]">
-          <Repeat className="h-3.5 w-3.5 shrink-0 text-[var(--vellum-ai-accent-strong)]" />
+        <p className="inline-flex items-center gap-1.5 text-xs text-[var(--um-ink-secondary)]">
+          <Repeat className="h-3.5 w-3.5 shrink-0 text-[var(--um-ai-accent-strong)]" />
           <span>{t("invitation.single_occurrence")}</span>
         </p>
       )}
@@ -298,7 +298,7 @@ function InvitationPanelBody(props: Props) {
       {data.notification_status === "uncertain" && (
         <p
           role="alert"
-          className="rounded-lg border border-[var(--vellum-warning-border)] bg-[var(--vellum-warning-fill)] px-3 py-2 text-xs text-[var(--vellum-warning-text)]"
+          className="rounded-lg border border-[var(--um-warning-border)] bg-[var(--um-warning-fill)] px-3 py-2 text-xs text-[var(--um-warning-text)]"
         >
           {t("invitation.uncertain")}
         </p>
@@ -307,7 +307,7 @@ function InvitationPanelBody(props: Props) {
       {error && (
         <p
           role="alert"
-          className="rounded-lg border border-[var(--vellum-danger-border)] bg-[var(--vellum-danger-fill-soft)] px-3 py-2 text-xs text-[var(--vellum-danger-text)]"
+          className="rounded-lg border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] px-3 py-2 text-xs text-[var(--um-danger-text)]"
         >
           {error}
         </p>
@@ -316,7 +316,7 @@ function InvitationPanelBody(props: Props) {
       {completed === sourceKey && (
         <p
           role="status"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--vellum-success-border)] bg-[var(--vellum-success-fill)] px-3 py-1.5 text-xs font-medium text-[var(--vellum-success-text)]"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--um-success-border)] bg-[var(--um-success-fill)] px-3 py-1.5 text-xs font-medium text-[var(--um-success-text)]"
         >
           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
           <span>
@@ -341,10 +341,10 @@ function InvitationPanelBody(props: Props) {
                 onClick={() => void apply(action)}
                 className={
                   isSelected
-                    ? "h-8 rounded-lg border-transparent bg-[var(--vellum-ai-accent-strong)] px-3 text-xs font-medium text-white hover:opacity-90"
+                    ? "h-8 rounded-lg border-transparent bg-[var(--um-ai-accent-strong)] px-3 text-xs font-medium text-white hover:opacity-90"
                     : primary
-                      ? "h-8 rounded-lg border-transparent bg-[var(--vellum-cta)] px-3 text-xs font-medium text-[var(--vellum-cta-foreground)] hover:bg-[var(--vellum-cta-hover)]"
-                      : "h-8 rounded-lg border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)] px-3 text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                      ? "h-8 rounded-lg border-transparent bg-[var(--um-cta)] px-3 text-xs font-medium text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
+                      : "h-8 rounded-lg border-[var(--um-border)] bg-[var(--um-surface-muted)] px-3 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                 }
               >
                 {t(ACTION_LABEL_KEY[action])}
@@ -355,7 +355,7 @@ function InvitationPanelBody(props: Props) {
       ) : (
         completed !== sourceKey &&
         data.notification_status !== "uncertain" && (
-          <p className="text-xs text-[var(--vellum-ink-secondary)]">
+          <p className="text-xs text-[var(--um-ink-secondary)]">
             {t("invitation.no_action")}
           </p>
         )

@@ -29,12 +29,12 @@ export interface PluginAttentionFields {
 export function isPluginNeedsAttention(p: PluginAttentionFields): boolean {
   return Boolean(
     p.last_error ||
-      p.incompatible_reason ||
-      p.permission_diff ||
-      p.status === "degraded" ||
-      p.status === "disabled_incompatible" ||
-      p.status === "pending_reapproval" ||
-      p.approved_by_operator === false,
+    p.incompatible_reason ||
+    p.permission_diff ||
+    p.status === "degraded" ||
+    p.status === "disabled_incompatible" ||
+    p.status === "pending_reapproval" ||
+    p.approved_by_operator === false,
   );
 }
 
@@ -79,6 +79,33 @@ export async function ackSafeMode(
       method: "POST",
       headers: { "X-UrMail-Step-Up": stepUpToken },
       body: {},
+    },
+  );
+}
+
+export interface ESMAuthRecord {
+  esm_authorized: boolean;
+  esm_authorized_publisher?: string;
+  esm_authorized_at?: string;
+  esm_authorized_by?: number;
+}
+
+export async function authorizePluginESM(
+  pluginId: string,
+  authorized: boolean,
+  stepUpToken: string,
+  reason?: string,
+): Promise<ESMAuthRecord> {
+  return request<ESMAuthRecord>(
+    `/api/v1/console/plugins/${encodeURIComponent(pluginId)}/esm-auth`,
+    {
+      method: "POST",
+      headers: { "X-UrMail-Step-Up": stepUpToken },
+      body: {
+        authorized,
+        step_up_token: stepUpToken,
+        ...(reason ? { reason } : {}),
+      },
     },
   );
 }
@@ -138,11 +165,14 @@ export async function installFromCatalog(payload: {
   stepUpToken?: string;
 }): Promise<PluginInstallResponse> {
   const { stepUpToken, ...body } = payload;
-  return request<PluginInstallResponse>("/api/open/v1/plugins/install-from-catalog", {
-    method: "POST",
-    ...(stepUpToken ? { headers: { "X-UrMail-Step-Up": stepUpToken } } : {}),
-    body,
-  });
+  return request<PluginInstallResponse>(
+    "/api/open/v1/plugins/install-from-catalog",
+    {
+      method: "POST",
+      ...(stepUpToken ? { headers: { "X-UrMail-Step-Up": stepUpToken } } : {}),
+      body,
+    },
+  );
 }
 
 export async function upgradePluginFromCatalog(
@@ -209,26 +239,20 @@ export async function uninstallPlugin(
   purgeData?: boolean,
 ): Promise<void> {
   const query = purgeData ? "?purge_data=true" : "";
-  await request(
-    `/api/open/v1/plugins/${encodeURIComponent(pid)}${query}`,
-    {
-      method: "DELETE",
-      headers: { "X-UrMail-Step-Up": stepUpToken },
-    },
-  );
+  await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}${query}`, {
+    method: "DELETE",
+    headers: { "X-UrMail-Step-Up": stepUpToken },
+  });
 }
 
 export async function setPluginAutoUpdate(
   pid: string,
   autoUpdate: boolean,
 ): Promise<void> {
-  await request(
-    `/api/open/v1/plugins/${encodeURIComponent(pid)}/auto-update`,
-    {
-      method: "POST",
-      body: { auto_update: autoUpdate },
-    },
-  );
+  await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/auto-update`, {
+    method: "POST",
+    body: { auto_update: autoUpdate },
+  });
 }
 
 export async function getPluginConfig(

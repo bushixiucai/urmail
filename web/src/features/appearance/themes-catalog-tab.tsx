@@ -193,9 +193,9 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
       Boolean(entry.upgrade_available) ||
       Boolean(
         installedById.get(entry.id) &&
-          targetVersion !== "-" &&
-          installedVersion &&
-          compareSemver(targetVersion, installedVersion) > 0,
+        targetVersion !== "-" &&
+        installedVersion &&
+        compareSemver(targetVersion, installedVersion) > 0,
       );
     setStepUpAction({ entry, isUpgrade });
   };
@@ -350,10 +350,10 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
                 compareSemver(catalogVersion, installedVersion!) > 0);
             const isNewerInstalled = Boolean(
               isInstalled &&
-                !hasUpgrade &&
-                installedVersion &&
-                catalogVersion !== "-" &&
-                compareSemver(installedVersion, catalogVersion) > 0,
+              !hasUpgrade &&
+              installedVersion &&
+              catalogVersion !== "-" &&
+              compareSemver(installedVersion, catalogVersion) > 0,
             );
             const isCompatible = entry.compatible !== false;
             const isBusy = installingId === entry.id;
@@ -565,7 +565,9 @@ export function ThemesCatalogTab({ onInstalled }: ThemesCatalogTabProps) {
                 {previewMeta.readme && (
                   <div className="space-y-1.5">
                     <div className="font-medium text-foreground">
-                      {t("appearance.catalog.readme", { defaultValue: "README" })}
+                      {t("appearance.catalog.readme", {
+                        defaultValue: "README",
+                      })}
                     </div>
                     <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs text-foreground whitespace-pre-wrap leading-relaxed">
                       {previewMeta.readme}

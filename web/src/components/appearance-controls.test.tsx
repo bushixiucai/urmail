@@ -46,7 +46,9 @@ it("exposes native named controls for both languages and all appearance modes", 
 it("syncs mailbox theme mode for cookie-only sessions without Authorization header", async () => {
   state.hasMailboxSession = true;
   state.mailboxToken = null;
-  const fetchMock = vi.fn(async () => new Response(JSON.stringify({}), { status: 200 }));
+  const fetchMock = vi.fn(
+    async () => new Response(JSON.stringify({}), { status: 200 }),
+  );
   vi.stubGlobal("fetch", fetchMock);
 
   const view = render(
@@ -62,5 +64,7 @@ it("syncs mailbox theme mode for cookie-only sessions without Authorization head
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
   const putInit = (fetchMock.mock.calls[1] as unknown[])[1] as RequestInit;
-  expect((putInit.headers as Record<string, string>).Authorization).toBeUndefined();
+  expect(
+    (putInit.headers as Record<string, string>).Authorization,
+  ).toBeUndefined();
 });

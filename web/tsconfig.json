@@ -23,6 +23,9 @@
     "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"],
+      "@urmail/hooks": ["./packages/hooks/index.ts"],
+      "@urmail/sdk/apps": ["./packages/sdk/apps.ts"],
+      "@urmail/sdk": ["./packages/sdk/index.ts"],
       "@urmail/ui": ["./packages/ui/index.ts"],
       "@urmail/i18n": ["./packages/i18n/index.ts"]
     }

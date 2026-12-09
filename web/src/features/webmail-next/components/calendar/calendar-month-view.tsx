@@ -186,14 +186,14 @@ export function CalendarMonthView({
   return (
     <div
       data-testid="calendar-month-view"
-      className="flex flex-1 flex-col overflow-hidden bg-[var(--vellum-ground)]"
+      className="flex flex-1 flex-col overflow-hidden bg-[var(--um-ground)]"
     >
       {/* Weekday headers */}
-      <div className="grid grid-cols-7 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface-muted)]">
+      <div className="grid grid-cols-7 border-b border-[var(--um-border)] bg-[var(--um-surface-muted)]">
         {weekdayHeaderKeys.map((key) => (
           <div
             key={key}
-            className="border-r border-[var(--vellum-border)] last:border-r-0 px-2 py-2 text-center text-xs font-semibold uppercase tracking-wide text-[var(--vellum-ink-secondary)]"
+            className="border-r border-[var(--um-border)] last:border-r-0 px-2 py-2 text-center text-xs font-semibold uppercase tracking-wide text-[var(--um-ink-secondary)]"
           >
             {t(key)}
           </div>
@@ -312,22 +312,22 @@ export function CalendarMonthView({
                       e.preventDefault();
                       handleDropOnDay(day);
                     }}
-                    className={`relative flex flex-col border-b border-r border-[var(--vellum-border)] p-1.5 transition-colors cursor-pointer ${
+                    className={`relative flex flex-col border-b border-r border-[var(--um-border)] p-1.5 transition-colors cursor-pointer ${
                       isDragOver
-                        ? "bg-[var(--vellum-ai-accent-soft)]"
+                        ? "bg-[var(--um-ai-accent-soft)]"
                         : inMonth
-                          ? "bg-[var(--vellum-ground)] hover:bg-[var(--vellum-row-hover)]"
-                          : "bg-[var(--vellum-surface-muted)] hover:bg-[var(--vellum-row-hover)]"
+                          ? "bg-[var(--um-ground)] hover:bg-[var(--um-row-hover)]"
+                          : "bg-[var(--um-surface-muted)] hover:bg-[var(--um-row-hover)]"
                     }`}
                   >
                     <div className="mb-1 flex items-center justify-between">
                       <span
                         className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium ${
                           isToday
-                            ? "bg-[var(--vellum-ai-accent-strong)] font-semibold text-white"
+                            ? "bg-[var(--um-ai-accent-strong)] font-semibold text-white"
                             : inMonth
-                              ? "text-[var(--vellum-ink)]"
-                              : "text-[var(--vellum-ink-muted)]"
+                              ? "text-[var(--um-ink)]"
+                              : "text-[var(--um-ink-muted)]"
                         }`}
                       >
                         {day.getDate()}
@@ -367,13 +367,13 @@ export function CalendarMonthView({
                             e.stopPropagation();
                             onDoubleClickOccurrence?.(occ);
                           }}
-                          className="group flex h-auto w-full justify-start items-center gap-1 rounded border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-1.5 py-0.5 text-left text-[11px] font-normal leading-tight text-[var(--vellum-ink)] transition-opacity hover:bg-[var(--vellum-surface)] hover:opacity-90"
+                          className="group flex h-auto w-full justify-start items-center gap-1 rounded border border-[var(--um-border)] bg-[var(--um-surface)] px-1.5 py-0.5 text-left text-[11px] font-normal leading-tight text-[var(--um-ink)] transition-opacity hover:bg-[var(--um-surface)] hover:opacity-90"
                           style={{
                             borderLeftWidth: "3px",
                             borderLeftColor: occ.color,
                           }}
                         >
-                          <span className="shrink-0 font-mono text-[10px] text-[var(--vellum-ink-secondary)]">
+                          <span className="shrink-0 font-mono text-[10px] text-[var(--um-ink-secondary)]">
                             {formatTimeShort(occ.startMs)}
                           </span>
                           <span className="min-w-0 flex-1 truncate font-medium">
@@ -396,7 +396,7 @@ export function CalendarMonthView({
                               prev === key ? null : key,
                             );
                           }}
-                          className="h-auto w-full justify-start rounded px-1.5 py-0.5 text-left text-[11px] font-medium text-[var(--vellum-ai-accent-strong)] hover:bg-[var(--vellum-row-hover)]"
+                          className="h-auto w-full justify-start rounded px-1.5 py-0.5 text-left text-[11px] font-medium text-[var(--um-ai-accent-strong)] hover:bg-[var(--um-row-hover)]"
                         >
                           {t("webmail_next.calendar_more_events", {
                             count: hiddenCount,
@@ -410,10 +410,10 @@ export function CalendarMonthView({
                       <div
                         data-testid={`month-more-popover-${key}`}
                         onClick={(e) => e.stopPropagation()}
-                        className="absolute left-1 right-1 top-8 z-30 rounded-lg border border-[var(--vellum-border)] bg-[var(--vellum-ground)] p-2 shadow-lg"
+                        className="absolute left-1 right-1 top-8 z-30 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)] p-2 shadow-lg"
                       >
-                        <div className="mb-1.5 flex items-center justify-between border-b border-[var(--vellum-border)] pb-1">
-                          <span className="text-xs font-semibold text-[var(--vellum-ink)]">
+                        <div className="mb-1.5 flex items-center justify-between border-b border-[var(--um-border)] pb-1">
+                          <span className="text-xs font-semibold text-[var(--um-ink)]">
                             {safeFormatDate(day, i18n.language, {
                               month: "short",
                               day: "numeric",
@@ -425,7 +425,7 @@ export function CalendarMonthView({
                             variant="ghost"
                             aria-label={t("action.close")}
                             onClick={() => setMorePopoverDayKey(null)}
-                            className="h-5 w-5 rounded p-0.5 text-[var(--vellum-ink-secondary)] hover:bg-[var(--vellum-row-hover)]"
+                            className="h-5 w-5 rounded p-0.5 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)]"
                           >
                             <X className="h-3 w-3" />
                           </Button>
@@ -444,14 +444,14 @@ export function CalendarMonthView({
                                 setMorePopoverDayKey(null);
                                 onDoubleClickOccurrence?.(occ);
                               }}
-                              className="flex h-auto w-full justify-start items-center gap-1 rounded border border-[var(--vellum-border)] bg-[var(--vellum-surface)] px-1.5 py-1 text-left text-[11px] font-normal text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)]"
+                              className="flex h-auto w-full justify-start items-center gap-1 rounded border border-[var(--um-border)] bg-[var(--um-surface)] px-1.5 py-1 text-left text-[11px] font-normal text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                               style={{
                                 borderLeftWidth: "3px",
                                 borderLeftColor: occ.color,
                               }}
                             >
                               {!occ.allDay && (
-                                <span className="shrink-0 font-mono text-[10px] text-[var(--vellum-ink-secondary)]">
+                                <span className="shrink-0 font-mono text-[10px] text-[var(--um-ink-secondary)]">
                                   {formatTimeShort(occ.startMs)}
                                 </span>
                               )}

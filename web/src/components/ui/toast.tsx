@@ -109,27 +109,27 @@ export function useToast() {
 const variantClasses: Record<ToastVariant, string> = {
   default: "border-border bg-popover text-popover-foreground",
   success:
-    "border-[var(--vellum-success-border)] bg-popover text-popover-foreground",
+    "border-[var(--um-success-border)] bg-popover text-popover-foreground",
   warning:
-    "border-[var(--vellum-warning-border)] bg-popover text-popover-foreground",
+    "border-[var(--um-warning-border)] bg-popover text-popover-foreground",
   destructive:
-    "border-[var(--vellum-danger-border)] bg-popover text-popover-foreground",
+    "border-[var(--um-danger-border)] bg-popover text-popover-foreground",
 };
 
 function ToastIcon({ variant }: { variant: ToastVariant }) {
   if (variant === "success") {
     return (
-      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--vellum-success-text)]" />
+      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--um-success-text)]" />
     );
   }
   if (variant === "warning") {
     return (
-      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--vellum-warning-text)]" />
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--um-warning-text)]" />
     );
   }
   if (variant === "destructive") {
     return (
-      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--vellum-danger-text)]" />
+      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--um-danger-text)]" />
     );
   }
   return null;
