@@ -442,8 +442,16 @@ func forwardingDestinations(rules sieve.Rules) []string {
 		}
 	}
 	for _, r := range rules.Rules {
-		if !r.Disabled && r.ForwardTo != "" {
+		if r.Disabled {
+			continue
+		}
+		if r.ForwardTo != "" {
 			needed = append(needed, strings.ToLower(strings.TrimSpace(r.ForwardTo)))
+		}
+		for _, ft := range r.ForwardTargets {
+			if ft != "" {
+				needed = append(needed, strings.ToLower(strings.TrimSpace(ft)))
+			}
 		}
 	}
 	return needed

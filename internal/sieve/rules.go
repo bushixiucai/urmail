@@ -42,9 +42,33 @@ type Rule struct {
 	Folder     string          `json:"folder,omitempty"`
 	MarkRead   bool            `json:"mark_read,omitempty"`
 	Star       bool            `json:"star,omitempty"`
-	Labels     []string        `json:"labels,omitempty"`
-	ForwardTo  string          `json:"forward_to,omitempty"`
-	Continue   bool            `json:"continue,omitempty"`
+	Labels         []string        `json:"labels,omitempty"`
+	ForwardTo      string          `json:"forward_to,omitempty"`
+	ForwardTargets []string        `json:"forward_targets,omitempty"`
+	Continue       bool            `json:"continue,omitempty"`
+}
+
+func ruleForwardTargets(r Rule) []string {
+	var out []string
+	seen := make(map[string]struct{})
+	add := func(raw string) {
+		if raw == "" || raw != strings.ToLower(strings.TrimSpace(raw)) {
+			if raw != "" {
+				out = append(out, raw)
+			}
+			return
+		}
+		if _, ok := seen[raw]; ok {
+			return
+		}
+		seen[raw] = struct{}{}
+		out = append(out, raw)
+	}
+	add(r.ForwardTo)
+	for _, t := range r.ForwardTargets {
+		add(t)
+	}
+	return out
 }
 
 // Vacation is a finite or user-controlled automatic reply schedule.
@@ -275,8 +299,12 @@ func Compile(rules Rules) (string, error) {
 				return "", ErrInvalidRules
 			}
 		}
-		if rule.ForwardTo != "" {
-			if !forwardingTargetValid(rule.ForwardTo) {
+		fwdTargets := ruleForwardTargets(rule)
+		if len(fwdTargets) > 5 {
+			return "", ErrInvalidRules
+		}
+		for _, target := range fwdTargets {
+			if !forwardingTargetValid(target) {
 				return "", ErrInvalidRules
 			}
 			needsCopy = true
@@ -382,8 +410,8 @@ func Compile(rules Rules) (string, error) {
 		for _, kw := range cr.rule.Labels {
 			fmt.Fprintf(&out, "  addflag %s;\n", literal(kw))
 		}
-		if cr.rule.ForwardTo != "" {
-			fmt.Fprintf(&out, "  redirect :copy %s;\n", literal(cr.rule.ForwardTo))
+		for _, target := range ruleForwardTargets(cr.rule) {
+			fmt.Fprintf(&out, "  redirect :copy %s;\n", literal(target))
 		}
 		switch cr.rule.Action {
 		case "fileinto":

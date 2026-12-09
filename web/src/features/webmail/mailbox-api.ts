@@ -1080,7 +1080,8 @@ export type RuleHeader =
   | "body"
   | "subaddress"
   | "has_attachment"
-  | "size";
+  | "size"
+  | "always";
 
 export type RuleMatchOperator =
   "contains" | "not_contains" | "is" | "is_not" | "matches" | "over" | "under";
@@ -1104,6 +1105,7 @@ export interface MailboxSieveRule {
   star?: boolean;
   labels?: string[];
   forward_to?: string;
+  forward_targets?: string[];
   continue?: boolean;
 }
 

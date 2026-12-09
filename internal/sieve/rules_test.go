@@ -178,3 +178,50 @@ func TestCompileBodyRule(t *testing.T) {
 		t.Fatalf("compiled body rule did not round-trip: %v", err)
 	}
 }
+
+func TestCompileAndDecodeMultiConditionMultiActionRule(t *testing.T) {
+	rules := Rules{Rules: []Rule{{
+		Conditions: []RuleCondition{
+			{Header: "from", Match: "contains", Value: "alerts@vendor.test"},
+			{Header: "subject", Match: "contains", Value: "Critical"},
+		},
+		MatchType:      "all",
+		Action:         "fileinto",
+		Folder:         "Alerts",
+		MarkRead:       true,
+		Star:           true,
+		Labels:         []string{"$urmail_l_1", "$urmail_l_2"},
+		ForwardTo:      "oncall1@example.test",
+		ForwardTargets: []string{"oncall2@example.test", "oncall1@example.test"},
+		Continue:       true,
+	}}}
+	script, err := Compile(rules)
+	if err != nil {
+		t.Fatalf("Compile multi-action rule: %v", err)
+	}
+	for _, want := range []string{
+		`require ["fileinto","mailbox","vacation","envelope","date","relational","imap4flags"];`,
+		`require "copy";`,
+		`addflag "\\Seen";`,
+		`addflag "\\Flagged";`,
+		`addflag "$urmail_l_1";`,
+		`addflag "$urmail_l_2";`,
+		`redirect :copy "oncall1@example.test";`,
+		`redirect :copy "oncall2@example.test";`,
+		`fileinto :copy :create "Alerts";`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("missing %q in:\n%s", want, script)
+		}
+	}
+	if strings.Count(script, `redirect :copy "oncall1@example.test";`) != 1 {
+		t.Fatalf("expected deduplicated redirect for oncall1@example.test:\n%s", script)
+	}
+	decoded, err := Decode(script)
+	if err != nil {
+		t.Fatalf("Decode multi-action rule: %v", err)
+	}
+	if len(decoded.Rules) != 1 || len(decoded.Rules[0].ForwardTargets) != 2 {
+		t.Fatalf("round-trip mismatch: %+v", decoded.Rules)
+	}
+}

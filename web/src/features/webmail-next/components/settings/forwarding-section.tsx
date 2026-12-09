@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -609,6 +610,44 @@ export function ForwardingSection() {
               </span>
             </Button>
           </form>
+          {/* Conditional Forwarding Rules Summary */}
+          {(() => {
+            const ruleForwards = Array.from(
+              new Set(
+                (rulesView?.rules?.rules || [])
+                  .filter((r) => !r.disabled)
+                  .flatMap((r) => [
+                    ...(r.forward_to ? [r.forward_to] : []),
+                    ...(r.forward_targets || []),
+                  ]),
+              ),
+            );
+            if (ruleForwards.length === 0) return null;
+            return (
+              <div
+                data-testid="forwarding-conditional-rules-summary"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-4 py-3 text-xs"
+              >
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-[var(--vellum-ink)]">
+                    {t(
+                      "settings.forwarding.conditional_rules_title",
+                      "Conditional forwarding in Sieve rules",
+                    )}
+                  </p>
+                  <p className="text-[var(--vellum-ink-secondary)]">
+                    {ruleForwards.join(", ")}
+                  </p>
+                </div>
+                <Link
+                  to="/workspace/settings?tab=rules"
+                  className="font-medium text-primary hover:underline"
+                >
+                  {t("settings.forwarding.manage_rules", "Manage Sieve rules")}
+                </Link>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -662,6 +701,44 @@ export function ForwardingSection() {
               </Button>
             </div>
           </div>
+          {/* Conditional Forwarding Rules Summary */}
+          {(() => {
+            const ruleForwards = Array.from(
+              new Set(
+                (rulesView?.rules?.rules || [])
+                  .filter((r) => !r.disabled)
+                  .flatMap((r) => [
+                    ...(r.forward_to ? [r.forward_to] : []),
+                    ...(r.forward_targets || []),
+                  ]),
+              ),
+            );
+            if (ruleForwards.length === 0) return null;
+            return (
+              <div
+                data-testid="forwarding-conditional-rules-summary"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-4 py-3 text-xs"
+              >
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-[var(--vellum-ink)]">
+                    {t(
+                      "settings.forwarding.conditional_rules_title",
+                      "Conditional forwarding in Sieve rules",
+                    )}
+                  </p>
+                  <p className="text-[var(--vellum-ink-secondary)]">
+                    {ruleForwards.join(", ")}
+                  </p>
+                </div>
+                <Link
+                  to="/workspace/settings?tab=rules"
+                  className="font-medium text-primary hover:underline"
+                >
+                  {t("settings.forwarding.manage_rules", "Manage Sieve rules")}
+                </Link>
+              </div>
+            );
+          })()}
         </div>
       )}
     </div>

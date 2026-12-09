@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -32,6 +33,7 @@ import {
   ArrowDown,
   Play,
   ShieldAlert,
+  Forward,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
@@ -44,10 +46,29 @@ interface SieveRulesSectionProps {
   } | null;
 }
 
+interface DraftAction {
+  type:
+    | "fileinto"
+    | "mark_read"
+    | "star"
+    | "label"
+    | "forward"
+    | "keep"
+    | "discard";
+  folder?: string;
+  keyword?: string;
+  target?: string;
+}
+
 const DEFAULT_CONDITION: RuleCondition = {
   header: "from",
   match: "contains",
   value: "",
+};
+
+const DEFAULT_ACTION: DraftAction = {
+  type: "fileinto",
+  folder: "INBOX",
 };
 
 function createEmptyRule(
@@ -120,6 +141,9 @@ export function SieveRulesSection({
   const [draftRule, setDraftRule] = useState<MailboxSieveRule>(() =>
     createEmptyRule(initialRuleDraft),
   );
+  const [draftActions, setDraftActions] = useState<DraftAction[]>(() => [
+    { type: "fileinto", folder: initialRuleDraft?.folder || "INBOX" },
+  ]);
 
   useEffect(() => {
     if (
@@ -127,6 +151,9 @@ export function SieveRulesSection({
       (initialRuleDraft.from || initialRuleDraft.subject)
     ) {
       setDraftRule(createEmptyRule(initialRuleDraft));
+      setDraftActions([
+        { type: "fileinto", folder: initialRuleDraft.folder || "INBOX" },
+      ]);
       setShowNewForm(true);
     }
   }, [initialRuleDraft]);
@@ -324,9 +351,35 @@ export function SieveRulesSection({
     e.preventDefault();
     const conds = draftRule.conditions || [];
     const hasEmptyTextCond = conds.some(
-      (c) => c.header !== "has_attachment" && !c.value.trim(),
+      (c) =>
+        c.header !== "has_attachment" &&
+        c.header !== "always" &&
+        !c.value.trim(),
     );
     if (conds.length === 0 || hasEmptyTextCond) return;
+
+    const hasDiscard = draftActions.some((a) => a.type === "discard");
+    const fileintoAct = draftActions.find((a) => a.type === "fileinto");
+    const resolvedAction: MailboxSieveRule["action"] = hasDiscard
+      ? "discard"
+      : fileintoAct
+        ? "fileinto"
+        : "keep";
+
+    const labelKeywords = Array.from(
+      new Set(
+        draftActions
+          .filter((a) => a.type === "label" && a.keyword)
+          .map((a) => a.keyword!),
+      ),
+    );
+    const forwardList = Array.from(
+      new Set(
+        draftActions
+          .filter((a) => a.type === "forward" && a.target)
+          .map((a) => a.target!),
+      ),
+    );
 
     const nextRule: MailboxSieveRule = {
       ...draftRule,
@@ -334,16 +387,27 @@ export function SieveRulesSection({
       match: conds[0].match,
       value: conds[0].value.trim(),
       conditions: conds.map((c) => ({ ...c, value: c.value.trim() })),
+      action: resolvedAction,
       folder:
-        draftRule.action === "fileinto"
-          ? draftRule.folder || "INBOX"
+        resolvedAction === "fileinto"
+          ? fileintoAct?.folder || "INBOX"
           : undefined,
+      mark_read: hasDiscard
+        ? false
+        : draftActions.some((a) => a.type === "mark_read"),
+      star: hasDiscard ? false : draftActions.some((a) => a.type === "star"),
+      labels: hasDiscard ? [] : labelKeywords,
+      forward_to: hasDiscard ? undefined : forwardList[0],
+      forward_targets:
+        hasDiscard || forwardList.length <= 1 ? undefined : forwardList,
+      continue: hasDiscard ? false : Boolean(draftRule.continue),
     };
 
     const nextRules = [...localRules, nextRule];
     setLocalRules(nextRules);
     setShowNewForm(false);
     setDraftRule(createEmptyRule(null));
+    setDraftActions([{ ...DEFAULT_ACTION }]);
     void handleSaveRules(nextRules);
   };
 
@@ -391,17 +455,28 @@ export function SieveRulesSection({
     if (patch.header === "has_attachment") {
       next.match = "is";
       next.value = "true";
+    } else if (patch.header === "always") {
+      next.match = "is";
+      next.value = "true";
     }
     conds[idx] = next;
     setDraftRule({ ...draftRule, conditions: conds });
   };
 
-  const toggleDraftLabel = (slug: string) => {
-    const current = draftRule.labels || [];
-    const exists = current.includes(slug);
-    setDraftRule({
-      ...draftRule,
-      labels: exists ? current.filter((s) => s !== slug) : [...current, slug],
+  const updateDraftAction = (idx: number, patch: Partial<DraftAction>) => {
+    setDraftActions((prev) => {
+      const next = [...prev];
+      const cur = next[idx] || { ...DEFAULT_ACTION };
+      const updated: DraftAction = { ...cur, ...patch };
+      if (patch.type === "fileinto" && !updated.folder) {
+        updated.folder = "INBOX";
+      } else if (patch.type === "label" && !updated.keyword) {
+        updated.keyword = labels[0]?.keyword || "";
+      } else if (patch.type === "forward" && !updated.target) {
+        updated.target = forwardingTargets[0]?.target_email || "";
+      }
+      next[idx] = updated;
+      return next;
     });
   };
 
@@ -475,6 +550,31 @@ export function SieveRulesSection({
         </div>
       ) : (
         <div className="space-y-4">
+          {rulesData?.rules?.forwarding?.enabled &&
+            rulesData.rules.forwarding.target && (
+              <div
+                data-testid="rules-global-forwarding-banner"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--vellum-border)] bg-[var(--vellum-ground)] px-3.5 py-2.5 text-xs"
+              >
+                <div className="flex items-center gap-2 text-[var(--vellum-ink)]">
+                  <Forward className="w-4 h-4 shrink-0 text-[var(--vellum-ink-secondary)]" />
+                  <span>
+                    {t(
+                      "settings.rules.global_forwarding_banner",
+                      "Global auto-forwarding is active → {{target}}",
+                      { target: rulesData.rules.forwarding.target },
+                    )}
+                  </span>
+                </div>
+                <Link
+                  to="/workspace/settings?tab=forwarding"
+                  className="font-medium text-primary hover:underline"
+                >
+                  {t("settings.rules.manage_forwarding", "Manage forwarding")}
+                </Link>
+              </div>
+            )}
+
           {isLegacyReadOnly && (
             <div
               data-testid="legacy-sieve-banner"
@@ -661,9 +761,13 @@ export function SieveRulesSection({
                       <option value="size">
                         {t("settings.rules.header_size", "Size (KB)")}
                       </option>
+                      <option value="always">
+                        {t("settings.rules.header_always", "All messages")}
+                      </option>
                     </select>
 
-                    {cond.header !== "has_attachment" && (
+                    {cond.header !== "has_attachment" &&
+                      cond.header !== "always" && (
                       <select
                         data-testid={`select-cond-match-${cIdx}`}
                         value={cond.match}
@@ -711,7 +815,8 @@ export function SieveRulesSection({
                       </select>
                     )}
 
-                    {cond.header !== "has_attachment" ? (
+                    {cond.header !== "has_attachment" &&
+                    cond.header !== "always" ? (
                       <Input
                         data-testid={`input-cond-value-${cIdx}`}
                         type={cond.header === "size" ? "number" : "text"}
@@ -732,10 +837,15 @@ export function SieveRulesSection({
                       />
                     ) : (
                       <span className="sm:col-span-8 text-xs text-[var(--vellum-ink-secondary)] px-1">
-                        {t(
-                          "settings.rules.has_attachment_hint",
-                          "Matches messages containing file attachments",
-                        )}
+                        {cond.header === "always"
+                          ? t(
+                              "settings.rules.always_hint",
+                              "Matches every incoming message",
+                            )
+                          : t(
+                              "settings.rules.has_attachment_hint",
+                              "Matches messages containing file attachments",
+                            )}
                       </span>
                     )}
 
@@ -781,158 +891,183 @@ export function SieveRulesSection({
                 </Button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[var(--vellum-border)]">
-                <div>
-                  <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
-                    {t("settings.rules.then_action", "Action")}
-                  </label>
-                  <select
-                    data-testid="select-rule-action"
-                    value={draftRule.action}
-                    onChange={(e) =>
-                      setDraftRule({
-                        ...draftRule,
-                        action: e.target.value as MailboxSieveRule["action"],
-                      })
-                    }
-                    className="w-full h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
-                  >
-                    <option value="fileinto">
-                      {t("settings.rules.action_fileinto", "Move to Folder")}
-                    </option>
-                    <option value="keep">
-                      {t("settings.rules.action_keep", "Keep in Inbox")}
-                    </option>
-                    <option value="discard">
-                      {t("settings.rules.action_discard", "Discard Message")}
-                    </option>
-                  </select>
+              {/* Multi-Action Builder */}
+              <div className="space-y-2 pt-3 border-t border-[var(--vellum-border)]">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[var(--vellum-ink-emphasis)]">
+                    {t("settings.rules.then_action", "Actions")}
+                  </span>
                 </div>
 
-                {draftRule.action === "fileinto" && (
-                  <div>
-                    <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
-                      {t("settings.rules.target_folder", "Target Folder")}
-                    </label>
+                {draftActions.map((act, aIdx) => (
+                  <div
+                    key={aIdx}
+                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+                  >
                     <select
-                      data-testid="select-rule-folder"
-                      value={draftRule.folder || "INBOX"}
+                      data-testid={`select-action-type-${aIdx}`}
+                      value={act.type}
                       onChange={(e) =>
-                        setDraftRule({ ...draftRule, folder: e.target.value })
-                      }
-                      className="w-full h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
-                    >
-                      <option value="INBOX">INBOX</option>
-                      {folders
-                        .filter((f) => f.name.toUpperCase() !== "INBOX")
-                        .map((f) => (
-                          <option key={f.name} value={f.name}>
-                            {f.name}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-                )}
-
-                {forwardingTargets.length > 0 && (
-                  <div>
-                    <label className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)] mb-1">
-                      {t("settings.rules.forward_to", "Also forward copy to")}
-                    </label>
-                    <select
-                      data-testid="select-rule-forward"
-                      value={draftRule.forward_to || ""}
-                      onChange={(e) =>
-                        setDraftRule({
-                          ...draftRule,
-                          forward_to: e.target.value,
+                        updateDraftAction(aIdx, {
+                          type: e.target.value as DraftAction["type"],
                         })
                       }
-                      className="w-full h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+                      className="sm:col-span-5 h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
                     >
-                      <option value="">
-                        {t("settings.rules.no_forward", "Do not forward")}
+                      <option value="fileinto">
+                        {t("settings.rules.action_fileinto", "Move to Folder")}
                       </option>
-                      {forwardingTargets.map((ft) => (
-                        <option key={ft.id} value={ft.target_email}>
-                          {ft.target_email}
-                        </option>
-                      ))}
+                      <option value="mark_read">
+                        {t("settings.rules.action_mark_read", "Mark as read")}
+                      </option>
+                      <option value="star">
+                        {t("settings.rules.action_star", "Star message")}
+                      </option>
+                      <option value="label">
+                        {t("settings.rules.action_label", "Apply label")}
+                      </option>
+                      <option value="forward">
+                        {t(
+                          "settings.rules.action_forward",
+                          "Forward copy to",
+                        )}
+                      </option>
+                      <option value="keep">
+                        {t("settings.rules.action_keep", "Keep in Inbox")}
+                      </option>
+                      <option value="discard">
+                        {t("settings.rules.action_discard", "Discard Message")}
+                      </option>
                     </select>
+
+                    {act.type === "fileinto" ? (
+                      <select
+                        data-testid={`select-action-folder-${aIdx}`}
+                        value={act.folder || "INBOX"}
+                        onChange={(e) =>
+                          updateDraftAction(aIdx, { folder: e.target.value })
+                        }
+                        className="sm:col-span-6 h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+                      >
+                        <option value="INBOX">INBOX</option>
+                        {folders
+                          .filter((f) => f.name.toUpperCase() !== "INBOX")
+                          .map((f) => (
+                            <option key={f.name} value={f.name}>
+                              {f.name}
+                            </option>
+                          ))}
+                      </select>
+                    ) : act.type === "label" ? (
+                      labels.length > 0 ? (
+                        <select
+                          data-testid={`select-action-label-${aIdx}`}
+                          value={act.keyword || labels[0]?.keyword || ""}
+                          onChange={(e) =>
+                            updateDraftAction(aIdx, { keyword: e.target.value })
+                          }
+                          className="sm:col-span-6 h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+                        >
+                          {labels.map((lbl) => (
+                            <option key={lbl.id} value={lbl.keyword}>
+                              {lbl.name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="sm:col-span-6 text-xs text-[var(--vellum-ink-secondary)] px-1">
+                          {t("settings.rules.no_labels_hint", "No labels available")}
+                        </span>
+                      )
+                    ) : act.type === "forward" ? (
+                      forwardingTargets.length > 0 ? (
+                        <select
+                          data-testid={`select-action-forward-${aIdx}`}
+                          value={
+                            act.target ||
+                            forwardingTargets[0]?.target_email ||
+                            ""
+                          }
+                          onChange={(e) =>
+                            updateDraftAction(aIdx, { target: e.target.value })
+                          }
+                          className="sm:col-span-6 h-8 px-2 text-xs rounded border border-[var(--vellum-border-strong)] bg-[var(--vellum-surface)]"
+                        >
+                          {forwardingTargets.map((ft) => (
+                            <option key={ft.id} value={ft.target_email}>
+                              {ft.target_email}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <Link
+                          to="/workspace/settings?tab=forwarding"
+                          className="sm:col-span-6 text-xs text-primary hover:underline px-1"
+                        >
+                          {t(
+                            "settings.rules.no_verified_targets_hint",
+                            "Verify a forwarding address first →",
+                          )}
+                        </Link>
+                      )
+                    ) : (
+                      <span className="sm:col-span-6" />
+                    )}
+
+                    {draftActions.length > 1 && (
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        onClick={() =>
+                          setDraftActions((prev) =>
+                            prev.filter((_, i) => i !== aIdx),
+                          )
+                        }
+                        className="sm:col-span-1 h-7 w-7 p-1 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-danger-text)]"
+                        aria-label={t("common.delete", "Delete")}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </Button>
+                    )}
                   </div>
-                )}
+                ))}
+
+                <Button
+                  data-testid="btn-add-action"
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  onClick={() =>
+                    setDraftActions((prev) => [...prev, { type: "mark_read" }])
+                  }
+                  className="h-auto p-0 text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] underline"
+                >
+                  + {t("settings.rules.add_action", "Add action")}
+                </Button>
               </div>
 
-              {labels.length > 0 && (
-                <div className="space-y-1">
-                  <span className="block text-xs font-semibold text-[var(--vellum-ink-emphasis)]">
-                    {t("settings.rules.apply_labels", "Apply labels")}
-                  </span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {labels.map((lbl) => {
-                      const active = (draftRule.labels || []).includes(
-                        lbl.keyword,
-                      );
-                      return (
-                        <Button
-                          key={lbl.id}
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => toggleDraftLabel(lbl.keyword)}
-                          className={`h-auto px-2 py-0.5 rounded-full text-[11px] transition-colors ${
-                            active
-                              ? "bg-[var(--vellum-row-selected)] border-[var(--vellum-border-strong)] font-semibold text-[var(--vellum-ink)]"
-                              : "bg-[var(--vellum-surface)] border-[var(--vellum-border)] font-normal text-[var(--vellum-ink-secondary)]"
-                          }`}
-                        >
-                          {lbl.name}
-                        </Button>
-                      );
-                    })}
-                  </div>
+              {!draftActions.some((a) => a.type === "discard") && (
+                <div className="flex flex-wrap items-center gap-4">
+                  <label className="flex items-center gap-1.5 text-xs text-[var(--vellum-ink-emphasis)] cursor-pointer">
+                    <Checkbox
+                      checked={Boolean(draftRule.continue)}
+                      onCheckedChange={(checked) =>
+                        setDraftRule({
+                          ...draftRule,
+                          continue: checked === true,
+                        })
+                      }
+                    />
+                    <span>
+                      {t(
+                        "settings.rules.continue_evaluating",
+                        "Continue evaluating next rules",
+                      )}
+                    </span>
+                  </label>
                 </div>
               )}
-
-              <div className="flex flex-wrap items-center gap-4">
-                <label className="flex items-center gap-1.5 text-xs text-[var(--vellum-ink-emphasis)] cursor-pointer">
-                  <Checkbox
-                    checked={Boolean(draftRule.mark_read)}
-                    onCheckedChange={(checked) =>
-                      setDraftRule({
-                        ...draftRule,
-                        mark_read: checked === true,
-                      })
-                    }
-                  />
-                  <span>{t("settings.rules.mark_read", "Mark as read")}</span>
-                </label>
-
-                <label className="flex items-center gap-1.5 text-xs text-[var(--vellum-ink-emphasis)] cursor-pointer">
-                  <Checkbox
-                    checked={Boolean(draftRule.star)}
-                    onCheckedChange={(checked) =>
-                      setDraftRule({ ...draftRule, star: checked === true })
-                    }
-                  />
-                  <span>{t("settings.rules.star", "Star message")}</span>
-                </label>
-
-                <label className="flex items-center gap-1.5 text-xs text-[var(--vellum-ink-emphasis)] cursor-pointer">
-                  <Checkbox
-                    checked={Boolean(draftRule.continue)}
-                    onCheckedChange={(checked) =>
-                      setDraftRule({ ...draftRule, continue: checked === true })
-                    }
-                  />
-                  <span>
-                    {t(
-                      "settings.rules.continue_evaluating",
-                      "Continue evaluating next rules",
-                    )}
-                  </span>
-                </label>
-              </div>
 
               <div className="flex justify-end gap-2 pt-2">
                 <Button
@@ -996,16 +1131,21 @@ export function SieveRulesSection({
                               </span>
                             )}
                             <span className="font-semibold capitalize">
-                              {c.header}
+                              {c.header === "always"
+                                ? t("settings.rules.header_always", "All messages")
+                                : c.header}
                             </span>
-                            <span className="text-[var(--vellum-ink-secondary)]">
-                              {c.match}
-                            </span>
-                            {c.header !== "has_attachment" && (
-                              <code className="px-1.5 py-0.5 bg-[var(--vellum-ground)] rounded text-[var(--vellum-ink)]">
-                                &quot;{c.value}&quot;
-                              </code>
+                            {c.header !== "always" && (
+                              <span className="text-[var(--vellum-ink-secondary)]">
+                                {c.match}
+                              </span>
                             )}
+                            {c.header !== "has_attachment" &&
+                              c.header !== "always" && (
+                                <code className="px-1.5 py-0.5 bg-[var(--vellum-ground)] rounded text-[var(--vellum-ink)]">
+                                  &quot;{c.value}&quot;
+                                </code>
+                              )}
                           </span>
                         ))}
                       </div>
@@ -1038,11 +1178,19 @@ export function SieveRulesSection({
                             {t("settings.rules.star", "Star")}
                           </span>
                         )}
-                        {rule.forward_to && (
-                          <span className="px-1.5 py-0.5 bg-[var(--vellum-ground)] rounded text-[11px]">
-                            → {rule.forward_to}
+                        {Array.from(
+                          new Set([
+                            ...(rule.forward_to ? [rule.forward_to] : []),
+                            ...(rule.forward_targets || []),
+                          ]),
+                        ).map((ft) => (
+                          <span
+                            key={ft}
+                            className="px-1.5 py-0.5 bg-[var(--vellum-ground)] rounded text-[11px]"
+                          >
+                            → {ft}
                           </span>
-                        )}
+                        ))}
                         {(rule.labels || []).map((slug) => (
                           <span
                             key={slug}
