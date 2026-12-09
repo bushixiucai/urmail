@@ -722,4 +722,74 @@ describe("WorkspaceShell", () => {
       screen.getByTestId("workspace-mobile-pinned-app-app-1"),
     ).toBeTruthy();
   });
+
+  it("renders manage pinned apps popover in the same order as the displayed pinned apps", async () => {
+    vi.mocked(mailboxApi.mailboxRequest).mockResolvedValue({
+      apps: [
+        { plugin_id: "external-mail", name: "External Mail", connected: true },
+        { plugin_id: "telegram-bot", name: "Telegram", connected: true },
+      ],
+    });
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/v1/mailbox/themes/bootstrap") {
+        return new Response(
+          JSON.stringify({
+            options: { layout: { sidebar: "full" } },
+            user_preferences: {
+              sidebar_mode: "expanded",
+              pinned_apps: ["telegram-bot", "external-mail"],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ options: { layout: { sidebar: "full" } } }), {
+        status: 200,
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    window.localStorage.setItem(
+      "urmail.workspace.pinned_apps",
+      JSON.stringify(["telegram-bot", "external-mail"]),
+    );
+
+    try {
+      renderWithQuery(
+        <MemoryRouter initialEntries={["/workspace"]}>
+          <Routes>
+            <Route path="/workspace" element={<WorkspaceShell />}>
+              <Route index element={<div>Home View</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId("workspace-manage-pinned-btn")).toBeTruthy();
+      });
+
+      fireEvent.click(screen.getByTestId("workspace-manage-pinned-btn"));
+      const popover = screen.getByTestId("workspace-manage-pinned-popover");
+      const toggles = Array.from(
+        popover.querySelectorAll('[data-testid^="workspace-pin-toggle-"]'),
+      ).map((el) => el.getAttribute("data-testid"));
+
+      expect(toggles).toEqual([
+        "workspace-pin-toggle-telegram-bot",
+        "workspace-pin-toggle-external-mail",
+      ]);
+      expect(
+        (screen.getByTestId("workspace-pin-up-telegram-bot") as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      expect(
+        (screen.getByTestId("workspace-pin-down-external-mail") as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+    } finally {
+      window.localStorage.removeItem("urmail.workspace.pinned_apps");
+      vi.unstubAllGlobals();
+    }
+  });
 });

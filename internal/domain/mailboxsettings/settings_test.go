@@ -78,9 +78,15 @@ func TestAllowAllRemoteImagesValidation(t *testing.T) {
 		`{"allow_all_remote_images":1}`,
 		`{"allow_all_remote_images":{}}`,
 		`{"allow_all_remote_images":[]}`,
+		`{"appearance":null}`,
+		`{"appearance":[]}`,
+		`{"appearance":"bad"}`,
 	} {
 		if _, err := Preferences(json.RawMessage(bad)); !errors.Is(err, ErrPreferences) {
 			t.Fatalf("prefs %q: got %v, want ErrPreferences", bad, err)
 		}
+	}
+	if _, err := Preferences(json.RawMessage(`{"appearance":{"theme_id":"default","home_widgets":[{"id":"core:kpi-unread-mail","enabled":true,"order":0}]}}`)); err != nil {
+		t.Fatalf("appearance object rejected: %v", err)
 	}
 }

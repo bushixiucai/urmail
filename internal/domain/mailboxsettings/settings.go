@@ -30,13 +30,16 @@ const (
 	// MaxSignatureHTML bounds the HTML signature in bytes.
 	MaxSignatureHTML = 16384
 	// MaxPreferencesBytes bounds the serialized preferences object.
-	MaxPreferencesBytes = 8192
+	MaxPreferencesBytes = 32768
 	// MaxPreferenceKeys bounds the number of preference entries.
 	MaxPreferenceKeys = 64
 	// PreferenceAllowAllRemoteImages is the mailbox-level key that opts every
 	// message render into remote images without per-message consent. It is
 	// strict boolean: absent reads as false (fail closed).
 	PreferenceAllowAllRemoteImages = "allow_all_remote_images"
+	// PreferenceAppearance stores workspace/theme appearance preferences managed
+	// by /api/v1/mailbox/preferences/appearance.
+	PreferenceAppearance = "appearance"
 )
 
 func noControl(s string) bool {
@@ -93,6 +96,13 @@ func Preferences(raw json.RawMessage) (json.RawMessage, error) {
 				return nil, ErrPreferences
 			}
 			if _, ok := enabled.(bool); !ok {
+				return nil, ErrPreferences
+			}
+			continue
+		}
+		if key == PreferenceAppearance {
+			var appearance map[string]any
+			if json.Unmarshal(value, &appearance) != nil || appearance == nil {
 				return nil, ErrPreferences
 			}
 			continue

@@ -105,3 +105,38 @@ export function getFolderDisplayName(
 
   return decoded;
 }
+
+/**
+ * Returns true for internal/hidden folders that should not be surfaced in
+ * user-facing folder lists (e.g. `Snoozed` or `Trash.Deleted-*` subfolders).
+ */
+export function isHiddenInternalFolder(
+  folder: MailboxFolder,
+  trashFolder: MailboxFolder | null,
+): boolean {
+  const nameLower = folder.name.toLowerCase();
+  const encLower = folder.name_enc.toLowerCase();
+  if (nameLower === "snoozed" || encLower === "snoozed") {
+    return true;
+  }
+  if (
+    nameLower.startsWith("trash.") ||
+    nameLower.startsWith("trash/") ||
+    encLower.startsWith("trash.") ||
+    encLower.startsWith("trash/")
+  ) {
+    return true;
+  }
+  if (trashFolder) {
+    const delim = trashFolder.delimiter || ".";
+    const trashNamePrefix = `${trashFolder.name.toLowerCase()}${delim.toLowerCase()}`;
+    const trashEncPrefix = `${trashFolder.name_enc.toLowerCase()}${delim.toLowerCase()}`;
+    if (
+      nameLower.startsWith(trashNamePrefix) ||
+      encLower.startsWith(trashEncPrefix)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}

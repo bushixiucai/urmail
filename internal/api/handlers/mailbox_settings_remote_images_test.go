@@ -180,3 +180,20 @@ func TestMailboxSettingsPutKeepsUnknownKeysAndAI(t *testing.T) {
 		t.Fatalf("nested unknown key %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestMergeMailboxPreferencesPreservesAppearance(t *testing.T) {
+	prev := json.RawMessage(`{"appearance":{"theme_id":"noir","home_widgets":[{"id":"core:kpi-unread-mail","enabled":true,"order":0}]}}`)
+	cur := json.RawMessage(`{"appearance":{"theme_id":"stale"},"thread":true}`)
+	merged, err := mergeMailboxPreferences(cur, prev)
+	if err != nil {
+		t.Fatalf("mergeMailboxPreferences failed: %v", err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(merged, &got); err != nil {
+		t.Fatal(err)
+	}
+	app, ok := got["appearance"].(map[string]any)
+	if !ok || app["theme_id"] != "noir" {
+		t.Fatalf("expected stored appearance preserved, got %#v", got["appearance"])
+	}
+}

@@ -1380,7 +1380,13 @@ export function WorkspaceShell() {
                             <Pin className="h-3 w-3 text-muted-foreground" />
                           </div>
                           <div className="max-h-52 space-y-1 overflow-y-auto">
-                            {connectedApps.map((app) => {
+                            {[
+                              ...pinnedApps,
+                              ...connectedApps.filter(
+                                (app) =>
+                                  !effectivePinnedIds.includes(app.plugin_id),
+                              ),
+                            ].map((app) => {
                               const appLabel = getAppLabel(app, t, i18n);
                               const pinIdx = effectivePinnedIds.indexOf(
                                 app.plugin_id,

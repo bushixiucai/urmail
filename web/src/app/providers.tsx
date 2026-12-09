@@ -4,6 +4,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/toast";
 import {
   createContext,
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -42,23 +43,38 @@ function preferredLocale(): string {
 
 const I18nContext = createContext<I18nContextValue | null>(null);
 
+const inFlightCatalogueLoads = new Map<
+  string,
+  Promise<Record<string, string>>
+>();
+
 async function loadCatalogue(locale: string): Promise<Record<string, string>> {
   const cached = adaptedCatalogueCache.get(locale);
   if (cached) return cached;
-  try {
-    const response = await request<Record<string, string>>(
-      `/api/v1/i18n/${encodeURIComponent(locale)}`,
-      // A new UI bundle must validate even a fresh catalogue from an older release.
-      { cache: "no-cache" },
-    );
-    const adapted = adaptCatalogue(response);
-    if (Object.keys(adapted).length > 0) {
-      adaptedCatalogueCache.set(locale, adapted);
+  const inflight = inFlightCatalogueLoads.get(locale);
+  if (inflight) return inflight;
+
+  const task = (async () => {
+    try {
+      const response = await request<Record<string, string>>(
+        `/api/v1/i18n/${encodeURIComponent(locale)}`,
+        // A new UI bundle must validate even a fresh catalogue from an older release.
+        { cache: "no-cache" },
+      );
+      const adapted = adaptCatalogue(response);
+      if (Object.keys(adapted).length > 0) {
+        adaptedCatalogueCache.set(locale, adapted);
+      }
+      return adapted;
+    } catch {
+      return {};
+    } finally {
+      inFlightCatalogueLoads.delete(locale);
     }
-    return adapted;
-  } catch {
-    return {};
-  }
+  })();
+
+  inFlightCatalogueLoads.set(locale, task);
+  return task;
 }
 
 export function I18nProvider({
@@ -97,8 +113,10 @@ export function I18nProvider({
           i18n.addResourceBundle(next, "translation", cached, true, true);
         }
       }
-      setLocaleState(next);
-      void i18n.changeLanguage(next);
+      startTransition(() => {
+        setLocaleState(next);
+        void i18n.changeLanguage(next);
+      });
       return;
     }
 
@@ -122,8 +140,10 @@ export function I18nProvider({
       if (Object.keys(catalogue).length > 0) {
         i18n.addResourceBundle(next, "translation", catalogue, true, true);
       }
-      setLocaleState(next);
-      void i18n.changeLanguage(next);
+      startTransition(() => {
+        setLocaleState(next);
+        void i18n.changeLanguage(next);
+      });
     })();
   }, []);
 
@@ -182,6 +202,47 @@ export function I18nProvider({
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
+
+  useEffect(() => {
+    if (!ready || typeof window === "undefined") return;
+    const alt = locale.startsWith("en") ? "zh-CN" : "en";
+    if (
+      i18n.isInitialized &&
+      i18n.hasResourceBundle(alt, "translation")
+    ) {
+      return;
+    }
+    let cancelled = false;
+    const preload = () => {
+      if (cancelled) return;
+      void loadCatalogue(alt).then((catalogue) => {
+        if (
+          !cancelled &&
+          i18n.isInitialized &&
+          Object.keys(catalogue).length > 0 &&
+          !i18n.hasResourceBundle(alt, "translation")
+        ) {
+          i18n.addResourceBundle(alt, "translation", catalogue, true, true);
+        }
+      });
+    };
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === "function") {
+      const idleId = win.requestIdleCallback(preload);
+      return () => {
+        cancelled = true;
+        win.cancelIdleCallback?.(idleId);
+      };
+    }
+    const timer = window.setTimeout(preload, 1200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [ready, locale]);
   const value = useMemo(() => ({ locale, setLocale }), [locale, setLocale]);
 
   return (

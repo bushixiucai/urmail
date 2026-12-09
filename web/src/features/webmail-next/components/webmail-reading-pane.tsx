@@ -1,6 +1,7 @@
 import {
   useState,
   useEffect,
+  useMemo,
   useRef,
   useCallback,
   useContext,
@@ -667,6 +668,16 @@ export function WebmailReadingPane({
     allowRemote: boolean;
     inlineImages: Record<string, string>;
   } | null>(null);
+  const fallbackSanitizedHtml = useMemo(
+    () =>
+      !useWorker && message?.html
+        ? sanitizeHtmlMail(message.html, {
+            allowRemoteImages: isImageAllowed,
+            inlineImages,
+          })
+        : "",
+    [useWorker, message?.html, isImageAllowed, inlineImages],
+  );
 
   useEffect(() => {
     // Reset on the FULL identity (folder+uid): switching between the same
@@ -1198,14 +1209,7 @@ export function WebmailReadingPane({
             title={message.subject || "Email Content"}
             onReady={onFrameReady}
             paperLight={mailPaperLight}
-            html={
-              useWorker
-                ? workerHtml
-                : sanitizeHtmlMail(message.html, {
-                    allowRemoteImages: isImageAllowed,
-                    inlineImages,
-                  })
-            }
+            html={useWorker ? workerHtml : fallbackSanitizedHtml}
           />
         ) : (
           <pre
@@ -1376,8 +1380,8 @@ export function WebmailReadingPane({
     >
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-y-auto">
       {/* 1. Header Toolbar */}
-      <div className="h-12 px-6 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-2">
+      <div className="@container h-12 px-3 sm:px-4 border-b border-[var(--vellum-border)] bg-[var(--vellum-surface)] flex items-center justify-between gap-2 min-w-0 shrink-0">
+        <div className="flex items-center gap-1 min-w-0">
           {onBack && (
             <Button
               data-testid="reading-back-button"
@@ -1385,7 +1389,7 @@ export function WebmailReadingPane({
               variant="ghost"
               size="icon"
               onClick={onBack}
-              className="h-7 w-7 md:hidden p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded hover:bg-[var(--vellum-row-hover)]"
+              className="h-7 w-7 md:hidden p-1.5 text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] rounded hover:bg-[var(--vellum-row-hover)] shrink-0"
               aria-label={t("webmail_next.back_to_list")}
               title={t("webmail_next.back_to_list")}
             >
@@ -1398,30 +1402,42 @@ export function WebmailReadingPane({
             variant="ghost"
             size="sm"
             onClick={() => onReply?.(message)}
-            className="h-auto flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+            aria-label={t("webmail_next.reply")}
+            title={t("webmail_next.reply")}
+            className="h-auto flex items-center gap-1.5 px-2 @[720px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors shrink-0"
           >
-            <Reply className="w-4 h-4" />
-            <span>{t("webmail_next.reply")}</span>
+            <Reply className="w-4 h-4 shrink-0" />
+            <span className="hidden @[720px]:inline whitespace-nowrap">
+              {t("webmail_next.reply")}
+            </span>
           </Button>
           <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={() => onReplyAll?.(message)}
-            className="h-auto flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+            aria-label={t("webmail_next.reply_all")}
+            title={t("webmail_next.reply_all")}
+            className="h-auto flex items-center gap-1.5 px-2 @[720px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors shrink-0"
           >
-            <ReplyAll className="w-4 h-4" />
-            <span>{t("webmail_next.reply_all")}</span>
+            <ReplyAll className="w-4 h-4 shrink-0" />
+            <span className="hidden @[720px]:inline whitespace-nowrap">
+              {t("webmail_next.reply_all")}
+            </span>
           </Button>
           <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={() => onForward?.(message)}
-            className="h-auto flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+            aria-label={t("webmail_next.forward")}
+            title={t("webmail_next.forward")}
+            className="h-auto flex items-center gap-1.5 px-2 @[720px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors shrink-0"
           >
-            <Forward className="w-4 h-4" />
-            <span>{t("webmail_next.forward")}</span>
+            <Forward className="w-4 h-4 shrink-0" />
+            <span className="hidden @[720px]:inline whitespace-nowrap">
+              {t("webmail_next.forward")}
+            </span>
           </Button>
           {onCreateRuleFromMessage && (
             <Button
@@ -1430,10 +1446,14 @@ export function WebmailReadingPane({
               size="sm"
               data-testid="reading-create-rule-button"
               onClick={() => onCreateRuleFromMessage(message)}
-              className="h-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+              aria-label={t("webmail_next.create_rule", "Create rule")}
+              title={t("webmail_next.create_rule", "Create rule")}
+              className="h-auto flex items-center gap-1.5 px-2 @[980px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors shrink-0"
             >
-              <Filter className="w-3.5 h-3.5" />
-              <span>{t("webmail_next.create_rule", "Create rule")}</span>
+              <Filter className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden @[980px]:inline whitespace-nowrap">
+                {t("webmail_next.create_rule", "Create rule")}
+              </span>
             </Button>
           )}
           <Button
@@ -1456,10 +1476,14 @@ export function WebmailReadingPane({
                 window.location.assign(url);
               }
             }}
-            className="h-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+            aria-label={t("workspace.tasks.action.create_from_mail")}
+            title={t("workspace.tasks.action.create_from_mail")}
+            className="h-auto flex items-center gap-1.5 px-2 @[980px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors shrink-0"
           >
-            <CheckSquare className="w-3.5 h-3.5" />
-            <span>{t("workspace.tasks.action.create_from_mail")}</span>
+            <CheckSquare className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden @[980px]:inline whitespace-nowrap">
+              {t("workspace.tasks.action.create_from_mail")}
+            </span>
           </Button>
           <Button
             type="button"
@@ -1478,15 +1502,19 @@ export function WebmailReadingPane({
                 window.location.assign(url);
               }
             }}
-            className="h-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+            aria-label={t("webmail_next.create_event_from_mail")}
+            title={t("webmail_next.create_event_from_mail")}
+            className="h-auto flex items-center gap-1.5 px-2 @[980px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors shrink-0"
           >
-            <Calendar className="w-3.5 h-3.5" />
-            <span>{t("webmail_next.create_event_from_mail")}</span>
+            <Calendar className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden @[980px]:inline whitespace-nowrap">
+              {t("webmail_next.create_event_from_mail")}
+            </span>
           </Button>
-          {messageToolbarSlot}
+          <div className="shrink-0">{messageToolbarSlot}</div>
         </div>
 
-        <div className="flex items-center gap-1.5 relative">
+        <div className="flex items-center gap-1 shrink-0 relative">
           {onArchive && (
             <Button
               type="button"
@@ -1756,7 +1784,18 @@ export function WebmailReadingPane({
               variant="ghost"
               size="sm"
               onClick={onToggleMailPaperLight}
-              className="h-auto flex items-center gap-1 px-2 py-1 rounded text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors"
+              aria-label={
+                mailPaperLight
+                  ? t(
+                      "webmail_next.mail_paper_follow_dark",
+                      "Follow theme surface",
+                    )
+                  : t(
+                      "webmail_next.mail_paper_light_guard",
+                      "Original light paper",
+                    )
+              }
+              className="h-auto flex items-center gap-1 px-2 @[980px]:px-2.5 py-1 rounded text-xs font-normal text-[var(--vellum-ink-secondary)] hover:text-[var(--vellum-ink)] hover:bg-[var(--vellum-row-hover)] transition-colors shrink-0"
               title={
                 mailPaperLight
                   ? t(
@@ -1770,11 +1809,11 @@ export function WebmailReadingPane({
               }
             >
               {mailPaperLight ? (
-                <Sun className="w-3.5 h-3.5" />
+                <Sun className="w-3.5 h-3.5 shrink-0" />
               ) : (
-                <Moon className="w-3.5 h-3.5" />
+                <Moon className="w-3.5 h-3.5 shrink-0" />
               )}
-              <span>
+              <span className="hidden @[980px]:inline whitespace-nowrap">
                 {mailPaperLight
                   ? t("webmail_next.mail_paper_light_short", "Light paper")
                   : t("webmail_next.mail_paper_dark_short", "Dark surface")}

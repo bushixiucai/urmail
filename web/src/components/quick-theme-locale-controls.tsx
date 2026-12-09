@@ -111,7 +111,10 @@ export function QuickThemeLocaleControls({
     return (
       <div
         data-testid="quick-theme-locale-controls"
-        className={cn("grid grid-cols-2 gap-1.5 w-full", className)}
+        className={cn(
+          "flex items-center gap-1 rounded-lg border border-border/60 bg-muted/40 p-0.5 w-full",
+          className,
+        )}
       >
         <button
           type="button"
@@ -122,12 +125,16 @@ export function QuickThemeLocaleControls({
           title={themeAriaLabel}
           className={cn(
             baseBtnClass,
-            "h-8 gap-1.5 border border-border bg-background/70 px-2 text-muted-foreground hover:bg-muted hover:text-foreground",
+            "flex-1 min-w-0 h-7 justify-start gap-2 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-background hover:text-foreground hover:shadow-2xs",
           )}
         >
           <ThemeIcon className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{currentModeLabel}</span>
         </button>
+        <span
+          aria-hidden="true"
+          className="h-4 w-px shrink-0 bg-border/70"
+        />
         <button
           type="button"
           data-testid="quick-locale-toggle"
@@ -136,11 +143,11 @@ export function QuickThemeLocaleControls({
           title={localeAriaLabel}
           className={cn(
             baseBtnClass,
-            "h-8 gap-1.5 border border-border bg-background/70 px-2 text-muted-foreground hover:bg-muted hover:text-foreground",
+            "shrink-0 h-7 gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-background hover:text-foreground hover:shadow-2xs whitespace-nowrap",
           )}
         >
           <Globe className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{locale === "en" ? "EN" : "中文"}</span>
+          <span>{locale === "en" ? "EN" : "中文"}</span>
         </button>
       </div>
     );
@@ -149,7 +156,10 @@ export function QuickThemeLocaleControls({
   return (
     <div
       data-testid="quick-theme-locale-controls"
-      className={cn("inline-flex items-center gap-1 shrink-0", className)}
+      className={cn(
+        "inline-flex items-center gap-0.5 rounded-lg border border-border/60 bg-muted/40 p-0.5 shrink-0",
+        className,
+      )}
     >
       <button
         type="button"
@@ -160,11 +170,15 @@ export function QuickThemeLocaleControls({
         title={themeAriaLabel}
         className={cn(
           baseBtnClass,
-          "h-8 w-8 border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
+          "h-7 w-7 rounded-md text-muted-foreground hover:bg-background hover:text-foreground hover:shadow-2xs",
         )}
       >
         <ThemeIcon className="h-3.5 w-3.5 shrink-0" />
       </button>
+      <span
+        aria-hidden="true"
+        className="h-4 w-px shrink-0 bg-border/70"
+      />
       <button
         type="button"
         data-testid="quick-locale-toggle"
@@ -173,7 +187,7 @@ export function QuickThemeLocaleControls({
         title={localeAriaLabel}
         className={cn(
           baseBtnClass,
-          "h-8 gap-1 border border-border bg-background px-2 text-muted-foreground hover:bg-accent hover:text-foreground whitespace-nowrap",
+          "h-7 gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-background hover:text-foreground hover:shadow-2xs whitespace-nowrap",
         )}
       >
         <Globe className="h-3.5 w-3.5 shrink-0" />

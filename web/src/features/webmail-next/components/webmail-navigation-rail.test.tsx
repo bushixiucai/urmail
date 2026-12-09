@@ -189,4 +189,13 @@ describe("webmail navigation rail (P1-2 / P1-7)", () => {
     expect(screen.getByTestId("nav-folder-Projects")).toBeTruthy();
     expect(screen.getByTestId("nav-folder-Notes")).toBeTruthy();
   });
+
+  it("renders collapsed rail with compose title and folder tooltips", () => {
+    render(<WebmailNavigationRail {...baseProps} isCollapsed />);
+    expect(
+      screen.getByTestId("webmail-compose-button").getAttribute("title"),
+    ).toBe("webmail_next.compose");
+    expect(screen.getByTestId("nav-folder-inbox")).toBeTruthy();
+    expect(screen.getByTestId("nav-folder-Projects")).toBeTruthy();
+  });
 });

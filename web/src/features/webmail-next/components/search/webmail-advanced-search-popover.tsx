@@ -14,7 +14,11 @@ import type {
   MailboxFolder,
   MailboxLabel,
 } from "@/features/webmail/mailbox-api";
-import { getFolderDisplayName } from "../../lib/folder-names";
+import {
+  getFolderDisplayName,
+  isHiddenInternalFolder,
+} from "../../lib/folder-names";
+import { resolveSpecialFolder } from "../../lib/special-folders";
 import { useDismissable } from "../../hooks/use-dismissable";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -193,8 +197,8 @@ export function WebmailAdvancedSearchPopover({
 
       <form onSubmit={handleSubmit} className="space-y-3">
         {/* From */}
-        <div className="flex items-center gap-2">
-          <label className="w-16 text-[var(--vellum-ink-secondary)] font-medium shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <label className="w-24 whitespace-nowrap text-[var(--vellum-ink-secondary)] font-medium shrink-0">
             {t("search.from", "From:")}
           </label>
           <Input
@@ -203,13 +207,13 @@ export function WebmailAdvancedSearchPopover({
             value={from}
             onChange={(e) => setFrom(e.target.value)}
             placeholder="sender@domain.com"
-            className="flex-1 h-8 px-2 text-xs rounded border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus-visible:ring-0 shadow-none"
+            className="flex-1 min-w-0 h-8 px-2 text-xs rounded border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus-visible:ring-0 shadow-none"
           />
         </div>
 
         {/* To */}
-        <div className="flex items-center gap-2">
-          <label className="w-16 text-[var(--vellum-ink-secondary)] font-medium shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <label className="w-24 whitespace-nowrap text-[var(--vellum-ink-secondary)] font-medium shrink-0">
             {t("search.to", "To:")}
           </label>
           <Input
@@ -218,13 +222,13 @@ export function WebmailAdvancedSearchPopover({
             value={to}
             onChange={(e) => setTo(e.target.value)}
             placeholder="recipient@domain.com"
-            className="flex-1 h-8 px-2 text-xs rounded border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus-visible:ring-0 shadow-none"
+            className="flex-1 min-w-0 h-8 px-2 text-xs rounded border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus-visible:ring-0 shadow-none"
           />
         </div>
 
         {/* Subject */}
-        <div className="flex items-center gap-2">
-          <label className="w-16 text-[var(--vellum-ink-secondary)] font-medium shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <label className="w-24 whitespace-nowrap text-[var(--vellum-ink-secondary)] font-medium shrink-0">
             {t("search.subject", "Subject:")}
           </label>
           <Input
@@ -233,13 +237,13 @@ export function WebmailAdvancedSearchPopover({
             value={subject}
             onChange={(e) => setSubject(e.target.value)}
             placeholder={t("search.subject_placeholder", "Keywords in subject")}
-            className="flex-1 h-8 px-2 text-xs rounded border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus-visible:ring-0 shadow-none"
+            className="flex-1 min-w-0 h-8 px-2 text-xs rounded border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus-visible:ring-0 shadow-none"
           />
         </div>
 
         {/* Body content */}
-        <div className="flex items-center gap-2">
-          <label className="w-16 text-[var(--vellum-ink-secondary)] font-medium shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <label className="w-24 whitespace-nowrap text-[var(--vellum-ink-secondary)] font-medium shrink-0">
             {t("search.body", "Has words:")}
           </label>
           <Input
@@ -248,37 +252,49 @@ export function WebmailAdvancedSearchPopover({
             value={body}
             onChange={(e) => setBody(e.target.value)}
             placeholder={t("search.body_placeholder", "Keywords in body")}
-            className="flex-1 h-8 px-2 text-xs rounded border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus-visible:ring-0 shadow-none"
+            className="flex-1 min-w-0 h-8 px-2 text-xs rounded border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus-visible:ring-0 shadow-none"
           />
         </div>
 
         {/* Folder scope */}
-        <div className="flex items-center gap-2">
-          <label className="w-16 text-[var(--vellum-ink-secondary)] font-medium shrink-0 flex items-center gap-1">
-            <Folder className="w-3 h-3" />
+        <div className="flex items-center gap-2 min-w-0">
+          <label className="w-24 whitespace-nowrap text-[var(--vellum-ink-secondary)] font-medium shrink-0 flex items-center gap-1">
+            <Folder className="w-3 h-3 shrink-0" />
             <span>{t("search.folder", "Folder:")}</span>
           </label>
-          <select
-            data-testid="search-select-folder"
-            value={folder}
-            onChange={(e) => setFolder(e.target.value)}
-            className="flex-1 h-8 px-2 rounded border border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus:outline-none"
-          >
-            <option value="">
-              {t("search.all_folders", "All Mailboxes (Cross-Folder)")}
-            </option>
-            {defaultFolder &&
-              !folders.some((f) => f.name_enc === defaultFolder) && (
-                <option value={defaultFolder}>
-                  {getFolderDisplayName(defaultFolder, folders, t)}
+          {(() => {
+            const trashFolder = resolveSpecialFolder(
+              folders,
+              "\\Trash",
+              "Trash",
+            );
+            const visibleFolders = folders.filter(
+              (f) => !isHiddenInternalFolder(f, trashFolder),
+            );
+            return (
+              <select
+                data-testid="search-select-folder"
+                value={folder}
+                onChange={(e) => setFolder(e.target.value)}
+                className="flex-1 min-w-0 w-full max-w-full truncate h-8 px-2 rounded border border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus:outline-none"
+              >
+                <option value="">
+                  {t("search.all_folders", "All Mailboxes (Cross-Folder)")}
                 </option>
-              )}
-            {folders.map((f) => (
-              <option key={f.name_enc} value={f.name_enc}>
-                {getFolderDisplayName(f.name_enc, folders, t)}
-              </option>
-            ))}
-          </select>
+                {defaultFolder &&
+                  !visibleFolders.some((f) => f.name_enc === defaultFolder) && (
+                    <option value={defaultFolder}>
+                      {getFolderDisplayName(defaultFolder, folders, t)}
+                    </option>
+                  )}
+                {visibleFolders.map((f) => (
+                  <option key={f.name_enc} value={f.name_enc}>
+                    {getFolderDisplayName(f.name_enc, folders, t)}
+                  </option>
+                ))}
+              </select>
+            );
+          })()}
         </div>
 
         {/* Attachments filter */}
@@ -310,9 +326,9 @@ export function WebmailAdvancedSearchPopover({
 
         {/* Date Range */}
         <div className="pt-1 border-t border-[var(--vellum-row-hover)] space-y-2">
-          <div className="flex items-center gap-2">
-            <label className="w-16 text-[var(--vellum-ink-secondary)] font-medium shrink-0 flex items-center gap-1">
-              <Calendar className="w-3 h-3" />
+          <div className="flex items-center gap-2 min-w-0">
+            <label className="w-24 whitespace-nowrap text-[var(--vellum-ink-secondary)] font-medium shrink-0 flex items-center gap-1">
+              <Calendar className="w-3 h-3 shrink-0" />
               <span>{t("search.date", "Arrival date:")}</span>
             </label>
             <select
@@ -323,7 +339,7 @@ export function WebmailAdvancedSearchPopover({
                   e.target.value as "all" | "7d" | "30d" | "1y" | "custom",
                 )
               }
-              className="flex-1 h-8 px-2 rounded border border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus:outline-none"
+              className="flex-1 min-w-0 w-full max-w-full truncate h-8 px-2 rounded border border-[var(--vellum-ink-disabled)] bg-[var(--vellum-surface-muted)] focus:bg-[var(--vellum-surface)] focus:border-[var(--brand-primary,var(--brand-primary))] focus:outline-none"
             >
               <option value="all">{t("search.date_all", "Any time")}</option>
               <option value="7d">{t("search.date_7d", "Past 7 days")}</option>
@@ -338,7 +354,7 @@ export function WebmailAdvancedSearchPopover({
           </div>
 
           {dateRange === "custom" && (
-            <div className="grid grid-cols-2 gap-2 pl-18">
+            <div className="grid grid-cols-2 gap-2 pl-[104px]">
               <Input
                 data-testid="search-input-date-from"
                 type="date"

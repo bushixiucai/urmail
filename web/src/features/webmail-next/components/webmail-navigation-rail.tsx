@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Inbox,
@@ -22,6 +22,12 @@ import {
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import type {
   MailboxFolder,
   MailboxLabel,
@@ -35,38 +41,25 @@ import {
   WebmailFolderContextMenu,
   type FolderMenuState,
 } from "./webmail-folder-context-menu";
-import { sameMailbox } from "../lib/folder-names";
+import { isHiddenInternalFolder, sameMailbox } from "../lib/folder-names";
 import { MAILBOX_DRAG_TYPE } from "./webmail-message-list";
 
-function isHiddenInternalFolder(
-  folder: MailboxFolder,
-  trashFolder: MailboxFolder | null,
-): boolean {
-  const nameLower = folder.name.toLowerCase();
-  const encLower = folder.name_enc.toLowerCase();
-  if (nameLower === "snoozed" || encLower === "snoozed") {
-    return true;
-  }
-  if (
-    nameLower.startsWith("trash.") ||
-    nameLower.startsWith("trash/") ||
-    encLower.startsWith("trash.") ||
-    encLower.startsWith("trash/")
-  ) {
-    return true;
-  }
-  if (trashFolder) {
-    const delim = trashFolder.delimiter || ".";
-    const trashNamePrefix = `${trashFolder.name.toLowerCase()}${delim.toLowerCase()}`;
-    const trashEncPrefix = `${trashFolder.name_enc.toLowerCase()}${delim.toLowerCase()}`;
-    if (
-      nameLower.startsWith(trashNamePrefix) ||
-      encLower.startsWith(trashEncPrefix)
-    ) {
-      return true;
-    }
-  }
-  return false;
+function CollapsedTooltip({
+  enabled,
+  label,
+  children,
+}: {
+  enabled: boolean;
+  label: string;
+  children: ReactElement;
+}) {
+  if (!enabled) return children;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side="right">{label}</TooltipContent>
+    </Tooltip>
+  );
 }
 
 interface WebmailNavigationRailProps {
@@ -395,31 +388,35 @@ export function WebmailNavigationRail({
   };
 
   return (
-    <aside
-      data-testid="webmail-navigation-rail"
-      data-collapsed={isCollapsed ? "true" : "false"}
-      className={`vellum-sidebar border-r border-[var(--vellum-border)] bg-[var(--vellum-ground)] flex flex-col justify-between transition-all duration-200 shrink-0 select-none ${
-        isCollapsed ? "w-16 items-center" : "w-56"
-      }`}
-    >
-      <div className="p-3 pb-0 w-full shrink-0">
-        <Button
-          data-testid="webmail-compose-button"
-          type="button"
-          onClick={onCompose}
-          className={`w-full flex items-center justify-center gap-2 bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] font-medium rounded-lg hover:brightness-105 active:brightness-95 transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:outline-offset-2 ${
-            isCollapsed ? "h-10 px-0" : "h-10 px-4"
-          }`}
-          aria-label={t("webmail_next.compose")}
-        >
-          <SquarePen className="w-4 h-4 shrink-0" />
-          {!isCollapsed && (
-            <span className="text-sm font-semibold">
-              {t("webmail_next.compose")}
-            </span>
-          )}
-        </Button>
-      </div>
+    <TooltipProvider delayDuration={250}>
+      <aside
+        data-testid="webmail-navigation-rail"
+        data-collapsed={isCollapsed ? "true" : "false"}
+        className={`vellum-sidebar border-r border-[var(--vellum-border)] bg-[var(--vellum-ground)] flex flex-col justify-between transition-all duration-200 shrink-0 select-none ${
+          isCollapsed ? "w-16 items-center" : "w-56"
+        }`}
+      >
+        <div className="p-3 pb-0 w-full shrink-0">
+          <CollapsedTooltip enabled={isCollapsed} label={t("webmail_next.compose")}>
+            <Button
+              data-testid="webmail-compose-button"
+              type="button"
+              onClick={onCompose}
+              className={`w-full flex items-center justify-center gap-2 bg-[var(--vellum-cta)] hover:bg-[var(--vellum-cta)] text-[var(--vellum-cta-foreground)] font-medium rounded-lg hover:brightness-105 active:brightness-95 transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:outline-offset-2 ${
+                isCollapsed ? "h-10 px-0" : "h-10 px-4"
+              }`}
+              aria-label={t("webmail_next.compose")}
+              title={t("webmail_next.compose")}
+            >
+              <SquarePen className="w-4 h-4 shrink-0" />
+              {!isCollapsed && (
+                <span className="text-sm font-semibold">
+                  {t("webmail_next.compose")}
+                </span>
+              )}
+            </Button>
+          </CollapsedTooltip>
+        </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-3 w-full">
         <nav className="mt-4 space-y-0.5 w-full">
@@ -431,51 +428,54 @@ export function WebmailNavigationRail({
             const isInbox = item.flag === "\\Inbox";
             const unread = folder.unseen ?? (isInbox ? inboxUnread : 0);
             const hasMenu = !isCollapsed && Boolean(onFolderAction);
+            const systemLabel = `${t(item.labelKey)}${unread > 0 ? ` (${unread})` : ""}`;
             return (
               <div
                 className="group relative flex items-center"
                 key={item.testId}
               >
-                <Button
-                  data-testid={`nav-folder-${item.testId}`}
-                  type="button"
-                  variant="ghost"
-                  onClick={() => onSelectFolder(folder.name_enc)}
-                  aria-current={isActive ? "page" : undefined}
-                  className={itemClass(isActive, hasMenu)}
-                  style={
-                    dropTargetEnc === folder.name_enc
-                      ? { backgroundColor: "var(--vellum-row-active)" }
-                      : undefined
-                  }
-                  title={t(item.labelKey)}
-                  {...folderMenuHandlers(
-                    folder,
-                    t(item.labelKey),
-                    true,
-                    item.flag === "\\Trash",
-                  )}
-                  {...dropHandlers(folder.name_enc)}
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  {!isCollapsed && (
-                    <div className="flex-1 flex items-center justify-between overflow-hidden">
-                      <span className="truncate">{t(item.labelKey)}</span>
-                      {unread > 0 && (
-                        <span
-                          data-testid={
-                            isInbox
-                              ? "inbox-unread-badge"
-                              : "folder-unread-badge"
-                          }
-                          className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] font-bold tabular-nums leading-none"
-                        >
-                          {unread}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </Button>
+                <CollapsedTooltip enabled={isCollapsed} label={systemLabel}>
+                  <Button
+                    data-testid={`nav-folder-${item.testId}`}
+                    type="button"
+                    variant="ghost"
+                    onClick={() => onSelectFolder(folder.name_enc)}
+                    aria-current={isActive ? "page" : undefined}
+                    className={itemClass(isActive, hasMenu)}
+                    style={
+                      dropTargetEnc === folder.name_enc
+                        ? { backgroundColor: "var(--vellum-row-active)" }
+                        : undefined
+                    }
+                    title={t(item.labelKey)}
+                    {...folderMenuHandlers(
+                      folder,
+                      t(item.labelKey),
+                      true,
+                      item.flag === "\\Trash",
+                    )}
+                    {...dropHandlers(folder.name_enc)}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    {!isCollapsed && (
+                      <div className="flex-1 flex items-center justify-between overflow-hidden">
+                        <span className="truncate">{t(item.labelKey)}</span>
+                        {unread > 0 && (
+                          <span
+                            data-testid={
+                              isInbox
+                                ? "inbox-unread-badge"
+                                : "folder-unread-badge"
+                            }
+                            className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] font-bold tabular-nums leading-none"
+                          >
+                            {unread}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </Button>
+                </CollapsedTooltip>
                 {moreFolderActions(
                   folder,
                   t(item.labelKey),
@@ -486,35 +486,45 @@ export function WebmailNavigationRail({
             );
           })}
 
-          <Button
-            data-testid="nav-folder-scheduled"
-            type="button"
-            variant="ghost"
-            onClick={() => onSelectFolder(SCHEDULED_VIEW)}
-            className={itemClass(activeFolder === SCHEDULED_VIEW)}
-            title={t("webmail_next.scheduled")}
+          <CollapsedTooltip
+            enabled={isCollapsed}
+            label={t("webmail_next.scheduled")}
           >
-            <Clock className="w-4 h-4 shrink-0" />
-            {!isCollapsed && (
-              <span className="truncate">{t("webmail_next.scheduled")}</span>
-            )}
-          </Button>
+            <Button
+              data-testid="nav-folder-scheduled"
+              type="button"
+              variant="ghost"
+              onClick={() => onSelectFolder(SCHEDULED_VIEW)}
+              className={itemClass(activeFolder === SCHEDULED_VIEW)}
+              title={t("webmail_next.scheduled")}
+            >
+              <Clock className="w-4 h-4 shrink-0" />
+              {!isCollapsed && (
+                <span className="truncate">{t("webmail_next.scheduled")}</span>
+              )}
+            </Button>
+          </CollapsedTooltip>
 
-          <Button
-            data-testid="nav-folder-snoozed"
-            type="button"
-            variant="ghost"
-            onClick={() => onSelectFolder(SNOOZED_VIEW)}
-            className={itemClass(activeFolder === SNOOZED_VIEW)}
-            title={t("webmail_next.folder_snoozed", "Snoozed")}
+          <CollapsedTooltip
+            enabled={isCollapsed}
+            label={t("webmail_next.folder_snoozed", "Snoozed")}
           >
-            <AlarmClock className="w-4 h-4 shrink-0" />
-            {!isCollapsed && (
-              <span className="truncate">
-                {t("webmail_next.folder_snoozed", "Snoozed")}
-              </span>
-            )}
-          </Button>
+            <Button
+              data-testid="nav-folder-snoozed"
+              type="button"
+              variant="ghost"
+              onClick={() => onSelectFolder(SNOOZED_VIEW)}
+              className={itemClass(activeFolder === SNOOZED_VIEW)}
+              title={t("webmail_next.folder_snoozed", "Snoozed")}
+            >
+              <AlarmClock className="w-4 h-4 shrink-0" />
+              {!isCollapsed && (
+                <span className="truncate">
+                  {t("webmail_next.folder_snoozed", "Snoozed")}
+                </span>
+              )}
+            </Button>
+          </CollapsedTooltip>
         </nav>
 
         {(custom.length > 0 || (onCreateFolder && !isCollapsed)) && (
@@ -546,39 +556,44 @@ export function WebmailNavigationRail({
                     className="group relative flex items-center"
                     key={folder.name_enc}
                   >
-                    <Button
-                      data-testid={`nav-folder-${folder.name_enc}`}
-                      type="button"
-                      variant="ghost"
-                      onClick={() => onSelectFolder(folder.name_enc)}
-                      {...folderMenuHandlers(folder, folder.name)}
-                      className={itemClass(
-                        sameMailbox(activeFolder, folder.name_enc),
-                        true,
-                      )}
-                      style={
-                        dropTargetEnc === folder.name_enc
-                          ? { backgroundColor: "var(--vellum-row-active)" }
-                          : undefined
-                      }
-                      title={folder.name}
-                      {...dropHandlers(folder.name_enc)}
+                    <CollapsedTooltip
+                      enabled={isCollapsed}
+                      label={`${folder.name}${folder.unseen ? ` (${folder.unseen})` : ""}`}
                     >
-                      <Folder className="w-4 h-4 shrink-0" />
-                      {!isCollapsed && (
-                        <div className="flex-1 flex items-center justify-between overflow-hidden">
-                          <span className="truncate">{folder.name}</span>
-                          {!!folder.unseen && (
-                            <span
-                              data-testid="folder-unread-badge"
-                              className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] font-bold tabular-nums leading-none"
-                            >
-                              {folder.unseen}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </Button>
+                      <Button
+                        data-testid={`nav-folder-${folder.name_enc}`}
+                        type="button"
+                        variant="ghost"
+                        onClick={() => onSelectFolder(folder.name_enc)}
+                        {...folderMenuHandlers(folder, folder.name)}
+                        className={itemClass(
+                          sameMailbox(activeFolder, folder.name_enc),
+                          true,
+                        )}
+                        style={
+                          dropTargetEnc === folder.name_enc
+                            ? { backgroundColor: "var(--vellum-row-active)" }
+                            : undefined
+                        }
+                        title={folder.name}
+                        {...dropHandlers(folder.name_enc)}
+                      >
+                        <Folder className="w-4 h-4 shrink-0" />
+                        {!isCollapsed && (
+                          <div className="flex-1 flex items-center justify-between overflow-hidden">
+                            <span className="truncate">{folder.name}</span>
+                            {!!folder.unseen && (
+                              <span
+                                data-testid="folder-unread-badge"
+                                className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--vellum-ink)] text-[var(--vellum-cta-foreground)] font-bold tabular-nums leading-none"
+                              >
+                                {folder.unseen}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </Button>
+                    </CollapsedTooltip>
                     {moreFolderActions(folder, folder.name)}
                   </div>
                 ),
@@ -903,6 +918,7 @@ export function WebmailNavigationRail({
           if (target) await onDeleteLabel?.(target.id);
         }}
       />
-    </aside>
+      </aside>
+    </TooltipProvider>
   );
 }

@@ -384,7 +384,7 @@ function DeclarativeWidgetCard({
       <Card
         data-testid={`home-widget-${widget.plugin_id}-${widget.id}`}
         className={cn(
-          "h-full transition-colors",
+          "h-full overflow-hidden transition-colors",
           actionRoute && "group-hover:border-primary/50",
         )}
       >
@@ -933,7 +933,7 @@ function SortableWidgetWrapper({
       data-testid={`sortable-widget-${widget.pref_id}`}
       className={cn(
         "relative min-w-0",
-        widget.slot === "kpi" && "h-full",
+        widget.slot === "kpi" && "h-[92px]",
         editing && "rounded-xl ring-1 ring-primary/30",
         isDragging && "z-30 opacity-40",
       )}

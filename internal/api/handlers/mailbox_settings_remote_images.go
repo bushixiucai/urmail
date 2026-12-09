@@ -20,6 +20,12 @@ func mergeMailboxPreferences(current, previous json.RawMessage) (json.RawMessage
 	}
 	_ = json.Unmarshal(previous, &old)
 	for key, value := range old {
+		if key == mailboxsettings.PreferenceAppearance {
+			// appearance is managed by /api/v1/mailbox/preferences/appearance;
+			// never let a stale full-object PUT overwrite newer theme/widget prefs.
+			cur[key] = value
+			continue
+		}
 		if _, exists := cur[key]; !exists {
 			cur[key] = value
 		}

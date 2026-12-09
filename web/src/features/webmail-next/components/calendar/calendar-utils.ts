@@ -268,6 +268,24 @@ export function computeFetchRange(
   };
 }
 
+const calendarDateFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getCalendarDateFormatter(
+  locale: string,
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  const key = `${locale}::${JSON.stringify(options)}`;
+  let formatter = calendarDateFormatterCache.get(key);
+  if (!formatter) {
+    if (calendarDateFormatterCache.size >= 64) {
+      calendarDateFormatterCache.clear();
+    }
+    formatter = new Intl.DateTimeFormat(locale, options);
+    calendarDateFormatterCache.set(key, formatter);
+  }
+  return formatter;
+}
+
 export function safeFormatDate(
   date: Date | number,
   locale: string | undefined,
@@ -276,9 +294,9 @@ export function safeFormatDate(
   const d = typeof date === "number" ? new Date(date) : date;
   if (Number.isNaN(d.getTime())) return "—";
   try {
-    return new Intl.DateTimeFormat(locale || "zh-CN", options).format(d);
+    return getCalendarDateFormatter(locale || "zh-CN", options).format(d);
   } catch {
-    return new Intl.DateTimeFormat("zh-CN", options).format(d);
+    return getCalendarDateFormatter("zh-CN", options).format(d);
   }
 }
 

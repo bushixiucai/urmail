@@ -18,6 +18,25 @@ export interface ListDateLabels {
  *
  * The locale follows the interface language, not the browser default.
  */
+const listDateFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getListDateFormatter(
+  locale: string | undefined,
+  kind: "time" | "monthDay" | "yearMonthDay" | "full",
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  const key = `${locale ?? ""}::${kind}`;
+  let formatter = listDateFormatterCache.get(key);
+  if (!formatter) {
+    if (listDateFormatterCache.size >= 64) {
+      listDateFormatterCache.clear();
+    }
+    formatter = new Intl.DateTimeFormat(locale, options);
+    listDateFormatterCache.set(key, formatter);
+  }
+  return formatter;
+}
+
 export function formatListDate(
   date: string | undefined,
   locale: string | undefined,
@@ -36,7 +55,7 @@ export function formatListDate(
   try {
     if (dayDiff === 0) {
       // 24-hour clock, independent of the locale's default hour cycle.
-      return new Intl.DateTimeFormat(locale, {
+      return getListDateFormatter(locale, "time", {
         hour: "2-digit",
         minute: "2-digit",
         hour12: false,
@@ -47,12 +66,12 @@ export function formatListDate(
       return labels.yesterday;
     }
     if (parsed.getFullYear() === now.getFullYear()) {
-      return new Intl.DateTimeFormat(locale, {
+      return getListDateFormatter(locale, "monthDay", {
         month: "short",
         day: "numeric",
       }).format(parsed);
     }
-    return new Intl.DateTimeFormat(locale, {
+    return getListDateFormatter(locale, "yearMonthDay", {
       year: "numeric",
       month: "short",
       day: "numeric",
@@ -83,7 +102,7 @@ export function formatFullDate(
   const parsed = usableMessageDate(date);
   if (!parsed) return "—";
   try {
-    return new Intl.DateTimeFormat(locale, {
+    return getListDateFormatter(locale, "full", {
       year: "numeric",
       month: "short",
       day: "numeric",

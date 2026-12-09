@@ -8,10 +8,11 @@ export const adaptedCatalogueCache = new Map<string, Record<string, string>>();
 export function adaptCatalogue(
   catalogue: Record<string, string>,
 ): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(catalogue).map(([key, message]) => [
-      key,
-      message.replace(/(?<!\{)\{([A-Za-z_][A-Za-z0-9_]*)\}(?!\})/g, "{{$1}}"),
-    ]),
-  );
+  const adapted: Record<string, string> = {};
+  for (const [key, message] of Object.entries(catalogue)) {
+    adapted[key] = message.includes("{")
+      ? message.replace(/(?<!\{)\{([A-Za-z_][A-Za-z0-9_]*)\}(?!\})/g, "{{$1}}")
+      : message;
+  }
+  return adapted;
 }
