@@ -14,6 +14,7 @@ export interface RegionProps<TContext = Record<string, unknown>> {
   fallback?: ReactNode;
   className?: string;
   regionRegistry?: RegionRegistry;
+  itemOrder?: string[];
 }
 
 function RegionItemRenderer<TContext>({
@@ -35,6 +36,7 @@ export function Region<
   fallback = null,
   className,
   regionRegistry = defaultRegionRegistry,
+  itemOrder,
 }: RegionProps<TContext>) {
   const hookRegistry = useHookRegistry();
 
@@ -55,11 +57,24 @@ export function Region<
   );
 
   // Level 2: region.items:<name> Filter
-  const filteredItems = hookRegistry.applyFilters<RegionItem<TContext>[]>(
+  const filteredItemsRaw = hookRegistry.applyFilters<RegionItem<TContext>[]>(
     `region.items:${name}`,
     registeredItems,
     context,
   );
+  const filteredItems =
+    itemOrder && itemOrder.length > 0 && filteredItemsRaw.length > 1
+      ? [...filteredItemsRaw].sort((a, b) => {
+          const rank = (it: RegionItem<TContext>) => {
+            const slug = it.namespace.replace(/^plugin:/, "");
+            const idx = itemOrder.findIndex(
+              (key) => key === slug || key === it.namespace || key === it.id,
+            );
+            return idx === -1 ? Number.MAX_SAFE_INTEGER : idx;
+          };
+          return rank(a) - rank(b);
+        })
+      : filteredItemsRaw;
 
   // Level 4: region.override:<name> Filter (full replacement)
   const override = hookRegistry.applyFilters<ReactNode | null>(

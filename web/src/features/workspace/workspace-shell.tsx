@@ -87,7 +87,6 @@ import {
 import { purgeClientSessionCaches } from "@/lib/query-client";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import {
-  isSettingsOnlyWorkspaceApp,
   normalizeWorkspaceApps,
   type NormalizedWorkspaceAppItem,
   type WorkspaceAppsResponse,
@@ -1591,86 +1590,18 @@ function WorkspaceShellDefault() {
                     />
                   )}
 
-                  {pinnedApps.map((app) => {
-                    const appLabel = getAppLabel(app, t, i18n);
-                    const appIcon = getAppIconName(app);
-                    const isSettingsOnly = isSettingsOnlyWorkspaceApp(
-                      app,
-                      capabilities,
-                    );
-                    const appTo = isSettingsOnly
-                      ? `/workspace/settings?tab=${encodeURIComponent(`plugin:${app.plugin_id}`)}`
-                      : `/workspace/apps/${encodeURIComponent(app.plugin_id)}`;
-                    const isAppActive = isSettingsOnly
-                      ? location.pathname === "/workspace/settings" &&
-                        searchParams.get("tab") === `plugin:${app.plugin_id}`
-                      : location.pathname === appTo ||
-                        location.pathname.startsWith(`${appTo}/`);
-
-                    if (isExpanded) {
-                      return (
-                        <NavLink
-                          key={app.plugin_id}
-                          to={appTo}
-                          data-testid={`workspace-pinned-app-${app.plugin_id}`}
-                          aria-label={appLabel}
-                          className={() =>
-                            [
-                              "flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors",
-                              isAppActive
-                                ? "bg-accent text-accent-foreground shadow-sm"
-                                : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                            ].join(" ")
-                          }
-                        >
-                          <PluginIcon
-                            name={appIcon}
-                            className="h-4 w-4 shrink-0"
-                          />
-                          <span className="flex-1 truncate">{appLabel}</span>
-                        </NavLink>
-                      );
-                    }
-
-                    return (
-                      <Tooltip key={app.plugin_id}>
-                        <TooltipTrigger asChild>
-                          <NavLink
-                            to={appTo}
-                            data-testid={`workspace-pinned-app-${app.plugin_id}`}
-                            aria-label={appLabel}
-                            className={[
-                              "flex w-full flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-[10px] leading-tight font-medium transition-colors",
-                              isAppActive
-                                ? "bg-accent text-accent-foreground shadow-sm"
-                                : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                            ].join(" ")}
-                          >
-                            <PluginIcon
-                              name={appIcon}
-                              className="h-4 w-4 shrink-0"
-                            />
-                            <span className="max-w-full truncate text-center">
-                              {appLabel}
-                            </span>
-                          </NavLink>
-                        </TooltipTrigger>
-                        <TooltipContent side="right">{appLabel}</TooltipContent>
-                      </Tooltip>
-                    );
-                  })}
+                  <Region
+                    name="workspace.shell.nav"
+                    layout="vertical"
+                    itemOrder={effectivePinnedIds}
+                    context={{
+                      sidebarMode,
+                      isExpanded,
+                      pathname: location.pathname,
+                    }}
+                  />
                 </>
               )}
-
-              <Region
-                name="workspace.shell.nav"
-                layout="vertical"
-                context={{
-                  sidebarMode,
-                  isExpanded,
-                  pathname: location.pathname,
-                }}
-              />
             </div>
 
             <div
@@ -2097,35 +2028,10 @@ function WorkspaceShellDefault() {
                           defaultValue: "Pinned Apps",
                         })}
                       </div>
-                      {pinnedApps.map((app) => {
-                        const appLabel = getAppLabel(app, t, i18n);
-                        const isSettingsOnly = isSettingsOnlyWorkspaceApp(
-                          app,
-                          capabilities,
-                        );
-                        const appTo = isSettingsOnly
-                          ? `/workspace/settings?tab=${encodeURIComponent(`plugin:${app.plugin_id}`)}`
-                          : `/workspace/apps/${encodeURIComponent(app.plugin_id)}`;
-                        return (
-                          <Link
-                            key={app.plugin_id}
-                            to={appTo}
-                            role="menuitem"
-                            data-testid={`workspace-mobile-pinned-app-${app.plugin_id}`}
-                            onClick={() => setMobileMenuOpen(false)}
-                            className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
-                          >
-                            <PluginIcon
-                              name={getAppIconName(app)}
-                              className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-                            />
-                            <span className="truncate">{appLabel}</span>
-                          </Link>
-                        );
-                      })}
                       <Region
                         name="workspace.shell.nav"
                         layout="vertical"
+                        itemOrder={effectivePinnedIds}
                         context={{
                           sidebarMode: "expanded",
                           isExpanded: true,

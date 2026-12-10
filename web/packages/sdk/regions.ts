@@ -104,6 +104,18 @@ export class RegionRegistry {
       insertionSeq: ++this.seq,
     };
 
+    for (let i = this.items.length - 1; i >= 0; i -= 1) {
+      const existing = this.items[i];
+      if (
+        existing &&
+        existing.primaryRegion === regionName &&
+        existing.item.namespace === item.namespace &&
+        existing.item.id === item.id
+      ) {
+        this.items.splice(i, 1);
+      }
+    }
+
     this.items.push(stored);
     this.items.sort(compareRegionItems);
     this.notify();

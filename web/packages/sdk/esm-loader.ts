@@ -89,6 +89,8 @@ function injectExtensionStylesheets(stylesheets?: string[]): void {
   }
 }
 
+let activeLoadSeq = 0;
+
 export async function loadWorkspaceExtensions(
   options: LoadWorkspaceExtensionsOptions = {},
 ): Promise<LoadWorkspaceExtensionsResult> {
@@ -101,6 +103,7 @@ export async function loadWorkspaceExtensions(
     };
   }
 
+  const mySeq = ++activeLoadSeq;
   initRuntimeBridge();
 
   let descriptors = options.extensions;
@@ -116,6 +119,9 @@ export async function loadWorkspaceExtensions(
           ...(options.headers ?? {}),
         },
       });
+      if (mySeq !== activeLoadSeq) {
+        return { skipped: true, reason: "superseded", loaded: [], failed: [] };
+      }
       if (!res.ok) {
         return {
           skipped: false,
@@ -131,6 +137,9 @@ export async function loadWorkspaceExtensions(
       const data = (await res.json()) as
         | WorkspaceExtensionDescriptor[]
         | { extensions?: WorkspaceExtensionDescriptor[] };
+      if (mySeq !== activeLoadSeq) {
+        return { skipped: true, reason: "superseded", loaded: [], failed: [] };
+      }
       descriptors = Array.isArray(data) ? data : (data.extensions ?? []);
     } catch (error) {
       return {
@@ -150,14 +159,20 @@ export async function loadWorkspaceExtensions(
   const failed: Array<{ id: string; error: unknown }> = [];
 
   for (const ext of descriptors) {
+    if (mySeq !== activeLoadSeq) {
+      return { skipped: true, reason: "superseded", loaded, failed };
+    }
     const namespace =
       ext.kind === "theme" ? `theme:${ext.id}` : `plugin:${ext.id}`;
     try {
-      // Ensure idempotency when loadWorkspaceExtensions runs again (e.g., locale
-      // or bootstrap reload) by tearing down any prior registration first.
-      unloadExtension(namespace);
       injectExtensionStylesheets(ext.stylesheets);
       const mod = await importer(ext.entryUrl);
+      if (mySeq !== activeLoadSeq) {
+        return { skipped: true, reason: "superseded", loaded, failed };
+      }
+      // Unload synchronously right before activate() so concurrent reloads
+      // cannot both pass unloadExtension() before registering hooks/regions.
+      unloadExtension(namespace);
       const ctx =
         ext.kind === "theme"
           ? createThemeContext(ext.id, options.contextOptions)
@@ -178,6 +193,17 @@ export async function loadWorkspaceExtensions(
       let cleanup: void | (() => void) = undefined;
       if (typeof activateFn === "function") {
         cleanup = await activateFn(ctx);
+      }
+      if (mySeq !== activeLoadSeq) {
+        if (typeof cleanup === "function") {
+          try {
+            cleanup();
+          } catch {
+            // ignore
+          }
+        }
+        unloadExtension(namespace);
+        return { skipped: true, reason: "superseded", loaded, failed };
       }
 
       if (ext.kind === "theme") {

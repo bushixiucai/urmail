@@ -72,20 +72,21 @@ export function QuickThemeLocaleControls({
         data-testid="quick-theme-locale-controls"
         className={cn("flex flex-col items-center gap-1", className)}
       >
-        <button
-          type="button"
-          data-testid="quick-theme-toggle"
-          disabled={colorModeLocked}
-          onClick={handleThemeCycle}
-          aria-label={themeAriaLabel}
-          title={themeAriaLabel}
-          className={cn(
-            baseBtnClass,
-            "h-8 w-9 text-muted-foreground hover:bg-muted hover:text-foreground",
-          )}
-        >
-          <ThemeIcon className="h-4 w-4 shrink-0" />
-        </button>
+        {!colorModeLocked && (
+          <button
+            type="button"
+            data-testid="quick-theme-toggle"
+            onClick={handleThemeCycle}
+            aria-label={themeAriaLabel}
+            title={themeAriaLabel}
+            className={cn(
+              baseBtnClass,
+              "h-8 w-9 text-foreground/80 hover:bg-muted hover:text-foreground",
+            )}
+          >
+            <ThemeIcon className="h-4 w-4 shrink-0" />
+          </button>
+        )}
         <button
           type="button"
           data-testid="quick-locale-toggle"
@@ -112,22 +113,25 @@ export function QuickThemeLocaleControls({
           className,
         )}
       >
-        <button
-          type="button"
-          data-testid="quick-theme-toggle"
-          disabled={colorModeLocked}
-          onClick={handleThemeCycle}
-          aria-label={themeAriaLabel}
-          title={themeAriaLabel}
-          className={cn(
-            baseBtnClass,
-            "flex-1 min-w-0 h-7 justify-start gap-2 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-background hover:text-foreground hover:shadow-2xs",
-          )}
-        >
-          <ThemeIcon className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{currentModeLabel}</span>
-        </button>
-        <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border/70" />
+        {!colorModeLocked && (
+          <>
+            <button
+              type="button"
+              data-testid="quick-theme-toggle"
+              onClick={handleThemeCycle}
+              aria-label={themeAriaLabel}
+              title={themeAriaLabel}
+              className={cn(
+                baseBtnClass,
+                "flex-1 min-w-0 h-7 justify-start gap-2 rounded-md px-2 text-xs font-medium text-foreground/80 hover:bg-background hover:text-foreground hover:shadow-2xs",
+              )}
+            >
+              <ThemeIcon className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{currentModeLabel}</span>
+            </button>
+            <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border/70" />
+          </>
+        )}
         <button
           type="button"
           data-testid="quick-locale-toggle"
@@ -136,7 +140,9 @@ export function QuickThemeLocaleControls({
           title={localeAriaLabel}
           className={cn(
             baseBtnClass,
-            "shrink-0 h-7 gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-background hover:text-foreground hover:shadow-2xs whitespace-nowrap",
+            colorModeLocked
+              ? "flex-1 h-7 justify-center gap-1.5 rounded-md px-2 text-xs font-medium text-foreground/80 hover:bg-background hover:text-foreground hover:shadow-2xs whitespace-nowrap"
+              : "shrink-0 h-7 gap-1 rounded-md px-2 text-xs font-medium text-foreground/80 hover:bg-background hover:text-foreground hover:shadow-2xs whitespace-nowrap",
           )}
         >
           <Globe className="h-3.5 w-3.5 shrink-0" />
@@ -154,21 +160,24 @@ export function QuickThemeLocaleControls({
         className,
       )}
     >
-      <button
-        type="button"
-        data-testid="quick-theme-toggle"
-        disabled={colorModeLocked}
-        onClick={handleThemeCycle}
-        aria-label={themeAriaLabel}
-        title={themeAriaLabel}
-        className={cn(
-          baseBtnClass,
-          "h-7 w-7 rounded-md text-muted-foreground hover:bg-background hover:text-foreground hover:shadow-2xs",
-        )}
-      >
-        <ThemeIcon className="h-3.5 w-3.5 shrink-0" />
-      </button>
-      <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border/70" />
+      {!colorModeLocked && (
+        <>
+          <button
+            type="button"
+            data-testid="quick-theme-toggle"
+            onClick={handleThemeCycle}
+            aria-label={themeAriaLabel}
+            title={themeAriaLabel}
+            className={cn(
+              baseBtnClass,
+              "h-7 w-7 rounded-md text-foreground/80 hover:bg-background hover:text-foreground hover:shadow-2xs",
+            )}
+          >
+            <ThemeIcon className="h-3.5 w-3.5 shrink-0" />
+          </button>
+          <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border/70" />
+        </>
+      )}
       <button
         type="button"
         data-testid="quick-locale-toggle"

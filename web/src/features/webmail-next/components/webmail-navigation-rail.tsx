@@ -501,6 +501,15 @@ export function WebmailNavigationRail({
                   </CollapsedTooltip>
                 </div>
               )}
+            <Region
+              name="workspace.mail.top.nav"
+              layout="vertical"
+              context={{
+                activeFolder,
+                isCollapsed,
+                onSelectFolder,
+              }}
+            />
             {resolved.map((item) => {
               const folder = item.folder;
               if (!folder) return null;

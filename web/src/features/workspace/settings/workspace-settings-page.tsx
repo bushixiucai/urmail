@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useMemo } from "react";
+import { lazy, Suspense, useCallback, useMemo, useSyncExternalStore } from "react";
+import { defaultRegionRegistry } from "@urmail/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -273,9 +274,24 @@ export function WorkspaceSettingsPage() {
     icon: Blocks,
   }));
 
+  useSyncExternalStore(
+    defaultRegionRegistry.subscribe,
+    defaultRegionRegistry.getVersion,
+    defaultRegionRegistry.getVersion,
+  );
   const activePluginId = activeTab.startsWith("plugin:")
     ? activeTab.slice("plugin:".length)
     : null;
+  const activePluginSettingsContext = useMemo(
+    () => ({ activeTab, pluginId: activePluginId }),
+    [activeTab, activePluginId],
+  );
+  const activePluginESMItems = useMemo(() => {
+    if (!activePluginId) return [];
+    return defaultRegionRegistry
+      .getItemsForRegion("workspace.settings.tabs", activePluginSettingsContext)
+      .filter((item) => item.namespace === `plugin:${activePluginId}`);
+  }, [activePluginId, activePluginSettingsContext]);
   const activePluginApp = activePluginId
     ? (appsQuery.data ?? []).find((a) => a.plugin_id === activePluginId)
     : undefined;
@@ -725,6 +741,16 @@ export function WorkspaceSettingsPage() {
                     !activePluginApp.needs_consent,
                   );
 
+                  if (activePluginESMItems.length > 0) {
+                    return (
+                      <Region
+                        name="workspace.settings.tabs"
+                        layout="vertical"
+                        context={activePluginSettingsContext}
+                      />
+                    );
+                  }
+
                   if (hasSchema && activePluginApp) {
                     return (
                       <PluginSchemaSettings
@@ -783,11 +809,6 @@ export function WorkspaceSettingsPage() {
                 })()
               : null}
           </Suspense>
-          <Region
-            name="workspace.settings.tabs"
-            layout="vertical"
-            context={{ activeTab, pluginId: activePluginId }}
-          />
         </div>
       </div>
     </div>
