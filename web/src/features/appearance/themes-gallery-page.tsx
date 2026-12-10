@@ -51,9 +51,14 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
+import {
+  isStepUpCancelled,
+  useStepUpRetry,
+} from "@/features/openplatform/use-step-up-retry";
 import { getInstallSourceI18nKey } from "@/features/plugins/types";
 import {
   deleteTheme,
+  discardAppearanceDraft,
   dismissAppearanceMigrationReport,
   getAppearanceSettings,
   inspectThemePackage,
@@ -62,6 +67,11 @@ import {
   publishAppearance,
   saveAppearanceDraft,
 } from "./api";
+import {
+  BUILTIN_DEFAULT_THEME_ID,
+  isBuiltinDefaultThemeId,
+  normalizeThemeId,
+} from "./builtin-theme";
 import { ThemeDetailDrawer } from "./theme-detail-drawer";
 import type {
   AppearanceMigrationReport,
@@ -76,8 +86,6 @@ interface DomainOption {
   fqdn?: string;
   display_fqdn?: string;
 }
-
-const BUILTIN_VELLUM_ID = "builtin-vellum";
 
 interface FailedContract {
   kind: string;
@@ -102,7 +110,7 @@ function encodeArrayBufferToBase64(buffer: ArrayBuffer): string {
 }
 
 function isBuiltinTheme(theme: AppearanceThemeSummary): boolean {
-  return Boolean(theme.is_builtin) || theme.id === BUILTIN_VELLUM_ID;
+  return Boolean(theme.is_builtin) || isBuiltinDefaultThemeId(theme.id);
 }
 
 function getThemeMeta(
@@ -230,6 +238,9 @@ export function ThemesGalleryPage() {
   const [stepUpAction, setStepUpAction] = useState<GalleryStepUpTarget | null>(
     null,
   );
+  // Used by "activate": the first publish runs without a token and is retried
+  // once with a fresh one when the backend answers STEP_UP_REQUIRED.
+  const { withStepUp, stepUpDialog: activateStepUpDialog } = useStepUpRetry();
 
   const loadGallery = useCallback(async () => {
     setLoading(true);
@@ -244,14 +255,19 @@ export function ThemesGalleryPage() {
       ]);
       const list = Array.isArray(themesRes?.themes) ? themesRes.themes : [];
       list.sort((a, b) => {
-        if (a.id === BUILTIN_VELLUM_ID) return -1;
-        if (b.id === BUILTIN_VELLUM_ID) return 1;
+        if (isBuiltinDefaultThemeId(a.id)) return -1;
+        if (isBuiltinDefaultThemeId(b.id)) return 1;
         return a.id.localeCompare(b.id);
       });
       setThemes(list);
       setDomains(Array.isArray(domainsRes?.domains) ? domainsRes.domains : []);
       setAssignments(
-        Array.isArray(themesRes?.assignments) ? themesRes.assignments : [],
+        Array.isArray(themesRes?.assignments)
+          ? themesRes.assignments.map((a) => ({
+              ...a,
+              theme_id: normalizeThemeId(a.theme_id),
+            }))
+          : [],
       );
       setMigrationReports(
         Array.isArray(reportsRes?.reports) ? reportsRes.reports : [],
@@ -270,7 +286,7 @@ export function ThemesGalleryPage() {
 
   const activePlatformThemeId = useMemo(() => {
     const found = assignments.find((a) => a.scope === "platform");
-    return found?.theme_id ?? BUILTIN_VELLUM_ID;
+    return normalizeThemeId(found?.theme_id) || BUILTIN_DEFAULT_THEME_ID;
   }, [assignments]);
 
   const domainLabelById = useMemo(() => {
@@ -352,20 +368,35 @@ export function ThemesGalleryPage() {
     }
   };
 
-  const activatePlatformTheme = async (
-    theme: AppearanceThemeSummary,
-    stepUpToken?: string,
-  ) => {
+  const activatePlatformTheme = async (theme: AppearanceThemeSummary) => {
     setActivatingId(theme.id);
+    let draftSaved = false;
     try {
       await saveAppearanceDraft({
         scope: "platform",
         theme_id: theme.id,
       });
-      await publishAppearance({
-        scope: "platform",
-        ...(stepUpToken ? { step_up_token: stepUpToken } : {}),
-      });
+      draftSaved = true;
+      // Themes that carry code are published behind step-up: the first
+      // attempt goes without a token; on STEP_UP_REQUIRED the user re-verifies
+      // and ONLY the publish is retried (once) with the fresh token.
+      await withStepUp(
+        (stepUpToken) =>
+          publishAppearance({
+            scope: "platform",
+            ...(stepUpToken ? { step_up_token: stepUpToken } : {}),
+          }),
+        {
+          title: t("appearance.gallery.activate_step_up_title", {
+            defaultValue: "Confirm Theme Activation",
+          }),
+          description: t("appearance.gallery.activate_step_up_desc", {
+            defaultValue:
+              "This theme can run code in the workspace. Verify your identity to activate it.",
+          }),
+        },
+      );
+      draftSaved = false;
       toast.success(
         t("appearance.gallery.activate_succeeded", {
           defaultValue: "Theme {{name}} activated",
@@ -374,7 +405,12 @@ export function ThemesGalleryPage() {
       );
       await loadGallery();
     } catch (err: unknown) {
-      toast.error(errorMessage(err));
+      // Never leave a "saved but unpublished" draft behind when publishing
+      // failed or the user dismissed the verification dialog.
+      if (draftSaved) {
+        await discardAppearanceDraft({ scope: "platform" }).catch(() => {});
+      }
+      if (!isStepUpCancelled(err)) toast.error(errorMessage(err));
     } finally {
       setActivatingId(null);
     }
@@ -1367,6 +1403,7 @@ export function ThemesGalleryPage() {
         })}
         onVerified={(tok) => void handleStepUpVerified(tok)}
       />
+      {activateStepUpDialog}
     </div>
   );
 }

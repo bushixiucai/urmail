@@ -19,7 +19,7 @@ func TestCollectHookCandidates_VisiblePluginIDsAllowlist(t *testing.T) {
 					PluginID:    "plugin-a",
 					DomainScope: "all",
 					ApprovedHooks: []ApprovedHookSpec{
-						{Stage: "message.before_store@1", Enabled: true, Priority: 1},
+						{Approved: true, Stage: "message.before_store@1", Enabled: true, Priority: 1},
 					},
 				},
 			},
@@ -28,7 +28,7 @@ func TestCollectHookCandidates_VisiblePluginIDsAllowlist(t *testing.T) {
 					PluginID:    "plugin-b",
 					DomainScope: "all",
 					ApprovedHooks: []ApprovedHookSpec{
-						{Stage: "message.before_store@1", Enabled: true, Priority: 2},
+						{Approved: true, Stage: "message.before_store@1", Enabled: true, Priority: 2},
 					},
 				},
 			},

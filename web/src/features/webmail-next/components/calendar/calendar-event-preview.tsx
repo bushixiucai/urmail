@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useHookRegistry } from "@urmail/hooks";
-import { Region } from "@urmail/ui";
+import { isNodeList } from "@/lib/hook-validators";
+import { ExtensionNodeList, Region } from "@urmail/ui";
 import { useTranslation } from "react-i18next";
 import {
   Calendar,
@@ -286,10 +287,19 @@ export function CalendarEventPreview({
             </div>
           )}
 
-          {hooks.applyFilters<ReactNode[]>("calendar.event.fields", [], {
-            occurrence,
-            event: occurrence.event,
-          })}
+          <ExtensionNodeList
+            namespace="filter:calendar.event.fields"
+            resetKey={occurrence.event?.id}
+            nodes={hooks.applyFiltersChecked<ReactNode[]>(
+              "calendar.event.fields",
+              [],
+              isNodeList,
+              {
+                occurrence,
+                event: occurrence.event,
+              },
+            )}
+          />
         </div>
 
         <DialogFooter className="flex flex-wrap items-center justify-between gap-2 pt-2">

@@ -20,9 +20,8 @@ import (
 func buildTestCompleteThemeArchive(t *testing.T, id, version string, assetFiles map[string][]byte, previewPNG []byte, priv ed25519.PrivateKey) []byte {
 	t.Helper()
 	manifest := theme.ThemeManifest{
-		SchemaVersion: 1,
+		SchemaVersion: 2,
 		Kind:          "theme",
-		ThemeType:     theme.ThemeTypeTheme,
 		ID:            id,
 		Name:          id,
 		Version:       version,
@@ -88,13 +87,13 @@ func TestThemeServeHandler_ServeThemeAsset(t *testing.T) {
 		PublicKeyB64: pubB64,
 	}
 	tSvc := theme.NewService(tStore)
-	if err := tSvc.EnsureBuiltinVellum(ctx); err != nil {
-		t.Fatalf("EnsureBuiltinVellum: %v", err)
+	if err := tSvc.EnsureBuiltinDefault(ctx); err != nil {
+		t.Fatalf("EnsureBuiltinDefault: %v", err)
 	}
 
 	raw := buildTestCompleteThemeArchive(t, "nordic-theme", "1.0.0", map[string][]byte{
-		"theme.css":         []byte("body { margin: 0; }"),
-		"fonts/inter.woff2": []byte("woff2bytes"),
+		"theme.css":         []byte(`[data-urmail-skin="active"] body { margin: 0; }`),
+		"fonts/inter.woff2": []byte("wOF2fontbytes"),
 		"images/logo.png":   []byte("\x89PNG\r\n\x1a\nlogo"),
 	}, []byte("\x89PNG\r\n\x1a\npngbytes"), priv)
 	if _, err := tSvc.InstallPackage(ctx, raw, false); err != nil {
@@ -119,7 +118,7 @@ func TestThemeServeHandler_ServeThemeAsset(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
 		}
-		if w.Body.String() != "body { margin: 0; }" {
+		if w.Body.String() != `[data-urmail-skin="active"] body { margin: 0; }` {
 			t.Fatalf("unexpected css body: %q", w.Body.String())
 		}
 		if !strings.HasPrefix(w.Header().Get("Content-Type"), "text/css") {
@@ -192,13 +191,13 @@ func TestThemeServeHandler_AdminSandboxPreviewAndPreviewPNG(t *testing.T) {
 		PublicKeyB64: pubB64,
 	}
 	tSvc := theme.NewService(tStore)
-	if err := tSvc.EnsureBuiltinVellum(ctx); err != nil {
-		t.Fatalf("EnsureBuiltinVellum: %v", err)
+	if err := tSvc.EnsureBuiltinDefault(ctx); err != nil {
+		t.Fatalf("EnsureBuiltinDefault: %v", err)
 	}
 
 	previewPNG := []byte("\x89PNG\r\n\x1a\nsandbox-preview")
 	sandboxRaw := buildTestCompleteThemeArchive(t, "sandbox-theme", "1.0.0", map[string][]byte{
-		"theme.css": []byte("body { background: #fafafa; }"),
+		"theme.css": []byte(`[data-urmail-skin="active"] body { background: #fafafa; }`),
 	}, previewPNG, priv)
 	if _, err := tSvc.InstallPackage(ctx, sandboxRaw, false); err != nil {
 		t.Fatalf("InstallPackage sandbox-theme: %v", err)
@@ -208,13 +207,11 @@ func TestThemeServeHandler_AdminSandboxPreviewAndPreviewPNG(t *testing.T) {
 	tStore.mu.Lock()
 	tStore.themes["bad-theme"] = theme.ThemeRecord{
 		ID:            "bad-theme",
-		ThemeType:     theme.ThemeTypeTheme,
 		ActiveVersion: "1.0.0",
 		Status:        theme.StatusDisabledIncompatible,
 		Manifest: theme.ThemeManifest{
-			SchemaVersion: 1,
+			SchemaVersion: 2,
 			Kind:          "theme",
-			ThemeType:     theme.ThemeTypeTheme,
 			ID:            "bad-theme",
 			Version:       "1.0.0",
 			Compatibility: &theme.ThemeCompatibilityManifest{WebmailAPI: "^99.0.0"},
@@ -236,7 +233,7 @@ func TestThemeServeHandler_AdminSandboxPreviewAndPreviewPNG(t *testing.T) {
 	r.GET("/api/v1/console/themes/:id/preview.png", h.GetThemePreviewPNG)
 	r.POST("/api/v1/console/themes/:id/preview-session", h.CreatePreviewSession)
 
-	t.Run("serves preview.png for installed theme and builtin-vellum", func(t *testing.T) {
+	t.Run("serves preview.png for installed theme and builtin-default", func(t *testing.T) {
 		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/console/themes/sandbox-theme/preview.png", nil)
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
@@ -244,7 +241,7 @@ func TestThemeServeHandler_AdminSandboxPreviewAndPreviewPNG(t *testing.T) {
 			t.Fatalf("unexpected preview.png response: code=%d ct=%q len=%d", w.Code, w.Header().Get("Content-Type"), w.Body.Len())
 		}
 
-		reqV := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/console/themes/builtin-vellum/preview.png", nil)
+		reqV := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/console/themes/builtin-default/preview.png", nil)
 		wV := httptest.NewRecorder()
 		r.ServeHTTP(wV, reqV)
 		if wV.Code != http.StatusOK || wV.Header().Get("Content-Type") != "image/png" || wV.Body.Len() == 0 {
@@ -276,13 +273,12 @@ func TestThemeServeHandler_AdminSandboxPreviewAndPreviewPNG(t *testing.T) {
 
 		var body struct {
 			ThemeID    string `json:"theme_id"`
-			ThemeType  string `json:"theme_type"`
 			PreviewURL string `json:"preview_url"`
 		}
 		if err := json.Unmarshal(wCreate.Body.Bytes(), &body); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}
-		if body.ThemeID != "sandbox-theme" || body.ThemeType != theme.ThemeTypeTheme || body.PreviewURL != "/workspace/?preview_theme=sandbox-theme" {
+		if body.ThemeID != "sandbox-theme" || body.PreviewURL != "/workspace/?preview_theme=sandbox-theme" {
 			t.Fatalf("unexpected preview-session payload: %+v", body)
 		}
 	})

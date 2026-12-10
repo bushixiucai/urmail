@@ -1,0 +1,1559 @@
+{
+  "$comment": "Authoritative UI contract manifest. sdk/UI_CONTRACT.md is the prose rendition; web/scripts/check-ui-contract.mjs and web/packages/sdk/ui-contract.test.ts verify both against the code.",
+  "version": 1,
+  "scope": {
+    "selector": "[data-urmail-skin=\"active\"]",
+    "description": "Every selector of a theme stylesheet must start with this scope; the server sanitiser rejects anything else."
+  },
+  "attributes": [
+    {
+      "name": "data-um-workspace",
+      "stability": "stable",
+      "since": 1,
+      "description": "Root element of a workspace surface (webmail workbench and workspace shell). Use it as the anchor for layout-level theming.",
+      "source": "web/src/features/webmail-next/webmail-next-workbench.tsx; web/src/features/workspace/workspace-shell.tsx",
+      "scopes": [
+        "workspace"
+      ]
+    },
+    {
+      "name": "data-um-topbar",
+      "stability": "stable",
+      "since": 1,
+      "description": "The top bar (search, account menu) of the mail workbench.",
+      "source": "web/src/features/webmail-next/components/webmail-header.tsx",
+      "scopes": [
+        "workspace"
+      ]
+    },
+    {
+      "name": "data-um-sidebar",
+      "stability": "stable",
+      "since": 1,
+      "description": "The navigation rail. `data-collapsed=\"true\"|\"false\"` is set on the same element.",
+      "source": "web/src/features/webmail-next/components/webmail-navigation-rail.tsx",
+      "scopes": [
+        "workspace"
+      ]
+    },
+    {
+      "name": "data-um-mail-row",
+      "stability": "stable",
+      "since": 1,
+      "description": "One row of the message list. `data-selected` and `data-active` (`\"true\"|\"false\"`) are set on the same element.",
+      "source": "web/src/features/webmail-next/components/webmail-message-row.tsx",
+      "scopes": [
+        "workspace"
+      ]
+    },
+    {
+      "name": "data-um-reading-pane",
+      "stability": "stable",
+      "since": 1,
+      "description": "The message reading pane container.",
+      "source": "web/src/features/webmail-next/webmail-next-workbench.tsx",
+      "scopes": [
+        "workspace"
+      ]
+    },
+    {
+      "name": "data-um-login-shell",
+      "stability": "stable",
+      "since": 1,
+      "description": "The login page shell. Absent in safe mode so that no third-party skin can restyle the login page.",
+      "source": "web/src/features/auth/login-page.tsx",
+      "scopes": [
+        "workspace"
+      ]
+    },
+    {
+      "name": "data-layout-sidebar",
+      "stability": "stable",
+      "since": 1,
+      "description": "Sidebar layout of the mail workbench, set on the `data-um-workspace` root element. Values: `full` (default), `rail`, `floating`. Themes may restyle `[data-um-sidebar]` per value.",
+      "on": "data-um-workspace",
+      "values": [
+        "full",
+        "rail",
+        "floating"
+      ],
+      "source": "web/src/features/webmail-next/webmail-next-workbench.tsx",
+      "scopes": [
+        "workspace"
+      ]
+    },
+    {
+      "name": "data-layout-list-row",
+      "stability": "internal",
+      "since": 1,
+      "description": "Message list row density on the `data-um-workspace` root. Core-internal switch for the default theme; not a theming hook.",
+      "on": "data-um-workspace",
+      "values": [
+        "compact",
+        "two_line",
+        "card"
+      ],
+      "source": "web/src/features/webmail-next/webmail-next-workbench.tsx",
+      "scopes": [
+        "workspace"
+      ]
+    },
+    {
+      "name": "data-layout-reading-pane",
+      "stability": "internal",
+      "since": 1,
+      "description": "Reading pane style on the `data-um-workspace` root. Core-internal switch for the default theme; not a theming hook.",
+      "on": "data-um-workspace",
+      "values": [
+        "flat",
+        "card"
+      ],
+      "source": "web/src/features/webmail-next/webmail-next-workbench.tsx",
+      "scopes": [
+        "workspace"
+      ]
+    },
+    {
+      "name": "data-layout-topbar",
+      "stability": "internal",
+      "since": 1,
+      "description": "Top bar style on the `data-um-workspace` root. Core-internal switch for the default theme; not a theming hook.",
+      "on": "data-um-workspace",
+      "values": [
+        "standalone",
+        "merged"
+      ],
+      "source": "web/src/features/webmail-next/webmail-next-workbench.tsx",
+      "scopes": [
+        "workspace"
+      ]
+    },
+    {
+      "name": "data-layout-compose",
+      "stability": "internal",
+      "since": 1,
+      "description": "Compose surface style on the `data-um-workspace` root. Core-internal switch for the default theme; not a theming hook.",
+      "on": "data-um-workspace",
+      "values": [
+        "dock",
+        "modal",
+        "fullscreen"
+      ],
+      "source": "web/src/features/webmail-next/webmail-next-workbench.tsx",
+      "scopes": [
+        "workspace"
+      ]
+    },
+    {
+      "name": "data-um-extension-error",
+      "stability": "internal",
+      "since": 1,
+      "description": "Hidden marker rendered by the extension error boundary. Diagnostic only; styling it is unsupported.",
+      "source": "web/packages/ui/error-boundary.tsx",
+      "scopes": [
+        "workspace"
+      ]
+    }
+  ],
+  "stateAttributes": [
+    {
+      "name": "data-collapsed",
+      "on": "data-um-sidebar",
+      "values": [
+        "true",
+        "false"
+      ]
+    },
+    {
+      "name": "data-selected",
+      "on": "data-um-mail-row",
+      "values": [
+        "true",
+        "false"
+      ]
+    },
+    {
+      "name": "data-active",
+      "on": "data-um-mail-row",
+      "values": [
+        "true",
+        "false"
+      ]
+    }
+  ],
+  "cssVariables": [
+    {
+      "name": "--um-ground",
+      "group": "surface",
+      "stability": "stable",
+      "since": 1,
+      "description": "Page background behind all cards.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-surface",
+      "group": "surface",
+      "stability": "stable",
+      "since": 1,
+      "description": "Card / panel surface.",
+      "scopes": [
+        "workspace",
+        "plugin-page"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css",
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-surface-muted",
+      "group": "surface",
+      "stability": "stable",
+      "since": 1,
+      "description": "Quiet surface for secondary regions and zebra fills.",
+      "scopes": [
+        "workspace",
+        "plugin-page"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css",
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-surface-subtle",
+      "group": "surface",
+      "stability": "stable",
+      "since": 1,
+      "description": "Alias of --um-surface-muted.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-surface-inset",
+      "group": "surface",
+      "stability": "stable",
+      "since": 1,
+      "description": "Inset / well surface inside a panel.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-ink",
+      "group": "ink",
+      "stability": "stable",
+      "since": 1,
+      "description": "Primary text colour.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-ink-secondary",
+      "group": "ink",
+      "stability": "stable",
+      "since": 1,
+      "description": "Secondary text.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-ink-tertiary",
+      "group": "ink",
+      "stability": "stable",
+      "since": 1,
+      "description": "Tertiary text (currently equal to secondary).",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-ink-muted",
+      "group": "ink",
+      "stability": "stable",
+      "since": 1,
+      "description": "Explanatory helper text only; never main content.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-ink-disabled",
+      "group": "ink",
+      "stability": "stable",
+      "since": 1,
+      "description": "Disabled text.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-ink-emphasis",
+      "group": "ink",
+      "stability": "stable",
+      "since": 1,
+      "description": "Emphasised text one step stronger than secondary.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-ink-hover",
+      "group": "ink",
+      "stability": "stable",
+      "since": 1,
+      "description": "Text/ink colour on hover.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-ink-read",
+      "group": "ink",
+      "stability": "stable",
+      "since": 1,
+      "description": "Text colour of already-read message rows.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-border",
+      "group": "border",
+      "stability": "stable",
+      "since": 1,
+      "description": "Default border.",
+      "scopes": [
+        "workspace",
+        "plugin-page"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css",
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-border-subtle",
+      "group": "border",
+      "stability": "stable",
+      "since": 1,
+      "description": "Hairline border for low-emphasis separators.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-border-strong",
+      "group": "border",
+      "stability": "stable",
+      "since": 1,
+      "description": "Strong border for inputs and emphasis.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-border-inset",
+      "group": "border",
+      "stability": "stable",
+      "since": 1,
+      "description": "Border of inset surfaces.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-row-hover",
+      "group": "interaction",
+      "stability": "stable",
+      "since": 1,
+      "description": "List row hover background.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-row-selected",
+      "group": "interaction",
+      "stability": "stable",
+      "since": 1,
+      "description": "List row selected background.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-row-active",
+      "group": "interaction",
+      "stability": "stable",
+      "since": 1,
+      "description": "List row active (open) background.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-cta",
+      "group": "cta",
+      "stability": "stable",
+      "since": 1,
+      "description": "Primary action background.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-cta-hover",
+      "group": "cta",
+      "stability": "stable",
+      "since": 1,
+      "description": "Primary action hover background.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-cta-foreground",
+      "group": "cta",
+      "stability": "stable",
+      "since": 1,
+      "description": "Text on primary actions and destructive buttons.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--brand-primary",
+      "group": "brand",
+      "stability": "stable",
+      "since": 1,
+      "description": "Brand colour: unread dot, reading indicator, focus ring. Overridden by the domain brand.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-brand-strong",
+      "group": "brand",
+      "stability": "stable",
+      "since": 1,
+      "description": "Stronger brand tone.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-brand-soft",
+      "group": "brand",
+      "stability": "stable",
+      "since": 1,
+      "description": "Soft brand tint background.",
+      "scopes": [
+        "workspace",
+        "plugin-page"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css",
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-brand-border",
+      "group": "brand",
+      "stability": "stable",
+      "since": 1,
+      "description": "Brand tinted border.",
+      "scopes": [
+        "workspace",
+        "plugin-page"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css",
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-color-success",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Success accent colour.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-color-warning",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Warning accent colour.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-color-danger",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Danger accent colour.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-color-starred",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Starred / flagged accent.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-star",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Star icon colour.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-success-fill",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Success background.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-success-border",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Success border.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-success-text",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Success text.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-success-text-strong",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Stronger success text.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-warning-fill",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Warning background.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-warning-fill-soft",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Softer warning background.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-warning-border",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Warning border.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-warning-text",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Warning text.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-warning-text-strong",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Stronger warning text.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-warning-text-deep",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Darkest warning text.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-warning-strong",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Strong warning accent.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-danger-fill",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Danger background.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-danger-fill-soft",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Softer danger background.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-danger-border",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Danger border.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-danger-border-strong",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Stronger danger border.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-danger-text",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Danger text.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-danger-strong",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Strong danger accent (destructive actions).",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-danger-strong-hover",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Hover state of --um-danger-strong.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-danger-ring",
+      "group": "status",
+      "stability": "stable",
+      "since": 1,
+      "description": "Danger focus ring.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-radius-sm",
+      "group": "shape",
+      "stability": "stable",
+      "since": 1,
+      "description": "Small corner radius.",
+      "scopes": [
+        "workspace",
+        "plugin-page"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css",
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-radius-md",
+      "group": "shape",
+      "stability": "stable",
+      "since": 1,
+      "description": "Default corner radius.",
+      "scopes": [
+        "workspace",
+        "plugin-page"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css",
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-radius-lg",
+      "group": "shape",
+      "stability": "stable",
+      "since": 1,
+      "description": "Large corner radius.",
+      "scopes": [
+        "workspace",
+        "plugin-page"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css",
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-font-family",
+      "group": "shape",
+      "stability": "stable",
+      "since": 1,
+      "description": "Workspace font stack.",
+      "scopes": [
+        "workspace",
+        "plugin-page"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css",
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-ai-accent",
+      "group": "internal",
+      "stability": "internal",
+      "since": 1,
+      "description": "Accent of AI-flavoured UI inside core; internal and slated for removal.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-ai-accent-strong",
+      "group": "internal",
+      "stability": "internal",
+      "since": 1,
+      "description": "Stronger AI accent; internal.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-ai-accent-soft",
+      "group": "internal",
+      "stability": "internal",
+      "since": 1,
+      "description": "Soft AI accent background; internal.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-label-0",
+      "group": "internal",
+      "stability": "internal",
+      "since": 1,
+      "description": "Mail label palette colour 0; assigned by label index, not a theming surface.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-label-1",
+      "group": "internal",
+      "stability": "internal",
+      "since": 1,
+      "description": "Mail label palette colour 1; assigned by label index, not a theming surface.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-label-2",
+      "group": "internal",
+      "stability": "internal",
+      "since": 1,
+      "description": "Mail label palette colour 2; assigned by label index, not a theming surface.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-label-3",
+      "group": "internal",
+      "stability": "internal",
+      "since": 1,
+      "description": "Mail label palette colour 3; assigned by label index, not a theming surface.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-label-4",
+      "group": "internal",
+      "stability": "internal",
+      "since": 1,
+      "description": "Mail label palette colour 4; assigned by label index, not a theming surface.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-label-5",
+      "group": "internal",
+      "stability": "internal",
+      "since": 1,
+      "description": "Mail label palette colour 5; assigned by label index, not a theming surface.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-label-6",
+      "group": "internal",
+      "stability": "internal",
+      "since": 1,
+      "description": "Mail label palette colour 6; assigned by label index, not a theming surface.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-label-7",
+      "group": "internal",
+      "stability": "internal",
+      "since": 1,
+      "description": "Mail label palette colour 7; assigned by label index, not a theming surface.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-label-bg-0",
+      "group": "internal",
+      "stability": "internal",
+      "since": 1,
+      "description": "Mail label palette background 0; assigned by label index, not a theming surface.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-label-bg-1",
+      "group": "internal",
+      "stability": "internal",
+      "since": 1,
+      "description": "Mail label palette background 1; assigned by label index, not a theming surface.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-label-bg-2",
+      "group": "internal",
+      "stability": "internal",
+      "since": 1,
+      "description": "Mail label palette background 2; assigned by label index, not a theming surface.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-label-bg-3",
+      "group": "internal",
+      "stability": "internal",
+      "since": 1,
+      "description": "Mail label palette background 3; assigned by label index, not a theming surface.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-label-bg-4",
+      "group": "internal",
+      "stability": "internal",
+      "since": 1,
+      "description": "Mail label palette background 4; assigned by label index, not a theming surface.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-label-bg-5",
+      "group": "internal",
+      "stability": "internal",
+      "since": 1,
+      "description": "Mail label palette background 5; assigned by label index, not a theming surface.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-label-bg-6",
+      "group": "internal",
+      "stability": "internal",
+      "since": 1,
+      "description": "Mail label palette background 6; assigned by label index, not a theming surface.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-label-bg-7",
+      "group": "internal",
+      "stability": "internal",
+      "since": 1,
+      "description": "Mail label palette background 7; assigned by label index, not a theming surface.",
+      "scopes": [
+        "workspace"
+      ],
+      "definedIn": [
+        "web/src/features/webmail-next/theme-default.css"
+      ]
+    },
+    {
+      "name": "--um-bg",
+      "group": "plugin-page",
+      "stability": "stable",
+      "since": 1,
+      "description": "Page background of a plugin page (iframe).",
+      "scopes": [
+        "plugin-page"
+      ],
+      "definedIn": [
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-fg",
+      "group": "plugin-page",
+      "stability": "stable",
+      "since": 1,
+      "description": "Primary text colour of a plugin page.",
+      "scopes": [
+        "plugin-page"
+      ],
+      "definedIn": [
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-muted-fg",
+      "group": "plugin-page",
+      "stability": "stable",
+      "since": 1,
+      "description": "Secondary/muted text colour of a plugin page.",
+      "scopes": [
+        "plugin-page"
+      ],
+      "definedIn": [
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-primary",
+      "group": "plugin-page",
+      "stability": "stable",
+      "since": 1,
+      "description": "Primary accent of a plugin page (buttons, links, active tab).",
+      "scopes": [
+        "plugin-page"
+      ],
+      "definedIn": [
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-primary-fg",
+      "group": "plugin-page",
+      "stability": "stable",
+      "since": 1,
+      "description": "Text on --um-primary.",
+      "scopes": [
+        "plugin-page"
+      ],
+      "definedIn": [
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-secondary",
+      "group": "plugin-page",
+      "stability": "stable",
+      "since": 1,
+      "description": "Secondary button / chip background of a plugin page.",
+      "scopes": [
+        "plugin-page"
+      ],
+      "definedIn": [
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-secondary-fg",
+      "group": "plugin-page",
+      "stability": "stable",
+      "since": 1,
+      "description": "Text on --um-secondary.",
+      "scopes": [
+        "plugin-page"
+      ],
+      "definedIn": [
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-danger",
+      "group": "plugin-page",
+      "stability": "stable",
+      "since": 1,
+      "description": "Danger accent of a plugin page.",
+      "scopes": [
+        "plugin-page"
+      ],
+      "definedIn": [
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-danger-fg",
+      "group": "plugin-page",
+      "stability": "stable",
+      "since": 1,
+      "description": "Text on --um-danger.",
+      "scopes": [
+        "plugin-page"
+      ],
+      "definedIn": [
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-ring",
+      "group": "plugin-page",
+      "stability": "stable",
+      "since": 1,
+      "description": "Focus ring colour of a plugin page.",
+      "scopes": [
+        "plugin-page"
+      ],
+      "definedIn": [
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-radius",
+      "group": "plugin-page",
+      "stability": "stable",
+      "since": 1,
+      "description": "Base corner radius of a plugin page.",
+      "scopes": [
+        "plugin-page"
+      ],
+      "definedIn": [
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-shadow-sm",
+      "group": "plugin-page",
+      "stability": "stable",
+      "since": 1,
+      "description": "Small elevation shadow of plugin-page cards.",
+      "scopes": [
+        "plugin-page"
+      ],
+      "definedIn": [
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-shadow-md",
+      "group": "plugin-page",
+      "stability": "stable",
+      "since": 1,
+      "description": "Medium elevation shadow of plugin pages.",
+      "scopes": [
+        "plugin-page"
+      ],
+      "definedIn": [
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-glass-surface",
+      "group": "plugin-page",
+      "stability": "stable",
+      "since": 1,
+      "description": "Card background of plugin pages (frosted-glass hook; defaults to --um-surface).",
+      "scopes": [
+        "plugin-page"
+      ],
+      "definedIn": [
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-glass-blur",
+      "group": "plugin-page",
+      "stability": "stable",
+      "since": 1,
+      "description": "Backdrop blur radius of plugin-page cards (defaults to 0px).",
+      "scopes": [
+        "plugin-page"
+      ],
+      "definedIn": [
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-font-sans",
+      "group": "plugin-page",
+      "stability": "stable",
+      "since": 1,
+      "description": "Sans-serif font stack of a plugin page.",
+      "scopes": [
+        "plugin-page"
+      ],
+      "definedIn": [
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    },
+    {
+      "name": "--um-font-mono",
+      "group": "plugin-page",
+      "stability": "stable",
+      "since": 1,
+      "description": "Monospace font stack of a plugin page.",
+      "scopes": [
+        "plugin-page"
+      ],
+      "definedIn": [
+        "internal/api/handlers/plugin_sdk_assets.go"
+      ]
+    }
+  ],
+  "reservedPrefixes": [
+    {
+      "prefix": "--um-ext-",
+      "description": "Extension-owned namespace. Extensions may define and use any --um-ext-* variable; core never reads or defines them."
+    }
+  ],
+  "regions": [
+    {
+      "name": "workspace.shell.nav",
+      "stability": "stable",
+      "since": 1,
+      "description": "Workspace navigation rail items."
+    },
+    {
+      "name": "workspace.shell.sidebar.footer",
+      "stability": "stable",
+      "since": 1,
+      "description": "Footer of the workspace sidebar."
+    },
+    {
+      "name": "workspace.shell.header.actions",
+      "stability": "stable",
+      "since": 1,
+      "description": "Actions in the workspace header."
+    },
+    {
+      "name": "workspace.home.widgets",
+      "stability": "stable",
+      "since": 1,
+      "description": "Widgets on the workspace home page."
+    },
+    {
+      "name": "workspace.command.actions",
+      "stability": "stable",
+      "since": 1,
+      "description": "Actions in the command palette."
+    },
+    {
+      "name": "workspace.settings.tabs",
+      "stability": "stable",
+      "since": 1,
+      "description": "Plugin tabs of the workspace settings page (context: activeTab, pluginId)."
+    },
+    {
+      "name": "workspace.app.<plugin_id>",
+      "stability": "stable",
+      "since": 1,
+      "description": "Full-page app surface of one plugin; only that plugin's namespace renders here."
+    },
+    {
+      "name": "workspace.mail.top.nav",
+      "stability": "stable",
+      "since": 1,
+      "description": "Top section of the mail navigation rail."
+    },
+    {
+      "name": "workspace.mail.accounts.nav",
+      "stability": "stable",
+      "since": 1,
+      "description": "Accounts section of the mail navigation rail."
+    },
+    {
+      "name": "workspace.mail.list.toolbar",
+      "stability": "stable",
+      "since": 1,
+      "description": "Toolbar above the message list."
+    },
+    {
+      "name": "workspace.mail.reading.sidebar",
+      "stability": "stable",
+      "since": 1,
+      "description": "Side panel next to the reading pane."
+    },
+    {
+      "name": "workspace.mail.message.banner",
+      "stability": "stable",
+      "since": 1,
+      "description": "Banner area above a message body."
+    },
+    {
+      "name": "workspace.mail.message.toolbar",
+      "stability": "stable",
+      "since": 1,
+      "description": "Message action toolbar in the reading pane."
+    },
+    {
+      "name": "workspace.mail.compose.toolbar",
+      "stability": "stable",
+      "since": 1,
+      "description": "Compose window toolbar."
+    },
+    {
+      "name": "workspace.contacts.detail.sections",
+      "stability": "stable",
+      "since": 1,
+      "description": "Extra sections in the contact detail pane."
+    },
+    {
+      "name": "workspace.calendar.sidebar",
+      "stability": "stable",
+      "since": 1,
+      "description": "Calendar sidebar."
+    },
+    {
+      "name": "workspace.calendar.event.actions",
+      "stability": "stable",
+      "since": 1,
+      "description": "Actions of the calendar event preview."
+    },
+    {
+      "name": "workspace.notes.editor.toolbar",
+      "stability": "stable",
+      "since": 1,
+      "description": "Notes editor toolbar."
+    },
+    {
+      "name": "workspace.notes.editor.sidebar",
+      "stability": "stable",
+      "since": 1,
+      "description": "Notes editor side panel."
+    },
+    {
+      "name": "workspace.tasks.item.actions",
+      "stability": "stable",
+      "since": 1,
+      "description": "Actions of a task item."
+    }
+  ],
+  "regionPatterns": [
+    {
+      "pattern": "theme.<theme_id>.<area>",
+      "description": "Theme-owned regions; must be declared in the theme manifest `regions[]`."
+    }
+  ],
+  "definitionSources": [
+    {
+      "path": "web/src/features/webmail-next/theme-default.css",
+      "scope": "workspace",
+      "description": "Default theme tokens of the workspace document."
+    },
+    {
+      "path": "internal/api/handlers/plugin_sdk_assets.go",
+      "scope": "plugin-page",
+      "description": "Base stylesheet and bridge injected into every plugin iframe page (/_plugin-sdk)."
+    },
+    {
+      "path": "web/src/features/workspace/apps/workspace-app-frame.tsx",
+      "scope": "plugin-page",
+      "description": "Bridge that forwards a fixed set of workspace tokens to plugin iframes."
+    },
+    {
+      "path": "internal/services/integration/theme/tokens.go",
+      "scope": "theme-tokens",
+      "description": "Server-side token allow-list: names must match tokenNamePattern."
+    },
+    {
+      "path": "internal/services/integration/theme/builtin/**",
+      "scope": "theme-tokens",
+      "description": "Built-in theme assets (currently preview only; no variable definitions)."
+    }
+  ],
+  "tokenNamePattern": "^--(um|brand)-[a-z0-9-]+$",
+  "scopes": [
+    {
+      "name": "workspace",
+      "description": "The main workspace document: core UI, ESM plugins and themes."
+    },
+    {
+      "name": "plugin-page",
+      "description": "Plugin pages rendered in an iframe that loads the plugin SDK base stylesheet. The main-document variables are NOT inherited; only the ones marked plugin-page exist there."
+    }
+  ]
+}

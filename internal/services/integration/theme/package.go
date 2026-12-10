@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io"
 	"path"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,7 +37,7 @@ var (
 	ErrPackageSignatureInvalid = errors.New("theme: package signature verification failed")
 	ErrPackageUnsigned         = errors.New("theme: package is unsigned")
 	ErrUntrustedPublisher      = errors.New("theme: untrusted publisher")
-	ErrSkinScriptForbidden     = fmt.Errorf("%w: skin themes forbid JavaScript, WASM, and <script> content", ErrInvalidPackage)
+	ErrSkinScriptForbidden     = fmt.Errorf("%w: theme assets forbid JavaScript, WASM, and <script> content", ErrInvalidPackage)
 )
 
 var allowedSkinAssetExts = map[string]struct{}{
@@ -62,7 +61,7 @@ type ThemeArchive struct { //nolint:revive // public API type name specified by 
 	Manifest    ThemeManifest
 	ManifestRaw []byte
 	AssetFiles  map[string][]byte // relative paths under assets/ (e.g. "theme.css", "fonts/inter.woff2")
-	DistFiles   map[string][]byte // legacy relative paths under dist/ (e.g. "theme.css")
+	DistFiles   map[string][]byte // relative paths under dist/ (e.g. "index.mjs")
 	I18nFiles   map[string][]byte // relative paths under i18n/ (e.g. "en.json", "zh-CN.json")
 	TokensJSON  []byte
 	PreviewPNG  []byte
@@ -93,6 +92,7 @@ func PackThemeArchive(pkg ThemeArchive, privKey ed25519.PrivateKey) (archiveByte
 	if err != nil {
 		return nil, "", "", fmt.Errorf("%w: %w", ErrInvalidPackage, err)
 	}
+	themeID := parsedManifest.ID
 
 	entries := make(map[string][]byte, 3+len(pkg.AssetFiles)+len(pkg.DistFiles)+len(pkg.I18nFiles))
 	entries["manifest.json"] = manifestRaw
@@ -104,6 +104,9 @@ func PackThemeArchive(pkg ThemeArchive, privKey ed25519.PrivateKey) (archiveByte
 		entries["tokens.json"] = pkg.TokensJSON
 	}
 	if len(pkg.PreviewPNG) > 0 {
+		if err := validateAssetMagic("preview.png", ".png", pkg.PreviewPNG); err != nil {
+			return nil, "", "", err
+		}
 		entries["preview.png"] = pkg.PreviewPNG
 	}
 
@@ -112,7 +115,7 @@ func PackThemeArchive(pkg ThemeArchive, privKey ed25519.PrivateKey) (archiveByte
 		if err != nil {
 			return nil, "", "", fmt.Errorf("%w: assets path %q: %w", ErrInvalidPackage, rel, err)
 		}
-		if err := validateThemeAssetFile("assets/"+cleanRel, data); err != nil {
+		if err := validateThemeAssetFileFor(themeID, "assets/"+cleanRel, data); err != nil {
 			return nil, "", "", err
 		}
 		entries["assets/"+cleanRel] = data
@@ -123,7 +126,7 @@ func PackThemeArchive(pkg ThemeArchive, privKey ed25519.PrivateKey) (archiveByte
 		if err != nil {
 			return nil, "", "", fmt.Errorf("%w: dist path %q: %w", ErrInvalidPackage, rel, err)
 		}
-		if err := validateThemeDistFile(parsedManifest.SchemaVersion, "dist/"+cleanRel, data); err != nil {
+		if err := validateThemeDistFileFor(themeID, "dist/"+cleanRel, data); err != nil {
 			return nil, "", "", err
 		}
 		entries["dist/"+cleanRel] = data
@@ -138,6 +141,10 @@ func PackThemeArchive(pkg ThemeArchive, privKey ed25519.PrivateKey) (archiveByte
 			return nil, "", "", fmt.Errorf("%w: i18n file %q must end with .json", ErrInvalidPackage, rel)
 		}
 		entries["i18n/"+cleanRel] = data
+	}
+
+	if len(entries) > maxArchiveFiles {
+		return nil, "", "", fmt.Errorf("%w: package has more than %d files", ErrInvalidPackage, maxArchiveFiles)
 	}
 
 	digest = computeCanonicalDigest(entries)
@@ -202,6 +209,7 @@ func UnpackThemeArchive(raw []byte) (ThemeArchive, error) {
 	tr := tar.NewReader(gr)
 	entries := make(map[string][]byte)
 	var totalBytes int64
+	fileCount := 0
 
 	for {
 		hdr, err := tr.Next()
@@ -217,6 +225,10 @@ func UnpackThemeArchive(raw []byte) (ThemeArchive, error) {
 		if hdr.Typeflag != tar.TypeReg {
 			return ThemeArchive{}, fmt.Errorf("%w: unsupported tar entry type for %q", ErrInvalidPackage, hdr.Name)
 		}
+		fileCount++
+		if fileCount > maxArchiveFiles {
+			return ThemeArchive{}, fmt.Errorf("%w: archive has more than %d files", ErrInvalidPackage, maxArchiveFiles)
+		}
 
 		cleanName, err := sanitizeArchiveRelPath(strings.TrimPrefix(hdr.Name, "./"))
 		if err != nil {
@@ -231,6 +243,9 @@ func UnpackThemeArchive(raw []byte) (ThemeArchive, error) {
 		totalBytes += hdr.Size
 		if totalBytes > maxArchiveTotalBytes {
 			return ThemeArchive{}, fmt.Errorf("%w: archive exceeds max uncompressed size", ErrInvalidPackage)
+		}
+		if err := checkArchiveRatio(len(raw), totalBytes); err != nil {
+			return ThemeArchive{}, err
 		}
 
 		data, err := io.ReadAll(io.LimitReader(tr, maxArchiveEntryBytes+1))
@@ -268,6 +283,12 @@ func UnpackThemeArchive(raw []byte) (ThemeArchive, error) {
 		}
 	}
 
+	if preview, hasPreview := entries["preview.png"]; hasPreview {
+		if err := validateAssetMagic("preview.png", ".png", preview); err != nil {
+			return ThemeArchive{}, err
+		}
+	}
+
 	var sig string
 	if sigRaw, hasSig := entries["signature"]; hasSig {
 		sig = strings.TrimSpace(string(sigRaw))
@@ -281,13 +302,13 @@ func UnpackThemeArchive(raw []byte) (ThemeArchive, error) {
 		switch {
 		case strings.HasPrefix(k, "assets/"):
 			rel := strings.TrimPrefix(k, "assets/")
-			if err := validateThemeAssetFile(k, v); err != nil {
+			if err := validateThemeAssetFileFor(manifest.ID, k, v); err != nil {
 				return ThemeArchive{}, err
 			}
 			assetFiles[rel] = v
 		case strings.HasPrefix(k, "dist/"):
 			rel := strings.TrimPrefix(k, "dist/")
-			if err := validateThemeDistFile(manifest.SchemaVersion, k, v); err != nil {
+			if err := validateThemeDistFileFor(manifest.ID, k, v); err != nil {
 				return ThemeArchive{}, err
 			}
 			distFiles[rel] = v
@@ -339,61 +360,23 @@ func validateTokensJSON(raw []byte) error {
 	return err
 }
 
-func validateSkinDistFile(rel string, data []byte) error {
-	return validateThemeAssetFile(rel, data)
-}
-
-func validateThemeDistFile(schemaVersion int, archivePath string, data []byte) error {
+func validateThemeDistFileFor(themeID, archivePath string, data []byte) error {
 	ext := strings.ToLower(path.Ext(archivePath))
-	if schemaVersion >= 2 && ext == ".mjs" {
-		if bytes.Contains(bytes.ToLower(data), []byte("<script")) {
-			return fmt.Errorf("%w: <script> tag found in %q", ErrSkinScriptForbidden, archivePath)
-		}
-		return nil
+	if ext == ".mjs" {
+		return validateModuleSource(archivePath, data)
 	}
-	return validateThemeAssetFile(archivePath, data)
+	return validateThemeAssetFileFor(themeID, archivePath, data)
 }
 
-var (
-	cssURLPattern     = regexp.MustCompile(`(?is)url\(\s*([^)]*?)\s*\)`)
-	cssSafeDataPrefix = regexp.MustCompile(`(?i)^data:(?:font/(?:woff|woff2|ttf|otf)|application/(?:font-woff|font-woff2|x-font-ttf|vnd\.ms-fontobject)|image/(?:png|jpe?g|webp|gif|avif|x-icon));`)
-)
-
-// SanitizeThemeCSS rejects @import, expression(), and external or unsafe url(...) in theme stylesheets.
-func SanitizeThemeCSS(data []byte) error {
-	lower := bytes.ToLower(data)
-	if bytes.Contains(lower, []byte("@import")) {
-		return fmt.Errorf("%w: @import is forbidden in theme CSS", ErrSkinScriptForbidden)
-	}
-	if bytes.Contains(lower, []byte("expression(")) {
-		return fmt.Errorf("%w: expression() is forbidden in theme CSS", ErrSkinScriptForbidden)
-	}
-	if bytes.Contains(lower, []byte("image-set(")) && (bytes.Contains(lower, []byte("http://")) || bytes.Contains(lower, []byte("https://")) || bytes.Contains(lower, []byte("//"))) {
-		return fmt.Errorf("%w: external image-set() is forbidden in theme CSS", ErrSkinScriptForbidden)
-	}
-	for _, match := range cssURLPattern.FindAllSubmatch(data, -1) {
-		if len(match) < 2 {
-			continue
-		}
-		target := strings.TrimSpace(strings.Trim(strings.TrimSpace(string(match[1])), "'\""))
-		if target == "" || strings.HasPrefix(target, "#") {
-			continue
-		}
-		lowerTarget := strings.ToLower(target)
-		if strings.HasPrefix(lowerTarget, "http://") ||
-			strings.HasPrefix(lowerTarget, "https://") ||
-			strings.HasPrefix(lowerTarget, "//") ||
-			strings.HasPrefix(lowerTarget, "javascript:") {
-			return fmt.Errorf("%w: external or unsafe url(%q) is forbidden in theme CSS", ErrSkinScriptForbidden, target)
-		}
-		if strings.HasPrefix(lowerTarget, "data:") && !cssSafeDataPrefix.MatchString(target) {
-			return fmt.Errorf("%w: unsafe data url() is forbidden in theme CSS", ErrSkinScriptForbidden)
-		}
-	}
-	return nil
-}
-
+// validateThemeAssetFile validates an asset without a theme identity (no
+// global-name namespace enforcement for stylesheets).
 func validateThemeAssetFile(archivePath string, data []byte) error {
+	return validateThemeAssetFileFor("", archivePath, data)
+}
+
+// validateThemeAssetFileFor validates a theme asset; stylesheets must also keep
+// their @keyframes/@font-face names inside the namespace of theme themeID.
+func validateThemeAssetFileFor(themeID, archivePath string, data []byte) error {
 	ext := strings.ToLower(path.Ext(archivePath))
 	switch ext {
 	case ".js", ".mjs", ".cjs", ".wasm", ".svg", ".html", ".htm":
@@ -402,13 +385,16 @@ func validateThemeAssetFile(archivePath string, data []byte) error {
 	if bytes.Contains(bytes.ToLower(data), []byte("<script")) {
 		return fmt.Errorf("%w: <script> tag found in %q", ErrSkinScriptForbidden, archivePath)
 	}
-	if ext == ".css" {
-		if err := SanitizeThemeCSS(data); err != nil {
-			return err
-		}
-	}
 	if _, ok := allowedSkinAssetExts[ext]; !ok {
 		return fmt.Errorf("%w: theme asset %q has disallowed extension %q (only CSS/image/font assets allowed)", ErrInvalidPackage, archivePath, ext)
+	}
+	if err := validateAssetMagic(archivePath, ext, data); err != nil {
+		return err
+	}
+	if ext == ".css" {
+		if err := SanitizeThemeCSSForTheme(data, themeID); err != nil {
+			return err
+		}
 	}
 	return nil
 }

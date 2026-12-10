@@ -48,22 +48,9 @@ type customSiteQuerier interface {
 	PlatformListCaddySiteRoutesBySite(context.Context, int64) ([]store.PlatformListCaddySiteRoutesBySiteRow, error)
 }
 
-type pluginRouteQuerier interface {
-	ListEnabledPluginRoutes(context.Context) ([]nginx.PluginRoute, error)
-}
-
 // LoadCustomSites loads all enabled or maintenance-mode Caddy custom sites under platform scope.
 func LoadCustomSites(ctx context.Context, q StoreQuerier) ([]nginx.CustomSiteConfig, error) {
 	return loadCustomSites(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}), q)
-}
-
-// LoadPluginRoutes loads all routes declared by enabled, operator-approved plugins under platform scope.
-func LoadPluginRoutes(ctx context.Context, q StoreQuerier) ([]nginx.PluginRoute, error) {
-	prq, ok := q.(pluginRouteQuerier)
-	if !ok {
-		return nil, nil
-	}
-	return prq.ListEnabledPluginRoutes(isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform}))
 }
 
 func loadCustomSites(ctx context.Context, q StoreQuerier) ([]nginx.CustomSiteConfig, error) {
@@ -458,11 +445,6 @@ func AssembleConfigContext(ctx context.Context, cfg *config.Config, q StoreQueri
 		return nil, err
 	} else if len(customSites) > 0 {
 		result.NginxSnap.CustomSites = customSites
-	}
-	if pluginRoutes, err := LoadPluginRoutes(ctx, q); err != nil {
-		return nil, err
-	} else if len(pluginRoutes) > 0 {
-		result.NginxSnap.PluginRoutes = pluginRoutes
 	}
 	if err := reserveZoneSerials(ctx, q, result.NSDNode, &result.NSDSnap); err != nil {
 		return nil, err

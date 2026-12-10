@@ -1,0 +1,101 @@
+# Dynamic i18n key allowlist.
+#
+# i18ncheck fails on catalog keys that no non-test source file references.
+# A few keys are assembled at runtime (for example t(`status.${state}`)) so the
+# full key never appears in the source. Declare those here, with the code that
+# builds them, so the guard still protects everything else.
+#
+# Syntax (one entry per line, "#" starts a comment):
+#   exact.key           key chosen from a closed set of values
+#   prefix.*            every key below the prefix is chosen at runtime
+#   prefix.* @code      like prefix.*, but the suffix must also appear as a
+#                       token in the source (API error codes)
+#
+# i18ncheck also fails on entries that cover no key, so remove an entry when
+# the code that built the key is gone.
+
+# --- API error codes: t(`error.${err.code}`) in the web client, and the codes
+# --- are emitted by the Go handlers. A code that no source mentions can never
+# --- reach the client, so its message is dead.
+error.* @code
+
+# --- Theme mode toggle: t(`appearance.${mode}`) with mode in light|dark|system
+# (web/src/components/quick-theme-locale-controls.tsx, workspace-shell.tsx).
+appearance.light
+appearance.dark
+appearance.system
+
+# --- Admin console
+admins.perm_group_*          # admin-editor-drawer.tsx
+admins.preset_*              # admins-page.tsx, account-menu.tsx
+alias.kind.*                 # alias-list-page.tsx
+brand.host.phase_*           # brand-host-lifecycle.tsx
+console.ops.agent_*          # dashboard-page.tsx
+dashboard.backup_status.*    # dashboard-page.tsx
+delivery.status_*            # delivery-page.tsx
+delivery.window_*            # delivery-page.tsx
+monitoring.*                 # monitoring-access.tsx
+status.*                     # t(`status.${row.status}`) in several list pages
+support.announcement.*       # system-page.tsx
+support.help.*               # internal/api/handlers/support.go builds title_key/body_key
+
+# --- Platform administration
+platform_backup_offsite.credentials.summary.*  # backup-offsite-admin.tsx
+platform_backup_offsite.field.endpoint_*       # backup-offsite-admin.tsx (endpoint_${protocol}_hint)
+
+# --- Domains, DNS and transport
+domain.authority.*           # domain-authority-panel.tsx
+domain.health.*              # domain-list-page.tsx, caddy-sites-panel.tsx
+domain.lifecycle.*           # domain-list-page.tsx, domain-detail-page.tsx
+domain.onboarding_error.*    # features/domains/types.ts
+domain.setup_mode.*          # domain-detail-page.tsx
+page.dns.change.*            # domain-dns-panel.tsx
+page.dns.intent.*            # domain-dns-panel.tsx
+page.dns.intent_desc.*       # domain-dns-panel.tsx
+page.dns.kind.*              # domain-dns-panel.tsx
+page.dns.provider.*          # domain-dns-panel.tsx, platform-dns-credentials-dialog.tsx
+page.dns.provision.*         # domain-detail-page.tsx
+page.dns.state.*             # domain-dns-panel.tsx, quick-dns-sync-dialog.tsx
+page.dns.step.*              # domain-dns-panel.tsx
+transport.check_*            # domain-transport-panel.tsx
+transport.observation_*      # domain-transport-panel.tsx
+
+# --- Notifications and audit
+notify.admin.*               # notification-admin.tsx
+notify.alert.*               # notification-admin.tsx
+notify.alert_state.*         # notification-admin.tsx
+notify.channel.*             # notifications-page.tsx
+notify.state.*               # notifications-page.tsx
+notification.*               # SQL builds the key: 'notification.'||kind (migrations, internal/store queries)
+page.audit.filter_*          # audit-page.tsx
+page.audit.outcome_*         # audit-page.tsx
+
+# --- Open platform and plugin management
+page.open_platform.plugins.diff_*                 # plugins-section.tsx re-approval dialog
+page.open_platform.plugins.runtime_status_*       # plugins-section.tsx
+page.open_platform.plugins.visibility_mode.*      # plugin-visibility-panel.tsx
+page.open_platform.plugins.visibility_mode_hint.* # plugin-visibility-panel.tsx
+page.open_platform.status.*                       # credentials-section.tsx, personal-tokens-section.tsx
+page.plugins.source.*        # features/plugins/types.ts
+page.plugins.status_*        # plugins-installed-page.tsx, plugin-detail-page.tsx
+
+# --- Webmail
+page.webmail.auth_reason_*                # mailbox-security-details.tsx
+page.webmail.connected_apps.policy_*      # mailbox-connected-apps-section.tsx
+page.webmail.draft_*                      # mailbox-compose-dialog.tsx
+page.webmail.security_indicator_*         # mailbox-security-details.tsx
+page.webmail.security_risk_*              # mailbox-security-details.tsx
+webmail_next.scheduled_status_*           # webmail-next-workbench.tsx
+webmail_next.snooze_status_*              # webmail-next-workbench.tsx
+webmail_next.sort_*                       # webmail-message-list.tsx
+
+# --- Workspace
+workspace.notes.visibility.* # notes-page.tsx
+workspace.tasks.priority.*   # tasks-page.tsx, workspace-home-page.tsx
+workspace.tasks.scope.*      # tasks-page.tsx
+workspace.tasks.status.*     # tasks-page.tsx
+
+# --- Catalog fixtures
+# internal/i18n/i18n_test.go (TestLookupInterpolatesParameters) interpolates this
+# live message. Drop the entry when that test uses a fixture catalog instead.
+mailbox.quota_exceeded

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
+
+	"github.com/bushixiucai/urmail/internal/platform/hookapproval"
 )
 
 const (
@@ -141,13 +143,41 @@ func (m *HostManager) ExecuteHookPipeline(ctx context.Context, stage string, req
 
 	seenTags := make(map[string]struct{})
 
+	guard := m.guard()
+
 	for _, cand := range candidates {
 		if pipelineCtx.Err() != nil {
+			// The shared pipeline budget (or the caller) ended before this
+			// plugin got to run. The plugin is healthy as far as we know, so it
+			// is neither blamed nor reported as degraded.
+			m.logger.Warn("hook pipeline budget exhausted before plugin ran",
+				"stage", stage,
+				"plugin_id", cand.pluginID,
+				"security_critical", cand.hook.SecurityCritical,
+			)
 			if isFailClosed(cand.hook) {
 				return failClosedResponse(stage, resp)
 			}
-			resp.DegradedPlugins = append(resp.DegradedPlugins, cand.pluginID)
 			continue
+		}
+
+		key := hookKey{pluginID: cand.pluginID, stage: stage}
+		// An approved security_critical hook on an SMTP ingestion stage holds an
+		// interception right explicitly granted by an administrator (for example
+		// an anti-spam filter). A reject flood is exactly what it exists for, so
+		// the reject-rate breaker must never bypass it. auth.* / console.* /
+		// login.* stages stay protected so a hook can never lock people out.
+		exempt := breakerExempt(stage, cand.hook)
+		if exempt {
+			// no breaker accounting or bypass for this hook
+		} else if bypassed, recovered := guard.checkBypass(key); bypassed {
+			hookGuardBypassed.WithLabelValues(cand.pluginID, stage).Inc()
+			continue
+		} else if recovered {
+			m.logger.Info("hook reject-rate breaker closed; plugin hook active again",
+				"stage", stage,
+				"plugin_id", cand.pluginID,
+			)
 		}
 
 		callTimeout := resolveHookTimeout(cand.hook)
@@ -156,26 +186,88 @@ func (m *HostManager) ExecuteHookPipeline(ctx context.Context, stage string, req
 			hookResp plugingo.HookResponse
 			err      error
 		)
+		// An approved security_critical fail-closed hook is always attempted:
+		// a failure is answered fail-closed for that one message, but it must
+		// not open a stage-level backoff window during which every message
+		// (including benign ones) is deferred because of one poison message.
+		hookCtx := candidateCallContext(pipelineCtx, cand.hook)
 		if invoker != nil {
-			callCtx, cancelCall := context.WithTimeout(pipelineCtx, callTimeout)
+			callCtx, cancelCall := context.WithTimeout(hookCtx, callTimeout)
 			hookResp, err = invoker(callCtx, cand.rt, req, callTimeout)
 			cancelCall()
 		} else {
-			hookResp, err = invokeWasmHook(pipelineCtx, cand.rt, req, callTimeout)
+			hookResp, err = invokeWasmHook(hookCtx, cand.rt, req, callTimeout)
 		}
 
 		if err != nil {
-			m.logger.Warn("hook invocation failed",
-				"stage", stage,
-				"plugin_id", cand.pluginID,
-				"security_critical", cand.hook.SecurityCritical,
-				"fail_policy", cand.hook.FailPolicy,
-				"error", err,
-			)
+			if pipelineCtx.Err() != nil {
+				// The pipeline budget ran out (or the caller went away) while
+				// this plugin was running. rt.Call does not charge such
+				// failures to the plugin, and neither do we.
+				m.logger.Warn("hook aborted by pipeline budget or caller cancellation",
+					"stage", stage,
+					"plugin_id", cand.pluginID,
+					"security_critical", cand.hook.SecurityCritical,
+					"error", err,
+				)
+			} else {
+				if !exempt {
+					guard.record(key, false)
+				}
+				m.logger.Warn("hook invocation failed",
+					"stage", stage,
+					"plugin_id", cand.pluginID,
+					"security_critical", cand.hook.SecurityCritical,
+					"fail_policy", cand.hook.FailPolicy,
+					"error", err,
+				)
+			}
 			if isFailClosed(cand.hook) {
 				return failClosedResponse(stage, resp)
 			}
-			resp.DegradedPlugins = append(resp.DegradedPlugins, cand.pluginID)
+			if pipelineCtx.Err() == nil {
+				resp.DegradedPlugins = append(resp.DegradedPlugins, cand.pluginID)
+			}
+			continue
+		}
+
+		terminal := isTerminalHookAction(hookResp.Action)
+		tripped := false
+		if !exempt {
+			tripped = guard.record(key, terminal)
+		}
+		if tripped {
+			hookGuardTrips.WithLabelValues(cand.pluginID, stage).Inc()
+			m.logger.Warn("hook reject-rate breaker tripped; bypassing plugin hook",
+				"audit", true,
+				"stage", stage,
+				"plugin_id", cand.pluginID,
+				"bypass_for", rateBypassFor.String(),
+				"window", rateWindow.String(),
+			)
+		}
+
+		// Terminal actions (reject/defer/deny/require_challenge/quarantine) are
+		// only honored for approved security_critical hooks (decision D5). A
+		// hook that asks for one without holding that right is downgraded to a
+		// plain allow, and its WHOLE response is discarded (headers, tags,
+		// folder): an unapproved plugin must not be able to alter the message
+		// through the very response whose decision was refused.
+		if terminal && !cand.hook.canTerminate() {
+			if !tripped {
+				hookTerminalDowngraded.WithLabelValues(cand.pluginID, stage, hookResp.Action).Inc()
+				m.logger.Warn("terminal hook action downgraded to allow and its side effects discarded: hook is not approved security_critical",
+					"audit", true,
+					"stage", stage,
+					"plugin_id", cand.pluginID,
+					"action", hookResp.Action,
+					"security_critical", cand.hook.SecurityCritical,
+					"approved", cand.hook.Approved,
+					"discarded_headers", len(hookResp.Headers)+len(hookResp.SetHeaders),
+					"discarded_tags", len(hookResp.Tags),
+					"discarded_folder", hookResp.Folder != "",
+				)
+			}
 			continue
 		}
 
@@ -200,13 +292,17 @@ func (m *HostManager) ExecuteHookPipeline(ctx context.Context, stage string, req
 			resp.Folder = hookResp.Folder
 		}
 
-		if isTerminalHookAction(hookResp.Action) {
-			resp.Action = hookResp.Action
-			resp.Reason = hookResp.Reason
-			resp.ChallengeID = hookResp.ChallengeID
-			resp.ShortCircuitedBy = cand.pluginID
-			return resp
+		// A hook with the terminal right whose reject rate tripped the breaker
+		// keeps its non-terminal outputs but its decision is bypassed.
+		if !terminal || tripped {
+			continue
 		}
+
+		resp.Action = hookResp.Action
+		resp.Reason = hookResp.Reason
+		resp.ChallengeID = hookResp.ChallengeID
+		resp.ShortCircuitedBy = cand.pluginID
+		return resp
 	}
 
 	return resp
@@ -229,7 +325,7 @@ func (m *HostManager) collectHookCandidates(stage, domain string, metadata map[s
 			continue
 		}
 		for _, hook := range rt.spec.ApprovedHooks {
-			if !hook.Enabled || hook.Stage != stage {
+			if !hook.Enabled || !hook.Approved || hook.Stage != stage {
 				continue
 			}
 			candidates = append(candidates, hookCandidate{
@@ -337,7 +433,7 @@ func invokeWasmHook(ctx context.Context, rt *PluginRuntime, req plugingo.HookReq
 	if err != nil {
 		return plugingo.HookResponse{}, err
 	}
-	out, err := rt.Call(WithSyncHookContext(ctx), "on_hook", raw, timeout)
+	out, err := rt.Call(WithFailureScope(WithSyncHookContext(ctx), "hook:"+req.Stage), "on_hook", raw, timeout)
 	if err != nil {
 		return plugingo.HookResponse{}, err
 	}
@@ -377,8 +473,26 @@ func isTerminalHookAction(action string) bool {
 	}
 }
 
+// candidateCallContext derives the context of one hook call. For an approved
+// security_critical fail-closed hook it opts out of failure backoff (see
+// WithoutBackoff); every other hook keeps the normal backoff.
+func candidateCallContext(ctx context.Context, hook ApprovedHookSpec) context.Context {
+	if hook.Approved && isFailClosed(hook) {
+		return WithoutBackoff(ctx)
+	}
+	return ctx
+}
+
 func isFailClosed(hook ApprovedHookSpec) bool {
-	return hook.SecurityCritical && (hook.FailPolicy == "fail-closed" || hook.FailPolicy == "fail_closed")
+	return hook.SecurityCritical && hookapproval.IsFailClosedPolicy(hook.FailPolicy)
+}
+
+// breakerExempt reports whether hook is exempt from the reject-rate breaker:
+// approved security_critical hooks on SMTP ingestion stages (smtp.inbound@1,
+// smtp.submission@1, message.before_store@1). Hooks on any other stage,
+// including auth.*, console.* and login.*, stay subject to the breaker.
+func breakerExempt(stage string, hook ApprovedHookSpec) bool {
+	return isSMTPStage(stage) && hook.canTerminate()
 }
 
 func isSMTPStage(stage string) bool {
@@ -390,6 +504,16 @@ func isSMTPStage(stage string) bool {
 	}
 }
 
+// safeModeResponse is the host's answer while a stage is bypassed because of
+// safe mode: an unacknowledged integration.hook_stage_safe_mode row (any stage)
+// or global recovery mode (`urmailctl safe-mode`, which only bypasses the
+// auth/console/login stages; SMTP stages are never deferred by recovery mode
+// alone). No plugin runs. The semantics are intentionally asymmetric:
+//
+//   - SMTP / storage stages (smtp.inbound@1, smtp.submission@1,
+//     message.before_store@1) answer defer (451): senders retry, no mail is lost.
+//   - every other stage, including auth.*, console.* and login.*, answers
+//     allow so a broken or disabled plugin can never lock users or admins out.
 func safeModeResponse(stage string) plugingo.HookPipelineResponse {
 	if isSMTPStage(stage) {
 		return plugingo.HookPipelineResponse{
@@ -460,7 +584,7 @@ func (m *HostManager) ExecuteFilterPipeline(ctx context.Context, hook string, in
 				res.Reason = "security hook pipeline timeout"
 				return res, nil
 			}
-			res.DegradedPlugins = append(res.DegradedPlugins, cand.pluginID)
+			// Budget exhausted by an earlier plugin: do not blame this one.
 			continue
 		}
 
@@ -476,12 +600,13 @@ func (m *HostManager) ExecuteFilterPipeline(ctx context.Context, hook string, in
 			fRes    plugingo.FilterResult
 			callErr error
 		)
+		hookCtx := candidateCallContext(pipelineCtx, cand.hook)
 		if invoker != nil {
-			callCtx, cancelCall := context.WithTimeout(pipelineCtx, callTimeout)
+			callCtx, cancelCall := context.WithTimeout(hookCtx, callTimeout)
 			fRes, callErr = invoker(callCtx, cand.rt, inv, callTimeout)
 			cancelCall()
 		} else {
-			fRes, callErr = invokeWasmFilter(pipelineCtx, cand.rt, inv, callTimeout)
+			fRes, callErr = invokeWasmFilter(hookCtx, cand.rt, inv, callTimeout)
 		}
 
 		if callErr != nil {
@@ -498,11 +623,25 @@ func (m *HostManager) ExecuteFilterPipeline(ctx context.Context, hook string, in
 				res.Reason = "security hook unavailable"
 				return res, nil
 			}
-			res.DegradedPlugins = append(res.DegradedPlugins, cand.pluginID)
+			if pipelineCtx.Err() == nil {
+				res.DegradedPlugins = append(res.DegradedPlugins, cand.pluginID)
+			}
 			continue
 		}
 
-		if fRes.Cancel && cand.hook.SecurityCritical {
+		if fRes.Cancel {
+			if !cand.hook.canTerminate() {
+				// Same rule as stage hooks: a cancel without the terminal right
+				// is refused and the filter's whole result is discarded.
+				m.logger.Warn("filter cancel downgraded and its value discarded: hook is not approved security_critical",
+					"audit", true,
+					"hook", hook,
+					"plugin_id", cand.pluginID,
+					"security_critical", cand.hook.SecurityCritical,
+					"approved", cand.hook.Approved,
+				)
+				continue
+			}
 			res.Canceled = true
 			res.CanceledBy = cand.pluginID
 			res.Reason = fRes.Reason
@@ -559,7 +698,7 @@ func (m *HostManager) ExecuteHookAction(ctx context.Context, hook string, args a
 				res.Reason = "security hook pipeline timeout"
 				return res, nil
 			}
-			res.DegradedPlugins = append(res.DegradedPlugins, cand.pluginID)
+			// Budget exhausted by an earlier plugin: do not blame this one.
 			continue
 		}
 
@@ -574,12 +713,13 @@ func (m *HostManager) ExecuteHookAction(ctx context.Context, hook string, args a
 			aRes    plugingo.HookActionResult
 			callErr error
 		)
+		hookCtx := candidateCallContext(pipelineCtx, cand.hook)
 		if invoker != nil {
-			callCtx, cancelCall := context.WithTimeout(pipelineCtx, callTimeout)
+			callCtx, cancelCall := context.WithTimeout(hookCtx, callTimeout)
 			aRes, callErr = invoker(callCtx, cand.rt, inv, callTimeout)
 			cancelCall()
 		} else {
-			aRes, callErr = invokeWasmHookAction(pipelineCtx, cand.rt, inv, callTimeout)
+			aRes, callErr = invokeWasmHookAction(hookCtx, cand.rt, inv, callTimeout)
 		}
 
 		if callErr != nil {
@@ -596,7 +736,9 @@ func (m *HostManager) ExecuteHookAction(ctx context.Context, hook string, args a
 				res.Reason = "security hook unavailable"
 				return res, nil
 			}
-			res.DegradedPlugins = append(res.DegradedPlugins, cand.pluginID)
+			if pipelineCtx.Err() == nil {
+				res.DegradedPlugins = append(res.DegradedPlugins, cand.pluginID)
+			}
 			continue
 		}
 
@@ -655,7 +797,7 @@ func (m *HostManager) collectBackendHookCandidates(hookName, kind, domain string
 		matched := false
 		for _, hookList := range [][]ApprovedHookSpec{rt.spec.ApprovedBackendHooks, rt.spec.ApprovedHooks} {
 			for _, h := range hookList {
-				if !h.Enabled || h.Stage != hookName {
+				if !h.Enabled || !h.Approved || h.Stage != hookName {
 					continue
 				}
 				if h.Kind != "" && h.Kind != kind {
@@ -725,7 +867,7 @@ func invokeWasmFilter(ctx context.Context, rt *PluginRuntime, inv plugingo.HookI
 	if err != nil {
 		return plugingo.FilterResult{}, err
 	}
-	out, err := rt.Call(WithSyncHookContext(ctx), "on_filter", raw, timeout)
+	out, err := rt.Call(WithFailureScope(WithSyncHookContext(ctx), "filter:"+inv.Hook), "on_filter", raw, timeout)
 	if err != nil {
 		return plugingo.FilterResult{}, err
 	}
@@ -744,7 +886,7 @@ func invokeWasmHookAction(ctx context.Context, rt *PluginRuntime, inv plugingo.H
 	if err != nil {
 		return plugingo.HookActionResult{}, err
 	}
-	out, err := rt.Call(WithSyncHookContext(ctx), "on_hook_action", raw, timeout)
+	out, err := rt.Call(WithFailureScope(WithSyncHookContext(ctx), "action:"+inv.Hook), "on_hook_action", raw, timeout)
 	if err != nil {
 		return plugingo.HookActionResult{}, err
 	}

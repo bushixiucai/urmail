@@ -1,0 +1,33 @@
+{
+  "name": "@urmail/ui",
+  "version": "0.1.0",
+  "private": false,
+  "description": "UI primitives for urMail extensions: Region and extension error boundaries.",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "*.ts",
+    "*.tsx",
+    "!*.test.*"
+  ],
+  "peerDependencies": {
+    "@urmail/hooks": "^0.1.0",
+    "@urmail/sdk": "^0.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bushixiucai/urmail.git",
+    "directory": "web/packages/ui"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

@@ -187,13 +187,16 @@ func writeTestPluginDir(t *testing.T, dir, version string) {
 		t.Fatal(err)
 	}
 	manifest := fmt.Sprintf(`{
+  "schema_version": 4,
+  "kind": "plugin",
   "id": "sample-bot",
   "name": "Sample Bot",
   "version": %q,
   "publisher": "acme-plugins",
-  "config_schema": {},
-  "hooks": [],
-  "ui_slots": []
+  "compatibility": {"core_sdk": "^2.0.0"},
+  "scopes": [],
+  "events": [],
+  "config_schema": {}
 }`, version)
 	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)
@@ -336,23 +339,24 @@ func TestPluginCLI_RejectsInvalidManifestAndArgs(t *testing.T) {
 	store := newMemPluginCLIStore()
 	tmp := t.TempDir()
 
-	// Non-empty hooks must be rejected by pack.
-	badDir := filepath.Join(tmp, "bad")
-	if err := os.MkdirAll(badDir, 0o755); err != nil {
-		t.Fatal(err)
+	// Old manifest schemas and removed v2/v3 fields must be rejected by pack.
+	oldManifests := map[string]string{
+		"schema 3": `{"schema_version":3,"id":"bad-bot","version":"1.0.0","publisher":"acme","config_schema":{}}`,
+		"schema 0": `{"id":"bad-bot","version":"1.0.0","publisher":"acme","config_schema":{}}`,
+		"ui_slots": `{"schema_version":4,"kind":"plugin","id":"bad-bot","version":"1.0.0","publisher":"acme","compatibility":{"core_sdk":"^2.0.0"},"scopes":[],"events":[],"config_schema":{},"ui_slots":[]}`,
+		"runtime":  `{"schema_version":4,"kind":"plugin","id":"bad-bot","version":"1.0.0","publisher":"acme","compatibility":{"core_sdk":"^2.0.0"},"scopes":[],"events":[],"config_schema":{},"runtime":{}}`,
 	}
-	_ = os.WriteFile(filepath.Join(badDir, "manifest.json"), []byte(`{
-  "id": "bad-bot",
-  "name": "Bad",
-  "version": "1.0.0",
-  "publisher": "acme",
-  "hooks": ["smtp_pre_queue"]
-}`), 0o644)
-	_ = os.WriteFile(filepath.Join(badDir, "plugin.wasm"), []byte("\x00asm"), 0o644)
-
 	var out bytes.Buffer
-	if err := runPluginWithStore(ctx, []string{"pack", "--dir", badDir}, &out, store); err == nil {
-		t.Fatal("expected pack to reject non-empty hooks")
+	for name, manifest := range oldManifests {
+		badDir := filepath.Join(tmp, "bad-"+strings.ReplaceAll(name, " ", "-"))
+		if err := os.MkdirAll(badDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.WriteFile(filepath.Join(badDir, "manifest.json"), []byte(manifest), 0o644)
+		_ = os.WriteFile(filepath.Join(badDir, "plugin.wasm"), []byte("\x00asm"), 0o644)
+		if err := runPluginWithStore(ctx, []string{"pack", "--dir", badDir}, &out, store); err == nil {
+			t.Fatalf("expected pack to reject old manifest (%s)", name)
+		}
 	}
 
 	for _, args := range [][]string{
@@ -377,15 +381,19 @@ func TestPluginCLI_InstallCompatibilityCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifest := `{
-  "schema_version": 3,
+  "schema_version": 4,
+  "kind": "plugin",
   "id": "future-plugin",
   "name": "Future Plugin",
   "version": "1.0.0",
   "publisher": "acme-plugins",
+  "scopes": [],
+  "events": [],
   "config_schema": {},
   "compatibility": {
     "host_abi": ">=99.0.0",
     "host_api": ">=1.0.0 <2.0.0",
+    "core_sdk": "^2.0.0",
     "urmail_version": ">=1.0.0"
   }
 }`
@@ -474,61 +482,66 @@ func TestPluginSeedCmd(t *testing.T) {
 	}
 }
 
-func TestPluginCLI_PackV3ManifestAndUI(t *testing.T) {
+func TestPluginCLI_PackV4ManifestAndDist(t *testing.T) {
 	ctx := context.Background()
 	store := newMemPluginCLIStore()
 	tmp := t.TempDir()
 
-	srcDir := filepath.Join(tmp, "v3-src")
-	if err := os.MkdirAll(filepath.Join(srcDir, "ui"), 0o755); err != nil {
+	srcDir := filepath.Join(tmp, "v4-src")
+	if err := os.MkdirAll(filepath.Join(srcDir, "dist"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	_ = os.WriteFile(filepath.Join(srcDir, "manifest.json"), []byte(`{
-  "schema_version": 3,
-  "id": "v3-bot",
-  "name": "V3 Bot",
-  "version": "3.0.0",
+  "schema_version": 4,
+  "kind": "plugin",
+  "id": "v4-bot",
+  "name": "V4 Bot",
+  "version": "4.0.0",
   "publisher": "acme",
   "config_schema": {},
   "compatibility": {
     "host_abi": ">=1.0.0 <2.0.0",
     "host_api": ">=1.0.0 <2.0.0",
-    "urmail_version": ">=1.0.0 <2.0.0"
+    "core_sdk": "^2.0.0",
+    "urmail_version": ">=1.0.0 <2.0.0",
+    "ui_contract": 1
   },
-  "provides": ["ai.assist@1"],
-  "host_capabilities": ["mailbox.read@1"],
+  "frontend": {"entry": "dist/index.mjs", "render_mode": "esm"},
+  "host_capabilities": ["core:api@1"],
+  "scopes": [],
+  "events": [],
   "hooks": [
     {"stage": "smtp_pre_queue@1", "priority": 50, "timeout_ms": 500, "fail_policy": "fail-open"}
   ],
-  "ui_slots": [
-    {"slot": "console.plugin.detail@1", "kind": "iframe", "iframe_url": "/_plugin-ui/v3-bot/index.html", "title_key": "v3.panel"}
+  "backend_hooks": [
+    {"hook": "mail.message.render_meta", "type": "filter", "priority": 10, "timeout_ms": 200, "fail_policy": "fail-open"}
   ]
 }`), 0o644)
 	_ = os.WriteFile(filepath.Join(srcDir, "plugin.wasm"), []byte("\x00asm\x01\x00\x00\x00"), 0o644)
-	_ = os.WriteFile(filepath.Join(srcDir, "ui", "index.html"), []byte("<h1>v3</h1>"), 0o644)
+	_ = os.WriteFile(filepath.Join(srcDir, "dist", "index.mjs"), []byte("export default {};"), 0o644)
 
-	outUrplug := filepath.Join(tmp, "v3-bot-3.0.0.urplug")
+	outUrplug := filepath.Join(tmp, "v4-bot-4.0.0.urplug")
 	var out bytes.Buffer
 	if err := runPluginWithStore(ctx, []string{"pack", "--dir", srcDir, "--out", outUrplug}, &out, store); err != nil {
-		t.Fatalf("pack v3 manifest failed: %v", err)
+		t.Fatalf("pack v4 manifest failed: %v", err)
 	}
 
 	raw, err := os.ReadFile(outUrplug)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pkg, err := unpackUrplugArchive(raw)
+	pkg, err := plugin.UnpackArchive(raw)
 	if err != nil {
-		t.Fatalf("unpack v3 .urplug failed: %v", err)
+		t.Fatalf("unpack v4 .urplug failed: %v", err)
 	}
 	if len(pkg.Manifest.Hooks) != 1 || pkg.Manifest.Hooks[0].Stage != "smtp_pre_queue@1" {
-		t.Fatalf("expected 1 v3 hook, got %+v", pkg.Manifest.Hooks)
+		t.Fatalf("expected 1 hook, got %+v", pkg.Manifest.Hooks)
 	}
-	if len(pkg.Manifest.UISlots) != 1 || pkg.Manifest.UISlots[0].Slot != "console.plugin.detail@1" {
-		t.Fatalf("expected 1 v3 ui_slot, got %+v", pkg.Manifest.UISlots)
+	if len(pkg.Manifest.BackendHooks) != 1 || pkg.Manifest.BackendHooks[0].Hook != "mail.message.render_meta" {
+		t.Fatalf("expected 1 backend hook, got %+v", pkg.Manifest.BackendHooks)
 	}
-	if string(pkg.UIFiles["index.html"]) != "<h1>v3</h1>" {
-		t.Fatalf("expected ui/index.html in unpacked archive, got %q", string(pkg.UIFiles["index.html"]))
+	if string(pkg.DistFiles["index.mjs"]) != "export default {};" {
+		t.Fatalf("expected dist/index.mjs in unpacked archive, got %q", string(pkg.DistFiles["index.mjs"]))
 	}
 }
 
@@ -592,15 +605,19 @@ func TestPluginCLI_TrustRevokeAndSeedCompat(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = os.WriteFile(filepath.Join(incompatSrc, "manifest.json"), []byte(`{
-  "schema_version": 3,
+  "schema_version": 4,
+  "kind": "plugin",
   "id": "future-seed",
   "name": "Future Seed",
   "version": "1.0.0",
   "publisher": "acme-plugins",
+  "scopes": [],
+  "events": [],
   "config_schema": {},
   "compatibility": {
     "host_abi": ">=99.0.0",
     "host_api": ">=1.0.0 <2.0.0",
+    "core_sdk": "^2.0.0",
     "urmail_version": ">=1.0.0"
   }
 }`), 0o644)

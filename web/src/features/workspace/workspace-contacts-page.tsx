@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Building2, Users } from "lucide-react";
 import { useHookRegistry } from "@urmail/hooks";
+import { isSourceList } from "@/lib/hook-validators";
 import {
   ContactsAppDataProvider,
   resolveTemplate,
@@ -27,6 +28,8 @@ function WorkspaceContactsPageDefault({
 }: WorkspaceContactsPageProps) {
   const { t } = useTranslation();
   const hooks = useHookRegistry();
+  // Re-derive filter results when a hook is (un)registered after mount.
+  const hookVersion = hooks.getVersion();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -39,18 +42,21 @@ function WorkspaceContactsPageDefault({
   }, [searchParams, defaultTab]);
 
   const sources = useMemo(() => {
+    // `hookVersion` is a cache key: filters may be registered after mount.
+    void hookVersion;
     const base: AddressBookSourceItem[] = [
       { id: "org", name: t("workspace.contacts.tab_org") },
       { id: "personal", name: t("workspace.contacts.tab_personal") },
     ];
-    return hooks.applyFilters<AddressBookSourceItem[]>(
+    return hooks.applyFiltersChecked<AddressBookSourceItem[]>(
       "contacts.sources",
       base,
+      isSourceList<AddressBookSourceItem>(),
       {
         activeTab,
       },
     );
-  }, [hooks, t, activeTab]);
+  }, [hooks, hookVersion, t, activeTab]);
 
   const setTab = (tab: ContactsPageTab) => {
     setSearchParams(

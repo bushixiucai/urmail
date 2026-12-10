@@ -13,7 +13,7 @@ func TestPackUnpackAndVerifySignature(t *testing.T) {
 		t.Fatalf("GeneratePublisherKeypair: %v", err)
 	}
 
-	manifestRaw := []byte(`{
+	manifestRaw := []byte(`{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, 
 		"id": "demo-plugin",
 		"name": "Demo Plugin",
 		"version": "1.0.0",
@@ -86,7 +86,7 @@ func TestPackUnpackAndVerifySignature(t *testing.T) {
 }
 
 func TestUnpackUnsignedArchive(t *testing.T) {
-	manifestRaw := []byte(`{"id":"unsigned-p","version":"0.1.0","scopes":[],"events":[],"config_schema":{}}`)
+	manifestRaw := []byte(`{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, "id":"unsigned-p","version":"0.1.0","scopes":[],"events":[],"config_schema":{}}`)
 	archiveBytes, _, sig, err := PackArchive(PackageArchive{
 		ManifestRaw: manifestRaw,
 		WasmBytes:   []byte("\x00asm\x01\x00\x00\x00"),

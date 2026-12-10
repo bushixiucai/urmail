@@ -754,7 +754,7 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 	if hosts == nil {
 		hosts = []string{}
 	}
-	hostCaps := pkg.Manifest.EffectiveHostCapabilities()
+	hostCaps := pkg.Manifest.HostCapabilities
 	if hostCaps == nil {
 		hostCaps = []string{}
 	}
@@ -1010,7 +1010,7 @@ func (s *pgPluginCLIStore) SetPluginEnabled(ctx context.Context, pluginID string
 			_, err := s.svc.DisablePlugin(ctx, pluginID)
 			return err
 		}
-		_, err := s.pgStore.SetPluginEnabledWithApprovals(ctx, pluginID, false, nil, nil, nil, nil, "")
+		_, err := s.pgStore.SetPluginEnabledWithApprovals(ctx, pluginID, false, nil, nil, nil, nil, nil, "")
 		return err
 	}
 
@@ -1043,7 +1043,7 @@ func (s *pgPluginCLIStore) SetPluginEnabled(ctx context.Context, pluginID string
 		return err
 	}
 
-	hostCaps := p.Manifest.EffectiveHostCapabilities()
+	hostCaps := p.Manifest.HostCapabilities
 	if p.ApprovedByOperator && len(p.ApprovedHostCapabilities) > 0 {
 		hostCaps = p.ApprovedHostCapabilities
 	}
@@ -1051,7 +1051,7 @@ func (s *pgPluginCLIStore) SetPluginEnabled(ctx context.Context, pluginID string
 	if p.ApprovedByOperator && len(p.ApprovedHooks) > 0 {
 		hooks = p.ApprovedHooks
 	}
-	_, err = s.pgStore.SetPluginEnabledWithApprovals(ctx, pluginID, true, opts.ApprovedScopes, opts.ApprovedHosts, hostCaps, hooks, "")
+	_, err = s.pgStore.SetPluginEnabledWithApprovals(ctx, pluginID, true, opts.ApprovedScopes, opts.ApprovedHosts, hostCaps, hooks, nil, "")
 	return err
 }
 

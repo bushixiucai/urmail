@@ -34,12 +34,7 @@ import {
   listEvents,
   listFolders,
   listMessages,
-  mailboxRequest,
 } from "@/features/webmail/mailbox-api";
-import {
-  normalizeWorkspaceApps,
-  type WorkspaceAppsResponse,
-} from "@/features/workspace/apps/workspace-apps-page";
 import {
   WorkspaceHomeWidgets,
   type CoreHomeWidgetDefinition,
@@ -228,18 +223,6 @@ function WorkspaceHomePageDefault() {
   const quotaQuery = useQuery({
     queryKey: workspaceKeys.quota(mailboxScope),
     queryFn: () => getMailboxQuota(),
-    staleTime: QUERY_STALE_TIME,
-    retry: 1,
-  });
-
-  const appsQuery = useQuery({
-    queryKey: workspaceKeys.apps(mailboxScope),
-    queryFn: async () => {
-      const res = await mailboxRequest<WorkspaceAppsResponse>(
-        "/api/v1/mailbox/workspace/apps",
-      );
-      return normalizeWorkspaceApps(res);
-    },
     staleTime: QUERY_STALE_TIME,
     retry: 1,
   });
@@ -1174,10 +1157,9 @@ function WorkspaceHomePageDefault() {
         </div>
       </header>
 
-      {/* Unified Sortable Home Widgets (KPI Slot + Masonry Overview + Plugins) */}
+      {/* Sortable core home widgets (KPI strip + masonry overview). */}
       <WorkspaceHomeWidgets
         coreWidgets={coreWidgets}
-        apps={appsQuery.data}
         mailboxScope={mailboxScope}
       />
       <Region

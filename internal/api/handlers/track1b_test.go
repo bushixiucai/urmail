@@ -18,7 +18,6 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 	"github.com/bushixiucai/urmail/internal/services/workspace"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
@@ -392,7 +391,7 @@ func TestGetPluginI18n(t *testing.T) {
 		t.Fatalf("GeneratePublisherKeypair: %v", err)
 	}
 	archiveBytes, _, _, err := plugin.PackArchive(plugin.PackageArchive{
-		ManifestRaw: []byte(`{"id":"demo-ui","name":"Demo UI","version":"1.0.0","publisher":"urmail-official","config_schema":{"type":"object","properties":{}}}`),
+		ManifestRaw: []byte(`{"schema_version":4,"compatibility":{"core_sdk":"^2.0.0"},"id":"demo-ui","name":"Demo UI","version":"1.0.0","publisher":"urmail-official","config_schema":{"type":"object","properties":{}}}`),
 		WasmBytes:   []byte("\x00asm\x01\x00\x00\x00"),
 		I18nFiles: map[string][]byte{
 			"en.json":    []byte(`{"title":"Demo"}`),
@@ -425,76 +424,6 @@ func TestGetPluginI18n(t *testing.T) {
 	r.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/console/plugins/demo-ui/i18n/ja", nil))
 	if rec.Code != http.StatusOK || rec.Body.String() != `{"title":"Demo"}` || rec.Header().Get("X-Urmail-I18n-Fallback") != "en" {
 		t.Fatalf("expected en fallback, got %d %s fallback=%q", rec.Code, rec.Body.String(), rec.Header().Get("X-Urmail-I18n-Fallback"))
-	}
-}
-
-type stubSlotsPluginStore struct {
-	records []plugin.PluginRecord
-}
-
-func (s *stubSlotsPluginStore) ListPlugins(_ context.Context) ([]plugin.PluginRecord, error) {
-	return s.records, nil
-}
-func (s *stubSlotsPluginStore) IsPluginAllowedForDomain(_ context.Context, _ string, _ int64) (bool, error) {
-	return true, nil
-}
-
-func TestAppearanceSlotsMap(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	h := &AppearanceSlotsHandler{
-		PluginStore: &stubSlotsPluginStore{
-			records: []plugin.PluginRecord{
-				{
-					ID:      "notes-ext",
-					Version: "1.0.0",
-					Enabled: true,
-					Manifest: plugin.Manifest{
-						Name: "Notes Ext",
-						UISlots: []plugin.UISlotManifest{
-							{Slot: "workspace.sidebar.nav@1", LabelKey: "nav.notes", Path: "/notes"},
-							{Slot: "unsupported.slot@1", LabelKey: "nope"},
-						},
-					},
-				},
-				{
-					ID:      "disabled-ext",
-					Version: "1.0.0",
-					Enabled: false,
-					Manifest: plugin.Manifest{
-						UISlots: []plugin.UISlotManifest{
-							{Slot: "workspace.sidebar.nav@1", LabelKey: "nav.disabled"},
-						},
-					},
-				},
-			},
-		},
-	}
-
-	r := gin.New()
-	r.GET("/api/v1/console/appearance/slots", h.GetSlots)
-
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/console/appearance/slots", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
-	}
-	var out struct {
-		ThemeID          string                                 `json:"theme_id"`
-		SupportedUISlots []string                               `json:"supported_ui_slots"`
-		Slots            map[string][]AppearanceSlotPluginEntry `json:"slots"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-		t.Fatalf("unmarshal slots: %v", err)
-	}
-	if out.ThemeID != theme.BuiltinVellumID {
-		t.Fatalf("expected %s, got %s", theme.BuiltinVellumID, out.ThemeID)
-	}
-	entries := out.Slots["workspace.sidebar.nav@1"]
-	if len(entries) != 1 || entries[0].PluginID != "notes-ext" {
-		t.Fatalf("expected only notes-ext mapped to workspace.sidebar.nav@1, got %+v", entries)
-	}
-	if _, exists := out.Slots["unsupported.slot@1"]; exists {
-		t.Fatalf("unexpected unsupported slot in map")
 	}
 }
 

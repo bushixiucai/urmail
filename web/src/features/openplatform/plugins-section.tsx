@@ -62,10 +62,17 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { PluginIframeHost } from "@/features/webmail-next/extensions/plugin-iframe-host";
 import { JsonSchemaForm } from "./json-schema-form";
 import { PluginVisibilityPanel } from "./plugin-visibility-panel";
+import {
+  isReapprovalRequiredError,
+  SuperAdminHint,
+  usePluginLifecycleErrorMessage,
+  usePluginSuperAdmin,
+} from "@/features/plugins/plugin-lifecycle";
+import { stepUpHeaders } from "@/features/plugins/api";
 import { StepUpDialog } from "./step-up-dialog";
+import { isStepUpCancelled, useStepUpRetry } from "./use-step-up-retry";
 import type {
   CapabilityProviderRecord,
   CatalogSourceRecord,
@@ -195,17 +202,6 @@ type StepUpTarget =
   | { kind: "uninstall"; plugin: PluginRecord }
   | { kind: "upload"; file: File }
   | { kind: "ack_safe_mode"; stage: string }
-  | { kind: "restore_reapproval"; plugin: PluginRecord }
-  | {
-      kind: "add_catalog_source";
-      payload: {
-        name: string;
-        index_url: string;
-        publisher: string;
-        public_key_b64: string;
-      };
-    }
-  | { kind: "delete_catalog_source"; source: CatalogSourceRecord }
   | {
       kind: "add_trusted_publisher";
       payload: {
@@ -225,6 +221,11 @@ export function PluginsSection() {
     ? auth.hasAnyPermission("plugins:read", "plugins:write")
     : true;
   const canWritePlugins = auth ? auth.hasPermission("plugins:write") : true;
+  // enable / approve / uninstall / auto-update / domain-scope / rollback /
+  // restore / catalog sources are super-admin-only (403 FORBIDDEN otherwise).
+  const isSuperAdmin = usePluginSuperAdmin();
+  const lifecycleErrorMessage = usePluginLifecycleErrorMessage();
+  const { withStepUp, stepUpDialog } = useStepUpRetry();
 
   const [plugins, setPlugins] = useState<PluginRecord[]>([]);
   const [devMode, setDevMode] = useState(false);
@@ -500,21 +501,24 @@ export function PluginsSection() {
               ),
             )
           : [];
-      await request(
-        `/api/open/v1/plugins/${encodeURIComponent(pid)}/domain-scope`,
-        {
-          method: "PUT",
-          body: {
-            domain_scope: domainScopeValue,
-            domain_ids: parsedIds,
+      await withStepUp((stepUpToken) =>
+        request(
+          `/api/open/v1/plugins/${encodeURIComponent(pid)}/domain-scope`,
+          {
+            method: "PUT",
+            ...stepUpHeaders(stepUpToken),
+            body: {
+              domain_scope: domainScopeValue,
+              domain_ids: parsedIds,
+            },
           },
-        },
+        ),
       );
       setDomainScopePlugin(null);
       toast.success(t("page.open_platform.plugins.domain_scope_saved"));
       await loadPlugins();
     } catch (err: unknown) {
-      toast.error(errorMessage(err));
+      if (!isStepUpCancelled(err)) toast.error(lifecycleErrorMessage(err));
     } finally {
       setSavingDomainScope(false);
     }
@@ -719,12 +723,12 @@ export function PluginsSection() {
     const pid = getPluginId(plugin);
     setRollingBackVersion(version);
     try {
-      await request(
-        `/api/open/v1/plugins/${encodeURIComponent(pid)}/rollback`,
-        {
+      await withStepUp((stepUpToken) =>
+        request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/rollback`, {
           method: "POST",
+          ...stepUpHeaders(stepUpToken),
           body: { version },
-        },
+        }),
       );
       toast.success(
         t("page.open_platform.plugins.rollback_succeeded", { version }),
@@ -732,28 +736,43 @@ export function PluginsSection() {
       setVersionsPlugin(null);
       await loadPlugins();
     } catch (err: unknown) {
-      toast.error(errorMessage(err));
+      if (!isStepUpCancelled(err)) toast.error(lifecycleErrorMessage(err));
     } finally {
       setRollingBackVersion(null);
     }
   };
 
-  const handleOneClickRestore = async (plugin: PluginRecord) => {
+  const runRestore = async (plugin: PluginRecord, approveExpanded: boolean) => {
     const pid = getPluginId(plugin);
     setRestoringPluginId(pid);
     try {
-      await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/restore`, {
-        method: "POST",
-        body: {},
-      });
+      // Step-Up is only demanded for some plugins (re-approval, staged
+      // upgrade, UI surface): let the backend decide and retry once.
+      await withStepUp((stepUpToken) =>
+        request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/restore`, {
+          method: "POST",
+          ...stepUpHeaders(stepUpToken),
+          body: approveExpanded ? { approve_expanded: true } : {},
+        }),
+      );
       toast.success(t("page.open_platform.plugins.restore_succeeded"));
       await loadPlugins();
     } catch (err: unknown) {
-      toast.error(errorMessage(err));
+      if (isStepUpCancelled(err)) return;
+      if (!approveExpanded && isReapprovalRequiredError(err)) {
+        // The plugin asks for expanded permissions: make the admin confirm.
+        setReapprovalPlugin(plugin);
+        setReapprovalConfirmed(false);
+        return;
+      }
+      toast.error(lifecycleErrorMessage(err));
     } finally {
       setRestoringPluginId(null);
     }
   };
+
+  const handleOneClickRestore = (plugin: PluginRecord) =>
+    runRestore(plugin, false);
 
   const handleInstallFromCatalog = async (entry: CatalogPluginEntry) => {
     const targetVersion = getCatalogPluginVersion(entry);
@@ -772,16 +791,19 @@ export function PluginsSection() {
       );
     setInstallingCatalogId(entry.id);
     try {
-      await request("/api/open/v1/plugins/install-from-catalog", {
-        method: "POST",
-        body: {
-          id: entry.id,
-          ...(targetVersion !== "-" ? { version: targetVersion } : {}),
-          ...(entry.source_id !== undefined
-            ? { source_id: entry.source_id }
-            : {}),
-        },
-      });
+      await withStepUp((stepUpToken) =>
+        request("/api/open/v1/plugins/install-from-catalog", {
+          method: "POST",
+          ...stepUpHeaders(stepUpToken),
+          body: {
+            id: entry.id,
+            ...(targetVersion !== "-" ? { version: targetVersion } : {}),
+            ...(entry.source_id !== undefined
+              ? { source_id: entry.source_id }
+              : {}),
+          },
+        }),
+      );
       toast.success(
         isUpgrade
           ? t("page.open_platform.plugins.upgrade_succeeded", {
@@ -798,7 +820,7 @@ export function PluginsSection() {
         loadCatalogEntries(),
       ]);
     } catch (err: unknown) {
-      toast.error(errorMessage(err));
+      if (!isStepUpCancelled(err)) toast.error(lifecycleErrorMessage(err));
     } finally {
       setInstallingCatalogId(null);
     }
@@ -808,17 +830,20 @@ export function PluginsSection() {
     const pid = getPluginId(plugin);
     setUpgradingPluginId(pid);
     try {
-      await request(
-        `/api/open/v1/plugins/${encodeURIComponent(pid)}/upgrade-from-catalog`,
-        {
-          method: "POST",
-          body: {},
-        },
+      await withStepUp((stepUpToken) =>
+        request(
+          `/api/open/v1/plugins/${encodeURIComponent(pid)}/upgrade-from-catalog`,
+          {
+            method: "POST",
+            ...stepUpHeaders(stepUpToken),
+            body: {},
+          },
+        ),
       );
       toast.success(t("page.open_platform.plugins.upgrade_succeeded"));
       await Promise.all([loadPlugins(), loadCatalogUpdates()]);
     } catch (err: unknown) {
-      toast.error(errorMessage(err));
+      if (!isStepUpCancelled(err)) toast.error(lifecycleErrorMessage(err));
     } finally {
       setUpgradingPluginId(null);
     }
@@ -831,17 +856,17 @@ export function PluginsSection() {
     const pid = getPluginId(plugin);
     setTogglingAutoUpdateId(pid);
     try {
-      await request(
-        `/api/open/v1/plugins/${encodeURIComponent(pid)}/auto-update`,
-        {
+      await withStepUp((stepUpToken) =>
+        request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/auto-update`, {
           method: "POST",
+          ...stepUpHeaders(stepUpToken),
           body: { auto_update: next },
-        },
+        }),
       );
       toast.success(t("page.open_platform.plugins.auto_update_saved"));
       await loadPlugins();
     } catch (err: unknown) {
-      toast.error(errorMessage(err));
+      if (!isStepUpCancelled(err)) toast.error(lifecycleErrorMessage(err));
     } finally {
       setTogglingAutoUpdateId(null);
     }
@@ -874,15 +899,50 @@ export function PluginsSection() {
     const publisher = newSourcePublisher.trim();
     const publicKeyB64 = newSourcePublicKey.trim();
     if (!name || !indexUrl || !publisher || !publicKeyB64) return;
-    setStepUpAction({
-      kind: "add_catalog_source",
-      payload: {
-        name,
-        index_url: indexUrl,
-        publisher,
-        public_key_b64: publicKeyB64,
-      },
-    });
+    const payload = {
+      name,
+      index_url: indexUrl,
+      publisher,
+      public_key_b64: publicKeyB64,
+    };
+    void (async () => {
+      try {
+        // A non-super admin gets 403 FORBIDDEN first and is never prompted.
+        await withStepUp((stepUpToken) =>
+          request("/api/open/v1/plugins/catalog-sources", {
+            method: "POST",
+            ...stepUpHeaders(stepUpToken),
+            body: payload,
+          }),
+        );
+        toast.success(t("page.open_platform.plugins.catalog_source_added"));
+        setNewSourceName("");
+        setNewSourceUrl("");
+        setNewSourcePublisher("");
+        setNewSourcePublicKey("");
+        await Promise.all([loadCatalogAndTrust(), loadCatalogUpdates()]);
+      } catch (err: unknown) {
+        if (!isStepUpCancelled(err)) toast.error(lifecycleErrorMessage(err));
+      }
+    })();
+  };
+
+  const handleDeleteCatalogSource = async (source: CatalogSourceRecord) => {
+    try {
+      await withStepUp((stepUpToken) =>
+        request(
+          `/api/open/v1/plugins/catalog-sources/${encodeURIComponent(String(source.id))}`,
+          {
+            method: "DELETE",
+            ...stepUpHeaders(stepUpToken),
+          },
+        ),
+      );
+      toast.success(t("page.open_platform.plugins.catalog_source_deleted"));
+      await Promise.all([loadCatalogAndTrust(), loadCatalogUpdates()]);
+    } catch (err: unknown) {
+      if (!isStepUpCancelled(err)) toast.error(lifecycleErrorMessage(err));
+    }
   };
 
   const handleAddTrustedPublisherSubmit = (e: FormEvent) => {
@@ -902,9 +962,10 @@ export function PluginsSection() {
   const handleConfirmReapproval = () => {
     if (!reapprovalPlugin || !reapprovalConfirmed) return;
     const plugin = reapprovalPlugin;
+    // Close first: the Step-Up dialog must not stack on this one.
     setReapprovalPlugin(null);
     setReapprovalConfirmed(false);
-    setStepUpAction({ kind: "restore_reapproval", plugin });
+    void runRestore(plugin, true);
   };
 
   const handleRunPreflightCheck = async (e: FormEvent) => {
@@ -943,6 +1004,8 @@ export function PluginsSection() {
     if (!stepUpAction) return;
     const action = stepUpAction;
     setStepUpAction(null);
+    // A non-super admin gets 403 FORBIDDEN from the lifecycle actions here.
+    const errorMessage = lifecycleErrorMessage;
 
     if (action.kind === "enable") {
       const pid = getPluginId(action.plugin);
@@ -1033,55 +1096,6 @@ export function PluginsSection() {
           }),
         );
         await Promise.all([loadSafeMode(), loadPlugins()]);
-      } catch (err: unknown) {
-        toast.error(errorMessage(err));
-      }
-    } else if (action.kind === "restore_reapproval") {
-      const pid = getPluginId(action.plugin);
-      setRestoringPluginId(pid);
-      try {
-        await request(
-          `/api/open/v1/plugins/${encodeURIComponent(pid)}/restore`,
-          {
-            method: "POST",
-            headers: { "X-UrMail-Step-Up": stepUpToken },
-            body: { approve_expanded: true },
-          },
-        );
-        toast.success(t("page.open_platform.plugins.restore_succeeded"));
-        await loadPlugins();
-      } catch (err: unknown) {
-        toast.error(errorMessage(err));
-      } finally {
-        setRestoringPluginId(null);
-      }
-    } else if (action.kind === "add_catalog_source") {
-      try {
-        await request("/api/open/v1/plugins/catalog-sources", {
-          method: "POST",
-          headers: { "X-UrMail-Step-Up": stepUpToken },
-          body: action.payload,
-        });
-        toast.success(t("page.open_platform.plugins.catalog_source_added"));
-        setNewSourceName("");
-        setNewSourceUrl("");
-        setNewSourcePublisher("");
-        setNewSourcePublicKey("");
-        await Promise.all([loadCatalogAndTrust(), loadCatalogUpdates()]);
-      } catch (err: unknown) {
-        toast.error(errorMessage(err));
-      }
-    } else if (action.kind === "delete_catalog_source") {
-      try {
-        await request(
-          `/api/open/v1/plugins/catalog-sources/${encodeURIComponent(String(action.source.id))}`,
-          {
-            method: "DELETE",
-            headers: { "X-UrMail-Step-Up": stepUpToken },
-          },
-        );
-        toast.success(t("page.open_platform.plugins.catalog_source_deleted"));
-        await Promise.all([loadCatalogAndTrust(), loadCatalogUpdates()]);
       } catch (err: unknown) {
         toast.error(errorMessage(err));
       }
@@ -1838,53 +1852,64 @@ export function PluginsSection() {
                           )}
                           {canWritePlugins &&
                             plugin.status === "ready_to_restore" && (
-                              <Button
-                                variant="default"
-                                size="sm"
-                                className="h-7 text-xs gap-1"
-                                disabled={restoringPluginId === pid}
-                                onClick={() =>
-                                  void handleOneClickRestore(plugin)
-                                }
-                              >
-                                <RotateCcw className="h-3.5 w-3.5" />
-                                {t("page.open_platform.plugins.restore")}
-                              </Button>
+                              <SuperAdminHint allowed={isSuperAdmin}>
+                                <Button
+                                  variant="default"
+                                  size="sm"
+                                  className="h-7 text-xs gap-1"
+                                  disabled={
+                                    restoringPluginId === pid || !isSuperAdmin
+                                  }
+                                  onClick={() =>
+                                    void handleOneClickRestore(plugin)
+                                  }
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" />
+                                  {t("page.open_platform.plugins.restore")}
+                                </Button>
+                              </SuperAdminHint>
                             )}
                           {canWritePlugins &&
                             plugin.status === "pending_reapproval" && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-7 text-xs gap-1 border-[var(--um-warning-border)] text-[var(--um-warning-text)]"
-                                disabled={restoringPluginId === pid}
-                                onClick={() => {
-                                  setReapprovalPlugin(plugin);
-                                  setReapprovalConfirmed(false);
-                                }}
-                              >
-                                <ShieldAlert className="h-3.5 w-3.5" />
-                                {t(
-                                  "page.open_platform.plugins.review_and_restore",
-                                )}
-                              </Button>
+                              <SuperAdminHint allowed={isSuperAdmin}>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-7 text-xs gap-1 border-[var(--um-warning-border)] text-[var(--um-warning-text)]"
+                                  disabled={
+                                    restoringPluginId === pid || !isSuperAdmin
+                                  }
+                                  onClick={() => {
+                                    setReapprovalPlugin(plugin);
+                                    setReapprovalConfirmed(false);
+                                  }}
+                                >
+                                  <ShieldAlert className="h-3.5 w-3.5" />
+                                  {t(
+                                    "page.open_platform.plugins.review_and_restore",
+                                  )}
+                                </Button>
+                              </SuperAdminHint>
                             )}
                           {canWritePlugins &&
                             plugin.approved_by_operator === false && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-7 text-xs gap-1"
-                                onClick={() =>
-                                  openApprovalDialog({
-                                    kind: "approve",
-                                    plugin,
-                                  })
-                                }
-                              >
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                {t("page.open_platform.plugins.approve")}
-                              </Button>
+                              <SuperAdminHint allowed={isSuperAdmin}>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-7 text-xs gap-1"
+                                  disabled={!isSuperAdmin}
+                                  onClick={() =>
+                                    openApprovalDialog({
+                                      kind: "approve",
+                                      plugin,
+                                    })
+                                  }
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  {t("page.open_platform.plugins.approve")}
+                                </Button>
+                              </SuperAdminHint>
                             )}
                           {canWritePlugins &&
                             isActive &&
@@ -1957,36 +1982,48 @@ export function PluginsSection() {
                             <span>
                               {t("page.open_platform.plugins.auto_update")}
                             </span>
-                            <Switch
-                              checked={Boolean(plugin.auto_update)}
-                              disabled={
-                                !canWritePlugins || togglingAutoUpdateId === pid
-                              }
-                              onCheckedChange={(next) =>
-                                void handleToggleAutoUpdate(plugin, next)
-                              }
-                              aria-label={`${t("page.open_platform.plugins.auto_update")} ${pid}`}
-                            />
+                            <SuperAdminHint allowed={isSuperAdmin}>
+                              <Switch
+                                checked={Boolean(plugin.auto_update)}
+                                disabled={
+                                  !canWritePlugins ||
+                                  !isSuperAdmin ||
+                                  togglingAutoUpdateId === pid
+                                }
+                                onCheckedChange={(next) =>
+                                  void handleToggleAutoUpdate(plugin, next)
+                                }
+                                aria-label={`${t("page.open_platform.plugins.auto_update")} ${pid}`}
+                              />
+                            </SuperAdminHint>
                           </label>
-                          <Switch
-                            checked={isActive}
-                            disabled={!canWritePlugins}
-                            onCheckedChange={() =>
-                              void handleTogglePlugin(plugin)
-                            }
-                            aria-label={pid}
-                          />
-                          {canWritePlugins && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 text-xs text-destructive"
-                              onClick={() =>
-                                setStepUpAction({ kind: "uninstall", plugin })
+                          {/* Disabling stays a plain plugins:write action. */}
+                          <SuperAdminHint allowed={isSuperAdmin || isActive}>
+                            <Switch
+                              checked={isActive}
+                              disabled={
+                                !canWritePlugins || (!isSuperAdmin && !isActive)
                               }
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
+                              onCheckedChange={() =>
+                                void handleTogglePlugin(plugin)
+                              }
+                              aria-label={pid}
+                            />
+                          </SuperAdminHint>
+                          {canWritePlugins && (
+                            <SuperAdminHint allowed={isSuperAdmin}>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 text-xs text-destructive"
+                                disabled={!isSuperAdmin}
+                                onClick={() =>
+                                  setStepUpAction({ kind: "uninstall", plugin })
+                                }
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </SuperAdminHint>
                           )}
                         </div>
                       </TableCell>
@@ -2008,24 +2045,8 @@ export function PluginsSection() {
       >
         {(() => {
           const configPid = configPlugin ? getPluginId(configPlugin) : "";
-          const settingsSlotItems = (
-            configPlugin?.manifest?.ui_slots ?? []
-          ).filter((item) => {
-            if (item.slot !== "console.plugin.settings@1") return false;
-            const entry =
-              item.action?.entry ??
-              item.action?.iframe_url ??
-              item.entry ??
-              item.path ??
-              item.iframe_url;
-            return typeof entry === "string" && entry.trim().length > 0;
-          });
           return (
-            <DialogContent
-              className={`${
-                settingsSlotItems.length > 0 ? "max-w-2xl" : "max-w-lg"
-              } max-h-[85vh] overflow-y-auto`}
-            >
+            <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
               <DialogHeader>
                 <DialogTitle>
                   {t("page.open_platform.plugins.configure_title", {
@@ -2085,58 +2106,6 @@ export function PluginsSection() {
                   </Button>
                 </DialogFooter>
               </form>
-              {configPlugin && settingsSlotItems.length > 0 && (
-                <div
-                  className="space-y-3 border-t pt-4"
-                  data-testid="plugin-settings-ui-slots"
-                >
-                  {settingsSlotItems.map((slotItem, idx) => {
-                    const entry = (
-                      slotItem.action?.entry ??
-                      slotItem.action?.iframe_url ??
-                      slotItem.entry ??
-                      slotItem.path ??
-                      slotItem.iframe_url ??
-                      ""
-                    ).trim();
-                    const slotTitleKey =
-                      slotItem.action?.title_key ??
-                      slotItem.title_key ??
-                      slotItem.label_key;
-                    const slotTitleFallback =
-                      slotItem.action?.title ??
-                      slotItem.title ??
-                      slotItem.label ??
-                      getPluginName(configPlugin);
-                    const resolvedTitle = slotTitleKey
-                      ? String(
-                          t(slotTitleKey, { defaultValue: slotTitleFallback }),
-                        )
-                      : slotTitleFallback;
-                    return (
-                      <div
-                        key={slotItem.id ?? `${configPid}-settings-${idx}`}
-                        className="space-y-2"
-                      >
-                        <div className="text-xs font-medium text-muted-foreground">
-                          {resolvedTitle}
-                        </div>
-                        <PluginIframeHost
-                          pluginId={configPid}
-                          entry={entry}
-                          title={resolvedTitle}
-                          authMode="console"
-                          context={{
-                            plugin_id: configPid,
-                            slot: slotItem.slot,
-                          }}
-                          rpcBasePath={`/api/open/v1/plugins/${encodeURIComponent(configPid)}/actions`}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
             </DialogContent>
           );
         })()}
@@ -2399,22 +2368,26 @@ export function PluginsSection() {
                       </div>
                     </div>
                     {canWritePlugins && !isCurrent && versionsPlugin && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-7 text-xs gap-1 shrink-0"
-                        disabled={rollingBackVersion === pkg.version}
-                        onClick={() =>
-                          void handleRollbackVersion(
-                            versionsPlugin,
-                            pkg.version,
-                          )
-                        }
-                      >
-                        <RotateCcw className="h-3 w-3" />
-                        {t("page.open_platform.plugins.rollback")}
-                      </Button>
+                      <SuperAdminHint allowed={isSuperAdmin}>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 text-xs gap-1 shrink-0"
+                          disabled={
+                            rollingBackVersion === pkg.version || !isSuperAdmin
+                          }
+                          onClick={() =>
+                            void handleRollbackVersion(
+                              versionsPlugin,
+                              pkg.version,
+                            )
+                          }
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          {t("page.open_platform.plugins.rollback")}
+                        </Button>
+                      </SuperAdminHint>
                     )}
                   </div>
                 );
@@ -2838,25 +2811,25 @@ export function PluginsSection() {
                                   "page.open_platform.plugins.catalog_sync_source",
                                 )}
                               </Button>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                className="h-7 text-xs text-destructive"
-                                onClick={() =>
-                                  setStepUpAction({
-                                    kind: "delete_catalog_source",
-                                    source: src,
-                                  })
-                                }
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                                <span className="sr-only">
-                                  {t(
-                                    "page.open_platform.plugins.catalog_delete_source",
-                                  )}
-                                </span>
-                              </Button>
+                              <SuperAdminHint allowed={isSuperAdmin}>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-7 text-xs text-destructive"
+                                  disabled={!isSuperAdmin}
+                                  onClick={() =>
+                                    void handleDeleteCatalogSource(src)
+                                  }
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <span className="sr-only">
+                                    {t(
+                                      "page.open_platform.plugins.catalog_delete_source",
+                                    )}
+                                  </span>
+                                </Button>
+                              </SuperAdminHint>
                             </div>
                           )}
                         </div>
@@ -2903,9 +2876,16 @@ export function PluginsSection() {
                       required
                     />
                     <div className="sm:col-span-2 flex justify-end">
-                      <Button type="submit" size="sm" className="h-7 text-xs">
-                        {t("page.open_platform.plugins.catalog_add_source")}
-                      </Button>
+                      <SuperAdminHint allowed={isSuperAdmin}>
+                        <Button
+                          type="submit"
+                          size="sm"
+                          className="h-7 text-xs"
+                          disabled={!isSuperAdmin}
+                        >
+                          {t("page.open_platform.plugins.catalog_add_source")}
+                        </Button>
+                      </SuperAdminHint>
                     </div>
                   </form>
                 )}
@@ -3101,9 +3081,14 @@ export function PluginsSection() {
               >
                 {t("action.cancel")}
               </Button>
-              <Button type="submit" disabled={savingDomainScope}>
-                {t("action.save")}
-              </Button>
+              <SuperAdminHint allowed={isSuperAdmin}>
+                <Button
+                  type="submit"
+                  disabled={savingDomainScope || !isSuperAdmin}
+                >
+                  {t("action.save")}
+                </Button>
+              </SuperAdminHint>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -3241,6 +3226,7 @@ export function PluginsSection() {
         }}
         onVerified={(tok) => void handleStepUpVerified(tok)}
       />
+      {stepUpDialog}
 
       <Dialog
         open={Boolean(cliFallbackCmd)}

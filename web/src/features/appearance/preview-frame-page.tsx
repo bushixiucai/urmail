@@ -28,6 +28,7 @@ import {
   getPreviewSampleData,
   type PreviewFolderId,
 } from "./preview-sample-data";
+import { BUILTIN_DEFAULT_THEME_ID } from "./builtin-theme";
 import type {
   FontStackPreset,
   PreviewFrameSnapshot,
@@ -40,7 +41,7 @@ const DEFAULT_SNAPSHOT: PreviewFrameSnapshot = {
   view: "webmail",
   colorMode: "light",
   viewport: "desktop",
-  themeId: "builtin-vellum",
+  themeId: BUILTIN_DEFAULT_THEME_ID,
   identity: {
     site_name: "urMail",
     primary_color_light: "",

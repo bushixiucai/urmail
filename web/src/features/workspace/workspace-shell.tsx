@@ -1,12 +1,11 @@
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
+  type MouseEvent as ReactMouseEvent,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -15,7 +14,6 @@ import {
   Outlet,
   useLocation,
   useNavigate,
-  useSearchParams,
 } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -70,7 +68,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useToast } from "@/components/ui/toast";
-import { getCSRFToken } from "@/lib/api/client";
 import {
   BrandAppearance,
   safeBrandURL,
@@ -80,7 +77,6 @@ import {
   clearMailboxSession,
   deleteMailboxSession,
   getMailboxAddress,
-  getMailboxToken,
   hasMailboxSession,
   listFolders,
   mailboxRequest,
@@ -96,126 +92,28 @@ import { PluginIcon } from "@/features/workspace/components/plugin-icon";
 import { WorkspaceCommandPalette } from "@/features/workspace/components/workspace-command-palette";
 import { listTasks } from "@/features/workspace/tasks/api";
 import {
-  applyThemeBootstrapTokens,
-  type ThemeBootstrapIdentity,
-  type ThemeBootstrapOptions,
-  type ThemeUserChoice,
-} from "@/features/webmail-next/theme-tokens";
-import type { UserAppearanceSyncPayload } from "@/features/webmail-next/use-webmail-preferences";
-import type {
-  WorkspaceCommandActionManifest,
-  WorkspaceHomeWidgetManifest,
-} from "@/features/workspace/apps/workspace-apps-page";
-import { loadTextdomain } from "@urmail/i18n";
-import {
   defaultRegionRegistry,
-  initRuntimeBridge,
-  isWorkspaceRoute,
-  loadWorkspaceExtensions,
+  leaveWorkspace,
   resolveTemplate,
-  unloadAllWorkspaceExtensions,
-  type ExtensionApiClient,
 } from "@urmail/sdk";
 import { Region } from "@urmail/ui";
+import {
+  PINNED_APPS_STORAGE_KEY,
+  SIDEBAR_MODE_STORAGE_KEY,
+  persistAppearancePreference,
+  readStoredPinnedApps,
+  readStoredSidebarMode,
+  writeStorageValue,
+  type SidebarMode,
+} from "./workspace-storage";
+import { WorkspaceRuntimeProvider } from "./workspace-runtime";
+import { useWorkspaceTheme } from "./workspace-theme-context";
 
-export interface WorkspaceThemeUISlotAction {
-  type?: string;
-  entry?: string;
-  iframe_url?: string;
-  title_key?: string;
-  title?: string;
-  method?: string;
-  path?: string;
-  body?: unknown;
-  route?: string;
-  [key: string]: unknown;
-}
-
-export interface WorkspaceThemeUISlot {
-  plugin_id: string;
-  id?: string;
-  slot: string;
-  kind?: string;
-  label_key?: string;
-  label?: string;
-  title_key?: string;
-  title?: string;
-  icon?: string;
-  entry?: string;
-  path?: string;
-  rpc_path?: string;
-  blocks?: unknown[];
-  iframe_url?: string;
-  sandbox?: string[];
-  action?: WorkspaceThemeUISlotAction;
-  visible_when?: Record<string, unknown>;
-  granted?: boolean;
-  consent_required?: boolean;
-}
-
-interface ThemeBootstrapRecord {
-  theme_type?: string;
-  tokens?: unknown;
-  stylesheets?: string[];
-  options?: ThemeBootstrapOptions;
-  identity?: ThemeBootstrapIdentity;
-}
-
-export interface ThemeBootstrapPreview {
-  active?: boolean;
-  theme_id?: string;
-}
-
-export interface WorkspaceHomeWidgetBootstrapItem extends WorkspaceHomeWidgetManifest {
-  plugin_id: string;
-  granted?: boolean;
-  consent_required?: boolean;
-}
-
-export interface WorkspaceCommandActionBootstrapItem extends WorkspaceCommandActionManifest {
-  plugin_id: string;
-  granted?: boolean;
-  consent_required?: boolean;
-}
-
-interface ThemeBootstrapResponse extends ThemeBootstrapRecord {
-  theme?: ThemeBootstrapRecord;
-  layout?: ThemeBootstrapOptions["layout"];
-  user_choice?: ThemeUserChoice;
-  user_preferences?: UserAppearanceSyncPayload;
-  preview?: ThemeBootstrapPreview;
-}
-
-interface PluginRuntimeResponse {
-  ui_slots?: WorkspaceThemeUISlot[];
-  home_widgets?: WorkspaceHomeWidgetBootstrapItem[];
-  command_actions?: WorkspaceCommandActionBootstrapItem[];
-  capabilities?: Record<string, string[]>;
-}
-
-export interface WorkspaceThemeContextValue {
-  themeOptions?: ThemeBootstrapOptions;
-  themeIdentity?: ThemeBootstrapIdentity;
-  themeStylesheets?: string[];
-  themePreview?: ThemeBootstrapPreview;
-  userChoice?: ThemeUserChoice;
-  userPreferences?: UserAppearanceSyncPayload;
-  uiSlots?: WorkspaceThemeUISlot[];
-  homeWidgets?: WorkspaceHomeWidgetBootstrapItem[];
-  commandActions?: WorkspaceCommandActionBootstrapItem[];
-  capabilities?: Record<string, string[]>;
-  hiddenCoreApps?: string[];
-  toggleCoreAppPin?: (appId: string) => void;
-  reloadThemeBootstrap: () => void;
-}
-
-const WorkspaceThemeContext = createContext<WorkspaceThemeContextValue | null>(
-  null,
-);
-
-export function useWorkspaceTheme(): WorkspaceThemeContextValue | null {
-  return useContext(WorkspaceThemeContext);
-}
+export {
+  useWorkspaceTheme,
+  type ThemeBootstrapPreview,
+  type WorkspaceThemeContextValue,
+} from "./workspace-theme-context";
 
 interface NavItem {
   id: string;
@@ -286,71 +184,10 @@ function formatBadgeCount(count: number): string {
   return count > 99 ? "99+" : String(count);
 }
 
-type SidebarMode = "rail" | "expanded";
-
-const SIDEBAR_MODE_STORAGE_KEY = "urmail.workspace.sidebar_mode";
-const PINNED_APPS_STORAGE_KEY = "urmail.workspace.pinned_apps";
-const HIDDEN_CORE_APPS_STORAGE_KEY = "urmail.workspace.hidden_core_apps";
-
-function readStoredSidebarMode(): SidebarMode | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const val = window.localStorage.getItem(SIDEBAR_MODE_STORAGE_KEY);
-    return val === "rail" || val === "expanded" ? val : null;
-  } catch {
-    return null;
-  }
-}
-
-function readStoredPinnedApps(): string[] | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(PINNED_APPS_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return null;
-    return parsed.filter(
-      (id): id is string => typeof id === "string" && id.trim().length > 0,
-    );
-  } catch {
-    return null;
-  }
-}
-
-function readStoredHiddenCoreApps(): string[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.localStorage.getItem(HIDDEN_CORE_APPS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (id): id is string => typeof id === "string" && id.trim().length > 0,
-    );
-  } catch {
-    return [];
-  }
-}
-
-function writeStorageValue(key: string, value: string): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(key, value);
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
 function getAppIconName(app: NormalizedWorkspaceAppItem): string | undefined {
   const withIcon = app as NormalizedWorkspaceAppItem & { icon?: string };
   if (typeof withIcon.icon === "string" && withIcon.icon.trim()) {
     return withIcon.icon.trim();
-  }
-  const slots = [...(app.ui_slots ?? []), ...(app.slots ?? [])];
-  for (const s of slots) {
-    if (typeof s.icon === "string" && s.icon.trim()) {
-      return s.icon.trim();
-    }
   }
   return undefined;
 }
@@ -361,22 +198,12 @@ function getAppLabel(
   i18n?: { exists?: (key: string) => boolean },
 ): string {
   const fallback = app.name?.trim() || app.plugin_id;
-  const slots = [...(app.ui_slots ?? []), ...(app.slots ?? [])];
-  const appSlot = slots.find((s) => s.slot === "workspace.app@1");
-  const slotLabelKey =
-    (appSlot as { label_key?: string; title_key?: string } | undefined)
-      ?.label_key ?? appSlot?.title_key;
   const slug = app.plugin_id.replace(/^urmail-/, "");
   const underscoreId = app.plugin_id.replace(/-/g, "_");
   const underscoreSlug = slug.replace(/-/g, "_");
   const candidates = Array.from(
     new Set(
       [
-        slotLabelKey,
-        `plugin.${app.plugin_id}.slot.app`,
-        `plugin.${underscoreId}.slot.app`,
-        `plugin.${slug}.slot.app`,
-        `plugin.${underscoreSlug}.slot.app`,
         `plugin.${app.plugin_id}.name`,
         `plugin.${underscoreId}.name`,
         `plugin.${slug}.name`,
@@ -403,46 +230,31 @@ function userInitials(email: string, displayName?: string): string {
   return source.slice(0, 2).toUpperCase();
 }
 
+const EMPTY_HIDDEN_CORE_APPS: string[] = [];
+const noopPatchUserPreferences = () => {};
+
 function WorkspaceShellDefault() {
   const { t, i18n } = useTranslation();
   const { locale, setLocale } = useI18nLocale();
   const auth = useOptionalAuth();
   const themeCtx = useOptionalThemeMode();
-  const { toast, dismiss: dismissToasts } = useToast();
+  const { dismiss: dismissToasts } = useToast();
   const brand = usePublicBrand();
   const location = useLocation();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const workspace = useWorkspaceTheme();
+  if (!workspace) {
+    throw new Error("WorkspaceShellDefault requires WorkspaceRuntimeProvider");
+  }
+  const {
+    themeOptions,
+    themeIdentity,
+    hiddenCoreApps = EMPTY_HIDDEN_CORE_APPS,
+    bootstrapVersion = 0,
+    userPreferences,
+    patchUserPreferences = noopPatchUserPreferences,
+  } = workspace;
 
-  const [themeOptions, setThemeOptions] = useState<
-    ThemeBootstrapOptions | undefined
-  >(undefined);
-  const [themeIdentity, setThemeIdentity] = useState<
-    ThemeBootstrapIdentity | undefined
-  >(undefined);
-  const [themeStylesheets, setThemeStylesheets] = useState<string[]>([]);
-  const [themePreview, setThemePreview] = useState<
-    ThemeBootstrapPreview | undefined
-  >(undefined);
-  const [userChoice, setUserChoice] = useState<ThemeUserChoice | undefined>(
-    undefined,
-  );
-  const [userPreferences, setUserPreferences] = useState<
-    UserAppearanceSyncPayload | undefined
-  >(undefined);
-  const [uiSlots, setUiSlots] = useState<WorkspaceThemeUISlot[] | undefined>(
-    undefined,
-  );
-  const [homeWidgets, setHomeWidgets] = useState<
-    WorkspaceHomeWidgetBootstrapItem[] | undefined
-  >(undefined);
-  const [commandActions, setCommandActions] = useState<
-    WorkspaceCommandActionBootstrapItem[] | undefined
-  >(undefined);
-  const [capabilities, setCapabilities] = useState<
-    Record<string, string[]> | undefined
-  >(undefined);
-  const [bootstrapReloadNonce, setBootstrapReloadNonce] = useState(0);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -453,13 +265,6 @@ function WorkspaceShellDefault() {
   const [pinnedAppIds, setPinnedAppIds] = useState<string[] | null>(() =>
     readStoredPinnedApps(),
   );
-  const [hiddenCoreApps, setHiddenCoreApps] = useState<string[]>(() =>
-    readStoredHiddenCoreApps(),
-  );
-  const userEditedHiddenCoreRef = useRef(false);
-  const [loadedExtensionNamespaces, setLoadedExtensionNamespaces] = useState<
-    string[]
-  >([]);
 
   const mainRef = useRef<HTMLElement>(null);
 
@@ -496,429 +301,35 @@ function WorkspaceShellDefault() {
   const managePinnedBtnRef = useRef<HTMLButtonElement>(null);
   const userToggledSidebarRef = useRef(false);
   const userEditedPinnedRef = useRef(false);
-  const handledOAuthCallbackRef = useRef<string | null>(null);
+  // The plugin OAuth callback (`?plugin_oauth_id=&code=&state=`) is handled by
+  // WorkspaceRuntimeProvider so it keeps working when a theme replaces this shell.
 
+  // Applies the server-side sidebar / pinned-app preferences once per theme
+  // bootstrap response (the bootstrap itself lives in WorkspaceRuntimeProvider).
   useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const pluginId = params.get("plugin_oauth_id")?.trim() ?? "";
-    const code = params.get("code")?.trim() ?? "";
-    const state = params.get("state")?.trim() ?? "";
-    if (!pluginId || !code || !state) return;
-
-    const callbackKey = `${pluginId}:${code}:${state}`;
-    if (handledOAuthCallbackRef.current === callbackKey) return;
-    handledOAuthCallbackRef.current = callbackKey;
-
-    let cancelled = false;
-    void (async () => {
-      try {
-        await mailboxRequest(
-          `/api/v1/mailbox/plugins/${encodeURIComponent(pluginId)}/rpc/oauth/callback`,
-          {
-            method: "POST",
-            body: { code, state },
-          },
-        );
-        if (!cancelled) {
-          toast({
-            variant: "success",
-            title: t("workspace.apps.oauth_connected", {
-              defaultValue: "授权连接成功",
-            }),
-          });
-        }
-      } catch (err) {
-        if (!cancelled) {
-          toast({
-            variant: "destructive",
-            title: t("workspace.apps.oauth_failed", {
-              defaultValue: "授权连接失败",
-            }),
-            description: err instanceof Error ? err.message : undefined,
-          });
-        }
-      } finally {
-        if (!cancelled) {
-          navigate(`/workspace/apps/${encodeURIComponent(pluginId)}`, {
-            replace: true,
-          });
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [location.search, navigate, t, toast]);
-
-  const reloadThemeBootstrap = useCallback(() => {
-    setBootstrapReloadNonce((n) => n + 1);
-  }, []);
-
-  const fallbackThemeParam = searchParams.get("fallback_theme");
-  const previewThemeParam = searchParams.get("preview_theme");
-  const themeBootstrapUrl = useMemo(() => {
-    const query = new URLSearchParams();
-    if (fallbackThemeParam === "1") {
-      query.set("fallback_theme", "1");
-    }
-    if (previewThemeParam) {
-      query.set("preview_theme", previewThemeParam);
-    }
-    const qs = query.toString();
-    return qs
-      ? `/api/v1/mailbox/theme/bootstrap?${qs}`
-      : "/api/v1/mailbox/theme/bootstrap";
-  }, [fallbackThemeParam, previewThemeParam]);
-
-  useEffect(() => {
-    return () => {
-      if (typeof document !== "undefined") {
-        document.getElementById("urmail-theme-tokens")?.remove();
-        document.documentElement.removeAttribute("data-urmail-skin");
-        document
-          .querySelectorAll('link[data-urmail-theme-css="1"]')
-          .forEach((el) => el.remove());
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    const mountedLinks: HTMLLinkElement[] = [];
-    document
-      .querySelectorAll('link[data-urmail-theme-css="1"]')
-      .forEach((el) => el.remove());
-
-    for (const url of themeStylesheets) {
-      const link = document.createElement("link");
-      link.rel = "stylesheet";
-      link.setAttribute("data-urmail-theme-css", "1");
-      link.href = url;
-      document.head.appendChild(link);
-      mountedLinks.push(link);
-    }
-
-    return () => {
-      for (const link of mountedLinks) {
-        link.remove();
-      }
-    };
-  }, [themeStylesheets]);
-
-  useEffect(() => {
-    if (typeof fetch !== "function" || typeof document === "undefined") {
-      return;
-    }
-    let cancelled = false;
-    const controller =
-      typeof AbortController === "function" ? new AbortController() : null;
-
-    const headers: Record<string, string> = {
-      Accept: "application/json",
-    };
-    const token = getMailboxToken();
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
-
-    void fetch(themeBootstrapUrl, {
-      method: "GET",
-      credentials: "include",
-      headers,
-      signal: controller?.signal,
-    })
-      .then(async (res) => {
-        if (!res || !res.ok || cancelled) return;
-        const data = (await res.json()) as ThemeBootstrapResponse | null;
-        if (cancelled || !data || typeof data !== "object") return;
-        const theme =
-          data.theme && typeof data.theme === "object" ? data.theme : data;
-        const rawOptions = data.options ?? theme.options;
-        const nextOptions =
-          rawOptions || data.layout
-            ? {
-                ...rawOptions,
-                layout: rawOptions?.layout ?? data.layout,
-              }
-            : undefined;
-        const nextIdentity = data.identity ?? theme.identity;
-        const rawStylesheets = Array.isArray(theme.stylesheets)
-          ? theme.stylesheets
-          : Array.isArray(data.stylesheets)
-            ? data.stylesheets
-            : [];
-        const nextStylesheets = rawStylesheets.filter(
-          (url): url is string =>
-            typeof url === "string" && url.trim().length > 0,
-        );
-        setThemeStylesheets(nextStylesheets);
-        setThemeOptions(
-          nextOptions && typeof nextOptions === "object"
-            ? nextOptions
-            : undefined,
-        );
-        setThemeIdentity(
-          nextIdentity && typeof nextIdentity === "object"
-            ? nextIdentity
-            : undefined,
-        );
-        setThemePreview(
-          data.preview && typeof data.preview === "object"
-            ? data.preview
-            : undefined,
-        );
-        setUserChoice(
-          data.user_choice && typeof data.user_choice === "object"
-            ? data.user_choice
-            : undefined,
-        );
-        setUserPreferences(
-          data.user_preferences && typeof data.user_preferences === "object"
-            ? data.user_preferences
-            : undefined,
-        );
-        if (!userToggledSidebarRef.current) {
-          const serverSidebarMode = data.user_preferences?.sidebar_mode;
-          if (
-            serverSidebarMode === "rail" ||
-            serverSidebarMode === "expanded"
-          ) {
-            setSidebarMode(serverSidebarMode);
-            writeStorageValue(SIDEBAR_MODE_STORAGE_KEY, serverSidebarMode);
-          } else if (!readStoredSidebarMode()) {
-            const themeDefault: SidebarMode =
-              nextOptions?.layout?.sidebar === "full" ? "expanded" : "rail";
-            setSidebarMode(themeDefault);
-          }
-        }
-        if (
-          !userEditedPinnedRef.current &&
-          Array.isArray(data.user_preferences?.pinned_apps)
-        ) {
-          const serverPinned = data.user_preferences.pinned_apps.filter(
-            (id): id is string =>
-              typeof id === "string" && id.trim().length > 0,
-          );
-          setPinnedAppIds(serverPinned);
-          writeStorageValue(
-            PINNED_APPS_STORAGE_KEY,
-            JSON.stringify(serverPinned),
-          );
-        }
-        if (
-          !userEditedHiddenCoreRef.current &&
-          Array.isArray(data.user_preferences?.hidden_core_apps)
-        ) {
-          const serverHidden = data.user_preferences.hidden_core_apps.filter(
-            (id): id is string =>
-              typeof id === "string" && id.trim().length > 0,
-          );
-          setHiddenCoreApps(serverHidden);
-          writeStorageValue(
-            HIDDEN_CORE_APPS_STORAGE_KEY,
-            JSON.stringify(serverHidden),
-          );
-        }
-        applyThemeBootstrapTokens(theme.tokens ?? {}, nextIdentity);
-      })
-      .catch(() => {
-        // Ignore network/abort errors gracefully so tests & fallback stay intact.
-      });
-
-    return () => {
-      cancelled = true;
-      controller?.abort();
-    };
-  }, [themeBootstrapUrl, bootstrapReloadNonce]);
-
-  useEffect(() => {
-    if (typeof fetch !== "function" || typeof document === "undefined") {
-      return;
-    }
-    let cancelled = false;
-    const controller =
-      typeof AbortController === "function" ? new AbortController() : null;
-
-    const headers: Record<string, string> = {
-      Accept: "application/json",
-    };
-    const token = getMailboxToken();
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
-
-    void fetch("/api/v1/mailbox/plugins/runtime", {
-      method: "GET",
-      credentials: "include",
-      headers,
-      signal: controller?.signal,
-    })
-      .then(async (res) => {
-        if (!res || !res.ok || cancelled) return;
-        const data = (await res.json()) as PluginRuntimeResponse | null;
-        if (cancelled || !data || typeof data !== "object") return;
-        setUiSlots(Array.isArray(data.ui_slots) ? data.ui_slots : undefined);
-        setHomeWidgets(
-          Array.isArray(data.home_widgets) ? data.home_widgets : undefined,
-        );
-        setCommandActions(
-          Array.isArray(data.command_actions)
-            ? data.command_actions
-            : undefined,
-        );
-        setCapabilities(
-          data.capabilities && typeof data.capabilities === "object"
-            ? data.capabilities
-            : undefined,
-        );
-      })
-      .catch(() => {
-        // Ignore network/abort errors gracefully so tests & fallback stay intact.
-      });
-
-    return () => {
-      cancelled = true;
-      controller?.abort();
-    };
-  }, [bootstrapReloadNonce]);
-
-  const inWorkspace = isWorkspaceRoute(location.pathname);
-
-  useEffect(() => {
-    if (!inWorkspace) return;
-    let cancelled = false;
-    const token = getMailboxToken();
-    const headers: Record<string, string> = {};
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
-
-    const extensionApi: ExtensionApiClient = {
-      async request<T = unknown>(path: string, init?: RequestInit): Promise<T> {
-        const trimmed = String(path ?? "").trim();
-        if (!trimmed || trimmed.startsWith("//") || trimmed.includes("\\")) {
-          throw new Error(`Disallowed extension API URL: ${path}`);
-        }
-        const resolved = new URL(trimmed, window.location.origin);
-        if (
-          resolved.origin !== window.location.origin ||
-          !resolved.pathname.startsWith("/api/")
-        ) {
-          throw new Error(`Disallowed extension API URL: ${path}`);
-        }
-        const safePath = `${resolved.pathname}${resolved.search}`;
-        const method = (init?.method ?? "GET").toUpperCase();
-        const reqHeaders = new Headers(init?.headers);
-        const currentToken = getMailboxToken();
-        if (currentToken && !reqHeaders.has("Authorization")) {
-          reqHeaders.set("Authorization", `Bearer ${currentToken}`);
-        }
-        if (
-          method !== "GET" &&
-          method !== "HEAD" &&
-          method !== "OPTIONS" &&
-          !reqHeaders.has("X-CSRF-Token")
-        ) {
-          const csrf = getCSRFToken();
-          if (csrf) {
-            reqHeaders.set("X-CSRF-Token", csrf);
-          }
-        }
-        const response = await globalThis.fetch(safePath, {
-          credentials: "same-origin",
-          ...init,
-          headers: reqHeaders,
-        });
-        if (!response.ok) {
-          throw new Error(`Request failed (${response.status}): ${safePath}`);
-        }
-        return (await response.json()) as T;
-      },
-      get<T = unknown>(path: string): Promise<T> {
-        return extensionApi.request<T>(path, { method: "GET" });
-      },
-      post<T = unknown>(path: string, body?: unknown): Promise<T> {
-        return extensionApi.request<T>(path, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: body === undefined ? undefined : JSON.stringify(body),
-        });
-      },
-    };
-
-    initRuntimeBridge();
-
-    void loadWorkspaceExtensions({
-      pathname: location.pathname,
-      contextOptions: {
-        locale,
-        api: extensionApi,
-        router: {
-          navigate: (to: string) => navigate(to),
-          getCurrentPath: () => window.location.pathname,
-        },
-      },
-      headers,
-    })
-      .then((result) => {
-        if (cancelled || result.skipped) return;
-        setLoadedExtensionNamespaces(result.loaded);
-      })
-      .catch(() => {
-        // Extension loader failures are isolated per-extension.
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [inWorkspace, locale, bootstrapReloadNonce]);
-
-  useEffect(() => {
-    const textdomains = new Set<string>();
-    for (const ns of loadedExtensionNamespaces) {
-      if (ns) textdomains.add(ns);
-    }
-    if (capabilities) {
-      for (const list of Object.values(capabilities)) {
-        if (Array.isArray(list)) {
-          for (const id of list) {
-            if (typeof id === "string" && id.trim()) {
-              textdomains.add(`plugin:${id.trim()}`);
-            }
-          }
-        }
+    if (bootstrapVersion === 0) return;
+    if (!userToggledSidebarRef.current) {
+      const serverSidebarMode = userPreferences?.sidebar_mode;
+      if (serverSidebarMode === "rail" || serverSidebarMode === "expanded") {
+        setSidebarMode(serverSidebarMode);
+        writeStorageValue(SIDEBAR_MODE_STORAGE_KEY, serverSidebarMode);
+      } else if (!readStoredSidebarMode()) {
+        const themeDefault: SidebarMode =
+          themeOptions?.layout?.sidebar === "full" ? "expanded" : "rail";
+        setSidebarMode(themeDefault);
       }
     }
-    if (textdomains.size === 0) return;
-    let cancelled = false;
-    for (const domain of textdomains) {
-      void loadTextdomain(domain, locale).catch(() => {
-        if (!cancelled) {
-          // Non-fatal: extensions without locale bundles fall back to defaults.
-        }
-      });
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [capabilities, locale, loadedExtensionNamespaces]);
-
-  useEffect(() => {
-    if (!themeCtx) return;
     if (
-      themeOptions?.color_mode_locked &&
-      (themeOptions.color_mode_default === "light" ||
-        themeOptions.color_mode_default === "dark") &&
-      themeCtx.mode !== themeOptions.color_mode_default
+      !userEditedPinnedRef.current &&
+      Array.isArray(userPreferences?.pinned_apps)
     ) {
-      themeCtx.setMode(themeOptions.color_mode_default);
+      const serverPinned = userPreferences.pinned_apps.filter(
+        (id): id is string => typeof id === "string" && id.trim().length > 0,
+      );
+      setPinnedAppIds(serverPinned);
+      writeStorageValue(PINNED_APPS_STORAGE_KEY, JSON.stringify(serverPinned));
     }
-  }, [
-    themeCtx,
-    themeOptions?.color_mode_locked,
-    themeOptions?.color_mode_default,
-  ]);
+  }, [bootstrapVersion, userPreferences, themeOptions?.layout?.sidebar]);
 
   useEffect(() => {
     dismissToasts();
@@ -1083,26 +494,13 @@ function WorkspaceShellDefault() {
   );
   const esmNavPluginIds = useMemo(
     () =>
-      new Set(
-        shellNavItems.map((it) => it.namespace.replace(/^plugin:/, "")),
-      ),
+      new Set(shellNavItems.map((it) => it.namespace.replace(/^plugin:/, ""))),
     [shellNavItems],
   );
   const legacyPinnedApps = useMemo(
     () => pinnedApps.filter((app) => !esmNavPluginIds.has(app.plugin_id)),
     [pinnedApps, esmNavPluginIds],
   );
-
-  const dedupedSidebarSlots = useMemo(() => {
-    if (!uiSlots) return [];
-    const pinnedSet = new Set(effectivePinnedIds);
-    return uiSlots.filter(
-      (item) =>
-        item.slot === "workspace.sidebar.nav@1" &&
-        !pinnedSet.has(item.plugin_id) &&
-        !esmNavPluginIds.has(item.plugin_id),
-    );
-  }, [uiSlots, effectivePinnedIds, esmNavPluginIds]);
 
   const activeNav = WORKSPACE_NAV_ITEMS.find((item) =>
     isNavItemActive(item, location.pathname),
@@ -1118,6 +516,25 @@ function WorkspaceShellDefault() {
     }
   }, [activeSectionLabel, brandName]);
 
+  const handleConsoleLinkClick = useCallback(
+    (e: ReactMouseEvent<HTMLAnchorElement>) => {
+      if (
+        e.defaultPrevented ||
+        e.button !== 0 ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.shiftKey ||
+        e.altKey
+      ) {
+        return;
+      }
+      e.preventDefault();
+      // The console must not share a JS realm with workspace extensions.
+      leaveWorkspace("/console", { navigate });
+    },
+    [navigate],
+  );
+
   const handleSignOut = async () => {
     setUserMenuOpen(false);
     try {
@@ -1125,7 +542,8 @@ function WorkspaceShellDefault() {
     } finally {
       clearMailboxSession();
       purgeClientSessionCaches();
-      navigate("/login", { replace: true });
+      // Full navigation when extension JS may be live in this document.
+      leaveWorkspace("/login", { navigate, replace: true });
     }
   };
 
@@ -1135,33 +553,12 @@ function WorkspaceShellDefault() {
   const ThemeModeIcon =
     themeMode === "system" ? Monitor : resolvedTheme === "dark" ? Sun : Moon;
 
+  const canPersistPreferences =
+    hasMailboxSession() || Boolean(auth?.isAuthenticated);
   const patchAppearancePreference = useCallback(
-    (payload: Record<string, unknown>) => {
-      if (
-        typeof fetch === "function" &&
-        (hasMailboxSession() || Boolean(auth?.isAuthenticated))
-      ) {
-        const headers: Record<string, string> = {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        };
-        const token = getMailboxToken();
-        if (token) {
-          headers.Authorization = `Bearer ${token}`;
-        }
-        const csrf = getCSRFToken();
-        if (csrf) headers["X-CSRF-Token"] = csrf;
-        void fetch("/api/v1/mailbox/preferences/appearance", {
-          method: "PATCH",
-          credentials: "include",
-          headers,
-          body: JSON.stringify(payload),
-        }).catch(() => {
-          // localStorage already persisted the choice.
-        });
-      }
-    },
-    [auth?.isAuthenticated],
+    (payload: Record<string, unknown>) =>
+      persistAppearancePreference(payload, canPersistPreferences),
+    [canPersistPreferences],
   );
 
   const setThemeMode = themeCtx?.setMode;
@@ -1180,11 +577,9 @@ function WorkspaceShellDefault() {
     userToggledSidebarRef.current = true;
     setSidebarMode(nextMode);
     writeStorageValue(SIDEBAR_MODE_STORAGE_KEY, nextMode);
-    setUserPreferences((prev) =>
-      prev ? { ...prev, sidebar_mode: nextMode } : { sidebar_mode: nextMode },
-    );
+    patchUserPreferences({ sidebar_mode: nextMode });
     patchAppearancePreference({ sidebar_mode: nextMode });
-  }, [sidebarMode, patchAppearancePreference]);
+  }, [sidebarMode, patchAppearancePreference, patchUserPreferences]);
 
   const updatePinnedApps = useCallback(
     (nextIds: string[]) => {
@@ -1192,12 +587,10 @@ function WorkspaceShellDefault() {
       userEditedPinnedRef.current = true;
       setPinnedAppIds(deduped);
       writeStorageValue(PINNED_APPS_STORAGE_KEY, JSON.stringify(deduped));
-      setUserPreferences((prev) =>
-        prev ? { ...prev, pinned_apps: deduped } : { pinned_apps: deduped },
-      );
+      patchUserPreferences({ pinned_apps: deduped });
       patchAppearancePreference({ pinned_apps: deduped });
     },
-    [patchAppearancePreference],
+    [patchAppearancePreference, patchUserPreferences],
   );
 
   const handleTogglePinApp = useCallback(
@@ -1225,26 +618,6 @@ function WorkspaceShellDefault() {
     [effectivePinnedIds, updatePinnedApps],
   );
 
-  const toggleCoreAppPin = useCallback(
-    (appId: string) => {
-      if (appId === "home" || appId === "apps") return;
-      userEditedHiddenCoreRef.current = true;
-      setHiddenCoreApps((prev) => {
-        const isCurrentlyHidden = prev.includes(appId);
-        const next = isCurrentlyHidden
-          ? prev.filter((id) => id !== appId)
-          : Array.from(new Set([...prev, appId]));
-        writeStorageValue(HIDDEN_CORE_APPS_STORAGE_KEY, JSON.stringify(next));
-        setUserPreferences((p) =>
-          p ? { ...p, hidden_core_apps: next } : { hidden_core_apps: next },
-        );
-        patchAppearancePreference({ hidden_core_apps: next });
-        return next;
-      });
-    },
-    [patchAppearancePreference],
-  );
-
   const visibleNavItems = useMemo(
     () =>
       WORKSPACE_NAV_ITEMS.filter(
@@ -1256,39 +629,6 @@ function WorkspaceShellDefault() {
     [hiddenCoreApps],
   );
 
-  const themeContextValue = useMemo<WorkspaceThemeContextValue>(
-    () => ({
-      themeOptions,
-      themeIdentity,
-      themeStylesheets,
-      themePreview,
-      userChoice,
-      userPreferences,
-      uiSlots,
-      homeWidgets,
-      commandActions,
-      capabilities,
-      hiddenCoreApps,
-      toggleCoreAppPin,
-      reloadThemeBootstrap,
-    }),
-    [
-      themeOptions,
-      themeIdentity,
-      themeStylesheets,
-      themePreview,
-      userChoice,
-      userPreferences,
-      uiSlots,
-      homeWidgets,
-      commandActions,
-      capabilities,
-      hiddenCoreApps,
-      toggleCoreAppPin,
-      reloadThemeBootstrap,
-    ],
-  );
-
   const isExpanded = sidebarMode === "expanded";
   const isSettingsActive = location.pathname.startsWith("/workspace/settings");
   const isMobileMoreActive =
@@ -1298,7 +638,7 @@ function WorkspaceShellDefault() {
     isSettingsActive;
 
   return (
-    <WorkspaceThemeContext.Provider value={themeContextValue}>
+    <>
       <TooltipProvider delayDuration={300}>
         <div
           data-radius={themeOptions?.radius ?? "standard"}
@@ -1495,8 +835,7 @@ function WorkspaceShellDefault() {
 
               {(shellNavItems.length > 0 ||
                 legacyPinnedApps.length > 0 ||
-                (isExpanded && connectedApps.length > 0) ||
-                dedupedSidebarSlots.length > 0) && (
+                (isExpanded && connectedApps.length > 0)) && (
                 <>
                   {isExpanded ? (
                     <div className="relative mt-2 pt-2 border-t border-border">
@@ -1737,6 +1076,7 @@ function WorkspaceShellDefault() {
                 (isExpanded ? (
                   <Link
                     to="/console"
+                    onClick={handleConsoleLinkClick}
                     data-testid="workspace-nav-console"
                     aria-label={t("workspace.nav.console")}
                     onMouseEnter={prefetchConsoleShell}
@@ -1753,6 +1093,7 @@ function WorkspaceShellDefault() {
                     <TooltipTrigger asChild>
                       <Link
                         to="/console"
+                        onClick={handleConsoleLinkClick}
                         data-testid="workspace-nav-console"
                         aria-label={t("workspace.nav.console")}
                         onMouseEnter={prefetchConsoleShell}
@@ -2092,8 +1433,7 @@ function WorkspaceShellDefault() {
                     );
                   })}
                   {(shellNavItems.length > 0 ||
-                    legacyPinnedApps.length > 0 ||
-                    dedupedSidebarSlots.length > 0) && (
+                    legacyPinnedApps.length > 0) && (
                     <div
                       data-testid="workspace-mobile-apps-section"
                       className="my-1 border-t border-border pt-1"
@@ -2149,7 +1489,10 @@ function WorkspaceShellDefault() {
                     <Link
                       to="/console"
                       role="menuitem"
-                      onClick={() => setMobileMenuOpen(false)}
+                      onClick={(e) => {
+                        setMobileMenuOpen(false);
+                        handleConsoleLinkClick(e);
+                      }}
                       onMouseEnter={prefetchConsoleShell}
                       onFocus={prefetchConsoleShell}
                       className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
@@ -2260,26 +1603,33 @@ function WorkspaceShellDefault() {
           open={commandOpen}
           onOpenChange={setCommandOpen}
           apps={connectedApps}
-          commandActions={commandActions}
           isAdmin={isAdmin}
         />
       </TooltipProvider>
-    </WorkspaceThemeContext.Provider>
+    </>
   );
 }
 
-export function WorkspaceShell() {
-  useEffect(() => {
-    initRuntimeBridge();
-    return () => {
-      unloadAllWorkspaceExtensions();
-    };
-  }, []);
-
+function WorkspaceShellTemplateHost() {
+  // resolveTemplate wraps a themed template in an error boundary that falls
+  // back to WorkspaceShellDefault, so a broken template never blanks the page.
   const ShellTemplate = resolveTemplate(
     "workspace.shell",
     WorkspaceShellDefault,
     ["workspace.shell.nav"],
   );
   return <ShellTemplate />;
+}
+
+/**
+ * Permanent workspace shell entry. Bootstrap, extension loading, the theme
+ * context and cleanup live in WorkspaceRuntimeProvider, outside of anything a
+ * theme can replace; only the UI is replaceable.
+ */
+export function WorkspaceShell() {
+  return (
+    <WorkspaceRuntimeProvider>
+      <WorkspaceShellTemplateHost />
+    </WorkspaceRuntimeProvider>
+  );
 }

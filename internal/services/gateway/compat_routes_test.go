@@ -416,13 +416,14 @@ func TestOpenAPIPluginCompatRoutes(t *testing.T) {
 					WarningUntested:          true,
 					CheckedCoreVersion:       "1.0.0",
 					Manifest: plugin.Manifest{
-						SchemaVersion:    3,
+						SchemaVersion:    4,
 						ID:               "ready-plugin",
 						Version:          "1.0.0",
 						Scopes:           []string{"mail:read"},
 						AllowedHosts:     []string{"api.example.com"},
 						HostCapabilities: []string{"core:api@1"},
 						Compatibility: &plugin.CompatibilityManifest{
+							CoreSDK:       "^2.0.0",
 							HostABI:       ">=2.0.0 <3.0.0",
 							HostAPI:       ">=1.0.0 <2.0.0",
 							UrmailVersion: ">=1.0.0",
@@ -437,12 +438,13 @@ func TestOpenAPIPluginCompatRoutes(t *testing.T) {
 					WasEnabledBeforeIncompat: true,
 					ApprovedScopes:           []string{"mail:read"},
 					Manifest: plugin.Manifest{
-						SchemaVersion: 3,
+						SchemaVersion: 4,
 						ID:            "reapprove-plugin",
 						Version:       "2.0.0",
 						Scopes:        []string{"mail:read", "mail:send"},
 						AllowedHosts:  []string{"api.example.com"},
 						Compatibility: &plugin.CompatibilityManifest{
+							CoreSDK:       "^2.0.0",
 							HostABI:       ">=2.0.0 <3.0.0",
 							HostAPI:       ">=1.0.0 <2.0.0",
 							UrmailVersion: ">=1.0.0",
@@ -606,12 +608,13 @@ func TestOpenAPIPluginCompatRoutes(t *testing.T) {
 
 	t.Run("POST /plugins rejects allow_unsigned via web console", func(t *testing.T) {
 		archive := buildCompatTestArchive(t, plugin.Manifest{
-			SchemaVersion: 3,
+			SchemaVersion: 4,
 			ID:            "unsigned-bot",
 			Name:          "Unsigned Bot",
 			Version:       "1.0.0",
 			Publisher:     "acme",
 			Compatibility: &plugin.CompatibilityManifest{
+				CoreSDK:       "^2.0.0",
 				HostABI:       ">=2.0.0 <3.0.0",
 				HostAPI:       ">=1.0.0 <2.0.0",
 				UrmailVersion: ">=1.0.0",
@@ -643,12 +646,13 @@ func TestOpenAPIPluginCompatRoutes(t *testing.T) {
 			PublicKeyB64: base64.StdEncoding.EncodeToString(pub),
 		}
 		archive := buildCompatTestArchive(t, plugin.Manifest{
-			SchemaVersion: 3,
+			SchemaVersion: 4,
 			ID:            "future-bot",
 			Name:          "Future Bot",
 			Version:       "1.0.0",
 			Publisher:     "acme",
 			Compatibility: &plugin.CompatibilityManifest{
+				CoreSDK:       "^2.0.0",
 				HostABI:       ">=99.0.0",
 				HostAPI:       ">=1.0.0 <2.0.0",
 				UrmailVersion: ">=1.0.0",
@@ -737,6 +741,19 @@ func (m *memCatalogStore) UpdateSourceSync(_ context.Context, id int64, cachedIn
 	return nil
 }
 
+// hardenedIndexExpiry returns the expires_at for catalog indexes served by these tests.
+//
+// The catalog only accepts unsequenced (legacy) indexes before its grace deadline
+// (legacyIndexGraceEnd, 2027-04-01 UTC), judged against the real clock, and the clock is
+// not injectable from this package. These tests are about the gateway routes, not the
+// legacy-index grace window (covered in the catalog package with an injected clock), so
+// they publish hardened indexes (sequence >= 1 + expires_at relative to "now"), which
+// stay valid no matter what the calendar says.
+func hardenedIndexExpiry() *time.Time {
+	exp := time.Now().UTC().Add(24 * time.Hour)
+	return &exp
+}
+
 func TestTrustedPublisherAndCatalogRoutes(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -745,12 +762,13 @@ func TestTrustedPublisherAndCatalogRoutes(t *testing.T) {
 	pubB64 := base64.StdEncoding.EncodeToString(pub)
 
 	archiveV2 := buildCompatTestArchive(t, plugin.Manifest{
-		SchemaVersion: 3,
+		SchemaVersion: 4,
 		ID:            "sample-bot",
 		Name:          "Sample Bot",
 		Version:       "2.0.0",
 		Publisher:     "partner-pub",
 		Compatibility: &plugin.CompatibilityManifest{
+			CoreSDK:       "^2.0.0",
 			HostABI:       ">=2.0.0 <3.0.0",
 			HostAPI:       ">=1.0.0 <2.0.0",
 			UrmailVersion: ">=1.0.0",
@@ -762,8 +780,10 @@ func TestTrustedPublisherAndCatalogRoutes(t *testing.T) {
 
 	srvURL := "https://catalog.example.test"
 	indexBytes, _ := json.Marshal(catalog.Index{
-		SchemaVersion: 1,
+		SchemaVersion: 2,
+		Sequence:      1,
 		GeneratedAt:   time.Now().UTC(),
+		ExpiresAt:     hardenedIndexExpiry(),
 		Publisher:     "partner-pub",
 		Plugins: []catalog.CatalogItem{{
 			ID:        "sample-bot",
@@ -776,6 +796,7 @@ func TestTrustedPublisherAndCatalogRoutes(t *testing.T) {
 				DownloadURL: srvURL + "/sample-bot-2.0.0.urplug",
 				PublishedAt: time.Now().UTC(),
 				Compatibility: &catalog.CatalogCompatibility{
+					CoreSDK:       "^2.0.0",
 					HostABI:       ">=2.0.0 <3.0.0",
 					HostAPI:       ">=1.0.0 <2.0.0",
 					UrmailVersion: ">=1.0.0",
@@ -1015,19 +1036,19 @@ func TestDomainScopeAndCapabilityRoutes(t *testing.T) {
 					return nil, errors.New("unauthorized")
 				}
 				return &principal.Principal{
-					UserID:   1,
-					TenantID: 1,
-					Role:     "platform_admin",
-					Scopes:   []string{"plugins:read", "plugins:write"},
+					UserID:       1,
+					TenantID:     1,
+					Role:         "platform_admin",
+					IsSuperAdmin: true, // domain-scope is a super-admin-only mutation
+					Scopes:       []string{"plugins:read", "plugins:write"},
 				}, nil
 			},
 			PluginHost: &PluginHostDeps{
 				Authenticator: &stubPluginAuth{tokens: map[string]PluginIdentity{
 					"plug-tok": {PluginID: "telegram-bot", ApprovedScopes: []string{"capability:ai.assistant@1"}},
 				}},
-				Capabilities:         pluginSvc,
-				PluginHostBaseURL:    "http://plugin-host.invalid",
-				PluginInternalSecret: "sec-cap",
+				Capabilities:      pluginSvc,
+				PluginHostBaseURL: "http://plugin-host.invalid",
 				HTTPClient: &http.Client{
 					Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 						capCalledURL = r.URL.String()
@@ -1166,7 +1187,6 @@ func (m *memThemeCompatStore) SaveThemePackage(_ context.Context, pkg theme.Them
 	m.packages[pkg.ThemeID] = append([]theme.ThemePackageRecord{pkg}, m.packages[pkg.ThemeID]...)
 	m.themes[pkg.ThemeID] = theme.ThemeRecord{
 		ID:                 pkg.ThemeID,
-		ThemeType:          pkg.Manifest.ThemeType,
 		ActiveVersion:      pkg.Version,
 		Publisher:          pkg.Publisher,
 		Manifest:           pkg.Manifest,
@@ -1208,7 +1228,7 @@ func (m *memThemeCompatStore) ListThemes(_ context.Context) ([]theme.ThemeRecord
 }
 
 func (m *memThemeCompatStore) DeleteTheme(_ context.Context, themeID string) error {
-	if themeID == theme.BuiltinVellumID {
+	if themeID == theme.BuiltinDefaultID {
 		return theme.ErrBuiltinThemeImmutable
 	}
 	if _, ok := m.themes[themeID]; !ok {
@@ -1316,9 +1336,9 @@ func buildCompatThemeArchive(t *testing.T, manifest theme.ThemeManifest, priv ed
 	t.Helper()
 	b, _, _, err := theme.PackThemeArchive(theme.ThemeArchive{
 		Manifest:   manifest,
-		TokensJSON: []byte(`{"--vellum-ground":"#123456"}`),
+		TokensJSON: []byte(`{"light":{"--vellum-ground":"#123456"}}`),
 		DistFiles: map[string][]byte{
-			"theme.css": []byte(":root { --vellum-ground: #123456; }"),
+			"theme.css": []byte(`[data-urmail-skin="active"] { --vellum-ground: #123456; }`),
 		},
 	}, priv)
 	if err != nil {
@@ -1339,8 +1359,8 @@ func TestThemeOpenAPIRoutesAndBootCompat(t *testing.T) {
 		PublicKeyB64: pubB64,
 	}
 	themeSvc := theme.NewService(tStore)
-	if err := themeSvc.EnsureBuiltinVellum(context.Background()); err != nil {
-		t.Fatalf("EnsureBuiltinVellum: %v", err)
+	if err := themeSvc.EnsureBuiltinDefault(context.Background()); err != nil {
+		t.Fatalf("EnsureBuiltinDefault: %v", err)
 	}
 
 	svc, err := New(Options{
@@ -1384,16 +1404,15 @@ func TestThemeOpenAPIRoutesAndBootCompat(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}
-		if len(body.Themes) != 1 || body.Themes[0].ID != theme.BuiltinVellumID {
+		if len(body.Themes) != 1 || body.Themes[0].ID != theme.BuiltinDefaultID {
 			t.Fatalf("expected only builtin-vellum in list, got %+v", body.Themes)
 		}
 	})
 
 	t.Run("POST /themes rejects allow_unsigned with 403", func(t *testing.T) {
 		archive := buildCompatThemeArchive(t, theme.ThemeManifest{
-			SchemaVersion: 1,
+			SchemaVersion: 2,
 			Kind:          "theme",
-			ThemeType:     theme.ThemeTypeSkin,
 			ID:            "unsigned-skin",
 			Version:       "1.0.0",
 			Publisher:     "acme-themes",
@@ -1418,9 +1437,8 @@ func TestThemeOpenAPIRoutesAndBootCompat(t *testing.T) {
 
 	t.Run("POST /themes returns 422 THEME_INCOMPATIBLE for incompatible signed archive", func(t *testing.T) {
 		archive := buildCompatThemeArchive(t, theme.ThemeManifest{
-			SchemaVersion: 1,
+			SchemaVersion: 2,
 			Kind:          "theme",
-			ThemeType:     theme.ThemeTypeSkin,
 			ID:            "future-skin",
 			Version:       "1.0.0",
 			Publisher:     "acme-themes",
@@ -1452,9 +1470,8 @@ func TestThemeOpenAPIRoutesAndBootCompat(t *testing.T) {
 
 	t.Run("POST /themes install, assign, assignments, auto-update, and delete protection", func(t *testing.T) {
 		archive := buildCompatThemeArchive(t, theme.ThemeManifest{
-			SchemaVersion: 1,
+			SchemaVersion: 2,
 			Kind:          "theme",
-			ThemeType:     theme.ThemeTypeSkin,
 			ID:            "nordic-skin",
 			Version:       "1.0.0",
 			Publisher:     "acme-themes",
@@ -1511,6 +1528,7 @@ func TestThemeOpenAPIRoutesAndBootCompat(t *testing.T) {
 			bytes.NewBufferString(`{"auto_update":true}`))
 		reqAuto.Header.Set("Authorization", "Bearer session-tok")
 		reqAuto.Header.Set("Content-Type", "application/json")
+		reqAuto.Header.Set("X-UrMail-Step-Up", "valid-step-up")
 		wAuto := httptest.NewRecorder()
 		svc.Router().ServeHTTP(wAuto, reqAuto)
 		if wAuto.Code != http.StatusOK {
@@ -1521,7 +1539,7 @@ func TestThemeOpenAPIRoutesAndBootCompat(t *testing.T) {
 		}
 
 		// Forbid deleting builtin-vellum.
-		reqDelBuiltin := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/open/v1/themes/builtin-vellum", nil)
+		reqDelBuiltin := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/open/v1/themes/builtin-default", nil)
 		reqDelBuiltin.Header.Set("Authorization", "Bearer session-tok")
 		reqDelBuiltin.Header.Set("X-UrMail-Step-Up", "valid-step-up")
 		wDelBuiltin := httptest.NewRecorder()
@@ -1544,13 +1562,11 @@ func TestThemeOpenAPIRoutesAndBootCompat(t *testing.T) {
 	t.Run("RunBootCompatibilityCheck reconciles incompatible themes", func(t *testing.T) {
 		dom9 := int64(9)
 		tStore.themes["legacy-skin"] = theme.ThemeRecord{
-			ID:        "legacy-skin",
-			ThemeType: theme.ThemeTypeSkin,
-			Status:    theme.StatusRunning,
+			ID:     "legacy-skin",
+			Status: theme.StatusRunning,
 			Manifest: theme.ThemeManifest{
-				SchemaVersion: 1,
+				SchemaVersion: 2,
 				Kind:          "theme",
-				ThemeType:     theme.ThemeTypeSkin,
 				ID:            "legacy-skin",
 				Version:       "1.0.0",
 				Compatibility: &theme.ThemeCompatibilityManifest{
@@ -1571,7 +1587,7 @@ func TestThemeOpenAPIRoutesAndBootCompat(t *testing.T) {
 		if tStore.themes["legacy-skin"].Status != theme.StatusDisabledIncompatible {
 			t.Fatalf("expected legacy-skin disabled_incompatible, got %q", tStore.themes["legacy-skin"].Status)
 		}
-		if tStore.assignments[themeAssignKey(theme.ScopeDomain, &dom9)].ThemeID != theme.BuiltinVellumID {
+		if tStore.assignments[themeAssignKey(theme.ScopeDomain, &dom9)].ThemeID != theme.BuiltinDefaultID {
 			t.Fatalf("expected domain 9 fallback to builtin-vellum, got %+v", tStore.assignments[themeAssignKey(theme.ScopeDomain, &dom9)])
 		}
 	})
@@ -1580,8 +1596,8 @@ func TestThemeOpenAPIRoutesAndBootCompat(t *testing.T) {
 func TestThemeOpenAPIRBACAndDomainScope(t *testing.T) {
 	tStore := newMemThemeCompatStore()
 	themeSvc := theme.NewService(tStore)
-	if err := themeSvc.EnsureBuiltinVellum(context.Background()); err != nil {
-		t.Fatalf("EnsureBuiltinVellum: %v", err)
+	if err := themeSvc.EnsureBuiltinDefault(context.Background()); err != nil {
+		t.Fatalf("EnsureBuiltinDefault: %v", err)
 	}
 
 	var activePrincipal *principal.Principal
@@ -1620,10 +1636,10 @@ func TestThemeOpenAPIRBACAndDomainScope(t *testing.T) {
 		body   string
 	}{
 		{http.MethodPost, "/api/open/v1/themes", `{"package_b64":"e30="}`},
-		{http.MethodDelete, "/api/open/v1/themes/builtin-vellum", ""},
+		{http.MethodDelete, "/api/open/v1/themes/builtin-default", ""},
 		{http.MethodGet, "/api/open/v1/themes/assignments", ""},
-		{http.MethodPost, "/api/open/v1/themes/builtin-vellum/assign", `{"scope":"platform"}`},
-		{http.MethodPost, "/api/open/v1/themes/builtin-vellum/auto-update", `{"auto_update":true}`},
+		{http.MethodPost, "/api/open/v1/themes/builtin-default/assign", `{"scope":"platform"}`},
+		{http.MethodPost, "/api/open/v1/themes/builtin-default/auto-update", `{"auto_update":true}`},
 	} {
 		req := httptest.NewRequestWithContext(context.Background(), tc.method, tc.path, bytes.NewBufferString(tc.body))
 		req.Header.Set("Authorization", "Bearer tok")
@@ -1658,7 +1674,7 @@ func TestThemeOpenAPIRBACAndDomainScope(t *testing.T) {
 		{"allowed domain succeeds", `{"scope":"domain","domain_id":10}`, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/themes/builtin-vellum/assign", bytes.NewBufferString(tc.body))
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/themes/builtin-default/assign", bytes.NewBufferString(tc.body))
 			req.Header.Set("Authorization", "Bearer tok")
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
@@ -1679,12 +1695,13 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 	pubB64 := base64.StdEncoding.EncodeToString(pub)
 
 	plugBytes := buildCompatTestArchive(t, plugin.Manifest{
-		SchemaVersion: 3,
+		SchemaVersion: 4,
 		ID:            "catalog-bot",
 		Name:          "Catalog Bot",
 		Version:       "1.2.0",
 		Publisher:     "partner-pub",
 		Compatibility: &plugin.CompatibilityManifest{
+			CoreSDK:       "^2.0.0",
 			HostABI:       ">=2.0.0 <3.0.0",
 			HostAPI:       ">=1.0.0 <2.0.0",
 			UrmailVersion: ">=1.0.0",
@@ -1695,9 +1712,8 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 	plugDigest := "sha256:" + hex.EncodeToString(plugSum[:])
 
 	themeBytes := buildCompatThemeArchive(t, theme.ThemeManifest{
-		SchemaVersion: 1,
+		SchemaVersion: 2,
 		Kind:          "theme",
-		ThemeType:     theme.ThemeTypeSkin,
 		ID:            "catalog-frost",
 		Name:          "Catalog Frost",
 		Version:       "1.1.0",
@@ -1713,8 +1729,10 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 
 	srvURL := "https://catalog.example.test"
 	indexBytes, _ := json.Marshal(catalog.Index{
-		SchemaVersion: 1,
+		SchemaVersion: 2,
+		Sequence:      1,
 		GeneratedAt:   time.Now().UTC(),
+		ExpiresAt:     hardenedIndexExpiry(),
 		Publisher:     "partner-pub",
 		Plugins: []catalog.CatalogItem{{
 			ID:          "catalog-bot",
@@ -1728,6 +1746,7 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 				DownloadURL: srvURL + "/catalog-bot-1.2.0.urplug",
 				PublishedAt: time.Now().UTC(),
 				Compatibility: &catalog.CatalogCompatibility{
+					CoreSDK:       "^2.0.0",
 					HostABI:       ">=2.0.0 <3.0.0",
 					HostAPI:       ">=1.0.0 <2.0.0",
 					UrmailVersion: ">=1.0.0",
@@ -1738,7 +1757,6 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 			ID:          "catalog-frost",
 			Name:        "Catalog Frost",
 			Kind:        catalog.KindTheme,
-			ThemeType:   theme.ThemeTypeSkin,
 			Publisher:   "partner-pub",
 			Description: "Official frost theme",
 			Releases: []catalog.ReleaseEntry{{
@@ -2036,12 +2054,12 @@ func TestPluginAndThemeSuperAdminOnlyAndRestoreDelegatedScopes(t *testing.T) {
 		ApprovedByOperator: true,
 		ApprovedScopes:     []string{"mail:read", "mail:send"},
 		Manifest: plugin.Manifest{
-			SchemaVersion:   3,
+			SchemaVersion:   4,
 			ID:              "tg-bot",
 			Version:         "1.0.0",
 			Scopes:          []string{"mail:read"},
 			DelegatedScopes: []string{"mail:read", "mail:send"},
-			Compatibility:   &plugin.CompatibilityManifest{HostABI: "^2.0.0", HostAPI: "^1.0.0", UrmailVersion: "^1.0.0"},
+			Compatibility:   &plugin.CompatibilityManifest{CoreSDK: "^2.0.0", HostABI: "^2.0.0", HostAPI: "^1.0.0", UrmailVersion: "^1.0.0"},
 		},
 	}
 
@@ -2081,6 +2099,7 @@ func TestPluginAndThemeSuperAdminOnlyAndRestoreDelegatedScopes(t *testing.T) {
 		{http.MethodPost, "/api/open/v1/plugins/tg-bot/upgrade-from-catalog"},
 		{http.MethodPost, "/api/open/v1/plugins/trusted-publishers"},
 		{http.MethodPost, "/api/open/v1/plugins/trusted-publishers/acme/revoke"},
+		{http.MethodPost, "/api/open/v1/plugins/tg-bot/restore"},
 	} {
 		req := httptest.NewRequestWithContext(context.Background(), tc.method, tc.path, bytes.NewBufferString(`{}`))
 		req.Header.Set("Authorization", "Bearer session-tok")
@@ -2094,6 +2113,7 @@ func TestPluginAndThemeSuperAdminOnlyAndRestoreDelegatedScopes(t *testing.T) {
 	}
 
 	// Restore with omitted approved_scopes preserves deduplicated union of Scopes and DelegatedScopes.
+	isSuper = true
 	reqRestore := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/plugins/tg-bot/restore", bytes.NewBufferString(`{}`))
 	reqRestore.Header.Set("Authorization", "Bearer session-tok")
 	reqRestore.Header.Set("Content-Type", "application/json")
@@ -2139,23 +2159,23 @@ func TestCatalogSyncAllAndDowngradeGuard(t *testing.T) {
 	themeSvc := theme.NewService(tStore)
 
 	plugBytesV1 := buildCompatTestArchive(t, plugin.Manifest{
-		SchemaVersion: 3, ID: "cat-plug", Name: "Cat Plug", Version: "1.0.0", Publisher: "partner-pub",
-		Compatibility: &plugin.CompatibilityManifest{HostABI: ">=2.0.0 <3.0.0", HostAPI: ">=1.0.0 <2.0.0", UrmailVersion: ">=1.0.0"},
+		SchemaVersion: 4, ID: "cat-plug", Name: "Cat Plug", Version: "1.0.0", Publisher: "partner-pub",
+		Compatibility: &plugin.CompatibilityManifest{CoreSDK: "^2.0.0", HostABI: ">=2.0.0 <3.0.0", HostAPI: ">=1.0.0 <2.0.0", UrmailVersion: ">=1.0.0"},
 		ConfigSchema:  json.RawMessage(`{"type":"object"}`),
 	}, []byte("\x00asm\x01\x00\x00\x00"), priv)
 	plugSumV1 := sha256.Sum256(plugBytesV1)
 	plugDigestV1 := "sha256:" + hex.EncodeToString(plugSumV1[:])
 
 	plugBytesV2 := buildCompatTestArchive(t, plugin.Manifest{
-		SchemaVersion: 3, ID: "cat-plug", Name: "Cat Plug", Version: "2.0.0", Publisher: "partner-pub",
-		Compatibility: &plugin.CompatibilityManifest{HostABI: ">=2.0.0 <3.0.0", HostAPI: ">=1.0.0 <2.0.0", UrmailVersion: ">=1.0.0"},
+		SchemaVersion: 4, ID: "cat-plug", Name: "Cat Plug", Version: "2.0.0", Publisher: "partner-pub",
+		Compatibility: &plugin.CompatibilityManifest{CoreSDK: "^2.0.0", HostABI: ">=2.0.0 <3.0.0", HostAPI: ">=1.0.0 <2.0.0", UrmailVersion: ">=1.0.0"},
 		ConfigSchema:  json.RawMessage(`{"type":"object"}`),
 	}, []byte("\x00asm\x01\x00\x00\x00"), priv)
 	plugSumV2 := sha256.Sum256(plugBytesV2)
 	plugDigestV2 := "sha256:" + hex.EncodeToString(plugSumV2[:])
 
 	themeBytesV1 := buildCompatThemeArchive(t, theme.ThemeManifest{
-		SchemaVersion: 1, Kind: "theme", ThemeType: theme.ThemeTypeSkin, ID: "cat-theme", Name: "Cat Theme", Version: "1.0.0", Publisher: "partner-pub",
+		SchemaVersion: 2, Kind: "theme", ID: "cat-theme", Name: "Cat Theme", Version: "1.0.0", Publisher: "partner-pub",
 		Compatibility: &theme.ThemeCompatibilityManifest{WebmailAPI: ">=1.0.0 <2.0.0", ThemeSDK: ">=1.0.0 <2.0.0", UrmailVersion: ">=1.0.0"},
 	}, priv)
 	themeSumV1 := sha256.Sum256(themeBytesV1)
@@ -2163,18 +2183,20 @@ func TestCatalogSyncAllAndDowngradeGuard(t *testing.T) {
 
 	srvURL := "https://catalog-sync-test.example"
 	idx := catalog.Index{
-		SchemaVersion: 1,
+		SchemaVersion: 2,
+		Sequence:      1,
 		GeneratedAt:   time.Now().UTC(),
+		ExpiresAt:     hardenedIndexExpiry(),
 		Publisher:     "partner-pub",
 		Plugins: []catalog.CatalogItem{{
 			ID: "cat-plug", Name: "Cat Plug", Kind: catalog.KindPlugin, Publisher: "partner-pub",
 			Releases: []catalog.ReleaseEntry{
-				{Version: "1.0.0", Digest: plugDigestV1, DownloadURL: srvURL + "/cat-plug-1.0.0.urplug", Compatibility: &catalog.CatalogCompatibility{HostABI: ">=2.0.0 <3.0.0", UrmailVersion: ">=1.0.0"}},
-				{Version: "2.0.0", Digest: plugDigestV2, DownloadURL: srvURL + "/cat-plug-2.0.0.urplug", Compatibility: &catalog.CatalogCompatibility{HostABI: ">=2.0.0 <3.0.0", UrmailVersion: ">=1.0.0"}},
+				{Version: "1.0.0", Digest: plugDigestV1, DownloadURL: srvURL + "/cat-plug-1.0.0.urplug", Compatibility: &catalog.CatalogCompatibility{CoreSDK: "^2.0.0", HostABI: ">=2.0.0 <3.0.0", UrmailVersion: ">=1.0.0"}},
+				{Version: "2.0.0", Digest: plugDigestV2, DownloadURL: srvURL + "/cat-plug-2.0.0.urplug", Compatibility: &catalog.CatalogCompatibility{CoreSDK: "^2.0.0", HostABI: ">=2.0.0 <3.0.0", UrmailVersion: ">=1.0.0"}},
 			},
 		}},
 		Themes: []catalog.CatalogItem{{
-			ID: "cat-theme", Name: "Cat Theme", Kind: catalog.KindTheme, ThemeType: theme.ThemeTypeSkin, Publisher: "partner-pub",
+			ID: "cat-theme", Name: "Cat Theme", Kind: catalog.KindTheme, Publisher: "partner-pub",
 			Releases: []catalog.ReleaseEntry{
 				{Version: "1.0.0", Digest: themeDigestV1, DownloadURL: srvURL + "/cat-theme-1.0.0.urtheme", Compatibility: &catalog.CatalogCompatibility{ThemeSDK: ">=1.0.0 <2.0.0", UrmailVersion: ">=1.0.0"}},
 			},
@@ -2338,7 +2360,7 @@ func TestExtensionInspectAutoEnableRollbackAndPurgeRoutes(t *testing.T) {
 
 	plugBytes, _, _, err := plugin.PackArchive(plugin.PackageArchive{
 		Manifest: plugin.Manifest{
-			SchemaVersion: 3,
+			SchemaVersion: 4,
 			ID:            "inspect-plug",
 			Name:          "Inspect Plug",
 			Version:       "1.0.0",
@@ -2346,6 +2368,7 @@ func TestExtensionInspectAutoEnableRollbackAndPurgeRoutes(t *testing.T) {
 			Scopes:        []string{"mail:read", "mail:send"},
 			AllowedHosts:  []string{"api.example.com"},
 			Compatibility: &plugin.CompatibilityManifest{
+				CoreSDK:       "^2.0.0",
 				HostABI:       "^2.0.0",
 				HostAPI:       "^1.0.0",
 				UrmailVersion: "^1.0.0",
@@ -2359,14 +2382,13 @@ func TestExtensionInspectAutoEnableRollbackAndPurgeRoutes(t *testing.T) {
 	}
 
 	themeV1 := buildCompatThemeArchive(t, theme.ThemeManifest{
-		SchemaVersion: 1,
+		SchemaVersion: 2,
 		Kind:          "theme",
 		ID:            "inspect-theme",
 		Name:          "Inspect Theme",
 		Version:       "1.0.0",
-		ThemeType:     theme.ThemeTypeSkin,
 		Publisher:     "acme",
-		Entry:         "theme.css",
+		Stylesheets:   []string{"theme.css"},
 		Compatibility: &theme.ThemeCompatibilityManifest{
 			UrmailVersion: "^1.0.0",
 			WebmailAPI:    "^1.0.0",
@@ -2374,14 +2396,13 @@ func TestExtensionInspectAutoEnableRollbackAndPurgeRoutes(t *testing.T) {
 		},
 	}, privKey)
 	themeV2 := buildCompatThemeArchive(t, theme.ThemeManifest{
-		SchemaVersion: 1,
+		SchemaVersion: 2,
 		Kind:          "theme",
 		ID:            "inspect-theme",
 		Name:          "Inspect Theme",
 		Version:       "2.0.0",
-		ThemeType:     theme.ThemeTypeSkin,
 		Publisher:     "acme",
-		Entry:         "theme.css",
+		Stylesheets:   []string{"theme.css"},
 		Compatibility: &theme.ThemeCompatibilityManifest{
 			UrmailVersion: "^1.0.0",
 			WebmailAPI:    "^1.0.0",

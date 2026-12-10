@@ -84,8 +84,10 @@ import {
 import { WebmailThreadNewerBar } from "./webmail-thread-newer-bar";
 import { THREAD_LOAD_STEP } from "../lib/thread-members-api";
 import { Badge } from "@/components/ui/badge";
+import { useRegionItemCount } from "@/features/workspace/use-region-registry-version";
 import { useHookRegistry } from "@urmail/hooks";
-import { Region } from "@urmail/ui";
+import { isNodeList } from "@/lib/hook-validators";
+import { ExtensionNodeList, Region } from "@urmail/ui";
 import { useWorkspaceTheme } from "@/features/workspace/workspace-shell";
 
 interface RenderMetaBadge {
@@ -403,7 +405,7 @@ function SanitizedHtmlFrame({
   return (
     /* §11-6 mail-body-bucket: every HTML body renders on a defined white
        surface so mail-native dark backgrounds stay inside the bucket and
-       never bleed onto the card (vellum) — plain-text path has no bucket. */
+       never bleed onto the card — plain-text path has no bucket. */
     <div
       data-testid="mail-body-bucket"
       data-mail-body-bucket="true"
@@ -501,18 +503,16 @@ export function WebmailReadingPane({
   const [bodyReady, setBodyReady] = useState(false);
   const [pluginSidebarOpen, setPluginSidebarOpen] = useState(true);
   const [renderMeta, setRenderMeta] = useState<RenderMetaResponse | null>(null);
-  const hasReadingSidebar = Boolean(
-    workspaceTheme?.uiSlots?.some(
-      (s) => s.slot === "workspace.mail.reading.sidebar@1",
-    ),
-  );
-  const hasRenderMetaPlugin = Boolean(
+  const hasReadingSidebar =
+    useRegionItemCount("workspace.mail.reading.sidebar", {
+      folder: folderEnc,
+      message,
+      uid: message?.uid,
+      message_id: message?.message_id,
+    }) > 0;
+  const hasRenderMetaPlugin =
     (workspaceTheme?.capabilities?.["mail.message.render_meta@1"]?.length ??
-      0) > 0 ||
-    workspaceTheme?.uiSlots?.some(
-      (s) => s.slot === "mail.message.render_meta@1",
-    ),
-  );
+      0) > 0;
   const onFrameReady = useCallback(() => setBodyReady(true), []);
   const onTextMounted = useCallback(
     (node: HTMLPreElement | null) => setBodyReady(Boolean(node)),
@@ -1516,11 +1516,16 @@ export function WebmailReadingPane({
               </span>
             </Button>
             <div className="flex items-center gap-1 flex-wrap max-w-full overflow-x-auto">
-              {hooks.applyFilters<React.ReactNode[]>(
-                "mail.message.actions",
-                [],
-                { folder: folderEnc, message },
-              )}
+              <ExtensionNodeList
+                namespace="filter:mail.message.actions"
+                resetKey={`${folderEnc}:${message.uid}`}
+                nodes={hooks.applyFiltersChecked<React.ReactNode[]>(
+                  "mail.message.actions",
+                  [],
+                  isNodeList,
+                  { folder: folderEnc, message },
+                )}
+              />
               <Region
                 name="workspace.mail.message.toolbar"
                 layout="horizontal"

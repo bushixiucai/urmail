@@ -117,19 +117,6 @@ func TestHostCapabilityGating_HTTPAPIAndKV(t *testing.T) {
 	}
 }
 
-func TestV2FallbackNeverAutoGrantsImapSmtp(t *testing.T) {
-	m := ManifestV2{
-		ID:      "legacy-v2",
-		Version: "1.0.0",
-	}
-	caps := m.EffectiveHostCapabilities()
-	for _, c := range caps {
-		if c == "net:imap_smtp@1" {
-			t.Fatalf("v2 fallback must never auto-grant net:imap_smtp@1, got %v", caps)
-		}
-	}
-}
-
 func TestNewPluginRuntime_RejectsIncompatibleContractsAndMissingHookExport(t *testing.T) {
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -137,7 +124,7 @@ func TestNewPluginRuntime_RejectsIncompatibleContractsAndMissingHookExport(t *te
 
 	t.Run("incompatible host_abi", func(t *testing.T) {
 		pkgBytes := buildTestURPlug(t, ManifestV2{
-			SchemaVersion: 3,
+			SchemaVersion: 4,
 			ID:            "bad-abi",
 			Version:       "1.0.0",
 			Compatibility: &contracts.PluginCompatInput{
@@ -167,7 +154,7 @@ func TestNewPluginRuntime_RejectsIncompatibleContractsAndMissingHookExport(t *te
 
 	t.Run("removed or unknown hook", func(t *testing.T) {
 		pkgBytes := buildTestURPlug(t, ManifestV2{
-			SchemaVersion: 3,
+			SchemaVersion: 4,
 			ID:            "bad-hook",
 			Version:       "1.0.0",
 			Compatibility: &contracts.PluginCompatInput{
@@ -194,7 +181,7 @@ func TestNewPluginRuntime_RejectsIncompatibleContractsAndMissingHookExport(t *te
 	t.Run("declared hook missing on_hook export", func(t *testing.T) {
 		// testPluginSource does not export on_hook.
 		pkgBytes := buildTestURPlug(t, ManifestV2{
-			SchemaVersion: 3,
+			SchemaVersion: 4,
 			ID:            "missing-on-hook",
 			Version:       "1.0.0",
 			Compatibility: &contracts.PluginCompatInput{
@@ -269,7 +256,7 @@ func TestWatcherReconcile_IncompatiblePlugin(t *testing.T) {
 	wasmBytes := buildTestWasm(t, testPluginSource)
 
 	pkgBytes := buildTestURPlug(t, ManifestV2{
-		SchemaVersion: 3,
+		SchemaVersion: 4,
 		ID:            "incompat-plugin",
 		Version:       "1.0.0",
 		Compatibility: &contracts.PluginCompatInput{

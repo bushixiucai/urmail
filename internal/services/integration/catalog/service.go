@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"go.uber.org/zap"
+
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/ssrf"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
@@ -90,6 +92,10 @@ type Service struct {
 	store             Store
 	httpClient        *http.Client
 	revocationChecker PublisherRevocationChecker
+	logger            *zap.Logger
+	clock             func() time.Time
+	// mem is the process-local ratchet used when the Store is not a RatchetStore.
+	mem memRatchets
 }
 
 // SetPublisherRevocationChecker configures an optional checker used by SyncSource
@@ -201,7 +207,20 @@ func (s *Service) SyncSource(ctx context.Context, id int64) (*Index, error) {
 		return recordErr(fmt.Errorf("catalog: decode index: %w", err))
 	}
 
-	now := time.Now().UTC()
+	// The signature is verified; now enforce anti-rollback / expiry / digest requirements
+	// BEFORE the index replaces the cached copy. The highest-seen sequence is kept in a
+	// dedicated ratchet (see RatchetStore), independent of the cached copy and of the
+	// source row.
+	if err := s.validateSyncedIndex(ctx, src, &idx, rawIndex); err != nil {
+		return recordErr(err)
+	}
+	// Raise the persisted ratchet BEFORE caching: if caching fails afterwards the
+	// ratchet is still at least as high as anything that was accepted.
+	if err := s.recordAcceptedIndex(ctx, src, &idx, rawIndex); err != nil {
+		return recordErr(err)
+	}
+
+	now := s.now()
 	if err := s.store.UpdateSourceSync(ctx, id, rawIndex, &now, ""); err != nil {
 		return nil, err
 	}
@@ -229,12 +248,13 @@ func (s *Service) DownloadRelease(ctx context.Context, rel ReleaseEntry) ([]byte
 		}
 	}
 
-	if rel.Digest != "" {
-		isTheme := strings.HasSuffix(strings.ToLower(rel.LocalPath), ".urtheme") ||
-			strings.HasSuffix(strings.ToLower(rel.DownloadURL), ".urtheme")
-		if err := verifyReleaseDigest(data, rel.Digest, isTheme); err != nil {
-			return nil, err
-		}
+	if strings.TrimSpace(rel.Digest) == "" {
+		return nil, fmt.Errorf("%w: %w: release %s", ErrDigestMissing, ErrDigestMismatch, rel.Version)
+	}
+	isTheme := strings.HasSuffix(strings.ToLower(rel.LocalPath), ".urtheme") ||
+		strings.HasSuffix(strings.ToLower(rel.DownloadURL), ".urtheme")
+	if err := verifyReleaseDigest(data, rel.Digest, isTheme); err != nil {
+		return nil, err
 	}
 	return data, nil
 }
@@ -259,6 +279,9 @@ func (s *Service) AvailableUpdates(
 		}
 		var idx Index
 		if err := json.Unmarshal(src.CachedIndex, &idx); err != nil {
+			continue
+		}
+		if !s.cachedIndexUsable(src, &idx) {
 			continue
 		}
 		named = append(named, namedIndex{

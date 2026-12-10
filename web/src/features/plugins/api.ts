@@ -18,6 +18,17 @@ import {
   type UpgradePreflightReport,
 } from "./types";
 
+/**
+ * Step-Up header for the privileged plugin lifecycle routes. Omitted when no
+ * token is available yet, so the first attempt of a `useStepUpRetry` flow goes
+ * out bare and the backend's 401 `STEP_UP_REQUIRED` drives the prompt.
+ */
+export function stepUpHeaders(
+  stepUpToken?: string,
+): { headers: Record<string, string> } | Record<string, never> {
+  return stepUpToken ? { headers: { "X-UrMail-Step-Up": stepUpToken } } : {};
+}
+
 export interface PluginAttentionFields {
   last_error?: string;
   incompatible_reason?: unknown;
@@ -169,7 +180,7 @@ export async function installFromCatalog(payload: {
     "/api/open/v1/plugins/install-from-catalog",
     {
       method: "POST",
-      ...(stepUpToken ? { headers: { "X-UrMail-Step-Up": stepUpToken } } : {}),
+      ...stepUpHeaders(stepUpToken),
       body,
     },
   );
@@ -183,7 +194,7 @@ export async function upgradePluginFromCatalog(
     `/api/open/v1/plugins/${encodeURIComponent(pid)}/upgrade-from-catalog`,
     {
       method: "POST",
-      ...(stepUpToken ? { headers: { "X-UrMail-Step-Up": stepUpToken } } : {}),
+      ...stepUpHeaders(stepUpToken),
       body: {},
     },
   );
@@ -217,12 +228,12 @@ export async function uploadPluginPackage(
 
 export async function enablePlugin(
   pid: string,
-  stepUpToken: string,
+  stepUpToken?: string,
   payload?: { approved_scopes?: string[]; approved_hosts?: string[] },
 ): Promise<void> {
   await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/enable`, {
     method: "POST",
-    headers: { "X-UrMail-Step-Up": stepUpToken },
+    ...stepUpHeaders(stepUpToken),
     body: payload ?? {},
   });
 }
@@ -235,22 +246,24 @@ export async function disablePlugin(pid: string): Promise<void> {
 
 export async function uninstallPlugin(
   pid: string,
-  stepUpToken: string,
+  stepUpToken?: string,
   purgeData?: boolean,
 ): Promise<void> {
   const query = purgeData ? "?purge_data=true" : "";
   await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}${query}`, {
     method: "DELETE",
-    headers: { "X-UrMail-Step-Up": stepUpToken },
+    ...stepUpHeaders(stepUpToken),
   });
 }
 
 export async function setPluginAutoUpdate(
   pid: string,
   autoUpdate: boolean,
+  stepUpToken?: string,
 ): Promise<void> {
   await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/auto-update`, {
     method: "POST",
+    ...stepUpHeaders(stepUpToken),
     body: { auto_update: autoUpdate },
   });
 }
@@ -288,11 +301,13 @@ export async function setPluginDomainScope(
   pid: string,
   domainScope: "all" | "selected",
   domainIds: number[],
+  stepUpToken?: string,
 ): Promise<void> {
   await request(
     `/api/open/v1/plugins/${encodeURIComponent(pid)}/domain-scope`,
     {
       method: "PUT",
+      ...stepUpHeaders(stepUpToken),
       body: {
         domain_scope: domainScope,
         domain_ids: domainIds,
@@ -315,9 +330,11 @@ export async function listPluginPackages(
 export async function rollbackPlugin(
   pid: string,
   version: string,
+  stepUpToken?: string,
 ): Promise<void> {
   await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/rollback`, {
     method: "POST",
+    ...stepUpHeaders(stepUpToken),
     body: { version },
   });
 }
@@ -328,9 +345,7 @@ export async function restorePlugin(
 ): Promise<void> {
   await request(`/api/open/v1/plugins/${encodeURIComponent(pid)}/restore`, {
     method: "POST",
-    ...(options?.stepUpToken
-      ? { headers: { "X-UrMail-Step-Up": options.stepUpToken } }
-      : {}),
+    ...stepUpHeaders(options?.stepUpToken),
     body: options?.approveExpanded ? { approve_expanded: true } : {},
   });
 }
@@ -349,11 +364,11 @@ export async function addCatalogSource(
     publisher: string;
     public_key_b64: string;
   },
-  stepUpToken: string,
+  stepUpToken?: string,
 ): Promise<void> {
   await request("/api/open/v1/plugins/catalog-sources", {
     method: "POST",
-    headers: { "X-UrMail-Step-Up": stepUpToken },
+    ...stepUpHeaders(stepUpToken),
     body: payload,
   });
 }
@@ -370,13 +385,13 @@ export async function syncCatalogSource(id: string | number): Promise<void> {
 
 export async function deleteCatalogSource(
   id: string | number,
-  stepUpToken: string,
+  stepUpToken?: string,
 ): Promise<void> {
   await request(
     `/api/open/v1/plugins/catalog-sources/${encodeURIComponent(String(id))}`,
     {
       method: "DELETE",
-      headers: { "X-UrMail-Step-Up": stepUpToken },
+      ...stepUpHeaders(stepUpToken),
     },
   );
 }

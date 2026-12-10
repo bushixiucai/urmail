@@ -13,7 +13,6 @@ import type {
   PluginPackageVersion,
   PluginRecord,
   PluginRuntimeStatus,
-  PluginUISlotManifest,
   TrustedPublisherRecord,
   UpgradePreflightItem,
 } from "@/features/openplatform/types";
@@ -33,7 +32,6 @@ export type {
   PluginPackageVersion,
   PluginRecord,
   PluginRuntimeStatus,
-  PluginUISlotManifest,
   TrustedPublisherRecord,
   UpgradePreflightItem,
 };

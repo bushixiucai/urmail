@@ -7,8 +7,9 @@ import {
   type ReactNode,
 } from "react";
 import { useHookRegistry } from "@urmail/hooks";
+import { isNodeList } from "@/lib/hook-validators";
 import { NotesAppDataProvider, resolveTemplate } from "@urmail/sdk";
-import { Region } from "@urmail/ui";
+import { ExtensionNodeList, Region } from "@urmail/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -1294,15 +1295,20 @@ function NotesPageDefault() {
                     />
                   </div>
                 )}
-                {hooks.applyFilters<ReactNode[]>(
-                  "notes.editor.extensions",
-                  [],
-                  {
-                    note: selectedNote,
-                    title: draftTitle,
-                    content: draftContent,
-                  },
-                )}
+                <ExtensionNodeList
+                  namespace="filter:notes.editor.extensions"
+                  resetKey={selectedNote.id}
+                  nodes={hooks.applyFiltersChecked<ReactNode[]>(
+                    "notes.editor.extensions",
+                    [],
+                    isNodeList,
+                    {
+                      note: selectedNote,
+                      title: draftTitle,
+                      content: draftContent,
+                    },
+                  )}
+                />
                 <Region
                   name="workspace.notes.editor.sidebar"
                   layout="vertical"

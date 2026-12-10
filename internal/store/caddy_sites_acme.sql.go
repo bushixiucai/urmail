@@ -1008,6 +1008,7 @@ type PlatformUpdateTLSCertificateStatusParams struct {
 	Column10      string `json:"column_10"`
 }
 
+// sqllint:ignore-tenant
 func (q *Queries) PlatformUpdateTLSCertificateStatus(ctx context.Context, arg PlatformUpdateTLSCertificateStatusParams) error {
 	_, err := q.db.Exec(ctx, platformUpdateTLSCertificateStatus,
 		arg.ID,

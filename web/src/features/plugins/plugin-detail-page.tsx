@@ -58,7 +58,10 @@ import { toast } from "@/components/ui/toast";
 import { JsonSchemaForm } from "@/features/openplatform/json-schema-form";
 import { PluginVisibilityPanel } from "@/features/openplatform/plugin-visibility-panel";
 import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
-import { PluginIframeHost } from "@/features/webmail-next/extensions/plugin-iframe-host";
+import {
+  isStepUpCancelled,
+  useStepUpRetry,
+} from "@/features/openplatform/use-step-up-retry";
 import {
   authorizePluginESM,
   disablePlugin,
@@ -77,6 +80,13 @@ import {
   setPluginDomainScope,
   upgradePluginFromCatalog,
 } from "./api";
+import {
+  isReapprovalRequiredError,
+  ReapprovalDialog,
+  SuperAdminHint,
+  usePluginLifecycleErrorMessage,
+  usePluginSuperAdmin,
+} from "./plugin-lifecycle";
 import {
   getActionButtonVariant,
   getHighRiskScopes,
@@ -102,7 +112,6 @@ type StepUpAction =
       approvedHosts: string[];
     }
   | { kind: "enable" }
-  | { kind: "restore_reapproval" }
   | { kind: "upgrade" }
   | { kind: "esm_auth"; authorized: boolean };
 
@@ -120,6 +129,11 @@ export function PluginDetailPage() {
   const auth = useOptionalAuth();
   const canWritePlugins = auth ? auth.hasPermission("plugins:write") : true;
   const isSuperAdmin = auth ? Boolean(auth.isSuperAdmin) : false;
+  // enable / approve / auto-update / domain-scope / rollback / restore are
+  // super-admin-only on the backend (403 FORBIDDEN for other admins).
+  const canManageLifecycle = usePluginSuperAdmin();
+  const lifecycleErrorMessage = usePluginLifecycleErrorMessage();
+  const { withStepUp, stepUpDialog } = useStepUpRetry();
 
   const [plugin, setPlugin] = useState<ExtendedPluginRecord | null>(null);
   const [catalogUpdate, setCatalogUpdate] =
@@ -157,6 +171,7 @@ export function PluginDetailPage() {
   const [approvalOpen, setApprovalOpen] = useState(false);
   const [approvalConfirmed, setApprovalConfirmed] = useState(false);
   const [stepUpAction, setStepUpAction] = useState<StepUpAction | null>(null);
+  const [reapprovalOpen, setReapprovalOpen] = useState(false);
 
   const rawTab = searchParams.get("tab") as DetailTab | null;
   const activeTab: DetailTab =
@@ -287,11 +302,6 @@ export function PluginDetailPage() {
 
   const displayName = pluginMeta?.name ?? pluginIdParam;
 
-  const settingsSlots = useMemo(() => {
-    const slots = plugin?.manifest?.ui_slots ?? [];
-    return slots.filter((s) => s.slot === "console.plugin.settings@1");
-  }, [plugin]);
-
   const refreshAfterMutation = useCallback(
     async (includePackages = false) => {
       await Promise.all([
@@ -347,6 +357,8 @@ export function PluginDetailPage() {
     const action = stepUpAction;
     setStepUpAction(null);
     const pid = getPluginId(plugin);
+    // A non-super admin gets 403 FORBIDDEN from every action here.
+    const errorMessage = lifecycleErrorMessage;
 
     if (action.kind === "enable") {
       try {
@@ -365,17 +377,6 @@ export function PluginDetailPage() {
         await refreshAfterMutation();
       } catch (err: unknown) {
         toast.error(errorMessage(err));
-      }
-    } else if (action.kind === "restore_reapproval") {
-      setRestoring(true);
-      try {
-        await restorePlugin(pid, { approveExpanded: true, stepUpToken });
-        toast.success(t("page.open_platform.plugins.restore_succeeded"));
-        await refreshAfterMutation();
-      } catch (err: unknown) {
-        toast.error(errorMessage(err));
-      } finally {
-        setRestoring(false);
       }
     } else if (action.kind === "upgrade") {
       setUpgrading(true);
@@ -414,11 +415,13 @@ export function PluginDetailPage() {
     if (!plugin) return;
     const pid = getPluginId(plugin);
     try {
-      await setPluginAutoUpdate(pid, next);
+      await withStepUp((stepUpToken) =>
+        setPluginAutoUpdate(pid, next, stepUpToken),
+      );
       toast.success(t("page.open_platform.plugins.auto_update_saved"));
       await refreshAfterMutation();
     } catch (err: unknown) {
-      toast.error(errorMessage(err));
+      if (!isStepUpCancelled(err)) toast.error(lifecycleErrorMessage(err));
     }
   };
 
@@ -469,15 +472,18 @@ export function PluginDetailPage() {
     if (!plugin) return;
     setSavingDomainScope(true);
     try {
-      await setPluginDomainScope(
-        getPluginId(plugin),
-        domainScope,
-        domainScope === "selected" ? selectedDomainIds : [],
+      await withStepUp((stepUpToken) =>
+        setPluginDomainScope(
+          getPluginId(plugin),
+          domainScope,
+          domainScope === "selected" ? selectedDomainIds : [],
+          stepUpToken,
+        ),
       );
       toast.success(t("page.open_platform.plugins.domain_scope_saved"));
       await refreshAfterMutation();
     } catch (err: unknown) {
-      toast.error(errorMessage(err));
+      if (!isStepUpCancelled(err)) toast.error(lifecycleErrorMessage(err));
     } finally {
       setSavingDomainScope(false);
     }
@@ -492,34 +498,51 @@ export function PluginDetailPage() {
     if (!plugin) return;
     setRollingBackVersion(version);
     try {
-      await rollbackPlugin(getPluginId(plugin), version);
+      await withStepUp((stepUpToken) =>
+        rollbackPlugin(getPluginId(plugin), version, stepUpToken),
+      );
       toast.success(
         t("page.open_platform.plugins.rollback_succeeded", { version }),
       );
       await refreshAfterMutation(true);
     } catch (err: unknown) {
-      toast.error(errorMessage(err));
+      if (!isStepUpCancelled(err)) toast.error(lifecycleErrorMessage(err));
     } finally {
       setRollingBackVersion(null);
     }
   };
 
-  const handleRestore = async () => {
+  const runRestore = async (approveExpanded: boolean) => {
     if (!plugin) return;
-    if (plugin.permission_diff) {
-      setStepUpAction({ kind: "restore_reapproval" });
-      return;
-    }
     setRestoring(true);
     try {
-      await restorePlugin(getPluginId(plugin));
+      // Step-Up is only demanded for some plugins (re-approval, staged
+      // upgrade, UI surface): let the backend decide and retry once.
+      await withStepUp((stepUpToken) =>
+        restorePlugin(getPluginId(plugin), { approveExpanded, stepUpToken }),
+      );
       toast.success(t("page.open_platform.plugins.restore_succeeded"));
       await refreshAfterMutation();
     } catch (err: unknown) {
-      toast.error(errorMessage(err));
+      if (isStepUpCancelled(err)) return;
+      if (!approveExpanded && isReapprovalRequiredError(err)) {
+        // The plugin asks for expanded permissions: make the admin confirm.
+        setReapprovalOpen(true);
+        return;
+      }
+      toast.error(lifecycleErrorMessage(err));
     } finally {
       setRestoring(false);
     }
+  };
+
+  const handleRestore = async () => {
+    if (!plugin) return;
+    if (plugin.permission_diff || plugin.status === "pending_reapproval") {
+      setReapprovalOpen(true);
+      return;
+    }
+    await runRestore(false);
   };
 
   const navItems: Array<SettingsShellItem<DetailTab>> = [
@@ -697,15 +720,17 @@ export function PluginDetailPage() {
                 }
                 action={
                   plugin.was_enabled_before_incompat && canWritePlugins ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={restoring}
-                      onClick={() => void handleRestore()}
-                    >
-                      <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
-                      {t("page.plugins.restore", { defaultValue: "Restore" })}
-                    </Button>
+                    <SuperAdminHint allowed={canManageLifecycle}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={restoring || !canManageLifecycle}
+                        onClick={() => void handleRestore()}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
+                        {t("page.plugins.restore", { defaultValue: "Restore" })}
+                      </Button>
+                    </SuperAdminHint>
                   ) : undefined
                 }
               />
@@ -789,11 +814,17 @@ export function PluginDetailPage() {
                     })}
                   </p>
                 </div>
-                <Switch
-                  checked={Boolean(plugin.enabled)}
-                  disabled={!canWritePlugins}
-                  onCheckedChange={() => void handleToggleEnable()}
-                />
+                {/* Disabling stays a plain plugins:write action. */}
+                <SuperAdminHint allowed={canManageLifecycle || plugin.enabled}>
+                  <Switch
+                    checked={Boolean(plugin.enabled)}
+                    disabled={
+                      !canWritePlugins ||
+                      (!canManageLifecycle && !plugin.enabled)
+                    }
+                    onCheckedChange={() => void handleToggleEnable()}
+                  />
+                </SuperAdminHint>
               </div>
 
               <div className="flex items-center justify-between gap-4 border-t border-border pt-3">
@@ -808,11 +839,13 @@ export function PluginDetailPage() {
                     })}
                   </p>
                 </div>
-                <Switch
-                  checked={Boolean(plugin.auto_update)}
-                  disabled={!canWritePlugins}
-                  onCheckedChange={(c) => void handleToggleAutoUpdate(c)}
-                />
+                <SuperAdminHint allowed={canManageLifecycle}>
+                  <Switch
+                    checked={Boolean(plugin.auto_update)}
+                    disabled={!canWritePlugins || !canManageLifecycle}
+                    onCheckedChange={(c) => void handleToggleAutoUpdate(c)}
+                  />
+                </SuperAdminHint>
               </div>
 
               {(plugin.manifest?.actions?.length ?? 0) > 0 &&
@@ -891,54 +924,6 @@ export function PluginDetailPage() {
                 </div>
               )}
             </form>
-
-            {settingsSlots.length > 0 && (
-              <div className="space-y-4 border-t border-border pt-6">
-                {settingsSlots.map((slotItem, idx) => {
-                  const entry = String(
-                    slotItem.action?.entry ??
-                      slotItem.entry ??
-                      slotItem.action?.iframe_url ??
-                      slotItem.iframe_url ??
-                      slotItem.action?.path ??
-                      slotItem.path ??
-                      "",
-                  ).trim();
-                  const slotTitleKey =
-                    slotItem.action?.title_key ??
-                    slotItem.title_key ??
-                    slotItem.label_key;
-                  const slotTitleFallback =
-                    slotItem.action?.title ??
-                    slotItem.title ??
-                    slotItem.label ??
-                    displayName;
-                  const resolvedTitle = slotTitleKey
-                    ? String(
-                        t(slotTitleKey, { defaultValue: slotTitleFallback }),
-                      )
-                    : slotTitleFallback;
-                  return (
-                    <div
-                      key={slotItem.id ?? `${pid}-settings-${idx}`}
-                      className="space-y-2 rounded-lg border border-border bg-card p-4"
-                    >
-                      <div className="text-xs font-medium text-muted-foreground">
-                        {resolvedTitle}
-                      </div>
-                      <PluginIframeHost
-                        pluginId={pid}
-                        entry={entry}
-                        title={resolvedTitle}
-                        authMode="console"
-                        context={{ plugin_id: pid, slot: slotItem.slot }}
-                        rpcBasePath={`/api/open/v1/plugins/${encodeURIComponent(pid)}/actions`}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            )}
           </div>
         )}
 
@@ -1034,19 +1019,21 @@ export function PluginDetailPage() {
 
               {canWritePlugins && (
                 <div className="flex justify-end">
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={savingDomainScope}
-                    onClick={() => void handleSaveDomainScope()}
-                  >
-                    <Save className="h-3.5 w-3.5 mr-1.5" />
-                    {savingDomainScope
-                      ? t("common.saving", { defaultValue: "Saving…" })
-                      : t("page.plugins.save_domain_scope", {
-                          defaultValue: "Save Domain Scope",
-                        })}
-                  </Button>
+                  <SuperAdminHint allowed={canManageLifecycle}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={savingDomainScope || !canManageLifecycle}
+                      onClick={() => void handleSaveDomainScope()}
+                    >
+                      <Save className="h-3.5 w-3.5 mr-1.5" />
+                      {savingDomainScope
+                        ? t("common.saving", { defaultValue: "Saving…" })
+                        : t("page.plugins.save_domain_scope", {
+                            defaultValue: "Save Domain Scope",
+                          })}
+                    </Button>
+                  </SuperAdminHint>
                 </div>
               )}
             </section>
@@ -1147,11 +1134,6 @@ export function PluginDetailPage() {
               }
               mono
             />
-            <PermissionTagGroup
-              title={t("page.plugins.ui_slots", { defaultValue: "UI Slots" })}
-              items={(plugin.manifest?.ui_slots ?? []).map((s) => s.slot)}
-              mono
-            />
           </div>
         )}
 
@@ -1201,16 +1183,18 @@ export function PluginDetailPage() {
                 ].join(", ")}
                 action={
                   canWritePlugins ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={restoring}
-                      onClick={() => void handleRestore()}
-                    >
-                      {t("page.plugins.reapprove_restore", {
-                        defaultValue: "Approve & Restore",
-                      })}
-                    </Button>
+                    <SuperAdminHint allowed={canManageLifecycle}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={restoring || !canManageLifecycle}
+                        onClick={() => void handleRestore()}
+                      >
+                        {t("page.plugins.reapprove_restore", {
+                          defaultValue: "Approve & Restore",
+                        })}
+                      </Button>
+                    </SuperAdminHint>
                   ) : undefined
                 }
               />
@@ -1291,21 +1275,28 @@ export function PluginDetailPage() {
                           </TableCell>
                           <TableCell className="text-right">
                             {!isCurrent && canWritePlugins && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={rollingBackVersion === pkg.version}
-                                onClick={() => void handleRollback(pkg.version)}
-                              >
-                                <RotateCcw className="h-3.5 w-3.5 mr-1" />
-                                {rollingBackVersion === pkg.version
-                                  ? t("page.plugins.rolling_back", {
-                                      defaultValue: "Rolling back…",
-                                    })
-                                  : t("page.plugins.rollback", {
-                                      defaultValue: "Rollback",
-                                    })}
-                              </Button>
+                              <SuperAdminHint allowed={canManageLifecycle}>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={
+                                    rollingBackVersion === pkg.version ||
+                                    !canManageLifecycle
+                                  }
+                                  onClick={() =>
+                                    void handleRollback(pkg.version)
+                                  }
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                                  {rollingBackVersion === pkg.version
+                                    ? t("page.plugins.rolling_back", {
+                                        defaultValue: "Rolling back…",
+                                      })
+                                    : t("page.plugins.rollback", {
+                                        defaultValue: "Rollback",
+                                      })}
+                                </Button>
+                              </SuperAdminHint>
                             )}
                           </TableCell>
                         </TableRow>
@@ -1376,6 +1367,19 @@ export function PluginDetailPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ReapprovalDialog
+        plugin={reapprovalOpen ? plugin : null}
+        busy={restoring}
+        onCancel={() => setReapprovalOpen(false)}
+        onConfirm={() => {
+          // Close first: the Step-Up dialog must not stack on this one.
+          setReapprovalOpen(false);
+          void runRestore(true);
+        }}
+      />
+
+      {stepUpDialog}
 
       <StepUpDialog
         open={Boolean(stepUpAction)}

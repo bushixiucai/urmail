@@ -159,3 +159,42 @@ func (s *PGStore) UpdateSourceSync(ctx context.Context, id int64, cachedIndex js
 	}
 	return nil
 }
+
+var _ RatchetStore = (*PGStore)(nil)
+
+// GetIndexRatchet returns the persisted ratchet for indexURL (zero value when none).
+func (s *PGStore) GetIndexRatchet(ctx context.Context, indexURL string) (IndexRatchet, error) {
+	if err := s.checkPool(); err != nil {
+		return IndexRatchet{}, err
+	}
+	var rat IndexRatchet
+	err := s.pool.QueryRow(ctx, `
+		SELECT max_sequence, content_digest
+		FROM integration.catalog_index_ratchet
+		WHERE index_url = $1`, indexURL,
+	).Scan(&rat.MaxSequence, &rat.ContentDigest)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return IndexRatchet{}, nil
+	}
+	return rat, err
+}
+
+// AdvanceIndexRatchet raises the ratchet atomically: a lower sequence never wins,
+// and at an equal sequence only an unknown (empty) digest may be filled in.
+func (s *PGStore) AdvanceIndexRatchet(ctx context.Context, indexURL string, sequence int64, contentDigest string) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO integration.catalog_index_ratchet AS r (index_url, max_sequence, content_digest)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (index_url) DO UPDATE
+		   SET max_sequence   = EXCLUDED.max_sequence,
+		       content_digest = EXCLUDED.content_digest,
+		       updated_at     = now()
+		 WHERE r.max_sequence < EXCLUDED.max_sequence
+		    OR (r.max_sequence = EXCLUDED.max_sequence AND r.content_digest = '')`,
+		indexURL, sequence, contentDigest,
+	)
+	return err
+}

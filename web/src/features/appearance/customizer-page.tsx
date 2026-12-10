@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { useHookRegistry } from "@urmail/hooks";
+import { isCustomizerSectionList } from "@/lib/hook-validators";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -52,6 +53,10 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { JsonSchemaForm } from "@/features/openplatform/json-schema-form";
+import {
+  isStepUpCancelled,
+  useStepUpRetry,
+} from "@/features/openplatform/use-step-up-retry";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import {
@@ -63,6 +68,7 @@ import {
   saveAppearanceDraft,
   uploadAppearanceAsset,
 } from "./api";
+import { BUILTIN_DEFAULT_THEME_ID, normalizeThemeId } from "./builtin-theme";
 import {
   DEFAULT_PRIMARY_COLOR_DARK,
   DEFAULT_PRIMARY_COLOR_LIGHT,
@@ -300,6 +306,7 @@ export function CustomizerPage() {
   const { t } = useTranslation();
   const { toast } = useToast();
   const errorMessage = useApiErrorMessage();
+  const { withStepUp, stepUpDialog } = useStepUpRetry();
   const errorMessageRef = useRef(errorMessage);
   errorMessageRef.current = errorMessage;
   const { isSuperAdmin, domainScope, allowedDomainIds } = useAuth();
@@ -336,7 +343,7 @@ export function CustomizerPage() {
     useState<AppearanceSettingsResponse | null>(null);
 
   const [draftThemeId, setDraftThemeId] = useState<string>(
-    themeQueryParam || "builtin-vellum",
+    normalizeThemeId(themeQueryParam) || BUILTIN_DEFAULT_THEME_ID,
   );
   const [themeTokensById, setThemeTokensById] = useState<
     Record<string, Record<string, unknown>>
@@ -437,12 +444,14 @@ export function CustomizerPage() {
           themeQueryParam || undefined,
         );
         setSettingsRes(res);
-        const serverThemeId =
+        const serverThemeId = normalizeThemeId(
           res.settings.draft_theme_id ||
-          res.settings.theme_id ||
-          res.effective.theme_id ||
-          "builtin-vellum";
-        const activeThemeId = themeQueryParam || serverThemeId;
+            res.settings.theme_id ||
+            res.effective.theme_id ||
+            BUILTIN_DEFAULT_THEME_ID,
+        );
+        const activeThemeId =
+          normalizeThemeId(themeQueryParam) || serverThemeId;
         setDraftThemeId(activeThemeId);
         setIdentityDraft(
           res.settings.identity_draft ?? res.settings.identity ?? {},
@@ -463,9 +472,7 @@ export function CustomizerPage() {
         }
         setUserChoiceEnabled(Boolean(res.settings.user_choice_enabled));
         setUserChoiceThemeIds(res.settings.user_choice_theme_ids ?? []);
-        setIsDirty(
-          Boolean(themeQueryParam && themeQueryParam !== serverThemeId),
-        );
+        setIsDirty(Boolean(themeQueryParam && activeThemeId !== serverThemeId));
       } catch (err) {
         setLoadError(errorMessageRef.current(err));
       } finally {
@@ -774,20 +781,31 @@ export function CustomizerPage() {
     }
   };
 
-  const executePublish = async (
-    stepUpToken?: string,
-    revisionOverride?: number,
-  ) => {
+  const executePublish = async (revisionOverride?: number) => {
     setPublishing(true);
     try {
       const expectedRevision =
         revisionOverride ?? settingsRes?.settings.revision;
-      await publishAppearance({
-        scope,
-        domain_id: scope === "domain" ? selectedDomainId : null,
-        expected_revision: expectedRevision,
-        step_up_token: stepUpToken,
-      });
+      // Publishing a theme that carries code needs step-up; the backend
+      // answers 403 STEP_UP_REQUIRED and we re-verify once, then retry.
+      await withStepUp(
+        (token) =>
+          publishAppearance({
+            scope,
+            domain_id: scope === "domain" ? selectedDomainId : null,
+            expected_revision: expectedRevision,
+            step_up_token: token,
+          }),
+        {
+          title: t("appearance.customizer.publish_step_up_title", {
+            defaultValue: "Confirm Publish",
+          }),
+          description: t("appearance.customizer.publish_step_up_desc", {
+            defaultValue:
+              "This theme can run code in the workspace. Verify your identity to publish it.",
+          }),
+        },
+      );
       toast({
         variant: "success",
         title: t("appearance.customizer.published", {
@@ -796,6 +814,7 @@ export function CustomizerPage() {
       });
       await loadSettings(scope, selectedDomainId);
     } catch (err) {
+      if (isStepUpCancelled(err)) return;
       toast({
         variant: "destructive",
         title: t("appearance.customizer.publish_failed", {
@@ -818,7 +837,7 @@ export function CustomizerPage() {
       nextRevision = savedRevision;
     }
 
-    await executePublish(undefined, nextRevision);
+    await executePublish(nextRevision);
   };
 
   const handleDiscardDraft = async () => {
@@ -1500,13 +1519,17 @@ export function CustomizerPage() {
                     show={scope === "domain"}
                     inherited={
                       draftThemeId ===
-                      (settingsRes?.platform_baseline?.theme_id ??
-                        "builtin-vellum")
+                      normalizeThemeId(
+                        settingsRes?.platform_baseline?.theme_id ??
+                          BUILTIN_DEFAULT_THEME_ID,
+                      )
                     }
                     onReset={() =>
                       void handleThemeChange(
-                        settingsRes?.platform_baseline?.theme_id ??
-                          "builtin-vellum",
+                        normalizeThemeId(
+                          settingsRes?.platform_baseline?.theme_id ??
+                            BUILTIN_DEFAULT_THEME_ID,
+                        ),
                       )
                     }
                     inheritedLabel={inheritedLabel}
@@ -2336,9 +2359,10 @@ export function CustomizerPage() {
 
             {/* 6b. Extension / Theme Customizer Filter Sections */}
             {hookRegistry
-              .applyFilters<CustomizerFilterSection[]>(
+              .applyFiltersChecked<CustomizerFilterSection[]>(
                 "theme.customizer.sections",
                 [],
+                isCustomizerSectionList<CustomizerFilterSection>(),
                 {
                   theme: selectedTheme,
                   scope,
@@ -2646,6 +2670,7 @@ export function CustomizerPage() {
           />
         </div>
       </div>
+      {stepUpDialog}
     </div>
   );
 }

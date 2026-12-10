@@ -10,11 +10,14 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
 	"github.com/bushixiucai/urmail/internal/mailspam"
+	"github.com/bushixiucai/urmail/internal/platform/breaker"
+	"github.com/bushixiucai/urmail/internal/platform/pluginsecret"
 )
 
 const (
@@ -36,7 +39,30 @@ type PluginHookClient struct {
 	baseURL    string
 	secret     string
 	httpClient *http.Client
+	guard      *breaker.HostGuard
+	guardOnce  sync.Once
 }
+
+// hostGuard returns the client's breaker and stage-policy cache, building a
+// default one for clients constructed without NewPluginHookClient.
+func (c *PluginHookClient) hostGuard() *breaker.HostGuard {
+	c.guardOnce.Do(func() {
+		if c.guard == nil {
+			c.guard = breaker.NewHostGuard(breaker.Config{})
+		}
+	})
+	return c.guard
+}
+
+// stageFailClosedReporter is implemented by invokers that can tell whether a
+// stage must fail closed (defer) when the plugin host cannot be reached.
+type stageFailClosedReporter interface {
+	FailClosed(stage string) bool
+}
+
+// deferOnHostFailureReason is the SMTP temp-fail text used when a stage that
+// the plugin host last reported as fail-closed cannot be evaluated.
+const deferOnHostFailureReason = "451 4.7.1 Temporary plugin failure"
 
 // NewPluginHookClient constructs a PluginHookClient with a 3500ms timeout.
 func NewPluginHookClient(baseURL, secret string) *PluginHookClient {
@@ -44,7 +70,17 @@ func NewPluginHookClient(baseURL, secret string) *PluginHookClient {
 		baseURL:    strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		secret:     strings.TrimSpace(secret),
 		httpClient: &http.Client{Timeout: hookClientTimeout},
+		guard:      breaker.NewHostGuard(breaker.Config{}),
 	}
+}
+
+// FailClosed reports whether the plugin host last said stage has an approved
+// security_critical fail-closed hook. Stages never reported are fail-open.
+func (c *PluginHookClient) FailClosed(stage string) bool {
+	if c == nil {
+		return false
+	}
+	return c.hostGuard().FailClosed(stage)
 }
 
 // newPluginHookClientFromEnv returns nil when URMAIL_PLUGIN_HOST_URL is unset.
@@ -53,7 +89,8 @@ func newPluginHookClientFromEnv() PluginHookInvoker {
 	if baseURL == "" {
 		return nil
 	}
-	return NewPluginHookClient(baseURL, os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))
+	// Milters only ever hold the hook secret (INTERNAL is the legacy fallback).
+	return NewPluginHookClient(baseURL, pluginsecret.Hook(os.Getenv, nil))
 }
 
 // InvokeHook sends POST <baseURL>/_internal/hooks/{stage} with X-Urmail-Internal-Secret.
@@ -70,8 +107,16 @@ func (c *PluginHookClient) InvokeHook(ctx context.Context, stage string, req plu
 		return out, fmt.Errorf("marshal hook request: %w", err)
 	}
 	endpoint := c.baseURL + "/_internal/hooks/" + url.PathEscape(stage)
+	guard := c.hostGuard()
+	// One breaker per stage: failures of one stage never lock the milter out of
+	// the others (in particular not out of fail-closed SMTP stages).
+	brk := guard.BreakerFor(stage)
+	if !brk.Allow() {
+		return out, fmt.Errorf("hook %s: %w", stage, breaker.ErrOpen)
+	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
+		brk.Forget()
 		return out, fmt.Errorf("build hook request: %w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -81,20 +126,96 @@ func (c *PluginHookClient) InvokeHook(ctx context.Context, stage string, req plu
 	}
 	resp, err := c.httpClient.Do(httpReq) //nolint:gosec // G704: baseURL is operator-configured URMAIL_PLUGIN_HOST_URL.
 	if err != nil {
+		brk.ReportError(err)
 		return out, fmt.Errorf("post hook %s: %w", stage, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxHookResponseBytes))
 	if err != nil {
+		brk.ReportError(err)
 		return out, fmt.Errorf("read hook %s response: %w", stage, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// Only 5xx counts against the host; a 4xx is the host refusing this one
+		// request and must not be usable to trip the breaker.
+		brk.ReportStatus(resp.StatusCode)
 		return out, fmt.Errorf("hook %s returned status %d", stage, resp.StatusCode)
 	}
-	if err := json.Unmarshal(respBody, &out); err != nil {
+	var parsed struct {
+		plugingo.HookPipelineResponse
+		FailClosedFlag *bool `json:"fail_closed"`
+	}
+	if err := json.Unmarshal(respBody, &parsed); err != nil {
+		brk.Failure()
 		return out, fmt.Errorf("decode hook %s response: %w", stage, err)
 	}
-	return out, nil
+	brk.Success()
+	guard.Learn(stage, parsed.FailClosedFlag)
+	return parsed.HookPipelineResponse, nil
+}
+
+// stagePolicyPath is the plugin host's read-only stage policy endpoint.
+const stagePolicyPath = "/_internal/stage-policy"
+
+// FetchStagePolicy reads the stages the plugin host protects with an approved
+// security_critical fail-closed hook. It deliberately bypasses the per-stage
+// breakers: it is a cheap read-only poll and its outcome says nothing about a
+// particular hook stage.
+func (c *PluginHookClient) FetchStagePolicy(ctx context.Context) ([]string, error) {
+	if c == nil || c.baseURL == "" {
+		return nil, fmt.Errorf("plugin hook client is not configured")
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+stagePolicyPath, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build stage policy request: %w", err)
+	}
+	if c.secret != "" {
+		httpReq.Header.Set("X-Internal-Secret", c.secret)
+		httpReq.Header.Set("X-Urmail-Internal-Secret", c.secret)
+	}
+	resp, err := c.httpClient.Do(httpReq) //nolint:gosec // G704: baseURL is operator-configured URMAIL_PLUGIN_HOST_URL.
+	if err != nil {
+		return nil, fmt.Errorf("get stage policy: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHookResponseBytes))
+	if err != nil {
+		return nil, fmt.Errorf("read stage policy: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("stage policy returned status %d", resp.StatusCode)
+	}
+	var parsed struct {
+		FailClosedStages *[]string `json:"fail_closed_stages"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, fmt.Errorf("decode stage policy: %w", err)
+	}
+	if parsed.FailClosedStages == nil {
+		// An answer without the member is not a snapshot (older host / wrong
+		// service): never treat it as "nothing is fail-closed".
+		return nil, fmt.Errorf("stage policy response has no fail_closed_stages")
+	}
+	return *parsed.FailClosedStages, nil
+}
+
+// StartStagePolicyRefresh loads the stage policy now and then every 60s until
+// ctx ends, so a milter that has never completed a hook call (cold start, or
+// the host being down) still knows which stages must defer. The last snapshot
+// is kept while the host is unreachable and never expires; with no snapshot
+// ever loaded unknown stages stay fail-open (a Warn is logged).
+func (c *PluginHookClient) StartStagePolicyRefresh(ctx context.Context) {
+	if c == nil || c.baseURL == "" {
+		return
+	}
+	go breaker.RunStagePolicyRefresher(ctx, c.hostGuard().Policy, c.FetchStagePolicy, breaker.DefaultStagePolicyRefreshInterval, nil)
+}
+
+// startStagePolicyRefresh starts the refresh loop when hooks is a real client.
+func startStagePolicyRefresh(ctx context.Context, hooks PluginHookInvoker) {
+	if c, ok := hooks.(*PluginHookClient); ok {
+		c.StartStagePolicyRefresh(ctx)
+	}
 }
 
 func buildHookRequest(stage, domain string, req mailspam.VerdictRequest) plugingo.HookRequest {
@@ -246,6 +367,18 @@ func (h *inboundHandler) Decide(ctx context.Context, req mailspam.VerdictRequest
 	for _, stage := range []string{"smtp.inbound@1", "message.before_store@1"} {
 		hookResp, err := h.hooks.InvokeHook(ctx, stage, buildHookRequest(stage, domain, workingReq))
 		if err != nil {
+			// Decision D6: SMTP/storage stages fail closed (451 defer, the sender
+			// retries and no mail is lost) when the plugin host last reported an
+			// approved security_critical fail-closed hook at this stage; otherwise
+			// (including stages never reported) they fail open.
+			if fc, ok := h.hooks.(stageFailClosedReporter); ok && fc.FailClosed(stage) {
+				fmt.Fprintf(os.Stderr, "urmail-milter: inbound hook %s failed (fail-closed, deferring): %v\n", stage, err)
+				return mailspam.VerdictResponse{
+					DeleteHeaders:  deleteHeaders,
+					TempFail:       true,
+					TempFailReason: deferOnHostFailureReason,
+				}
+			}
 			fmt.Fprintf(os.Stderr, "urmail-milter: inbound hook %s failed (fail-open): %v\n", stage, err)
 			continue
 		}

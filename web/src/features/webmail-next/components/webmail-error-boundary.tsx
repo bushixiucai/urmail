@@ -94,7 +94,7 @@ class ErrorBoundaryClass extends Component<
         "An unexpected error occurred while rendering this section. Your data is safe.";
       const retryText = this.props.retryLabel || "Try Again";
       const fallbackThemeText =
-        this.props.fallbackThemeLabel || "Switch to Built-in Vellum Fallback";
+        this.props.fallbackThemeLabel || "Switch to Built-in Default Theme";
 
       return (
         <div
@@ -159,7 +159,7 @@ export function WebmailErrorBoundary(props: WebmailErrorBoundaryProps) {
       retryLabel={t("webmail_next.error_boundary.retry", "Try Again")}
       fallbackThemeLabel={t(
         "webmail_next.error_boundary.fallback_theme",
-        "Switch to Built-in Vellum Fallback",
+        "Switch to Built-in Default Theme",
       )}
     />
   );

@@ -23,7 +23,6 @@ var (
 		"provisioning",
 		"mailbox",
 		"messaging",
-		"ai",
 		"compliance",
 		"integration",
 		"ops",

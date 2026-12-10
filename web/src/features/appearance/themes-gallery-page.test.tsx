@@ -8,7 +8,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { ThemesGalleryPage } from "./themes-gallery-page";
-import { request } from "@/lib/api/client";
+import { ApiRequestError, request } from "@/lib/api/client";
 import type { AppearanceThemeSummary } from "./types";
 
 const authMock = vi.hoisted(() => ({
@@ -86,24 +86,20 @@ const mockedRequest = vi.mocked(request);
 describe("ThemesGalleryPage", () => {
   const sampleThemes: AppearanceThemeSummary[] = [
     {
-      id: "builtin-vellum",
-      theme_type: "theme",
+      id: "builtin-default",
       active_version: "1.0.0",
       publisher: "urmail-official",
       is_builtin: true,
       auto_update: false,
       status: "running",
       manifest: {
-        name: "Vellum",
+        name: "Default",
         description: "Built-in default webmail theme",
         license: "AGPL-3.0",
-        supported_ui_slots: ["login.hero", "webmail.sidebar"],
-        supported_capabilities: ["color_mode", "density"],
       },
     },
     {
       id: "ocean-skin",
-      theme_type: "theme",
       active_version: "1.2.0",
       publisher: "acme-design",
       is_builtin: false,
@@ -114,13 +110,10 @@ describe("ThemesGalleryPage", () => {
         name: "Ocean Skin",
         description: "Calm ocean palette",
         license: "MIT",
-        supported_ui_slots: ["webmail.topbar"],
-        supported_capabilities: ["color_mode"],
       },
     },
     {
       id: "custom-spa",
-      theme_type: "theme",
       active_version: "2.0.0",
       publisher: "third-party",
       is_builtin: false,
@@ -134,8 +127,6 @@ describe("ThemesGalleryPage", () => {
         name: "Custom App SPA",
         description: "Custom React webmail app",
         license: "Apache-2.0",
-        supported_ui_slots: ["webmail.root"],
-        supported_capabilities: ["custom_router"],
       },
     },
   ];
@@ -152,7 +143,7 @@ describe("ThemesGalleryPage", () => {
         if (path === "/api/v1/console/appearance/themes") {
           return {
             themes: sampleThemes,
-            assignments: [{ scope: "platform", theme_id: "builtin-vellum" }],
+            assignments: [{ scope: "platform", theme_id: "builtin-default" }],
           };
         }
         if (path === "/api/v1/console/appearance/migration-reports") {
@@ -174,7 +165,7 @@ describe("ThemesGalleryPage", () => {
     vi.clearAllMocks();
   });
 
-  it("renders builtin-vellum and third-party themes, and hides Delete on builtin", async () => {
+  it("renders builtin-default and third-party themes, and hides Delete on builtin", async () => {
     render(
       <MemoryRouter>
         <ThemesGalleryPage />
@@ -182,18 +173,18 @@ describe("ThemesGalleryPage", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId("theme-card-builtin-vellum")).toBeTruthy();
+      expect(screen.getByTestId("theme-card-builtin-default")).toBeTruthy();
     });
 
     expect(screen.getByTestId("theme-card-ocean-skin")).toBeTruthy();
     expect(screen.getByTestId("theme-card-custom-spa")).toBeTruthy();
 
-    expect(screen.queryByTestId("theme-delete-btn-builtin-vellum")).toBeNull();
+    expect(screen.queryByTestId("theme-delete-btn-builtin-default")).toBeNull();
     expect(screen.getByTestId("theme-delete-btn-ocean-skin")).toBeTruthy();
     expect(screen.getByTestId("theme-delete-btn-custom-spa")).toBeTruthy();
   });
 
-  it("opens ThemeDetailDrawer with metadata, slots, capabilities, and without dual-mode badges", async () => {
+  it("opens ThemeDetailDrawer with metadata and without removed legacy sections", async () => {
     render(
       <MemoryRouter>
         <ThemesGalleryPage />
@@ -210,8 +201,8 @@ describe("ThemesGalleryPage", () => {
       expect(screen.getByTestId("theme-detail-drawer-custom-spa")).toBeTruthy();
     });
 
-    expect(screen.getByText("webmail.root")).toBeTruthy();
-    expect(screen.getByText("custom_router")).toBeTruthy();
+    expect(screen.queryByText("Supported UI Slots")).toBeNull();
+    expect(screen.queryByText("Supported Capabilities")).toBeNull();
     expect(screen.getByText("Requires theme_sdk ^2.0.0")).toBeTruthy();
     expect(
       screen.getByTestId("theme-detail-auto-update-custom-spa"),
@@ -326,7 +317,7 @@ describe("ThemesGalleryPage", () => {
         if (path === "/api/v1/console/appearance/themes") {
           return {
             themes: sampleThemes,
-            assignments: [{ scope: "platform", theme_id: "builtin-vellum" }],
+            assignments: [{ scope: "platform", theme_id: "builtin-default" }],
           };
         }
         if (path === "/api/v1/console/appearance/migration-reports") {
@@ -402,13 +393,50 @@ describe("ThemesGalleryPage", () => {
     });
   });
 
+  it("asks for step-up before changing a theme's auto-update setting", async () => {
+    render(
+      <MemoryRouter>
+        <ThemesGalleryPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("theme-details-btn-ocean-skin")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("theme-details-btn-ocean-skin"));
+    fireEvent.click(
+      await screen.findByTestId("theme-detail-auto-update-ocean-skin"),
+    );
+
+    // Nothing is sent until the user re-verifies.
+    expect(mockedRequest).not.toHaveBeenCalledWith(
+      "/api/open/v1/themes/ocean-skin/auto-update",
+      expect.anything(),
+    );
+
+    const totpInput = await screen.findByPlaceholderText("123456");
+    fireEvent.change(totpInput, { target: { value: "123456" } });
+    fireEvent.submit(totpInput.closest("form")!);
+
+    await waitFor(() => {
+      expect(mockedRequest).toHaveBeenCalledWith(
+        "/api/open/v1/themes/ocean-skin/auto-update",
+        expect.objectContaining({
+          method: "POST",
+          headers: { "X-UrMail-Step-Up": "step-up-tok-1" },
+          body: { auto_update: expect.any(Boolean) },
+        }),
+      );
+    });
+  });
+
   it("inspects .urtheme package before upload and supports delete purge_data checkbox", async () => {
     mockedRequest.mockImplementation(
       async (path: string, init?: { method?: string }) => {
         if (path === "/api/v1/console/appearance/themes") {
           return {
             themes: sampleThemes,
-            assignments: [{ scope: "platform", theme_id: "builtin-vellum" }],
+            assignments: [{ scope: "platform", theme_id: "builtin-default" }],
           };
         }
         if (path === "/api/v1/console/appearance/migration-reports") {
@@ -488,6 +516,146 @@ describe("ThemesGalleryPage", () => {
           headers: { "X-UrMail-Step-Up": "step-up-del-1" },
         }),
       );
+    });
+  });
+
+  describe("activate (code-carrying themes need step-up)", () => {
+    const publishCalls = () =>
+      mockedRequest.mock.calls.filter(
+        ([path]) => path === "/api/v1/console/appearance/publish",
+      );
+    const draftCalls = () =>
+      mockedRequest.mock.calls.filter(
+        ([path]) => path === "/api/v1/console/appearance/draft",
+      );
+    const discardCalls = () =>
+      mockedRequest.mock.calls.filter(
+        ([path]) => path === "/api/v1/console/appearance/discard",
+      );
+
+    /** Backend double: publish answers 403 STEP_UP_REQUIRED without a token. */
+    const installActivateBackend = (publishFails?: "always") => {
+      mockedRequest.mockImplementation(
+        async (path: string, init?: { method?: string; body?: unknown }) => {
+          if (path === "/api/v1/console/appearance/themes") {
+            return {
+              themes: sampleThemes,
+              assignments: [{ scope: "platform", theme_id: "builtin-default" }],
+            };
+          }
+          if (path === "/api/v1/console/appearance/migration-reports") {
+            return { reports: [] };
+          }
+          if (path === "/api/v1/auth/mfa/status") {
+            return { mfa_enabled: true, telegram_push_available: false };
+          }
+          if (path === "/api/v1/auth/step-up" && init?.method === "POST") {
+            return { step_up_token: "step-up-act-1", auth_method: "totp" };
+          }
+          if (path === "/api/v1/console/appearance/publish") {
+            const token = (init?.body as { step_up_token?: string } | undefined)
+              ?.step_up_token;
+            if (publishFails === "always" || !token) {
+              throw new ApiRequestError(403, {
+                error: { code: "STEP_UP_REQUIRED", message: "step-up needed" },
+              });
+            }
+            return { revision: 2 };
+          }
+          return {};
+        },
+      );
+    };
+
+    const openActivate = async () => {
+      render(
+        <MemoryRouter>
+          <ThemesGalleryPage />
+        </MemoryRouter>,
+      );
+      const btn = await screen.findByTestId("theme-activate-btn-ocean-skin");
+      fireEvent.click(btn);
+    };
+
+    it("re-verifies on STEP_UP_REQUIRED and retries only the publish with the token", async () => {
+      installActivateBackend();
+      await openActivate();
+
+      const totpInput = await screen.findByPlaceholderText("123456");
+      fireEvent.change(totpInput, { target: { value: "654321" } });
+      fireEvent.submit(totpInput.closest("form")!);
+
+      await waitFor(() => {
+        expect(publishCalls()).toHaveLength(2);
+      });
+      expect(publishCalls()[0]?.[1]).toEqual(
+        expect.objectContaining({ body: { scope: "platform" } }),
+      );
+      expect(publishCalls()[1]?.[1]).toEqual(
+        expect.objectContaining({
+          body: { scope: "platform", step_up_token: "step-up-act-1" },
+        }),
+      );
+      // The draft is saved exactly once and nothing is rolled back.
+      expect(draftCalls()).toHaveLength(1);
+      expect(discardCalls()).toHaveLength(0);
+    });
+
+    it("discards the saved draft when the user cancels the verification", async () => {
+      installActivateBackend();
+      await openActivate();
+
+      await screen.findByPlaceholderText("123456");
+      fireEvent.click(screen.getByRole("button", { name: "action.cancel" }));
+
+      await waitFor(() => {
+        expect(discardCalls()).toHaveLength(1);
+      });
+      expect(discardCalls()[0]?.[1]).toEqual(
+        expect.objectContaining({ body: { scope: "platform" } }),
+      );
+      expect(publishCalls()).toHaveLength(1);
+    });
+
+    it("discards the draft and does not loop when the retried publish fails again", async () => {
+      installActivateBackend("always");
+      await openActivate();
+
+      const totpInput = await screen.findByPlaceholderText("123456");
+      fireEvent.change(totpInput, { target: { value: "654321" } });
+      fireEvent.submit(totpInput.closest("form")!);
+
+      await waitFor(() => {
+        expect(discardCalls()).toHaveLength(1);
+      });
+      // First attempt + exactly one retry, never a second prompt cycle.
+      expect(publishCalls()).toHaveLength(2);
+      expect(screen.queryByPlaceholderText("123456")).toBeNull();
+    });
+
+    it("does not prompt for themes that publish without step-up", async () => {
+      mockedRequest.mockImplementation(async (path: string) => {
+        if (path === "/api/v1/console/appearance/themes") {
+          return {
+            themes: sampleThemes,
+            assignments: [{ scope: "platform", theme_id: "builtin-default" }],
+          };
+        }
+        if (path === "/api/v1/console/appearance/migration-reports") {
+          return { reports: [] };
+        }
+        if (path === "/api/v1/console/appearance/publish") {
+          return { revision: 2 };
+        }
+        return {};
+      });
+      await openActivate();
+
+      await waitFor(() => {
+        expect(publishCalls()).toHaveLength(1);
+      });
+      expect(screen.queryByPlaceholderText("123456")).toBeNull();
+      expect(discardCalls()).toHaveLength(0);
     });
   });
 });

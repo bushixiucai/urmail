@@ -46,7 +46,7 @@ const SAMPLE_ZH_CN: PreviewSampleDataset = {
       senderName: "林晓",
       senderEmail: "linxiao@example.cn",
       time: "10:24",
-      snippet: "已更新 Vellum 纸面主题的排版间距与登录页背景规范，请查收预览。",
+      snippet: "已更新默认主题的排版间距与登录页背景规范，请查收预览。",
       bodyParagraphs: [
         "你好，",
         "我们已经完成了新一版企业邮箱外观方案的调整，重点优化了列表行高、阅读窗格留白以及品牌主色在未读指示点上的对比度。",
@@ -112,7 +112,7 @@ const SAMPLE_EN: PreviewSampleDataset = {
       senderEmail: "claire@example.com",
       time: "10:24",
       snippet:
-        "Updated Vellum paper spacing and login backdrop presets—ready for your review.",
+        "Updated default theme spacing and login backdrop presets—ready for your review.",
       bodyParagraphs: [
         "Hi team,",
         "We have wrapped up the latest brand customization pass, refining list row rhythm, reading pane contrast, and primary color accents on unread indicators.",

@@ -221,40 +221,31 @@ describe("WorkspaceCommandPalette", () => {
     );
   });
 
-  it("renders plugin command actions and supports open_route", () => {
-    const appsWithActions: NormalizedWorkspaceAppItem[] = [
+  it("ignores legacy command_actions declared on apps", () => {
+    const appsWithLegacyActions = [
       {
         ...sampleApps[0],
         command_actions: [
           {
             id: "summarize-inbox",
             label_key: "Summarize Inbox",
-            icon: "sparkles",
-            keywords: ["ai", "triage"],
             action: "open_route",
             route: "/workspace/apps/urmail%2Fai-assistant?tab=triage",
           },
         ],
       },
-    ];
+    ] as unknown as NormalizedWorkspaceAppItem[];
 
     render(
       <MemoryRouter initialEntries={["/workspace"]}>
-        <PaletteHarness initialOpen apps={appsWithActions} />
+        <PaletteHarness initialOpen apps={appsWithLegacyActions} />
       </MemoryRouter>,
     );
 
-    const input = screen.getByTestId("workspace-command-input");
-    fireEvent.change(input, { target: { value: "triage" } });
-
-    const item = screen.getByTestId(
-      "workspace-command-item-plugin-act-urmail/ai-assistant-summarize-inbox",
-    );
-    expect(item).toBeTruthy();
-    fireEvent.click(item);
-    expect(screen.getByTestId("current-location").textContent).toBe(
-      "/workspace/apps/urmail%2Fai-assistant?tab=triage",
-    );
+    fireEvent.change(screen.getByTestId("workspace-command-input"), {
+      target: { value: "triage" },
+    });
+    expect(screen.getByTestId("workspace-command-empty")).toBeTruthy();
   });
 
   it("navigates connected settings-only apps directly to workspace settings tab", () => {
@@ -263,9 +254,10 @@ describe("WorkspaceCommandPalette", () => {
         plugin_id: "telegram-bot",
         name: "Telegram Bot",
         connected: true,
-        ui_slots: [
-          { slot: "workspace.settings.nav@1", ui_role: "settings_only" },
-        ],
+        user_settings_schema: {
+          type: "object",
+          properties: { chat: { type: "string" } },
+        },
       },
     ];
 

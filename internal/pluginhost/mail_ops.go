@@ -60,7 +60,7 @@ func (e *HostEnv) validateMailTarget(ctx context.Context, host string, port int)
 		if err := ssrf.ValidateMailPort(port, e.ExtraMailPorts); err != nil {
 			return false, err
 		}
-	} else if isHardDeniedNonMailPort(port) {
+	} else if isHardDeniedNonMailPort(h, port) {
 		return false, fmt.Errorf("target %s:%d is forbidden", h, port)
 	}
 
@@ -120,6 +120,10 @@ func lookupMailIPs(ctx context.Context, guard *ssrf.Guard, host string) ([]net.I
 	return ips, nil
 }
 
+// isExplicitMailTarget reports whether host:port is explicitly allowlisted.
+// The match is exact on host AND port: an entry without a port, or for another
+// port of the same host, never grants access (a bare host used to open every
+// port, including sibling services on the same machine).
 func isExplicitMailTarget(host string, port int, allowed []string) bool {
 	if len(allowed) == 0 {
 		return false
@@ -136,19 +140,26 @@ func isExplicitMailTarget(host string, port int, allowed []string) bool {
 		c = strings.TrimPrefix(c, "smtp://")
 		c = strings.TrimPrefix(c, "smtps://")
 		c = strings.TrimRight(c, "/")
-		if c == h || c == hp {
+		ch, cp, err := net.SplitHostPort(c)
+		if err != nil || ch == "" || cp == "" {
+			continue
+		}
+		if net.JoinHostPort(strings.Trim(ch, "[]"), cp) == hp {
 			return true
 		}
 	}
 	return false
 }
 
-func isHardDeniedNonMailPort(port int) bool {
+// isHardDeniedNonMailPort denies platform service ports for explicitly
+// allowlisted mail targets. Standard mail ports stay usable (that is the point
+// of the allowlist); core/monitoring ports never are.
+func isHardDeniedNonMailPort(host string, port int) bool {
 	switch port {
-	case 5432, 8080, 8081, 12301, 18082:
-		return true
+	case 25, 110, 143, 465, 587, 993, 995, 4190:
+		return false
 	}
-	return (port >= 18100 && port <= 18199) || (port >= 19100 && port <= 19199)
+	return isHardDeniedHostOrPort(host, strconv.Itoa(port))
 }
 
 func (e *HostEnv) dialMail(ctx context.Context, host string, port int, timeout time.Duration, explicitAllowed bool) (net.Conn, error) {
@@ -165,7 +176,7 @@ func (e *HostEnv) dialMail(ctx context.Context, host string, port int, timeout t
 				if err != nil {
 					return err
 				}
-				if p, err := strconv.Atoi(pStr); err == nil && isHardDeniedNonMailPort(p) {
+				if p, err := strconv.Atoi(pStr); err == nil && isHardDeniedNonMailPort(h, p) {
 					return fmt.Errorf("ssrf: target %s is forbidden", address)
 				}
 				if ip := net.ParseIP(h); ip != nil && isHardDeniedIP(ip) {
@@ -194,6 +205,29 @@ func (e *HostEnv) mailTLSConfig(host string) *tls.Config {
 	return &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
 }
 
+// resolveMailTLSMode validates the requested transport security. Only "tls"
+// (implicit TLS) and "starttls" are accepted; an empty value picks the
+// protocol default for the port. Any other value is rejected instead of
+// silently degrading to a plaintext session that would send credentials in
+// the clear.
+func (e *HostEnv) resolveMailTLSMode(raw string, port, implicitTLSPort int) (string, error) {
+	mode := strings.ToLower(strings.TrimSpace(raw))
+	switch mode {
+	case "":
+		if port == implicitTLSPort {
+			return "tls", nil
+		}
+		return "starttls", nil
+	case "tls", "starttls":
+		return mode, nil
+	case "plain":
+		if e.allowPlaintextMailForTest && e.MailDialContext != nil {
+			return mode, nil
+		}
+	}
+	return "", fmt.Errorf("unsupported tls_mode %q (allowed: tls, starttls)", raw)
+}
+
 func mailTimeout(timeoutMS int) time.Duration {
 	if timeoutMS <= 0 {
 		return defaultMailTimeout
@@ -217,6 +251,9 @@ func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMA
 	port := req.Port
 	if port == 0 {
 		port = 993
+	}
+	if _, err := e.resolveMailTLSMode(req.TLSMode, port, 993); err != nil {
+		return plugingo.IMAPOpResponse{Error: err.Error()}
 	}
 	explicitAllowed, err := e.validateMailTarget(ctx, host, port)
 	if err != nil {
@@ -495,6 +532,10 @@ func (e *HostEnv) handleMailSMTPSend(ctx context.Context, raw []byte) plugingo.S
 	if port == 0 {
 		port = 465
 	}
+	mode, err := e.resolveMailTLSMode(req.TLSMode, port, 465)
+	if err != nil {
+		return plugingo.SMTPSendResponse{Error: err.Error()}
+	}
 	explicitAllowed, err := e.validateMailTarget(ctx, host, port)
 	if err != nil {
 		return plugingo.SMTPSendResponse{Error: err.Error()}
@@ -538,14 +579,6 @@ func (e *HostEnv) handleMailSMTPSend(ctx context.Context, raw []byte) plugingo.S
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 
-	mode := strings.ToLower(strings.TrimSpace(req.TLSMode))
-	if mode == "" {
-		if port == 465 {
-			mode = "tls"
-		} else {
-			mode = "starttls"
-		}
-	}
 	tlsCfg := e.mailTLSConfig(host)
 	if mode == "tls" {
 		tlsConn := tls.Client(conn, tlsCfg)
@@ -646,19 +679,15 @@ func (a *hostSMTPXOAuth2Auth) Next(_ []byte, more bool) ([]byte, error) {
 }
 
 func (e *HostEnv) openHostIMAP(ctx context.Context, req plugingo.IMAPOpRequest, host string, port int, timeout time.Duration, explicitAllowed bool) (*hostIMAPConn, error) {
+	mode, err := e.resolveMailTLSMode(req.TLSMode, port, 993)
+	if err != nil {
+		return nil, err
+	}
 	conn, err := e.dialMail(ctx, host, port, timeout, explicitAllowed)
 	if err != nil {
 		return nil, err
 	}
 
-	mode := strings.ToLower(strings.TrimSpace(req.TLSMode))
-	if mode == "" {
-		if port == 993 {
-			mode = "tls"
-		} else {
-			mode = "starttls"
-		}
-	}
 	tlsCfg := e.mailTLSConfig(host)
 	if mode == "tls" {
 		tlsConn := tls.Client(conn, tlsCfg)
@@ -733,6 +762,11 @@ func (e *HostEnv) openHostIMAP(ctx context.Context, req plugingo.IMAPOpRequest, 
 const (
 	maxIMAPLiteralBytes  = 16 << 20 // 16 MiB per IMAP literal
 	maxIMAPResponseBytes = 32 << 20 // 32 MiB total per IMAP command response
+	maxIMAPLineBytes     = 64 << 10 // 64 KiB per IMAP response line (literals are read separately)
+	maxIMAPResponseLines = 100_000  // lines per IMAP command response (bounds empty-line floods)
+	// maxIMAPCommandDuration bounds one command end to end so a server that
+	// drips bytes just inside the per-read timeout cannot pin a plugin call.
+	maxIMAPCommandDuration = 2 * time.Minute
 )
 
 type hostIMAPConn struct {
@@ -742,6 +776,9 @@ type hostIMAPConn struct {
 	timeout time.Duration
 	tagSeq  int
 	caps    map[string]bool
+
+	cmdDeadline   time.Time // absolute deadline of the command in flight
+	lastLineBytes int       // raw length (incl. line ending) of the last readLine
 }
 
 func newHostIMAPConn(conn net.Conn, timeout time.Duration) *hostIMAPConn {
@@ -765,13 +802,34 @@ func (c *hostIMAPConn) Close() error {
 	return c.rawConn.Close()
 }
 
+// readLine reads one CRLF-terminated line of at most maxIMAPLineBytes. A server
+// that streams an endless line must not be able to exhaust host memory, so the
+// accumulated length is checked while reading (bufio.Reader.ReadString would
+// buffer without bound). The read deadline never extends past the enclosing
+// command's absolute deadline.
 func (c *hostIMAPConn) readLine() (string, error) {
-	_ = c.rawConn.SetReadDeadline(time.Now().Add(c.timeout))
-	line, err := c.r.ReadString('\n')
-	if err != nil {
+	deadline := time.Now().Add(c.timeout)
+	if !c.cmdDeadline.IsZero() && c.cmdDeadline.Before(deadline) {
+		deadline = c.cmdDeadline
+	}
+	_ = c.rawConn.SetReadDeadline(deadline)
+	var buf []byte
+	for {
+		chunk, err := c.r.ReadSlice('\n')
+		if len(buf)+len(chunk) > maxIMAPLineBytes {
+			return "", fmt.Errorf("imap response line exceeds limit of %d bytes", maxIMAPLineBytes)
+		}
+		buf = append(buf, chunk...)
+		if err == nil {
+			break
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
 		return "", err
 	}
-	return strings.TrimRight(line, "\r\n"), nil
+	c.lastLineBytes = len(buf)
+	return strings.TrimRight(string(buf), "\r\n"), nil
 }
 
 func (c *hostIMAPConn) readGreeting() error {
@@ -817,6 +875,9 @@ func (c *hostIMAPConn) cmd(command string) ([]string, error) {
 		return nil, fmt.Errorf("imap flush %s: %w", tag, err)
 	}
 
+	c.cmdDeadline = time.Now().Add(maxIMAPCommandDuration)
+	defer func() { c.cmdDeadline = time.Time{} }()
+
 	var lines []string
 	var totalBytes int
 	for {
@@ -824,9 +885,14 @@ func (c *hostIMAPConn) cmd(command string) ([]string, error) {
 		if err != nil {
 			return lines, fmt.Errorf("imap read %s: %w", tag, err)
 		}
-		totalBytes += len(line)
+		// Count the raw bytes (line ending included) so blank-line floods
+		// cannot grow the response for free.
+		totalBytes += c.lastLineBytes
 		if totalBytes > maxIMAPResponseBytes {
 			return nil, fmt.Errorf("imap response exceeded limit of %d bytes", maxIMAPResponseBytes)
+		}
+		if len(lines) >= maxIMAPResponseLines {
+			return nil, fmt.Errorf("imap response exceeded limit of %d lines", maxIMAPResponseLines)
 		}
 		if strings.HasPrefix(line, tag+" ") {
 			rest := strings.TrimSpace(line[len(tag)+1:])
@@ -855,7 +921,7 @@ func (c *hostIMAPConn) cmd(command string) ([]string, error) {
 			if err != nil {
 				return nil, fmt.Errorf("imap literal tail: %w", err)
 			}
-			totalBytes += len(tail)
+			totalBytes += c.lastLineBytes
 			if totalBytes > maxIMAPResponseBytes {
 				return nil, fmt.Errorf("imap response exceeded limit of %d bytes", maxIMAPResponseBytes)
 			}

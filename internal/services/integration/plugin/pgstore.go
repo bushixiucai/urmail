@@ -9,10 +9,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.uber.org/zap"
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 )
@@ -22,11 +24,23 @@ const pluginChangedChannel = "urmail_plugin_changed"
 // PGStore implements Store and V2Store against PostgreSQL.
 type PGStore struct {
 	pool *pgxpool.Pool
+
+	logger *zap.Logger
+	// corruptLogged de-duplicates corrupt-row log lines (id + error) so that frequent
+	// list calls do not flood the log.
+	corruptLogged sync.Map
 }
 
 // NewPGStore returns a PostgreSQL-backed plugin Store.
 func NewPGStore(pool *pgxpool.Pool) *PGStore {
 	return &PGStore{pool: pool}
+}
+
+// SetLogger installs the logger used to report corrupt plugin rows.
+func (s *PGStore) SetLogger(l *zap.Logger) {
+	if s != nil {
+		s.logger = l
+	}
 }
 
 var (
@@ -65,12 +79,31 @@ const pluginSelectColumns = `id,
 		        COALESCE(esm_authorized_publisher, ''),
 		        COALESCE(esm_render_mode, 'iframe'),
 		        installed_at,
-		        COALESCE(updated_at, installed_at)`
+		        COALESCE(updated_at, installed_at),
+		        CASE WHEN COALESCE(active_version, '') <> '' AND COALESCE(version, '') <> active_version
+		             THEN version ELSE '' END,
+		        COALESCE(hook_approval_recorded, false)`
 
 type rowScanner interface {
 	Scan(dest ...any) error
 }
 
+// CorruptPluginRecordError reports that a single integration.plugins row could not
+// be decoded (for example a manifest or approved_hooks JSON of the wrong shape).
+// The affected plugin id is carried so callers can quarantine just that plugin.
+type CorruptPluginRecordError struct {
+	PluginID string
+	Err      error
+}
+
+func (e *CorruptPluginRecordError) Error() string {
+	return fmt.Sprintf("plugin %q: corrupt record: %v", e.PluginID, e.Err)
+}
+
+func (e *CorruptPluginRecordError) Unwrap() error { return e.Err }
+
+// scanPluginRecord decodes one integration.plugins row. JSON decode failures are
+// reported as *CorruptPluginRecordError so callers can isolate the broken plugin.
 func scanPluginRecord(row rowScanner) (PluginRecord, error) {
 	var rec PluginRecord
 	var manifestBytes []byte
@@ -107,26 +140,31 @@ func scanPluginRecord(row rowScanner) (PluginRecord, error) {
 		&rec.ESMRenderMode,
 		&rec.InstalledAt,
 		&rec.UpdatedAt,
+		&rec.StagedVersion,
+		&rec.HookApprovalRecorded,
 	); err != nil {
-		return PluginRecord{}, err
+		return PluginRecord{ID: rec.ID}, err
+	}
+	corrupt := func(err error) (PluginRecord, error) {
+		return PluginRecord{ID: rec.ID}, &CorruptPluginRecordError{PluginID: rec.ID, Err: err}
 	}
 	if err := json.Unmarshal(manifestBytes, &rec.Manifest); err != nil {
-		return PluginRecord{}, fmt.Errorf("plugin: unmarshal manifest: %w", err)
+		return corrupt(fmt.Errorf("plugin: unmarshal manifest: %w", err))
 	}
 	if len(approvedHooksBytes) > 0 && string(approvedHooksBytes) != "null" {
 		if err := json.Unmarshal(approvedHooksBytes, &rec.ApprovedHooks); err != nil {
-			return PluginRecord{}, fmt.Errorf("plugin: unmarshal approved_hooks: %w", err)
+			return corrupt(fmt.Errorf("plugin: unmarshal approved_hooks: %w", err))
 		}
 	}
 	if len(approvedBackendHooksBytes) > 0 && string(approvedBackendHooksBytes) != "null" {
 		if err := json.Unmarshal(approvedBackendHooksBytes, &rec.ApprovedBackendHooks); err != nil {
-			return PluginRecord{}, fmt.Errorf("plugin: unmarshal approved_backend_hooks: %w", err)
+			return corrupt(fmt.Errorf("plugin: unmarshal approved_backend_hooks: %w", err))
 		}
 	}
 	if len(incompatBytes) > 0 && string(incompatBytes) != "null" {
 		var rep contracts.CompatibilityReport
 		if err := json.Unmarshal(incompatBytes, &rep); err != nil {
-			return PluginRecord{}, fmt.Errorf("plugin: unmarshal incompatible_reason: %w", err)
+			return corrupt(fmt.Errorf("plugin: unmarshal incompatible_reason: %w", err))
 		}
 		rec.IncompatibleReason = &rep
 	}
@@ -321,10 +359,24 @@ func (s *PGStore) GetPlugin(ctx context.Context, pluginID string) (PluginRecord,
 	return rec, nil
 }
 
-// ListPlugins returns all installed plugins ordered by ID.
+// CorruptPluginRow identifies an integration.plugins row that could not be decoded.
+type CorruptPluginRow struct {
+	PluginID string
+	Err      error
+}
+
+// ListPlugins returns all installed plugins ordered by ID. A row that cannot be
+// decoded is skipped (and logged once) instead of failing the whole listing, so a
+// single corrupt plugin can never take down listing, boot reconcile or auth.
 func (s *PGStore) ListPlugins(ctx context.Context) ([]PluginRecord, error) {
+	out, _, err := s.ListPluginsTolerant(ctx)
+	return out, err
+}
+
+// ListPluginsTolerant is ListPlugins that also reports the rows it had to skip.
+func (s *PGStore) ListPluginsTolerant(ctx context.Context) ([]PluginRecord, []CorruptPluginRow, error) {
 	if err := s.checkPool(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rows, err := s.pool.Query(ctx,
 		`SELECT `+pluginSelectColumns+`
@@ -332,19 +384,128 @@ func (s *PGStore) ListPlugins(ctx context.Context) ([]PluginRecord, error) {
 		 ORDER BY id ASC`,
 	)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
 	var out []PluginRecord
+	var corrupt []CorruptPluginRow
 	for rows.Next() {
 		rec, err := scanPluginRecord(rows)
 		if err != nil {
-			return nil, err
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, nil, ctxErr
+			}
+			id := rec.ID
+			var cpe *CorruptPluginRecordError
+			if errors.As(err, &cpe) {
+				id = cpe.PluginID
+			}
+			corrupt = append(corrupt, CorruptPluginRow{PluginID: id, Err: err})
+			s.logCorruptRow(id, err)
+			continue
 		}
 		out = append(out, rec)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	return out, corrupt, nil
+}
+
+func (s *PGStore) logCorruptRow(pluginID string, err error) {
+	if s == nil || s.logger == nil {
+		return
+	}
+	key := pluginID + "\x00" + err.Error()
+	if _, loaded := s.corruptLogged.LoadOrStore(key, struct{}{}); loaded {
+		return
+	}
+	s.logger.Error("plugin: skipping corrupt integration.plugins row",
+		zap.String("plugin_id", pluginID), zap.Error(err))
+}
+
+// GetPluginByClientID returns the enabled-or-not plugin owning the given OAuth
+// client id with a single indexed lookup (no full-table scan).
+func (s *PGStore) GetPluginByClientID(ctx context.Context, clientID string) (PluginRecord, error) {
+	if err := s.checkPool(); err != nil {
+		return PluginRecord{}, err
+	}
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" {
+		return PluginRecord{}, ErrPluginNotFound
+	}
+	rec, err := scanPluginRecord(s.pool.QueryRow(ctx,
+		`SELECT `+pluginSelectColumns+`
+		 FROM integration.plugins
+		 WHERE oauth_client_id = $1
+		 ORDER BY enabled DESC, id ASC
+		 LIMIT 1`,
+		clientID,
+	))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PluginRecord{}, ErrPluginNotFound
+	}
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	return rec, nil
+}
+
+// QuarantineCorruptPlugin disables a plugin whose row cannot be decoded and parks it as
+// disabled_incompatible with the decode error recorded in last_error, so that the
+// rest of the system stops depending on it. The enabled state it had is kept in
+// was_enabled_before_incompat, so once the row has been repaired the next boot
+// reconcile restores the plugin (the regular disabled_incompatible reverse check).
+// It is idempotent: a repeated call never clears the remembered state.
+func (s *PGStore) QuarantineCorruptPlugin(ctx context.Context, pluginID, reason string) (bool, error) {
+	if err := s.checkPool(); err != nil {
+		return false, err
+	}
+	if pluginID == "" {
+		return false, nil
+	}
+	if len(reason) > 500 {
+		reason = reason[:500]
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	tag, err := tx.Exec(ctx,
+		`UPDATE integration.plugins
+		 SET was_enabled_before_incompat = CASE WHEN enabled THEN true ELSE COALESCE(was_enabled_before_incompat, false) END,
+		     enabled = false,
+		     status = 'disabled_incompatible',
+		     last_error = $2,
+		     updated_at = now()
+		 WHERE id = $1
+		   AND (enabled
+		        OR status IS DISTINCT FROM 'disabled_incompatible'
+		        OR last_error IS DISTINCT FROM $2)`,
+		pluginID, reason,
+	)
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() == 0 {
+		return false, nil
+	}
+	for _, q := range []string{
+		`UPDATE integration.plugin_hooks SET enabled = false WHERE plugin_id = $1`,
+		`UPDATE integration.plugin_event_subscriptions SET enabled = false WHERE plugin_id = $1`,
+		`UPDATE integration.plugin_capabilities SET enabled = false WHERE plugin_id = $1`,
+	} {
+		if _, err := tx.Exec(ctx, q, pluginID); err != nil {
+			return false, err
+		}
+	}
+	if err := notifyPluginChanged(ctx, tx, pluginID); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
 }
 
 // GetPlatformConfig returns the encrypted platform-wide configuration for a plugin.
@@ -430,6 +591,9 @@ func (s *PGStore) DeletePlugin(ctx context.Context, pluginID string) error {
 
 // DeletePluginWithOptions removes a plugin, either snapshotting config/domain scope for future
 // reinstall (PurgeData=false) or deleting all KV and preserved config data (PurgeData=true).
+// In both cases every row that ties a user/mailbox to the plugin (account links, bind
+// tokens, event subscriptions, approval challenges) is removed in the same transaction so
+// a different plugin reinstalled under the same id can never inherit them.
 func (s *PGStore) DeletePluginWithOptions(ctx context.Context, pluginID string, opts UninstallOptions) error {
 	if err := s.checkPool(); err != nil {
 		return err
@@ -440,22 +604,22 @@ func (s *PGStore) DeletePluginWithOptions(ctx context.Context, pluginID string, 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if !opts.PurgeData {
-		var configEncrypted, domainScope string
-		err := tx.QueryRow(ctx,
-			`SELECT COALESCE(config_encrypted, ''), COALESCE(NULLIF(domain_scope, ''), 'all')
-			 FROM integration.plugins
-			 WHERE id = $1
-			 FOR UPDATE`,
-			pluginID,
-		).Scan(&configEncrypted, &domainScope)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrPluginNotFound
-		}
-		if err != nil {
-			return err
-		}
+	var configEncrypted, domainScope, publisher string
+	err = tx.QueryRow(ctx,
+		`SELECT COALESCE(config_encrypted, ''), COALESCE(NULLIF(domain_scope, ''), 'all'), COALESCE(publisher, '')
+		 FROM integration.plugins
+		 WHERE id = $1
+		 FOR UPDATE`,
+		pluginID,
+	).Scan(&configEncrypted, &domainScope, &publisher)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrPluginNotFound
+	}
+	if err != nil {
+		return err
+	}
 
+	if !opts.PurgeData {
 		rows, err := tx.Query(ctx,
 			`SELECT domain_id FROM integration.plugin_domain_scopes WHERE plugin_id = $1 ORDER BY domain_id ASC`,
 			pluginID,
@@ -479,14 +643,22 @@ func (s *PGStore) DeletePluginWithOptions(ctx context.Context, pluginID string, 
 		rows.Close()
 
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO integration.plugin_preserved_configs (plugin_id, config_encrypted, domain_scope, domain_ids, saved_at)
-			 VALUES ($1, $2, $3, $4, now())
+			`INSERT INTO integration.plugin_preserved_configs (plugin_id, config_encrypted, domain_scope, domain_ids, publisher, saved_at)
+			 VALUES ($1, $2, $3, $4, $5, now())
 			 ON CONFLICT (plugin_id) DO UPDATE SET
 			   config_encrypted = EXCLUDED.config_encrypted,
 			   domain_scope = EXCLUDED.domain_scope,
 			   domain_ids = EXCLUDED.domain_ids,
+			   publisher = EXCLUDED.publisher,
 			   saved_at = now()`,
-			pluginID, configEncrypted, domainScope, domainIDs,
+			pluginID, configEncrypted, domainScope, domainIDs, publisher,
+		); err != nil {
+			return err
+		}
+		// Account-binding secrets belong to the links removed below; the rest of the
+		// KV data is intentionally kept for a same-publisher reinstall.
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM integration.plugin_kv WHERE plugin_id = $1 AND key LIKE '\_bind\_secret:%'`, pluginID,
 		); err != nil {
 			return err
 		}
@@ -497,6 +669,28 @@ func (s *PGStore) DeletePluginWithOptions(ctx context.Context, pluginID string, 
 		if _, err := tx.Exec(ctx, `DELETE FROM integration.plugin_preserved_configs WHERE plugin_id = $1`, pluginID); err != nil {
 			return err
 		}
+		// A purging uninstall forgets the id entirely: stored packages carry the previous
+		// owner's publisher and must not survive to be rolled back into by a later owner.
+		if _, err := tx.Exec(ctx, `DELETE FROM integration.plugin_packages WHERE plugin_id = $1`, pluginID); err != nil {
+			return err
+		}
+	}
+
+	// plugin_account_links / plugin_bind_tokens (and RLS-protected approval tables) are
+	// tenant-scoped; the built-in single tenant is always id 1.
+	if _, err := tx.Exec(ctx, `SELECT set_config('urmail.tenant_id', $1, true)`, strconv.FormatInt(BuiltinTenantID, 10)); err != nil {
+		return err
+	}
+	for _, q := range []string{
+		`DELETE FROM integration.plugin_account_links WHERE plugin_id = $1`,
+		`DELETE FROM integration.plugin_bind_tokens WHERE plugin_id = $1`,
+		`DELETE FROM integration.plugin_event_subscriptions WHERE plugin_id = $1`,
+		`DELETE FROM identity.approval_challenge_tokens WHERE plugin_id = $1`,
+		`DELETE FROM identity.approval_challenges WHERE plugin_id = $1`,
+	} {
+		if _, err := tx.Exec(ctx, q, pluginID); err != nil {
+			return fmt.Errorf("plugin: uninstall cleanup: %w", err)
+		}
 	}
 
 	tag, err := tx.Exec(ctx, `DELETE FROM integration.plugins WHERE id = $1`, pluginID)
@@ -506,7 +700,20 @@ func (s *PGStore) DeletePluginWithOptions(ctx context.Context, pluginID string, 
 	if tag.RowsAffected() == 0 {
 		return ErrPluginNotFound
 	}
+	if err := notifyPluginChanged(ctx, tx, pluginID); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
+}
+
+// preservedDataBelongsTo reports whether data preserved by preservedPublisher may be restored
+// for a reinstall by installPublisher. Legacy rows (empty publisher) only restore for the
+// official publisher.
+func preservedDataBelongsTo(preservedPublisher, installPublisher string) bool {
+	if preservedPublisher == "" {
+		return installPublisher == OfficialPublisher
+	}
+	return preservedPublisher == installPublisher
 }
 
 // --- V2Store implementation ---
@@ -530,6 +737,74 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 		return PackageRecord{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Serialize every package write of one plugin id. The row lock below only protects
+	// an existing plugin; the advisory lock also covers a brand-new id, so two
+	// concurrent first installs by different publishers cannot both pass the ownership
+	// check below (TOCTOU) and the loser fails with ErrPublisherMismatch.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "urmail.plugin_package:"+pkg.PluginID); err != nil {
+		return PackageRecord{}, fmt.Errorf("plugin: lock plugin id: %w", err)
+	}
+
+	// Ownership guard: an installed plugin id can only be upgraded by the publisher that
+	// owns it. There is deliberately no transfer path; the single exception is a legacy
+	// row without a recorded publisher, which a signature-verified publisher may claim
+	// once (pkg.ClaimLegacyOwner is only set after the signature was verified against a
+	// trusted, non-revoked publisher key).
+	var ownerPublisher string
+	publisherClaimed := false
+	pluginExists := false
+	ownerErr := tx.QueryRow(ctx,
+		`SELECT COALESCE(publisher, '') FROM integration.plugins WHERE id = $1 FOR UPDATE`,
+		pkg.PluginID,
+	).Scan(&ownerPublisher)
+	switch {
+	case ownerErr == nil:
+		pluginExists = true
+		switch {
+		case ownerPublisher == pkg.Publisher:
+		case ownerPublisher == "" && pkg.Publisher != "" && pkg.ClaimLegacyOwner:
+			publisherClaimed = true
+		case IsExtensionDevMode():
+		default:
+			return PackageRecord{}, fmt.Errorf("%w: %q is owned by publisher %q, got %q",
+				ErrPublisherMismatch, pkg.PluginID, ownerPublisher, pkg.Publisher)
+		}
+	case !errors.Is(ownerErr, pgx.ErrNoRows):
+		return PackageRecord{}, ownerErr
+	}
+	if !pluginExists {
+		// A fresh install of the id: packages stored for it by a different publisher
+		// (left behind by a config-preserving uninstall) are no longer reachable.
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM integration.plugin_packages
+			 WHERE plugin_id = $1 AND COALESCE(publisher, '') <> $2`,
+			pkg.PluginID, pkg.Publisher,
+		); err != nil {
+			return PackageRecord{}, err
+		}
+	}
+	if publisherClaimed && s.logger != nil {
+		s.logger.Warn("plugin: legacy plugin without publisher claimed by trusted publisher",
+			zap.String("plugin_id", pkg.PluginID), zap.String("publisher", pkg.Publisher),
+			zap.String("version", pkg.Version))
+	}
+
+	// A stored (plugin, version) is immutable: re-uploading different bytes under the
+	// same version would silently swap code that was already reviewed/approved.
+	var existingDigest string
+	digestErr := tx.QueryRow(ctx,
+		`SELECT digest FROM integration.plugin_packages WHERE plugin_id = $1 AND version = $2`,
+		pkg.PluginID, pkg.Version,
+	).Scan(&existingDigest)
+	switch {
+	case digestErr == nil:
+		if existingDigest != pkg.Digest && !IsExtensionDevMode() {
+			return PackageRecord{}, fmt.Errorf("%w: %s@%s", ErrPackageDigestConflict, pkg.PluginID, pkg.Version)
+		}
+	case !errors.Is(digestErr, pgx.ErrNoRows):
+		return PackageRecord{}, digestErr
+	}
 
 	var out PackageRecord
 	var outManifestBytes []byte
@@ -556,6 +831,7 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 	if err := json.Unmarshal(outManifestBytes, &out.Manifest); err != nil {
 		return PackageRecord{}, fmt.Errorf("plugin: unmarshal manifest: %w", err)
 	}
+	out.PublisherClaimed = publisherClaimed
 
 	autoUpdateDefault := pkg.Publisher == OfficialPublisher
 	installSource := strings.TrimSpace(pkg.InstallSource)
@@ -573,6 +849,14 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 			pkg.PluginID, pkg.Version, installSource, installedAt,
 		); err != nil {
 			return PackageRecord{}, err
+		}
+		if publisherClaimed {
+			if _, err := tx.Exec(ctx,
+				`UPDATE integration.plugins SET publisher = $2 WHERE id = $1 AND COALESCE(publisher, '') = ''`,
+				pkg.PluginID, pkg.Publisher,
+			); err != nil {
+				return PackageRecord{}, err
+			}
 		}
 	} else {
 		var existed bool
@@ -625,15 +909,26 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 			return PackageRecord{}, err
 		}
 		if !existed {
-			var preservedConfig, preservedScope string
+			var preservedConfig, preservedScope, preservedPublisher string
 			var preservedDomainIDs []int64
 			err := tx.QueryRow(ctx,
-				`SELECT config_encrypted, domain_scope, domain_ids
+				`SELECT config_encrypted, domain_scope, domain_ids, COALESCE(publisher, '')
 				 FROM integration.plugin_preserved_configs
 				 WHERE plugin_id = $1`,
 				pkg.PluginID,
-			).Scan(&preservedConfig, &preservedScope, &preservedDomainIDs)
-			if err == nil {
+			).Scan(&preservedConfig, &preservedScope, &preservedDomainIDs, &preservedPublisher)
+			if err == nil && !preservedDataBelongsTo(preservedPublisher, pkg.Publisher) {
+				// A different publisher is reusing the plugin id: never hand it the previous
+				// owner's config, domain scope or KV data.
+				for _, q := range []string{
+					`DELETE FROM integration.plugin_preserved_configs WHERE plugin_id = $1`,
+					`DELETE FROM integration.plugin_kv WHERE plugin_id = $1`,
+				} {
+					if _, delErr := tx.Exec(ctx, q, pkg.PluginID); delErr != nil {
+						return PackageRecord{}, delErr
+					}
+				}
+			} else if err == nil {
 				if preservedScope == "" {
 					preservedScope = "all"
 				}
@@ -759,10 +1054,24 @@ func (s *PGStore) RollbackPlugin(ctx context.Context, pluginID, targetVersion st
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// Lock the plugin row so the publisher check below and the update are atomic with
+	// respect to a concurrent install or claim.
+	var currentPublisher string
+	err = tx.QueryRow(ctx,
+		`SELECT COALESCE(publisher, '') FROM integration.plugins WHERE id = $1 FOR UPDATE`,
+		pluginID,
+	).Scan(&currentPublisher)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PluginRecord{}, ErrPluginNotFound
+	}
+	if err != nil {
+		return PluginRecord{}, err
+	}
+
 	var pkgDigest, pkgPublisher string
 	var pkgManifestBytes []byte
 	err = tx.QueryRow(ctx,
-		`SELECT digest, publisher, manifest
+		`SELECT digest, COALESCE(publisher, ''), manifest
 		 FROM integration.plugin_packages
 		 WHERE plugin_id = $1 AND version = $2`,
 		pluginID, targetVersion,
@@ -772,6 +1081,13 @@ func (s *PGStore) RollbackPlugin(ctx context.Context, pluginID, targetVersion st
 	}
 	if err != nil {
 		return PluginRecord{}, err
+	}
+
+	// A stored package of another publisher (for example one left behind by a previous
+	// owner of the id) must never become the active code of this plugin.
+	if pkgPublisher != currentPublisher && !IsExtensionDevMode() {
+		return PluginRecord{}, fmt.Errorf("%w: %q is owned by publisher %q, package %s is from %q",
+			ErrPublisherMismatch, pluginID, currentPublisher, targetVersion, pkgPublisher)
 	}
 
 	var manifest Manifest
@@ -802,7 +1118,7 @@ func (s *PGStore) RollbackPlugin(ctx context.Context, pluginID, targetVersion st
 	if err := syncEventSubscriptionsTx(ctx, tx, pluginID, manifest.Events, rec.Enabled); err != nil {
 		return PluginRecord{}, err
 	}
-	if err := syncPluginHooksTx(ctx, tx, pluginID, manifest.Hooks, rec.Enabled); err != nil {
+	if err := syncPluginHooksTx(ctx, tx, pluginID, effectiveApprovedHooks(manifest.Hooks, rec.ApprovedHooks), rec.Enabled); err != nil {
 		return PluginRecord{}, err
 	}
 	if err := syncPluginCapabilitiesTx(ctx, tx, pluginID, manifest.Provides, rec.Enabled); err != nil {
@@ -820,12 +1136,15 @@ func (s *PGStore) RollbackPlugin(ctx context.Context, pluginID, targetVersion st
 // SetPluginEnabledV2 enables or disables a plugin, updates approved scopes/hosts/oauth_client_id,
 // syncs integration.plugin_event_subscriptions, and notifies urmail_plugin_changed.
 func (s *PGStore) SetPluginEnabledV2(ctx context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts []string, oauthClientID string) (PluginRecord, error) {
-	return s.SetPluginEnabledWithApprovals(ctx, pluginID, enabled, approvedScopes, approvedHosts, nil, nil, oauthClientID)
+	return s.SetPluginEnabledWithApprovals(ctx, pluginID, enabled, approvedScopes, approvedHosts, nil, nil, nil, oauthClientID)
 }
 
 // SetPluginEnabledWithApprovals enables or disables a plugin with explicit approved_host_capabilities
-// and approved_hooks, syncing subscriptions/hooks/capabilities and notifying urmail_plugin_changed.
-func (s *PGStore) SetPluginEnabledWithApprovals(ctx context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts, approvedHostCaps []string, approvedHooks []HookManifest, oauthClientID string) (PluginRecord, error) {
+// approved_hooks and approved_backend_hooks, syncing subscriptions/hooks/capabilities and
+// notifying urmail_plugin_changed. Only the approved hook lists are activated: nil lists
+// mean "everything the manifest declares" for legacy callers, while the Service always
+// passes the explicit operator-approved (possibly empty) lists.
+func (s *PGStore) SetPluginEnabledWithApprovals(ctx context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts, approvedHostCaps []string, approvedHooks []HookManifest, approvedBackendHooks []BackendHookManifest, oauthClientID string) (PluginRecord, error) {
 	if err := s.checkPool(); err != nil {
 		return PluginRecord{}, err
 	}
@@ -887,7 +1206,7 @@ func (s *PGStore) SetPluginEnabledWithApprovals(ctx context.Context, pluginID st
 	if enabled {
 		capsToSave := approvedHostCaps
 		if capsToSave == nil {
-			capsToSave = rec.Manifest.EffectiveHostCapabilities()
+			capsToSave = slices.Clone(rec.Manifest.HostCapabilities)
 		}
 		if capsToSave == nil {
 			capsToSave = []string{}
@@ -903,9 +1222,13 @@ func (s *PGStore) SetPluginEnabledWithApprovals(ctx context.Context, pluginID st
 		if len(hooksToSave) == 0 {
 			hooksJSON = []byte("[]")
 		}
+		backendHooksToSave := approvedBackendHooks
+		if backendHooksToSave == nil {
+			backendHooksToSave = rec.Manifest.BackendHooks
+		}
 		backendHooksJSON := []byte("[]")
-		if len(rec.Manifest.BackendHooks) > 0 {
-			backendHooksJSON, err = json.Marshal(rec.Manifest.BackendHooks)
+		if len(backendHooksToSave) > 0 {
+			backendHooksJSON, err = json.Marshal(backendHooksToSave)
 			if err != nil {
 				return PluginRecord{}, err
 			}
@@ -914,7 +1237,8 @@ func (s *PGStore) SetPluginEnabledWithApprovals(ctx context.Context, pluginID st
 			`UPDATE integration.plugins
 			 SET approved_host_capabilities = $2,
 			     approved_hooks = $3,
-			     approved_backend_hooks = $4
+			     approved_backend_hooks = $4,
+			     hook_approval_recorded = true
 			 WHERE id = $1
 			 RETURNING `+pluginSelectColumns,
 			pluginID, capsToSave, hooksJSON, backendHooksJSON,
@@ -927,7 +1251,7 @@ func (s *PGStore) SetPluginEnabledWithApprovals(ctx context.Context, pluginID st
 	if err := syncEventSubscriptionsTx(ctx, tx, pluginID, rec.Manifest.Events, enabled); err != nil {
 		return PluginRecord{}, err
 	}
-	if err := syncPluginHooksTx(ctx, tx, pluginID, rec.Manifest.Hooks, enabled); err != nil {
+	if err := syncPluginHooksTx(ctx, tx, pluginID, effectiveApprovedHooks(rec.Manifest.Hooks, rec.ApprovedHooks), enabled); err != nil {
 		return PluginRecord{}, err
 	}
 	if err := syncPluginCapabilitiesTx(ctx, tx, pluginID, rec.Manifest.Provides, enabled); err != nil {
@@ -1813,11 +2137,13 @@ func (s *PGStore) SetPluginCompatState(ctx context.Context, pluginID string, sta
 			     incompatible_reason = $5,
 			     checked_core_version = $6,
 			     was_enabled_before_incompat = $7,
+			     last_error = CASE WHEN $2 = 'running' AND last_error LIKE 'corrupt\_record:%' THEN '' ELSE last_error END,
 			     approved_scopes = $8,
 			     approved_hosts = $9,
 			     approved_host_capabilities = $10,
 			     approved_hooks = $11,
 			     approved_backend_hooks = $12,
+			     hook_approval_recorded = true,
 			     updated_at = now()
 			 WHERE id = $1
 			 RETURNING `+pluginSelectColumns,
@@ -1834,6 +2160,7 @@ func (s *PGStore) SetPluginCompatState(ctx context.Context, pluginID string, sta
 			     incompatible_reason = $5,
 			     checked_core_version = $6,
 			     was_enabled_before_incompat = $7,
+			     last_error = CASE WHEN $2 = 'running' AND last_error LIKE 'corrupt\_record:%' THEN '' ELSE last_error END,
 			     updated_at = now()
 			 WHERE id = $1
 			 RETURNING `+pluginSelectColumns,
@@ -1852,7 +2179,7 @@ func (s *PGStore) SetPluginCompatState(ctx context.Context, pluginID string, sta
 		if err := syncEventSubscriptionsTx(ctx, tx, pluginID, rec.Manifest.Events, state.Enabled); err != nil {
 			return PluginRecord{}, err
 		}
-		if err := syncPluginHooksTx(ctx, tx, pluginID, rec.Manifest.Hooks, state.Enabled); err != nil {
+		if err := syncPluginHooksTx(ctx, tx, pluginID, effectiveApprovedHooks(rec.Manifest.Hooks, rec.ApprovedHooks), state.Enabled); err != nil {
 			return PluginRecord{}, err
 		}
 		if err := syncPluginCapabilitiesTx(ctx, tx, pluginID, rec.Manifest.Provides, state.Enabled); err != nil {
@@ -1879,10 +2206,28 @@ func (s *PGStore) SyncPluginHooksAndCapabilities(ctx context.Context, pluginID s
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// Only hooks the operator approved (and that still fit inside the approval) are
+	// ever activated; the manifest alone never grants hook registration.
+	var approvedHooksRaw []byte
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE(approved_hooks, '[]'::jsonb) FROM integration.plugins WHERE id = $1`, pluginID,
+	).Scan(&approvedHooksRaw); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrPluginNotFound
+		}
+		return err
+	}
+	var approvedHooks []HookManifest
+	if len(approvedHooksRaw) > 0 && string(approvedHooksRaw) != "null" {
+		if err := json.Unmarshal(approvedHooksRaw, &approvedHooks); err != nil {
+			return fmt.Errorf("plugin: unmarshal approved_hooks: %w", err)
+		}
+	}
+
 	if err := syncEventSubscriptionsTx(ctx, tx, pluginID, manifest.Events, enabled); err != nil {
 		return err
 	}
-	if err := syncPluginHooksTx(ctx, tx, pluginID, manifest.Hooks, enabled); err != nil {
+	if err := syncPluginHooksTx(ctx, tx, pluginID, effectiveApprovedHooks(manifest.Hooks, approvedHooks), enabled); err != nil {
 		return err
 	}
 	if err := syncPluginCapabilitiesTx(ctx, tx, pluginID, manifest.Provides, enabled); err != nil {
@@ -2085,7 +2430,7 @@ func (s *PGStore) RevokeTrustedPublisher(ctx context.Context, publisher string) 
 	if len(revokedThemeIDs) > 0 {
 		if _, err := tx.Exec(ctx,
 			`UPDATE integration.appearance_settings
-			 SET theme_id = CASE WHEN theme_id = ANY($1) THEN 'builtin-vellum' ELSE theme_id END,
+			 SET theme_id = CASE WHEN theme_id = ANY($1) THEN 'builtin-default' ELSE theme_id END,
 			     draft_theme_id = CASE WHEN draft_theme_id = ANY($1) THEN NULL ELSE draft_theme_id END,
 			     user_choice_theme_ids = ARRAY(
 			         SELECT x FROM unnest(user_choice_theme_ids) AS x WHERE NOT (x = ANY($1))

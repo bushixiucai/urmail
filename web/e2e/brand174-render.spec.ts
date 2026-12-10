@@ -52,7 +52,6 @@ test("W1 post-login webmail consumes platform brand", async ({
   ).toBeVisible({ timeout: 20000 });
   await brandResp;
   const _tree = await page.evaluate(() => ({
-    vellum: Boolean(document.querySelector(".webmail-vellum-root")),
     nextList: Boolean(
       document.querySelector('[data-testid="webmail-message-list"]'),
     ),

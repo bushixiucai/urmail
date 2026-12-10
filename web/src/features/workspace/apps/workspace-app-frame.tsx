@@ -97,15 +97,10 @@ export function executeWorkspaceFrameAction(
 }
 
 export const PLUGIN_UI_BRIDGE_CHANNEL = "urmail:plugin-ui-bridge";
-const DEFAULT_APP_SLOT = "workspace.app@1";
+/** Reported to iframe apps through the bridge for protocol compatibility. */
+const BRIDGE_APP_SLOT = "workspace.app@1";
 const DEFAULT_APP_ENTRY = "index.html";
 const DEFAULT_SANDBOX = "allow-scripts allow-forms";
-const SAFE_SANDBOX_TOKENS = new Set([
-  "allow-scripts",
-  "allow-forms",
-  "allow-popups",
-  "allow-downloads",
-]);
 const MIN_IFRAME_HEIGHT = 120;
 const MAX_IFRAME_HEIGHT = 2400;
 const DEFAULT_IFRAME_HEIGHT = 640;
@@ -157,25 +152,9 @@ const KNOWN_THEME_TOKENS = [
   "--brand-primary",
 ];
 
-export interface WorkspaceAppSlotInfo {
-  slot?: string;
-  id?: string;
-  entry?: string;
-  path?: string;
-  iframe_url?: string;
-  title?: string;
-  title_key?: string;
-  icon?: string;
-  ui_role?: string;
-  render_mode?: string;
-  sandbox?: string | string[];
-}
-
 export interface WorkspaceAppFrameProps {
   pluginId: string;
   entry?: string;
-  slots?: WorkspaceAppSlotInfo[];
-  slot?: string;
   tab?: string;
   renderMode?: string;
   title?: string;
@@ -217,76 +196,18 @@ function sanitizeEntryPath(raw: string | undefined): string {
   return trimmed;
 }
 
-export function resolveWorkspaceAppSandbox(
-  slots?: WorkspaceAppSlotInfo[],
-  slotName: string = DEFAULT_APP_SLOT,
-): string {
-  const matchedSlot = slots?.find(
-    (item) => item.slot === slotName || item.id === slotName,
-  );
-  const raw = matchedSlot?.sandbox;
-  if (!raw) return DEFAULT_SANDBOX;
-  const tokens = (Array.isArray(raw) ? raw : raw.split(/\s+/))
-    .map((token) => token.trim())
-    .filter((token) => SAFE_SANDBOX_TOKENS.has(token));
-  return tokens.length > 0
-    ? Array.from(new Set(tokens)).join(" ")
-    : DEFAULT_SANDBOX;
-}
-
-export function resolveWorkspaceAppEntry(
-  entry?: string,
-  slots?: WorkspaceAppSlotInfo[],
-  slotName: string = DEFAULT_APP_SLOT,
-): string {
+export function resolveWorkspaceAppEntry(entry?: string): string {
   if (entry && entry.trim()) {
     return sanitizeEntryPath(entry);
-  }
-  const matchedSlot = slots?.find(
-    (item) => item.slot === slotName || item.id === slotName,
-  );
-  const slotEntry = matchedSlot?.entry ?? matchedSlot?.path;
-  if (slotEntry && slotEntry.trim()) {
-    return sanitizeEntryPath(slotEntry);
   }
   return DEFAULT_APP_ENTRY;
 }
 
-function hasIframeAppEntry(
-  entry?: string,
-  slots?: WorkspaceAppSlotInfo[],
-  slotName: string = DEFAULT_APP_SLOT,
-  renderMode?: string,
-): boolean {
+function hasIframeAppEntry(entry?: string, renderMode?: string): boolean {
   if (renderMode === "esm") {
     return false;
   }
-  if (entry && entry.trim()) {
-    return true;
-  }
-  if (Array.isArray(slots)) {
-    const matchedSlot = slots.find(
-      (item) => item.slot === slotName || item.id === slotName,
-    );
-    if (matchedSlot) {
-      if (matchedSlot.render_mode === "esm") {
-        return false;
-      }
-      return Boolean(
-        matchedSlot.entry?.trim() ||
-        matchedSlot.path?.trim() ||
-        matchedSlot.iframe_url?.trim(),
-      );
-    }
-    return slots.some(
-      (item) =>
-        item.render_mode !== "esm" &&
-        Boolean(
-          item.entry?.trim() || item.path?.trim() || item.iframe_url?.trim(),
-        ),
-    );
-  }
-  return false;
+  return Boolean(entry && entry.trim());
 }
 
 function normalizeRpcMethod(raw: unknown): AllowedRpcMethod {
@@ -400,8 +321,6 @@ function postBridgeReply(
 export function WorkspaceAppFrame({
   pluginId,
   entry,
-  slots,
-  slot = DEFAULT_APP_SLOT,
   tab,
   renderMode,
   title,
@@ -423,14 +342,14 @@ export function WorkspaceAppFrame({
   );
   const regionName = `workspace.app.${pluginId}`;
   const regionContext = useMemo(
-    () => ({ pluginId, tab: tab ?? slot }),
-    [pluginId, tab, slot],
+    () => ({ pluginId, tab: tab ?? "app" }),
+    [pluginId, tab],
   );
   const regionItems = defaultRegionRegistry.getItemsForRegion(
     regionName,
     regionContext,
   );
-  const hasIframe = hasIframeAppEntry(entry, slots, slot, renderMode);
+  const hasIframe = hasIframeAppEntry(entry, renderMode);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const loadTimerRef = useRef<number | null>(null);
   const [height, setHeight] = useState<number>(() =>
@@ -444,7 +363,6 @@ export function WorkspaceAppFrame({
 
   const latestRef = useRef({
     pluginId,
-    slot,
     mailboxEmail: resolvedEmail,
     locale: resolvedLocale,
     grantedScopes,
@@ -453,7 +371,6 @@ export function WorkspaceAppFrame({
   });
   latestRef.current = {
     pluginId,
-    slot,
     mailboxEmail: resolvedEmail,
     locale: resolvedLocale,
     grantedScopes,
@@ -462,9 +379,9 @@ export function WorkspaceAppFrame({
   };
 
   const src = useMemo(() => {
-    const entryPath = resolveWorkspaceAppEntry(entry, slots, slot);
+    const entryPath = resolveWorkspaceAppEntry(entry);
     return `/_plugin-ui/${encodeURIComponent(pluginId)}/${entryPath}`;
-  }, [pluginId, entry, slots, slot]);
+  }, [pluginId, entry]);
 
   useEffect(() => {
     setIframeReady(false);
@@ -487,11 +404,6 @@ export function WorkspaceAppFrame({
     }
     setIframeReady(true);
   }, []);
-
-  const sandboxAttr = useMemo(
-    () => resolveWorkspaceAppSandbox(slots, slot),
-    [slots, slot],
-  );
 
   const pushThemeChanged = useCallback(() => {
     const iframeWindow = iframeRef.current?.contentWindow;
@@ -714,7 +626,7 @@ export function WorkspaceAppFrame({
                 theme_mode: getResolvedThemeMode(),
                 granted_scopes: current.grantedScopes,
                 plugin_id: current.pluginId,
-                slot: current.slot,
+                slot: BRIDGE_APP_SLOT,
               },
             });
             return;
@@ -895,7 +807,7 @@ export function WorkspaceAppFrame({
         ref={iframeRef}
         title={title ?? pluginId}
         src={src}
-        sandbox={sandboxAttr}
+        sandbox={DEFAULT_SANDBOX}
         referrerPolicy="no-referrer"
         onLoad={handleIframeLoad}
         style={fillHeight ? undefined : { height: `${height}px` }}

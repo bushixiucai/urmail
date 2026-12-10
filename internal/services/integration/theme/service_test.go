@@ -112,7 +112,6 @@ func (m *memoryThemeStore) SaveThemePackage(_ context.Context, pkg ThemePackageR
 
 	m.themes[pkg.ThemeID] = ThemeRecord{
 		ID:                      pkg.ThemeID,
-		ThemeType:               pkg.Manifest.ThemeType,
 		ActiveVersion:           pkg.Version,
 		Publisher:               pkg.Publisher,
 		Manifest:                pkg.Manifest,
@@ -187,7 +186,7 @@ func (m *memoryThemeStore) DeleteThemeWithOptions(_ context.Context, themeID str
 	if !ok {
 		return ErrThemeNotFound
 	}
-	if rec.IsBuiltin || themeID == BuiltinVellumID {
+	if rec.IsBuiltin || themeID == BuiltinDefaultID {
 		return ErrBuiltinThemeImmutable
 	}
 	if !purgeData {
@@ -217,7 +216,7 @@ func (m *memoryThemeStore) RollbackTheme(_ context.Context, themeID, targetVersi
 	if !ok {
 		return ThemeRecord{}, ErrThemeNotFound
 	}
-	if rec.IsBuiltin || themeID == BuiltinVellumID {
+	if rec.IsBuiltin || themeID == BuiltinDefaultID {
 		return ThemeRecord{}, ErrBuiltinThemeImmutable
 	}
 	for _, pkg := range m.packages[themeID] {
@@ -225,9 +224,6 @@ func (m *memoryThemeStore) RollbackTheme(_ context.Context, themeID, targetVersi
 			rec.ActiveVersion = pkg.Version
 			rec.Publisher = pkg.Publisher
 			rec.Manifest = pkg.Manifest
-			if pkg.Manifest.ThemeType != "" {
-				rec.ThemeType = pkg.Manifest.ThemeType
-			}
 			if rec.Status == StatusDisabledIncompatible {
 				rec.Status = StatusStopped
 			}
@@ -348,9 +344,8 @@ func (m *memoryThemeStore) GetTrustedPublisher(_ context.Context, publisher stri
 func buildSignedSkinTheme(t *testing.T, id, version, publisher, webmailRange, testedUpTo string, priv ed25519.PrivateKey) []byte {
 	t.Helper()
 	m := ThemeManifest{
-		SchemaVersion: 1,
+		SchemaVersion: 2,
 		Kind:          "theme",
-		ThemeType:     ThemeTypeSkin,
 		ID:            id,
 		Name:          "Test Skin " + id,
 		Version:       version,
@@ -368,8 +363,8 @@ func buildSignedSkinTheme(t *testing.T, id, version, publisher, webmailRange, te
 	}
 	archiveBytes, _, _, err := PackThemeArchive(ThemeArchive{
 		ManifestRaw: manifestRaw,
-		TokensJSON:  []byte(`{"--brand-accent":"#2563eb"}`),
-		DistFiles:   map[string][]byte{"theme.css": []byte(":root{--brand-accent:#2563eb;}")},
+		TokensJSON:  []byte(`{"light":{"--brand-accent":"#2563eb"},"dark":{}}`),
+		DistFiles:   map[string][]byte{"theme.css": []byte("[data-urmail-skin=\"active\"] {--brand-accent:#2563eb;}")},
 	}, priv)
 	if err != nil {
 		t.Fatalf("PackThemeArchive: %v", err)
@@ -380,9 +375,8 @@ func buildSignedSkinTheme(t *testing.T, id, version, publisher, webmailRange, te
 func buildSignedAppTheme(t *testing.T, id, version, publisher, webmailRange, sdkRange, urmailRange string, priv ed25519.PrivateKey) []byte {
 	t.Helper()
 	m := ThemeManifest{
-		SchemaVersion: 1,
+		SchemaVersion: 2,
 		Kind:          "theme",
-		ThemeType:     ThemeTypeTheme,
 		ID:            id,
 		Name:          "Test Theme " + id,
 		Version:       version,
@@ -401,9 +395,9 @@ func buildSignedAppTheme(t *testing.T, id, version, publisher, webmailRange, sdk
 	}
 	archiveBytes, _, _, err := PackThemeArchive(ThemeArchive{
 		ManifestRaw: manifestRaw,
-		TokensJSON:  []byte(`{"--bg":"#111"}`),
+		TokensJSON:  []byte(`{"light":{"--um-ground":"#111"},"dark":{}}`),
 		AssetFiles: map[string][]byte{
-			"theme.css": []byte(":root { --bg: #111; }"),
+			"theme.css": []byte("[data-urmail-skin=\"active\"] { --bg: #111; }"),
 		},
 	}, priv)
 	if err != nil {
@@ -504,10 +498,10 @@ func TestThemeService_AssignResolveAndBuiltinProtection(t *testing.T) {
 	svc := NewService(store)
 	svc.SetCoreVersion("1.1.0")
 
-	if err := svc.EnsureBuiltinVellum(ctx); err != nil {
-		t.Fatalf("EnsureBuiltinVellum: %v", err)
+	if err := svc.EnsureBuiltinDefault(ctx); err != nil {
+		t.Fatalf("EnsureBuiltinDefault: %v", err)
 	}
-	if err := svc.DeleteTheme(ctx, BuiltinVellumID); !errors.Is(err, ErrBuiltinThemeImmutable) {
+	if err := svc.DeleteTheme(ctx, BuiltinDefaultID); !errors.Is(err, ErrBuiltinThemeImmutable) {
 		t.Fatalf("expected ErrBuiltinThemeImmutable for vellum, got %v", err)
 	}
 
@@ -516,7 +510,7 @@ func TestThemeService_AssignResolveAndBuiltinProtection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveThemeForDomain empty: %v", err)
 	}
-	if res.ID != BuiltinVellumID || !res.Fallback {
+	if res.ID != BuiltinDefaultID || !res.Fallback {
 		t.Fatalf("expected builtin fallback, got %+v", res)
 	}
 
@@ -545,7 +539,7 @@ func TestThemeService_AssignResolveAndBuiltinProtection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveThemeForDomain(42): %v", err)
 	}
-	if res42.ID != "dom-app" || res42.ThemeType != ThemeTypeTheme || res42.Fallback {
+	if res42.ID != "dom-app" || res42.Fallback {
 		t.Fatalf("unexpected res42: %+v", res42)
 	}
 	if !strings.Contains(res42.CSPHeader, "https://api.theme.example") || strings.Contains(res42.CSPHeader, "unsafe-eval") {
@@ -568,7 +562,7 @@ func TestThemeService_AssignResolveAndBuiltinProtection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveThemeForDomain(forceFallback): %v", err)
 	}
-	if forced.ID != BuiltinVellumID || !forced.Fallback {
+	if forced.ID != BuiltinDefaultID || !forced.Fallback {
 		t.Fatalf("expected forced fallback to builtin-vellum, got %+v", forced)
 	}
 
@@ -580,7 +574,7 @@ func TestThemeService_AssignResolveAndBuiltinProtection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveThemeForDomain(disabled_incompatible): %v", err)
 	}
-	if resIncompat.ID != BuiltinVellumID || !resIncompat.Fallback {
+	if resIncompat.ID != BuiltinDefaultID || !resIncompat.Fallback {
 		t.Fatalf("expected fallback for disabled_incompatible theme, got %+v", resIncompat)
 	}
 }
@@ -628,11 +622,11 @@ func TestThemeService_ReconcileBootCompatibilityUpgradeAndDowngrade(t *testing.T
 
 	// Assignments must have fallen back to builtin-vellum.
 	platAssign, err := store.GetThemeAssignment(ctx, ScopePlatform, nil)
-	if err != nil || platAssign.ThemeID != BuiltinVellumID {
+	if err != nil || platAssign.ThemeID != BuiltinDefaultID {
 		t.Fatalf("expected platform assignment fallback to builtin-vellum, got %+v, err=%v", platAssign, err)
 	}
 	domAssign, err := store.GetThemeAssignment(ctx, ScopeDomain, &domID)
-	if err != nil || domAssign.ThemeID != BuiltinVellumID {
+	if err != nil || domAssign.ThemeID != BuiltinDefaultID {
 		t.Fatalf("expected domain assignment fallback to builtin-vellum, got %+v, err=%v", domAssign, err)
 	}
 

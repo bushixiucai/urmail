@@ -18,6 +18,7 @@ SELECT EXISTS (
 ) AS is_admin
 `
 
+// sqllint:ignore-tenant
 func (q *Queries) CheckPlatformAdmin(ctx context.Context, userID int64) (bool, error) {
 	row := q.db.QueryRow(ctx, checkPlatformAdmin, userID)
 	var is_admin bool
@@ -40,6 +41,7 @@ type ConsumeRecoveryCodeParams struct {
 	Column2 string `json:"column_2"`
 }
 
+// sqllint:ignore-tenant
 // Removes one recovery code (given as its stored SHA-256 hex hash) from the
 // user's code list. Zero rows affected means the code did not match.
 func (q *Queries) ConsumeRecoveryCode(ctx context.Context, arg ConsumeRecoveryCodeParams) (int64, error) {
@@ -108,6 +110,7 @@ DELETE FROM sessions
 WHERE expires_at <= now()
 `
 
+// sqllint:ignore-tenant
 func (q *Queries) DeleteExpiredSessions(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, deleteExpiredSessions)
 	return err
@@ -122,6 +125,7 @@ type DeleteOtherUserSessionsParams struct {
 	ID     string `json:"id"`
 }
 
+// sqllint:ignore-tenant
 func (q *Queries) DeleteOtherUserSessions(ctx context.Context, arg DeleteOtherUserSessionsParams) error {
 	_, err := q.db.Exec(ctx, deleteOtherUserSessions, arg.UserID, arg.ID)
 	return err
@@ -132,6 +136,7 @@ DELETE FROM sessions
 WHERE id = $1
 `
 
+// sqllint:ignore-tenant
 func (q *Queries) DeleteSession(ctx context.Context, id string) error {
 	_, err := q.db.Exec(ctx, deleteSession, id)
 	return err
@@ -146,6 +151,7 @@ type DeleteUserSessionParams struct {
 	ID     string `json:"id"`
 }
 
+// sqllint:ignore-tenant
 func (q *Queries) DeleteUserSession(ctx context.Context, arg DeleteUserSessionParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteUserSession, arg.UserID, arg.ID)
 	if err != nil {
@@ -160,6 +166,7 @@ SET mfa_enabled = false, mfa_secret = NULL, mfa_recovery_codes = '[]'::jsonb
 WHERE id = $1
 `
 
+// sqllint:ignore-tenant
 func (q *Queries) DisableUserMFA(ctx context.Context, id int64) error {
 	_, err := q.db.Exec(ctx, disableUserMFA, id)
 	return err
@@ -176,6 +183,7 @@ type EnableUserMFAParams struct {
 	MfaRecoveryCodes []byte `json:"mfa_recovery_codes"`
 }
 
+// sqllint:ignore-tenant
 func (q *Queries) EnableUserMFA(ctx context.Context, arg EnableUserMFAParams) error {
 	_, err := q.db.Exec(ctx, enableUserMFA, arg.ID, arg.MfaRecoveryCodes)
 	return err
@@ -237,6 +245,7 @@ type GetUserByEmailRow struct {
 	CredentialVersion int64       `json:"credential_version"`
 }
 
+// sqllint:ignore-tenant
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (GetUserByEmailRow, error) {
 	row := q.db.QueryRow(ctx, getUserByEmail, email)
 	var i GetUserByEmailRow
@@ -279,6 +288,7 @@ type GetUserByIDRow struct {
 	CredentialVersion int64       `json:"credential_version"`
 }
 
+// sqllint:ignore-tenant
 func (q *Queries) GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, error) {
 	row := q.db.QueryRow(ctx, getUserByID, id)
 	var i GetUserByIDRow
@@ -409,6 +419,7 @@ const markSessionMFAVerified = `-- name: MarkSessionMFAVerified :exec
 UPDATE sessions SET mfa_verified_at = now() WHERE id = $1
 `
 
+// sqllint:ignore-tenant
 func (q *Queries) MarkSessionMFAVerified(ctx context.Context, id string) error {
 	_, err := q.db.Exec(ctx, markSessionMFAVerified, id)
 	return err
@@ -425,6 +436,7 @@ type SetMFASecretParams struct {
 	MfaSecret pgtype.Text `json:"mfa_secret"`
 }
 
+// sqllint:ignore-tenant
 func (q *Queries) SetMFASecret(ctx context.Context, arg SetMFASecretParams) error {
 	_, err := q.db.Exec(ctx, setMFASecret, arg.ID, arg.MfaSecret)
 	return err
@@ -455,6 +467,7 @@ type UpdateUserPasswordParams struct {
 	PasswordHash string `json:"password_hash"`
 }
 
+// sqllint:ignore-tenant
 func (q *Queries) UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error {
 	_, err := q.db.Exec(ctx, updateUserPassword, arg.ID, arg.PasswordHash)
 	return err

@@ -322,9 +322,6 @@ func TestWorkspacePluginsMailboxRoutes(t *testing.T) {
 					Description:     "Visible workspace app",
 					Provides:        []string{"ai.assistant@1"},
 					DelegatedScopes: []string{"mail:read", "mail:send"},
-					UISlots: []plugin.UISlotManifest{
-						{Slot: "workspace.app@1", LabelKey: "app.label"},
-					},
 				},
 			},
 			"dept-app": {
@@ -334,9 +331,6 @@ func TestWorkspacePluginsMailboxRoutes(t *testing.T) {
 				Status:  plugin.StatusRunning,
 				Manifest: plugin.Manifest{
 					Name: "Dept App",
-					UISlots: []plugin.UISlotManifest{
-						{Slot: "workspace.sidebar.nav@1", LabelKey: "dept.nav"},
-					},
 				},
 			},
 			"hidden-group": {
@@ -574,16 +568,9 @@ func TestWorkspaceAppsExposesManifestExtensions(t *testing.T) {
 					ID:                 "ext-app",
 					Name:               "Ext App",
 					Version:            "1.0.0",
-					NavPlacement:       "rail",
 					UserSettingsSchema: json.RawMessage(`{"type":"object"}`),
 					ConsoleMenus: []plugin.ConsoleMenuManifest{
 						{ID: "cm1", LabelKey: "k.cm1", Path: "/console/cm1"},
-					},
-					CommandActions: []plugin.CommandActionManifest{
-						{ID: "ca1", LabelKey: "k.ca1", Route: "/workspace/ext"},
-					},
-					HomeWidgets: []plugin.HomeWidgetManifest{
-						{ID: "hw1", TitleKey: "k.hw1", Kind: "rpc", RPCPath: "/w"},
 					},
 				},
 			},
@@ -615,7 +602,7 @@ func TestWorkspaceAppsExposesManifestExtensions(t *testing.T) {
 		t.Fatalf("expected 1 app, got %d", len(resp.Apps))
 	}
 	app := resp.Apps[0]
-	if app.NavPlacement != "rail" || len(app.UserSettingsSchema) == 0 || len(app.ConsoleMenus) != 1 || len(app.CommandActions) != 1 || len(app.HomeWidgets) != 1 {
-		t.Fatalf("expected manifest extensions in WorkspaceAppItem, got %+v", app)
+	if len(app.UserSettingsSchema) == 0 || len(app.ConsoleMenus) != 1 {
+		t.Fatalf("expected user_settings_schema and console_menus in WorkspaceAppItem, got %+v", app)
 	}
 }

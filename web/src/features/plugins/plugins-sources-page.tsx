@@ -22,6 +22,10 @@ import {
 import { toast } from "@/components/ui/toast";
 import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
 import {
+  isStepUpCancelled,
+  useStepUpRetry,
+} from "@/features/openplatform/use-step-up-retry";
+import {
   addCatalogSource,
   addTrustedPublisher,
   deleteCatalogSource,
@@ -33,18 +37,13 @@ import {
 } from "./api";
 import type { CatalogSourceRecord, TrustedPublisherRecord } from "./types";
 import { PluginsGovernanceTabs } from "./plugins-governance-tabs";
+import {
+  SuperAdminHint,
+  usePluginLifecycleErrorMessage,
+  usePluginSuperAdmin,
+} from "./plugin-lifecycle";
 
 type StepUpAction =
-  | {
-      kind: "add_catalog_source";
-      payload: {
-        name: string;
-        index_url: string;
-        publisher: string;
-        public_key_b64: string;
-      };
-    }
-  | { kind: "delete_catalog_source"; source: CatalogSourceRecord }
   | {
       kind: "add_trusted_publisher";
       payload: { publisher: string; public_key_b64: string };
@@ -60,6 +59,10 @@ export function PluginsSourcesPage() {
 
   const auth = useOptionalAuth();
   const canWritePlugins = auth ? auth.hasPermission("plugins:write") : true;
+  // Adding / deleting catalog sources is super-admin-only (403 FORBIDDEN).
+  const isSuperAdmin = usePluginSuperAdmin();
+  const lifecycleErrorMessage = usePluginLifecycleErrorMessage();
+  const { withStepUp, stepUpDialog } = useStepUpRetry();
 
   const [sources, setSources] = useState<CatalogSourceRecord[]>([]);
   const [publishers, setPublishers] = useState<TrustedPublisherRecord[]>([]);
@@ -119,6 +122,7 @@ export function PluginsSourcesPage() {
   const handleAddSource = (e: FormEvent) => {
     e.preventDefault();
     if (
+      !isSuperAdmin ||
       !sourceName.trim() ||
       !sourceUrl.trim() ||
       !sourcePublisher.trim() ||
@@ -126,15 +130,47 @@ export function PluginsSourcesPage() {
     ) {
       return;
     }
-    setStepUpAction({
-      kind: "add_catalog_source",
-      payload: {
-        name: sourceName.trim(),
-        index_url: sourceUrl.trim(),
-        publisher: sourcePublisher.trim(),
-        public_key_b64: sourcePublicKey.trim(),
-      },
-    });
+    const payload = {
+      name: sourceName.trim(),
+      index_url: sourceUrl.trim(),
+      publisher: sourcePublisher.trim(),
+      public_key_b64: sourcePublicKey.trim(),
+    };
+    void (async () => {
+      try {
+        // Step-Up is only asked for when the backend answers STEP_UP_REQUIRED;
+        // a non-super admin gets 403 FORBIDDEN first and is never prompted.
+        await withStepUp((stepUpToken) =>
+          addCatalogSource(payload, stepUpToken),
+        );
+        toast.success(t("page.open_platform.plugins.catalog_source_added"));
+        setSourceName("");
+        setSourceUrl("");
+        setSourcePublisher("");
+        setSourcePublicKey("");
+        await Promise.all([
+          loadAll(),
+          invalidateConsolePluginQueries(queryClient),
+        ]);
+      } catch (err: unknown) {
+        if (!isStepUpCancelled(err)) toast.error(lifecycleErrorMessage(err));
+      }
+    })();
+  };
+
+  const handleDeleteSource = async (source: CatalogSourceRecord) => {
+    try {
+      await withStepUp((stepUpToken) =>
+        deleteCatalogSource(source.id, stepUpToken),
+      );
+      toast.success(t("page.open_platform.plugins.catalog_source_deleted"));
+      await Promise.all([
+        loadAll(),
+        invalidateConsolePluginQueries(queryClient),
+      ]);
+    } catch (err: unknown) {
+      if (!isStepUpCancelled(err)) toast.error(lifecycleErrorMessage(err));
+    }
   };
 
   const handleAddPublisher = (e: FormEvent) => {
@@ -155,25 +191,7 @@ export function PluginsSourcesPage() {
     setStepUpAction(null);
 
     try {
-      if (action.kind === "add_catalog_source") {
-        await addCatalogSource(action.payload, stepUpToken);
-        toast.success(t("page.open_platform.plugins.catalog_source_added"));
-        setSourceName("");
-        setSourceUrl("");
-        setSourcePublisher("");
-        setSourcePublicKey("");
-        await Promise.all([
-          loadAll(),
-          invalidateConsolePluginQueries(queryClient),
-        ]);
-      } else if (action.kind === "delete_catalog_source") {
-        await deleteCatalogSource(action.source.id, stepUpToken);
-        toast.success(t("page.open_platform.plugins.catalog_source_deleted"));
-        await Promise.all([
-          loadAll(),
-          invalidateConsolePluginQueries(queryClient),
-        ]);
-      } else if (action.kind === "add_trusted_publisher") {
+      if (action.kind === "add_trusted_publisher") {
         await addTrustedPublisher(action.payload, stepUpToken);
         toast.success(t("page.open_platform.plugins.publisher_added"));
         setPubName("");
@@ -330,18 +348,19 @@ export function PluginsSourcesPage() {
                                     defaultValue: "Sync",
                                   })}
                                 </Button>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() =>
-                                    setStepUpAction({
-                                      kind: "delete_catalog_source",
-                                      source: src,
-                                    })
-                                  }
-                                >
-                                  <Trash2 className="h-3.5 w-3.5 text-destructive" />
-                                </Button>
+                                <SuperAdminHint allowed={isSuperAdmin}>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    disabled={!isSuperAdmin}
+                                    aria-label={t(
+                                      "page.open_platform.plugins.catalog_delete_source",
+                                    )}
+                                    onClick={() => void handleDeleteSource(src)}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                                  </Button>
+                                </SuperAdminHint>
                               </>
                             )}
                           </div>
@@ -399,12 +418,14 @@ export function PluginsSourcesPage() {
               />
             </div>
             <div className="flex justify-end">
-              <Button type="submit" size="sm">
-                <Plus className="h-3.5 w-3.5 mr-1" />
-                {t("page.plugins.add_source_btn", {
-                  defaultValue: "Add Source",
-                })}
-              </Button>
+              <SuperAdminHint allowed={isSuperAdmin}>
+                <Button type="submit" size="sm" disabled={!isSuperAdmin}>
+                  <Plus className="h-3.5 w-3.5 mr-1" />
+                  {t("page.plugins.add_source_btn", {
+                    defaultValue: "Add Source",
+                  })}
+                </Button>
+              </SuperAdminHint>
             </div>
           </form>
         )}
@@ -555,6 +576,7 @@ export function PluginsSourcesPage() {
           void handleStepUpVerified(token);
         }}
       />
+      {stepUpDialog}
     </div>
   );
 }

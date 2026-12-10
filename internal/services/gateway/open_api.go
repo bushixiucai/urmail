@@ -22,8 +22,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
+	"github.com/bushixiucai/urmail/internal/platform/pluginsecret"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/platform/problem"
 	"github.com/bushixiucai/urmail/internal/platform/ratelimit"
@@ -83,7 +85,10 @@ type OpenAPIDeps struct {
 	PluginHostHTTPClient *http.Client
 	PluginHost           *PluginHostDeps
 	PluginHostControl    *PluginHostControlDeps
-	IdempotencyStore     IdempotencyBackend
+	// PluginSafeMode, when set, puts the stages protected by security_critical
+	// fail-closed hooks into safe mode when an admin flow disables their plugins.
+	PluginSafeMode   PluginHookSafeModeStore
+	IdempotencyStore IdempotencyBackend
 }
 
 const (
@@ -1532,17 +1537,8 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				if len(pl.Manifest.UserSettingsSchema) > 0 {
 					item["user_settings_schema"] = pl.Manifest.UserSettingsSchema
 				}
-				if pl.Manifest.NavPlacement != "" {
-					item["nav_placement"] = pl.Manifest.NavPlacement
-				}
 				if len(pl.Manifest.ConsoleMenus) > 0 {
 					item["console_menus"] = pl.Manifest.ConsoleMenus
-				}
-				if len(pl.Manifest.CommandActions) > 0 {
-					item["command_actions"] = pl.Manifest.CommandActions
-				}
-				if len(pl.Manifest.HomeWidgets) > 0 {
-					item["home_widgets"] = pl.Manifest.HomeWidgets
 				}
 				if pl.PendingPermissionDiff != nil {
 					item["permission_diff"] = pl.PendingPermissionDiff
@@ -1632,6 +1628,11 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			}
 			if deps.PluginAuditor != nil {
 				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "install", pkg.PluginID, pkg.Digest, authMethod, "")
+				if pkg.PublisherClaimed {
+					// A legacy plugin without a recorded publisher was claimed by the
+					// publisher whose signature verified; keep an audit trail of it.
+					deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "publisher_claim", pkg.PluginID, pkg.Publisher, authMethod, "")
+				}
 			}
 			if req.AutoEnable {
 				rec, enabled, enableErr := autoEnableInstalledPlugin(c.Request.Context(), deps, p, pkg, req.ApprovedScopes, req.ApprovedHosts, authMethod)
@@ -1647,8 +1648,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/plugins/:id/enable", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
-				writeForbidden(c)
+			if !requirePluginSuperAdmin(c, p) {
 				return
 			}
 			authMethod, ok := requireStepUp(c, deps)
@@ -1665,6 +1665,9 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				ApprovedHosts            []string              `json:"approved_hosts"`
 				ApprovedHostCapabilities []string              `json:"approved_host_capabilities"`
 				ApprovedHooks            []plugin.HookManifest `json:"approved_hooks"`
+				// ApprovedBackendHooks is optional: absent keeps the previous approval (or all
+				// declared hooks on the first approval); [] approves none.
+				ApprovedBackendHooks []plugin.BackendHookManifest `json:"approved_backend_hooks"`
 			}
 			_ = c.ShouldBindJSON(&req)
 			rec, err := deps.Plugins.EnablePluginWithOptions(c.Request.Context(), pluginID, plugin.EnablePluginOptions{
@@ -1672,6 +1675,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				ApprovedHosts:            req.ApprovedHosts,
 				ApprovedHostCapabilities: req.ApprovedHostCapabilities,
 				ApprovedHooks:            req.ApprovedHooks,
+				ApprovedBackendHooks:     req.ApprovedBackendHooks,
 			})
 			if err != nil {
 				writeDomainError(c, err)
@@ -1685,8 +1689,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/plugins/:id/restore", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
-				writeForbidden(c)
+			if !requirePluginSuperAdmin(c, p) {
 				return
 			}
 			pluginID := strings.TrimSpace(c.Param("id"))
@@ -1712,19 +1715,24 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				}
 			}
 			var authMethod string
-			switch pl.Status {
-			case plugin.StatusPendingReapproval:
+			// Step-Up is required whenever permissions may expand (pending re-approval or
+			// a staged upgrade waiting for approval) and for any plugin that runs code in
+			// the browser or serves content under the platform origin (static routes,
+			// route script origins, frontend entry). Only a plain restore of an already
+			// approved, headless plugin skips it.
+			needsStepUp := pl.Status == plugin.StatusPendingReapproval ||
+				strings.TrimSpace(pl.StagedVersion) != "" ||
+				pluginNeedsExtraStepUp(pl.Manifest)
+			if needsStepUp {
 				var ok bool
 				authMethod, ok = requireStepUp(c, deps)
 				if !ok {
 					return
 				}
-				if !req.ApproveExpanded {
-					problem.Write(c, problem.BadRequest("REAPPROVAL_REQUIRED", "Bad Request", "approve_expanded=true is required to restore plugin with expanded permissions"))
-					return
-				}
-			case plugin.StatusReadyToRestore:
-				// One-click restore permitted without step-up when no permissions expanded.
+			}
+			if pl.Status == plugin.StatusPendingReapproval && !req.ApproveExpanded {
+				problem.Write(c, problem.BadRequest("REAPPROVAL_REQUIRED", "Bad Request", "approve_expanded=true is required to restore plugin with expanded permissions"))
+				return
 			}
 			approvedScopes := req.ApprovedScopes
 			if len(approvedScopes) == 0 {
@@ -1748,7 +1756,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			}
 			approvedHostCaps := req.ApprovedHostCapabilities
 			if len(approvedHostCaps) == 0 {
-				approvedHostCaps = pl.Manifest.EffectiveHostCapabilities()
+				approvedHostCaps = pl.Manifest.HostCapabilities
 			}
 			rec, err := deps.Plugins.RestorePlugin(c.Request.Context(), pluginID, req.ApproveExpanded, approvedScopes, approvedHosts, approvedHostCaps)
 			if err != nil {
@@ -1827,8 +1835,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/plugins/:id/approve", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
-				writeForbidden(c)
+			if !requirePluginSuperAdmin(c, p) {
 				return
 			}
 			authMethod, ok := requireStepUp(c, deps)
@@ -1893,8 +1900,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/plugins/:id/rollback", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
-				writeForbidden(c)
+			if !requirePluginSuperAdmin(c, p) {
 				return
 			}
 			authMethod, ok := requireStepUp(c, deps)
@@ -2071,8 +2077,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.DELETE("/plugins/:id", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
-				writeForbidden(c)
+			if !requirePluginSuperAdmin(c, p) {
 				return
 			}
 			pluginID := strings.TrimSpace(c.Param("id"))
@@ -2156,6 +2161,18 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				problem.Write(c, problem.BadRequest("INVALID_PUBLISHER", "Bad Request", "publisher is required"))
 				return
 			}
+			// Revocation disables the publisher's plugins and clears their hook rows, so
+			// the protected stages must be read first. A lookup failure never blocks
+			// the revocation itself (a security action); it is logged instead.
+			var criticalStages map[string][]string
+			if deps.PluginSafeMode != nil {
+				var lookupErr error
+				criticalStages, lookupErr = deps.PluginSafeMode.CriticalStagesByPublisher(c.Request.Context(), publisher)
+				if lookupErr != nil {
+					zap.L().Error("failed to read security_critical hook stages before publisher revocation",
+						zap.String("publisher", publisher), zap.Error(lookupErr))
+				}
+			}
 			disabledIDs, err := deps.Plugins.RevokeTrustedPublisher(c.Request.Context(), publisher)
 			if err != nil {
 				writeDomainError(c, err)
@@ -2164,10 +2181,14 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			if disabledIDs == nil {
 				disabledIDs = []string{}
 			}
+			safeModeStages := activatePublisherRevocationSafeMode(c.Request.Context(), deps.PluginSafeMode, zap.L(), publisher, disabledIDs, criticalStages)
+			if safeModeStages == nil {
+				safeModeStages = []string{}
+			}
 			if deps.PluginAuditor != nil {
 				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "trusted_publisher_revoke", publisher, "", authMethod, "")
 			}
-			c.JSON(http.StatusOK, gin.H{"publisher": publisher, "revoked": true, "disabled_plugins": disabledIDs})
+			c.JSON(http.StatusOK, gin.H{"publisher": publisher, "revoked": true, "disabled_plugins": disabledIDs, "safe_mode_stages": safeModeStages})
 		})
 
 		authed.GET("/catalog/entries", func(c *gin.Context) {
@@ -2446,8 +2467,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/plugins/catalog-sources", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
-				writeForbidden(c)
+			if !requirePluginSuperAdmin(c, p) {
 				return
 			}
 			authMethod, ok := requireStepUp(c, deps)
@@ -2492,8 +2512,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.DELETE("/plugins/catalog-sources/:id", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
-				writeForbidden(c)
+			if !requirePluginSuperAdmin(c, p) {
 				return
 			}
 			authMethod, ok := requireStepUp(c, deps)
@@ -2601,8 +2620,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/plugins/:id/auto-update", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
-				writeForbidden(c)
+			if !requirePluginSuperAdmin(c, p) {
 				return
 			}
 			if _, ok := requireStepUp(c, deps); !ok {
@@ -2766,8 +2784,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.PUT("/plugins/:id/domain-scope", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("plugins:write") {
-				writeForbidden(c)
+			if !requirePluginSuperAdmin(c, p) {
 				return
 			}
 			authMethod, ok := requireStepUp(c, deps)
@@ -2964,7 +2981,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.DELETE("/themes/:id", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("appearance:write") {
+			if !isAdminRole(p) || !isSuperAdmin(p) || !p.HasScope("appearance:write") {
 				writeForbidden(c)
 				return
 			}
@@ -3024,7 +3041,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/themes/:id/rollback", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || (!p.HasScope("appearance:write") && !p.HasScope("plugins:write")) {
+			if !isAdminRole(p) || !isSuperAdmin(p) || (!p.HasScope("appearance:write") && !p.HasScope("plugins:write")) {
 				writeForbidden(c)
 				return
 			}
@@ -3118,20 +3135,9 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			scope := strings.TrimSpace(req.Scope)
-			if isSelectedDomainAdmin(p) {
-				allowed := false
-				if scope == theme.ScopeDomain && req.DomainID != nil {
-					for _, id := range p.AllowedDomainIDs {
-						if id == *req.DomainID {
-							allowed = true
-							break
-						}
-					}
-				}
-				if !allowed {
-					writeForbidden(c)
-					return
-				}
+			if !themeAssignAllowed(p, scope, req.DomainID) {
+				writeForbidden(c)
+				return
 			}
 			if err := deps.Themes.AssignTheme(c.Request.Context(), scope, req.DomainID, themeID); err != nil {
 				writeDomainError(c, err)
@@ -3153,13 +3159,17 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 
 		authed.POST("/themes/:id/auto-update", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("appearance:write") {
+			if !isAdminRole(p) || !isSuperAdmin(p) || !p.HasScope("appearance:write") {
 				writeForbidden(c)
 				return
 			}
 			themeID := strings.TrimSpace(c.Param("id"))
 			if themeID == "" {
 				problem.Write(c, problem.BadRequest("INVALID_ID", "Bad Request", "invalid theme id"))
+				return
+			}
+			authMethod, ok := requireStepUp(c, deps)
+			if !ok {
 				return
 			}
 			if deps.Themes == nil {
@@ -3177,6 +3187,9 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			if err != nil {
 				writeDomainError(c, err)
 				return
+			}
+			if deps.PluginAuditor != nil {
+				deps.PluginAuditor.LogPluginAction(c.Request.Context(), p.UserID, p.TenantID, "theme_auto_update", themeID, "", authMethod, "auto_update="+strconv.FormatBool(req.AutoUpdate))
 			}
 			c.JSON(http.StatusOK, gin.H{"theme": rec})
 		})
@@ -3510,8 +3523,17 @@ func validateGatewayCSRF(c *gin.Context) *problem.Problem {
 	return nil
 }
 
+// isSelectedDomainAdmin reports whether the principal is restricted to an allow-list
+// of domains. It is the single definition of "domain-restricted" shared by every
+// domain-scoped handler and by themeAssignAllowed: a super admin (flag or role,
+// see isSuperAdmin) is never restricted, an empty or "all" DomainScope means every
+// domain, and any other value (including unknown ones) fails closed as restricted.
 func isSelectedDomainAdmin(p principal.Principal) bool {
-	return !p.IsSuperAdmin && strings.EqualFold(strings.TrimSpace(p.DomainScope), "selected")
+	if isSuperAdmin(p) {
+		return false
+	}
+	ds := strings.ToLower(strings.TrimSpace(p.DomainScope))
+	return ds != "" && ds != "all"
 }
 
 func allowedMailboxSetForPrincipal(ctx context.Context, adminSvc *admin.Service, p principal.Principal, tenantID int64) (map[int64]bool, error) {
@@ -3609,6 +3631,30 @@ func effectiveTenantID(p principal.Principal) int64 {
 		return p.TenantID
 	}
 	return 1
+}
+
+// requirePluginSuperAdmin gates plugin lifecycle mutations that change what code or
+// permissions run on the platform: only a super admin holding plugins:write passes.
+// It writes the 403 response and returns false otherwise.
+func requirePluginSuperAdmin(c *gin.Context, p principal.Principal) bool {
+	if !isAdminRole(p) || !isSuperAdmin(p) || !p.HasScope("plugins:write") {
+		writeForbidden(c)
+		return false
+	}
+	return true
+}
+
+// pluginNeedsExtraStepUp reports whether a plugin exposes a surface that executes in
+// the browser or serves content under the platform origin: static routes, route
+// script origins, or a frontend (ESM / iframe) entry. Enabling, approving or restoring
+// such a plugin always requires Step-Up verification.
+func pluginNeedsExtraStepUp(m plugin.Manifest) bool {
+	for _, r := range m.Routes {
+		if r.Kind == plugin.RouteKindStatic || len(r.AllowedScriptOrigins) > 0 {
+			return true
+		}
+	}
+	return m.Frontend != nil && strings.TrimSpace(m.Frontend.Entry) != ""
 }
 
 func writeForbidden(c *gin.Context) {
@@ -3712,7 +3758,7 @@ func buildCatalogEntryItem(
 	hasValidCurrent := curErr == nil
 
 	for _, rel := range item.Releases {
-		if !catalog.IsReleaseCompatible(kind, item.ThemeType, rel, core) {
+		if !catalog.IsReleaseCompatible(kind, rel, core) {
 			continue
 		}
 		compatible = true
@@ -4061,7 +4107,9 @@ func forwardPluginActionToHost(ctx context.Context, deps *OpenAPIDeps, pluginID,
 		return nil, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if sec := strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET")); sec != "" {
+	// /_internal/actions is a control endpoint: it takes the CONTROL secret,
+	// never the milter-shared HOOK secret.
+	if sec := pluginsecret.HostControl(os.Getenv, nil); sec != "" {
 		req.Header.Set("X-Internal-Secret", sec)
 	}
 	resp, err := client.Do(req)

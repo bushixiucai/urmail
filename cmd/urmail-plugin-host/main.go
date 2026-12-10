@@ -34,12 +34,26 @@ func run() int {
 	listenAddr := flag.String("listen", envOrDefault("URMAIL_PLUGIN_HOST_LISTEN", ":18082"), "HTTP listen address")
 	gatewayURL := flag.String("gateway-url", envOrDefault("URMAIL_GATEWAY_URL", "http://urmaild:8080"), "urmaild gateway base URL")
 	databaseURL := flag.String("database-url", strings.TrimSpace(os.Getenv("URMAIL_DATABASE_URL")), "PostgreSQL connection URL")
-	internalSecret := flag.String("internal-secret", os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"), "shared internal secret for actions/events")
+	internalSecret := flag.String("internal-secret", os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"), "legacy shared secret (urp_host. token signing, KV key fallback; also the fallback for the hook/control secrets)")
 	proxyURL := flag.String("outbound-proxy", strings.TrimSpace(os.Getenv("URMAIL_OUTBOUND_PROXY_URL")), "optional HTTP proxy URL for plugin outbound requests")
 	reconcileStr := flag.String("reconcile-interval", envOrDefault("URMAIL_PLUGIN_RECONCILE_INTERVAL", "30s"), "fallback plugin reconciliation interval")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	// Secret split (D10): the control-plane secret authenticates this host to
+	// the gateway, the hook secret authenticates inbound core/milter callers.
+	// Both fall back to the legacy internal secret with a one-time warning.
+	// The legacy secret itself keeps signing urp_host. tokens and acts as the
+	// KV/config encryption fallback.
+	getenv := func(key string) string {
+		if key == pluginhost.EnvPluginInternalSecret {
+			return *internalSecret // honours the -internal-secret flag override
+		}
+		return os.Getenv(key)
+	}
+	controlSecret, _ := pluginhost.ResolveScopedSecret(getenv, pluginhost.EnvPluginHostControlSecret, pluginhost.EnvPluginInternalSecret, logger)
+	hookSecret, _ := pluginhost.ResolveScopedSecret(getenv, pluginhost.EnvPluginHookSecret, pluginhost.EnvPluginInternalSecret, logger)
 
 	reconcileInterval, err := time.ParseDuration(*reconcileStr)
 	if err != nil || reconcileInterval <= 0 {
@@ -58,7 +72,7 @@ func run() int {
 	if gw := strings.TrimSpace(*gatewayURL); gw != "" {
 		httpSource := &pluginhost.HTTPPluginSource{
 			GatewayURL:      gw,
-			InternalSecret:  *internalSecret,
+			InternalSecret:  controlSecret,
 			ProxyURL:        *proxyURL,
 			CoreVersion:     version,
 			DefaultEventSec: []byte(*internalSecret),
@@ -133,16 +147,31 @@ func run() int {
 		logger.Warn("neither URMAIL_GATEWAY_URL nor URMAIL_DATABASE_URL is set; running without plugin watcher")
 	}
 
+	// /_internal/* is split by blast radius: the milter-facing endpoints
+	// (hooks, filters, hook-actions, stage-policy) accept only the hook secret;
+	// call / actions / lifecycle (and the events signing fallback) accept only
+	// the control secret. A deployment that predates the split resolves both to
+	// the legacy internal secret above.
 	srv := pluginhost.NewServer(manager, pluginhost.ServerConfig{
-		InternalSecret: []byte(*internalSecret),
-		Logger:         logger,
+		HookSecret:    []byte(hookSecret),
+		ControlSecret: []byte(controlSecret),
+		Logger:        logger,
 	})
 
 	httpServer := &http.Server{
 		Addr:              *listenAddr,
 		Handler:           srv,
 		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		// The host serves no SSE or long-poll endpoint (the SSE stream is a
+		// client of the gateway, not served here), so global deadlines are
+		// safe. ReadTimeout bounds slow request bodies (max 12 MiB);
+		// WriteTimeout must exceed the longest wasm call budget (60s,
+		// maxCallTimeout) plus queueing so legitimate slow plugin calls
+		// finish while stalled clients cannot pin connections forever.
+		ReadTimeout:    60 * time.Second,
+		WriteTimeout:   90 * time.Second,
+		IdleTimeout:    60 * time.Second,
+		MaxHeaderBytes: 64 << 10,
 	}
 
 	errCh := make(chan error, 1)

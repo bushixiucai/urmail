@@ -74,7 +74,7 @@ func findBestCompatibleUpdateWithSource(
 					}
 				}
 
-				if !IsReleaseCompatible(kind, item.ThemeType, rel, core) {
+				if !IsReleaseCompatible(kind, rel, core) {
 					continue
 				}
 
@@ -92,7 +92,7 @@ func findBestCompatibleUpdateWithSource(
 }
 
 // IsReleaseCompatible reports whether a catalog release satisfies the given core contracts.
-func IsReleaseCompatible(kind, themeType string, rel ReleaseEntry, core contracts.CoreContracts) bool {
+func IsReleaseCompatible(kind string, rel ReleaseEntry, core contracts.CoreContracts) bool {
 	var compat CatalogCompatibility
 	if rel.Compatibility != nil {
 		compat = *rel.Compatibility
@@ -100,12 +100,12 @@ func IsReleaseCompatible(kind, themeType string, rel ReleaseEntry, core contract
 
 	if kind == KindTheme {
 		in := contracts.ThemeCompatInput{
-			ThemeType:     themeType,
 			CoreSDK:       compat.CoreSDK,
 			WebmailAPI:    compat.WebmailAPI,
 			ThemeSDK:      compat.ThemeSDK,
 			UrmailVersion: compat.UrmailVersion,
 			TestedUpTo:    compat.TestedUpTo,
+			UIContract:    compat.UIContract,
 		}
 		return contracts.EvaluateTheme(core, in).Compatible
 	}
@@ -116,7 +116,9 @@ func IsReleaseCompatible(kind, themeType string, rel ReleaseEntry, core contract
 		CoreSDK:          compat.CoreSDK,
 		UrmailVersion:    compat.UrmailVersion,
 		TestedUpTo:       compat.TestedUpTo,
+		UIContract:       compat.UIContract,
 		Hooks:            slices.Clone(rel.Hooks),
+		BackendHooks:     slices.Clone(rel.BackendHooks),
 		HostCapabilities: slices.Clone(rel.HostCapabilities),
 	}
 	return contracts.EvaluatePlugin(core, in).Compatible

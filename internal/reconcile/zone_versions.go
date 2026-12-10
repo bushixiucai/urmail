@@ -8,7 +8,6 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
-	"github.com/bushixiucai/urmail/internal/mail/nginx"
 	"github.com/bushixiucai/urmail/internal/mail/nsd"
 	"github.com/bushixiucai/urmail/internal/store"
 )
@@ -22,19 +21,6 @@ type ZoneVersionStore interface {
 type VersionedStore struct {
 	StoreQuerier
 	DB store.DBTX
-}
-
-// ListEnabledPluginRoutes forwards plugin route queries under platform scope
-// so VersionedStore satisfies pluginRouteQuerier in BuildSnapshot.
-func (s *VersionedStore) ListEnabledPluginRoutes(ctx context.Context) ([]nginx.PluginRoute, error) {
-	ctx = isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
-	if prq, ok := s.StoreQuerier.(pluginRouteQuerier); ok {
-		return prq.ListEnabledPluginRoutes(ctx)
-	}
-	if s.DB != nil {
-		return db.Queries(s.DB).ListEnabledPluginRoutes(ctx)
-	}
-	return nil, nil
 }
 
 // PlatformListEnabledCaddySites forwards custom Caddy site queries under platform scope.

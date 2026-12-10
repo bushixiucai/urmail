@@ -7,14 +7,18 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.uber.org/zap"
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
+	"github.com/bushixiucai/urmail/internal/platform/hookapproval"
+	"github.com/bushixiucai/urmail/internal/platform/pluginsecret"
 	"github.com/bushixiucai/urmail/internal/platform/problem"
 	"github.com/bushixiucai/urmail/internal/services/identity/sso"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
@@ -33,7 +37,10 @@ type HostControlApprovedHook struct {
 	TimeoutMS        int    `json:"timeout_ms"`
 	FailPolicy       string `json:"fail_policy"`
 	SecurityCritical bool   `json:"security_critical"`
-	Enabled          bool   `json:"enabled"`
+	// Approved is true only for hooks the operator explicitly approved; the host
+	// must ignore entries where it is false.
+	Approved bool `json:"approved"`
+	Enabled  bool `json:"enabled"`
 }
 
 // HostControlPluginItem describes one enabled plugin for urmail-plugin-host without inlining .urplug bytes.
@@ -83,6 +90,9 @@ func RegisterPluginHostControlRoutes(rg *gin.RouterGroup, deps PluginHostControl
 		return
 	}
 	h := &pluginHostControlHandler{deps: deps}
+	// The control plane is reachable only through the plugin unix socket; the main
+	// listener answers 404 so the secret is never even probed from the network.
+	rg.Use(pluginSocketOnlyMiddleware())
 	rg.Use(h.authMiddleware())
 
 	rg.GET("/plugins", h.listPlugins)
@@ -260,6 +270,7 @@ func (h *pluginHostControlHandler) reportIncompatible(c *gin.Context) {
 }
 
 type pgPluginHostControlStore struct {
+	logger         *zap.Logger
 	pool           *pgxpool.Pool
 	pepper         string
 	cipher         sso.ConfigCipher
@@ -276,7 +287,8 @@ func (s *pgPluginHostControlStore) ListEnabledHostPlugins(ctx context.Context) (
 			p.id,
 			p.active_version,
 			pkg.digest,
-			COALESCE((p.manifest->>'schema_version')::int, 0),
+			CASE WHEN p.manifest->>'schema_version' ~ '^[0-9]{1,6}$'
+			     THEN (p.manifest->>'schema_version')::int ELSE 0 END,
 			COALESCE(p.approved_hosts, '{}'),
 			COALESCE(p.approved_host_capabilities, '{}'),
 			COALESCE(p.domain_scope, 'all'),
@@ -293,10 +305,16 @@ func (s *pgPluginHostControlStore) ListEnabledHostPlugins(ctx context.Context) (
 					'timeout_ms', h.timeout_ms,
 					'fail_policy', h.fail_policy,
 					'security_critical', h.security_critical,
+					'approved', true,
 					'enabled', h.enabled
 				) ORDER BY h.priority ASC, h.stage ASC)
 				FROM integration.plugin_hooks h
 				WHERE h.plugin_id = p.id AND h.enabled = true
+				  -- hookapproval.ApprovedPredicate: same stage AND the registered hook
+				  -- still fits inside the approved envelope (priority equal, timeout not
+				  -- longer, security_critical / fail-closed not beyond the approval), so
+				  -- a hook raised by an upgrade is never served on the old approval.
+				  AND ` + hookapproval.ApprovedPredicate + `
 			), '[]'::json)::text,
 			COALESCE(p.approved_backend_hooks, '[]'::jsonb)::text,
 			COALESCE(p.oauth_client_id, ''),
@@ -343,11 +361,14 @@ func (s *pgPluginHostControlStore) ListEnabledHostPlugins(ctx context.Context) (
 			&oauthSecretEnc,
 			&configEnc,
 		); err != nil {
-			return HostControlPluginsResponse{}, err
+			// One unreadable plugin row must not hide every other plugin from the host.
+			if s.logger != nil {
+				s.logger.Warn("skipping unreadable plugin row in host control listing", zap.String("plugin_id", item.ID), zap.Error(err))
+			}
+			continue
 		}
-		if item.SchemaVersion < 3 && len(item.ApprovedHostCapabilities) == 0 {
-			item.ApprovedHostCapabilities = nil
-		} else if item.SchemaVersion >= 3 && item.ApprovedHostCapabilities == nil {
+		// An absent list means "nothing approved", never "everything declared".
+		if item.ApprovedHostCapabilities == nil {
 			item.ApprovedHostCapabilities = []string{}
 		}
 		if approvedHooksJS != "" && approvedHooksJS != "[]" {
@@ -375,6 +396,7 @@ func (s *pgPluginHostControlStore) ListEnabledHostPlugins(ctx context.Context) (
 						TimeoutMS:        bh.TimeoutMS,
 						FailPolicy:       bh.FailPolicy,
 						SecurityCritical: bh.SecurityCritical,
+						Approved:         true,
 						Enabled:          true,
 					})
 				}
@@ -502,8 +524,21 @@ func (s *pgPluginHostControlStore) ReportPluginStatus(ctx context.Context, plugi
 		if tag.RowsAffected() == 0 {
 			return plugin.ErrPluginNotFound
 		}
+		// Read the security_critical fail-closed stages BEFORE the hooks are
+		// disabled below: once the plugin is gone its stages would otherwise let
+		// mail through unfiltered, so they go into safe mode (SMTP answers 451)
+		// in the same transaction.
+		critical, err := criticalFailClosedStagesFor(ctx, tx, false, []string{pluginID})
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE integration.plugin_hooks SET enabled = false WHERE plugin_id = $1`, pluginID); err != nil {
 			return err
+		}
+		for _, stage := range critical[pluginID] {
+			if err := activateHookStageSafeMode(ctx, tx, stage, safeModeReason(pluginID, "crash_loop", lastError)); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `UPDATE integration.plugin_capabilities SET enabled = false WHERE plugin_id = $1`, pluginID); err != nil {
 			return err
@@ -694,4 +729,13 @@ func (s *pgPluginHostControlStore) ReportPluginIncompatible(ctx context.Context,
 	}
 
 	return tx.Commit(ctx)
+}
+
+// pluginHostControlSecret returns the shared secret guarding the _host control plane. It
+// resolves through pluginsecret (URMAIL_PLUGIN_HOST_CONTROL_SECRET, falling back to
+// URMAIL_PLUGIN_INTERNAL_SECRET with a one-time warning), the same function the plugin host
+// uses, so both ends can never disagree. The urp_host. data-plane tokens keep being signed
+// with URMAIL_PLUGIN_INTERNAL_SECRET only.
+func pluginHostControlSecret(_ *zap.Logger) string {
+	return pluginsecret.HostControl(os.Getenv, nil)
 }

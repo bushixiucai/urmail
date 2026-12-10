@@ -22,12 +22,20 @@ const (
 const DefaultBundledDir = "/usr/share/urmail/plugins"
 
 // Index represents a signed catalog index of available plugins and themes.
+//
+// Sequence and ExpiresAt are covered by the index signature and protect clients against
+// rollback / replay of stale (but validly signed) indexes. Legacy indexes published before
+// the hardening omit both fields; see checkIndexFreshness for the compatibility rules.
 type Index struct {
-	SchemaVersion int           `json:"schema_version"`
-	GeneratedAt   time.Time     `json:"generated_at"`
-	Publisher     string        `json:"publisher"`
-	Plugins       []CatalogItem `json:"plugins,omitempty"`
-	Themes        []CatalogItem `json:"themes,omitempty"`
+	SchemaVersion int `json:"schema_version"`
+	// Sequence is a strictly increasing publication counter (>= 1 for hardened indexes,
+	// 0 / absent for legacy indexes).
+	Sequence    int64         `json:"sequence,omitempty"`
+	GeneratedAt time.Time     `json:"generated_at"`
+	ExpiresAt   *time.Time    `json:"expires_at,omitempty"`
+	Publisher   string        `json:"publisher"`
+	Plugins     []CatalogItem `json:"plugins,omitempty"`
+	Themes      []CatalogItem `json:"themes,omitempty"`
 }
 
 // LocalizedMeta declares locale-specific metadata overrides for a catalog item.
@@ -48,7 +56,6 @@ type CatalogItem struct { //nolint:revive // exported name required by catalog c
 	ID          string                   `json:"id"`
 	Name        string                   `json:"name"`
 	Kind        string                   `json:"kind"`
-	ThemeType   string                   `json:"theme_type,omitempty"`
 	Publisher   string                   `json:"publisher"`
 	Description string                   `json:"description,omitempty"`
 	I18n        map[string]LocalizedMeta `json:"i18n,omitempty"`
@@ -63,7 +70,6 @@ func (c *CatalogItem) UnmarshalJSON(data []byte) error {
 		ID          string          `json:"id"`
 		Name        string          `json:"name"`
 		Kind        string          `json:"kind"`
-		ThemeType   string          `json:"theme_type,omitempty"`
 		Publisher   string          `json:"publisher"`
 		Description string          `json:"description,omitempty"`
 		I18n        json.RawMessage `json:"i18n,omitempty"`
@@ -76,7 +82,6 @@ func (c *CatalogItem) UnmarshalJSON(data []byte) error {
 	c.ID = a.ID
 	c.Name = a.Name
 	c.Kind = a.Kind
-	c.ThemeType = a.ThemeType
 	c.Publisher = a.Publisher
 	c.Description = a.Description
 	c.Releases = a.Releases
@@ -127,19 +132,20 @@ func (c *CatalogItem) UnmarshalJSON(data []byte) error {
 
 // ReleaseEntry describes a single versioned release of a catalog item.
 type ReleaseEntry struct {
-	Version          string                     `json:"version"`
-	Digest           string                     `json:"digest"`
-	DownloadURL      string                     `json:"download_url,omitempty"`
-	LocalPath        string                     `json:"-"`
-	Signature        string                     `json:"signature,omitempty"`
-	PublishedAt      time.Time                  `json:"published_at"`
-	Compatibility    *CatalogCompatibility      `json:"compatibility,omitempty"`
-	HostCapabilities []string                   `json:"host_capabilities,omitempty"`
-	Scopes           []string                   `json:"scopes,omitempty"`
-	DelegatedScopes  []string                   `json:"delegated_scopes,omitempty"`
-	AllowedHosts     []string                   `json:"allowed_hosts,omitempty"`
-	Hooks            []contracts.HookCompatSpec `json:"hooks,omitempty"`
-	Routes           []string                   `json:"routes,omitempty"`
+	Version          string                      `json:"version"`
+	Digest           string                      `json:"digest"`
+	DownloadURL      string                      `json:"download_url,omitempty"`
+	LocalPath        string                      `json:"-"`
+	Signature        string                      `json:"signature,omitempty"`
+	PublishedAt      time.Time                   `json:"published_at"`
+	Compatibility    *CatalogCompatibility       `json:"compatibility,omitempty"`
+	HostCapabilities []string                    `json:"host_capabilities,omitempty"`
+	Scopes           []string                    `json:"scopes,omitempty"`
+	DelegatedScopes  []string                    `json:"delegated_scopes,omitempty"`
+	AllowedHosts     []string                    `json:"allowed_hosts,omitempty"`
+	Hooks            []contracts.HookCompatSpec  `json:"hooks,omitempty"`
+	BackendHooks     []contracts.BackendHookSpec `json:"backend_hooks,omitempty"`
+	Routes           []string                    `json:"routes,omitempty"`
 }
 
 // PermissionSnapshot returns the security-sensitive permissions declared by this release
@@ -152,6 +158,7 @@ func (r ReleaseEntry) PermissionSnapshot() contracts.PermissionSnapshot {
 		AllowedHosts:     slices.Clone(r.AllowedHosts),
 		Routes:           slices.Clone(r.Routes),
 		Hooks:            slices.Clone(r.Hooks),
+		BackendHooks:     slices.Clone(r.BackendHooks),
 	}
 }
 
@@ -164,4 +171,6 @@ type CatalogCompatibility struct { //nolint:revive // exported name required by 
 	ThemeSDK      string `json:"theme_sdk,omitempty"`
 	UrmailVersion string `json:"urmail_version,omitempty"`
 	TestedUpTo    string `json:"tested_up_to,omitempty"`
+	// UIContract is the minimum core UI contract version (compatibility.ui_contract).
+	UIContract int `json:"ui_contract,omitempty"`
 }

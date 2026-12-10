@@ -382,12 +382,6 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
                 }),
                 href: "/console/appearance/customize",
               },
-              {
-                name: t("nav.appearance_slots", {
-                  defaultValue: "UI 插槽",
-                }),
-                href: "/console/appearance/slots",
-              },
             ],
           },
           {

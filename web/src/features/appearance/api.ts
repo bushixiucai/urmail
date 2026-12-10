@@ -5,7 +5,6 @@ import type {
   AppearanceScope,
   AppearanceSettingsRecord,
   AppearanceSettingsResponse,
-  AppearanceSlotsResponse,
   AppearanceThemeSummary,
   CatalogEntryRecord,
   SaveAppearanceDraftResponse,
@@ -14,22 +13,6 @@ import type {
   ThemeOptionsPayload,
   ThemePackageVersion,
 } from "./types";
-
-export async function getAppearanceSlots(
-  domainId?: number | null,
-): Promise<AppearanceSlotsResponse> {
-  const qs = new URLSearchParams();
-  if (domainId) {
-    qs.set("domain_id", String(domainId));
-  }
-  const query = qs.toString();
-  return request(
-    `/api/v1/console/appearance/slots${query ? `?${query}` : ""}`,
-    {
-      cache: "no-store",
-    },
-  );
-}
 
 export async function listAppearanceThemes(): Promise<{
   themes: AppearanceThemeSummary[];
@@ -227,6 +210,22 @@ export async function listThemePackages(
     cache: "no-store",
   });
   return Array.isArray(res) ? res : (res?.packages ?? []);
+}
+
+/** Toggles auto-update; the backend requires super-admin + step-up. */
+export async function setThemeAutoUpdate(
+  themeId: string,
+  autoUpdate: boolean,
+  stepUpToken?: string,
+): Promise<unknown> {
+  return request(
+    `/api/open/v1/themes/${encodeURIComponent(themeId)}/auto-update`,
+    {
+      method: "POST",
+      ...(stepUpToken ? { headers: { "X-UrMail-Step-Up": stepUpToken } } : {}),
+      body: { auto_update: autoUpdate },
+    },
+  );
 }
 
 export async function rollbackTheme(

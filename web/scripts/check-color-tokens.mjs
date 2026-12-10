@@ -1,7 +1,7 @@
 // CI 守门：硬编码色与品牌蓝预算断言
 // - WEBMAIL-BATCH2-SPEC.md 2.3 R3/R4：hex ratchet、`dark:` 前缀类为 0
 // - BRAND-REGRESS-REVIEW-20261128 BR-013：扫描面扩至 web/src（排除 test 与
-//   theme-vellum.css），阈值按扩面后基线冻结（ratchet，只许下降）
+//   theme-default.css），阈值按扩面后基线冻结（ratchet，只许下降）
 // - BRAND-REGRESS-REVIEW-20261128 BR-014：--brand-primary / --um-brand-*
 //   消费白名单＝预算三类（未读点 / 3px 阅读指示条 / 焦点环）＋ 搜索 chips
 //   选中 outline（BR-011 判定预算内）；越界即红，新消费须走「单点注册 +
@@ -38,7 +38,7 @@ function grepCount(args) {
   }
 }
 
-// R3: 硬编码 hex 计数（全 src tsx，排除测试；theme-vellum.css 为令牌注册单点，豁免）
+// R3: 硬编码 hex 计数（全 src tsx，排除测试；theme-default.css 为令牌注册单点，豁免）
 let hexOut = "";
 try {
   hexOut = sh("grep", [
@@ -102,7 +102,7 @@ const blueTotal = grepCount([
 //     focus-visible:outline 等前缀 token）
 //   允许形态 2：下列精确 token（未读点 / 3px 指示条 / chips 选中 outline）
 const FOCUS_TOKEN =
-  /[a-zA-Z0-9_-]*focus[a-zA-Z0-9_-]*:[a-zA-Z0-9_\-\[]*var\(--(brand-primary|vellum-brand[a-z-]*)/g;
+  /[a-zA-Z0-9_-]*focus[a-zA-Z0-9_-]*:[a-zA-Z0-9_\-\[]*var\(--(brand-primary|um-brand[a-z-]*)/g;
 const ALLOWED_TOKENS = new Set([
   "w-[3px] bg-[var(--brand-primary)]", // 正在读 3px 指示条（message-row）
   "w-1.5 h-1.5 rounded-full bg-[var(--brand-primary)]", // 未读点（message-row）

@@ -39,7 +39,6 @@ export interface AllowedSkinTheme {
   id: string;
   name?: string;
   description?: string;
-  theme_type?: string;
   primary_color_light?: string;
   primary_color_dark?: string;
 }

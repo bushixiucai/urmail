@@ -52,8 +52,14 @@ const (
 
 	defaultDegradeThreshold   = 5
 	crashLoopDisableThreshold = 3
-	crashLoopWindow           = 15 * time.Minute
-	maxExtractTotalBytes      = 64 << 20 // 64 MiB
+	// scopeFailureThreshold is the number of consecutive failures after which a
+	// single hook scope counts as persistently failing.
+	scopeFailureThreshold = 3
+	// multiScopeEscalation is the number of distinct persistently failing hook
+	// scopes that escalates to plugin-level degrade / crash-loop accounting.
+	multiScopeEscalation = 2
+	crashLoopWindow      = 15 * time.Minute
+	maxExtractTotalBytes = 64 << 20 // 64 MiB
 )
 
 // Sentinel errors returned by the pluginhost runtime.
@@ -101,10 +107,22 @@ type WasmConfig struct {
 }
 
 // RouteSpec declares an HTTP or static route exposed by a plugin.
+//
+// The route path is relative to the plugin namespace: the external URL is
+// "/_plugin/<plugin_id>" + path. The legacy "path_prefix" key is no longer
+// read; a route without a path is ignored and never matches any request.
 type RouteSpec struct {
-	PathPrefix string `json:"path_prefix"`
-	Kind       string `json:"kind"` // "http" | "static"
-	Auth       string `json:"auth,omitempty"`
+	Path string `json:"path,omitempty"`
+	Kind string `json:"kind"` // "http" | "static"
+	Auth string `json:"auth,omitempty"`
+	// AllowedScriptOrigins extends the CSP script-src of static routes.
+	AllowedScriptOrigins []string `json:"allowed_script_origins,omitempty"`
+}
+
+// RelPath returns the plugin-relative route path ("" when the route declares
+// none, in which case it is ignored).
+func (r RouteSpec) RelPath() string {
+	return strings.TrimSpace(r.Path)
 }
 
 // TickSpec declares a periodic tick job for a plugin.
@@ -130,7 +148,8 @@ type BackendHookSpec struct {
 	SecurityCritical bool   `json:"security_critical,omitempty"`
 }
 
-// ManifestV2 is the subset of manifest.json v2/v3 needed by the WASM host.
+// ManifestV2 is the subset of the plugin manifest (schema_version 4) needed by
+// the WASM host.
 type ManifestV2 struct {
 	SchemaVersion    int                          `json:"schema_version,omitempty"`
 	Kind             string                       `json:"kind,omitempty"`
@@ -140,7 +159,6 @@ type ManifestV2 struct {
 	Publisher        string                       `json:"publisher,omitempty"`
 	Description      string                       `json:"description,omitempty"`
 	License          string                       `json:"license,omitempty"`
-	MinHostVersion   string                       `json:"min_host_version,omitempty"`
 	Compatibility    *contracts.PluginCompatInput `json:"compatibility,omitempty"`
 	Wasm             WasmConfig                   `json:"wasm,omitempty"`
 	Scopes           []string                     `json:"scopes,omitempty"`
@@ -149,56 +167,26 @@ type ManifestV2 struct {
 	Provides         []string                     `json:"provides,omitempty"`
 	Hooks            []contracts.HookCompatSpec   `json:"hooks,omitempty"`
 	BackendHooks     []BackendHookSpec            `json:"backend_hooks,omitempty"`
-	UISlots          []struct {
-		Slot string `json:"slot"`
-	} `json:"ui_slots,omitempty"`
-	Events       []string     `json:"events,omitempty"`
-	Routes       []RouteSpec  `json:"routes,omitempty"`
-	AllowedHosts []string     `json:"allowed_hosts,omitempty"`
-	Ticks        []TickSpec   `json:"ticks,omitempty"`
-	Actions      []ActionSpec `json:"actions,omitempty"`
-}
-
-var defaultV2HostCapabilities = []string{
-	"core:api@1",
-	"core:kv@1",
-	"net:http@1",
+	Events           []string                     `json:"events,omitempty"`
+	Routes           []RouteSpec                  `json:"routes,omitempty"`
+	AllowedHosts     []string                     `json:"allowed_hosts,omitempty"`
+	Ticks            []TickSpec                   `json:"ticks,omitempty"`
+	Actions          []ActionSpec                 `json:"actions,omitempty"`
 }
 
 // EffectiveHostCapabilities returns the host capabilities declared by the
-// manifest, or the legacy v2 defaults when SchemaVersion < 3 and
-// HostCapabilities is empty (never auto-granting net:imap_smtp@1).
+// manifest. Nothing is ever granted implicitly.
 func (m ManifestV2) EffectiveHostCapabilities() []string {
-	if len(m.HostCapabilities) > 0 {
-		return append([]string(nil), m.HostCapabilities...)
-	}
-	if m.SchemaVersion < 3 {
-		return append([]string(nil), defaultV2HostCapabilities...)
-	}
-	return nil
+	return append([]string(nil), m.HostCapabilities...)
 }
 
-// EffectiveCompatibility builds a contracts.PluginCompatInput from the manifest,
-// supplying legacy v2 defaults when SchemaVersion < 3.
+// EffectiveCompatibility builds a contracts.PluginCompatInput from the manifest.
+// compatibility.core_sdk is mandatory (enforced by contracts.EvaluatePlugin);
+// there are no defaults for legacy manifests.
 func (m ManifestV2) EffectiveCompatibility() contracts.PluginCompatInput {
 	var in contracts.PluginCompatInput
 	if m.Compatibility != nil {
 		in = *m.Compatibility
-	}
-	if m.SchemaVersion < 3 {
-		if in.HostABI == "" {
-			in.HostABI = ">=" + contracts.CurrentPluginHostABI
-		}
-		if in.HostAPI == "" {
-			in.HostAPI = ">=" + contracts.CurrentPluginHostAPI
-		}
-		if in.UrmailVersion == "" {
-			if m.MinHostVersion != "" {
-				in.UrmailVersion = ">=" + m.MinHostVersion
-			} else {
-				in.UrmailVersion = ">=1.0.0"
-			}
-		}
 	}
 	if len(in.Hooks) == 0 && len(m.Hooks) > 0 {
 		in.Hooks = append([]contracts.HookCompatSpec(nil), m.Hooks...)
@@ -211,15 +199,6 @@ func (m ManifestV2) EffectiveCompatibility() contracts.PluginCompatInput {
 	}
 	if len(in.HostCapabilities) == 0 {
 		in.HostCapabilities = m.EffectiveHostCapabilities()
-	}
-	if len(in.UISlots) == 0 && len(m.UISlots) > 0 {
-		slots := make([]string, 0, len(m.UISlots))
-		for _, s := range m.UISlots {
-			if s.Slot != "" {
-				slots = append(slots, s.Slot)
-			}
-		}
-		in.UISlots = slots
 	}
 	return in
 }
@@ -343,6 +322,13 @@ func NewStaticFile(name string, data []byte) StaticFile {
 type StatusChangeCallback func(pluginID, status, lastError string)
 
 // ApprovedHookSpec describes an enabled, admin-approved hook binding for a plugin.
+//
+// Terminal actions (reject/defer/deny/require_challenge/quarantine) are only
+// honored for hooks that are SecurityCritical AND approved by an administrator
+// (decision D5). Approval is explicit: the control plane sends
+// `"approved": true` for hooks the administrator approved, and a hook without
+// that member (or with `"approved": false`) is treated as NOT approved and is
+// never loaded. The zero value is therefore unapproved too.
 type ApprovedHookSpec struct {
 	Stage            string `json:"stage"`
 	Kind             string `json:"kind,omitempty"`
@@ -351,6 +337,13 @@ type ApprovedHookSpec struct {
 	FailPolicy       string `json:"fail_policy"`
 	SecurityCritical bool   `json:"security_critical"`
 	Enabled          bool   `json:"enabled"`
+	// Approved is true only when the control plane sent `"approved": true`.
+	Approved bool `json:"approved"`
+}
+
+// canTerminate reports whether this hook may issue a terminal decision.
+func (h ApprovedHookSpec) canTerminate() bool {
+	return h.SecurityCritical && h.Enabled && h.Approved
 }
 
 // PluginSpec describes the desired runtime configuration of an enabled plugin.
@@ -421,8 +414,61 @@ type PluginRuntime struct {
 	degradedAt          time.Time
 	degradedFailures    int
 	backoffUntil        time.Time
-	onStatusChange      StatusChangeCallback
-	logger              *slog.Logger
+	// scopes holds per-scope (hook/stage) failure state so that a poison input
+	// for one hook only backs off that hook instead of the whole plugin.
+	scopes         map[string]*scopeHealth
+	onStatusChange StatusChangeCallback
+	logger         *slog.Logger
+	// now is an injectable clock for tests (nil means time.Now).
+	now func() time.Time
+}
+
+// scopeHealth tracks consecutive failures and backoff for one failure scope.
+type scopeHealth struct {
+	consecutiveFailures int
+	backoffUntil        time.Time
+	lastError           string
+}
+
+type failureScopeKey struct{}
+
+// WithFailureScope tags ctx so failures of calls made with it are accounted
+// to the given scope (for example "hook:smtp.inbound@1") rather than to the
+// plugin as a whole. Calls without a scope keep plugin-level accounting.
+func WithFailureScope(ctx context.Context, scope string) context.Context {
+	return context.WithValue(ctx, failureScopeKey{}, scope)
+}
+
+type noBackoffKey struct{}
+
+// WithoutBackoff marks calls made with ctx as exempt from failure backoff:
+// they are always attempted, even while the plugin or the failure scope is in a
+// backoff window. Failures are still recorded (status, last error, crash-loop
+// accounting) so health reporting is unchanged.
+//
+// It is used for approved security_critical fail-closed hooks. Such a hook
+// already answers a failure fail-closed for the one message that triggered it;
+// a backoff window would instead make every message wait out the window with a
+// fail-closed answer, so a single poison message could defer the whole site.
+func WithoutBackoff(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noBackoffKey{}, true)
+}
+
+func withoutBackoff(ctx context.Context) bool {
+	v, _ := ctx.Value(noBackoffKey{}).(bool)
+	return v
+}
+
+func failureScopeFrom(ctx context.Context) string {
+	s, _ := ctx.Value(failureScopeKey{}).(string)
+	return s
+}
+
+func (r *PluginRuntime) clock() time.Time {
+	if r != nil && r.now != nil {
+		return r.now()
+	}
+	return time.Now()
 }
 
 // NewPluginRuntime compiles the plugin WASM and initializes its bounded instance pool.
@@ -458,7 +504,10 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 	var approvedHostCaps []string
 	if spec.ApprovedHostCapabilities != nil {
 		approvedHostCaps = append([]string(nil), spec.ApprovedHostCapabilities...)
-	} else if contents.Manifest.SchemaVersion < 3 && len(contents.Manifest.HostCapabilities) == 0 {
+	} else {
+		// Production sources (control plane / PG watcher) always send an explicit
+		// approved list; a nil list only comes from direct loads (CLI, tests), which
+		// fall back to the capabilities the package itself declares.
 		approvedHostCaps = contents.Manifest.EffectiveHostCapabilities()
 	}
 
@@ -705,11 +754,22 @@ func (r *PluginRuntime) Call(ctx context.Context, fnName string, input []byte, t
 		return nil, ErrPoolClosed
 	}
 
+	scope := failureScopeFrom(ctx)
+	skipBackoff := withoutBackoff(ctx)
+
 	r.mu.Lock()
-	if !r.backoffUntil.IsZero() && time.Now().Before(r.backoffUntil) {
+	now := r.clock()
+	if !skipBackoff && !r.backoffUntil.IsZero() && now.Before(r.backoffUntil) {
 		lastErr := r.lastError
 		r.mu.Unlock()
 		return nil, fmt.Errorf("%w: %s", ErrPluginDegraded, lastErr)
+	}
+	if scope != "" && !skipBackoff {
+		if h := r.scopes[scope]; h != nil && now.Before(h.backoffUntil) {
+			lastErr := h.lastError
+			r.mu.Unlock()
+			return nil, fmt.Errorf("%w: %s: %s", ErrPluginDegraded, scope, lastErr)
+		}
 	}
 	r.mu.Unlock()
 
@@ -732,6 +792,12 @@ func (r *PluginRuntime) Call(ctx context.Context, fnName string, input []byte, t
 
 	inst, err := r.acquireInstance(callCtx)
 	if err != nil {
+		// A module that cannot even be instantiated is a plugin-level problem,
+		// independent of any single hook's input, unless the caller's own
+		// budget ran out or the runtime was closed.
+		if ctx.Err() == nil && !r.closed.Load() && !errors.Is(err, ErrPoolClosed) {
+			r.recordFailure("", err)
+		}
 		return nil, err
 	}
 
@@ -767,19 +833,22 @@ func (r *PluginRuntime) Call(ctx context.Context, fnName string, input []byte, t
 		if r.closed.Load() {
 			return nil, ErrPoolClosed
 		}
-		if errors.Is(ctx.Err(), context.Canceled) {
-			return nil, ctx.Err()
+		// The caller's context ended (canceled client, or the hook pipeline's
+		// shared budget was exhausted by an earlier slow plugin). That says
+		// nothing about this plugin's health, so it must not be charged to it.
+		if parentErr := ctx.Err(); parentErr != nil {
+			return nil, parentErr
 		}
 		if callErr == nil {
 			callErr = callCtx.Err()
 		}
 		if !errors.Is(callErr, ErrFunctionNotExport) {
-			r.recordFailure(callErr)
+			r.recordFailure(scope, callErr)
 		}
 		return nil, callErr
 	}
 
-	r.recordSuccess()
+	r.recordSuccess(scope)
 	r.releaseInstance(inst)
 	return out, nil
 }
@@ -859,16 +928,26 @@ func (r *PluginRuntime) releaseInstance(inst *extism.Plugin) {
 	}
 }
 
-func (r *PluginRuntime) recordFailure(err error) {
-	r.mu.Lock()
-	r.consecutiveFailures++
-	r.lastError = err.Error()
-	shift := min(r.consecutiveFailures-1, 6)
-	backoff := min(time.Second<<shift, 60*time.Second)
-	r.backoffUntil = time.Now().Add(backoff)
+func failureBackoff(consecutive int) time.Duration {
+	shift := min(max(consecutive-1, 0), 6)
+	return min(time.Second<<shift, 60*time.Second)
+}
 
-	now := time.Now()
-	prevStatus := r.status
+// failingScopesLocked counts scopes that are persistently failing. Callers must hold r.mu.
+func (r *PluginRuntime) failingScopesLocked() int {
+	n := 0
+	for _, h := range r.scopes {
+		if h.consecutiveFailures >= scopeFailureThreshold {
+			n++
+		}
+	}
+	return n
+}
+
+// escalateLocked applies plugin-level degrade / crash-loop accounting for one
+// failure. degradeNow says whether a Running plugin should become Degraded.
+// Callers must hold r.mu.
+func (r *PluginRuntime) escalateLocked(now time.Time, degradeNow bool) {
 	if r.status == StatusDegraded {
 		if r.degradedAt.IsZero() || now.Sub(r.degradedAt) > crashLoopWindow {
 			r.degradedAt = now
@@ -879,10 +958,53 @@ func (r *PluginRuntime) recordFailure(err error) {
 		if r.degradedFailures >= crashLoopDisableThreshold {
 			r.status = StatusDisabledCrashLoop
 		}
-	} else if r.consecutiveFailures >= defaultDegradeThreshold && r.status != StatusDisabledCrashLoop {
+	} else if degradeNow && r.status != StatusDisabledCrashLoop {
 		r.status = StatusDegraded
 		r.degradedAt = now
 		r.degradedFailures = 0
+	}
+}
+
+// recordFailure accounts one failed call. With an empty scope the failure is
+// charged to the plugin as a whole (routes, ticks, events, instance-level
+// crashes). With a scope (a hook stage) only that scope backs off; the plugin
+// is only degraded / crash-loop disabled when several distinct scopes fail
+// persistently, so one poison input cannot take every hook of a plugin down.
+func (r *PluginRuntime) recordFailure(scope string, err error) {
+	r.mu.Lock()
+	now := r.clock()
+	r.lastError = err.Error()
+	prevStatus := r.status
+
+	var (
+		consecutive int
+		backoff     time.Duration
+	)
+	if scope == "" {
+		r.consecutiveFailures++
+		consecutive = r.consecutiveFailures
+		backoff = failureBackoff(consecutive)
+		r.backoffUntil = now.Add(backoff)
+		r.escalateLocked(now, r.consecutiveFailures >= defaultDegradeThreshold)
+	} else {
+		if r.scopes == nil {
+			r.scopes = make(map[string]*scopeHealth)
+		}
+		h := r.scopes[scope]
+		if h == nil {
+			h = &scopeHealth{}
+			r.scopes[scope] = h
+		}
+		h.consecutiveFailures++
+		h.lastError = err.Error()
+		consecutive = h.consecutiveFailures
+		backoff = failureBackoff(consecutive)
+		h.backoffUntil = now.Add(backoff)
+		if multi := r.failingScopesLocked() >= multiScopeEscalation; multi || r.status == StatusDegraded {
+			r.consecutiveFailures++
+			r.backoffUntil = now.Add(failureBackoff(r.consecutiveFailures))
+			r.escalateLocked(now, multi)
+		}
 	}
 	newStatus := r.status
 	cb := r.onStatusChange
@@ -890,7 +1012,8 @@ func (r *PluginRuntime) recordFailure(err error) {
 
 	r.logger.Warn("plugin call failed",
 		"plugin_id", r.spec.PluginID,
-		"consecutive_failures", r.consecutiveFailures,
+		"scope", scope,
+		"consecutive_failures", consecutive,
 		"backoff", backoff.String(),
 		"error", err,
 	)
@@ -899,8 +1022,17 @@ func (r *PluginRuntime) recordFailure(err error) {
 	}
 }
 
-func (r *PluginRuntime) recordSuccess() {
+func (r *PluginRuntime) recordSuccess(scope string) {
 	r.mu.Lock()
+	if scope != "" {
+		delete(r.scopes, scope)
+		if r.failingScopesLocked() >= multiScopeEscalation {
+			// Other scopes are still failing persistently; the plugin as a
+			// whole has not recovered yet.
+			r.mu.Unlock()
+			return
+		}
+	}
 	if r.consecutiveFailures == 0 && r.status == StatusRunning {
 		r.mu.Unlock()
 		return
@@ -930,7 +1062,7 @@ func (r *PluginRuntime) IsInBackoff() bool {
 	if r.status == StatusDisabledCrashLoop || r.status == StatusDisabledIncompatible || r.status == StatusStopped {
 		return true
 	}
-	return !r.backoffUntil.IsZero() && time.Now().Before(r.backoffUntil)
+	return !r.backoffUntil.IsZero() && r.clock().Before(r.backoffUntil)
 }
 
 // MaxInstances returns the configured maximum concurrent WASM instances for this runtime.
@@ -955,6 +1087,12 @@ type HostManager struct {
 	hookInvoker         HookInvoker
 	filterInvoker       FilterInvoker
 	hookActionInvoker   HookActionInvoker
+	safeModeReporter    SafeModeReporter
+	// safeModeStatusDriven is true when the control plane itself activates
+	// safe mode while processing a disabled_crashloop status report.
+	safeModeStatusDriven bool
+	hookGuardV           *hookGuard
+	safeModeWG           sync.WaitGroup
 }
 
 // NewHostManager creates a new HostManager.
@@ -1000,7 +1138,7 @@ func (m *HostManager) LoadOrUpdate(ctx context.Context, spec PluginSpec) error {
 		prevVersion = existing.spec.Version
 	}
 
-	rt, err := NewPluginRuntime(ctx, spec, m.logger, m.onStatusChange)
+	rt, err := NewPluginRuntime(ctx, spec, m.logger, m.runtimeStatusCallback)
 	if err != nil {
 		return err
 	}
@@ -1054,6 +1192,8 @@ func (m *HostManager) LoadOrUpdate(ctx context.Context, spec PluginSpec) error {
 	if old != nil {
 		_ = old.Close(ctx)
 	}
+	// A reloaded plugin starts with a clean reject-rate breaker slate.
+	m.guard().forgetPlugin(spec.PluginID)
 	if existing == nil {
 		actCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		if actErr := rt.CallLifecycle(actCtx, "on_activate", plugingo.LifecycleEventRequest{
@@ -1253,32 +1393,31 @@ type RouteMatch struct {
 	Runtime  *PluginRuntime
 }
 
-// MatchRoute finds the longest path_prefix route matching reqPath across all loaded plugins.
-func (m *HostManager) MatchRoute(reqPath string) (RouteMatch, bool) {
+// MatchRoute finds the longest route of pluginID whose plugin-relative path
+// matches relPath. Routes live in the per-plugin "/_plugin/<id>" namespace, so
+// plugins can never shadow each other or any core route.
+func (m *HostManager) MatchRoute(pluginID, relPath string) (RouteMatch, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	// Sentinel errors returned by the pluginhost runtime.
+	rt, ok := m.plugins[pluginID]
+	if !ok || rt == nil {
+		return RouteMatch{}, false
+	}
 	var (
 		best    RouteMatch
 		bestLen int
 		found   bool
 	)
-	for id, rt := range m.plugins {
-		for _, route := range rt.manifest.Routes {
-			prefix := route.PathPrefix
-			if prefix == "" {
-				continue
-			}
-			if matchPathPrefix(reqPath, prefix) && (!found || len(prefix) > bestLen || (len(prefix) == bestLen && id < best.PluginID)) {
-				bestLen = len(prefix)
-				best = RouteMatch{
-					PluginID: id,
-					Route:    route,
-					Runtime:  rt,
-				}
-				found = true
-			}
+	for _, route := range rt.manifest.Routes {
+		prefix := route.RelPath()
+		if prefix == "" {
+			continue
+		}
+		if matchPathPrefix(relPath, prefix) && (!found || len(prefix) > bestLen) {
+			bestLen = len(prefix)
+			best = RouteMatch{PluginID: pluginID, Route: route, Runtime: rt}
+			found = true
 		}
 	}
 	return best, found

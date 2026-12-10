@@ -4,7 +4,11 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { defaultHookRegistry, HookRegistry } from "./registry";
+import {
+  defaultHookRegistry,
+  HookRegistry,
+  type FilterValidator,
+} from "./registry";
 
 const HookRegistryContext = createContext<HookRegistry>(defaultHookRegistry);
 
@@ -39,4 +43,20 @@ export function useFilteredValue<T>(
 ): T {
   const registry = useHookRegistry();
   return registry.applyFilters<T>(hookName, initialValue, ...args);
+}
+
+/** `useFilteredValue` whose result must satisfy `validate` (else `initialValue`). */
+export function useFilteredValueChecked<T>(
+  hookName: string,
+  initialValue: T,
+  validate: FilterValidator<T>,
+  ...args: unknown[]
+): T {
+  const registry = useHookRegistry();
+  return registry.applyFiltersChecked<T>(
+    hookName,
+    initialValue,
+    validate,
+    ...args,
+  );
 }

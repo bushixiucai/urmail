@@ -225,9 +225,10 @@ export function useExtensionTranslation(
 
       const interpolated = interpolate(raw, params);
 
-      return hookRegistry.applyFilters<string>(
+      return hookRegistry.applyFiltersChecked<string>(
         "i18n.translate",
         interpolated,
+        (v): v is string => typeof v === "string",
         key,
         params,
         textdomain,

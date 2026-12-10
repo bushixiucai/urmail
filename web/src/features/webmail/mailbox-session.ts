@@ -140,6 +140,15 @@ export function setMailboxSession(
   publishAuthSync("mailbox:login");
 }
 
+/**
+ * Extension-owned, user-scoped localStorage keys. Extensions must keep their
+ * per-user data under `urmail.ext.<id>.*` or `plugin:<id>:*` so that sign-out
+ * can purge it generically instead of the core special-casing a plugin.
+ */
+export function isExtensionScopedStorageKey(key: string): boolean {
+  return key.startsWith("urmail.ext.") || key.startsWith("plugin:");
+}
+
 function clearUserScopedStorage(): void {
   if (typeof window === "undefined") return;
   lastSessionReturnTo = null;
@@ -168,7 +177,7 @@ function clearUserScopedStorage(): void {
       const k = window.localStorage.key(i);
       if (
         k &&
-        (k.startsWith("urmail_ai_todo_") ||
+        (isExtensionScopedStorageKey(k) ||
           k === "urmail.webmail.active_draft" ||
           k.startsWith("urmail.webmail.draft") ||
           k.startsWith("urmail.contacts.dismissed"))

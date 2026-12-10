@@ -20,8 +20,7 @@ type ThemeTokens struct { //nolint:revive // public API type name specified by t
 //   - Empty, null, or "{}" inputs return empty Light and Dark maps with no error.
 //   - If the top-level JSON object contains "light" or "dark", it is parsed as the
 //     nested format {"light":{...},"dark":{...}}.
-//   - Otherwise, it is parsed as a legacy flat map {"--vellum-...": "..."} into Light
-//     with an empty Dark map.
+//   - A flat token map without "light"/"dark" is rejected.
 //   - Non-whitelisted token names and unsafe values are dropped by SanitizeThemeTokens.
 func ParseThemeTokens(raw []byte) (ThemeTokens, error) {
 	trimmed := bytes.TrimSpace(raw)
@@ -67,18 +66,11 @@ func ParseThemeTokens(raw []byte) (ThemeTokens, error) {
 		return SanitizeThemeTokens(out), nil
 	}
 
-	var flat map[string]string
-	if err := json.Unmarshal(trimmed, &flat); err != nil || flat == nil {
-		return ThemeTokens{}, fmt.Errorf("%w: tokens.json must be a JSON string map", ErrInvalidPackage)
-	}
-	return SanitizeThemeTokens(ThemeTokens{
-		Light: flat,
-		Dark:  map[string]string{},
-	}), nil
+	return ThemeTokens{}, fmt.Errorf("%w: tokens.json must be an object with \"light\" and/or \"dark\" token maps", ErrInvalidPackage)
 }
 
 // SanitizeThemeTokens filters Light and Dark maps to only whitelisted token names
-// (--um-*, --vellum-*, or --brand-*) with safe CSS property values (trimmed length 1..256,
+// (--um-* or --brand-*) with safe CSS property values (trimmed length 1..256,
 // no '{', '}', ';', '<', '>', or case-insensitive 'url(', '@import', 'expression(').
 func SanitizeThemeTokens(t ThemeTokens) ThemeTokens {
 	return ThemeTokens{
@@ -109,6 +101,11 @@ func sanitizeTokenValue(raw string) (string, bool) {
 	}
 	if strings.ContainsAny(trimmed, "{};<>\\") {
 		return "", false
+	}
+	for _, r := range trimmed {
+		if r < 0x20 || r == 0x7F || r == 0x2028 || r == 0x2029 {
+			return "", false // newlines/control characters could break out of a declaration
+		}
 	}
 	if strings.Contains(trimmed, "/*") || strings.Contains(trimmed, "*/") {
 		return "", false

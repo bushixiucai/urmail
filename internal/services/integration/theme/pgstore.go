@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -31,10 +32,10 @@ var (
 	_ Store                = (*PGStore)(nil)
 	_ PreservedDeleteStore = (*PGStore)(nil)
 	_ RollbackStore        = (*PGStore)(nil)
+	_ CorruptThemeMarker   = (*PGStore)(nil)
 )
 
 const themeSelectColumns = `id,
-		theme_type,
 		active_version,
 		publisher,
 		manifest,
@@ -62,7 +63,6 @@ func scanThemeRecord(row rowScanner) (ThemeRecord, error) {
 	var incompatBytes []byte
 	if err := row.Scan(
 		&rec.ID,
-		&rec.ThemeType,
 		&rec.ActiveVersion,
 		&rec.Publisher,
 		&manifestBytes,
@@ -84,17 +84,25 @@ func scanThemeRecord(row rowScanner) (ThemeRecord, error) {
 	}
 	if len(manifestBytes) > 0 && string(manifestBytes) != "{}" && string(manifestBytes) != "null" {
 		if err := json.Unmarshal(manifestBytes, &rec.Manifest); err != nil {
-			return ThemeRecord{}, fmt.Errorf("theme: unmarshal manifest: %w", err)
+			return ThemeRecord{}, newCorruptThemeError(rec, fmt.Errorf("unmarshal manifest: %w", err))
 		}
 	}
 	if len(incompatBytes) > 0 && string(incompatBytes) != "null" {
 		var rep contracts.CompatibilityReport
 		if err := json.Unmarshal(incompatBytes, &rep); err != nil {
-			return ThemeRecord{}, fmt.Errorf("theme: unmarshal incompatible_reason: %w", err)
+			return ThemeRecord{}, newCorruptThemeError(rec, fmt.Errorf("unmarshal incompatible_reason: %w", err))
 		}
 		rec.IncompatibleReason = &rep
 	}
 	return rec, nil
+}
+
+// newCorruptThemeError builds a CorruptThemeError that keeps the identifying
+// columns of the row so the caller can still disable it by id.
+func newCorruptThemeError(rec ThemeRecord, cause error) *CorruptThemeError {
+	rec.Manifest = ThemeManifest{}
+	rec.IncompatibleReason = nil
+	return &CorruptThemeError{ThemeID: rec.ID, Record: rec, Err: cause}
 }
 
 func (s *PGStore) checkPool() error {
@@ -102,15 +110,6 @@ func (s *PGStore) checkPool() error {
 		return ErrNilStore
 	}
 	return nil
-}
-
-func normalizeStoredThemeType(raw string) string {
-	switch strings.TrimSpace(raw) {
-	case "", ThemeTypeSkin, ThemeTypeApp, ThemeTypeTheme:
-		return ThemeTypeTheme
-	default:
-		return ThemeTypeTheme
-	}
 }
 
 func computeThemeESMRenderMode(manifest ThemeManifest) string {
@@ -131,10 +130,9 @@ func (s *PGStore) EnsureBuiltinTheme(ctx context.Context, rec ThemeRecord) error
 	}
 	_, err = s.pool.Exec(ctx,
 		`INSERT INTO integration.themes
-		 (id, theme_type, active_version, publisher, manifest, is_builtin, auto_update, install_source, status, incompatible_reason, checked_core_version, was_active_before_incompat, installed_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, true, false, 'builtin', 'running', NULL, '', false, now(), now())
+		 (id, active_version, publisher, manifest, is_builtin, auto_update, install_source, status, incompatible_reason, checked_core_version, was_active_before_incompat, installed_at, updated_at)
+		 VALUES ($1, $2, $3, $4, true, false, 'builtin', 'running', NULL, '', false, now(), now())
 		 ON CONFLICT (id) DO UPDATE SET
-		   theme_type = EXCLUDED.theme_type,
 		   active_version = EXCLUDED.active_version,
 		   publisher = EXCLUDED.publisher,
 		   manifest = EXCLUDED.manifest,
@@ -144,7 +142,7 @@ func (s *PGStore) EnsureBuiltinTheme(ctx context.Context, rec ThemeRecord) error
 		   incompatible_reason = NULL,
 		   was_active_before_incompat = false,
 		   updated_at = now()`,
-		rec.ID, normalizeStoredThemeType(rec.ThemeType), rec.ActiveVersion, rec.Publisher, manifestBytes,
+		rec.ID, rec.ActiveVersion, rec.Publisher, manifestBytes,
 	)
 	return err
 }
@@ -176,19 +174,22 @@ func (s *PGStore) SaveThemePackage(ctx context.Context, pkg ThemePackageRecord, 
 		 (theme_id, version, digest, package_bytes, signature, signature_verified, publisher, manifest, installed_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		 ON CONFLICT (theme_id, version) DO UPDATE SET
-		   digest = EXCLUDED.digest,
-		   package_bytes = EXCLUDED.package_bytes,
-		   signature = EXCLUDED.signature,
-		   signature_verified = EXCLUDED.signature_verified,
-		   publisher = EXCLUDED.publisher,
-		   manifest = EXCLUDED.manifest,
-		   installed_at = EXCLUDED.installed_at
+		   signature = CASE
+		     WHEN EXCLUDED.signature_verified AND NOT integration.theme_packages.signature_verified THEN EXCLUDED.signature
+		     ELSE integration.theme_packages.signature
+		   END,
+		   signature_verified = integration.theme_packages.signature_verified OR EXCLUDED.signature_verified
+		 WHERE integration.theme_packages.digest = EXCLUDED.digest
 		 RETURNING id, theme_id, version, digest, package_bytes, signature, signature_verified, publisher, manifest, installed_at`,
 		pkg.ThemeID, pkg.Version, pkg.Digest, pkg.PackageBytes, pkg.Signature, pkg.SignatureVerified, pkg.Publisher, manifestBytes, installedAt,
 	).Scan(
 		&out.ID, &out.ThemeID, &out.Version, &out.Digest, &out.PackageBytes,
 		&out.Signature, &out.SignatureVerified, &out.Publisher, &outManifestBytes, &out.InstalledAt,
 	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// The conflict target exists with a different digest: published versions are immutable.
+		return ThemePackageRecord{}, fmt.Errorf("%w: %s@%s", ErrPackageVersionConflict, pkg.ThemeID, pkg.Version)
+	}
 	if err != nil {
 		return ThemePackageRecord{}, err
 	}
@@ -209,10 +210,9 @@ func (s *PGStore) SaveThemePackage(ctx context.Context, pkg ThemePackageRecord, 
 	esmRenderMode := computeThemeESMRenderMode(pkg.Manifest)
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO integration.themes
-		 (id, theme_type, active_version, publisher, manifest, is_builtin, auto_update, install_source, status, incompatible_reason, checked_core_version, was_active_before_incompat, esm_authorized, esm_authorized_publisher, esm_render_mode, installed_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, false, $6, $7, 'stopped', NULL, $8, false, false, '', $9, $10, $10)
+		 (id, active_version, publisher, manifest, is_builtin, auto_update, install_source, status, incompatible_reason, checked_core_version, was_active_before_incompat, esm_authorized, esm_authorized_publisher, esm_render_mode, installed_at, updated_at)
+		 VALUES ($1, $2, $3, $4, false, $5, $6, 'stopped', NULL, $7, false, false, '', $8, $9, $9)
 		 ON CONFLICT (id) DO UPDATE SET
-		   theme_type = EXCLUDED.theme_type,
 		   active_version = EXCLUDED.active_version,
 		   publisher = EXCLUDED.publisher,
 		   manifest = EXCLUDED.manifest,
@@ -220,7 +220,7 @@ func (s *PGStore) SaveThemePackage(ctx context.Context, pkg ThemePackageRecord, 
 		   incompatible_reason = NULL,
 		   checked_core_version = EXCLUDED.checked_core_version,
 		   status = CASE
-		     WHEN integration.themes.status = 'disabled_incompatible' THEN 'stopped'
+		     WHEN integration.themes.status IN ('disabled_incompatible', 'disabled_corrupt') THEN 'stopped'
 		     ELSE integration.themes.status
 		   END,
 		   esm_authorized = CASE
@@ -253,7 +253,7 @@ func (s *PGStore) SaveThemePackage(ctx context.Context, pkg ThemePackageRecord, 
 		   END,
 		   esm_render_mode = EXCLUDED.esm_render_mode,
 		   updated_at = EXCLUDED.updated_at`,
-		pkg.ThemeID, normalizeStoredThemeType(pkg.Manifest.ThemeType), pkg.Version, pkg.Publisher, manifestBytes, autoUpdateDefault, installSource, checkedCoreVersion, esmRenderMode, installedAt,
+		pkg.ThemeID, pkg.Version, pkg.Publisher, manifestBytes, autoUpdateDefault, installSource, checkedCoreVersion, esmRenderMode, installedAt,
 	); err != nil {
 		return ThemePackageRecord{}, err
 	}
@@ -393,11 +393,40 @@ func (s *PGStore) ListThemes(ctx context.Context) ([]ThemeRecord, error) {
 	for rows.Next() {
 		rec, err := scanThemeRecord(rows)
 		if err != nil {
+			// A single undecodable row must never fail the whole listing (and with
+			// it core start-up): surface it as a disabled_corrupt record instead.
+			var corrupt *CorruptThemeError
+			if errors.As(err, &corrupt) && corrupt.ThemeID != "" {
+				slog.Default().Error("theme row is corrupt; reporting it as disabled_corrupt",
+					"theme_id", corrupt.ThemeID, "error", corrupt.Err)
+				out = append(out, corrupt.AsRecord())
+				continue
+			}
 			return nil, err
 		}
 		out = append(out, rec)
 	}
 	return out, rows.Err()
+}
+
+// MarkThemeCorrupt persists the disabled_corrupt status for a row whose JSON
+// columns cannot be decoded. It deliberately avoids scanning manifest columns.
+func (s *PGStore) MarkThemeCorrupt(ctx context.Context, themeID, reason string) error {
+	if err := s.checkPool(); err != nil {
+		return err
+	}
+	if IsBuiltinThemeID(themeID) {
+		return nil
+	}
+	_, err := s.pool.Exec(ctx,
+		`UPDATE integration.themes
+		 SET status = $2,
+		     incompatible_reason = jsonb_build_object('corrupt', true, 'reason', $3::text),
+		     esm_authorized = false,
+		     updated_at = now()
+		 WHERE id = $1 AND is_builtin = false`,
+		themeID, StatusDisabledCorrupt, reason)
+	return err
 }
 
 // DeleteTheme removes a non-builtin theme while preserving its platform options for reinstall.
@@ -462,12 +491,12 @@ func (s *PGStore) DeleteThemeWithOptions(ctx context.Context, themeID string, pu
 
 	if _, err := tx.Exec(ctx,
 		`UPDATE integration.appearance_settings
-		 SET theme_id = CASE WHEN theme_id = $1 THEN 'builtin-vellum' ELSE theme_id END,
-		     draft_theme_id = CASE WHEN draft_theme_id = $1 THEN 'builtin-vellum' ELSE draft_theme_id END,
+		 SET theme_id = CASE WHEN theme_id = $1 THEN $2 ELSE theme_id END,
+		     draft_theme_id = CASE WHEN draft_theme_id = $1 THEN $2 ELSE draft_theme_id END,
 		     user_choice_theme_ids = array_remove(user_choice_theme_ids, $1),
 		     updated_at = now()
 		 WHERE theme_id = $1 OR draft_theme_id = $1 OR $1 = ANY(user_choice_theme_ids)`,
-		themeID); err != nil {
+		themeID, BuiltinDefaultID); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM integration.themes WHERE id = $1`, themeID); err != nil {
@@ -532,45 +561,44 @@ func (s *PGStore) RollbackTheme(ctx context.Context, themeID, targetVersion stri
 		 SET active_version = $2,
 		     publisher = $3,
 		     manifest = $4,
-		     theme_type = COALESCE(NULLIF($5, ''), theme_type),
 		     status = CASE
-		       WHEN status = 'disabled_incompatible' THEN 'stopped'
+		       WHEN status IN ('disabled_incompatible', 'disabled_corrupt') THEN 'stopped'
 		       ELSE status
 		     END,
 		     incompatible_reason = NULL,
 		     esm_authorized = CASE
 		       WHEN esm_authorized = true
 		        AND esm_authorized_publisher = $3
-		        AND NOT (COALESCE(esm_render_mode, 'none') = 'none' AND $6 = 'esm')
+		        AND NOT (COALESCE(esm_render_mode, 'none') = 'none' AND $5 = 'esm')
 		       THEN true
 		       ELSE false
 		     END,
 		     esm_authorized_publisher = CASE
 		       WHEN esm_authorized = true
 		        AND esm_authorized_publisher = $3
-		        AND NOT (COALESCE(esm_render_mode, 'none') = 'none' AND $6 = 'esm')
+		        AND NOT (COALESCE(esm_render_mode, 'none') = 'none' AND $5 = 'esm')
 		       THEN esm_authorized_publisher
 		       ELSE ''
 		     END,
 		     esm_authorized_at = CASE
 		       WHEN esm_authorized = true
 		        AND esm_authorized_publisher = $3
-		        AND NOT (COALESCE(esm_render_mode, 'none') = 'none' AND $6 = 'esm')
+		        AND NOT (COALESCE(esm_render_mode, 'none') = 'none' AND $5 = 'esm')
 		       THEN esm_authorized_at
 		       ELSE NULL
 		     END,
 		     esm_authorized_by = CASE
 		       WHEN esm_authorized = true
 		        AND esm_authorized_publisher = $3
-		        AND NOT (COALESCE(esm_render_mode, 'none') = 'none' AND $6 = 'esm')
+		        AND NOT (COALESCE(esm_render_mode, 'none') = 'none' AND $5 = 'esm')
 		       THEN esm_authorized_by
 		       ELSE NULL
 		     END,
-		     esm_render_mode = $6,
+		     esm_render_mode = $5,
 		     updated_at = now()
 		 WHERE id = $1
 		 RETURNING `+themeSelectColumns,
-		themeID, targetVersion, publisher, manifestBytes, normalizeStoredThemeType(manifest.ThemeType), esmRenderMode,
+		themeID, targetVersion, publisher, manifestBytes, esmRenderMode,
 	))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ThemeRecord{}, ErrThemeNotFound

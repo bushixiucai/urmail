@@ -100,19 +100,19 @@ func TestExecuteHookPipelinePriorityAndHeaderMerge(t *testing.T) {
 	registerTestRuntime(t, m, PluginSpec{
 		PluginID: "plugin-b",
 		ApprovedHooks: []ApprovedHookSpec{
-			{Stage: "smtp.inbound@1", Priority: 100, TimeoutMS: 500, FailPolicy: "fail-open", Enabled: true},
+			{Approved: true, Stage: "smtp.inbound@1", Priority: 100, TimeoutMS: 500, FailPolicy: "fail-open", Enabled: true},
 		},
 	})
 	registerTestRuntime(t, m, PluginSpec{
 		PluginID: "plugin-a",
 		ApprovedHooks: []ApprovedHookSpec{
-			{Stage: "smtp.inbound@1", Priority: 100, TimeoutMS: 500, FailPolicy: "fail-open", Enabled: true},
+			{Approved: true, Stage: "smtp.inbound@1", Priority: 100, TimeoutMS: 500, FailPolicy: "fail-open", Enabled: true},
 		},
 	})
 	registerTestRuntime(t, m, PluginSpec{
 		PluginID: "plugin-first",
 		ApprovedHooks: []ApprovedHookSpec{
-			{Stage: "smtp.inbound@1", Priority: 50, TimeoutMS: 500, FailPolicy: "fail-open", Enabled: true},
+			{Approved: true, Stage: "smtp.inbound@1", Priority: 50, TimeoutMS: 500, FailPolicy: "fail-open", Enabled: true},
 		},
 	})
 
@@ -201,13 +201,14 @@ func TestExecuteHookPipelineShortCircuit(t *testing.T) {
 	registerTestRuntime(t, m, PluginSpec{
 		PluginID: "p1",
 		ApprovedHooks: []ApprovedHookSpec{
-			{Stage: "smtp.inbound@1", Priority: 10, TimeoutMS: 500, FailPolicy: "fail-open", Enabled: true},
+			// Terminal actions are only honored for approved security_critical hooks.
+			{Approved: true, Stage: "smtp.inbound@1", Priority: 10, TimeoutMS: 500, FailPolicy: "fail-open", SecurityCritical: true, Enabled: true},
 		},
 	})
 	registerTestRuntime(t, m, PluginSpec{
 		PluginID: "p2",
 		ApprovedHooks: []ApprovedHookSpec{
-			{Stage: "smtp.inbound@1", Priority: 20, TimeoutMS: 500, FailPolicy: "fail-open", Enabled: true},
+			{Approved: true, Stage: "smtp.inbound@1", Priority: 20, TimeoutMS: 500, FailPolicy: "fail-open", Enabled: true},
 		},
 	})
 
@@ -244,15 +245,15 @@ func TestExecuteHookPipelineFailOpenAndFailClosed(t *testing.T) {
 	registerTestRuntime(t, m, PluginSpec{
 		PluginID: "open-broken",
 		ApprovedHooks: []ApprovedHookSpec{
-			{Stage: "smtp.inbound@1", Priority: 10, TimeoutMS: 50, FailPolicy: "fail-open", SecurityCritical: false, Enabled: true},
-			{Stage: "auth.before_login@1", Priority: 10, TimeoutMS: 50, FailPolicy: "fail-open", SecurityCritical: false, Enabled: true},
+			{Approved: true, Stage: "smtp.inbound@1", Priority: 10, TimeoutMS: 50, FailPolicy: "fail-open", SecurityCritical: false, Enabled: true},
+			{Approved: true, Stage: "auth.before_login@1", Priority: 10, TimeoutMS: 50, FailPolicy: "fail-open", SecurityCritical: false, Enabled: true},
 		},
 	})
 	registerTestRuntime(t, m, PluginSpec{
 		PluginID: "closed-critical",
 		ApprovedHooks: []ApprovedHookSpec{
-			{Stage: "smtp.inbound@1", Priority: 20, TimeoutMS: 50, FailPolicy: "fail-closed", SecurityCritical: true, Enabled: true},
-			{Stage: "auth.before_login@1", Priority: 20, TimeoutMS: 50, FailPolicy: "fail-closed", SecurityCritical: true, Enabled: true},
+			{Approved: true, Stage: "smtp.inbound@1", Priority: 20, TimeoutMS: 50, FailPolicy: "fail-closed", SecurityCritical: true, Enabled: true},
+			{Approved: true, Stage: "auth.before_login@1", Priority: 20, TimeoutMS: 50, FailPolicy: "fail-closed", SecurityCritical: true, Enabled: true},
 		},
 	})
 
@@ -302,8 +303,8 @@ func TestExecuteHookPipelineSafeMode(t *testing.T) {
 	registerTestRuntime(t, m, PluginSpec{
 		PluginID: "p1",
 		ApprovedHooks: []ApprovedHookSpec{
-			{Stage: "smtp.inbound@1", Priority: 10, Enabled: true},
-			{Stage: "auth.before_login@1", Priority: 10, Enabled: true},
+			{Approved: true, Stage: "smtp.inbound@1", Priority: 10, Enabled: true},
+			{Approved: true, Stage: "auth.before_login@1", Priority: 10, Enabled: true},
 		},
 	})
 	m.SetHookInvoker(func(_ context.Context, _ *PluginRuntime, _ plugingo.HookRequest, _ time.Duration) (plugingo.HookResponse, error) {
@@ -332,7 +333,7 @@ func TestExecuteHookPipelineDomainScopeFiltering(t *testing.T) {
 		PluginID:    "all-domains",
 		DomainScope: "all",
 		ApprovedHooks: []ApprovedHookSpec{
-			{Stage: "smtp.inbound@1", Priority: 10, Enabled: true},
+			{Approved: true, Stage: "smtp.inbound@1", Priority: 10, Enabled: true},
 		},
 	})
 	registerTestRuntime(t, m, PluginSpec{
@@ -340,7 +341,7 @@ func TestExecuteHookPipelineDomainScopeFiltering(t *testing.T) {
 		DomainScope:    "selected",
 		AllowedDomains: []string{"Allowed.Example"},
 		ApprovedHooks: []ApprovedHookSpec{
-			{Stage: "smtp.inbound@1", Priority: 20, Enabled: true},
+			{Approved: true, Stage: "smtp.inbound@1", Priority: 20, Enabled: true},
 		},
 	})
 
@@ -369,7 +370,7 @@ func TestServerInternalHooksEndpoint(t *testing.T) {
 	registerTestRuntime(t, m, PluginSpec{
 		PluginID: "hdr-plugin",
 		ApprovedHooks: []ApprovedHookSpec{
-			{Stage: "smtp.inbound@1", Priority: 10, Enabled: true},
+			{Approved: true, Stage: "smtp.inbound@1", Priority: 10, Enabled: true},
 		},
 	})
 	m.SetHookInvoker(func(_ context.Context, _ *PluginRuntime, req plugingo.HookRequest, _ time.Duration) (plugingo.HookResponse, error) {
@@ -417,7 +418,7 @@ func TestWasmOnHookAndOnUpgradeEndToEnd(t *testing.T) {
 	defer m.Close(context.Background())
 
 	manifest1 := ManifestV2{
-		SchemaVersion: 3,
+		SchemaVersion: 4,
 		ID:            "wasm-hook",
 		Version:       "1.0.0",
 		Compatibility: &contracts.PluginCompatInput{
@@ -437,7 +438,8 @@ func TestWasmOnHookAndOnUpgradeEndToEnd(t *testing.T) {
 		Enabled:      true,
 		PackageBytes: buildTestURPlug(t, manifest1, wasmBytes, nil),
 		ApprovedHooks: []ApprovedHookSpec{
-			{Stage: "smtp.inbound@1", Priority: 10, TimeoutMS: 200, FailPolicy: "fail-open", Enabled: true},
+			// Terminal actions (reject) are only honored for security_critical hooks (D5).
+			{Approved: true, Stage: "smtp.inbound@1", Priority: 10, TimeoutMS: 200, FailPolicy: "fail-open", Enabled: true, SecurityCritical: true},
 		},
 	}
 	if err := m.LoadOrUpdate(context.Background(), spec1); err != nil {
@@ -502,21 +504,21 @@ func TestExecuteFilterPipelineOrderingFaultIsolationAndRecovery(t *testing.T) {
 		PluginID:    "filter-b",
 		DomainScope: "all",
 		ApprovedBackendHooks: []ApprovedHookSpec{
-			{Stage: "mail.compose.subject", Priority: 10, FailPolicy: "fail-open", Enabled: true},
+			{Approved: true, Stage: "mail.compose.subject", Priority: 10, FailPolicy: "fail-open", Enabled: true},
 		},
 	})
 	registerTestRuntime(t, m, PluginSpec{
 		PluginID:    "filter-a",
 		DomainScope: "all",
 		ApprovedBackendHooks: []ApprovedHookSpec{
-			{Stage: "mail.compose.subject", Priority: 10, FailPolicy: "fail-open", Enabled: true},
+			{Approved: true, Stage: "mail.compose.subject", Priority: 10, FailPolicy: "fail-open", Enabled: true},
 		},
 	})
 	registerTestRuntime(t, m, PluginSpec{
 		PluginID:    "filter-err",
 		DomainScope: "all",
 		ApprovedBackendHooks: []ApprovedHookSpec{
-			{Stage: "mail.compose.subject", Priority: 20, FailPolicy: "fail-open", Enabled: true},
+			{Approved: true, Stage: "mail.compose.subject", Priority: 20, FailPolicy: "fail-open", Enabled: true},
 		},
 	})
 	registerTestRuntime(t, m, PluginSpec{
@@ -524,7 +526,7 @@ func TestExecuteFilterPipelineOrderingFaultIsolationAndRecovery(t *testing.T) {
 		DomainScope:    "selected",
 		AllowedDomains: []string{"other.example"},
 		ApprovedBackendHooks: []ApprovedHookSpec{
-			{Stage: "mail.compose.subject", Priority: 5, FailPolicy: "fail-open", Enabled: true},
+			{Approved: true, Stage: "mail.compose.subject", Priority: 5, FailPolicy: "fail-open", Enabled: true},
 		},
 	})
 
@@ -574,7 +576,7 @@ func TestExecuteFilterPipelineOrderingFaultIsolationAndRecovery(t *testing.T) {
 		PluginID:    "filter-sec",
 		DomainScope: "all",
 		ApprovedBackendHooks: []ApprovedHookSpec{
-			{Stage: "mail.compose.subject", Priority: 30, TimeoutMS: 1200, FailPolicy: "fail-closed", SecurityCritical: true, Enabled: true},
+			{Approved: true, Stage: "mail.compose.subject", Priority: 30, TimeoutMS: 1200, FailPolicy: "fail-closed", SecurityCritical: true, Enabled: true},
 		},
 	})
 	m.SetRecoveryModeChecker(&stubRecoveryChecker{active: true, reason: "maintenance"})
@@ -609,14 +611,14 @@ func TestExecuteHookActionOrderingAndFailClosed(t *testing.T) {
 		PluginID:    "act-open",
 		DomainScope: "all",
 		ApprovedBackendHooks: []ApprovedHookSpec{
-			{Stage: "auth.login.audit", Priority: 1, FailPolicy: "fail-open", Enabled: true},
+			{Approved: true, Stage: "auth.login.audit", Priority: 1, FailPolicy: "fail-open", Enabled: true},
 		},
 	})
 	registerTestRuntime(t, m, PluginSpec{
 		PluginID:    "act-closed",
 		DomainScope: "all",
 		ApprovedBackendHooks: []ApprovedHookSpec{
-			{Stage: "auth.login.audit", Priority: 2, FailPolicy: "fail-closed", SecurityCritical: true, Enabled: true},
+			{Approved: true, Stage: "auth.login.audit", Priority: 2, FailPolicy: "fail-closed", SecurityCritical: true, Enabled: true},
 		},
 	})
 
@@ -646,7 +648,7 @@ func TestInternalFilterAndRenderMetaHookEndpoint(t *testing.T) {
 		PluginID:    "urmail-ai",
 		DomainScope: "all",
 		ApprovedBackendHooks: []ApprovedHookSpec{
-			{Stage: "mail.message.render_meta", Priority: 10, FailPolicy: "fail-open", Enabled: true},
+			{Approved: true, Stage: "mail.message.render_meta", Priority: 10, FailPolicy: "fail-open", Enabled: true},
 		},
 	})
 	m.SetFilterInvoker(func(_ context.Context, _ *PluginRuntime, inv plugingo.HookInvocation, _ time.Duration) (plugingo.FilterResult, error) {

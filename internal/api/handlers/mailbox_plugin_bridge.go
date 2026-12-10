@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -22,6 +23,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/platform/breaker"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
@@ -47,10 +49,64 @@ type PluginResolver interface {
 type MailboxPluginBridgeHandler struct {
 	PlatformPool      *db.Pool
 	PluginHostBaseURL string
-	InternalSecret    string
-	HTTPClient        *http.Client
-	PluginResolver    PluginResolver
-	AccessStore       plugin.WorkspaceAccessStore
+	// InternalSecret authenticates /_internal/call (the plugin RPC proxy). It
+	// must be the plugin-host CONTROL secret; the milter-held HOOK secret is
+	// refused there.
+	InternalSecret string
+	// HookSecret authenticates the hook-pipeline calls (render_meta) with the
+	// plugin-host HOOK secret. Empty falls back to InternalSecret, which only
+	// matters for single-secret embedders (both resolve to the same value).
+	HookSecret     string
+	HTTPClient     *http.Client
+	PluginResolver PluginResolver
+	AccessStore    plugin.WorkspaceAccessStore
+	// Guard protects hook-pipeline calls (render_meta) to the plugin host.
+	// A nil Guard lazily builds a default one.
+	Guard *breaker.HostGuard
+	// RPCBreakers holds one circuit breaker per plugin for /_internal/call so a
+	// crashing plugin cannot cut off RPC for the others. Nil builds a default group.
+	RPCBreakers *breaker.Group
+
+	guardOnce sync.Once
+	guard     *breaker.HostGuard
+	rpcOnce   sync.Once
+	rpc       *breaker.Group
+}
+
+// hookSecret returns the secret presented on hook-pipeline calls.
+func (h *MailboxPluginBridgeHandler) hookSecret() string {
+	if v := strings.TrimSpace(h.HookSecret); v != "" {
+		return v
+	}
+	return strings.TrimSpace(h.InternalSecret)
+}
+
+func (h *MailboxPluginBridgeHandler) hostGuard() *breaker.HostGuard {
+	if h == nil {
+		return nil
+	}
+	h.guardOnce.Do(func() {
+		if h.Guard != nil {
+			h.guard = h.Guard
+			return
+		}
+		h.guard = breaker.NewHostGuard(breaker.Config{})
+	})
+	return h.guard
+}
+
+func (h *MailboxPluginBridgeHandler) rpcBreaker(pluginID string) *breaker.Breaker {
+	if h == nil {
+		return nil
+	}
+	h.rpcOnce.Do(func() {
+		if h.RPCBreakers != nil {
+			h.rpc = h.RPCBreakers
+			return
+		}
+		h.rpc = breaker.NewGroup(breaker.Config{}, 0)
+	})
+	return h.rpc.Get(pluginID)
 }
 
 type pgPluginResolver struct {
@@ -371,7 +427,7 @@ func (h *MailboxPluginBridgeHandler) authorizePluginAccess(c *gin.Context, res P
 				return "", false
 			}
 			activeGrant := matchedGrant != nil && matchedGrant.RevokedAt == nil && matchedGrant.AddedToWorkspace
-			if !activeGrant && !isConsentBootstrapEndpoint(c.Request.Method, subPath) {
+			if !activeGrant && !isConsentBootstrapEndpoint(rec.Manifest.UserSettingsSchema, c.Request.Method, subPath) {
 				pluginName := strings.TrimSpace(rec.Manifest.Name)
 				if pluginName == "" {
 					pluginName = rec.ID
@@ -395,19 +451,51 @@ func (h *MailboxPluginBridgeHandler) authorizePluginAccess(c *gin.Context, res P
 	return domainName, true
 }
 
-func isConsentBootstrapEndpoint(method, subPath string) bool {
-	p := strings.TrimRight(strings.TrimSpace(subPath), "/")
-	if p == "" {
-		p = "/"
-	}
-	switch strings.ToUpper(strings.TrimSpace(method)) {
-	case http.MethodGet:
-		return p == "/consent" || p == "/status" || p == "/target" || p == "/models"
-	case http.MethodPost:
-		return p == "/consent"
-	default:
+// isConsentBootstrapEndpoint reports whether the plugin itself declared
+// (method, subPath) as callable before the mailbox has granted consent. The
+// core hard-codes no plugin RPC names: a plugin opts in through its manifest
+// user_settings_schema, and everything undeclared requires consent.
+//
+//	"x-status-endpoint": "/status"            // read-only status, GET
+//	"x-consent-bootstrap": [                  // any other pre-consent RPCs
+//	  {"method": "POST", "path": "/consent"}
+//	]
+func isConsentBootstrapEndpoint(userSettingsSchema json.RawMessage, method, subPath string) bool {
+	if len(bytes.TrimSpace(userSettingsSchema)) == 0 {
 		return false
 	}
+	var schema struct {
+		StatusEndpoint   string `json:"x-status-endpoint"`
+		ConsentBootstrap []struct {
+			Method string `json:"method"`
+			Path   string `json:"path"`
+		} `json:"x-consent-bootstrap"`
+	}
+	if err := json.Unmarshal(userSettingsSchema, &schema); err != nil {
+		return false
+	}
+	method = strings.ToUpper(strings.TrimSpace(method))
+	p := normalizeBridgeRPCPath(subPath)
+	if method == http.MethodGet && schema.StatusEndpoint != "" && p == normalizeBridgeRPCPath(schema.StatusEndpoint) {
+		return true
+	}
+	for _, e := range schema.ConsentBootstrap {
+		if strings.ToUpper(strings.TrimSpace(e.Method)) == method && p == normalizeBridgeRPCPath(e.Path) {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeBridgeRPCPath(p string) string {
+	p = strings.TrimRight(strings.TrimSpace(p), "/")
+	if p == "" {
+		return "/"
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return p
 }
 
 func (h *MailboxPluginBridgeHandler) forwardToPlugin(c *gin.Context, pluginID string, tenantID, mailboxID int64, domainName, mailboxAddress, subPath string) {
@@ -486,8 +574,17 @@ func (h *MailboxPluginBridgeHandler) forwardToPlugin(c *gin.Context, pluginID st
 		httpReq.Header.Set("X-Urmail-Internal-Secret", h.InternalSecret)
 	}
 
+	// Per-plugin circuit breaker: after repeated transport/5xx failures stop
+	// waiting on the host for this plugin and answer immediately.
+	brk := h.rpcBreaker(pluginID)
+	if !brk.Allow() {
+		authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
+		return
+	}
+
 	resp, err := h.httpClient().Do(httpReq)
 	if err != nil {
+		reportHostOutcome(brk, err)
 		authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
 		return
 	}
@@ -495,17 +592,24 @@ func (h *MailboxPluginBridgeHandler) forwardToPlugin(c *gin.Context, pluginID st
 
 	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, maxBridgeResponseBodyBytes))
 	if err != nil {
+		reportHostOutcome(brk, err)
 		authError(c, http.StatusBadGateway, "PLUGIN_HOST_UNAVAILABLE")
 		return
 	}
 	if resp.StatusCode == http.StatusNotFound {
+		// An unknown plugin says nothing about host health.
+		brk.Forget()
 		authError(c, http.StatusNotFound, "PLUGIN_NOT_FOUND")
 		return
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// Only 5xx counts against the plugin's breaker; a 4xx (bad request,
+		// payload too large, ...) must not let a caller trip it.
+		brk.ReportStatus(resp.StatusCode)
 		authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
 		return
 	}
+	brk.Success()
 
 	var pluginResp plugingo.HTTPResponse
 	if err := json.Unmarshal(rawResp, &pluginResp); err != nil {
@@ -723,6 +827,13 @@ func (h *MailboxPluginBridgeHandler) HandleRenderMeta(c *gin.Context) {
 	if len(visiblePluginIDs) > 0 {
 		meta["visible_plugin_ids"] = visiblePluginIDs
 	}
+	// render_meta is a filter-mode hook: the plugin host runs the filters
+	// starting from this value and merges the result into its response.
+	meta["filter_initial"] = map[string]any{
+		"badges":  []any{},
+		"banners": []any{},
+		"tags":    []string{},
+	}
 
 	var headers [][2]string
 	if fromAddr != "" {
@@ -749,40 +860,55 @@ func (h *MailboxPluginBridgeHandler) HandleRenderMeta(c *gin.Context) {
 		return
 	}
 
+	// render_meta is purely decorative: every failure (including an open
+	// circuit breaker) degrades to empty badges/banners without waiting.
+	guard := h.hostGuard()
+	brk := guard.BreakerFor(renderMetaStage)
+	if !brk.Allow() {
+		emptyResp()
+		return
+	}
+
 	targetURL := h.pluginHostBaseURL() + "/_internal/hooks/" + renderMetaStage
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
 	if err != nil {
+		brk.Forget()
 		emptyResp()
 		return
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	if h.InternalSecret != "" {
-		httpReq.Header.Set("X-Internal-Secret", h.InternalSecret)
-		httpReq.Header.Set("X-Urmail-Internal-Secret", h.InternalSecret)
+	if hookSecret := h.hookSecret(); hookSecret != "" {
+		httpReq.Header.Set("X-Internal-Secret", hookSecret)
+		httpReq.Header.Set("X-Urmail-Internal-Secret", hookSecret)
 	}
 
 	client := h.httpClient()
 	resp, err := client.Do(httpReq) //nolint:gosec // G704: targetURL is operator-configured PluginHostBaseURL.
 	if err != nil {
+		reportHostOutcome(brk, err)
 		emptyResp()
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		brk.ReportStatus(resp.StatusCode)
 		emptyResp()
 		return
 	}
 	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, maxRenderMetaRespSize))
 	if err != nil {
+		reportHostOutcome(brk, err)
 		emptyResp()
 		return
 	}
 	var hookResp renderMetaHookResponse
 	if err := json.Unmarshal(rawResp, &hookResp); err != nil {
+		brk.Failure()
 		emptyResp()
 		return
 	}
+	brk.Success()
 
 	badges := hookResp.Badges
 	if badges == nil {

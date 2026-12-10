@@ -84,9 +84,8 @@ func (s *stubMailboxSelfSettingsStore) SenderIdentityAllowed(_ context.Context, 
 func buildTestAppThemeArchive(t *testing.T, id, publisher string, priv ed25519.PrivateKey) []byte {
 	t.Helper()
 	manifest := theme.ThemeManifest{
-		SchemaVersion: 1,
+		SchemaVersion: 2,
 		Kind:          "theme",
-		ThemeType:     theme.ThemeTypeTheme,
 		ID:            id,
 		Name:          "App " + id,
 		Version:       "1.0.0",
@@ -101,7 +100,7 @@ func buildTestAppThemeArchive(t *testing.T, id, publisher string, priv ed25519.P
 		Manifest:   manifest,
 		TokensJSON: []byte(`{"light":{"--um-ground":"#123456"},"dark":{}}`),
 		DistFiles: map[string][]byte{
-			"theme.css": []byte(`:root { --um-ground: #123456; }`),
+			"theme.css": []byte(`[data-urmail-skin="active"] { --um-ground: #123456; }`),
 		},
 	}, priv)
 	if err != nil {
@@ -132,8 +131,8 @@ func setupAppearancePrefsTestEnv(t *testing.T) (
 		PublicKeyB64: pubB64,
 	}
 	tSvc := theme.NewService(tStore)
-	if err := tSvc.EnsureBuiltinVellum(context.Background()); err != nil {
-		t.Fatalf("EnsureBuiltinVellum: %v", err)
+	if err := tSvc.EnsureBuiltinDefault(context.Background()); err != nil {
+		t.Fatalf("EnsureBuiltinDefault: %v", err)
 	}
 
 	oceanArchive := buildTestSkinArchive(t, "ocean-skin", "acme", map[string]string{

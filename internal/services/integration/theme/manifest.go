@@ -1,4 +1,4 @@
-// Package theme implements the urMail Webmail theme manifest parser,
+// Package theme implements the urMail Theme Manifest v2 parser (the only supported schema),
 // .urtheme package verification, compatibility evaluation, and theme lifecycle service.
 package theme
 
@@ -10,20 +10,19 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 )
 
-// Built-in theme ID, theme types, assignment scopes, and runtime status constants.
+// SupportedSchemaVersion is the only theme manifest schema_version accepted by
+// ParseThemeManifest. Schema version 1 was removed (decision D-10).
+const SupportedSchemaVersion = 2
+
+// Built-in theme ID, assignment scopes, and runtime status constants.
 const (
 	BuiltinDefaultID = "builtin-default"
-	// BuiltinVellumID is kept as an alias for BuiltinDefaultID for callers/tests.
-	BuiltinVellumID = BuiltinDefaultID
-
-	ThemeTypeTheme = "theme"
-	ThemeTypeSkin  = "skin"
-	ThemeTypeApp   = "app"
 
 	ScopePlatform = "platform"
 	ScopeDomain   = "domain"
@@ -31,6 +30,9 @@ const (
 	StatusStopped              = "stopped"
 	StatusRunning              = "running"
 	StatusDisabledIncompatible = "disabled_incompatible"
+	// StatusDisabledCorrupt marks a stored theme row whose manifest or
+	// compatibility JSON can no longer be decoded. Such rows are never delivered.
+	StatusDisabledCorrupt = "disabled_corrupt"
 )
 
 // Theme manifest validation sentinel errors and patterns.
@@ -50,6 +52,9 @@ type ThemeCompatibilityManifest struct { //nolint:revive // public API type name
 	CoreSDK       string `json:"core_sdk,omitempty"`
 	UrmailVersion string `json:"urmail_version,omitempty"`
 	TestedUpTo    string `json:"tested_up_to,omitempty"`
+	// UIContract is the minimum core UI contract version (data-um-* / --um-*
+	// surface) the theme was built against. Zero means undeclared (== 1).
+	UIContract int `json:"ui_contract,omitempty"`
 }
 
 // ThemeFrontendManifest declares the frontend entry module for a v2 theme.
@@ -88,44 +93,35 @@ type ThemeTokenBinding struct { //nolint:revive // public API type name specifie
 	Unit   string `json:"unit,omitempty"`
 }
 
-// LocalizedMeta declares locale-specific metadata overrides for a theme manifest.
-type LocalizedMeta struct {
-	Name        string `json:"name,omitempty"`
-	Description string `json:"description,omitempty"`
-	Readme      string `json:"readme,omitempty"`
-}
-
-// ThemeManifest describes a urMail Theme Manifest v1 or v2 payload.
+// ThemeManifest describes a urMail Theme Manifest v2 payload.
 type ThemeManifest struct { //nolint:revive // public API type name specified by theme contract
-	SchemaVersion         int                          `json:"schema_version"`
-	Kind                  string                       `json:"kind"`
-	ThemeType             string                       `json:"theme_type"`
-	ID                    string                       `json:"id"`
-	Name                  string                       `json:"name,omitempty"`
-	Version               string                       `json:"version"`
-	Publisher             string                       `json:"publisher,omitempty"`
-	Description           string                       `json:"description,omitempty"`
-	I18n                  map[string]LocalizedMeta     `json:"i18n,omitempty"`
-	I18nConfig            *ThemeI18nManifest           `json:"-"`
-	License               string                       `json:"license,omitempty"`
-	Compatibility         *ThemeCompatibilityManifest  `json:"compatibility,omitempty"`
-	Entry                 string                       `json:"entry,omitempty"`
-	Frontend              *ThemeFrontendManifest       `json:"frontend,omitempty"`
-	Regions               []ThemeRegionManifest        `json:"regions,omitempty"`
-	Stylesheets           []string                     `json:"stylesheets,omitempty"`
-	SupportedUISlots      []string                     `json:"supported_ui_slots,omitempty"`
-	SupportedCapabilities []string                     `json:"supported_capabilities,omitempty"`
-	CSPConnectSrc         []string                     `json:"csp_connect_src,omitempty"`
-	ConfigSchema          json.RawMessage              `json:"config_schema,omitempty"`
-	DefaultOptions        map[string]any               `json:"default_options,omitempty"`
-	StyleVariations       []ThemeStyleVariation        `json:"style_variations,omitempty"`
-	TokenBindings         map[string]ThemeTokenBinding `json:"token_bindings,omitempty"`
+	SchemaVersion   int                          `json:"schema_version"`
+	Kind            string                       `json:"kind"`
+	ID              string                       `json:"id"`
+	Name            string                       `json:"name,omitempty"`
+	Version         string                       `json:"version"`
+	Publisher       string                       `json:"publisher,omitempty"`
+	Description     string                       `json:"description,omitempty"`
+	I18nConfig      *ThemeI18nManifest           `json:"-"`
+	License         string                       `json:"license,omitempty"`
+	Compatibility   *ThemeCompatibilityManifest  `json:"compatibility,omitempty"`
+	Frontend        *ThemeFrontendManifest       `json:"frontend,omitempty"`
+	Regions         []ThemeRegionManifest        `json:"regions,omitempty"`
+	Stylesheets     []string                     `json:"stylesheets,omitempty"`
+	CSPConnectSrc   []string                     `json:"csp_connect_src,omitempty"`
+	ConfigSchema    json.RawMessage              `json:"config_schema,omitempty"`
+	DefaultOptions  map[string]any               `json:"default_options,omitempty"`
+	StyleVariations []ThemeStyleVariation        `json:"style_variations,omitempty"`
+	TokenBindings   map[string]ThemeTokenBinding `json:"token_bindings,omitempty"`
 }
 
 type themeManifestFields ThemeManifest
 
-// UnmarshalJSON decodes ThemeManifest while supporting both legacy localized-meta maps
-// and v2 ThemeI18nManifest objects under the "i18n" key.
+// UnmarshalJSON decodes a stored ThemeManifest (for example a row of integration.themes).
+// It is deliberately lenient: keys left over from removed contracts are ignored and
+// an unrecognised "i18n" shape is dropped, so a stored legacy row can still be loaded
+// and reported incompatible. Input from outside the core must go through
+// ParseThemeManifest.
 func (m *ThemeManifest) UnmarshalJSON(data []byte) error {
 	var rawDec struct {
 		themeManifestFields
@@ -135,10 +131,13 @@ func (m *ThemeManifest) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*m = ThemeManifest(rawDec.themeManifestFields)
-	return decodeThemeI18n(m, rawDec.RawI18n)
+	if cfg, err := decodeThemeI18n(rawDec.RawI18n); err == nil {
+		m.I18nConfig = cfg
+	}
+	return nil
 }
 
-// MarshalJSON encodes ThemeManifest while preserving v2 I18nConfig under the "i18n" key.
+// MarshalJSON encodes ThemeManifest while preserving I18nConfig under the "i18n" key.
 func (m ThemeManifest) MarshalJSON() ([]byte, error) {
 	if m.I18nConfig != nil {
 		return json.Marshal(struct {
@@ -152,10 +151,63 @@ func (m ThemeManifest) MarshalJSON() ([]byte, error) {
 	return json.Marshal(themeManifestFields(m))
 }
 
-// ParseThemeManifest decodes and strictly validates a Theme Manifest v1 manifest.json payload.
+// removedThemeManifestKeys lists top-level manifest keys of removed contracts and
+// the hint reported when a manifest still declares one.
+var removedThemeManifestKeys = map[string]string{
+	"theme_type":             "theme types (skin/app) were removed; every theme is a complete theme, omit frontend.entry for a CSS-only theme",
+	"entry":                  "the top-level app entry was removed; use frontend.entry",
+	"supported_ui_slots":     "UI slots were removed; declare regions[] and register region items from frontend.entry",
+	"supported_capabilities": "capabilities declarations were removed from themes",
+}
+
+// checkRemovedKeys rejects removed top-level keys with an actionable message.
+func checkRemovedKeys(raw []byte, removed map[string]string, what string) error {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return nil // reported by the strict decoder
+	}
+	keys := make([]string, 0, len(removed))
+	for k := range removed {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if _, ok := top[k]; ok {
+			return fmt.Errorf("%w: %s field %q was removed: %s", ErrInvalidManifest, what, k, removed[k])
+		}
+	}
+	return nil
+}
+
+// checkSchemaVersion rejects every manifest whose schema_version is not 2 before
+// the strict decode so an old theme gets one actionable upgrade message.
+func checkSchemaVersion(raw []byte) error {
+	var probe struct {
+		SchemaVersion *int `json:"schema_version"`
+	}
+	_ = json.Unmarshal(raw, &probe) // a decode error is reported by the strict decoder
+	switch {
+	case probe.SchemaVersion == nil:
+		return fmt.Errorf("%w: schema_version is required and must be %d (Theme Manifest v1 is no longer supported); upgrade the theme to Theme Manifest v2 (compatibility.core_sdk, regions, frontend.entry; see sdk/DEVELOPER_GUIDE.md)",
+			ErrInvalidManifest, SupportedSchemaVersion)
+	case *probe.SchemaVersion != SupportedSchemaVersion:
+		return fmt.Errorf("%w: schema_version %d is no longer supported, only %d is accepted; upgrade the theme to Theme Manifest v2 (compatibility.core_sdk, regions, frontend.entry; see sdk/DEVELOPER_GUIDE.md)",
+			ErrInvalidManifest, *probe.SchemaVersion, SupportedSchemaVersion)
+	}
+	return nil
+}
+
+// ParseThemeManifest decodes and strictly validates a Theme Manifest v2 manifest.json
+// payload. Only schema_version 2 is accepted; unknown fields are rejected.
 func ParseThemeManifest(raw []byte) (ThemeManifest, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return ThemeManifest{}, fmt.Errorf("%w: empty manifest", ErrInvalidManifest)
+	}
+	if err := checkSchemaVersion(raw); err != nil {
+		return ThemeManifest{}, err
+	}
+	if err := checkRemovedKeys(raw, removedThemeManifestKeys, "theme manifest"); err != nil {
+		return ThemeManifest{}, err
 	}
 
 	type themeManifestDecode struct {
@@ -174,19 +226,13 @@ func ParseThemeManifest(raw []byte) (ThemeManifest, error) {
 	}
 	m := ThemeManifest(rawDec.themeManifestFields)
 
-	if m.SchemaVersion != 1 && m.SchemaVersion != 2 {
-		return ThemeManifest{}, fmt.Errorf("%w: schema_version must be 1 or 2, got %d", ErrInvalidManifest, m.SchemaVersion)
-	}
-	if err := decodeThemeI18n(&m, rawDec.RawI18n); err != nil {
+	cfg, err := decodeThemeI18n(rawDec.RawI18n)
+	if err != nil {
 		return ThemeManifest{}, err
 	}
+	m.I18nConfig = cfg
 	if m.Kind != "theme" {
 		return ThemeManifest{}, fmt.Errorf("%w: kind must be \"theme\", got %q", ErrInvalidManifest, m.Kind)
-	}
-	if m.ThemeType == "" || m.ThemeType == ThemeTypeSkin {
-		m.ThemeType = ThemeTypeTheme
-	} else if m.ThemeType != ThemeTypeTheme {
-		return ThemeManifest{}, fmt.Errorf("%w: theme_type must be %q, got %q", ErrInvalidManifest, ThemeTypeTheme, m.ThemeType)
 	}
 	if !themeIDPattern.MatchString(m.ID) {
 		return ThemeManifest{}, fmt.Errorf("%w: id %q must be a lowercase slug (2-49 chars, [a-z0-9-])", ErrInvalidManifest, m.ID)
@@ -204,10 +250,7 @@ func ParseThemeManifest(raw []byte) (ThemeManifest, error) {
 	if err := validateThemeCompatibility(&m); err != nil {
 		return ThemeManifest{}, err
 	}
-	if err := validateThemeEntry(&m); err != nil {
-		return ThemeManifest{}, err
-	}
-	if err := validateThemeV2Fields(&m); err != nil {
+	if err := validateThemeFields(&m); err != nil {
 		return ThemeManifest{}, err
 	}
 	if err := validateThemeStylesheets(&m); err != nil {
@@ -250,7 +293,7 @@ func validateThemeCompatibility(m *ThemeManifest) error {
 	}
 	hasWebmailAPI := strings.TrimSpace(m.Compatibility.WebmailAPI) != ""
 	hasCoreSDK := strings.TrimSpace(m.Compatibility.CoreSDK) != ""
-	if m.SchemaVersion == 1 || hasWebmailAPI || !hasCoreSDK {
+	if hasWebmailAPI || !hasCoreSDK {
 		if err := contracts.ValidateRange(m.Compatibility.WebmailAPI); err != nil {
 			return fmt.Errorf("%w: compatibility.webmail_api %q: %w", ErrInvalidManifest, m.Compatibility.WebmailAPI, err)
 		}
@@ -275,44 +318,32 @@ func validateThemeCompatibility(m *ThemeManifest) error {
 			return fmt.Errorf("%w: compatibility.tested_up_to %q: %w", ErrInvalidManifest, m.Compatibility.TestedUpTo, err)
 		}
 	}
+	if err := contracts.ValidateUIContract(m.Compatibility.UIContract); err != nil {
+		return fmt.Errorf("%w: compatibility.ui_contract: %w", ErrInvalidManifest, err)
+	}
 	return nil
 }
 
-func decodeThemeI18n(m *ThemeManifest, raw json.RawMessage) error {
+// decodeThemeI18n decodes the manifest "i18n" key, which must be an object
+// {"textdomain": "...", "locales_dir": "..."}. Absent or null yields (nil, nil).
+func decodeThemeI18n(raw json.RawMessage) (*ThemeI18nManifest, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil
+		return nil, nil
 	}
-	if m.SchemaVersion >= 2 {
-		var cfg ThemeI18nManifest
-		dec := json.NewDecoder(bytes.NewReader(trimmed))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&cfg); err == nil && (cfg.Textdomain != "" || cfg.LocalesDir != "") {
-			m.I18nConfig = &cfg
-			return nil
-		}
-	}
-	var localized map[string]LocalizedMeta
+	var cfg ThemeI18nManifest
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&localized); err != nil {
-		return fmt.Errorf("%w: i18n: %w", ErrInvalidManifest, err)
+	if err := dec.Decode(&cfg); err != nil {
+		return nil, fmt.Errorf("%w: i18n must be an object {textdomain, locales_dir}: %w", ErrInvalidManifest, err)
 	}
-	m.I18n = localized
-	return nil
+	if strings.TrimSpace(cfg.Textdomain) == "" {
+		return nil, fmt.Errorf("%w: i18n.textdomain is required", ErrInvalidManifest)
+	}
+	return &cfg, nil
 }
 
-func validateThemeV2Fields(m *ThemeManifest) error {
-	if m.SchemaVersion < 2 {
-		if m.Frontend != nil {
-			return fmt.Errorf("%w: frontend is only supported in schema_version 2", ErrInvalidManifest)
-		}
-		if len(m.Regions) > 0 {
-			return fmt.Errorf("%w: regions is only supported in schema_version 2", ErrInvalidManifest)
-		}
-		return nil
-	}
-
+func validateThemeFields(m *ThemeManifest) error {
 	if m.Frontend != nil && strings.TrimSpace(m.Frontend.Entry) != "" {
 		cleaned, err := sanitizeArchiveRelPath(strings.TrimSpace(m.Frontend.Entry))
 		if err != nil {
@@ -349,19 +380,6 @@ func validateThemeV2Fields(m *ThemeManifest) error {
 			m.I18nConfig.LocalesDir = cleaned
 		}
 	}
-	return nil
-}
-
-func validateThemeEntry(m *ThemeManifest) error {
-	entry := strings.TrimSpace(m.Entry)
-	if entry == "" {
-		return nil
-	}
-	cleaned, err := sanitizeArchiveRelPath(entry)
-	if err != nil {
-		return fmt.Errorf("%w: invalid entry %q: %w", ErrInvalidManifest, m.Entry, err)
-	}
-	m.Entry = cleaned
 	return nil
 }
 
@@ -411,7 +429,9 @@ func normalizeCSPConnectOrigin(raw string) (string, error) {
 // EffectiveCompatibility converts a ThemeManifest into contracts.ThemeCompatInput.
 func (m ThemeManifest) EffectiveCompatibility() contracts.ThemeCompatInput {
 	var webmailAPI, themeSDK, coreSDK, urmailVer, testedUpTo string
+	var uiContract int
 	if m.Compatibility != nil {
+		uiContract = m.Compatibility.UIContract
 		webmailAPI = m.Compatibility.WebmailAPI
 		themeSDK = m.Compatibility.ThemeSDK
 		coreSDK = m.Compatibility.CoreSDK
@@ -422,12 +442,12 @@ func (m ThemeManifest) EffectiveCompatibility() contracts.ThemeCompatInput {
 		urmailVer = "*"
 	}
 	return contracts.ThemeCompatInput{
-		ThemeType:     m.ThemeType,
 		WebmailAPI:    webmailAPI,
 		ThemeSDK:      themeSDK,
 		CoreSDK:       coreSDK,
 		UrmailVersion: urmailVer,
 		TestedUpTo:    testedUpTo,
+		UIContract:    uiContract,
 	}
 }
 

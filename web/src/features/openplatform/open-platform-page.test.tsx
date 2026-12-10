@@ -117,17 +117,6 @@ describe("PluginsSection (Generic WASM Plugins UI)", () => {
             kind: "primary",
           },
         ],
-        ui_slots: [
-          {
-            id: "acme-settings",
-            slot: "console.plugin.settings@1",
-            title: "Acme Custom Settings",
-            action: {
-              type: "open_iframe_panel",
-              entry: "ui/settings.html",
-            },
-          },
-        ],
         config_schema: {
           type: "object",
           properties: {
@@ -294,7 +283,6 @@ describe("PluginsSection (Generic WASM Plugins UI)", () => {
     });
 
     // Open generic Configure dialog
-    expect(screen.queryByTestId("plugin-iframe-acme-notifier")).toBeNull();
     const configureButtons = screen.getAllByText(
       "page.open_platform.plugins.configure",
     );
@@ -306,15 +294,7 @@ describe("PluginsSection (Generic WASM Plugins UI)", () => {
       ).toBeTruthy();
     });
     expect(screen.getByLabelText("Endpoint URL")).toBeTruthy();
-    const settingsIframe = screen.getByTestId(
-      "plugin-iframe-acme-notifier",
-    ) as HTMLIFrameElement;
-    expect(settingsIframe.getAttribute("src")).toBe(
-      "/_plugin-ui/acme-notifier/ui/settings.html",
-    );
-    expect(settingsIframe.getAttribute("sandbox")).toBe(
-      "allow-scripts allow-forms",
-    );
+    expect(screen.queryByTestId("plugin-iframe-acme-notifier")).toBeNull();
     fireEvent.click(screen.getByText("action.cancel"));
 
     // Open Versions & Rollback dialog

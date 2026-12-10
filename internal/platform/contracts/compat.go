@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -33,53 +34,90 @@ type HookCompatSpec struct {
 	SecurityCritical bool   `json:"security_critical,omitempty"`
 }
 
+// BackendHookSpec describes a plugin backend_hooks[] registration (a filter or
+// action bound to a named core hook) for compatibility and permission-diff
+// evaluation. Identity is (Type, Hook, Priority): moving a hook earlier in the
+// chain is a new registration.
+type BackendHookSpec struct {
+	Hook             string `json:"hook"`
+	Type             string `json:"type"` // "filter" | "action"
+	Priority         int    `json:"priority,omitempty"`
+	TimeoutMS        int    `json:"timeout_ms,omitempty"`
+	FailPolicy       string `json:"fail_policy,omitempty"`
+	SecurityCritical bool   `json:"security_critical,omitempty"`
+}
+
+// Key returns the stable identity string used when reporting a backend hook in
+// PermissionDiff.ElevatedHooks.
+func (b BackendHookSpec) Key() string {
+	return fmt.Sprintf("backend:%s:%s#p%d", b.Type, b.Hook, b.Priority)
+}
+
 // PluginCompatInput holds the contract requirements declared by a plugin manifest.
+// A v4 plugin must declare CoreSDK; HostABI and HostAPI are checked when declared.
 type PluginCompatInput struct {
-	HostABI          string           `json:"host_abi,omitempty"`
-	HostAPI          string           `json:"host_api,omitempty"`
-	CoreSDK          string           `json:"core_sdk,omitempty"`
-	UrmailVersion    string           `json:"urmail_version"`
-	TestedUpTo       string           `json:"tested_up_to,omitempty"`
-	Hooks            []HookCompatSpec `json:"hooks,omitempty"`
-	Provides         []string         `json:"provides,omitempty"`
-	Events           []string         `json:"events,omitempty"`
-	HostCapabilities []string         `json:"host_capabilities,omitempty"`
-	UISlots          []string         `json:"ui_slots,omitempty"`
-	Regions          []string         `json:"regions,omitempty"`
+	HostABI       string `json:"host_abi,omitempty"`
+	HostAPI       string `json:"host_api,omitempty"`
+	CoreSDK       string `json:"core_sdk,omitempty"`
+	UrmailVersion string `json:"urmail_version"`
+	TestedUpTo    string `json:"tested_up_to,omitempty"`
+	// UIContract is the minimum core UI contract version the plugin frontend
+	// requires (compatibility.ui_contract). Zero means undeclared (== 1).
+	UIContract       int               `json:"ui_contract,omitempty"`
+	Hooks            []HookCompatSpec  `json:"hooks,omitempty"`
+	BackendHooks     []BackendHookSpec `json:"backend_hooks,omitempty"`
+	Provides         []string          `json:"provides,omitempty"`
+	Events           []string          `json:"events,omitempty"`
+	HostCapabilities []string          `json:"host_capabilities,omitempty"`
 }
 
 // ThemeCompatInput holds the contract requirements declared by a theme manifest.
 type ThemeCompatInput struct {
-	ThemeType     string   `json:"theme_type"`
 	WebmailAPI    string   `json:"webmail_api,omitempty"`
 	ThemeSDK      string   `json:"theme_sdk,omitempty"`
 	CoreSDK       string   `json:"core_sdk,omitempty"`
 	UrmailVersion string   `json:"urmail_version"`
 	TestedUpTo    string   `json:"tested_up_to,omitempty"`
 	Regions       []string `json:"regions,omitempty"`
+	// UIContract is the minimum UI contract version the theme requires
+	// (compatibility.ui_contract). Zero means undeclared and is treated as 1.
+	UIContract int `json:"ui_contract,omitempty"`
 }
 
 // EvaluatePlugin checks whether a plugin's declared requirements are satisfied by core.
+//
+// core_sdk is mandatory: a plugin that does not declare it is incompatible (there
+// is no legacy fallback to host_abi/host_api only). host_abi and host_api are
+// checked whenever they are declared.
 func EvaluatePlugin(core CoreContracts, in PluginCompatInput) CompatibilityReport {
 	var failed []FailedContract
 
-	hasCoreSDK := strings.TrimSpace(in.CoreSDK) != ""
-	if hasCoreSDK {
+	if strings.TrimSpace(in.CoreSDK) == "" {
+		failed = append(failed, FailedContract{
+			Kind:     "core_sdk",
+			ID:       "core_sdk",
+			Required: "compatibility.core_sdk must be declared",
+			Actual:   core.CoreSDK,
+		})
+	} else {
 		checkVersionConstraint(&failed, "core_sdk", "core_sdk", in.CoreSDK, core.CoreSDK)
 	}
-	if !hasCoreSDK || strings.TrimSpace(in.HostABI) != "" {
+	if strings.TrimSpace(in.HostABI) != "" {
 		checkVersionConstraint(&failed, "host_abi", "plugin_host_abi", in.HostABI, core.PluginHostABI)
 	}
-	if !hasCoreSDK || strings.TrimSpace(in.HostAPI) != "" {
+	if strings.TrimSpace(in.HostAPI) != "" {
 		checkVersionConstraint(&failed, "host_api", "plugin_host_api", in.HostAPI, core.PluginHostAPI)
 	}
 	checkVersionConstraint(&failed, "urmail_version", "urmail_version", in.UrmailVersion, core.UrmailVersion)
+	checkUIContract(&failed, in.UIContract)
 
 	hookIDs := make([]string, 0, len(in.Hooks))
 	for _, h := range in.Hooks {
 		hookIDs = append(hookIDs, h.Stage)
 	}
 	checkContractRefs(&failed, "hook", core.Hooks, hookIDs)
+	checkBackendHookRefs(&failed, core.Hooks, in.BackendHooks)
+	checkContractRefs(&failed, "capability", core.Capabilities, in.Provides)
 	checkContractRefs(&failed, "event", core.Events, in.Events)
 	checkContractRefs(&failed, "host_capability", core.HostCapabilities, in.HostCapabilities)
 
@@ -89,6 +127,40 @@ func EvaluatePlugin(core CoreContracts, in PluginCompatInput) CompatibilityRepor
 		FailedContracts: failed,
 		CheckedCoreVer:  core.UrmailVersion,
 		CheckedAt:       time.Now().UTC(),
+	}
+}
+
+func checkUIContract(failed *[]FailedContract, declared int) {
+	if err := EvaluateUIContract(declared); err != nil {
+		*failed = append(*failed, FailedContract{
+			Kind:     "ui_contract",
+			ID:       "ui_contract",
+			Required: fmt.Sprintf(">=%d", NormalizeUIContract(declared)),
+			Actual:   fmt.Sprintf("%d", CurrentUIContract),
+		})
+	}
+}
+
+// checkBackendHookRefs verifies that every backend_hooks[] entry binds to a
+// registered, non-removed hook whose dispatch mode matches the declared type.
+// Stage-mode hooks must be declared through hooks[].stage instead.
+func checkBackendHookRefs(failed *[]FailedContract, registry map[string]ContractEntry, hooks []BackendHookSpec) {
+	for _, bh := range hooks {
+		id := BackendHookContractID(bh.Hook)
+		entry, exists := registry[id]
+		switch {
+		case !exists:
+			*failed = append(*failed, FailedContract{Kind: "hook", ID: id, Required: id, Actual: "missing"})
+		case entry.State == StateRemoved:
+			*failed = append(*failed, FailedContract{Kind: "hook", ID: id, Required: id, Actual: StateRemoved})
+		case entry.Mode != bh.Type:
+			*failed = append(*failed, FailedContract{
+				Kind:     "hook",
+				ID:       id,
+				Required: "backend_hooks type " + bh.Type,
+				Actual:   "mode " + entry.Mode,
+			})
+		}
 	}
 }
 
@@ -108,6 +180,7 @@ func EvaluateTheme(core CoreContracts, in ThemeCompatInput) CompatibilityReport 
 		checkVersionConstraint(&failed, "theme_sdk", "theme_sdk", in.ThemeSDK, core.ThemeSDK)
 	}
 	checkVersionConstraint(&failed, "urmail_version", "urmail_version", in.UrmailVersion, core.UrmailVersion)
+	checkUIContract(&failed, in.UIContract)
 
 	return CompatibilityReport{
 		Compatible:      len(failed) == 0,
@@ -171,12 +244,15 @@ func isUntested(coreVerStr, testedUpTo string) bool {
 // PermissionSnapshot captures the security-sensitive permissions declared by a
 // plugin version for upgrade diffing.
 type PermissionSnapshot struct {
-	Scopes           []string         `json:"scopes,omitempty"`
-	DelegatedScopes  []string         `json:"delegated_scopes,omitempty"`
-	HostCapabilities []string         `json:"host_capabilities,omitempty"`
-	AllowedHosts     []string         `json:"allowed_hosts,omitempty"`
-	Routes           []string         `json:"routes,omitempty"`
-	Hooks            []HookCompatSpec `json:"hooks,omitempty"`
+	Scopes           []string `json:"scopes,omitempty"`
+	DelegatedScopes  []string `json:"delegated_scopes,omitempty"`
+	HostCapabilities []string `json:"host_capabilities,omitempty"`
+	AllowedHosts     []string `json:"allowed_hosts,omitempty"`
+	Routes           []string `json:"routes,omitempty"`
+	// Hooks are the SMTP/auth/message stage hooks (manifest hooks[]).
+	Hooks []HookCompatSpec `json:"hooks,omitempty"`
+	// BackendHooks are the v4 backend_hooks[] registrations.
+	BackendHooks []BackendHookSpec `json:"backend_hooks,omitempty"`
 }
 
 // PermissionDiff lists any newly added or elevated permissions between two
@@ -209,7 +285,7 @@ func ComputePermissionDiff(oldIn, newIn PermissionSnapshot) PermissionDiff {
 		AddedHostCapabilities: diffStrings(oldIn.HostCapabilities, newIn.HostCapabilities),
 		AddedAllowedHosts:     diffStrings(oldIn.AllowedHosts, newIn.AllowedHosts),
 		AddedRoutes:           diffStrings(oldIn.Routes, newIn.Routes),
-		ElevatedHooks:         diffElevatedHooks(oldIn.Hooks, newIn.Hooks),
+		ElevatedHooks:         diffElevatedHooks(oldIn.Hooks, oldIn.BackendHooks, newIn.Hooks, newIn.BackendHooks),
 	}
 }
 
@@ -232,28 +308,69 @@ func diffStrings(oldList, newList []string) []string {
 	return added
 }
 
-func diffElevatedHooks(oldHooks, newHooks []HookCompatSpec) []string {
-	if len(newHooks) == 0 {
+func diffElevatedHooks(oldHooks []HookCompatSpec, oldBackend []BackendHookSpec, newHooks []HookCompatSpec, newBackend []BackendHookSpec) []string {
+	if len(newHooks) == 0 && len(newBackend) == 0 {
 		return nil
 	}
-	oldByStage := make(map[string]HookCompatSpec, len(oldHooks))
+	oldByKey := make(map[string]hookPolicy, len(oldHooks)+len(oldBackend))
 	for _, h := range oldHooks {
-		oldByStage[h.Stage] = h
+		oldByKey[h.Stage] = hookPolicy{NormalizeStageHookTimeoutMS(h.TimeoutMS), h.FailPolicy, h.SecurityCritical}
+	}
+	for _, h := range oldBackend {
+		oldByKey[h.Key()] = hookPolicy{NormalizeBackendHookTimeoutMS(h.TimeoutMS), h.FailPolicy, h.SecurityCritical}
 	}
 	seen := make(map[string]struct{})
 	var elevated []string
-	for _, nh := range newHooks {
-		if _, done := seen[nh.Stage]; done {
-			continue
+	consider := func(key string, nh hookPolicy) {
+		if _, done := seen[key]; done {
+			return
 		}
-		oh, exists := oldByStage[nh.Stage]
+		oh, exists := oldByKey[key]
 		if !exists || isHookElevated(oh, nh) {
-			seen[nh.Stage] = struct{}{}
-			elevated = append(elevated, nh.Stage)
+			seen[key] = struct{}{}
+			elevated = append(elevated, key)
 		}
+	}
+	for _, nh := range newHooks {
+		consider(nh.Stage, hookPolicy{NormalizeStageHookTimeoutMS(nh.TimeoutMS), nh.FailPolicy, nh.SecurityCritical})
+	}
+	for _, nh := range newBackend {
+		consider(nh.Key(), hookPolicy{NormalizeBackendHookTimeoutMS(nh.TimeoutMS), nh.FailPolicy, nh.SecurityCritical})
 	}
 	slices.Sort(elevated)
 	return elevated
+}
+
+// Effective hook timeouts applied when a manifest omits timeout_ms. They mirror the
+// defaults of the plugin host (backend hooks) and of the persisted plugin_hooks rows
+// (stage hooks), so an omitted timeout compares equal to an explicit one.
+const (
+	DefaultStageHookTimeoutMS   = 1000
+	DefaultBackendHookTimeoutMS = 500
+)
+
+// NormalizeStageHookTimeoutMS returns the effective timeout of a stage hook.
+func NormalizeStageHookTimeoutMS(ms int) int {
+	if ms <= 0 {
+		return DefaultStageHookTimeoutMS
+	}
+	return ms
+}
+
+// NormalizeBackendHookTimeoutMS returns the effective timeout of a backend hook.
+func NormalizeBackendHookTimeoutMS(ms int) int {
+	if ms <= 0 {
+		return DefaultBackendHookTimeoutMS
+	}
+	return ms
+}
+
+// hookPolicy is the security-relevant subset shared by stage and backend hooks.
+// timeoutMS is always the normalized (effective) timeout.
+type hookPolicy struct {
+	timeoutMS        int
+	failPolicy       string
+	securityCritical bool
 }
 
 func normalizeFailPolicy(policy string) string {
@@ -267,15 +384,12 @@ func normalizeFailPolicy(policy string) string {
 	}
 }
 
-func isHookElevated(oldHook, newHook HookCompatSpec) bool {
-	if !oldHook.SecurityCritical && newHook.SecurityCritical {
+func isHookElevated(oldHook, newHook hookPolicy) bool {
+	if !oldHook.securityCritical && newHook.securityCritical {
 		return true
 	}
-	if normalizeFailPolicy(oldHook.FailPolicy) != "fail_closed" && normalizeFailPolicy(newHook.FailPolicy) == "fail_closed" {
+	if normalizeFailPolicy(oldHook.failPolicy) != "fail_closed" && normalizeFailPolicy(newHook.failPolicy) == "fail_closed" {
 		return true
 	}
-	if newHook.TimeoutMS > oldHook.TimeoutMS {
-		return true
-	}
-	return false
+	return newHook.timeoutMS > oldHook.timeoutMS
 }

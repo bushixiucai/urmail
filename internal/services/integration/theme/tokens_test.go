@@ -67,19 +67,9 @@ func TestParseThemeTokens_NestedAndLegacy(t *testing.T) {
 		t.Fatalf("unexpected dark tokens: %+v", tok.Dark)
 	}
 
-	legacy := []byte(`{"--um-ground":"#fafafa","--brand-primary":"#111827","--bad-key":"1"}`)
-	tokLegacy, err := ParseThemeTokens(legacy)
-	if err != nil {
-		t.Fatalf("ParseThemeTokens legacy error: %v", err)
-	}
-	if tokLegacy.Light["--um-ground"] != "#fafafa" || tokLegacy.Light["--brand-primary"] != "#111827" {
-		t.Fatalf("unexpected legacy light tokens: %+v", tokLegacy.Light)
-	}
-	if _, ok := tokLegacy.Light["--bad-key"]; ok {
-		t.Fatal("expected --bad-key to be dropped")
-	}
-	if len(tokLegacy.Dark) != 0 {
-		t.Fatalf("expected empty dark tokens for legacy flat map, got %+v", tokLegacy.Dark)
+	// The flat legacy map is no longer accepted.
+	if _, err := ParseThemeTokens([]byte(`{"--um-ground":"#fafafa"}`)); err == nil {
+		t.Fatal("expected flat legacy tokens map to be rejected")
 	}
 }
 

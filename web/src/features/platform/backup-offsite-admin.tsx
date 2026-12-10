@@ -24,7 +24,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-// Classic Vellum & Ink design tokens (03-DESIGN-SYSTEM-AND-STYLES.md §2).
+// Classic Paper & Ink design tokens (03-DESIGN-SYSTEM-AND-STYLES.md §2).
 import "@/features/webmail-next/theme-default.css";
 
 interface BackupRun {

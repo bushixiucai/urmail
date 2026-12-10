@@ -10,6 +10,7 @@ vi.mock("@/app/auth-context", () => ({
     isAuthenticated: true,
     isAdmin: true,
     hasPermission: () => true,
+    isSuperAdmin: true,
   }),
 }));
 

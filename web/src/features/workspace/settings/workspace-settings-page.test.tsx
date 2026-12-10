@@ -96,18 +96,22 @@ beforeEach(() => {
         name: "External Mail",
         provides: ["mail.source@1"],
         connected: true,
-        ui_slots: [
-          { slot: "workspace.settings.nav@1", entry: "ui/settings.html" },
-        ],
+        user_settings_schema: {
+          type: "object",
+          "x-endpoint": "/settings",
+          properties: { digest: { type: "boolean", title: "digest" } },
+        },
       },
       {
         plugin_id: "urmail-ai",
         name: "urMail AI",
         provides: ["ai.assistant@1"],
         connected: true,
-        ui_slots: [
-          { slot: "workspace.settings.nav@1", entry: "ui/settings.html" },
-        ],
+        user_settings_schema: {
+          type: "object",
+          "x-endpoint": "/settings",
+          properties: { summary: { type: "boolean", title: "summary" } },
+        },
       },
     ],
   });
@@ -139,14 +143,14 @@ describe("WorkspaceSettingsPage", () => {
       screen.getByTestId("workspace-settings-nav-plugin:external-mail"),
     );
     expect(
-      await screen.findByTestId("workspace-app-iframe-external-mail"),
+      await screen.findByTestId("plugin-schema-settings-external-mail"),
     ).toBeTruthy();
 
     fireEvent.click(
       screen.getByTestId("workspace-settings-nav-plugin:urmail-ai"),
     );
     expect(
-      await screen.findByTestId("workspace-app-iframe-urmail-ai"),
+      await screen.findByTestId("plugin-schema-settings-urmail-ai"),
     ).toBeTruthy();
   });
 
@@ -193,7 +197,7 @@ describe("WorkspaceSettingsPage", () => {
     ).toBeNull();
   });
 
-  it("renders only PluginSchemaSettings (not duplicate iframe) when plugin declares both schema and settings nav slot", async () => {
+  it("does not expose a settings tab for plugins that only declare legacy ui_slots", async () => {
     mocks.mailboxRequest.mockImplementation(async (url: string) => {
       if (url === "/api/v1/mailbox/workspace/apps") {
         return {
@@ -202,9 +206,6 @@ describe("WorkspaceSettingsPage", () => {
               plugin_id: "urmail-ai",
               name: "urMail AI",
               connected: true,
-              ui_slots: [
-                { slot: "workspace.settings.nav@1", entry: "ui/settings.html" },
-              ],
               user_settings_schema: {
                 type: "object",
                 "x-endpoint": "/settings",
@@ -236,13 +237,8 @@ describe("WorkspaceSettingsPage", () => {
       await screen.findByTestId("plugin-schema-settings-urmail-ai"),
     ).toBeTruthy();
     expect(screen.queryByTestId("workspace-app-iframe-urmail-ai")).toBeNull();
-
-    // Switch to iframe-only plugin (no user_settings_schema) -> renders WorkspaceAppFrame
-    fireEvent.click(
-      screen.getByTestId("workspace-settings-nav-plugin:external-mail"),
-    );
     expect(
-      await screen.findByTestId("workspace-app-iframe-external-mail"),
-    ).toBeTruthy();
+      screen.queryByTestId("workspace-settings-nav-plugin:external-mail"),
+    ).toBeNull();
   });
 });

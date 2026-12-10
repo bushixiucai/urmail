@@ -181,24 +181,45 @@ func ValidateSiteIdentity(id SiteIdentity) (SiteIdentity, error) {
 	return id, nil
 }
 
+// sanitizeSafeVisualURL accepts only same-origin absolute paths and http(s)
+// URLs. Protocol-relative ("//host") and backslash-confusable ("/\\host")
+// forms are refused because browsers resolve them to foreign origins.
 func sanitizeSafeVisualURL(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return ""
 	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7F {
+			return ""
+		}
+	}
+	if strings.ContainsAny(s, "<>\"'` \t\r\n\\") {
+		return ""
+	}
 	if strings.HasPrefix(s, "/api/v1/appearance/assets/") {
 		return s
 	}
+	if strings.HasPrefix(s, "//") {
+		return ""
+	}
 	if strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "/") {
-		if !strings.ContainsAny(s, "<>\"'` \t\r\n") {
-			return s
-		}
+		return s
 	}
 	return ""
 }
 
+// MaxThemeOptionsBytes caps the JSON size of a saved ThemeOptionsPayload.
+const MaxThemeOptionsBytes = 64 << 10
+
+// maxCustomOptionKeys caps the number of theme-specific custom options.
+const maxCustomOptionKeys = 64
+
 // ValidateThemeOptions validates and normalizes ThemeOptionsPayload.
 func ValidateThemeOptions(opts ThemeOptionsPayload) (ThemeOptionsPayload, error) {
+	if len(opts.Custom) > maxCustomOptionKeys {
+		return ThemeOptionsPayload{}, fmt.Errorf("%w: more than %d custom options", ErrInvalidAppearance, maxCustomOptionKeys)
+	}
 	if opts.Radius != "" && !slices.Contains([]string{"sharp", "standard", "rounded"}, opts.Radius) {
 		return ThemeOptionsPayload{}, fmt.Errorf("%w: invalid radius %q", ErrInvalidAppearance, opts.Radius)
 	}
@@ -283,7 +304,130 @@ func ValidateThemeOptions(opts ThemeOptionsPayload) (ThemeOptionsPayload, error)
 		opts.Custom = cleanCustom
 	}
 
+	if raw, err := json.Marshal(opts); err != nil || len(raw) > MaxThemeOptionsBytes {
+		return ThemeOptionsPayload{}, fmt.Errorf("%w: options exceed %d bytes", ErrInvalidAppearance, MaxThemeOptionsBytes)
+	}
 	return opts, nil
+}
+
+// ValidateThemeOptionsForManifest runs ValidateThemeOptions and additionally
+// type-checks opts.Custom against the theme's config_schema (JSON-Schema style
+// "properties"). Without a schema only keys bound through token_bindings are
+// accepted, so a theme that declares nothing cannot store arbitrary data.
+func ValidateThemeOptionsForManifest(opts ThemeOptionsPayload, manifest ThemeManifest) (ThemeOptionsPayload, error) {
+	clean, err := ValidateThemeOptions(opts)
+	if err != nil {
+		return ThemeOptionsPayload{}, err
+	}
+	if len(clean.Custom) == 0 {
+		return clean, nil
+	}
+	props := map[string]map[string]any{}
+	if trimmed := bytes.TrimSpace(manifest.ConfigSchema); len(trimmed) > 0 {
+		var schema struct {
+			Properties map[string]map[string]any `json:"properties"`
+		}
+		if err := json.Unmarshal(trimmed, &schema); err == nil {
+			for k, v := range schema.Properties {
+				props[k] = v
+			}
+		}
+	}
+	for k := range manifest.TokenBindings {
+		if _, ok := props[k]; !ok {
+			props[k] = nil // bound key without a declared schema: any scalar
+		}
+	}
+	for k, v := range clean.Custom {
+		def, ok := props[k]
+		if !ok {
+			return ThemeOptionsPayload{}, fmt.Errorf("%w: custom option %q is not declared by the theme", ErrInvalidAppearance, k)
+		}
+		if err := checkCustomOptionValue(k, v, def); err != nil {
+			return ThemeOptionsPayload{}, err
+		}
+	}
+	return clean, nil
+}
+
+func checkCustomOptionValue(key string, v any, def map[string]any) error {
+	if def == nil {
+		return nil
+	}
+	bad := func(msg string) error {
+		return fmt.Errorf("%w: custom option %q %s", ErrInvalidAppearance, key, msg)
+	}
+	if t, _ := def["type"].(string); t != "" {
+		switch t {
+		case "string":
+			if _, ok := v.(string); !ok {
+				return bad("must be a string")
+			}
+		case "boolean":
+			if _, ok := v.(bool); !ok {
+				return bad("must be a boolean")
+			}
+		case "number", "integer":
+			f, ok := toFloat(v)
+			if !ok {
+				return bad("must be a number")
+			}
+			if t == "integer" && f != float64(int64(f)) {
+				return bad("must be an integer")
+			}
+		default:
+			return bad("has an unsupported schema type")
+		}
+	}
+	if enum, ok := def["enum"].([]any); ok && len(enum) > 0 {
+		found := false
+		for _, e := range enum {
+			if e == v {
+				found = true
+				break
+			}
+			if ef, ok1 := toFloat(e); ok1 {
+				if vf, ok2 := toFloat(v); ok2 && ef == vf {
+					found = true
+					break
+				}
+			}
+		}
+		if !found {
+			return bad("is not one of the allowed values")
+		}
+	}
+	if sv, ok := v.(string); ok {
+		if ml, ok := toFloat(def["maxLength"]); ok && float64(len([]rune(sv))) > ml {
+			return bad("exceeds maxLength")
+		}
+	}
+	if f, ok := toFloat(v); ok {
+		if mn, ok := toFloat(def["minimum"]); ok && f < mn {
+			return bad("is below minimum")
+		}
+		if mx, ok := toFloat(def["maximum"]); ok && f > mx {
+			return bad("is above maximum")
+		}
+	}
+	return nil
+}
+
+func toFloat(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	}
+	return 0, false
 }
 
 // ValidateAppearanceAsset inspects magic bytes and enforces the strict image allowlist (SVG forbidden, <= 2MB).

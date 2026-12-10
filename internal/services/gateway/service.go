@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -76,6 +77,8 @@ type Service struct {
 	platformPool       *pgxpool.Pool
 	relay              *outbox.Relay
 	router             *gin.Engine
+	// pluginDegraded is set when boot compatibility handling tolerated an extension failure.
+	pluginDegraded atomic.Bool
 }
 
 // New constructs a gateway Service with /healthz, /readyz, and /api/open/v1/meta routes.
@@ -584,6 +587,10 @@ func (p *proxyResponseWriter) Flush()                      { p.w.Flush() }
 
 // NewPluginSocketHandler restricts the plugin-host Unix socket to plugin API
 // and OAuth token endpoints, blocking access to console/admin/mailbox routes.
+//
+// Requests accepted here are marked (via a private request-context key that no network
+// client can forge) so that the _host control plane can refuse anything that did not
+// arrive over this socket.
 func NewPluginSocketHandler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := path.Clean("/" + strings.TrimPrefix(r.URL.Path, "/"))
@@ -591,6 +598,29 @@ func NewPluginSocketHandler(next http.Handler) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), pluginSocketRequestKey{}, true)))
 	})
+}
+
+type pluginSocketRequestKey struct{}
+
+func isPluginSocketRequest(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	v, _ := r.Context().Value(pluginSocketRequestKey{}).(bool)
+	return v
+}
+
+// pluginSocketOnlyMiddleware answers 404 to every request that did not come through
+// NewPluginSocketHandler.
+func pluginSocketOnlyMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !isPluginSocketRequest(c.Request) {
+			problem.Write(c, problem.NotFound("NOT_FOUND", "Not Found", "route not found"))
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
 }

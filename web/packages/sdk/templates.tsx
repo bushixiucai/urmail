@@ -16,6 +16,14 @@ export interface ActiveTheme {
   templates?: Record<string, ComponentType<Record<string, unknown>>>;
 }
 
+/** A function component, or a memo/forwardRef/lazy exotic component object. */
+function isComponentLike<T>(value: unknown): value is T {
+  return (
+    typeof value === "function" ||
+    (typeof value === "object" && value !== null && "$$typeof" in value)
+  );
+}
+
 let currentActiveTheme: ActiveTheme | null = null;
 const themeListeners = new Set<() => void>();
 
@@ -103,9 +111,11 @@ function resolveCandidateComponent<P extends object>(
 
   let filteredCandidate: ComponentType<P> = baseCandidate;
   try {
-    filteredCandidate = hooks.applyFilters<ComponentType<P>>(
+    // A filter may only hand back something React can render as a component.
+    filteredCandidate = hooks.applyFiltersChecked<ComponentType<P>>(
       filterName,
       baseCandidate,
+      isComponentLike<ComponentType<P>>,
       { name, requiredRegions, themeId: theme?.id ?? null },
     );
   } catch (err) {

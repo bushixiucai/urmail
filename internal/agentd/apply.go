@@ -945,14 +945,6 @@ func (m *ApplyManager) render(p ApplyParams) (map[string]string, error) {
 			}
 		}
 		mailContext.NginxSnap.CustomSites = customSites
-
-		pluginCtx, pluginCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		pluginRoutes, pluginErr := reconcile.LoadPluginRoutes(pluginCtx, db.Queries(m.pool))
-		pluginCancel()
-		if pluginErr != nil {
-			return nil, fmt.Errorf("load plugin routes: %w", pluginErr)
-		}
-		mailContext.NginxSnap.PluginRoutes = pluginRoutes
 	}
 	corazaOK, rateLimitOK := m.detectCaddyCapabilities()
 	mailContext.NginxSnap.CaddySupportsCoraza = corazaOK

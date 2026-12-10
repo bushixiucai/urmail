@@ -30,7 +30,7 @@ func runThemeWithStore(ctx context.Context, args []string, out io.Writer, storeO
 		return err
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: urmailctl theme <pack|install|list|assign|remove> [OPTIONS]")
+		return fmt.Errorf("usage: urmailctl theme <pack|install|list|assign|remove|esm-revoke> [OPTIONS]")
 	}
 
 	switch args[0] {
@@ -64,8 +64,15 @@ func runThemeWithStore(ctx context.Context, args []string, out io.Writer, storeO
 		}
 		defer closeFn()
 		return runThemeRemoveCmd(ctx, args[1:], out, s)
+	case "esm-revoke":
+		s, closeFn, err := resolveThemeCLIStore(ctx, storeOverride)
+		if err != nil {
+			return err
+		}
+		defer closeFn()
+		return runThemeESMRevokeCmd(ctx, args[1:], out, s)
 	default:
-		return fmt.Errorf("unknown theme subcommand %q (expected pack, install, list, assign, or remove)", args[0])
+		return fmt.Errorf("unknown theme subcommand %q (expected pack, install, list, assign, remove, or esm-revoke)", args[0])
 	}
 }
 
@@ -111,13 +118,6 @@ func runThemePackCmd(args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("collect i18n/: %w", err)
 	}
-	if manifest.ThemeType == theme.ThemeTypeApp {
-		entryRel := strings.TrimPrefix(manifest.Entry, "dist/")
-		if _, ok := distFiles[entryRel]; !ok {
-			return fmt.Errorf("app theme entry %q not found under dist/", manifest.Entry)
-		}
-	}
-
 	var privKey ed25519.PrivateKey
 	if strings.TrimSpace(*keyFlag) != "" {
 		privKey, err = loadEd25519PrivateKey(strings.TrimSpace(*keyFlag))
@@ -205,9 +205,9 @@ func runThemeListCmd(ctx context.Context, args []string, out io.Writer, store th
 	})
 
 	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "ID\tTYPE\tVERSION\tSTATUS\tPUBLISHER\tBUILTIN")
+	_, _ = fmt.Fprintln(tw, "ID\tVERSION\tSTATUS\tPUBLISHER\tBUILTIN")
 	for _, it := range items {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%t\n", it.ID, it.ThemeType, it.ActiveVersion, it.Status, it.Publisher, it.IsBuiltin)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%t\n", it.ID, it.ActiveVersion, it.Status, it.Publisher, it.IsBuiltin)
 	}
 	return tw.Flush()
 }
@@ -263,6 +263,35 @@ func runThemeRemoveCmd(ctx context.Context, args []string, out io.Writer, store 
 	return nil
 }
 
+// themeESMRevoker is implemented by stores that can revoke a theme's ESM
+// authorization without going through the HTTP admin API (break-glass path).
+type themeESMRevoker interface {
+	RevokeThemeESMAuth(ctx context.Context, themeID string) error
+}
+
+// runThemeESMRevokeCmd implements `urmailctl theme esm-revoke <theme-id>`: it
+// clears esm_authorized for a theme. /_ext re-checks the flag on every
+// request, so the theme's ESM code stops being delivered immediately, with no
+// admin session or Step-Up needed (operators with database access only).
+func runThemeESMRevokeCmd(ctx context.Context, args []string, out io.Writer, store theme.Store) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: urmailctl theme esm-revoke <theme-id>")
+	}
+	themeID := strings.TrimSpace(args[0])
+	if themeID == "" {
+		return errors.New("theme id must not be empty")
+	}
+	revoker, ok := store.(themeESMRevoker)
+	if !ok {
+		return errors.New("theme store does not support ESM revocation")
+	}
+	if err := revoker.RevokeThemeESMAuth(ctx, theme.NormalizeThemeID(themeID)); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(out, "revoked ESM authorization for theme %s\n", themeID)
+	return nil
+}
+
 func newThemeCLIService(store theme.Store) *theme.Service {
 	svc := theme.NewService(store)
 	svc.SetCoreVersion(resolveThemeCoreVersion())
@@ -306,6 +335,32 @@ func (s *pgThemeCLIStore) RecordThemeAudit(ctx context.Context, action, themeID,
 		 VALUES (0, 0, $1, $2, $3, 'cli', $4)`,
 		action, themeID, digest, detail,
 	)
+}
+
+// RevokeThemeESMAuth clears the ESM authorization of one theme and records an
+// audit entry. It returns theme.ErrThemeNotFound for an unknown theme id.
+func (s *pgThemeCLIStore) RevokeThemeESMAuth(ctx context.Context, themeID string) error {
+	if s == nil || s.pool == nil {
+		return errors.New("database pool is not available")
+	}
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE integration.themes
+		    SET esm_authorized = false,
+		        esm_authorized_publisher = '',
+		        esm_authorized_at = NULL,
+		        esm_authorized_by = NULL,
+		        updated_at = NOW()
+		  WHERE id = $1`,
+		themeID,
+	)
+	if err != nil {
+		return fmt.Errorf("revoke theme ESM authorization: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return theme.ErrThemeNotFound
+	}
+	s.RecordThemeAudit(ctx, "theme.esm_revoked", themeID, "", "source=cli")
+	return nil
 }
 
 func resolveThemeCLIStore(ctx context.Context, override theme.Store) (theme.Store, func(), error) {

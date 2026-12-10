@@ -4,7 +4,14 @@ import { describe, expect, it, vi } from "vitest";
 import {
   HookRegistry,
   HookRegistryProvider,
+  hasShape,
+  isArray,
+  isArrayOf,
+  isNullable,
+  isPlainObject,
+  isString,
   useFilteredValue,
+  useFilteredValueChecked,
   useHookRegistry,
 } from "./index";
 
@@ -164,7 +171,7 @@ describe("HookRegistry", () => {
     expect(calls).toEqual([]);
   });
 
-  it("re-renders React components using useFilteredValue and useHookRegistry when registrations change", () => {
+  it("re-renders React components using useFilteredValue and useHookRegistry when registrations change", async () => {
     const registry = new HookRegistry();
     const wrapper = ({ children }: { children: ReactNode }) =>
       createElement(HookRegistryProvider, { registry, children });
@@ -179,7 +186,7 @@ describe("HookRegistry", () => {
 
     expect(result.current.label).toBe("hello");
 
-    act(() => {
+    await act(async () => {
       result.current.registry.addFilter(
         "greeting",
         "plugin:polite",
@@ -189,10 +196,180 @@ describe("HookRegistry", () => {
 
     expect(result.current.label).toBe("hello, world");
 
-    act(() => {
+    await act(async () => {
       result.current.registry.removeAllByNamespace("plugin:polite");
     });
 
     expect(result.current.label).toBe("hello");
+  });
+  it("coalesces subscriber notifications of one tick into a single microtask while the version stays current", async () => {
+    const registry = new HookRegistry();
+    const listener = vi.fn();
+    registry.subscribe(listener);
+
+    registry.addFilter("batch", "plugin:a", (v: number) => v + 1);
+    registry.addFilter("batch", "plugin:b", (v: number) => v + 1);
+    registry.addFilter("batch", "plugin:c", (v: number) => v);
+    // The snapshot version is bumped synchronously...
+    expect(registry.getVersion()).toBe(3);
+    // ...but listeners are notified once, asynchronously.
+    expect(listener).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("limits re-entrant hook recursion instead of overflowing the stack", () => {
+    const registry = new HookRegistry();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let calls = 0;
+    registry.addFilter("loop", "plugin:loop", (v: number) => {
+      calls += 1;
+      return registry.applyFilters("loop", v + 1);
+    });
+    expect(() => registry.applyFilters("loop", 0)).not.toThrow();
+    expect(calls).toBeGreaterThan(1);
+    expect(calls).toBeLessThanOrEqual(25);
+    expect(warn).toHaveBeenCalled();
+
+    // The depth counter is restored: the registry keeps working afterwards.
+    registry.removeAllByNamespace("plugin:loop");
+    registry.addFilter("ok", "plugin:ok", (v: string) => `${v}!`);
+    expect(registry.applyFilters("ok", "x")).toBe("x!");
+    warn.mockRestore();
+  });
+
+  it("bounds a subscriber that re-registers hooks on every notification", async () => {
+    const registry = new HookRegistry();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let notifications = 0;
+    const unsubscribe = registry.subscribe(() => {
+      notifications += 1;
+      registry.addFilter("storm", "plugin:storm", (v: number) => v);
+    });
+    registry.addFilter("storm", "plugin:storm", (v: number) => v);
+
+    // Without the storm guard this would starve the event loop forever.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    unsubscribe();
+    expect(notifications).toBeLessThanOrEqual(110);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("registration storm"),
+    );
+    warn.mockRestore();
+  });
+});
+
+describe("applyFiltersChecked", () => {
+  const isStringArray = (v: unknown): v is string[] =>
+    Array.isArray(v) && v.every((x) => typeof x === "string");
+
+  it("returns the filtered value when it passes validation", () => {
+    const registry = new HookRegistry();
+    registry.addFilter("list", "plugin:a", (v: string[]) => [...v, "b"]);
+    expect(registry.applyFiltersChecked("list", ["a"], isStringArray)).toEqual([
+      "a",
+      "b",
+    ]);
+  });
+
+  it("falls back to the initial value and warns when a filter returns the wrong type", () => {
+    const registry = new HookRegistry();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const initial = ["a"];
+    registry.addFilter("list", "plugin:bad", () => null as unknown as string[]);
+    expect(registry.applyFiltersChecked("list", initial, isStringArray)).toBe(
+      initial,
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('filter "list" returned an invalid value'),
+    );
+    warn.mockRestore();
+  });
+
+  it("rejects wrong element types and treats a throwing validator as invalid", () => {
+    const registry = new HookRegistry();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    registry.addFilter("list", "plugin:bad", () => [1, 2] as unknown as string[]);
+    expect(registry.applyFiltersChecked("list", ["x"], isStringArray)).toEqual([
+      "x",
+    ]);
+    expect(
+      registry.applyFiltersChecked("list", ["x"], ((): never => {
+        throw new Error("boom");
+      }) as unknown as (v: unknown) => v is string[]),
+    ).toEqual(["x"]);
+    warn.mockRestore();
+  });
+
+  it("passes extra args through and covers the async variant", async () => {
+    const registry = new HookRegistry();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const seen: unknown[] = [];
+    registry.addFilterAsync("fetch", "plugin:a", async (_v, ctx) => {
+      seen.push(ctx);
+      return { messages: [] } as unknown as null;
+    });
+    const isNullableList = (v: unknown): v is { messages: unknown[] } | null =>
+      v === null || Array.isArray((v as { messages?: unknown }).messages);
+    await expect(
+      registry.applyFiltersAsyncChecked("fetch", null, isNullableList, {
+        folder: "INBOX",
+      }),
+    ).resolves.toEqual({ messages: [] });
+    expect(seen).toEqual([{ folder: "INBOX" }]);
+
+    registry.addFilterAsync(
+      "fetch",
+      "plugin:b",
+      async () => "nope" as unknown as null,
+      30,
+    );
+    await expect(
+      registry.applyFiltersAsyncChecked("fetch", null, isNullableList),
+    ).resolves.toBeNull();
+    warn.mockRestore();
+  });
+
+  it("useFilteredValueChecked recomputes on registration and validates", async () => {
+    const registry = new HookRegistry();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(HookRegistryProvider, { registry, children });
+    const { result } = renderHook(
+      () => useFilteredValueChecked("title", "base", isString),
+      { wrapper },
+    );
+    expect(result.current).toBe("base");
+    await act(async () => {
+      registry.addFilter("title", "plugin:bad", () => 42 as unknown as string);
+    });
+    expect(result.current).toBe("base");
+    await act(async () => {
+      registry.removeAllByNamespace("plugin:bad");
+      registry.addFilter("title", "plugin:ok", (v: string) => `${v}!`);
+    });
+    expect(result.current).toBe("base!");
+    warn.mockRestore();
+  });
+});
+
+describe("filter validators", () => {
+  it("validate shapes", () => {
+    expect(isString("a")).toBe(true);
+    expect(isString(1)).toBe(false);
+    expect(isArray([])).toBe(true);
+    expect(isArray({})).toBe(false);
+    expect(isPlainObject({})).toBe(true);
+    expect(isPlainObject(null)).toBe(false);
+    expect(isPlainObject([])).toBe(false);
+    expect(isArrayOf<number>((x) => typeof x === "number")([1, "2"])).toBe(
+      false,
+    );
+    expect(isNullable<string>(isString)(null)).toBe(true);
+    expect(isNullable<string>(isString)(3)).toBe(false);
+    const shape = hasShape<{ id: string }>({ id: isString });
+    expect(shape({ id: "x" })).toBe(true);
+    expect(shape({ id: 1 })).toBe(false);
+    expect(shape(null)).toBe(false);
   });
 });

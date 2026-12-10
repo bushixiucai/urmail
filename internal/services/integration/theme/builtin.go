@@ -4,11 +4,10 @@ import (
 	_ "embed"
 	"encoding/json"
 	"slices"
-	"strings"
 )
 
-//go:embed builtin/vellum/preview.png
-var vellumPreviewPNG []byte
+//go:embed builtin/default/preview.png
+var defaultPreviewPNG []byte
 
 // BuiltinThemeDef describes a built-in theme shipped with urMail.
 type BuiltinThemeDef struct {
@@ -21,10 +20,10 @@ type BuiltinThemeDef struct {
 
 var builtinThemeRegistry = []BuiltinThemeDef{
 	{
-		ID:         BuiltinVellumID,
-		Manifest:   BuiltinVellumManifest(),
+		ID:         BuiltinDefaultID,
+		Manifest:   BuiltinDefaultManifest(),
 		TokensJSON: []byte(`{"light":{},"dark":{}}`),
-		PreviewPNG: vellumPreviewPNG,
+		PreviewPNG: defaultPreviewPNG,
 	},
 }
 
@@ -38,12 +37,8 @@ func BuiltinThemes() []BuiltinThemeDef {
 }
 
 // GetBuiltinTheme looks up a built-in theme definition by ID.
-// Accepts "builtin-vellum" as a read-side compatibility alias for BuiltinDefaultID.
 func GetBuiltinTheme(id string) (BuiltinThemeDef, bool) {
-	trimmed := strings.TrimSpace(id)
-	if trimmed == "builtin-vellum" {
-		trimmed = BuiltinDefaultID
-	}
+	trimmed := NormalizeThemeID(id)
 	for _, b := range builtinThemeRegistry {
 		if b.ID == trimmed {
 			return cloneBuiltinThemeDef(b), true

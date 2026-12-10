@@ -1,0 +1,35 @@
+{
+  "name": "@urmail/sdk",
+  "version": "0.1.0",
+  "private": false,
+  "description": "Extension runtime SDK for urMail: plugin/theme contexts, regions, templates, ESM loader and safe-mode watchdog.",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./apps": "./apps.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "*.ts",
+    "*.tsx",
+    "!*.test.*"
+  ],
+  "peerDependencies": {
+    "@urmail/hooks": "^0.1.0",
+    "@urmail/i18n": "^0.1.0",
+    "@urmail/ui": "^0.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bushixiucai/urmail.git",
+    "directory": "web/packages/sdk"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

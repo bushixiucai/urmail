@@ -51,6 +51,8 @@ var (
 	ErrSafeModeStageNotFound     = errors.New("plugin: hook safe mode stage not found")
 	ErrInvalidDomainScope        = errors.New("plugin: domain scope must be all or selected")
 	ErrDowngradeNotAllowed       = errors.New("plugin: target version is older than or equal to installed version")
+	ErrPublisherMismatch         = errors.New("plugin: plugin id is already owned by a different publisher")
+	ErrPackageDigestConflict     = errors.New("plugin: a different package with the same plugin id and version is already stored")
 
 	digestPattern = regexp.MustCompile(`^(?:[A-Za-z0-9._:/-]+@)?sha256:[0-9a-f]{64}$`)
 )
@@ -72,11 +74,33 @@ func (e *CompatibilityError) Unwrap() error {
 	return ErrPluginIncompatible
 }
 
+// stagedVersionOf returns the package version staged for approval, if any. Stores
+// report it through StagedVersion; the fallback covers stores whose Version column
+// still carries the staged version while ActiveVersion points at the running one.
+func (p PluginRecord) stagedVersionOf() string {
+	if v := strings.TrimSpace(p.StagedVersion); v != "" {
+		return v
+	}
+	if p.Version != "" && p.ActiveVersion != "" && p.Version != p.ActiveVersion {
+		return p.Version
+	}
+	return ""
+}
+
 // PluginRecord represents a row in integration.plugins.
 type PluginRecord struct { //nolint:revive // public API type name kept for compatibility
-	ID                         string                         `json:"id"`
-	Version                    string                         `json:"version"`
-	ActiveVersion              string                         `json:"active_version,omitempty"`
+	ID            string `json:"id"`
+	Version       string `json:"version"`
+	ActiveVersion string `json:"active_version,omitempty"`
+	// StagedVersion is the stored package version waiting for operator approval
+	// (a live upgrade that enlarged the permission envelope). The active version keeps
+	// running until the operator approves it.
+	StagedVersion string `json:"staged_version,omitempty"`
+	// HookApprovalRecorded reports that approved_hooks / approved_backend_hooks hold an
+	// explicit operator decision (possibly "approve none"), as opposed to never having
+	// been recorded. An empty approved list is only trusted as "approved zero hooks"
+	// when this is true.
+	HookApprovalRecorded       bool                           `json:"-"`
 	ImageDigest                string                         `json:"image_digest"`
 	Manifest                   Manifest                       `json:"manifest"`
 	Publisher                  string                         `json:"publisher,omitempty"`
@@ -206,6 +230,12 @@ type PackageRecord struct {
 	InstalledAt   time.Time `json:"installed_at"`
 	InstallSource string    `json:"install_source,omitempty"`
 	StagedOnly    bool      `json:"-"`
+	// ClaimLegacyOwner lets SavePackage assign the package publisher to an installed
+	// plugin whose stored publisher is empty (legacy row). Only the service sets it, and
+	// only after the package signature was verified against a trusted publisher key.
+	ClaimLegacyOwner bool `json:"-"`
+	// PublisherClaimed is reported by SavePackage when it performed such a claim.
+	PublisherClaimed bool `json:"publisher_claimed,omitempty"`
 }
 
 // TrustedPublisherRecord represents a row in integration.plugin_trusted_publishers.
@@ -217,6 +247,9 @@ type TrustedPublisherRecord struct {
 	AddedAt      time.Time  `json:"added_at"`
 	RevokedAt    *time.Time `json:"revoked_at,omitempty"`
 }
+
+// BuiltinTenantID is the id of the single built-in tenant.
+const BuiltinTenantID int64 = 1
 
 // IsExtensionDevMode reports whether extension development mode is enabled via URMAIL_EXTENSION_DEV_MODE=1.
 func IsExtensionDevMode() bool {
@@ -306,18 +339,21 @@ type HookRecord struct {
 	Enabled    bool   `json:"enabled"`
 }
 
-// UISlotRecord represents a row in integration.plugin_ui_slots.
-type UISlotRecord struct {
-	ID        int64  `json:"id"`
-	PluginID  string `json:"plugin_id"`
-	Slot      string `json:"slot"`
-	LabelKey  string `json:"label_key"`
-	IframeURL string `json:"iframe_url"`
-}
-
 // ClientBinder mints a dedicated (plugin x tenant) OAuth client_credentials binding.
 type ClientBinder interface {
 	BindClient(ctx context.Context, tenantID int64, pluginID string, scopes []string) (oauthClientID string, oauthClientSecret string, err error)
+}
+
+// ClientRevoker is an optional ClientBinder extension that revokes a plugin's OAuth
+// client together with every access token issued to it.
+type ClientRevoker interface {
+	RevokeClient(ctx context.Context, oauthClientID string) error
+}
+
+// ClientIDLookupStore is an optional Store extension resolving a plugin by its OAuth
+// client id with a single-row lookup (used by plugin API authentication).
+type ClientIDLookupStore interface {
+	GetPluginByClientID(ctx context.Context, clientID string) (PluginRecord, error)
 }
 
 // OAuthSecretStore is an optional Store extension for persisting encrypted per-plugin OAuth client secrets.
@@ -395,9 +431,10 @@ type PluginScopedLinkStore interface { //nolint:revive // exported interface nam
 	CancelBindTokenForPlugin(ctx context.Context, tenantID int64, pluginID, tokenHash string) error
 }
 
-// ApprovalAwareEnableStore persists explicit approved_host_capabilities and approved_hooks on enable.
+// ApprovalAwareEnableStore persists explicit approved_host_capabilities, approved_hooks and
+// approved_backend_hooks on enable. Only the approved lists are ever activated.
 type ApprovalAwareEnableStore interface {
-	SetPluginEnabledWithApprovals(ctx context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts, approvedHostCaps []string, approvedHooks []HookManifest, oauthClientID string) (PluginRecord, error)
+	SetPluginEnabledWithApprovals(ctx context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts, approvedHostCaps []string, approvedHooks []HookManifest, approvedBackendHooks []BackendHookManifest, oauthClientID string) (PluginRecord, error)
 }
 
 // EnablePluginOptions configures explicit operator approvals when enabling a plugin.
@@ -406,6 +443,10 @@ type EnablePluginOptions struct {
 	ApprovedHosts            []string
 	ApprovedHostCapabilities []string
 	ApprovedHooks            []HookManifest
+	// ApprovedBackendHooks lists the backend (filter/action) hooks the operator
+	// approves. nil keeps the previously approved set (or all declared hooks on the
+	// first approval); an empty non-nil slice approves none.
+	ApprovedBackendHooks []BackendHookManifest
 }
 
 // LifecycleHook is an optional best-effort callback invoked for plugin lifecycle events (e.g. on_uninstall).
@@ -532,15 +573,26 @@ func (s *Service) UninstallPluginWithOptions(ctx context.Context, pluginID strin
 	if !pluginIDPattern.MatchString(pluginID) {
 		return fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
 	}
+	// Remember the OAuth client before the row disappears so it can be revoked.
+	clientID := ""
+	if pl, err := s.store.GetPlugin(ctx, pluginID); err == nil {
+		clientID = pl.OAuthClientID
+	}
 	if s.lifecycleHook != nil {
 		hookCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		_ = s.lifecycleHook(hookCtx, pluginID, "on_uninstall", opts.PurgeData)
 		cancel()
 	}
+	var delErr error
 	if ps, ok := s.store.(PreservedUninstallStore); ok {
-		return ps.DeletePluginWithOptions(ctx, pluginID, opts)
+		delErr = ps.DeletePluginWithOptions(ctx, pluginID, opts)
+	} else {
+		delErr = s.store.DeletePlugin(ctx, pluginID)
 	}
-	return s.store.DeletePlugin(ctx, pluginID)
+	if delErr != nil {
+		return delErr
+	}
+	return s.revokePluginOAuth(ctx, pluginID, clientID, false)
 }
 
 // GetPlugin returns a single installed plugin.
@@ -551,6 +603,74 @@ func (s *Service) GetPlugin(ctx context.Context, pluginID string) (PluginRecord,
 // ListPlugins returns all installed plugins.
 func (s *Service) ListPlugins(ctx context.Context) ([]PluginRecord, error) {
 	return s.store.ListPlugins(ctx)
+}
+
+// GetPluginByClientID resolves the plugin that owns an OAuth client id. Stores that
+// support it answer with one indexed lookup; others fall back to a scan.
+func (s *Service) GetPluginByClientID(ctx context.Context, clientID string) (PluginRecord, error) {
+	if s == nil || s.store == nil {
+		return PluginRecord{}, ErrNilStore
+	}
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" {
+		return PluginRecord{}, ErrPluginNotFound
+	}
+	if lk, ok := s.store.(ClientIDLookupStore); ok {
+		return lk.GetPluginByClientID(ctx, clientID)
+	}
+	all, err := s.store.ListPlugins(ctx)
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	for _, pl := range all {
+		if pl.OAuthClientID == clientID {
+			return pl, nil
+		}
+	}
+	return PluginRecord{}, ErrPluginNotFound
+}
+
+// revokePluginOAuth revokes the plugin's OAuth client (invalidating every issued
+// token) and forgets the stored credentials so a later enable mints a fresh client.
+func (s *Service) revokePluginOAuth(ctx context.Context, pluginID, clientID string, clearStored bool) error {
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" {
+		return nil
+	}
+	if rv, ok := s.binder.(ClientRevoker); ok {
+		if err := rv.RevokeClient(ctx, clientID); err != nil {
+			return fmt.Errorf("plugin: revoke oauth client: %w", err)
+		}
+	}
+	if clearStored {
+		if os, ok := s.store.(OAuthSecretStore); ok {
+			if err := os.SetPluginOAuthCredentials(ctx, pluginID, "", ""); err != nil && !errors.Is(err, ErrPluginNotFound) {
+				return fmt.Errorf("plugin: clear oauth credentials: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+// ensurePublisherNotRevoked rejects activation of code from a publisher whose trust was revoked.
+func (s *Service) ensurePublisherNotRevoked(ctx context.Context, vs V2Store, publisher string) error {
+	publisher = strings.TrimSpace(publisher)
+	if publisher == "" {
+		return nil
+	}
+	tp, err := vs.GetTrustedPublisher(ctx, publisher)
+	switch {
+	case err == nil:
+		if tp.RevokedAt != nil {
+			return fmt.Errorf("%w: publisher %q was revoked", ErrUntrustedPublisher, publisher)
+		}
+		return nil
+	case errors.Is(err, ErrUntrustedPublisher):
+		// Unknown publisher (e.g. an unsigned development install): nothing to revoke.
+		return nil
+	default:
+		return err
+	}
 }
 
 // GetPlatformConfig returns the encrypted platform-wide configuration for a plugin.
@@ -720,6 +840,15 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 		}
 	}
 
+	// A legacy plugin row without a recorded publisher may be claimed exactly once, by
+	// the publisher whose signature on this package was verified above. A non-empty
+	// publisher can never change.
+	claimLegacyOwner := hasPrev && strings.TrimSpace(prev.Publisher) == "" && publisher != "" && !opts.AllowUnsigned
+	if hasPrev && !claimLegacyOwner && !IsExtensionDevMode() && strings.TrimSpace(prev.Publisher) != publisher {
+		return PackageRecord{}, fmt.Errorf("%w: %q is owned by publisher %q, got %q",
+			ErrPublisherMismatch, pkg.Manifest.ID, prev.Publisher, publisher)
+	}
+
 	var liveUpgradeDiff contracts.PermissionDiff
 	liveUpgradeNeedsReapproval := false
 	if report.Compatible && hasPrev && prev.Enabled {
@@ -738,6 +867,8 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 		InstalledAt:   time.Now().UTC(),
 		InstallSource: opts.InstallSource,
 		StagedOnly:    liveUpgradeNeedsReapproval,
+
+		ClaimLegacyOwner: claimLegacyOwner,
 	})
 	if err != nil {
 		return PackageRecord{}, err
@@ -764,14 +895,19 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 	}
 
 	if liveUpgradeNeedsReapproval {
+		// The new version is staged only (SavePackage left active_version, the stored
+		// manifest and the approved lists untouched). The running version must keep
+		// serving until an operator approves the staged one, so the plugin stays
+		// enabled and only its status flags the pending re-approval; hooks,
+		// subscriptions and capabilities are deliberately not re-synced.
 		if hasCompatStore {
 			if _, err := cs.SetPluginCompatState(ctx, pkg.Manifest.ID, CompatStateUpdate{
 				Status:                    StatusPendingReapproval,
-				Enabled:                   false,
+				Enabled:                   prev.Enabled,
 				IncompatibleReason:        nil,
 				CheckedCoreVersion:        core.UrmailVersion,
-				WasEnabledBeforeIncompat:  true,
-				SyncSubscriptionsAndHooks: true,
+				WasEnabledBeforeIncompat:  prev.WasEnabledBeforeIncompat,
+				SyncSubscriptionsAndHooks: false,
 			}); err != nil {
 				return PackageRecord{}, err
 			}
@@ -799,6 +935,20 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 			}
 		}
 	} else if hasPrev && prev.Enabled && hasCompatStore {
+		if prev.Status == StatusPendingReapproval {
+			// A previously staged upgrade was superseded by a version that fits inside the
+			// approved envelope: it was promoted by SavePackage, so the flag is stale.
+			if _, err := cs.SetPluginCompatState(ctx, pkg.Manifest.ID, CompatStateUpdate{
+				Status:                    StatusRunning,
+				Enabled:                   true,
+				IncompatibleReason:        nil,
+				CheckedCoreVersion:        core.UrmailVersion,
+				WasEnabledBeforeIncompat:  false,
+				SyncSubscriptionsAndHooks: false,
+			}); err != nil {
+				return PackageRecord{}, err
+			}
+		}
 		if err := cs.SyncPluginHooksAndCapabilities(ctx, pkg.Manifest.ID, pkg.Manifest, true); err != nil {
 			return PackageRecord{}, err
 		}
@@ -807,12 +957,26 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 	return savedPkg, nil
 }
 
+// evaluateManifestCompat evaluates a stored or freshly parsed manifest against core.
+// A manifest whose schema_version is not 4 (a row stored before the v2/v3 contracts
+// were removed) is reported incompatible with a dedicated failed contract, so the
+// boot reconciler disables it with an actionable reason.
 func evaluateManifestCompat(core contracts.CoreContracts, m Manifest) contracts.CompatibilityReport {
 	in := m.EffectiveCompatibility()
 	if strings.TrimSpace(in.UrmailVersion) == "" {
 		in.UrmailVersion = "*"
 	}
-	return contracts.EvaluatePlugin(core, in)
+	report := contracts.EvaluatePlugin(core, in)
+	if m.SchemaVersion != SupportedSchemaVersion {
+		report.Compatible = false
+		report.FailedContracts = append(report.FailedContracts, contracts.FailedContract{
+			Kind:     "manifest_schema",
+			ID:       "schema_version",
+			Required: fmt.Sprintf("%d", SupportedSchemaVersion),
+			Actual:   fmt.Sprintf("%d", m.SchemaVersion),
+		})
+	}
+	return report
 }
 
 func (s *Service) resolvePublisherKey(ctx context.Context, vs V2Store, publisher string) (string, error) {
@@ -866,6 +1030,18 @@ func (s *Service) RollbackPlugin(ctx context.Context, pluginID, targetVersion st
 	if err != nil {
 		return PluginRecord{}, err
 	}
+	if err := s.ensurePublisherNotRevoked(ctx, vs, pkg.Publisher); err != nil {
+		return PluginRecord{}, err
+	}
+	// A package stored under this id by a different publisher can never be rolled into.
+	cur, err := vs.GetPluginV2(ctx, pluginID)
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	if !IsExtensionDevMode() && strings.TrimSpace(cur.Publisher) != strings.TrimSpace(pkg.Publisher) {
+		return PluginRecord{}, fmt.Errorf("%w: %q is owned by publisher %q, package %s is from %q",
+			ErrPublisherMismatch, pluginID, cur.Publisher, targetVersion, pkg.Publisher)
+	}
 	report := evaluateManifestCompat(s.CoreContracts(), pkg.Manifest)
 	if !report.Compatible {
 		return PluginRecord{}, &CompatibilityError{
@@ -900,6 +1076,10 @@ func (s *Service) EnablePluginWithOptions(ctx context.Context, pluginID string, 
 		return PluginRecord{}, err
 	}
 
+	if err := s.ensurePublisherNotRevoked(ctx, vs, p.Publisher); err != nil {
+		return PluginRecord{}, err
+	}
+
 	report := evaluateManifestCompat(s.CoreContracts(), p.Manifest)
 	if !report.Compatible {
 		return PluginRecord{}, &CompatibilityError{
@@ -929,7 +1109,7 @@ func (s *Service) EnablePluginWithOptions(ctx context.Context, pluginID string, 
 		hosts = intersectStringSlice(p.Manifest.AllowedHosts, effectiveRequestedHosts)
 	}
 
-	declaredHostCaps := p.Manifest.EffectiveHostCapabilities()
+	declaredHostCaps := slices.Clone(p.Manifest.HostCapabilities)
 	var effHostCaps []string
 	switch {
 	case opts.ApprovedHostCapabilities != nil:
@@ -943,23 +1123,8 @@ func (s *Service) EnablePluginWithOptions(ctx context.Context, pluginID string, 
 		effHostCaps = []string{}
 	}
 
-	var effHooks []HookManifest
-	if opts.ApprovedHooks != nil {
-		allowedStages := make(map[string]struct{}, len(opts.ApprovedHooks))
-		for _, h := range opts.ApprovedHooks {
-			allowedStages[h.Stage] = struct{}{}
-		}
-		for _, mh := range p.Manifest.Hooks {
-			if _, ok := allowedStages[mh.Stage]; ok {
-				effHooks = append(effHooks, mh)
-			}
-		}
-	} else {
-		effHooks = slices.Clone(p.Manifest.Hooks)
-	}
-	if effHooks == nil {
-		effHooks = []HookManifest{}
-	}
+	effHooks := resolveApprovedStageHooks(p, opts.ApprovedHooks)
+	effBackendHooks := resolveApprovedBackendHooks(p, opts.ApprovedBackendHooks)
 
 	clientID, _, err := s.ensureOAuthCredentials(ctx, p, scopes)
 	if err != nil {
@@ -967,25 +1132,9 @@ func (s *Service) EnablePluginWithOptions(ctx context.Context, pluginID string, 
 	}
 
 	if aw, ok := vs.(ApprovalAwareEnableStore); ok {
-		return aw.SetPluginEnabledWithApprovals(ctx, pluginID, true, scopes, hosts, effHostCaps, effHooks, clientID)
+		return aw.SetPluginEnabledWithApprovals(ctx, pluginID, true, scopes, hosts, effHostCaps, effHooks, effBackendHooks, clientID)
 	}
 	return vs.SetPluginEnabledV2(ctx, pluginID, true, scopes, hosts, clientID)
-}
-
-func backendHooksExpanded(prev, next []BackendHookManifest) bool {
-	if len(next) == 0 {
-		return false
-	}
-	seen := make(map[string]struct{}, len(prev))
-	for _, h := range prev {
-		seen[strings.TrimSpace(h.Type)+":"+strings.TrimSpace(h.Hook)] = struct{}{}
-	}
-	for _, h := range next {
-		if _, ok := seen[strings.TrimSpace(h.Type)+":"+strings.TrimSpace(h.Hook)]; !ok {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Service) ensureOAuthCredentials(ctx context.Context, p PluginRecord, scopes []string) (string, bool, error) {
@@ -1028,7 +1177,19 @@ func (s *Service) DisablePlugin(ctx context.Context, pluginID string) (PluginRec
 	if !pluginIDPattern.MatchString(pluginID) {
 		return PluginRecord{}, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
 	}
-	return vs.SetPluginEnabledV2(ctx, pluginID, false, nil, nil, "")
+	prev, getErr := vs.GetPluginV2(ctx, pluginID)
+	rec, err := vs.SetPluginEnabledV2(ctx, pluginID, false, nil, nil, "")
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	if getErr == nil {
+		if rvErr := s.revokePluginOAuth(ctx, pluginID, prev.OAuthClientID, true); rvErr != nil {
+			return rec, fmt.Errorf("plugin %q disabled, but its credentials could not be revoked: %w", pluginID, rvErr)
+		}
+		rec.OAuthClientID = ""
+		rec.OAuthClientSecretEncrypted = ""
+	}
+	return rec, nil
 }
 
 // UpdatePluginConfig merges incoming config updates with existing encrypted
@@ -1191,7 +1352,28 @@ func (s *Service) RevokeTrustedPublisher(ctx context.Context, publisher string) 
 	if err != nil {
 		return nil, err
 	}
-	return cs.RevokeTrustedPublisher(ctx, publisher)
+	var clientIDs map[string]string
+	if plugins, listErr := s.store.ListPlugins(ctx); listErr == nil {
+		clientIDs = make(map[string]string)
+		for _, p := range plugins {
+			if p.Publisher == publisher && p.OAuthClientID != "" {
+				clientIDs[p.ID] = p.OAuthClientID
+			}
+		}
+	}
+	disabled, err := cs.RevokeTrustedPublisher(ctx, publisher)
+	if err != nil {
+		return nil, err
+	}
+	var firstErr error
+	for _, id := range disabled {
+		if cid := clientIDs[id]; cid != "" {
+			if rvErr := s.revokePluginOAuth(ctx, id, cid, true); rvErr != nil && firstErr == nil {
+				firstErr = rvErr
+			}
+		}
+	}
+	return disabled, firstErr
 }
 
 // RemoveTrustedPublisher removes a non-builtin trusted plugin publisher.

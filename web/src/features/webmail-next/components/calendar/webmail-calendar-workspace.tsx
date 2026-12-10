@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { useHookRegistry } from "@urmail/hooks";
+import { isSourceList } from "@/lib/hook-validators";
 import {
   CalendarAppDataProvider,
   resolveTemplate,
@@ -131,6 +132,8 @@ function WebmailCalendarWorkspaceDefault({
 }: WebmailCalendarWorkspaceProps) {
   const { t, i18n } = useTranslation();
   const hooks = useHookRegistry();
+  // Re-derive filter results when a hook is (un)registered after mount.
+  const hookVersion = hooks.getVersion();
   const cache = useQueryClient();
   const apiError = useApiErrorMessage();
   const locationCtx = useContext(UNSAFE_LocationContext);
@@ -304,16 +307,21 @@ function WebmailCalendarWorkspaceDefault({
   const occurrences = nativeOccurrences;
 
   const calendarSources = useMemo(() => {
+    // `hookVersion` is a cache key: filters may be registered after mount.
+    void hookVersion;
     const base: CalendarSourceItem[] = calendars.map((cal) => ({
       id: String(cal.id),
       name: cal.name,
       color: cal.color,
       visible: visibleCalendarIds.has(cal.id),
     }));
-    return hooks.applyFilters<CalendarSourceItem[]>("calendar.sources", base, {
-      calendars,
-    });
-  }, [hooks, calendars, visibleCalendarIds]);
+    return hooks.applyFiltersChecked<CalendarSourceItem[]>(
+      "calendar.sources",
+      base,
+      isSourceList<CalendarSourceItem>(),
+      { calendars },
+    );
+  }, [hooks, hookVersion, calendars, visibleCalendarIds]);
 
   const eventDateKeys = useMemo(() => {
     const keys = new Set<string>();

@@ -48,6 +48,26 @@ warn() { printf '[upgrade] WARNING: %s\n' "$*" >&2; }
 die()  { printf '[upgrade] ABORT: %s\n' "$*" >&2; return 4; }
 usage(){ sed -n '2,15p' "$0"; exit 0; }
 
+# Idempotently ensure KEY in an env file has a non-empty value, generating a
+# random hex secret when it is missing or empty (D10 plugin-secret split: a
+# .env written by an older install lacks the dedicated plugin secrets). Never
+# prints the value, never rotates an existing one, preserves file mode/owner.
+ensure_env_secret_append() {
+    local file=$1 key=$2 bytes=${3:-32} tmp
+    [ -f "$file" ] || return 0
+    if grep -Eq "^${key}=[^[:space:]]" "$file"; then
+        return 0
+    fi
+    command -v openssl >/dev/null 2>&1 || { warn "openssl missing; cannot generate $key"; return 0; }
+    tmp=$(mktemp "${TMPDIR:-/tmp}/env-secret.XXXXXX")
+    # Drop an empty placeholder (KEY= / KEY=  ) so the key stays unique.
+    { grep -Ev "^${key}=[[:space:]]*$" "$file" || true; } > "$tmp"
+    printf '%s=%s\n' "$key" "$(openssl rand -hex "$bytes")" >> "$tmp"
+    cat "$tmp" > "$file"
+    rm -f "$tmp"
+    log "generated missing $key in $file"
+}
+
 # E5 #4: validate --writers-stopped congruence against canonical Compose writers.
 validate_writers_congruence() {
     local raw="${1:-}"
@@ -261,6 +281,14 @@ PLAN
     git checkout "$V" >>"$EVIDENCE" 2>&1
     [ "$(git rev-parse HEAD)" = "$tag_commit" ] || die "HEAD $(git rev-parse HEAD) != tag $V ($tag_commit)"
     note "checked out $V ($tag_commit)"
+
+    # Plugin-plane secret split (D10): older .env files only carry
+    # URMAIL_PLUGIN_INTERNAL_SECRET. Generate the dedicated control-plane and
+    # hook secrets once (idempotent). NOTE: recreate urmail-plugin-host,
+    # urmail-signer and urmail-milter-inbound together with urmaild so every
+    # holder picks up the same values.
+    ensure_env_secret_append .env URMAIL_PLUGIN_HOST_CONTROL_SECRET 32
+    ensure_env_secret_append .env URMAIL_PLUGIN_HOOK_SECRET 32
 
     # ---- 5. build + up (auto-migrate off on the release path) ---------------
     # Caddy render (§1.3, fail-closed): a configured renderer must succeed

@@ -19,6 +19,7 @@ type DeleteTenantSettingParams struct {
 	Key     string `json:"key"`
 }
 
+// sqllint:ignore-tenant
 func (q *Queries) DeleteTenantSetting(ctx context.Context, arg DeleteTenantSettingParams) error {
 	_, err := q.db.Exec(ctx, deleteTenantSetting, arg.ScopeID, arg.Key)
 	return err
@@ -35,6 +36,7 @@ type GetTenantSettingParams struct {
 	Key     string `json:"key"`
 }
 
+// sqllint:ignore-tenant
 func (q *Queries) GetTenantSetting(ctx context.Context, arg GetTenantSettingParams) (Settings, error) {
 	row := q.db.QueryRow(ctx, getTenantSetting, arg.ScopeID, arg.Key)
 	var i Settings
@@ -62,6 +64,7 @@ type ListSettingsByScopesParams struct {
 	ScopeID_2 int64 `json:"scope_id_2"`
 }
 
+// sqllint:ignore-tenant
 func (q *Queries) ListSettingsByScopes(ctx context.Context, arg ListSettingsByScopesParams) ([]Settings, error) {
 	rows, err := q.db.Query(ctx, listSettingsByScopes, arg.ScopeID, arg.ScopeID_2)
 	if err != nil {
@@ -102,6 +105,7 @@ type UpsertTenantSettingParams struct {
 	Value   []byte `json:"value"`
 }
 
+// sqllint:ignore-tenant
 func (q *Queries) UpsertTenantSetting(ctx context.Context, arg UpsertTenantSettingParams) (Settings, error) {
 	row := q.db.QueryRow(ctx, upsertTenantSetting, arg.ScopeID, arg.Key, arg.Value)
 	var i Settings

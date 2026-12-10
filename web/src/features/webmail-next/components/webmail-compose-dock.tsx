@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { useHookRegistry } from "@urmail/hooks";
+import { isDraftObject } from "@/lib/hook-validators";
 import { Region } from "@urmail/ui";
 import { useTranslation } from "react-i18next";
 import {
@@ -23,10 +24,6 @@ import {
   type WebmailEditorApi,
 } from "./webmail-editor-tiptap";
 import { useDismissable } from "../hooks/use-dismissable";
-import type {
-  MailSourceAccount,
-  WebmailMailSourceContribution,
-} from "../extensions/types";
 import {
   useScheduledDraft,
   useDirectDraftSend,
@@ -85,10 +82,6 @@ interface WebmailComposeDockProps {
   onTrashDraft?: (uid: number, validity: number) => Promise<boolean>;
   composeToolbarSlot?: React.ReactNode;
   insertTextRef?: React.MutableRefObject<((text: string) => void) | null>;
-  externalAccounts?: Array<{
-    source: WebmailMailSourceContribution;
-    account: MailSourceAccount;
-  }>;
 }
 
 export function WebmailComposeDock({
@@ -115,7 +108,6 @@ export function WebmailComposeDock({
   onTrashDraft,
   composeToolbarSlot,
   insertTextRef,
-  externalAccounts = [],
 }: WebmailComposeDockProps) {
   const { t } = useTranslation();
   const hooks = useHookRegistry();
@@ -494,18 +486,17 @@ export function WebmailComposeDock({
 
     if (submitting.current || undoTimerRef.current) return;
 
-    const filteredDraftResult = hooks.applyFilters<
+    // The registry already ignores Promise-returning sync filters, and an
+    // invalid (non-draft) result falls back to the unmodified draft.
+    const filteredDraft = hooks.applyFiltersChecked<
       typeof draft & { cancel?: boolean }
-    >("mail.compose.before_send", draft, { from });
-    const filteredDraft =
-      filteredDraftResult &&
-      typeof (filteredDraftResult as unknown as Promise<unknown>).then ===
-        "function"
-        ? await (filteredDraftResult as unknown as Promise<
-            typeof draft & { cancel?: boolean }
-          >)
-        : filteredDraftResult;
-    if (!filteredDraft || filteredDraft.cancel) {
+    >(
+      "mail.compose.before_send",
+      draft,
+      isDraftObject<typeof draft & { cancel?: boolean }>(),
+      { from },
+    );
+    if (filteredDraft.cancel) {
       return;
     }
 
@@ -591,57 +582,35 @@ export function WebmailComposeDock({
       submitting.current = true;
       setPreparing(true);
       try {
-        if (from.startsWith("__ext__:")) {
-          const [, sourceId, accountId] = from.split(":");
-          const match = externalAccounts.find(
-            (ea) => ea.source.id === sourceId && ea.account.id === accountId,
-          );
-          if (!match) throw new Error("External account unavailable");
-          await match.source.sendMessage(match.account.id, {
-            from: match.account.email,
+        await direct.submit(async () => {
+          const saved = serverManagedUndo ? await savedForSend() : undefined;
+          const folder = saved?.folder_enc || draftFolderEnc;
+          if (saved && !folder) throw new Error("Missing draft folder");
+          return {
+            draft_source:
+              saved && folder
+                ? {
+                    uid: saved.uid,
+                    uid_validity: saved.uid_validity,
+                    folder_enc: folder,
+                  }
+                : undefined,
+            from: from || undefined,
             to: draft.to,
             cc: draft.cc,
             bcc: draft.bcc,
             subject: draft.subject,
-            textBody: draft.text,
-            htmlBody: draft.html || undefined,
-            inReplyTo: inReplyTo || draft.in_reply_to || undefined,
-            attachments: (draft.attachments ?? []).map((a) => ({
-              filename: a.filename,
-              contentType: a.content_type,
-              contentBase64: a.content_base64,
-            })),
-          });
-        } else {
-          await direct.submit(async () => {
-            const saved = serverManagedUndo ? await savedForSend() : undefined;
-            const folder = saved?.folder_enc || draftFolderEnc;
-            if (saved && !folder) throw new Error("Missing draft folder");
-            return {
-              draft_source:
-                saved && folder
-                  ? {
-                      uid: saved.uid,
-                      uid_validity: saved.uid_validity,
-                      folder_enc: folder,
-                    }
-                  : undefined,
-              from: from || undefined,
-              to: draft.to,
-              cc: draft.cc,
-              bcc: draft.bcc,
-              subject: draft.subject,
-              // Reply/forward flows pass the original Message-ID so the SMTP
-              // layer writes In-Reply-To/References and the reply threads.
-              // Resumed drafts carry their own original Message-ID; fall back
-              // to the prop for a dock that was opened for this reply.
-              in_reply_to: inReplyTo || draft.in_reply_to || undefined,
-              text: draft.text,
-              html: draft.html || undefined,
-              attachments: draft.attachments,
-            };
-          });
-        }
+            // Reply/forward flows pass the original Message-ID so the SMTP
+            // layer writes In-Reply-To/References and the reply threads.
+            // Resumed drafts carry their own original Message-ID; fall back
+            // to the prop for a dock that was opened for this reply.
+            in_reply_to: inReplyTo || draft.in_reply_to || undefined,
+            text: draft.text,
+            html: draft.html || undefined,
+            attachments: draft.attachments,
+          };
+        });
+
         onMailChanged?.();
         if (!mounted.current) return;
         setUndoToast({ visible: true, countdown: 0, phase: "sent" });
@@ -876,7 +845,7 @@ export function WebmailComposeDock({
             <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-[var(--um-surface)]">
               {/* Header Form: From identity, Recipient chips & Cc/Bcc */}
               <div className="px-4 pt-2 border-b border-[var(--um-border)] space-y-0.5 bg-[var(--um-surface)] shrink-0">
-                {(identities.length > 0 || externalAccounts.length > 0) && (
+                {identities.length > 0 && (
                   <div className="flex items-center gap-2 py-1 border-b border-[var(--um-border-subtle)]">
                     <span className="text-xs text-[var(--um-ink-secondary)] shrink-0">
                       {t("webmail_next.from_label", "From")}
@@ -891,15 +860,6 @@ export function WebmailComposeDock({
                         {identities.map((id) => (
                           <option key={id.address} value={id.address}>
                             {id.address}
-                          </option>
-                        ))}
-                        {externalAccounts.map((ea) => (
-                          <option
-                            key={`__ext__:${ea.source.id}:${ea.account.id}`}
-                            value={`__ext__:${ea.source.id}:${ea.account.id}:${ea.account.email}`}
-                          >
-                            {ea.account.email} (
-                            {ea.account.providerLabel || ea.source.id})
                           </option>
                         ))}
                       </select>

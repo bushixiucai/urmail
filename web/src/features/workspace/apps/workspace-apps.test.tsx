@@ -8,6 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { defaultRegionRegistry } from "@urmail/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceAppFrame } from "./workspace-app-frame";
 import {
@@ -74,12 +75,7 @@ const SAMPLE_APPS: WorkspaceAppItem[] = [
     delegated_scopes: ["mail:read", "ai:summarize"],
     connected: false,
     needs_consent: true,
-    ui_slots: [
-      {
-        slot: "workspace.app@1",
-        entry: "ui/assistant.html",
-      },
-    ],
+    entry: "ui/assistant.html",
   },
   {
     plugin_id: "crm-bridge",
@@ -210,7 +206,7 @@ describe("WorkspaceAppsPage", () => {
     });
   });
 
-  it("normalizes id/added_to_workspace, omits leading dot without publisher, and shows settings link for workspace.settings.nav@1", async () => {
+  it("normalizes id/added_to_workspace, omits leading dot without publisher, and shows settings link for plugins with a user settings schema", async () => {
     mocks.mailboxRequest.mockResolvedValueOnce({
       apps: [
         {
@@ -220,12 +216,10 @@ describe("WorkspaceAppsPage", () => {
           version: "1.0.0",
           added_to_workspace: true,
           delegated_scopes: ["mail:read"],
-          ui_slots: [
-            {
-              slot: "workspace.settings.nav@1",
-              entry: "ui/settings.html",
-            },
-          ],
+          user_settings_schema: {
+            type: "object",
+            properties: { account: { type: "string" } },
+          },
         },
         {
           plugin_id: "urmail-ai",
@@ -234,6 +228,7 @@ describe("WorkspaceAppsPage", () => {
           version: "2.1.0",
           connected: true,
           delegated_scopes: ["ai:summarize"],
+          entry: "ui/app.html",
         },
       ],
     });
@@ -291,26 +286,14 @@ describe("WorkspaceAppFrame", () => {
     );
   });
 
-  it("strips leading ui/ from entry and filters slot sandbox to safe tokens", () => {
-    render(
-      <WorkspaceAppFrame
-        pluginId="urmail-ai"
-        slots={[
-          {
-            slot: "workspace.app@1",
-            entry: "ui/app.html?v=1",
-            sandbox:
-              "allow-scripts allow-popups allow-same-origin allow-top-navigation",
-          },
-        ]}
-      />,
-    );
+  it("strips leading ui/ from entry and always uses the restricted sandbox", () => {
+    render(<WorkspaceAppFrame pluginId="urmail-ai" entry="ui/app.html?v=1" />);
     const iframe = screen.getByTestId(
       "workspace-app-iframe-urmail-ai",
     ) as HTMLIFrameElement;
 
     const sandbox = iframe.getAttribute("sandbox") ?? "";
-    expect(sandbox).toBe("allow-scripts allow-popups");
+    expect(sandbox).toBe("allow-scripts allow-forms");
     expect(iframe.getAttribute("src")).toBe(
       "/_plugin-ui/urmail-ai/app.html?v=1",
     );
@@ -324,7 +307,6 @@ describe("WorkspaceAppFrame", () => {
         pluginId="urmail-ai"
         mailboxEmail="bob@acme.test"
         grantedScopes={["mail:read", "ai:summarize"]}
-        slot="workspace.app@1"
         entry="ui/index.html"
       />,
     );
@@ -665,40 +647,70 @@ describe("isSettingsOnlyWorkspaceApp & role separation", () => {
     cleanup();
   });
 
-  it("detects settings-only apps via nav_placement or ui_role without hardcoded plugin IDs", () => {
+  const SETTINGS_SCHEMA = {
+    type: "object",
+    properties: { token: { type: "string" } },
+  };
+
+  it("detects settings-only apps from missing app surface without hardcoded plugin IDs", () => {
+    // Settings schema and no standalone surface.
+    expect(
+      isSettingsOnlyWorkspaceApp({
+        plugin_id: "custom-sync",
+        user_settings_schema: SETTINGS_SCHEMA,
+      }),
+    ).toBe(true);
+    // An iframe entry means the app has its own view.
+    expect(
+      isSettingsOnlyWorkspaceApp({
+        plugin_id: "custom-sync",
+        entry: "ui/index.html",
+        user_settings_schema: SETTINGS_SCHEMA,
+      }),
+    ).toBe(false);
+    // Without any settings schema there is nothing to redirect to.
+    expect(isSettingsOnlyWorkspaceApp({ plugin_id: "plain" })).toBe(false);
+    expect(isSettingsOnlyWorkspaceApp(undefined)).toBe(false);
+    // Legacy fields are ignored.
     expect(
       isSettingsOnlyWorkspaceApp({
         plugin_id: "custom-sync",
         nav_placement: "settings_only",
-      }),
-    ).toBe(true);
-    expect(
-      isSettingsOnlyWorkspaceApp({
-        plugin_id: "custom-sync",
-        ui_slots: [
-          { slot: "workspace.settings.nav@1", ui_role: "settings_only" },
-        ],
-      }),
-    ).toBe(true);
-    expect(
-      isSettingsOnlyWorkspaceApp({
-        plugin_id: "imap-pull",
-        provides: ["mail.source@1"],
-      }),
+      } as never),
     ).toBe(false);
-    expect(
-      isSettingsOnlyWorkspaceApp(
-        { plugin_id: "imap-pull" },
-        { "mail.source@1": ["imap-pull"] },
-      ),
-    ).toBe(false);
-    expect(isSettingsOnlyWorkspaceApp({ plugin_id: "telegram-bot" })).toBe(
-      false,
+  });
+
+  it("does not judge ESM plugins before their extension finished loading", () => {
+    const app = {
+      plugin_id: "esm-sync",
+      render_mode: "esm",
+      user_settings_schema: SETTINGS_SCHEMA,
+    };
+    expect(isSettingsOnlyWorkspaceApp(app, [])).toBe(false);
+    expect(isSettingsOnlyWorkspaceApp(app, ["plugin:esm-sync"])).toBe(true);
+  });
+
+  it("treats an ESM page registered for the app as a standalone surface", () => {
+    const app = {
+      plugin_id: "esm-page",
+      render_mode: "esm",
+      user_settings_schema: SETTINGS_SCHEMA,
+    };
+    const dispose = defaultRegionRegistry.registerRegionItem(
+      "workspace.app.esm-page",
+      {
+        id: "page",
+        namespace: "plugin:esm-page",
+        priority: 10,
+        render: () => null,
+      },
     );
-    expect(isSettingsOnlyWorkspaceApp({ plugin_id: "external-mail" })).toBe(
-      false,
-    );
-    expect(isSettingsOnlyWorkspaceApp({ plugin_id: "urmail-ai" })).toBe(false);
+    try {
+      expect(isSettingsOnlyWorkspaceApp(app, ["plugin:esm-page"])).toBe(false);
+    } finally {
+      dispose();
+    }
+    expect(isSettingsOnlyWorkspaceApp(app, ["plugin:esm-page"])).toBe(true);
   });
 
   it("shows single Manage Settings button on card and redirects detail route for settings-only apps", async () => {
@@ -710,9 +722,10 @@ describe("isSettingsOnlyWorkspaceApp & role separation", () => {
           connected: true,
           needs_consent: false,
           delegated_scopes: ["mail:read"],
-          ui_slots: [
-            { slot: "workspace.settings.nav@1", ui_role: "settings_only" },
-          ],
+          user_settings_schema: {
+            type: "object",
+            properties: { chat: { type: "string" } },
+          },
         },
       ],
     });

@@ -24,6 +24,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { I18nProvider } from "@/app/providers";
+import { ExtensionRuntimeGuard } from "@/app/extension-runtime-guard";
 import { AuthProvider, useAuth } from "@/app/auth-context";
 import {
   AppErrorBoundary,
@@ -176,11 +177,7 @@ const PreviewFramePage = lazyWithRetry(() =>
     default: m.PreviewFramePage,
   })),
 );
-const SlotsOverviewPage = lazyWithRetry(() =>
-  import("@/features/appearance/slots-overview-page").then((m) => ({
-    default: m.SlotsOverviewPage,
-  })),
-);
+
 const ConsoleOAuthAuthorizePage = lazyWithRetry(() =>
   import("@/features/oauth/console-oauth-authorize-page").then((m) => ({
     default: m.ConsoleOAuthAuthorizePage,
@@ -545,6 +542,7 @@ export function App() {
         <I18nProvider>
           <BrowserRouter>
             <RouteProgressBar />
+            <ExtensionRuntimeGuard />
             <RouteSession>
               <Routes>
                 <Route
@@ -969,18 +967,6 @@ export function App() {
                       >
                         <LazyPage>
                           <CustomizerPage />
-                        </LazyPage>
-                      </PermissionGate>
-                    }
-                  />
-                  <Route
-                    path="appearance/slots"
-                    element={
-                      <PermissionGate
-                        anyOf={["appearance:read", "appearance:write"]}
-                      >
-                        <LazyPage>
-                          <SlotsOverviewPage />
                         </LazyPage>
                       </PermissionGate>
                     }

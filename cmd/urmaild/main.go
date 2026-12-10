@@ -41,6 +41,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/mailboxschedule"
 	"github.com/bushixiucai/urmail/internal/mailspam"
 	"github.com/bushixiucai/urmail/internal/notify"
+	"github.com/bushixiucai/urmail/internal/platform/pluginsecret"
 	"github.com/bushixiucai/urmail/internal/reconcile"
 	"github.com/bushixiucai/urmail/internal/secrets"
 	"github.com/bushixiucai/urmail/internal/services/gateway"
@@ -492,7 +493,8 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		BaseURL:              baseURL,
 		RoundcubeBridgeKey:   cfg.RoundcubeBridgeKey,
 		ApprovalStore:        approvalStore,
-		PluginInternalSecret: os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"),
+		PluginInternalSecret: pluginsecret.Internal(os.Getenv),
+		PluginHookSecret:     pluginsecret.Hook(os.Getenv, nil),
 	})
 
 	gw, gwErr := gateway.New(gateway.Options{
@@ -516,7 +518,12 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 			reconcilePipeline.Trigger()
 		}
 	}); err != nil {
-		return fail(fmt.Errorf("run boot plugin compatibility check: %w", err))
+		// A misbehaving plugin or theme must never stop the core (backend, /login,
+		// /console): log loudly and keep starting in a degraded plugin state.
+		logger.Error("boot plugin compatibility check failed; continuing with the plugin subsystem degraded", zap.Error(err))
+	}
+	if gw.PluginSubsystemDegraded() {
+		logger.Warn("plugin subsystem is degraded: some plugins or themes were quarantined or could not be reconciled; the core is running normally")
 	}
 	gw.MountRoutes(engine)
 	gw.StartBackground(ctx)

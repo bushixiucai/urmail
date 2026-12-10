@@ -1,73 +1,14 @@
 /**
- * @urmail/theme-sdk — Zero-dependency SDK for urMail Webmail complete themes.
+ * @urmail/theme-sdk — Zero-dependency SDK for urMail Webmail complete themes
+ * (Theme Manifest v2).
  *
  * Licensed under the Apache License, Version 2.0.
  */
 
-export interface DeclarativeUIAction {
-  id: string;
-  label_key?: string;
-  label?: string;
-  variant?: "default" | "primary" | "outline" | "destructive" | "ghost";
-  type: "call_plugin_rpc" | "open_iframe_panel" | "open_route" | string;
-  method?: string;
-  path?: string;
-  body?: unknown;
-  entry?: string;
-  route?: string;
+export interface ThemeTokensPayload {
+  light: Record<string, string>;
+  dark: Record<string, string>;
 }
-
-export interface DeclarativeUIBlock {
-  type: "banner" | "badge" | "button" | "card" | "kv_list" | "action_menu";
-  tone?: "info" | "success" | "warning" | "danger";
-  title?: string;
-  title_key?: string;
-  description?: string;
-  description_key?: string;
-  label?: string;
-  label_key?: string;
-  items?: Array<{ label: string; value: string }>;
-  actions?: DeclarativeUIAction[];
-}
-
-export interface DeclarativeUIPayload {
-  blocks: DeclarativeUIBlock[];
-}
-
-export interface DeclarativeUISlotAction {
-  type: "open_iframe_panel" | "call_plugin_rpc" | "open_route" | string;
-  entry?: string;
-  iframe_url?: string;
-  title_key?: string;
-  title?: string;
-  method?: string;
-  path?: string;
-  body?: unknown;
-  route?: string;
-  [key: string]: unknown;
-}
-
-export interface DeclarativeUISlot {
-  plugin_id: string;
-  id?: string;
-  slot: string;
-  kind?: string;
-  label_key?: string;
-  label?: string;
-  title_key?: string;
-  title?: string;
-  icon?: string;
-  iframe_url?: string;
-  entry?: string;
-  path?: string;
-  sandbox?: string[];
-  action?: DeclarativeUISlotAction;
-  visible_when?: Record<string, unknown>;
-}
-
-export type ThemeTokensPayload =
-  | { light: Record<string, string>; dark: Record<string, string> }
-  | Record<string, string>;
 
 export interface ThemeStyleVariation {
   id: string;
@@ -92,7 +33,6 @@ export interface ThemeTokenBinding {
 
 export interface ThemeBootstrapTheme {
   id: string;
-  theme_type: "theme";
   version: string;
   tokens?: ThemeTokensPayload;
   stylesheets?: string[];
@@ -239,8 +179,7 @@ export async function bootstrapTheme(
   const data = await parseJsonResponse<Partial<ThemeBootstrapPayload>>(res);
   return {
     theme: data.theme ?? {
-      id: "builtin-vellum",
-      theme_type: "theme",
+      id: "builtin-default",
       version: "1.0.0",
       tokens: {},
       config: {},
@@ -253,7 +192,6 @@ export async function bootstrapTheme(
     ...(data.user_preferences !== undefined
       ? { user_preferences: data.user_preferences }
       : {}),
-    ui_slots: Array.isArray(data.ui_slots) ? data.ui_slots : [],
     capabilities:
       data.capabilities && typeof data.capabilities === "object"
         ? data.capabilities

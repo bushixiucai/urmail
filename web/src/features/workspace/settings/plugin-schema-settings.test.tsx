@@ -194,7 +194,7 @@ describe("PluginSchemaSettings", () => {
           statusCalls += 1;
           return {
             configured: true,
-            bot_username: "urmail_test_bot",
+            display_name: "@urmail_test_bot",
             links: [{ id: "link-1", username: "alice_tg", chat_id: "1001" }],
           };
         }
@@ -346,7 +346,7 @@ describe("PluginSchemaSettings", () => {
       if (url === "/api/v1/mailbox/plugins/telegram-bot/rpc/status") {
         return {
           configured: true,
-          bot_username: "urmail_email_bot",
+          display_name: "@urmail_email_bot",
           links: [
             {
               id: 1,

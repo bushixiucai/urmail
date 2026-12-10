@@ -2,8 +2,14 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 
 export interface ExtensionErrorBoundaryProps {
   namespace: string;
+  /**
+   * Rendered after a render error. Defaults to a hidden, text-free marker so a
+   * broken extension contribution disappears without affecting the page.
+   */
   fallback?: ReactNode | ((error: Error) => ReactNode);
   onError?: (error: Error, info: ErrorInfo) => void;
+  /** When this value changes, a previously caught error is cleared and children are retried. */
+  resetKey?: unknown;
   children: ReactNode;
 }
 
@@ -30,10 +36,22 @@ export class ExtensionErrorBoundary extends Component<
     this.props.onError?.(error, info);
   }
 
+  componentDidUpdate(prevProps: ExtensionErrorBoundaryProps): void {
+    if (
+      this.state.error !== null &&
+      !Object.is(prevProps.resetKey, this.props.resetKey)
+    ) {
+      this.setState({ error: null });
+    }
+  }
+
   render(): ReactNode {
     const { error } = this.state;
     if (error) {
-      const { fallback = null } = this.props;
+      const { fallback } = this.props;
+      if (fallback === undefined) {
+        return <span hidden data-um-extension-error={this.props.namespace} />;
+      }
       return typeof fallback === "function" ? fallback(error) : fallback;
     }
     return this.props.children;

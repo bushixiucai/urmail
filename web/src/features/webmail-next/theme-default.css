@@ -6,7 +6,7 @@
    后缀只表达同 role 内的档位关系，不引入新 role；新 role 走单点注册。 */
 
 :root {
-  /* 方向 A：Classic Vellum & Ink (羊皮纸墨) 基底 */
+  /* 方向 A：Classic Paper & Ink (羊皮纸墨) 基底 */
   --um-ground: #faf9f5;
   --um-surface: #ffffff;
   --um-surface-muted: #f6f4ee;
@@ -63,7 +63,7 @@
   --um-ai-accent: #d97706;
   --um-ai-accent-strong: #b45309;
   /* T1 主操作墨色（pm-brand-regress-1 裁定 D1，UIUX 2026-11-28）：
-     Ink on Vellum 方向 A 主操作回归墨色系；品牌蓝收缩回注册预算
+     Ink on Paper 方向 A 主操作回归墨色系；品牌蓝收缩回注册预算
      （未读点/3px 阅读指示条/焦点环）。值取自既有 ink 词表，零新色。 */
   --um-cta: var(--um-ink);
   --um-cta-hover: var(--um-ink-hover);

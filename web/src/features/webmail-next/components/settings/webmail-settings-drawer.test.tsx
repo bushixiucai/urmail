@@ -510,13 +510,11 @@ describe("appearance section (REVIEW-UIUX-008)", () => {
               {
                 id: "ocean-skin",
                 name: "Ocean",
-                theme_type: "skin",
                 primary_color_light: "#0284c7",
               },
               {
                 id: "sunset-skin",
                 name: "Sunset",
-                theme_type: "skin",
                 primary_color_light: "#ea580c",
               },
             ],

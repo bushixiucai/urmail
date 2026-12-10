@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	extism "github.com/extism/go-sdk"
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
@@ -221,8 +222,29 @@ func buildTestWasm(t *testing.T, source string) []byte {
 	return wasmBytes
 }
 
+// withV4Defaults fills in the fields every schema_version 4 manifest must carry
+// (compatibility.core_sdk) plus the three baseline host capabilities the test
+// plugins rely on, so individual tests only spell out what they exercise.
+func withV4Defaults(manifest ManifestV2) ManifestV2 {
+	manifest.SchemaVersion = 4
+	if manifest.Compatibility == nil {
+		manifest.Compatibility = &contracts.PluginCompatInput{UrmailVersion: ">=1.0.0"}
+	} else {
+		c := *manifest.Compatibility
+		manifest.Compatibility = &c
+	}
+	if manifest.Compatibility.CoreSDK == "" {
+		manifest.Compatibility.CoreSDK = "^" + contracts.CurrentCoreSDK
+	}
+	if len(manifest.HostCapabilities) == 0 {
+		manifest.HostCapabilities = []string{"core:api@1", "core:kv@1", "net:http@1"}
+	}
+	return manifest
+}
+
 func buildTestURPlug(t *testing.T, manifest ManifestV2, wasmBytes []byte, staticFiles map[string][]byte) []byte {
 	t.Helper()
+	manifest = withV4Defaults(manifest)
 	manifestBytes, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatalf("marshal manifest: %v", err)
@@ -322,8 +344,8 @@ func TestPluginHostEndToEnd(t *testing.T) {
 			MaxInstances:  2,
 		},
 		Routes: []RouteSpec{
-			{PathPrefix: "/p/static", Kind: "static", Auth: "public"},
-			{PathPrefix: "/p/api", Kind: "http", Auth: "public"},
+			{Path: "/p/static", Kind: "static", Auth: "public"},
+			{Path: "/p/api", Kind: "http", Auth: "public"},
 		},
 		AllowedHosts: []string{"api.example.test"},
 		Actions:      []ActionSpec{{ID: "test_conn"}},
@@ -400,12 +422,12 @@ func TestPluginHostEndToEnd(t *testing.T) {
 	}
 
 	// 2. Static route serving + ETag 304
-	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/p/static/", nil))
+	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/_plugin/test-plugin/p/static/", nil))
 	if rec.Code != http.StatusOK || rec.Body.String() != "<h1>Mini App</h1>" {
 		t.Fatalf("static index = (%d, %q)", rec.Code, rec.Body.String())
 	}
 	etag := rec.Header().Get("ETag")
-	req304 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/p/static/", nil)
+	req304 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/_plugin/test-plugin/p/static/", nil)
 	req304.Header.Set("If-None-Match", etag)
 	rec304 := doReq(req304)
 	if rec304.Code != http.StatusNotModified {
@@ -413,13 +435,13 @@ func TestPluginHostEndToEnd(t *testing.T) {
 	}
 
 	// 3. handle_http + log + now_unix + random_bytes
-	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/p/api/ping", nil))
+	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/_plugin/test-plugin/p/api/ping", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"rnd_len":8`) {
 		t.Fatalf("ping = (%d, %s)", rec.Code, rec.Body.String())
 	}
 
 	// 4. host_api_call with OAuth Bearer injection
-	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/p/api/host-call", nil))
+	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/_plugin/test-plugin/p/api/host-call", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"configured":true`) {
 		t.Fatalf("host-call = (%d, %s)", rec.Code, rec.Body.String())
 	}
@@ -428,19 +450,19 @@ func TestPluginHostEndToEnd(t *testing.T) {
 	}
 
 	// 5. KV operations
-	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/p/api/kv", nil))
+	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/_plugin/test-plugin/p/api/kv", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"found":true`) {
 		t.Fatalf("kv = (%d, %s)", rec.Code, rec.Body.String())
 	}
 
 	// 6. SSRF & unapproved host rejection
-	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/p/api/outbound", strings.NewReader(`{"url":"http://evil.example.test/steal"}`)))
+	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/_plugin/test-plugin/p/api/outbound", strings.NewReader(`{"url":"http://evil.example.test/steal"}`)))
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "not in approved_hosts") {
 		t.Fatalf("unapproved host = (%d, %s)", rec.Code, rec.Body.String())
 	}
 
 	// Even though 127.0.0.1 is in ApprovedHosts, SSRF guard must still block loopback!
-	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/p/api/outbound", strings.NewReader(`{"url":"http://127.0.0.1:18080/secret"}`)))
+	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/_plugin/test-plugin/p/api/outbound", strings.NewReader(`{"url":"http://127.0.0.1:18080/secret"}`)))
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "blocked") {
 		t.Fatalf("ssrf loopback = (%d, %s)", rec.Code, rec.Body.String())
 	}
@@ -489,7 +511,7 @@ func TestPluginHostEndToEnd(t *testing.T) {
 	}
 
 	// 9. Timeout cancellation & instance disposal (pool stays healthy afterwards)
-	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/p/api/spin", nil))
+	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/_plugin/test-plugin/p/api/spin", nil))
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("spin timeout status = %d, want 502", rec.Code)
 	}
@@ -499,7 +521,7 @@ func TestPluginHostEndToEnd(t *testing.T) {
 	rt.backoffUntil = time.Time{}
 	rt.mu.Unlock()
 
-	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/p/api/ping", nil))
+	rec = doReq(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/_plugin/test-plugin/p/api/ping", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("ping after spin status = %d, want 200", rec.Code)
 	}

@@ -181,7 +181,6 @@ describe("WorkspaceShell", () => {
       ok: true,
       json: async () => ({
         theme: {
-          theme_type: "skin",
           tokens: {
             light: { "--um-surface": "#fafafa" },
             dark: { "--um-surface": "#111111" },
@@ -242,7 +241,6 @@ describe("WorkspaceShell", () => {
           return new Response(
             JSON.stringify({
               theme: {
-                theme_type: "complete",
                 stylesheets: [
                   "/themes/obsidian/main.css",
                   "/themes/obsidian/tokens.css",
@@ -309,7 +307,7 @@ describe("WorkspaceShell", () => {
       .fn()
       .mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
-    window.localStorage.setItem("urmail_ai_todo_99_0", "true");
+    window.localStorage.setItem("urmail.ext.sample.todo_99_0", "true");
     window.sessionStorage.setItem("urmail.webmail.list-scroll:INBOX", "120");
 
     try {
@@ -336,7 +334,9 @@ describe("WorkspaceShell", () => {
         expect(authState.logout).toHaveBeenCalled();
         expect(screen.getByTestId("login-page")).toBeTruthy();
       });
-      expect(window.localStorage.getItem("urmail_ai_todo_99_0")).toBeNull();
+      expect(
+        window.localStorage.getItem("urmail.ext.sample.todo_99_0"),
+      ).toBeNull();
       expect(
         window.sessionStorage.getItem("urmail.webmail.list-scroll:INBOX"),
       ).toBeNull();

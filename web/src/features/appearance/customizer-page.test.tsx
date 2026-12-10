@@ -59,6 +59,7 @@ vi.mock("@/components/ui/toast", () => ({
 vi.mock("@/features/openplatform/step-up-dialog", () => ({
   StepUpDialog: ({
     open,
+    onOpenChange,
     onVerified,
   }: {
     open: boolean;
@@ -72,6 +73,9 @@ vi.mock("@/features/openplatform/step-up-dialog", () => ({
           onClick={() => onVerified("stepup-tok-123", "totp")}
         >
           Verify Step-Up
+        </button>
+        <button type="button" onClick={() => onOpenChange(false)}>
+          Dismiss Step-Up
         </button>
       </div>
     ) : null,
@@ -89,17 +93,15 @@ vi.mock("./api", () => ({
 
 const MOCK_THEMES: AppearanceThemeSummary[] = [
   {
-    id: "builtin-vellum",
-    theme_type: "theme",
+    id: "builtin-default",
     active_version: "1.0.0",
     is_builtin: true,
     auto_update: false,
     status: "active",
-    manifest: { name: "Vellum" },
+    manifest: { name: "Default" },
   },
   {
     id: "frost",
-    theme_type: "theme",
     active_version: "1.0.0",
     is_builtin: false,
     auto_update: false,
@@ -108,7 +110,6 @@ const MOCK_THEMES: AppearanceThemeSummary[] = [
   },
   {
     id: "custom-app",
-    theme_type: "theme",
     active_version: "2.0.0",
     is_builtin: false,
     auto_update: false,
@@ -118,7 +119,7 @@ const MOCK_THEMES: AppearanceThemeSummary[] = [
 ];
 
 function makeSettingsResponse(
-  themeId = "builtin-vellum",
+  themeId = "builtin-default",
 ): AppearanceSettingsResponse {
   const baseSettings: AppearanceSettingsRecord = {
     id: 1,
@@ -189,17 +190,17 @@ describe("CustomizerPage", () => {
       assignments: [],
     });
     vi.mocked(appearanceApi.getAppearanceSettings).mockResolvedValue(
-      makeSettingsResponse("builtin-vellum"),
+      makeSettingsResponse("builtin-default"),
     );
     vi.mocked(appearanceApi.saveAppearanceDraft).mockResolvedValue({
       settings: {
-        ...makeSettingsResponse("builtin-vellum").settings,
+        ...makeSettingsResponse("builtin-default").settings,
         revision: 4,
       },
-      theme_options: makeSettingsResponse("builtin-vellum").theme_options,
+      theme_options: makeSettingsResponse("builtin-default").theme_options,
     });
     vi.mocked(appearanceApi.publishAppearance).mockResolvedValue({
-      ...makeSettingsResponse("builtin-vellum").settings,
+      ...makeSettingsResponse("builtin-default").settings,
       revision: 5,
     });
   });
@@ -236,7 +237,7 @@ describe("CustomizerPage", () => {
         expect.objectContaining({
           scope: "platform",
           domain_id: null,
-          theme_id: "builtin-vellum",
+          theme_id: "builtin-default",
           identity_draft: expect.objectContaining({
             site_name: "Updated Mail",
           }),
@@ -269,6 +270,75 @@ describe("CustomizerPage", () => {
       });
     });
     expect(screen.queryByTestId("step-up-dialog")).toBeNull();
+  });
+
+  it("re-verifies and retries the publish once when the backend requires step-up", async () => {
+    vi.mocked(appearanceApi.getAppearanceSettings).mockResolvedValue(
+      makeSettingsResponse("custom-app"),
+    );
+    const stepUpRequired = Object.assign(new Error("step-up required"), {
+      code: "STEP_UP_REQUIRED",
+      status: 403,
+    });
+    vi.mocked(appearanceApi.publishAppearance)
+      .mockRejectedValueOnce(stepUpRequired)
+      .mockResolvedValueOnce({
+        ...makeSettingsResponse("custom-app").settings,
+        revision: 5,
+      });
+
+    render(
+      <MemoryRouter>
+        <CustomizerPage />
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(
+        (screen.getByLabelText("Site Name") as HTMLInputElement).value,
+      ).toBe("Initial Mail");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    fireEvent.click(await screen.findByText("Verify Step-Up"));
+
+    await waitFor(() => {
+      expect(appearanceApi.publishAppearance).toHaveBeenCalledTimes(2);
+    });
+    expect(
+      vi
+        .mocked(appearanceApi.publishAppearance)
+        .mock.calls.map(([payload]) => payload.step_up_token),
+    ).toEqual([undefined, "stepup-tok-123"]);
+    await waitFor(() => {
+      expect(screen.queryByTestId("step-up-dialog")).toBeNull();
+    });
+  });
+
+  it("does not retry the publish when the step-up dialog is dismissed", async () => {
+    vi.mocked(appearanceApi.publishAppearance).mockRejectedValueOnce(
+      Object.assign(new Error("step-up required"), {
+        code: "STEP_UP_REQUIRED",
+      }),
+    );
+
+    render(
+      <MemoryRouter>
+        <CustomizerPage />
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(
+        (screen.getByLabelText("Site Name") as HTMLInputElement).value,
+      ).toBe("Initial Mail");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    fireEvent.click(await screen.findByText("Dismiss Step-Up"));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("step-up-dialog")).toBeNull();
+    });
+    expect(appearanceApi.publishAppearance).toHaveBeenCalledTimes(1);
   });
 
   it("publishes any theme directly without step-up verification", async () => {

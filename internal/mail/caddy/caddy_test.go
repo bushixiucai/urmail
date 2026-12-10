@@ -1,6 +1,10 @@
 package caddy
 
 import (
+	"flag"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -81,8 +85,8 @@ func TestDashboardRouteEmbeddedInPrimarySite(t *testing.T) {
 	if !strings.Contains(out, "\thandle /api/open/v1/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}") {
 		t.Fatalf("missing /api/open/v1/* proxy:\n%s", out)
 	}
-	if strings.Contains(out, "127.0.0.1:18082") {
-		t.Fatalf("hardcoded telegram proxy must not render when PluginRoutes is empty:\n%s", out)
+	if strings.Contains(out, "/hooks/telegram") || strings.Contains(out, "/tg") {
+		t.Fatalf("legacy per-plugin telegram proxy must not render:\n%s", out)
 	}
 	// The mail site stays a plain proxy.
 	if strings.Contains(strings.SplitN(out, "mail.example.test {", 2)[1], "dashboard") {
@@ -642,7 +646,6 @@ func TestStaticFrontendDualSubdomainIsolation(t *testing.T) {
 		"\ttls /certs/console.cert /certs/console.key\n",
 		"\thandle /dashboard/* {",
 		"\thandle /webmail/* {\n\t\trespond 404\n\t}\n",
-		"\thandle /tg/* {\n\t\trespond 404\n\t}\n",
 		"\t\troot * /srv/urmail/web\n",
 	} {
 		if !strings.Contains(consoleBlock, want) {
@@ -659,7 +662,6 @@ func TestStaticFrontendDualSubdomainIsolation(t *testing.T) {
 	for _, want := range []string{
 		"\ttls /certs/mail.cert /certs/mail.key\n",
 		"\thandle /console/* {\n\t\trespond 404\n\t}\n",
-		"\thandle /tg/* {\n\t\trespond 404\n\t}\n",
 		"\t\troot * /srv/urmail/web\n",
 		"\thandle /caldav/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n",
 	} {
@@ -672,45 +674,194 @@ func TestStaticFrontendDualSubdomainIsolation(t *testing.T) {
 	}
 }
 
-func TestDynamicPluginRoutesDeterministic(t *testing.T) {
-	snap := nginx.Snapshot{
+// TestPluginNamespaceRouteIsFixed pins D7: plugin HTTP is reachable only below
+// /_plugin/, rendered as one fixed block that never depends on installed
+// plugins, so a plugin cannot hijack core paths like /oauth/authorize.
+func TestPluginNamespaceRouteIsFixed(t *testing.T) {
+	base := nginx.Snapshot{
 		Domains: []nginx.DomainConfig{
 			{FQDN: "box.example.test", TLSCertFile: "/certs/box.cert", TLSKeyFile: "/certs/box.key"},
 		},
-		PluginRoutes: []nginx.PluginRoute{
-			{PluginID: "telegram-bot", PathPrefix: "/tg/api", Upstream: "urmail-plugin-host:18082"},
-			{PluginID: "telegram-bot", PathPrefix: "/hooks/telegram/webhook", Upstream: "urmail-plugin-host:18082"},
-			{PluginID: "dingtalk-bot", PathPrefix: "hooks/dingtalk", Upstream: "urmail-plugin-host:18082"},
-			{PluginID: "telegram-bot", PathPrefix: "/tg/*", Upstream: "urmail-plugin-host:18082"},
-			{PluginID: "ignored", PathPrefix: "", Upstream: "urmail-plugin-host:18082"},
-			{PluginID: "ignored-upstream", PathPrefix: "/ignored", Upstream: ""},
+	}
+	for name, snap := range map[string]nginx.Snapshot{"empty": base} {
+		for _, static := range []bool{false, true} {
+			files, err := GenerateWithConfig(snap, RenderConfig{StaticFrontend: static})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := files[FileName]
+			block := "\thandle /_plugin/* {\n\t\treverse_proxy 127.0.0.1:18082\n\t}\n"
+			if got := strings.Count(out, block); got != 1 {
+				t.Fatalf("%s static=%v: want exactly one /_plugin/* block, got %d:\n%s", name, static, got, out)
+			}
+			if got := strings.Count(out, "127.0.0.1:18082"); got != 1 {
+				t.Fatalf("%s static=%v: plugin-host upstream must appear only in the namespace block, got %d:\n%s", name, static, got, out)
+			}
+			for _, hijack := range []string{"/tg-app", "handle /mcp* ", "handle /oauth/authorize* "} {
+				if strings.Contains(out, hijack) {
+					t.Fatalf("%s static=%v: legacy plugin route %q leaked:\n%s", name, static, hijack, out)
+				}
+			}
+		}
+	}
+}
+
+// TestPluginHostControlPlaneBlockedAheadOfAPI pins D10: the plugin-host
+// control plane is answered with 404 before any /api handler (and before the
+// final catch-all proxy) in every site block shape.
+func TestPluginHostControlPlaneBlockedAheadOfAPI(t *testing.T) {
+	snap := nginx.Snapshot{
+		Domains: []nginx.DomainConfig{
+			{FQDN: "console.example.test", TLSCertFile: "/certs/c.cert", TLSKeyFile: "/certs/c.key"},
+			{FQDN: "mail.example.test", TLSCertFile: "/certs/m.cert", TLSKeyFile: "/certs/m.key"},
+		},
+		AdminIPPort: 34567,
+	}
+	cases := map[string]RenderConfig{
+		"legacy":    {},
+		"static":    {StaticFrontend: true},
+		"dual-host": {StaticFrontend: true, ConsoleHost: "console.example.test", WebmailHost: "mail.example.test"},
+	}
+	block := "\thandle /api/plugin/v1/_host/* {\n\t\trespond 404\n\t}\n"
+	for name, cfg := range cases {
+		files, err := GenerateWithConfig(snap, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := files[FileName]
+		// Every site block that proxies the app must carry the block.
+		sites := strings.Count(out, "\treverse_proxy 127.0.0.1:8080\n}\n")
+		if got := strings.Count(out, block); got < 1 || (name != "dual-host" && got != sites) {
+			t.Fatalf("%s: _host block count = %d, app site blocks = %d:\n%s", name, got, sites, out)
+		}
+		// In each block the 404 must precede /api/* and the catch-all proxy.
+		for _, siteBody := range strings.Split(out, "\n}\n") {
+			idx := strings.Index(siteBody, block)
+			if idx < 0 {
+				continue
+			}
+			if api := strings.Index(siteBody, "\thandle /api/* {"); api >= 0 && api < idx {
+				t.Fatalf("%s: /api/* precedes the _host block:\n%s", name, siteBody)
+			}
+			if api := strings.Index(siteBody, "\thandle /api/v1/* {"); api >= 0 && api < idx {
+				t.Fatalf("%s: /api/v1/* precedes the _host block:\n%s", name, siteBody)
+			}
+			if fb := strings.LastIndex(siteBody, "\treverse_proxy 127.0.0.1:8080"); fb >= 0 && fb < idx {
+				t.Fatalf("%s: catch-all proxy precedes the _host block:\n%s", name, siteBody)
+			}
+		}
+	}
+}
+
+func TestAccessLogRedactsPluginSecrets(t *testing.T) {
+	snapshot := nginx.Snapshot{
+		Domains: []nginx.DomainConfig{
+			{FQDN: "box.example.test", TLSCertFile: "/certs/box.cert", TLSKeyFile: "/certs/box.key"},
+		},
+		CustomSites: []nginx.CustomSiteConfig{
+			{
+				SiteKey:          "blog",
+				Domain:           "blog.example.test",
+				Enabled:          true,
+				Mode:             "static",
+				TLSMode:          "http_only",
+				AccessLogEnabled: true,
+			},
 		},
 	}
-
-	files, err := Generate(snap)
+	files, err := Generate(snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := files[FileName]
+	for _, want := range []string{
+		"format filter {",
+		"wrap json",
+		"request>uri regexp (/_plugin/[^/]+/webhook/)[^/?]+|([?&](?i:access_token|token|code|state)=)[^&]* ${1}${2}***",
+		`site-primary-box-example-test.log`,
+		`site-blog.log`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("access-log redaction missing %q:\n%s", want, out)
+		}
+	}
+	// Caddy keeps one filter per field: a second `request>uri` line would silently
+	// replace the first, so exactly one must be rendered per log block.
+	if got, want := strings.Count(out, "request>uri "), strings.Count(out, "format filter {"); got != want {
+		t.Fatalf("expected one request>uri filter per log block, got %d for %d blocks:\n%s", got, want, out)
+	}
+	re := regexp.MustCompile(accessLogURIRedactPattern)
+	for in, want := range map[string]string{
+		"/_plugin/telegram-bot/webhook/SECRET123":         "/_plugin/telegram-bot/webhook/***",
+		"/_plugin/telegram-bot/webhook/SECRET123/sub?x=1": "/_plugin/telegram-bot/webhook/***/sub?x=1",
+		"/_plugin/telegram-bot/app?access_token=abc&x=1":  "/_plugin/telegram-bot/app?access_token=***&x=1",
+		"/a?x=1&Token=t&code=c%2Fd/e&state=s":             "/a?x=1&Token=***&code=***&state=***",
+		"/a?tokenx=1&mytoken=2":                           "/a?tokenx=1&mytoken=2",
+	} {
+		if got := re.ReplaceAllString(in, "${1}${2}***"); got != want {
+			t.Fatalf("redact(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if strings.Contains(out, "\t\tformat json\n") {
+		t.Fatalf("unfiltered format json must not remain once redaction is enabled:\n%s", out)
+	}
+}
 
-	expectedBlock := strings.Join([]string{
-		"\thandle /hooks/dingtalk* {\n\t\treverse_proxy urmail-plugin-host:18082\n\t}",
-		"\thandle /hooks/telegram/webhook* {\n\t\treverse_proxy urmail-plugin-host:18082\n\t}",
-		"\thandle /tg/* {\n\t\treverse_proxy urmail-plugin-host:18082\n\t}",
-		"\thandle /tg/api* {\n\t\treverse_proxy urmail-plugin-host:18082\n\t}",
-	}, "\n")
-	if !strings.Contains(out, expectedBlock) {
-		t.Fatalf("expected sorted plugin routes block:\n%s\ngot:\n%s", expectedBlock, out)
-	}
-	if strings.Contains(out, "/ignored") || strings.Contains(out, "127.0.0.1:18082") {
-		t.Fatalf("unexpected ignored or hardcoded route in output:\n%s", out)
-	}
+var updateGolden = flag.Bool("update", false, "update golden files")
 
-	again, err := Generate(snap)
-	if err != nil {
-		t.Fatal(err)
+// TestCaddyfileGolden snapshots the full static-frontend Caddyfile so any
+// change to the route order (plugin namespace, _host block, core handlers)
+// shows up as a reviewable diff. Run with -update to regenerate.
+func TestCaddyfileGolden(t *testing.T) {
+	cases := []struct {
+		name string
+		snap nginx.Snapshot
+		cfg  RenderConfig
+	}{
+		{
+			name: "single_domain_static_frontend",
+			snap: nginx.Snapshot{
+				Domains: []nginx.DomainConfig{
+					{FQDN: "box.example.test", TLSCertFile: "/certs/box.cert", TLSKeyFile: "/certs/box.key"},
+				},
+				GrafanaHostname: "box.example.test",
+			},
+			cfg: RenderConfig{StaticFrontend: true},
+		},
+		{
+			name: "single_domain_legacy_frontend",
+			snap: nginx.Snapshot{
+				Domains: []nginx.DomainConfig{
+					{FQDN: "box.example.test", TLSCertFile: "/certs/box.cert", TLSKeyFile: "/certs/box.key"},
+				},
+			},
+			cfg: RenderConfig{},
+		},
 	}
-	if out != again[FileName] {
-		t.Fatalf("non-deterministic Caddyfile output across runs")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			files, err := GenerateWithConfig(tc.snap, tc.cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := files[FileName]
+			goldenFile := filepath.Join("testdata", "golden", tc.name, FileName)
+			if *updateGolden {
+				if err := os.MkdirAll(filepath.Dir(goldenFile), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(goldenFile, []byte(got), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			want, err := os.ReadFile(goldenFile)
+			if err != nil {
+				t.Fatalf("read golden %s (run with -update): %v", goldenFile, err)
+			}
+			if string(want) != got {
+				t.Fatalf("Caddyfile differs from golden %s (run with -update to accept):\n--- got ---\n%s", goldenFile, got)
+			}
+		})
 	}
 }

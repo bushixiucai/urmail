@@ -22,7 +22,14 @@ import {
 import { useTranslation } from "react-i18next";
 import i18n from "i18next";
 import { Palmtree, Pencil } from "lucide-react";
-import { useFilteredValue, useHookRegistry } from "@urmail/hooks";
+import { useFilteredValueChecked, useHookRegistry } from "@urmail/hooks";
+import {
+  isFilteredString,
+  isFolderTree,
+  isListResponseOrNull,
+  isMessageDetailOrNull,
+  isQueryObject,
+} from "@/lib/hook-validators";
 import {
   MailAppDataProvider,
   resolveTemplate,
@@ -761,9 +768,10 @@ function WebmailNextWorkbenchDefault({
       ],
     [folderData?.folders],
   );
-  const folders = useFilteredValue<typeof rawFolders>(
+  const folders = useFilteredValueChecked<typeof rawFolders>(
     "mail.accounts.tree",
     rawFolders,
+    isFolderTree<(typeof rawFolders)[number]>(),
     { activeFolder, externalAccountsNonce },
   );
   const inboxFolder = resolveSpecialFolder(folders, "\\Inbox", "INBOX");
@@ -771,9 +779,10 @@ function WebmailNextWorkbenchDefault({
   const isScheduledView = activeFolder === SCHEDULED_VIEW;
   const isSnoozedView = activeFolder === SNOOZED_VIEW;
   const composeInsertTextRef = useRef<((text: string) => void) | null>(null);
-  const folderDisplayName = useFilteredValue<string>(
+  const folderDisplayName = useFilteredValueChecked<string>(
     "mail.folder.display_name",
     getFolderDisplayName(activeFolder, folders, t),
+    isFilteredString,
     { activeFolder, folders, externalAccountsNonce },
   );
 
@@ -1045,27 +1054,30 @@ function WebmailNextWorkbenchDefault({
           cursor_reset: false,
         };
       }
-      const filteredQuery = hooks.applyFilters(
+      const baseQuery = {
+        limit: 50,
+        cursor:
+          typeof pageParam === "number" && pageParam > 0
+            ? pageParam
+            : undefined,
+        ...(typeof pageParam === "string" && { pageToken: pageParam }),
+        conversations: true,
+        sort: sortKey,
+        order: sortOrder,
+        q: activeQuery,
+        thread: true,
+      };
+      const filteredQuery = hooks.applyFiltersChecked(
         "mail.messages.query",
-        {
-          limit: 50,
-          cursor:
-            typeof pageParam === "number" && pageParam > 0
-              ? pageParam
-              : undefined,
-          ...(typeof pageParam === "string" && { pageToken: pageParam }),
-          conversations: true,
-          sort: sortKey,
-          order: sortOrder,
-          q: activeQuery,
-          thread: true,
-        },
+        baseQuery,
+        isQueryObject<typeof baseQuery>(),
         { activeFolder, activeQuery },
       );
       const pluginResp =
-        await hooks.applyFiltersAsync<MailboxListResponse | null>(
+        await hooks.applyFiltersAsyncChecked<MailboxListResponse | null>(
           "mail.messages.fetcher",
           null,
+          isListResponseOrNull<MailboxListResponse>(),
           { activeFolder, activeQuery, pageParam, sortKey, sortOrder, signal },
         );
       if (pluginResp) {
@@ -1470,9 +1482,10 @@ function WebmailNextWorkbenchDefault({
       const currentSource = authSource;
       const currentUid = selectedUid;
       const folder = readingFolder;
-      const pluginDetail = await hooks.applyFiltersAsync<MessageDetail | null>(
+      const pluginDetail = await hooks.applyFiltersAsyncChecked<MessageDetail | null>(
         "mail.message.reader",
         null,
+        isMessageDetailOrNull<MessageDetail>(),
         {
           folder,
           activeFolder,

@@ -22,8 +22,26 @@ func TestCurrentCoreContracts(t *testing.T) {
 	if len(c.Hooks) != 6 {
 		t.Fatalf("len(Hooks) = %d, want 6", len(c.Hooks))
 	}
-	if len(c.Capabilities) != 0 {
-		t.Fatalf("len(Capabilities) = %d, want 0 (dynamic capabilities)", len(c.Capabilities))
+	if len(c.Capabilities) != 3 {
+		t.Fatalf("len(Capabilities) = %d, want 3", len(c.Capabilities))
+	}
+	for _, id := range []string{"ai.assistant@1", "mail.source@1", "approval.channel@1"} {
+		got, ok := c.Capabilities[id]
+		if !ok || got.Kind != "capability" || got.State != StateActive || got.Cardinality != CardinalityMulti {
+			t.Fatalf("unexpected capability %s: %+v", id, got)
+		}
+	}
+	for id, want := range map[string]string{
+		"smtp.inbound@1":             HookModeStage,
+		"smtp.submission@1":          HookModeStage,
+		"message.before_store@1":     HookModeStage,
+		"auth.before_login@1":        HookModeStage,
+		"mail.compose.before_send@1": HookModeStage,
+		"mail.message.render_meta@1": HookModeFilter,
+	} {
+		if got := c.Hooks[id].Mode; got != want {
+			t.Fatalf("hook %s mode = %q, want %q", id, got, want)
+		}
 	}
 	if len(c.Events) != 16 {
 		t.Fatalf("len(Events) = %d, want 16", len(c.Events))
@@ -55,6 +73,20 @@ func TestCurrentCoreContracts(t *testing.T) {
 	}
 	if got := c.WebmailFeatures["webmail.layout@1"]; got.Kind != "webmail_feature" || got.State != StateActive {
 		t.Fatalf("unexpected webmail.layout@1 entry: %+v", got)
+	}
+}
+
+func TestBackendHookContractID(t *testing.T) {
+	cases := map[string]string{
+		"mail.message.render_meta":   "mail.message.render_meta@1",
+		"mail.message.render_meta@1": "mail.message.render_meta@1",
+		"  smtp.inbound ":            "smtp.inbound@1",
+		"":                           "",
+	}
+	for in, want := range cases {
+		if got := BackendHookContractID(in); got != want {
+			t.Fatalf("BackendHookContractID(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

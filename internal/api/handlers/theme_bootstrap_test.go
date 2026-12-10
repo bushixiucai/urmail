@@ -66,7 +66,6 @@ func (m *stubThemeMemStore) SaveThemePackage(_ context.Context, pkg theme.ThemeP
 
 	m.themes[pkg.ThemeID] = theme.ThemeRecord{
 		ID:                 pkg.ThemeID,
-		ThemeType:          pkg.Manifest.ThemeType,
 		ActiveVersion:      pkg.Version,
 		Publisher:          pkg.Publisher,
 		Manifest:           pkg.Manifest,
@@ -118,7 +117,7 @@ func (m *stubThemeMemStore) ListThemes(_ context.Context) ([]theme.ThemeRecord, 
 func (m *stubThemeMemStore) DeleteTheme(_ context.Context, themeID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if themeID == theme.BuiltinVellumID {
+	if themeID == theme.BuiltinDefaultID {
 		return theme.ErrBuiltinThemeImmutable
 	}
 	if _, ok := m.themes[themeID]; !ok {
@@ -257,14 +256,13 @@ func (s *stubThemeBrandResolver) ResolvePublicBrand(_ context.Context, host stri
 
 func buildTestSkinArchive(t *testing.T, id, publisher string, tokens map[string]string, priv ed25519.PrivateKey) []byte {
 	t.Helper()
-	tokensRaw, err := json.Marshal(tokens)
+	tokensRaw, err := json.Marshal(map[string]map[string]string{"light": tokens})
 	if err != nil {
 		t.Fatalf("marshal tokens: %v", err)
 	}
 	manifest := theme.ThemeManifest{
-		SchemaVersion: 1,
+		SchemaVersion: 2,
 		Kind:          "theme",
-		ThemeType:     theme.ThemeTypeSkin,
 		ID:            id,
 		Name:          id,
 		Version:       "1.0.0",
@@ -279,7 +277,7 @@ func buildTestSkinArchive(t *testing.T, id, publisher string, tokens map[string]
 		Manifest:   manifest,
 		TokensJSON: tokensRaw,
 		DistFiles: map[string][]byte{
-			"theme.css": []byte(":root { --um-ground: #112233; }"),
+			"theme.css": []byte(`[data-urmail-skin="active"] { --um-ground: #112233; }`),
 		},
 	}, priv)
 	if err != nil {
@@ -301,8 +299,8 @@ func TestGetMailboxBootstrap(t *testing.T) {
 		PublicKeyB64: pubB64,
 	}
 	tSvc := theme.NewService(tStore)
-	if err := tSvc.EnsureBuiltinVellum(context.Background()); err != nil {
-		t.Fatalf("EnsureBuiltinVellum: %v", err)
+	if err := tSvc.EnsureBuiltinDefault(context.Background()); err != nil {
+		t.Fatalf("EnsureBuiltinDefault: %v", err)
 	}
 
 	oceanArchive := buildTestSkinArchive(t, "ocean-skin", "acme", map[string]string{
@@ -442,7 +440,7 @@ func TestGetMailboxBootstrap(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}
-		if body.Theme.ID != theme.BuiltinVellumID || !body.Theme.Fallback {
+		if body.Theme.ID != theme.BuiltinDefaultID || !body.Theme.Fallback {
 			t.Fatalf("expected builtin-vellum fallback=true, got %+v", body.Theme)
 		}
 	})
@@ -510,7 +508,7 @@ func TestGetMailboxBootstrap(t *testing.T) {
 		if err := json.Unmarshal(recBad.Body.Bytes(), &badBody); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}
-		if badBody.Theme.ID != theme.BuiltinVellumID || !badBody.Theme.Fallback {
+		if badBody.Theme.ID != theme.BuiltinDefaultID || !badBody.Theme.Fallback {
 			t.Fatalf("expected fallback to builtin-vellum, got %+v", badBody.Theme)
 		}
 	})
@@ -529,8 +527,8 @@ func TestGetPublicLoginSkin(t *testing.T) {
 		PublicKeyB64: pubB64,
 	}
 	tSvc := theme.NewService(tStore)
-	if err := tSvc.EnsureBuiltinVellum(context.Background()); err != nil {
-		t.Fatalf("EnsureBuiltinVellum: %v", err)
+	if err := tSvc.EnsureBuiltinDefault(context.Background()); err != nil {
+		t.Fatalf("EnsureBuiltinDefault: %v", err)
 	}
 
 	skinArchive := buildTestSkinArchive(t, "corp-skin", "acme", map[string]string{
@@ -625,7 +623,7 @@ func TestGetPublicLoginSkin(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}
-		if body.Skin.ID != theme.BuiltinVellumID || !body.Skin.Fallback {
+		if body.Skin.ID != theme.BuiltinDefaultID || !body.Skin.Fallback {
 			t.Fatalf("expected builtin-vellum fallback, got %+v", body.Skin)
 		}
 	})

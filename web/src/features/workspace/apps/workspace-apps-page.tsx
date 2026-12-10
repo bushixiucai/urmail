@@ -48,40 +48,13 @@ import {
 } from "@/features/webmail/mailbox-api";
 import { clearApiEtagCache } from "@/lib/api/client";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
+import { defaultRegionRegistry } from "@urmail/sdk";
 import {
   executeWorkspaceFrameAction,
   WorkspaceAppFrame,
-  type WorkspaceAppSlotInfo,
 } from "./workspace-app-frame";
+import { useRegionRegistryVersion } from "../use-region-registry-version";
 import { useWorkspaceTheme } from "../workspace-shell";
-
-export interface WorkspaceHomeWidgetManifest {
-  id: string;
-  title_key: string;
-  icon?: string;
-  slot?: "kpi" | "overview" | string;
-  size?: "1x1" | "2x1" | string;
-  kind?: "declarative" | "iframe" | string;
-  frameless?: boolean;
-  height?: number;
-  rpc_path?: string;
-  iframe_url?: string;
-  path?: string;
-  default_enabled?: boolean;
-  config_schema?: Record<string, unknown>;
-}
-
-export interface WorkspaceCommandActionManifest {
-  id: string;
-  label_key: string;
-  keywords?: string[];
-  icon?: string;
-  shortcut?: string;
-  action?: "open_route" | "call_plugin_rpc" | string;
-  route?: string;
-  rpc_method?: string;
-  rpc_path?: string;
-}
 
 export interface WorkspaceAppItem {
   plugin_id?: string;
@@ -97,14 +70,9 @@ export interface WorkspaceAppItem {
   connected?: boolean;
   added_to_workspace?: boolean;
   needs_consent?: boolean;
+  /** Iframe entry (relative to the plugin UI root); absent for ESM plugins. */
   entry?: string;
-  slot?: string;
-  nav_placement?: string;
-  ui_role?: string;
-  ui_slots?: WorkspaceAppSlotInfo[];
-  slots?: WorkspaceAppSlotInfo[];
-  home_widgets?: WorkspaceHomeWidgetManifest[];
-  command_actions?: WorkspaceCommandActionManifest[];
+  render_mode?: string;
   user_settings_schema?: Record<string, unknown>;
 }
 
@@ -120,8 +88,6 @@ export type WorkspaceAppsResponse =
       plugins?: WorkspaceAppItem[];
       items?: WorkspaceAppItem[];
     };
-
-const SETTINGS_NAV_SLOT = "workspace.settings.nav@1";
 
 const SCOPE_I18N_KEYS: Record<string, string> = {
   "mail:read": "workspace.apps.scopes.mail_read",
@@ -148,18 +114,30 @@ function formatScopeLabel(
   return t(key, { defaultValue: scope });
 }
 
-function hasSettingsSlot(app: NormalizedWorkspaceAppItem): boolean {
-  if (app.slot === SETTINGS_NAV_SLOT) return true;
-  if (
+/** True when the plugin declares a schema-driven user settings form. */
+export function hasUserSettingsSchema(
+  app: Pick<WorkspaceAppItem, "user_settings_schema">,
+): boolean {
+  return Boolean(
     app.user_settings_schema &&
     typeof app.user_settings_schema === "object" &&
-    Object.keys(app.user_settings_schema).length > 0
-  ) {
-    return true;
-  }
-  const slots = [...(app.ui_slots ?? []), ...(app.slots ?? [])];
-  return slots.some(
-    (s) => s.slot === SETTINGS_NAV_SLOT || s.id === SETTINGS_NAV_SLOT,
+    Object.keys(app.user_settings_schema).length > 0,
+  );
+}
+
+/**
+ * True when the plugin offers a settings tab: either a schema-driven form or
+ * an ESM item registered in the `workspace.settings.tabs` region.
+ */
+export function hasPluginSettingsTab(app: NormalizedWorkspaceAppItem): boolean {
+  if (hasUserSettingsSchema(app)) return true;
+  return (
+    defaultRegionRegistry
+      .getItemsForRegion("workspace.settings.tabs", {
+        activeTab: `plugin:${app.plugin_id}`,
+        pluginId: app.plugin_id,
+      })
+      .filter((item) => item.namespace === `plugin:${app.plugin_id}`).length > 0
   );
 }
 
@@ -210,25 +188,37 @@ function isConsentRequired(app: NormalizedWorkspaceAppItem): boolean {
   return !app.connected;
 }
 
+/**
+ * A "settings only" app has a settings tab but no standalone workspace view:
+ * no iframe entry and no ESM page registered in `workspace.app.<id>`.
+ *
+ * ESM plugins are judged only once their namespace finished loading
+ * (`loadedNamespaces`), so a deep link does not get redirected to settings
+ * before the extension had the chance to register its page.
+ */
 export function isSettingsOnlyWorkspaceApp(
   app:
-    | Pick<
-        WorkspaceAppItem,
-        | "plugin_id"
-        | "provides"
-        | "ui_slots"
-        | "slots"
-        | "ui_role"
-        | "nav_placement"
-      >
+    | (Pick<WorkspaceAppItem, "plugin_id" | "entry" | "render_mode"> &
+        Pick<WorkspaceAppItem, "user_settings_schema">)
     | undefined,
-  _capabilitiesMap?: Record<string, string[]>,
+  loadedNamespaces?: readonly string[],
 ): boolean {
-  if (!app) return false;
-  if (app.nav_placement === "settings_only") return true;
-  if (app.ui_role === "settings_only") return true;
-  const slots = [...(app.ui_slots ?? []), ...(app.slots ?? [])];
-  return slots.some((s) => s.ui_role === "settings_only");
+  if (!app?.plugin_id) return false;
+  if (app.entry?.trim()) return false;
+  if (!hasUserSettingsSchema(app)) return false;
+  if (
+    app.render_mode === "esm" &&
+    loadedNamespaces &&
+    !loadedNamespaces.includes(`plugin:${app.plugin_id}`)
+  ) {
+    return false;
+  }
+  return (
+    defaultRegionRegistry.getItemsForRegion(`workspace.app.${app.plugin_id}`, {
+      pluginId: app.plugin_id,
+      tab: "app",
+    }).length === 0
+  );
 }
 
 const BUILTIN_APPS = [
@@ -286,6 +276,8 @@ export function WorkspaceAppsPage() {
   const workspaceTheme = useWorkspaceTheme();
   const { pluginId: activePluginId } = useParams<{ pluginId?: string }>();
   const hiddenCoreApps = workspaceTheme?.hiddenCoreApps ?? [];
+  const loadedNamespaces = workspaceTheme?.loadedExtensionNamespaces;
+  useRegionRegistryVersion();
 
   const [consentTarget, setConsentTarget] =
     useState<NormalizedWorkspaceAppItem | null>(null);
@@ -333,7 +325,7 @@ export function WorkspaceAppsPage() {
         }),
       );
       setConsentTarget(null);
-      const target = isSettingsOnlyWorkspaceApp(app)
+      const target = isSettingsOnlyWorkspaceApp(app, loadedNamespaces)
         ? `/workspace/settings?tab=${encodeURIComponent(`plugin:${app.plugin_id}`)}`
         : `/workspace/apps/${encodeURIComponent(app.plugin_id)}`;
       navigate(target);
@@ -390,7 +382,7 @@ export function WorkspaceAppsPage() {
       activeApp &&
       activeApp.connected &&
       !needsConsent &&
-      isSettingsOnlyWorkspaceApp(activeApp)
+      isSettingsOnlyWorkspaceApp(activeApp, loadedNamespaces)
     ) {
       return (
         <Navigate
@@ -403,7 +395,7 @@ export function WorkspaceAppsPage() {
       ? getLocalizedAppName(activeApp, t)
       : t(`plugin.${activePluginId}.name`, { defaultValue: activePluginId });
     const showSettingsShortcut = Boolean(
-      activeApp && !needsConsent && hasSettingsSlot(activeApp),
+      activeApp && !needsConsent && hasPluginSettingsTab(activeApp),
     );
 
     return (
@@ -511,8 +503,7 @@ export function WorkspaceAppsPage() {
             fillHeight
             pluginId={activePluginId}
             entry={activeApp?.entry}
-            slots={activeApp?.ui_slots ?? activeApp?.slots}
-            slot={activeApp?.slot}
+            renderMode={activeApp?.render_mode}
             title={displayName}
             grantedScopes={
               activeApp?.granted_scopes ?? activeApp?.delegated_scopes ?? []
@@ -791,7 +782,7 @@ export function WorkspaceAppsPage() {
                         <ShieldCheck className="mr-1.5 h-4 w-4" />
                         {t("workspace.apps.add_open")}
                       </Button>
-                    ) : isSettingsOnlyWorkspaceApp(app) ? (
+                    ) : isSettingsOnlyWorkspaceApp(app, loadedNamespaces) ? (
                       <>
                         <Button
                           type="button"
@@ -821,7 +812,7 @@ export function WorkspaceAppsPage() {
                       </>
                     ) : (
                       <>
-                        {hasSettingsSlot(app) && (
+                        {hasPluginSettingsTab(app) && (
                           <Button
                             asChild
                             variant="outline"

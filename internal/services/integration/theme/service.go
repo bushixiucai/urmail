@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -22,7 +23,53 @@ var (
 	ErrBuiltinThemeImmutable = errors.New("theme: built-in theme cannot be deleted")
 	ErrInvalidScope          = errors.New("theme: invalid assignment scope")
 	ErrDowngradeNotAllowed   = errors.New("theme: target version is older than or equal to installed version")
+	// ErrThemeCorrupt means the stored theme row cannot be decoded; the theme is never delivered.
+	ErrThemeCorrupt = errors.New("theme: stored theme record is corrupt")
+	// ErrPackageVersionConflict means a package with the same theme id and version but a
+	// different digest is already stored; published versions are immutable.
+	ErrPackageVersionConflict = errors.New("theme: version already published with a different digest; bump the version")
 )
+
+// CorruptThemeError reports a stored theme row whose JSON columns cannot be decoded.
+// Record carries the identifying columns so callers can still disable the row.
+type CorruptThemeError struct {
+	ThemeID string
+	Record  ThemeRecord
+	Err     error
+}
+
+func (e *CorruptThemeError) Error() string {
+	if e == nil {
+		return ErrThemeCorrupt.Error()
+	}
+	return fmt.Sprintf("%s: theme %q: %v", ErrThemeCorrupt, e.ThemeID, e.Err)
+}
+
+func (e *CorruptThemeError) Unwrap() []error {
+	if e == nil {
+		return nil
+	}
+	return []error{ErrThemeCorrupt, e.Err}
+}
+
+// AsRecord returns a placeholder ThemeRecord flagged disabled_corrupt.
+func (e *CorruptThemeError) AsRecord() ThemeRecord {
+	rec := e.Record
+	rec.ID = e.ThemeID
+	rec.Status = StatusDisabledCorrupt
+	rec.ESMAuthorized = false
+	rec.ESMRenderMode = "none"
+	if e.Err != nil {
+		rec.CorruptReason = e.Err.Error()
+	}
+	return rec
+}
+
+// CorruptThemeMarker is an optional Store extension that persists the
+// disabled_corrupt status without decoding the row's JSON columns.
+type CorruptThemeMarker interface {
+	MarkThemeCorrupt(ctx context.Context, themeID, reason string) error
+}
 
 // ThemeCompatibilityError is returned when a theme package or assignment is
 // incompatible with core platform contracts.
@@ -45,7 +92,6 @@ func (e *ThemeCompatibilityError) Unwrap() error {
 // ThemeRecord represents a row in integration.themes.
 type ThemeRecord struct { //nolint:revive // public API type name specified by theme contract
 	ID                      string                         `json:"id"`
-	ThemeType               string                         `json:"theme_type"`
 	ActiveVersion           string                         `json:"active_version"`
 	Publisher               string                         `json:"publisher,omitempty"`
 	Manifest                ThemeManifest                  `json:"manifest"`
@@ -56,6 +102,7 @@ type ThemeRecord struct { //nolint:revive // public API type name specified by t
 	IncompatibleReason      *contracts.CompatibilityReport `json:"incompatible_reason,omitempty"`
 	CheckedCoreVersion      string                         `json:"checked_core_version,omitempty"`
 	WasActiveBeforeIncompat bool                           `json:"was_active_before_incompat"`
+	CorruptReason           string                         `json:"corrupt_reason,omitempty"`
 	ConfigEncrypted         string                         `json:"-"`
 	DefaultOptions          json.RawMessage                `json:"default_options,omitempty"`
 	WarningUntested         bool                           `json:"warning_untested,omitempty"`
@@ -99,7 +146,6 @@ type ThemeAssignmentRecord struct { //nolint:revive // public API type name spec
 // including design tokens, config, fallback indicator, and strict CSP header.
 type ResolvedTheme struct {
 	ID              string          `json:"id"`
-	ThemeType       string          `json:"theme_type"`
 	Version         string          `json:"version"`
 	Tokens          json.RawMessage `json:"tokens,omitempty"`
 	Stylesheets     []string        `json:"stylesheets,omitempty"`
@@ -140,6 +186,10 @@ type BootReconcileResult struct {
 	DisabledIDs  []string `json:"disabled_ids,omitempty"`
 	RestoredIDs  []string `json:"restored_ids,omitempty"`
 	AutoUpgraded []string `json:"auto_upgraded,omitempty"`
+	// CorruptIDs lists themes whose stored rows could not be decoded and were disabled.
+	CorruptIDs []string `json:"corrupt_ids,omitempty"`
+	// Errors lists per-theme failures that were tolerated; they never abort start-up.
+	Errors []string `json:"errors,omitempty"`
 }
 
 // Store abstracts persistence for themes, versioned packages, assignments, and trusted publishers.
@@ -200,12 +250,11 @@ func (s *Service) CoreContracts() contracts.CoreContracts {
 	return contracts.CurrentCoreContracts(contracts.NormalizeCoreVersion(ver))
 }
 
-// BuiltinVellumManifest returns the built-in manifest for builtin-default.
-func BuiltinVellumManifest() ThemeManifest {
+// BuiltinDefaultManifest returns the built-in manifest for builtin-default.
+func BuiltinDefaultManifest() ThemeManifest {
 	return ThemeManifest{
-		SchemaVersion: 1,
+		SchemaVersion: SupportedSchemaVersion,
 		Kind:          "theme",
-		ThemeType:     ThemeTypeTheme,
 		ID:            BuiltinDefaultID,
 		Name:          "Default",
 		Version:       "1.0.0",
@@ -213,8 +262,7 @@ func BuiltinVellumManifest() ThemeManifest {
 		Description:   "Built-in urMail default webmail theme",
 		License:       "AGPL-3.0",
 		Compatibility: &ThemeCompatibilityManifest{
-			WebmailAPI:    "^1.1.0",
-			ThemeSDK:      "^1.0.0",
+			CoreSDK:       "^2.0.0",
 			UrmailVersion: "*",
 		},
 		Regions: []ThemeRegionManifest{
@@ -325,13 +373,8 @@ func (s *Service) EnsureBuiltinThemes(ctx context.Context) error {
 		return ErrNilStore
 	}
 	for _, b := range BuiltinThemes() {
-		themeType := b.Manifest.ThemeType
-		if themeType == "" || themeType == ThemeTypeSkin {
-			themeType = ThemeTypeTheme
-		}
 		if err := s.store.EnsureBuiltinTheme(ctx, ThemeRecord{
 			ID:            b.ID,
-			ThemeType:     themeType,
 			ActiveVersion: b.Manifest.Version,
 			Publisher:     b.Manifest.Publisher,
 			Manifest:      b.Manifest,
@@ -353,7 +396,7 @@ func (s *Service) EnsureBuiltinThemes(ctx context.Context) error {
 	}
 	staleSet := make(map[string]bool)
 	var staleIDs []string
-	fallbackID := BuiltinVellumID
+	fallbackID := BuiltinDefaultID
 	for _, rec := range themes {
 		if rec.IsBuiltin && !IsBuiltinThemeID(rec.ID) {
 			staleSet[rec.ID] = true
@@ -383,8 +426,8 @@ func (s *Service) EnsureBuiltinThemes(ctx context.Context) error {
 	return nil
 }
 
-// EnsureBuiltinVellum ensures the built-in theme records exist in storage.
-func (s *Service) EnsureBuiltinVellum(ctx context.Context) error {
+// EnsureBuiltinDefault ensures the built-in theme records exist in storage.
+func (s *Service) EnsureBuiltinDefault(ctx context.Context) error {
 	return s.EnsureBuiltinThemes(ctx)
 }
 
@@ -509,6 +552,16 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 		}
 	}
 
+	// Published (theme, version) pairs are immutable: the same version with a
+	// different digest is refused, the same digest is an idempotent re-install.
+	if existing, getErr := s.store.GetThemePackage(ctx, pkg.Manifest.ID, pkg.Manifest.Version); getErr == nil {
+		if existing.Digest != pkg.Digest {
+			return ThemePackageRecord{}, fmt.Errorf("%w: %s@%s", ErrPackageVersionConflict, pkg.Manifest.ID, pkg.Manifest.Version)
+		}
+	} else if !errors.Is(getErr, ErrPackageNotFound) {
+		return ThemePackageRecord{}, getErr
+	}
+
 	return s.store.SaveThemePackage(ctx, ThemePackageRecord{
 		ThemeID:           pkg.Manifest.ID,
 		Version:           pkg.Manifest.Version,
@@ -540,16 +593,14 @@ func (s *Service) resolvePublisherKey(ctx context.Context, publisher string) (st
 	return "", ErrUntrustedPublisher
 }
 
-// GetTheme returns a single theme by ID.
-func normalizeBuiltinThemeID(id string) string {
-	trimmed := strings.TrimSpace(id)
-	if trimmed == "builtin-vellum" {
-		return BuiltinDefaultID
-	}
-	return trimmed
+// NormalizeThemeID trims surrounding whitespace from an inbound theme ID.
+func NormalizeThemeID(id string) string {
+	return strings.TrimSpace(id)
 }
 
-// GetTheme returns a theme record by ID, normalizing legacy "builtin-vellum" to BuiltinDefaultID.
+func normalizeBuiltinThemeID(id string) string { return NormalizeThemeID(id) }
+
+// GetTheme returns a theme record by ID.
 func (s *Service) GetTheme(ctx context.Context, themeID string) (ThemeRecord, error) {
 	if s == nil || s.store == nil {
 		return ThemeRecord{}, ErrNilStore
@@ -690,6 +741,9 @@ func (s *Service) AssignTheme(ctx context.Context, scope string, domainID *int64
 		return err
 	}
 	core := s.CoreContracts()
+	if rec.Status == StatusDisabledCorrupt {
+		return fmt.Errorf("%w: theme %q", ErrThemeCorrupt, themeID)
+	}
 	if rec.Status == StatusDisabledIncompatible {
 		if rec.IncompatibleReason != nil {
 			return &ThemeCompatibilityError{ThemeID: themeID, Report: *rec.IncompatibleReason}
@@ -712,9 +766,9 @@ func (s *Service) AssignTheme(ctx context.Context, scope string, domainID *int64
 }
 
 // ResolveThemeForDomain resolves the effective theme in precedence order:
-// domain assignment -> platform assignment -> builtin-vellum fallback.
+// domain assignment -> platform assignment -> builtin-default fallback.
 // If forceFallback is true or the assigned theme is disabled_incompatible,
-// it falls back to builtin-vellum with Fallback=true.
+// it falls back to builtin-default with Fallback=true.
 func (s *Service) ResolveThemeForDomain(ctx context.Context, domainID int64, forceFallback bool) (ResolvedTheme, error) {
 	if s == nil || s.store == nil {
 		return ResolvedTheme{}, ErrNilStore
@@ -729,12 +783,12 @@ func (s *Service) ResolveThemeForDomain(ctx context.Context, domainID int64, for
 		if err == nil {
 			rec, themeErr := s.store.GetTheme(ctx, assign.ThemeID)
 			if themeErr == nil {
-				if rec.Status == StatusDisabledIncompatible || !evaluateThemeCompat(core, rec.Manifest).Compatible {
+				if !themeDeliverable(core, rec) {
 					return s.resolveBuiltinFallback(ctx, true)
 				}
 				return s.buildResolvedTheme(ctx, rec, false), nil
 			}
-			if !errors.Is(themeErr, ErrThemeNotFound) {
+			if !errors.Is(themeErr, ErrThemeNotFound) && !errors.Is(themeErr, ErrThemeCorrupt) {
 				return ResolvedTheme{}, themeErr
 			}
 			return s.resolveBuiltinFallback(ctx, true)
@@ -748,12 +802,12 @@ func (s *Service) ResolveThemeForDomain(ctx context.Context, domainID int64, for
 	if err == nil {
 		rec, themeErr := s.store.GetTheme(ctx, assign.ThemeID)
 		if themeErr == nil {
-			if rec.Status == StatusDisabledIncompatible || !evaluateThemeCompat(core, rec.Manifest).Compatible {
+			if !themeDeliverable(core, rec) {
 				return s.resolveBuiltinFallback(ctx, true)
 			}
 			return s.buildResolvedTheme(ctx, rec, false), nil
 		}
-		if !errors.Is(themeErr, ErrThemeNotFound) {
+		if !errors.Is(themeErr, ErrThemeNotFound) && !errors.Is(themeErr, ErrThemeCorrupt) {
 			return ResolvedTheme{}, themeErr
 		}
 		return s.resolveBuiltinFallback(ctx, true)
@@ -765,15 +819,36 @@ func (s *Service) ResolveThemeForDomain(ctx context.Context, domainID int64, for
 	return s.resolveBuiltinFallback(ctx, true)
 }
 
+// themeDeliverable reports whether a stored theme may be delivered to clients:
+// it must be neither disabled (incompatible/corrupt) nor incompatible with the
+// running core contracts. Built-in themes are always deliverable.
+func themeDeliverable(core contracts.CoreContracts, rec ThemeRecord) bool {
+	if rec.IsBuiltin || IsBuiltinThemeID(rec.ID) {
+		return true
+	}
+	if rec.Status == StatusDisabledIncompatible || rec.Status == StatusDisabledCorrupt {
+		return false
+	}
+	return evaluateThemeCompat(core, rec.Manifest).Compatible
+}
+
+// ThemeDeliverable is the exported form of themeDeliverable for handlers that
+// serve theme resources outside ResolveThemeForDomain.
+func (s *Service) ThemeDeliverable(rec ThemeRecord) bool {
+	if s == nil {
+		return false
+	}
+	return themeDeliverable(s.CoreContracts(), rec)
+}
+
 func (s *Service) resolveBuiltinFallback(ctx context.Context, fallback bool) (ResolvedTheme, error) {
-	rec, err := s.store.GetTheme(ctx, BuiltinVellumID)
+	rec, err := s.store.GetTheme(ctx, BuiltinDefaultID)
 	if err == nil {
 		return s.buildResolvedTheme(ctx, rec, fallback), nil
 	}
-	manifest := BuiltinVellumManifest()
+	manifest := BuiltinDefaultManifest()
 	return ResolvedTheme{
-		ID:        BuiltinVellumID,
-		ThemeType: ThemeTypeTheme,
+		ID:        BuiltinDefaultID,
 		Version:   manifest.Version,
 		Tokens:    NormalizeThemeTokensJSON(nil),
 		Config:    json.RawMessage(`{}`),
@@ -783,10 +858,6 @@ func (s *Service) resolveBuiltinFallback(ctx context.Context, fallback bool) (Re
 }
 
 func (s *Service) buildResolvedTheme(ctx context.Context, rec ThemeRecord, fallback bool) ResolvedTheme {
-	themeType := strings.TrimSpace(rec.ThemeType)
-	if themeType == "" || themeType == ThemeTypeSkin || themeType == ThemeTypeApp {
-		themeType = ThemeTypeTheme
-	}
 	version := rec.ActiveVersion
 	if version == "" {
 		version = rec.Manifest.Version
@@ -839,7 +910,6 @@ func (s *Service) buildResolvedTheme(ctx context.Context, rec ThemeRecord, fallb
 
 	return ResolvedTheme{
 		ID:              rec.ID,
-		ThemeType:       themeType,
 		Version:         version,
 		Tokens:          tokens,
 		Stylesheets:     stylesheets,
@@ -861,25 +931,43 @@ func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts
 //     compatible update without permission/capability expansion is available, upgrades in place.
 //   - Otherwise incompatible active/assigned themes are marked status='disabled_incompatible',
 //     was_active_before_incompat=true, and incompatible_reason=<json>, while assignments
-//     fall back to builtin-vellum, emitting an operational alert and audit log.
+//     fall back to builtin-default, emitting an operational alert and audit log.
+//   - Rows whose stored JSON cannot be decoded are marked 'disabled_corrupt', their
+//     assignments fall back to builtin-default, and an alert plus audit entry is emitted.
 //   - On core downgrade/rollback, themes with status='disabled_incompatible' and
 //     was_active_before_incompat=true that become compatible again are restored
 //     to status='running' with was_active_before_incompat=false.
+//
+// A bad theme must never keep core from starting: failures are tolerated per
+// theme and reported in BootReconcileResult.Errors; the returned error is only
+// non-nil for a nil store.
 func (s *Service) ReconcileThemes(ctx context.Context, core contracts.CoreContracts, hooks CompatReconcileHooks) (BootReconcileResult, error) {
 	if s == nil || s.store == nil {
 		return BootReconcileResult{}, ErrNilStore
 	}
+	var res BootReconcileResult
+	noteErr := func(themeID string, err error) {
+		if err == nil {
+			return
+		}
+		msg := fmt.Sprintf("theme %q: %v", themeID, err)
+		res.Errors = append(res.Errors, msg)
+		slog.Default().Error("theme reconcile: tolerated error", "theme_id", themeID, "error", err)
+	}
+
 	if err := s.EnsureBuiltinThemes(ctx); err != nil {
-		return BootReconcileResult{}, err
+		noteErr("(builtin)", err)
 	}
 
 	themes, err := s.store.ListThemes(ctx)
 	if err != nil {
-		return BootReconcileResult{}, err
+		noteErr("(list)", err)
+		return res, nil
 	}
 	assignments, err := s.store.ListThemeAssignments(ctx)
 	if err != nil {
-		return BootReconcileResult{}, err
+		noteErr("(assignments)", err)
+		return res, nil
 	}
 
 	assignmentsByTheme := make(map[string][]ThemeAssignmentRecord)
@@ -887,119 +975,181 @@ func (s *Service) ReconcileThemes(ctx context.Context, core contracts.CoreContra
 		assignmentsByTheme[a.ThemeID] = append(assignmentsByTheme[a.ThemeID], a)
 	}
 
-	var res BootReconcileResult
 	for _, t := range themes {
 		if t.IsBuiltin || IsBuiltinThemeID(t.ID) {
 			continue
 		}
 		res.CheckedCount++
-
-		assignedList := assignmentsByTheme[t.ID]
-		isActiveOrAssigned := t.Status == StatusRunning || len(assignedList) > 0
-		report := evaluateThemeCompat(core, t.Manifest)
-
-		if isActiveOrAssigned && !report.Compatible {
-			if t.AutoUpdate && hooks != nil {
-				if auHooks, ok := hooks.(CompatAutoUpdateHooks); ok {
-					archiveBytes, newVersion, found, fetchErr := auHooks.FindAndFetchCompatibleUpdate(ctx, t, core)
-					if fetchErr == nil && found && len(archiveBytes) > 0 {
-						if unpacked, unpackErr := UnpackThemeArchive(archiveBytes); unpackErr == nil &&
-							!themeHasCapabilityOrPermissionExpansion(t.Manifest, unpacked.Manifest) {
-							if _, instErr := s.installPackageWithCore(ctx, archiveBytes, InstallPackageOptions{
-								AllowUnsigned:   false,
-								InstallSource:   "catalog",
-								RejectDowngrade: true,
-							}, core); instErr == nil {
-								if _, stateErr := s.store.SetThemeCompatState(
-									ctx, t.ID, StatusRunning, nil, core.UrmailVersion, false,
-								); stateErr == nil {
-									res.AutoUpgraded = append(res.AutoUpgraded, t.ID)
-									_ = hooks.ResolveAlert(ctx, "theme_incompatible:"+t.ID)
-									_ = hooks.WriteAuditLog(ctx, "theme.auto_upgraded", t.ID, map[string]any{
-										"from_version": t.ActiveVersion,
-										"to_version":   newVersion,
-										"core_version": core.UrmailVersion,
-									})
-									continue
-								}
-							}
-						}
-					}
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					noteErr(t.ID, fmt.Errorf("panic during reconcile: %v", r))
 				}
+			}()
+			if err := s.reconcileOneTheme(ctx, core, hooks, t, assignmentsByTheme[t.ID], &res); err != nil {
+				noteErr(t.ID, err)
 			}
-
-			repCopy := report
-			if _, err := s.store.SetThemeCompatState(
-				ctx,
-				t.ID,
-				StatusDisabledIncompatible,
-				&repCopy,
-				core.UrmailVersion,
-				true,
-			); err != nil {
-				return res, err
-			}
-			for _, a := range assignedList {
-				if err := s.store.AssignTheme(ctx, a.Scope, a.DomainID, BuiltinVellumID); err != nil {
-					return res, err
-				}
-			}
-			res.DisabledIDs = append(res.DisabledIDs, t.ID)
-			if hooks != nil {
-				_ = hooks.UpsertAlert(ctx, "theme_incompatible:"+t.ID, "warning",
-					fmt.Sprintf("Theme %s (%s) disabled: incompatible with core %s", t.ID, t.ActiveVersion, core.UrmailVersion),
-					report,
-				)
-				_ = hooks.WriteAuditLog(ctx, "theme.auto_disabled_incompatible", t.ID, map[string]any{
-					"version":          t.ActiveVersion,
-					"core_version":     core.UrmailVersion,
-					"failed_contracts": report.FailedContracts,
-				})
-			}
-			continue
-		}
-
-		if t.Status == StatusDisabledIncompatible && t.WasActiveBeforeIncompat && report.Compatible {
-			if _, err := s.store.SetThemeCompatState(
-				ctx,
-				t.ID,
-				StatusRunning,
-				nil,
-				core.UrmailVersion,
-				false,
-			); err != nil {
-				return res, err
-			}
-			res.RestoredIDs = append(res.RestoredIDs, t.ID)
-			if hooks != nil {
-				_ = hooks.ResolveAlert(ctx, "theme_incompatible:"+t.ID)
-				_ = hooks.WriteAuditLog(ctx, "theme.auto_restored_compatible", t.ID, map[string]any{
-					"version":      t.ActiveVersion,
-					"core_version": core.UrmailVersion,
-				})
-			}
-			continue
-		}
-
-		if !report.Compatible && t.Status == StatusStopped {
-			repCopy := report
-			if _, err := s.store.SetThemeCompatState(
-				ctx,
-				t.ID,
-				StatusDisabledIncompatible,
-				&repCopy,
-				core.UrmailVersion,
-				false,
-			); err != nil {
-				return res, err
-			}
-		}
+		}()
 	}
 
 	slices.Sort(res.DisabledIDs)
 	slices.Sort(res.RestoredIDs)
 	slices.Sort(res.AutoUpgraded)
+	slices.Sort(res.CorruptIDs)
 	return res, nil
+}
+
+func (s *Service) reconcileOneTheme(
+	ctx context.Context,
+	core contracts.CoreContracts,
+	hooks CompatReconcileHooks,
+	t ThemeRecord,
+	assignedList []ThemeAssignmentRecord,
+	res *BootReconcileResult,
+) error {
+	if t.Status == StatusDisabledCorrupt {
+		return s.disableCorruptTheme(ctx, hooks, t, assignedList, res)
+	}
+
+	isActiveOrAssigned := t.Status == StatusRunning || len(assignedList) > 0
+	report := evaluateThemeCompat(core, t.Manifest)
+
+	if isActiveOrAssigned && !report.Compatible {
+		if t.AutoUpdate && hooks != nil {
+			if auHooks, ok := hooks.(CompatAutoUpdateHooks); ok {
+				archiveBytes, newVersion, found, fetchErr := auHooks.FindAndFetchCompatibleUpdate(ctx, t, core)
+				if fetchErr == nil && found && len(archiveBytes) > 0 {
+					if unpacked, unpackErr := UnpackThemeArchive(archiveBytes); unpackErr == nil &&
+						!themeHasCapabilityOrPermissionExpansion(t.Manifest, unpacked.Manifest) {
+						if _, instErr := s.installPackageWithCore(ctx, archiveBytes, InstallPackageOptions{
+							AllowUnsigned:   false,
+							InstallSource:   "catalog",
+							RejectDowngrade: true,
+						}, core); instErr == nil {
+							if _, stateErr := s.store.SetThemeCompatState(
+								ctx, t.ID, StatusRunning, nil, core.UrmailVersion, false,
+							); stateErr == nil {
+								res.AutoUpgraded = append(res.AutoUpgraded, t.ID)
+								_ = hooks.ResolveAlert(ctx, "theme_incompatible:"+t.ID)
+								_ = hooks.WriteAuditLog(ctx, "theme.auto_upgraded", t.ID, map[string]any{
+									"from_version": t.ActiveVersion,
+									"to_version":   newVersion,
+									"core_version": core.UrmailVersion,
+								})
+								return nil
+							}
+						}
+					}
+				}
+			}
+		}
+
+		repCopy := report
+		if _, err := s.store.SetThemeCompatState(
+			ctx,
+			t.ID,
+			StatusDisabledIncompatible,
+			&repCopy,
+			core.UrmailVersion,
+			true,
+		); err != nil {
+			return err
+		}
+		var firstErr error
+		for _, a := range assignedList {
+			if err := s.store.AssignTheme(ctx, a.Scope, a.DomainID, BuiltinDefaultID); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+		res.DisabledIDs = append(res.DisabledIDs, t.ID)
+		if hooks != nil {
+			_ = hooks.UpsertAlert(ctx, "theme_incompatible:"+t.ID, "warning",
+				fmt.Sprintf("Theme %s (%s) disabled: incompatible with core %s", t.ID, t.ActiveVersion, core.UrmailVersion),
+				report,
+			)
+			_ = hooks.WriteAuditLog(ctx, "theme.auto_disabled_incompatible", t.ID, map[string]any{
+				"version":          t.ActiveVersion,
+				"core_version":     core.UrmailVersion,
+				"failed_contracts": report.FailedContracts,
+			})
+		}
+		return firstErr
+	}
+
+	if t.Status == StatusDisabledIncompatible && t.WasActiveBeforeIncompat && report.Compatible {
+		if _, err := s.store.SetThemeCompatState(
+			ctx,
+			t.ID,
+			StatusRunning,
+			nil,
+			core.UrmailVersion,
+			false,
+		); err != nil {
+			return err
+		}
+		res.RestoredIDs = append(res.RestoredIDs, t.ID)
+		if hooks != nil {
+			_ = hooks.ResolveAlert(ctx, "theme_incompatible:"+t.ID)
+			_ = hooks.WriteAuditLog(ctx, "theme.auto_restored_compatible", t.ID, map[string]any{
+				"version":      t.ActiveVersion,
+				"core_version": core.UrmailVersion,
+			})
+		}
+		return nil
+	}
+
+	if !report.Compatible && t.Status == StatusStopped {
+		repCopy := report
+		if _, err := s.store.SetThemeCompatState(
+			ctx,
+			t.ID,
+			StatusDisabledIncompatible,
+			&repCopy,
+			core.UrmailVersion,
+			false,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// disableCorruptTheme persists the disabled_corrupt marker, moves assignments
+// back to builtin-default, and raises an alert plus audit entry.
+func (s *Service) disableCorruptTheme(
+	ctx context.Context,
+	hooks CompatReconcileHooks,
+	t ThemeRecord,
+	assignedList []ThemeAssignmentRecord,
+	res *BootReconcileResult,
+) error {
+	reason := strings.TrimSpace(t.CorruptReason)
+	if reason == "" {
+		reason = "stored theme record is corrupt"
+	}
+	var firstErr error
+	if marker, ok := s.store.(CorruptThemeMarker); ok {
+		if err := marker.MarkThemeCorrupt(ctx, t.ID, reason); err != nil {
+			firstErr = err
+		}
+	}
+	for _, a := range assignedList {
+		if err := s.store.AssignTheme(ctx, a.Scope, a.DomainID, BuiltinDefaultID); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	res.CorruptIDs = append(res.CorruptIDs, t.ID)
+	res.DisabledIDs = append(res.DisabledIDs, t.ID)
+	if hooks != nil {
+		_ = hooks.UpsertAlert(ctx, "theme_corrupt:"+t.ID, "warning",
+			fmt.Sprintf("Theme %s disabled: stored record is corrupt (%s)", t.ID, reason),
+			map[string]any{"theme_id": t.ID, "reason": reason},
+		)
+		_ = hooks.WriteAuditLog(ctx, "theme.auto_disabled_corrupt", t.ID, map[string]any{
+			"reason": reason,
+		})
+	}
+	return firstErr
 }
 
 func themeHasCapabilityOrPermissionExpansion(prev, next ThemeManifest) bool {
@@ -1032,10 +1182,24 @@ func (s *Service) annotateWarningUntested(rec *ThemeRecord) {
 	rec.WarningUntested = evaluateThemeCompat(s.CoreContracts(), rec.Manifest).WarningUntested
 }
 
+// evaluateThemeCompat evaluates a stored or freshly parsed manifest against core.
+// A manifest whose schema_version is not 2 (a row stored before Theme Manifest v1
+// was removed) is reported incompatible with a dedicated failed contract, so the
+// boot reconciler disables it with an actionable reason.
 func evaluateThemeCompat(core contracts.CoreContracts, m ThemeManifest) contracts.CompatibilityReport {
 	in := m.EffectiveCompatibility()
 	if strings.TrimSpace(in.UrmailVersion) == "" {
 		in.UrmailVersion = "*"
 	}
-	return contracts.EvaluateTheme(core, in)
+	report := contracts.EvaluateTheme(core, in)
+	if m.SchemaVersion != SupportedSchemaVersion {
+		report.Compatible = false
+		report.FailedContracts = append(report.FailedContracts, contracts.FailedContract{
+			Kind:     "manifest_schema",
+			ID:       "schema_version",
+			Required: fmt.Sprintf("%d", SupportedSchemaVersion),
+			Actual:   fmt.Sprintf("%d", m.SchemaVersion),
+		})
+	}
+	return report
 }

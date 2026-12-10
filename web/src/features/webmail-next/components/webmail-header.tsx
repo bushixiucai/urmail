@@ -20,10 +20,8 @@ import {
   X,
 } from "lucide-react";
 import type { DensityMode } from "../types";
-import type {
-  DesktopLayoutMode,
-  VellumThemeMode,
-} from "../use-webmail-preferences";
+import type { DesktopLayoutMode } from "../use-webmail-preferences";
+import type { ThemeMode } from "@/app/theme-provider";
 import { useIsMobileViewport } from "../hooks/use-is-mobile-viewport";
 import { useDismissable } from "../hooks/use-dismissable";
 import {
@@ -60,7 +58,7 @@ interface WebmailHeaderProps {
   searchParams?: AdvancedSearchParams;
   defaultFilterFolder?: string;
   onApplyAdvancedSearch?: (params: AdvancedSearchParams) => void;
-  themeMode?: VellumThemeMode;
+  themeMode?: ThemeMode;
   onToggleTheme?: () => void;
   desktopLayout?: DesktopLayoutMode;
   onToggleDesktopLayout?: () => void;

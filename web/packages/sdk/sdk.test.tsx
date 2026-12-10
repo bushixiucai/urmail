@@ -13,9 +13,11 @@ import {
   setActiveTheme,
   unloadExtension,
 } from "./index";
+import { resetWorkspaceExtensionStateForTests } from "./esm-loader";
 
 describe("@urmail/sdk", () => {
   afterEach(() => {
+    resetWorkspaceExtensionStateForTests();
     setActiveTheme(null);
     defaultHookRegistry.removeAllByNamespace("plugin:test");
     defaultHookRegistry.removeAllByNamespace("theme:test");
@@ -107,6 +109,29 @@ describe("@urmail/sdk", () => {
     expect(hooks).toBeTruthy();
   });
 
+  it("ignores a theme.template filter that returns something that is not a component", () => {
+    const hooks = new HookRegistry();
+    const regions = new RegionRegistry();
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    hooks.addFilter(
+      "theme.template:mail.layout",
+      "theme:test",
+      () => "not a component",
+    );
+    const Resolved = resolveTemplate(
+      "mail.layout",
+      () => <div>Core Default</div>,
+      [],
+      { hooks, regions },
+    );
+    render(<Resolved />);
+    expect(screen.getByText("Core Default")).toBeTruthy();
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining("returned an invalid value"),
+    );
+    warnSpy.mockRestore();
+  });
+
   it("falls back to coreDefault in resolveTemplate when theme template throws or omits required regions", async () => {
     const hooks = new HookRegistry();
     const regions = new RegionRegistry();
@@ -181,7 +206,7 @@ describe("@urmail/sdk", () => {
         {
           id: "test",
           kind: "plugin",
-          entryUrl: "https://example.invalid/plugin.js",
+          entryUrl: "/ext/plugin.js",
         },
       ],
       importer: async () => ({

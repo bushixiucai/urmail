@@ -12,18 +12,9 @@ import (
 )
 
 func TestExtractLocalizedMeta(t *testing.T) {
-	manifestI18n := map[string]LocalizedMeta{
-		"zh-CN": {
-			Name:   "来自清单的名称",
-			Readme: "来自清单的说明",
-		},
-		"ja": {
-			Name: "日本語プラグイン",
-		},
-	}
 	i18nFiles := map[string][]byte{
 		"zh-CN.json": []byte(`{
-			"plugin.demo.name": "会被清单覆盖的名称",
+			"plugin.demo.name": "演示插件",
 			"plugin.demo.description": "来自字典的描述",
 			"plugin.other.name": "其他插件"
 		}`),
@@ -36,27 +27,23 @@ func TestExtractLocalizedMeta(t *testing.T) {
 		"empty.json":   []byte(`{"unrelated.key": "value"}`),
 	}
 
-	got := ExtractLocalizedMeta(KindPlugin, "demo", manifestI18n, i18nFiles)
+	got := ExtractLocalizedMeta(KindPlugin, "demo", i18nFiles)
 	want := map[string]LocalizedMeta{
 		"zh-CN": {
-			Name:        "来自清单的名称",
+			Name:        "演示插件",
 			Description: "来自字典的描述",
-			Readme:      "来自清单的说明",
 		},
 		"en": {
 			Name:        "Demo Plugin",
 			Description: "Demo description",
 			Readme:      "Demo readme",
 		},
-		"ja": {
-			Name: "日本語プラグイン",
-		},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("ExtractLocalizedMeta(plugin) = %+v, want %+v", got, want)
 	}
 
-	themeI18n := ExtractLocalizedMeta(KindTheme, "vellum", nil, map[string][]byte{
+	themeI18n := ExtractLocalizedMeta(KindTheme, "vellum", map[string][]byte{
 		"zh-CN.json": []byte(`{"theme.vellum.name": "素笺", "theme.vellum.description": "纸墨风格"}`),
 	})
 	wantTheme := map[string]LocalizedMeta{
@@ -66,7 +53,7 @@ func TestExtractLocalizedMeta(t *testing.T) {
 		t.Fatalf("ExtractLocalizedMeta(theme) = %+v, want %+v", themeI18n, wantTheme)
 	}
 
-	if empty := ExtractLocalizedMeta(KindPlugin, "demo", nil, nil); empty != nil {
+	if empty := ExtractLocalizedMeta(KindPlugin, "demo", nil); empty != nil {
 		t.Fatalf("expected nil for empty inputs, got %+v", empty)
 	}
 }
@@ -79,17 +66,14 @@ func TestScanLocalBundledDirLocalizedMeta(t *testing.T) {
 	}
 
 	plugManifest := plugin.Manifest{
-		SchemaVersion: 3,
+		SchemaVersion: plugin.SupportedSchemaVersion,
 		Kind:          "plugin",
 		ID:            "urmail-ai",
 		Name:          "urMail AI",
 		Version:       "1.2.0",
 		Publisher:     plugin.OfficialPublisher,
 		Description:   "AI Assistant",
-		I18n: map[string]plugin.LocalizedMeta{
-			"zh-CN": {Name: "urMail AI 助手", Readme: "AI 助手说明"},
-		},
-		Compatibility: &plugin.CompatibilityManifest{
+		Compatibility: &plugin.CompatibilityManifest{CoreSDK: "^2.0.0",
 			HostABI: "^2.0.0",
 			HostAPI: "^1.0.0",
 		},
@@ -101,7 +85,7 @@ func TestScanLocalBundledDirLocalizedMeta(t *testing.T) {
 		Manifest:  plugManifest,
 		WasmBytes: []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00},
 		I18nFiles: map[string][]byte{
-			"zh-CN.json": []byte(`{"plugin.urmail-ai.description": "智能邮件助手"}`),
+			"zh-CN.json": []byte(`{"plugin.urmail-ai.name": "urMail AI 助手", "plugin.urmail-ai.description": "智能邮件助手", "plugin.urmail-ai.readme": "AI 助手说明"}`),
 			"en.json":    []byte(`{"plugin.urmail-ai.name": "urMail AI", "plugin.urmail-ai.description": "Smart mail assistant"}`),
 		},
 	}, priv)
@@ -113,17 +97,13 @@ func TestScanLocalBundledDirLocalizedMeta(t *testing.T) {
 	}
 
 	themeManifest := theme.ThemeManifest{
-		SchemaVersion: 1,
+		SchemaVersion: theme.SupportedSchemaVersion,
 		Kind:          "theme",
-		ThemeType:     theme.ThemeTypeTheme,
 		ID:            "warm-paper",
 		Name:          "Warm Paper",
 		Version:       "1.0.0",
 		Publisher:     plugin.OfficialPublisher,
 		Description:   "Warm paper theme",
-		I18n: map[string]theme.LocalizedMeta{
-			"zh-CN": {Name: "暖纸墨韵"},
-		},
 		Compatibility: &theme.ThemeCompatibilityManifest{
 			WebmailAPI: "^1.0.0",
 		},
@@ -132,10 +112,10 @@ func TestScanLocalBundledDirLocalizedMeta(t *testing.T) {
 	themeBytes, _, _, err := theme.PackThemeArchive(theme.ThemeArchive{
 		Manifest: themeManifest,
 		AssetFiles: map[string][]byte{
-			"theme.css": []byte(":root{}"),
+			"theme.css": []byte(`:root[data-urmail-skin="active"]{}`),
 		},
 		I18nFiles: map[string][]byte{
-			"zh-CN.json": []byte(`{"theme.warm-paper.description": "温润纸张风格"}`),
+			"zh-CN.json": []byte(`{"theme.warm-paper.name": "暖纸墨韵", "theme.warm-paper.description": "温润纸张风格"}`),
 		},
 	}, priv)
 	if err != nil {

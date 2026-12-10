@@ -7,8 +7,9 @@ import {
   type ReactNode,
 } from "react";
 import { useHookRegistry } from "@urmail/hooks";
+import { isNodeList } from "@/lib/hook-validators";
 import { resolveTemplate, TasksAppDataProvider } from "@urmail/sdk";
-import { Region } from "@urmail/ui";
+import { ExtensionNodeList, Region } from "@urmail/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -623,11 +624,16 @@ export function TasksPageDefault() {
                           <Badge variant="outline" className="text-[11px]">
                             {t(`workspace.tasks.scope.${task.scope_type}`)}
                           </Badge>
-                          {hooks.applyFilters<ReactNode[]>(
-                            "tasks.item.badges",
-                            [],
-                            { task },
-                          )}
+                          <ExtensionNodeList
+                            namespace="filter:tasks.item.badges"
+                            resetKey={task.id}
+                            nodes={hooks.applyFiltersChecked<ReactNode[]>(
+                              "tasks.item.badges",
+                              [],
+                              isNodeList,
+                              { task },
+                            )}
+                          />
 
                           {task.source_subject &&
                             (task.source_folder && task.source_message_uid ? (
@@ -829,11 +835,16 @@ export function TasksPageDefault() {
                                     `workspace.tasks.scope.${task.scope_type}`,
                                   )}
                                 </Badge>
-                                {hooks.applyFilters<ReactNode[]>(
-                                  "tasks.item.badges",
-                                  [],
-                                  { task },
-                                )}
+                                <ExtensionNodeList
+                                  namespace="filter:tasks.item.badges"
+                                  resetKey={task.id}
+                                  nodes={hooks.applyFiltersChecked<ReactNode[]>(
+                                    "tasks.item.badges",
+                                    [],
+                                    isNodeList,
+                                    { task },
+                                  )}
+                                />
                                 {task.source_subject &&
                                   (task.source_folder &&
                                   task.source_message_uid ? (

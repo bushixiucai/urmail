@@ -117,12 +117,13 @@ interface PluginStatusLinkItem {
 interface PluginStatusPayload {
   configured?: boolean;
   active?: boolean;
-  bot_username?: string;
+  /** Generic status subtitle supplied by the plugin (e.g. the connected account label). */
+  display_name?: string;
   links?: PluginStatusLinkItem[];
   data?: {
     configured?: boolean;
     active?: boolean;
-    bot_username?: string;
+    display_name?: string;
     links?: PluginStatusLinkItem[];
   };
 }
@@ -967,9 +968,9 @@ export function PluginSchemaSettings({
 
   const statusData = statusQuery.data;
   const isConfigured = Boolean(statusData?.configured ?? statusData?.active);
-  const botUsername =
-    typeof statusData?.bot_username === "string"
-      ? statusData.bot_username.trim().replace(/^@/, "")
+  const statusSubtitle =
+    typeof statusData?.display_name === "string"
+      ? statusData.display_name.trim()
       : "";
   const statusLinks = Array.isArray(statusData?.links) ? statusData.links : [];
 
@@ -991,9 +992,9 @@ export function PluginSchemaSettings({
                     defaultValue: "Connection & Linked Accounts",
                   })}
                 </CardTitle>
-                {botUsername && (
+                {statusSubtitle && (
                   <CardDescription className="font-mono text-xs">
-                    @{botUsername}
+                    {statusSubtitle}
                   </CardDescription>
                 )}
               </div>

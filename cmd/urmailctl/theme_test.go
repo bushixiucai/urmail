@@ -70,7 +70,6 @@ func (m *memThemeCLIStore) SaveThemePackage(_ context.Context, pkg theme.ThemePa
 	m.packages[pkg.ThemeID] = append([]theme.ThemePackageRecord{pkg}, m.packages[pkg.ThemeID]...)
 	m.themes[pkg.ThemeID] = theme.ThemeRecord{
 		ID:                 pkg.ThemeID,
-		ThemeType:          pkg.Manifest.ThemeType,
 		ActiveVersion:      pkg.Version,
 		Publisher:          pkg.Publisher,
 		Manifest:           pkg.Manifest,
@@ -122,7 +121,7 @@ func (m *memThemeCLIStore) ListThemes(_ context.Context) ([]theme.ThemeRecord, e
 func (m *memThemeCLIStore) DeleteTheme(_ context.Context, themeID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if themeID == theme.BuiltinVellumID {
+	if themeID == theme.BuiltinDefaultID {
 		return theme.ErrBuiltinThemeImmutable
 	}
 	if _, ok := m.themes[themeID]; !ok {
@@ -217,49 +216,33 @@ func (m *memThemeCLIStore) GetTrustedPublisher(_ context.Context, publisher stri
 	return rec, nil
 }
 
-func writeTestThemeDir(t *testing.T, dir, id, themeType, version, webmailAPI string) {
+func writeTestThemeDir(t *testing.T, dir, id, version, webmailAPI string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Join(dir, "dist", "assets"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "dist"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	entryLine := ""
-	themeSDKLine := ""
-	if themeType == theme.ThemeTypeApp {
-		entryLine = `,"entry":"dist/index.html"`
-		themeSDKLine = `,"theme_sdk":"^1.0.0"`
-	}
 	manifest := fmt.Sprintf(`{
-  "schema_version": 1,
+  "schema_version": 2,
   "kind": "theme",
-  "theme_type": %q,
   "id": %q,
   "name": "Sample Theme",
   "version": %q,
   "publisher": "acme-themes",
   "compatibility": {
-    "webmail_api": %q%s
-  }%s
-}`, themeType, id, version, webmailAPI, themeSDKLine, entryLine)
+    "webmail_api": %q
+  }
+}`, id, version, webmailAPI)
 	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "tokens.json"), []byte(`{"--accent":"#2563eb"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "tokens.json"), []byte(`{"light":{"--brand-accent":"#2563eb"},"dark":{}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "preview.png"), []byte("\x89PNG\r\n\x1a\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if themeType == theme.ThemeTypeApp {
-		if err := os.WriteFile(filepath.Join(dir, "dist", "index.html"), []byte("<!doctype html><html><body>App</body></html>"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "dist", "assets", "app.js"), []byte("console.log('theme');"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		if err := os.WriteFile(filepath.Join(dir, "dist", "theme.css"), []byte(":root{--accent:#2563eb}"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.WriteFile(filepath.Join(dir, "dist", "theme.css"), []byte(`[data-urmail-skin="active"]{--accent:#2563eb}`), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -280,7 +263,7 @@ func TestThemeCLI_PackInstallListAssignRemove(t *testing.T) {
 
 	// 1. Pack unsigned skin theme & signed app theme.
 	skinDir := filepath.Join(tmp, "skin-src")
-	writeTestThemeDir(t, skinDir, "warm-skin", theme.ThemeTypeSkin, "1.0.0", "^1.0.0")
+	writeTestThemeDir(t, skinDir, "warm-skin", "1.0.0", "^1.0.0")
 	skinPkg := filepath.Join(tmp, "warm-skin-1.0.0.urtheme")
 
 	var out bytes.Buffer
@@ -319,7 +302,7 @@ func TestThemeCLI_PackInstallListAssignRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	appDir := filepath.Join(tmp, "app-src")
-	writeTestThemeDir(t, appDir, "nordic-app", theme.ThemeTypeTheme, "1.1.0", "^1.0.0")
+	writeTestThemeDir(t, appDir, "nordic-app", "1.1.0", "^1.0.0")
 	appPkg := filepath.Join(tmp, "nordic-app-1.1.0.urtheme")
 
 	out.Reset()
@@ -354,7 +337,7 @@ func TestThemeCLI_PackInstallListAssignRemove(t *testing.T) {
 
 	// 4. Incompatible theme rejected by Check 1 compatibility evaluation.
 	incompatDir := filepath.Join(tmp, "incompat-src")
-	writeTestThemeDir(t, incompatDir, "future-app", theme.ThemeTypeTheme, "2.0.0", "^99.0.0")
+	writeTestThemeDir(t, incompatDir, "future-app", "2.0.0", "^99.0.0")
 	incompatPkg := filepath.Join(tmp, "future-app-2.0.0.urtheme")
 	if err := runThemeWithStore(ctx, []string{"pack", "--dir", incompatDir, "--out", incompatPkg, "--key", privB64}, &out, store); err != nil {
 		t.Fatalf("pack incompat: %v", err)
@@ -396,7 +379,7 @@ func TestThemeCLI_PackInstallListAssignRemove(t *testing.T) {
 	}
 
 	// 6. Remove custom theme succeeds; builtin-vellum is immutable.
-	if err := runThemeWithStore(ctx, []string{"remove", theme.BuiltinVellumID}, &out, store); !errors.Is(err, theme.ErrBuiltinThemeImmutable) {
+	if err := runThemeWithStore(ctx, []string{"remove", theme.BuiltinDefaultID}, &out, store); !errors.Is(err, theme.ErrBuiltinThemeImmutable) {
 		t.Fatalf("expected ErrBuiltinThemeImmutable, got %v", err)
 	}
 
@@ -409,29 +392,42 @@ func TestThemeCLI_PackInstallListAssignRemove(t *testing.T) {
 	}
 }
 
-func TestThemeCLI_PackRejectsMissingAppEntryAndSkinJS(t *testing.T) {
+func TestThemeCLI_PackRejectsOldSchemasAndSkinJS(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 	var out bytes.Buffer
 
-	// App theme missing dist/index.html
-	missingEntryDir := filepath.Join(tmp, "missing-entry")
-	if err := os.MkdirAll(filepath.Join(missingEntryDir, "dist"), 0o755); err != nil {
+	// Theme Manifest v1 (and theme_type) must be rejected.
+	oldDir := filepath.Join(tmp, "old-schema")
+	if err := os.MkdirAll(filepath.Join(oldDir, "dist"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(missingEntryDir, "manifest.json"), []byte(`{
+	if err := os.WriteFile(filepath.Join(oldDir, "manifest.json"), []byte(`{
 		"schema_version": 1,
 		"kind": "theme",
-		"theme_type": "app",
-		"id": "no-entry",
+		"theme_type": "skin",
+		"id": "old-schema",
 		"version": "1.0.0",
-		"entry": "dist/index.html",
-		"compatibility": {"webmail_api":"^1.0.0","theme_sdk":"^1.0.0"}
+		"compatibility": {"webmail_api":"^1.0.0"}
 	}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := runThemeWithStore(ctx, []string{"pack", "--dir", missingEntryDir}, &out, nil); err == nil || !strings.Contains(err.Error(), "theme_type must be") {
-		t.Fatalf("expected app theme rejection error, got %v", err)
+	if err := runThemeWithStore(ctx, []string{"pack", "--dir", oldDir}, &out, nil); err == nil || !errors.Is(err, theme.ErrInvalidManifest) {
+		t.Fatalf("expected ErrInvalidManifest for schema 1, got %v", err)
+	}
+	// A v2 manifest still carrying theme_type must be rejected too.
+	if err := os.WriteFile(filepath.Join(oldDir, "manifest.json"), []byte(`{
+		"schema_version": 2,
+		"kind": "theme",
+		"theme_type": "skin",
+		"id": "old-schema",
+		"version": "1.0.0",
+		"compatibility": {"webmail_api":"^1.0.0"}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := runThemeWithStore(ctx, []string{"pack", "--dir", oldDir}, &out, nil); err == nil || !errors.Is(err, theme.ErrInvalidManifest) {
+		t.Fatalf("expected ErrInvalidManifest for theme_type, got %v", err)
 	}
 
 	// Skin theme with JS in dist/
@@ -440,9 +436,8 @@ func TestThemeCLI_PackRejectsMissingAppEntryAndSkinJS(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(evilSkinDir, "manifest.json"), []byte(`{
-		"schema_version": 1,
+		"schema_version": 2,
 		"kind": "theme",
-		"theme_type": "skin",
 		"id": "evil-skin",
 		"version": "1.0.0",
 		"compatibility": {"webmail_api":"^1.0.0"}
@@ -467,9 +462,8 @@ func TestThemeCLI_InstallAllowUnsignedEmitsAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(srcDir, "manifest.json"), []byte(`{
-		"schema_version": 1,
+		"schema_version": 2,
 		"kind": "theme",
-		"theme_type": "skin",
 		"id": "unsigned-skin",
 		"version": "1.0.0",
 		"publisher": "acme-themes",
@@ -477,7 +471,7 @@ func TestThemeCLI_InstallAllowUnsignedEmitsAudit(t *testing.T) {
 	}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(srcDir, "dist", "theme.css"), []byte(":root{}"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(srcDir, "dist", "theme.css"), []byte(`[data-urmail-skin="active"]{}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	pkgPath := filepath.Join(tmp, "unsigned-skin-1.0.0.urtheme")
@@ -508,9 +502,8 @@ func TestThemeCLI_PackIncludesI18nFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(srcDir, "manifest.json"), []byte(`{
-		"schema_version": 1,
+		"schema_version": 2,
 		"kind": "theme",
-		"theme_type": "skin",
 		"id": "frost",
 		"name": "Frost",
 		"version": "1.0.0",
@@ -519,7 +512,7 @@ func TestThemeCLI_PackIncludesI18nFiles(t *testing.T) {
 	}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(srcDir, "dist", "theme.css"), []byte(":root{}"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(srcDir, "dist", "theme.css"), []byte(`[data-urmail-skin="active"]{}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(srcDir, "i18n", "en.json"), []byte(`{"theme.frost.name":"Frost"}`), 0o644); err != nil {
@@ -548,5 +541,56 @@ func TestThemeCLI_PackIncludesI18nFiles(t *testing.T) {
 	}
 	if string(arc.I18nFiles["zh-CN.json"]) != `{"theme.frost.name":"极简霜白"}` {
 		t.Fatalf("unexpected packed zh-CN.json: %q", arc.I18nFiles["zh-CN.json"])
+	}
+}
+
+// RevokeThemeESMAuth lets memThemeCLIStore satisfy themeESMRevoker.
+func (m *memThemeCLIStore) RevokeThemeESMAuth(_ context.Context, themeID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.themes[themeID]
+	if !ok {
+		return theme.ErrThemeNotFound
+	}
+	rec.ESMAuthorized = false
+	rec.ESMAuthorizedPublisher = ""
+	m.themes[themeID] = rec
+	m.auditEvents = append(m.auditEvents, "theme.esm_revoked:"+themeID)
+	return nil
+}
+
+func TestThemeCLI_ESMRevoke(t *testing.T) {
+	ctx := context.Background()
+	store := newMemThemeCLIStore()
+	store.themes["frost"] = theme.ThemeRecord{
+		ID: "frost", ESMAuthorized: true, ESMAuthorizedPublisher: "studio", Status: theme.StatusRunning,
+	}
+
+	var out bytes.Buffer
+	if err := runThemeWithStore(ctx, []string{"esm-revoke", "frost"}, &out, store); err != nil {
+		t.Fatalf("esm-revoke: %v", err)
+	}
+	if rec := store.themes["frost"]; rec.ESMAuthorized || rec.ESMAuthorizedPublisher != "" {
+		t.Fatalf("ESM authorization must be cleared, got %+v", rec)
+	}
+	if !strings.Contains(out.String(), "revoked ESM authorization for theme frost") {
+		t.Fatalf("unexpected output: %q", out.String())
+	}
+	if len(store.auditEvents) == 0 || !strings.HasPrefix(store.auditEvents[len(store.auditEvents)-1], "theme.esm_revoked:frost") {
+		t.Fatalf("revocation must be audited, got %v", store.auditEvents)
+	}
+
+	// Unknown themes and bad usage are rejected.
+	if err := runThemeWithStore(ctx, []string{"esm-revoke", "ghost"}, &out, store); !errors.Is(err, theme.ErrThemeNotFound) {
+		t.Fatalf("expected ErrThemeNotFound, got %v", err)
+	}
+	if err := runThemeWithStore(ctx, []string{"esm-revoke"}, &out, store); err == nil {
+		t.Fatal("expected usage error without theme id")
+	}
+	if err := runThemeWithStore(ctx, []string{"esm-revoke", "a", "b"}, &out, store); err == nil {
+		t.Fatal("expected usage error with extra args")
+	}
+	if err := runThemeWithStore(ctx, []string{"esm-revoke", "  "}, &out, store); err == nil {
+		t.Fatal("expected error for blank theme id")
 	}
 }

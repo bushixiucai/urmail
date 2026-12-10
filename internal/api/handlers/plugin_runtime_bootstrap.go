@@ -2,13 +2,11 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"path"
-	"slices"
 	"strings"
 	"time"
 
@@ -30,62 +28,8 @@ type ThemePluginStore interface {
 	ListCapabilityProviders(ctx context.Context, capability string, domainID int64) ([]plugin.CapabilityProviderRecord, error)
 }
 
-// ThemeBootstrapUISlot represents a declarative plugin UI slot filtered for the active mailbox domain.
-type ThemeBootstrapUISlot struct {
-	PluginID        string          `json:"plugin_id"`
-	ID              string          `json:"id,omitempty"`
-	Slot            string          `json:"slot"`
-	Kind            string          `json:"kind,omitempty"`
-	LabelKey        string          `json:"label_key,omitempty"`
-	TitleKey        string          `json:"title_key,omitempty"`
-	Icon            string          `json:"icon,omitempty"`
-	IframeURL       string          `json:"iframe_url,omitempty"`
-	Path            string          `json:"path,omitempty"`
-	Sandbox         []string        `json:"sandbox,omitempty"`
-	Action          json.RawMessage `json:"action,omitempty"`
-	VisibleWhen     json.RawMessage `json:"visible_when,omitempty"`
-	Granted         bool            `json:"granted"`
-	ConsentRequired bool            `json:"consent_required"`
-}
-
-// PluginRuntimeHomeWidget represents a plugin-contributed workspace home widget.
-type PluginRuntimeHomeWidget struct {
-	PluginID        string          `json:"plugin_id"`
-	ID              string          `json:"id"`
-	TitleKey        string          `json:"title_key"`
-	Icon            string          `json:"icon,omitempty"`
-	Slot            string          `json:"slot,omitempty"`
-	Size            string          `json:"size,omitempty"`
-	Kind            string          `json:"kind,omitempty"`
-	Frameless       bool            `json:"frameless,omitempty"`
-	Height          int             `json:"height,omitempty"`
-	RPCPath         string          `json:"rpc_path,omitempty"`
-	IframeURL       string          `json:"iframe_url,omitempty"`
-	Path            string          `json:"path,omitempty"`
-	DefaultEnabled  bool            `json:"default_enabled"`
-	ConfigSchema    json.RawMessage `json:"config_schema,omitempty"`
-	Granted         bool            `json:"granted"`
-	ConsentRequired bool            `json:"consent_required"`
-}
-
-// PluginRuntimeCommandAction represents a plugin-contributed command palette action.
-type PluginRuntimeCommandAction struct {
-	PluginID        string   `json:"plugin_id"`
-	ID              string   `json:"id"`
-	LabelKey        string   `json:"label_key"`
-	Keywords        []string `json:"keywords,omitempty"`
-	Icon            string   `json:"icon,omitempty"`
-	Shortcut        string   `json:"shortcut,omitempty"`
-	Action          string   `json:"action,omitempty"`
-	Route           string   `json:"route,omitempty"`
-	RPCMethod       string   `json:"rpc_method,omitempty"`
-	RPCPath         string   `json:"rpc_path,omitempty"`
-	Granted         bool     `json:"granted"`
-	ConsentRequired bool     `json:"consent_required"`
-}
-
 // PluginRuntimeBootstrapHandler serves mailbox plugin runtime metadata
-// (UI slots, home widgets, command actions, capabilities) and the /_plugin-ui/ reverse proxy.
+// (capability providers) and the /_plugin-ui/ reverse proxy.
 type PluginRuntimeBootstrapHandler struct {
 	PlatformPool      *db.Pool
 	PluginStore       ThemePluginStore
@@ -150,8 +94,9 @@ func (h *PluginRuntimeBootstrapHandler) httpClient() *http.Client {
 }
 
 // GetMailboxRuntime handles GET /api/v1/mailbox/plugins/runtime.
-// It returns enabled, compatible, domain-scoped and org-visible plugins' UI slots,
-// home widgets, command actions, and capability providers for the active mailbox.
+// It returns the capability providers of enabled, compatible, domain-scoped and
+// org-visible plugins for the active mailbox. Plugin UI is not described here:
+// plugins ship their own frontend and the core only exposes capabilities.
 func (h *PluginRuntimeBootstrapHandler) GetMailboxRuntime(c *gin.Context) {
 	sess, ok := middleware.GetMailboxSession(c)
 	if !ok || sess.TenantID <= 0 || sess.MailboxID <= 0 {
@@ -162,23 +107,11 @@ func (h *PluginRuntimeBootstrapHandler) GetMailboxRuntime(c *gin.Context) {
 	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	domainID, deptIDs, groupIDs, _ := resolveMailboxOrgContextFromResolver(ctx, h.domainResolver(), sess.TenantID, sess.MailboxID, sess.Address)
 
-	uiSlots := make([]ThemeBootstrapUISlot, 0)
-	homeWidgets := make([]PluginRuntimeHomeWidget, 0)
-	commandActions := make([]PluginRuntimeCommandAction, 0)
 	capabilities := make(map[string][]string)
 
 	if pStore := h.pluginStore(); pStore != nil {
 		if records, err := pStore.ListPlugins(ctx); err == nil {
 			access := h.accessStore()
-			grantByPlugin := make(map[string]plugin.MailboxPluginGrant)
-			if access != nil {
-				if grants, grantErr := access.ListMailboxGrants(ctx, sess.TenantID, sess.MailboxID); grantErr == nil {
-					for _, g := range grants {
-						grantByPlugin[g.PluginID] = g
-					}
-				}
-			}
-
 			allowedIDs := make(map[string]bool, len(records))
 			for _, rec := range records {
 				if !rec.Enabled || rec.Status == plugin.StatusDisabledIncompatible {
@@ -195,84 +128,6 @@ func (h *PluginRuntimeBootstrapHandler) GetMailboxRuntime(c *gin.Context) {
 					}
 				}
 				allowedIDs[rec.ID] = true
-
-				granted := len(rec.Manifest.DelegatedScopes) == 0
-				consentRequired := len(rec.Manifest.DelegatedScopes) > 0
-				if access != nil {
-					if grant, hasGrant := grantByPlugin[rec.ID]; hasGrant {
-						activeGrant := grant.RevokedAt == nil && grant.AddedToWorkspace
-						if len(rec.Manifest.DelegatedScopes) > 0 {
-							granted = activeGrant
-							consentRequired = !activeGrant
-						} else if grant.RevokedAt != nil {
-							granted = false
-						}
-					}
-				}
-
-				for _, slot := range rec.Manifest.UISlots {
-					if strings.HasPrefix(slot.Slot, "console.") {
-						continue
-					}
-					uiSlots = append(uiSlots, ThemeBootstrapUISlot{
-						PluginID:        rec.ID,
-						ID:              slot.ID,
-						Slot:            slot.Slot,
-						Kind:            slot.Kind,
-						LabelKey:        slot.LabelKey,
-						TitleKey:        slot.TitleKey,
-						Icon:            slot.Icon,
-						IframeURL:       slot.IframeURL,
-						Path:            slot.Path,
-						Sandbox:         slices.Clone(slot.Sandbox),
-						Action:          slot.Action,
-						VisibleWhen:     slot.VisibleWhen,
-						Granted:         granted,
-						ConsentRequired: consentRequired,
-					})
-				}
-
-				for _, hw := range rec.Manifest.HomeWidgets {
-					defaultEnabled := true
-					if hw.DefaultEnabled != nil {
-						defaultEnabled = *hw.DefaultEnabled
-					}
-					homeWidgets = append(homeWidgets, PluginRuntimeHomeWidget{
-						PluginID:        rec.ID,
-						ID:              hw.ID,
-						TitleKey:        hw.TitleKey,
-						Icon:            hw.Icon,
-						Slot:            hw.Slot,
-						Size:            hw.Size,
-						Kind:            hw.Kind,
-						Frameless:       hw.Frameless,
-						Height:          hw.Height,
-						RPCPath:         hw.RPCPath,
-						IframeURL:       hw.IframeURL,
-						Path:            hw.Path,
-						DefaultEnabled:  defaultEnabled,
-						ConfigSchema:    hw.ConfigSchema,
-						Granted:         granted,
-						ConsentRequired: consentRequired,
-					})
-				}
-
-				for _, ca := range rec.Manifest.CommandActions {
-					commandActions = append(commandActions, PluginRuntimeCommandAction{
-						PluginID:        rec.ID,
-						ID:              ca.ID,
-						LabelKey:        ca.LabelKey,
-						Keywords:        slices.Clone(ca.Keywords),
-						Icon:            ca.Icon,
-						Shortcut:        ca.Shortcut,
-						Action:          ca.Action,
-						Route:           ca.Route,
-						RPCMethod:       ca.RPCMethod,
-						RPCPath:         ca.RPCPath,
-						Granted:         granted,
-						ConsentRequired: consentRequired,
-					})
-				}
 			}
 
 			if providers, provErr := pStore.ListCapabilityProviders(ctx, "", domainID); provErr == nil {
@@ -287,10 +142,7 @@ func (h *PluginRuntimeBootstrapHandler) GetMailboxRuntime(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"ui_slots":        uiSlots,
-		"home_widgets":    homeWidgets,
-		"command_actions": commandActions,
-		"capabilities":    capabilities,
+		"capabilities": capabilities,
 	})
 }
 

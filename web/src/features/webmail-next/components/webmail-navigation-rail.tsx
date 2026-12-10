@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactElement,
-} from "react";
-import { defaultRegionRegistry } from "@urmail/sdk";
+import { useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Inbox,
@@ -24,7 +17,6 @@ import {
   Plus,
   X,
   Pencil,
-  Layers,
   type LucideIcon,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
@@ -52,10 +44,6 @@ import {
 import { isHiddenInternalFolder, sameMailbox } from "../lib/folder-names";
 import { MAILBOX_DRAG_TYPE } from "./webmail-message-list";
 import { Region } from "@urmail/ui";
-import {
-  UNIFIED_INBOX_VIEW,
-  type WebmailMailSourceContribution,
-} from "../extensions/types";
 
 function CollapsedTooltip({
   enabled,
@@ -117,7 +105,6 @@ interface WebmailNavigationRailProps {
     patch: { name?: string; color_idx?: number },
   ) => Promise<void> | void;
   onDeleteLabel?: (id: number) => Promise<void> | void;
-  mailSources?: WebmailMailSourceContribution[];
   extMailAccountsStyle?: string;
 }
 
@@ -205,7 +192,6 @@ export function WebmailNavigationRail({
   onCreateLabel,
   onUpdateLabel,
   onDeleteLabel,
-  mailSources,
   extMailAccountsStyle,
 }: WebmailNavigationRailProps) {
   const { t } = useTranslation();
@@ -242,53 +228,6 @@ export function WebmailNavigationRail({
   const quotaText = showQuota
     ? `${formatBytes(quota.used_bytes)} / ${formatBytes(quota.quota_bytes)}`
     : "";
-
-  const [mailSourceMeta, setMailSourceMeta] = useState<{
-    supportsUnifiedInbox: boolean;
-    unifiedInboxLabelKey?: string;
-  }>({ supportsUnifiedInbox: false });
-
-  useSyncExternalStore(
-    defaultRegionRegistry.subscribe,
-    defaultRegionRegistry.getVersion,
-    defaultRegionRegistry.getVersion,
-  );
-  const hasEsmTopNav =
-    defaultRegionRegistry.getItemsForRegion("workspace.mail.top.nav").length >
-    0;
-
-  useEffect(() => {
-    if (!mailSources || mailSources.length === 0) {
-      setMailSourceMeta({ supportsUnifiedInbox: false });
-      return;
-    }
-    let cancelled = false;
-    void Promise.all(
-      mailSources.map(async (s) => ({
-        source: s,
-        status: s.getStatus ? await s.getStatus() : undefined,
-      })),
-    ).then((results) => {
-      if (cancelled) return;
-      const unified = results.find(
-        (r) =>
-          r.status?.supportsUnifiedInbox === true ||
-          Boolean(r.source.getUnifiedMessages),
-      );
-      setMailSourceMeta({
-        supportsUnifiedInbox: Boolean(unified),
-        unifiedInboxLabelKey: unified?.status?.uiLabels?.unified_inbox,
-      });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [mailSources]);
-
-  const unifiedInboxLabel = t(
-    mailSourceMeta.unifiedInboxLabelKey ?? "Unified Inbox",
-    { defaultValue: "Unified Inbox" },
-  );
 
   // P1-2: drag hover state and payload reader.
   const [dropTargetEnc, setDropTargetEnc] = useState<string | null>(null);
@@ -488,37 +427,6 @@ export function WebmailNavigationRail({
 
         <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-3 w-full">
           <nav className="mt-4 space-y-0.5 w-full">
-            {!hasEsmTopNav &&
-              mailSources &&
-              mailSources.length > 0 &&
-              mailSourceMeta.supportsUnifiedInbox && (
-                <div className="group relative flex items-center">
-                  <CollapsedTooltip
-                    enabled={isCollapsed}
-                    label={unifiedInboxLabel}
-                  >
-                    <Button
-                      data-testid="ext-unified-inbox-btn"
-                      type="button"
-                      variant="ghost"
-                      onClick={() => onSelectFolder(UNIFIED_INBOX_VIEW)}
-                      aria-current={
-                        activeFolder === UNIFIED_INBOX_VIEW ? "page" : undefined
-                      }
-                      className={itemClass(
-                        activeFolder === UNIFIED_INBOX_VIEW,
-                        false,
-                      )}
-                      title={unifiedInboxLabel}
-                    >
-                      <Layers className="w-4 h-4 shrink-0" />
-                      {!isCollapsed && (
-                        <span className="truncate">{unifiedInboxLabel}</span>
-                      )}
-                    </Button>
-                  </CollapsedTooltip>
-                </div>
-              )}
             <Region
               name="workspace.mail.top.nav"
               layout="vertical"

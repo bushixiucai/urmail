@@ -14,6 +14,18 @@ const (
 	CurrentCoreSDK       = "2.0.0"
 )
 
+// Hook modes describe how a registered hook is dispatched.
+const (
+	// HookModeStage hooks run through the synchronous stage pipeline (hooks[].stage).
+	HookModeStage = "stage"
+	// HookModeFilter hooks are WordPress-style filters that plugins may bind to
+	// through backend_hooks[] with type "filter".
+	HookModeFilter = "filter"
+	// HookModeAction hooks are fire-and-forget actions bound through
+	// backend_hooks[] with type "action".
+	HookModeAction = "action"
+)
+
 // Contract lifecycle states.
 const (
 	StateActive     = "active"
@@ -37,6 +49,9 @@ type ContractEntry struct {
 	Cardinality string `json:"cardinality,omitempty"`
 	ScopedTo    string `json:"scoped_to,omitempty"`
 	ReplacedBy  string `json:"replaced_by,omitempty"`
+	// Mode is the dispatch mode of a hook contract (HookModeStage, HookModeFilter
+	// or HookModeAction). Empty for non-hook contracts.
+	Mode string `json:"mode,omitempty"`
 }
 
 // CoreContracts holds the complete contract registry exposed by a specific urMail core version.
@@ -80,45 +95,21 @@ func CurrentCoreContracts(urmailVersion string) CoreContracts {
 		ThemeSDK:      CurrentThemeSDK,
 		CoreSDK:       CurrentCoreSDK,
 		Hooks: map[string]ContractEntry{
-			"smtp.inbound@1": {
-				ID:      "smtp.inbound@1",
-				Kind:    "hook",
-				Version: "1",
-				State:   StateActive,
-			},
-			"smtp.submission@1": {
-				ID:      "smtp.submission@1",
-				Kind:    "hook",
-				Version: "1",
-				State:   StateActive,
-			},
-			"message.before_store@1": {
-				ID:       "message.before_store@1",
-				Kind:     "hook",
-				Version:  "1",
-				State:    StateActive,
-				HostedBy: "smtp.inbound@1",
-			},
-			"auth.before_login@1": {
-				ID:      "auth.before_login@1",
-				Kind:    "hook",
-				Version: "1",
-				State:   StateActive,
-			},
-			"mail.compose.before_send@1": {
-				ID:      "mail.compose.before_send@1",
-				Kind:    "hook",
-				Version: "1",
-				State:   StateActive,
-			},
-			"mail.message.render_meta@1": {
-				ID:      "mail.message.render_meta@1",
-				Kind:    "hook",
-				Version: "1",
-				State:   StateActive,
-			},
+			"smtp.inbound@1":    hookEntry("smtp.inbound@1", HookModeStage, ""),
+			"smtp.submission@1": hookEntry("smtp.submission@1", HookModeStage, ""),
+			// message.before_store@1 is evaluated by the same milter pass as smtp.inbound@1.
+			"message.before_store@1":     hookEntry("message.before_store@1", HookModeStage, "smtp.inbound@1"),
+			"auth.before_login@1":        hookEntry("auth.before_login@1", HookModeStage, ""),
+			"mail.compose.before_send@1": hookEntry("mail.compose.before_send@1", HookModeStage, ""),
+			// mail.message.render_meta is the only core filter hook plugins can bind
+			// through backend_hooks[] (the stage form is dispatched by the same name).
+			"mail.message.render_meta@1": hookEntry("mail.message.render_meta@1", HookModeFilter, ""),
 		},
-		Capabilities: map[string]ContractEntry{},
+		Capabilities: map[string]ContractEntry{
+			"ai.assistant@1":     capabilityEntry("ai.assistant@1", CardinalityMulti),
+			"mail.source@1":      capabilityEntry("mail.source@1", CardinalityMulti),
+			"approval.channel@1": capabilityEntry("approval.channel@1", CardinalityMulti),
+		},
 		Events: contractMap("event", "1",
 			"message.received.v1",
 			"message.sent.v1",
@@ -147,6 +138,24 @@ func CurrentCoreContracts(urmailVersion string) CoreContracts {
 			"webmail.layout@1",
 		),
 	}
+}
+
+func hookEntry(id, mode, hostedBy string) ContractEntry {
+	return ContractEntry{ID: id, Kind: "hook", Version: "1", State: StateActive, Mode: mode, HostedBy: hostedBy}
+}
+
+func capabilityEntry(id, cardinality string) ContractEntry {
+	return ContractEntry{ID: id, Kind: "capability", Version: "1", State: StateActive, Cardinality: cardinality}
+}
+
+// BackendHookContractID maps a backend_hooks[].hook name to its registry id: a
+// bare name resolves to the "@1" contract, an explicit "name@N" is used as is.
+func BackendHookContractID(hook string) string {
+	h := strings.TrimSpace(hook)
+	if h == "" || strings.Contains(h, "@") {
+		return h
+	}
+	return h + "@1"
 }
 
 func contractMap(kind, version string, ids ...string) map[string]ContractEntry {

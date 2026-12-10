@@ -323,4 +323,37 @@ describe("request timeout (FE-006)", () => {
       window.removeEventListener("urmail:admin-session-expired", listener);
     }
   });
+
+  it("does not treat a 401 STEP_UP_REQUIRED (Open API) as an expired session", async () => {
+    const expiredEvents: Event[] = [];
+    const listener = (ev: Event) => expiredEvents.push(ev);
+    window.addEventListener("urmail:admin-session-expired", listener);
+    try {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(
+          async () =>
+            new Response(
+              JSON.stringify({ error: { code: "STEP_UP_REQUIRED" } }),
+              { status: 401 },
+            ),
+        ),
+      );
+
+      await expect(
+        request("/api/open/v1/themes", { method: "POST" }),
+      ).rejects.toMatchObject({ status: 401, code: "STEP_UP_REQUIRED" });
+      expect(expiredEvents).toHaveLength(0);
+
+      // A plain 401 (and an unparseable 401 body) still signals expiry.
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response("not json", { status: 401 })),
+      );
+      await expect(request("/api/open/v1/themes")).rejects.toThrow();
+      expect(expiredEvents).toHaveLength(1);
+    } finally {
+      window.removeEventListener("urmail:admin-session-expired", listener);
+    }
+  });
 });

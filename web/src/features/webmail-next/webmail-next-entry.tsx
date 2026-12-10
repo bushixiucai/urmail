@@ -17,7 +17,6 @@ import {
 } from "./theme-tokens";
 
 interface ThemeBootstrapRecord {
-  theme_type?: string;
   tokens?: unknown;
   options?: ThemeBootstrapOptions;
   identity?: ThemeBootstrapIdentity;
@@ -166,8 +165,7 @@ export function WebmailNextEntry() {
             ? data.user_preferences
             : undefined,
         );
-        const skinTokens = theme.theme_type === "skin" ? theme.tokens : {};
-        applyThemeBootstrapTokens(skinTokens, nextIdentity);
+        applyThemeBootstrapTokens(theme.tokens ?? {}, nextIdentity);
       })
       .catch(() => {
         // Ignore 404 / network / abort errors gracefully so tests & fallback stay intact.

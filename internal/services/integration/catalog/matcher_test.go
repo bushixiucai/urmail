@@ -14,11 +14,13 @@ func TestFindBestCompatibleUpdate(t *testing.T) {
 	core := contracts.CurrentCoreContracts("2.1.0")
 
 	compatOK := &CatalogCompatibility{
+		CoreSDK:       "^2.0.0",
 		HostABI:       "^2.0.0",
 		HostAPI:       "^1.0.0",
 		UrmailVersion: ">=2.0.0",
 	}
 	compatBadABI := &CatalogCompatibility{
+		CoreSDK:       "^2.0.0",
 		HostABI:       "^3.0.0",
 		HostAPI:       "^1.0.0",
 		UrmailVersion: ">=2.0.0",
@@ -83,9 +85,8 @@ func TestFindBestCompatibleUpdateTheme(t *testing.T) {
 		SchemaVersion: 1,
 		Themes: []CatalogItem{
 			{
-				ID:        "vellum-dark",
-				Kind:      KindTheme,
-				ThemeType: "skin",
+				ID:   "vellum-dark",
+				Kind: KindTheme,
 				Releases: []ReleaseEntry{
 					{
 						Version: "1.1.0",
@@ -130,13 +131,13 @@ func TestScanLocalBundledDir(t *testing.T) {
 	_ = pubB64
 
 	manifest := plugin.Manifest{
-		SchemaVersion: 3,
+		SchemaVersion: plugin.SupportedSchemaVersion,
 		Kind:          "plugin",
 		ID:            "urmail-ai",
 		Name:          "urMail AI",
 		Version:       "1.2.0",
 		Publisher:     plugin.OfficialPublisher,
-		Compatibility: &plugin.CompatibilityManifest{
+		Compatibility: &plugin.CompatibilityManifest{CoreSDK: "^2.0.0",
 			HostABI:       "^2.0.0",
 			HostAPI:       "^1.0.0",
 			UrmailVersion: ">=2.0.0",
@@ -188,7 +189,7 @@ func TestIsReleaseCompatibleCoreSDKV4AndV2(t *testing.T) {
 			UrmailVersion: "*",
 		},
 	}
-	if !IsReleaseCompatible(KindTheme, "", themeRel, core) {
+	if !IsReleaseCompatible(KindTheme, themeRel, core) {
 		t.Fatal("expected Theme Manifest v2 release with core_sdk ^2.0.0 to be compatible")
 	}
 
@@ -201,7 +202,7 @@ func TestIsReleaseCompatibleCoreSDKV4AndV2(t *testing.T) {
 			UrmailVersion: ">=1.0.0 <2.0.0",
 		},
 	}
-	if !IsReleaseCompatible(KindPlugin, "", pluginRel, core) {
+	if !IsReleaseCompatible(KindPlugin, pluginRel, core) {
 		t.Fatal("expected Plugin Manifest v4 release with core_sdk ^2.0.0 to be compatible")
 	}
 
@@ -214,7 +215,52 @@ func TestIsReleaseCompatibleCoreSDKV4AndV2(t *testing.T) {
 			UrmailVersion: ">=1.0.0 <2.0.0",
 		},
 	}
-	if IsReleaseCompatible(KindPlugin, "", badCoreSDK, core) {
+	if IsReleaseCompatible(KindPlugin, badCoreSDK, core) {
 		t.Fatal("expected incompatible core_sdk ^9.0.0 to be rejected")
+	}
+}
+
+func TestIsReleaseCompatibleRequiresCoreSDKUIContractAndKnownBackendHooks(t *testing.T) {
+	core := contracts.CurrentCoreContracts("1.2.0")
+	base := func() ReleaseEntry {
+		return ReleaseEntry{
+			Version: "3.1.0",
+			Compatibility: &CatalogCompatibility{
+				CoreSDK:       "^2.0.0",
+				UrmailVersion: ">=1.0.0 <2.0.0",
+				UIContract:    contracts.CurrentUIContract,
+			},
+			BackendHooks: []contracts.BackendHookSpec{
+				{Hook: "mail.message.render_meta", Type: contracts.HookModeFilter, Priority: 20},
+			},
+		}
+	}
+	if !IsReleaseCompatible(KindPlugin, base(), core) {
+		t.Fatal("expected a complete v4 release to be compatible")
+	}
+
+	noCoreSDK := base()
+	noCoreSDK.Compatibility.CoreSDK = ""
+	noCoreSDK.Compatibility.HostABI = "^2.0.0"
+	noCoreSDK.Compatibility.HostAPI = "^1.0.0"
+	if IsReleaseCompatible(KindPlugin, noCoreSDK, core) {
+		t.Fatal("a plugin release without core_sdk must not fall back to host_abi/host_api")
+	}
+
+	futureUI := base()
+	futureUI.Compatibility.UIContract = contracts.CurrentUIContract + 1
+	if IsReleaseCompatible(KindPlugin, futureUI, core) {
+		t.Fatal("a release requiring a newer ui_contract must be rejected")
+	}
+
+	unknownHook := base()
+	unknownHook.BackendHooks = []contracts.BackendHookSpec{{Hook: "nope.nothing", Type: contracts.HookModeFilter}}
+	if IsReleaseCompatible(KindPlugin, unknownHook, core) {
+		t.Fatal("a release binding an unregistered backend hook must be rejected")
+	}
+
+	snap := base().PermissionSnapshot()
+	if len(snap.BackendHooks) != 1 || snap.BackendHooks[0].Hook != "mail.message.render_meta" {
+		t.Fatalf("release permission snapshot must carry backend hooks, got %+v", snap.BackendHooks)
 	}
 }

@@ -356,6 +356,9 @@ export function noteEtagResponse(
 
 export const ADMIN_SESSION_EXPIRED_EVENT = "urmail:admin-session-expired";
 
+/** Error code of both the console (403) and Open API (401) step-up challenge. */
+const STEP_UP_REQUIRED_CODE = "STEP_UP_REQUIRED";
+
 function isSessionExpiryExcludedPath(path: string): boolean {
   const pathname = path.split("?")[0];
   return (
@@ -418,18 +421,23 @@ export async function request<T>(
     if (fromCache) return payload as T;
 
     if (!response.ok) {
-      if (
-        response.status === 401 &&
-        typeof window !== "undefined" &&
-        !isSessionExpiryExcludedPath(path)
-      ) {
-        window.dispatchEvent(new CustomEvent(ADMIN_SESSION_EXPIRED_EVENT));
-      }
       let parsed: ApiError | null = null;
       try {
         parsed = parseApiErrorPayload(await response.json());
       } catch {
         // Unparseable body falls through to the bounded INTERNAL_ERROR below.
+      }
+      // A 401 normally means the session is gone. The Open API answers a
+      // missing/expired step-up token with 401 `STEP_UP_REQUIRED` instead: the
+      // session is fine and the caller must re-verify (see `useStepUpRetry`),
+      // so it must not log the user out.
+      if (
+        response.status === 401 &&
+        parsed?.error.code !== STEP_UP_REQUIRED_CODE &&
+        typeof window !== "undefined" &&
+        !isSessionExpiryExcludedPath(path)
+      ) {
+        window.dispatchEvent(new CustomEvent(ADMIN_SESSION_EXPIRED_EVENT));
       }
       throw new ApiRequestError(
         response.status,

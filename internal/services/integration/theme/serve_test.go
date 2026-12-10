@@ -10,72 +10,6 @@ import (
 	"testing"
 )
 
-func buildTestAppThemeArchive(t *testing.T, id, version, entry string, distFiles map[string][]byte, previewPNG []byte) ([]byte, string) {
-	t.Helper()
-	pubB64, priv, err := GeneratePublisherKeypair()
-	if err != nil {
-		t.Fatalf("GeneratePublisherKeypair: %v", err)
-	}
-	_ = pubB64
-	if entry == "" {
-		entry = "dist/index.html"
-	}
-	manifest := ThemeManifest{
-		SchemaVersion: 1,
-		Kind:          "theme",
-		ThemeType:     ThemeTypeApp,
-		ID:            id,
-		Name:          "Test App Theme",
-		Version:       version,
-		Publisher:     OfficialPublisher,
-		Compatibility: &ThemeCompatibilityManifest{
-			WebmailAPI:    "^1.0.0",
-			ThemeSDK:      "^1.0.0",
-			UrmailVersion: "^1.0.0",
-		},
-		Entry:         entry,
-		CSPConnectSrc: []string{"https://cdn.example.test"},
-	}
-	raw, digest, _, err := PackThemeArchive(ThemeArchive{
-		Manifest:   manifest,
-		DistFiles:  distFiles,
-		PreviewPNG: previewPNG,
-		TokensJSON: []byte(`{"--accent":"#112233"}`),
-	}, priv)
-	if err != nil {
-		t.Fatalf("PackThemeArchive: %v", err)
-	}
-	return raw, digest
-}
-
-func TestBuildAppThemeCSP(t *testing.T) {
-	m := ThemeManifest{
-		CSPConnectSrc: []string{"https://api.example.test", "javascript:alert(1)", "*"},
-	}
-	csp := BuildAppThemeCSP(m)
-	if strings.Contains(csp, "unsafe-eval") {
-		t.Fatalf("CSP must forbid unsafe-eval: %s", csp)
-	}
-	for _, want := range []string{
-		"default-src 'self'",
-		"script-src 'self'",
-		"style-src 'self' 'unsafe-inline'",
-		"img-src 'self' data: blob: https:",
-		"font-src 'self' data:",
-		"connect-src 'self' https://api.example.test;",
-		"frame-src 'self'",
-		"object-src 'none'",
-		"base-uri 'self'",
-	} {
-		if !strings.Contains(csp, want) {
-			t.Fatalf("expected CSP to contain %q, got %s", want, csp)
-		}
-	}
-	if strings.Contains(csp, "javascript:") {
-		t.Fatalf("CSP must not contain invalid origin: %s", csp)
-	}
-}
-
 func TestLoadThemeAssetAndPreviewPNG(t *testing.T) {
 	ctx := context.Background()
 	store := newMemoryThemeStore()
@@ -89,9 +23,8 @@ func TestLoadThemeAssetAndPreviewPNG(t *testing.T) {
 	}
 
 	manifest := ThemeManifest{
-		SchemaVersion: 1,
+		SchemaVersion: 2,
 		Kind:          "theme",
-		ThemeType:     ThemeTypeTheme,
 		ID:            "nordic-theme",
 		Name:          "Nordic Theme",
 		Version:       "1.0.0",
@@ -106,12 +39,12 @@ func TestLoadThemeAssetAndPreviewPNG(t *testing.T) {
 	rawV1, _, _, err := PackThemeArchive(ThemeArchive{
 		Manifest: manifest,
 		AssetFiles: map[string][]byte{
-			"theme.css":         []byte("body { color: #111; }"),
-			"fonts/inter.woff2": []byte("woff2font"),
+			"theme.css":         []byte("[data-urmail-skin=\"active\"] { color: #111; }"),
+			"fonts/inter.woff2": []byte("wOF2font"),
 			"images/logo.png":   []byte("\x89PNG\r\n\x1a\nlogo"),
 		},
 		DistFiles: map[string][]byte{
-			"legacy.css": []byte(":root { --legacy: 1; }"),
+			"legacy.css": []byte("[data-urmail-skin=\"active\"] { --legacy: 1; }"),
 		},
 		TokensJSON: []byte(`{"light":{"--bg":"#fff"},"dark":{"--bg":"#111"}}`),
 		PreviewPNG: previewBytes,
@@ -144,7 +77,7 @@ func TestLoadThemeAssetAndPreviewPNG(t *testing.T) {
 		if err != nil {
 			t.Fatalf("LoadThemeAsset css: %v", err)
 		}
-		if string(css) != "body { color: #111; }" || !strings.HasPrefix(cssCT, "text/css") {
+		if string(css) != "[data-urmail-skin=\"active\"] { color: #111; }" || !strings.HasPrefix(cssCT, "text/css") {
 			t.Fatalf("unexpected css response: %q / %q", string(css), cssCT)
 		}
 		sum := sha256.Sum256(css)
@@ -157,7 +90,7 @@ func TestLoadThemeAssetAndPreviewPNG(t *testing.T) {
 		if err != nil {
 			t.Fatalf("LoadThemeAsset font: %v", err)
 		}
-		if string(font) != "woff2font" || fontCT != "font/woff2" {
+		if string(font) != "wOF2font" || fontCT != "font/woff2" {
 			t.Fatalf("unexpected font response: %q / %q", string(font), fontCT)
 		}
 
@@ -165,7 +98,7 @@ func TestLoadThemeAssetAndPreviewPNG(t *testing.T) {
 		if err != nil {
 			t.Fatalf("LoadThemeAsset legacy css: %v", err)
 		}
-		if string(legacyCSS) != ":root { --legacy: 1; }" || !strings.HasPrefix(legacyCT, "text/css") {
+		if string(legacyCSS) != "[data-urmail-skin=\"active\"] { --legacy: 1; }" || !strings.HasPrefix(legacyCT, "text/css") {
 			t.Fatalf("unexpected legacy css response: %q / %q", string(legacyCSS), legacyCT)
 		}
 	})
@@ -189,12 +122,12 @@ func TestLoadThemeAssetAndPreviewPNG(t *testing.T) {
 		if string(got) != string(previewBytes) {
 			t.Fatalf("preview bytes mismatch: %q", string(got))
 		}
-		vellumPreview, err := svc.LoadThemePreviewPNG(ctx, BuiltinVellumID, "1.0.0")
+		vellumPreview, err := svc.LoadThemePreviewPNG(ctx, BuiltinDefaultID, "1.0.0")
 		if err != nil {
-			t.Fatalf("LoadThemePreviewPNG(%q): %v", BuiltinVellumID, err)
+			t.Fatalf("LoadThemePreviewPNG(%q): %v", BuiltinDefaultID, err)
 		}
 		if http.DetectContentType(vellumPreview) != "image/png" {
-			t.Fatalf("expected image/png for %q, got %s", BuiltinVellumID, http.DetectContentType(vellumPreview))
+			t.Fatalf("expected image/png for %q, got %s", BuiltinDefaultID, http.DetectContentType(vellumPreview))
 		}
 	})
 
@@ -211,7 +144,7 @@ func TestLoadThemeAssetAndPreviewPNG(t *testing.T) {
 			t.Fatalf("SaveThemePackage corrupt: %v", err)
 		}
 		cachedCSS, _, _, err := svc.LoadThemeAsset(ctx, "nordic-theme", "1.0.0", "assets/theme.css")
-		if err != nil || string(cachedCSS) != "body { color: #111; }" {
+		if err != nil || string(cachedCSS) != "[data-urmail-skin=\"active\"] { color: #111; }" {
 			t.Fatalf("expected cache hit on matching (themeID, version, digest), got %q err=%v", string(cachedCSS), err)
 		}
 
@@ -219,7 +152,7 @@ func TestLoadThemeAssetAndPreviewPNG(t *testing.T) {
 		rawV1Updated, newDigest, _, err := PackThemeArchive(ThemeArchive{
 			Manifest: manifest,
 			AssetFiles: map[string][]byte{
-				"theme.css": []byte("body { color: #222; }"),
+				"theme.css": []byte("[data-urmail-skin=\"active\"] { color: #222; }"),
 			},
 		}, priv)
 		if err != nil {
@@ -232,7 +165,7 @@ func TestLoadThemeAssetAndPreviewPNG(t *testing.T) {
 			t.Fatalf("SaveThemePackage updated: %v", err)
 		}
 		newCSS, _, _, err := svc.LoadThemeAsset(ctx, "nordic-theme", "1.0.0", "assets/theme.css")
-		if err != nil || string(newCSS) != "body { color: #222; }" {
+		if err != nil || string(newCSS) != "[data-urmail-skin=\"active\"] { color: #222; }" {
 			t.Fatalf("expected updated asset for new digest, got %q err=%v", string(newCSS), err)
 		}
 		if _, err := svc.LoadThemePreviewPNG(ctx, "nordic-theme", "1.0.0"); !errors.Is(err, ErrAssetNotFound) {
@@ -240,7 +173,6 @@ func TestLoadThemeAssetAndPreviewPNG(t *testing.T) {
 		}
 	})
 
-	_ = buildTestAppThemeArchive
 }
 
 func TestLoadThemeI18nAndFilterCoreKeys(t *testing.T) {
@@ -256,9 +188,8 @@ func TestLoadThemeI18nAndFilterCoreKeys(t *testing.T) {
 	}
 
 	manifest := ThemeManifest{
-		SchemaVersion: 1,
+		SchemaVersion: 2,
 		Kind:          "theme",
-		ThemeType:     ThemeTypeSkin,
 		ID:            "frost",
 		Name:          "Frost",
 		Version:       "1.0.0",
@@ -271,7 +202,7 @@ func TestLoadThemeI18nAndFilterCoreKeys(t *testing.T) {
 	rawPkg, _, _, err := PackThemeArchive(ThemeArchive{
 		Manifest: manifest,
 		DistFiles: map[string][]byte{
-			"theme.css": []byte(":root { --bg: #fff; }"),
+			"theme.css": []byte("[data-urmail-skin=\"active\"] { --bg: #fff; }"),
 		},
 		I18nFiles: map[string][]byte{
 			"zh-CN.json": []byte(`{"theme.frost.name":"极简霜白","status.active":"HACKED"}`),

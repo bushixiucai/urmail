@@ -136,12 +136,14 @@ func TestI18nDomainHandler_PluginAllowlistAndETag(t *testing.T) {
 
 	pubArchiveBytes, _, _, err := plugin.PackArchive(plugin.PackageArchive{
 		Manifest: plugin.Manifest{
-			ID:           "login-helper",
-			Name:         "Login Helper",
-			Version:      "1.0.0",
-			ConfigSchema: json.RawMessage(`{"type":"object"}`),
+			SchemaVersion: 4,
+			Compatibility: &plugin.CompatibilityManifest{CoreSDK: "^2.0.0"},
+			ID:            "login-helper",
+			Name:          "Login Helper",
+			Version:       "1.0.0",
+			ConfigSchema:  json.RawMessage(`{"type":"object"}`),
 			Routes: []plugin.RouteManifest{
-				{PathPrefix: "/hooks/login-helper", Kind: plugin.RouteKindHTTP, Auth: plugin.RouteAuthPublic},
+				{Path: "/hooks/login-helper", Kind: plugin.RouteKindHTTP, Auth: plugin.RouteAuthPublic},
 			},
 		},
 		WasmBytes: []byte("wasm"),
@@ -156,10 +158,12 @@ func TestI18nDomainHandler_PluginAllowlistAndETag(t *testing.T) {
 
 	privArchiveBytes, _, _, err := plugin.PackArchive(plugin.PackageArchive{
 		Manifest: plugin.Manifest{
-			ID:           "private-plug",
-			Name:         "Private Plug",
-			Version:      "1.0.0",
-			ConfigSchema: json.RawMessage(`{"type":"object"}`),
+			SchemaVersion: 4,
+			Compatibility: &plugin.CompatibilityManifest{CoreSDK: "^2.0.0"},
+			ID:            "private-plug",
+			Name:          "Private Plug",
+			Version:       "1.0.0",
+			ConfigSchema:  json.RawMessage(`{"type":"object"}`),
 		},
 		WasmBytes: []byte("wasm"),
 		I18nFiles: map[string][]byte{
@@ -181,7 +185,7 @@ func TestI18nDomainHandler_PluginAllowlistAndETag(t *testing.T) {
 					ID:      "login-helper",
 					Version: "1.0.0",
 					Routes: []plugin.RouteManifest{
-						{PathPrefix: "/hooks/login-helper", Kind: plugin.RouteKindHTTP, Auth: plugin.RouteAuthPublic},
+						{Path: "/hooks/login-helper", Kind: plugin.RouteKindHTTP, Auth: plugin.RouteAuthPublic},
 					},
 				},
 			},
@@ -297,7 +301,6 @@ func TestI18nDomainHandler_ThemeArchiveAndETag(t *testing.T) {
 		ManifestRaw: []byte(`{
 			"schema_version": 2,
 			"kind": "theme",
-			"theme_type": "theme",
 			"id": "frost",
 			"name": "Frost",
 			"version": "2.0.0",
@@ -370,7 +373,7 @@ func TestThemeBootstrapHandler_PluginConfigFilter4LayerMerge(t *testing.T) {
 	h := &ThemeBootstrapHandler{
 		PluginConfigFilter: func(_ context.Context, _ theme.ThemeOptionsPayload, domainID int64, themeID string) (theme.ThemeOptionsPayload, error) {
 			called = true
-			if domainID != 10 || themeID != theme.BuiltinVellumID {
+			if domainID != 10 || themeID != theme.BuiltinDefaultID {
 				t.Fatalf("unexpected filter args: domainID=%d themeID=%q", domainID, themeID)
 			}
 			return theme.ThemeOptionsPayload{
@@ -380,7 +383,7 @@ func TestThemeBootstrapHandler_PluginConfigFilter4LayerMerge(t *testing.T) {
 		},
 	}
 
-	_, opts, _ := h.resolveAppearance(context.Background(), 10, theme.BuiltinVellumID)
+	_, opts, _ := h.resolveAppearance(context.Background(), 10, theme.BuiltinDefaultID)
 	if !called {
 		t.Fatal("expected PluginConfigFilter to be invoked")
 	}

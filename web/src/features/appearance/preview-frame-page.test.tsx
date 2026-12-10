@@ -34,7 +34,7 @@ describe("PreviewFramePage", () => {
       view: "login",
       colorMode: "dark",
       viewport: "mobile",
-      themeId: "vellum",
+      themeId: "builtin-default",
       identity: { site_name: "Evil Mail" },
       options: {},
     };
@@ -63,7 +63,7 @@ describe("PreviewFramePage", () => {
       view: "webmail",
       colorMode: "dark",
       viewport: "mobile",
-      themeId: "vellum",
+      themeId: "builtin-default",
       tokens: {
         light: { "--um-ink": "#111111" },
         dark: { "--um-ink": "#f4f4f5" },
@@ -124,7 +124,7 @@ describe("PreviewFramePage", () => {
       view: "login",
       colorMode: "light",
       viewport: "desktop",
-      themeId: "vellum",
+      themeId: "builtin-default",
       identity: {
         site_name: "Northwind Mail",
       },
@@ -201,7 +201,7 @@ describe("PreviewFramePage", () => {
       view: "home",
       colorMode: "light",
       viewport: "desktop",
-      themeId: "vellum",
+      themeId: "builtin-default",
       styleVariations: [
         {
           id: "warm-paper",

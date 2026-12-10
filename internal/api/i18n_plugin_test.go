@@ -9,11 +9,13 @@ import (
 
 func TestMergePluginI18nFromArchive(t *testing.T) {
 	manifest := plugin.Manifest{
-		ID:           "demo-plugin",
-		Version:      "1.0.0",
-		Scopes:       []string{},
-		Events:       []string{},
-		ConfigSchema: []byte(`{"type":"object"}`),
+		SchemaVersion: 4,
+		Compatibility: &plugin.CompatibilityManifest{CoreSDK: "^2.0.0"},
+		ID:            "demo-plugin",
+		Version:       "1.0.0",
+		Scopes:        []string{},
+		Events:        []string{},
+		ConfigSchema:  []byte(`{"type":"object"}`),
 	}
 	archiveBytes, _, _, err := plugin.PackArchive(plugin.PackageArchive{
 		Manifest:  manifest,
@@ -52,9 +54,8 @@ func TestMergePluginI18nFromArchive(t *testing.T) {
 
 func TestMergeThemeI18nFromArchive(t *testing.T) {
 	manifest := theme.ThemeManifest{
-		SchemaVersion: 1,
+		SchemaVersion: 2,
 		Kind:          "theme",
-		ThemeType:     theme.ThemeTypeSkin,
 		ID:            "frost",
 		Name:          "Frost",
 		Version:       "1.0.0",
@@ -63,9 +64,10 @@ func TestMergeThemeI18nFromArchive(t *testing.T) {
 		},
 	}
 	archiveBytes, _, _, err := theme.PackThemeArchive(theme.ThemeArchive{
-		Manifest: manifest,
+		Manifest:   manifest,
+		TokensJSON: []byte(`{"light":{"--um-bg-ground":"#ffffff"}}`),
 		DistFiles: map[string][]byte{
-			"theme.css": []byte(":root { --bg: #fff; }"),
+			"theme.css": []byte(`[data-urmail-skin="active"] { --um-bg-ground: #fff; }`),
 		},
 		I18nFiles: map[string][]byte{
 			"zh-CN.json": []byte(`{"theme.frost.name":"极简霜白","theme.frost.description":"清爽浅色主题","status.active":"HACKED"}`),

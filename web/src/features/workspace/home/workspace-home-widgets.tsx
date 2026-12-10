@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
 import {
   DndContext,
   DragOverlay,
@@ -23,22 +21,18 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
-  AlertCircle,
-  ArrowRight,
   Check,
   EyeOff,
   GripVertical,
   Plus,
   RotateCcw,
-  RefreshCw,
   Settings2,
-  ShieldCheck,
   SlidersHorizontal,
   X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -62,24 +56,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { mailboxRequest } from "@/features/webmail/mailbox-api";
-import {
-  extractPluginConsentRequired,
-  PluginConsentDialog,
-  type PluginConsentRequest,
-} from "@/features/workspace/apps/plugin-consent-dialog";
-import { WorkspaceAppFrame } from "@/features/workspace/apps/workspace-app-frame";
-import {
-  getLocalizedAppName,
-  type NormalizedWorkspaceAppItem,
-  type WorkspaceHomeWidgetManifest,
-} from "@/features/workspace/apps/workspace-apps-page";
-import { PluginIcon } from "@/features/workspace/components/plugin-icon";
-import { useWorkspaceTheme } from "@/features/workspace/workspace-shell";
-import { workspaceKeys } from "@/lib/query/workspace-keys";
 import { cn } from "@/lib/utils";
 
 export type HomeWidgetSize = "1x1" | "2x1";
@@ -98,92 +77,6 @@ interface AppearancePrefsResponse {
   };
 }
 
-export interface DeclarativeWidgetItem {
-  id?: string;
-  label?: string;
-  label_key?: string;
-  label_params?: Record<string, unknown>;
-  meta?: string;
-  meta_key?: string;
-  meta_params?: Record<string, unknown>;
-  status?: "ok" | "warn" | "error" | "idle";
-  route?: string;
-}
-
-export interface DeclarativeWidgetAction {
-  id?: string;
-  label?: string;
-  label_key?: string;
-  route?: string;
-  variant?: "default" | "outline" | "ghost";
-}
-
-export interface DeclarativeWidgetEmpty {
-  title?: string;
-  title_key?: string;
-  description?: string;
-  description_key?: string;
-  action_label?: string;
-  action_label_key?: string;
-  action_route?: string;
-}
-
-export interface DeclarativeWidgetPayload {
-  visible?: boolean;
-  title?: string;
-  title_key?: string;
-  title_params?: Record<string, unknown>;
-  value?: string | number;
-  value_key?: string;
-  value_params?: Record<string, unknown>;
-  subtitle?: string;
-  subtitle_key?: string;
-  subtitle_params?: Record<string, unknown>;
-  badge?: string;
-  badge_key?: string;
-  badge_variant?:
-    "default" | "secondary" | "destructive" | "outline" | "success";
-  action_route?: string;
-  action_label?: string;
-  action_label_key?: string;
-  items?: DeclarativeWidgetItem[];
-  actions?: DeclarativeWidgetAction[];
-  empty?: DeclarativeWidgetEmpty;
-}
-
-function resolveI18nText(
-  t: TFunction,
-  key?: string,
-  params?: Record<string, unknown>,
-  fallback?: string,
-): string | undefined {
-  if (key && key.trim()) {
-    return String(
-      t(key.trim(), {
-        ...(params ?? {}),
-        defaultValue: fallback ?? key.trim(),
-      }),
-    );
-  }
-  return fallback?.trim() || undefined;
-}
-
-function normalizeSafeRoute(route?: string): string | undefined {
-  if (typeof route !== "string") return undefined;
-  const trimmed = route.trim();
-  return trimmed.startsWith("/") ? trimmed : undefined;
-}
-
-const ITEM_STATUS_DOT_CLASS: Record<
-  NonNullable<DeclarativeWidgetItem["status"]>,
-  string
-> = {
-  ok: "bg-emerald-500",
-  warn: "bg-amber-500",
-  error: "bg-destructive",
-  idle: "bg-muted-foreground/50",
-};
-
 export interface CoreHomeWidgetDefinition {
   id: string;
   titleKey: string;
@@ -199,15 +92,13 @@ export interface CoreHomeWidgetDefinition {
   }) => ReactNode;
 }
 
-export interface ResolvedHomeWidget extends WorkspaceHomeWidgetManifest {
-  is_core?: boolean;
-  core_def?: CoreHomeWidgetDefinition;
-  plugin_id: string;
-  plugin_name: string;
+export interface ResolvedHomeWidget {
+  id: string;
+  title_key: string;
+  config_schema?: Record<string, unknown>;
+  core_def: CoreHomeWidgetDefinition;
   pref_id: string;
   slot: "kpi" | "overview";
-  granted: boolean;
-  consent_required: boolean;
   enabled: boolean;
   order: number;
   size: HomeWidgetSize;
@@ -270,451 +161,6 @@ function getSchemaProperties(
   return Object.entries(props as Record<string, unknown>).filter(([, val]) =>
     Boolean(val && typeof val === "object"),
   ) as Array<[string, SchemaPropertyDef]>;
-}
-
-function normalizeRpcPath(rawPath: string | undefined): string {
-  const trimmed = (rawPath ?? "").trim().replace(/^\/+/, "");
-  return trimmed ? `/${trimmed}` : "";
-}
-
-function appendConfigQuery(
-  rawPath: string,
-  config: Record<string, unknown> | undefined,
-): string {
-  if (!rawPath || !config || Object.keys(config).length === 0) {
-    return rawPath;
-  }
-  const sep = rawPath.includes("?") ? "&" : "?";
-  return `${rawPath}${sep}config=${encodeURIComponent(JSON.stringify(config))}`;
-}
-
-function DeclarativeWidgetCard({
-  widget,
-  mailboxScope,
-  onRequireConsent,
-}: {
-  widget: ResolvedHomeWidget;
-  mailboxScope: string;
-  onRequireConsent: (req: PluginConsentRequest) => void;
-}) {
-  const { t } = useTranslation();
-  const title = t(widget.title_key, { defaultValue: widget.id });
-  const rpcSuffix = normalizeRpcPath(widget.rpc_path);
-  const rpcPathWithConfig = appendConfigQuery(rpcSuffix, widget.config);
-  const configKey = JSON.stringify(widget.config ?? {});
-  const needsInitialConsent = widget.consent_required && !widget.granted;
-
-  const rpcQuery = useQuery({
-    queryKey: [
-      "workspace",
-      "home-widget-rpc",
-      mailboxScope,
-      widget.plugin_id,
-      widget.id,
-      rpcSuffix,
-      configKey,
-    ],
-    queryFn: () =>
-      mailboxRequest<DeclarativeWidgetPayload>(
-        `/api/v1/mailbox/plugins/${encodeURIComponent(widget.plugin_id)}/rpc${rpcPathWithConfig}`,
-      ),
-    enabled: Boolean(rpcSuffix) && !needsInitialConsent,
-    staleTime: 30_000,
-    retry: (failureCount, err) =>
-      !extractPluginConsentRequired(err) && failureCount < 1,
-  });
-
-  const consentFromError = extractPluginConsentRequired(rpcQuery.error, {
-    pluginId: widget.plugin_id,
-    pluginName: widget.plugin_name,
-  });
-
-  const effectiveConsent: PluginConsentRequest | null = needsInitialConsent
-    ? { pluginId: widget.plugin_id, pluginName: widget.plugin_name }
-    : consentFromError;
-
-  const data = rpcQuery.data;
-  if (data && data.visible === false) {
-    return null;
-  }
-
-  const displayTitle =
-    resolveI18nText(t, data?.title_key, data?.title_params, data?.title) ??
-    title;
-  const displayBadge = resolveI18nText(
-    t,
-    data?.badge_key,
-    undefined,
-    data?.badge,
-  );
-  const badgeVariant = data?.badge_variant ?? "secondary";
-  const displayValue = data?.value_key
-    ? resolveI18nText(
-        t,
-        data.value_key,
-        data.value_params,
-        data.value !== undefined && data.value !== null
-          ? String(data.value)
-          : undefined,
-      )
-    : data?.value !== undefined && data?.value !== null
-      ? String(data.value)
-      : undefined;
-  const displaySubtitle = resolveI18nText(
-    t,
-    data?.subtitle_key,
-    data?.subtitle_params,
-    data?.subtitle,
-  );
-  const actionRoute = normalizeSafeRoute(data?.action_route);
-  const actionLabel =
-    resolveI18nText(t, data?.action_label_key, undefined, data?.action_label) ??
-    t("workspace.home.view_all");
-  const items = Array.isArray(data?.items) ? data.items : [];
-  const actions = Array.isArray(data?.actions) ? data.actions : [];
-  const showEmpty =
-    Boolean(data?.empty) && items.length === 0 && displayValue === undefined;
-
-  if (widget.slot === "kpi") {
-    const kpiBody = (
-      <Card
-        data-testid={`home-widget-${widget.plugin_id}-${widget.id}`}
-        className={cn(
-          "h-full overflow-hidden transition-colors",
-          actionRoute && "group-hover:border-primary/50",
-        )}
-      >
-        <CardContent className="flex h-full items-center justify-between gap-3 p-4">
-          <div className="min-w-0 space-y-1">
-            <p className="truncate text-xs font-medium text-muted-foreground">
-              {displayTitle}
-            </p>
-            {effectiveConsent ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                data-testid={`widget-authorize-${widget.plugin_id}-${widget.id}`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  onRequireConsent(effectiveConsent);
-                }}
-                className="h-7 px-2 text-xs"
-              >
-                <ShieldCheck className="mr-1 h-3.5 w-3.5" />
-                {t("workspace.home.widget_authorize")}
-              </Button>
-            ) : rpcQuery.isLoading ? (
-              <Skeleton className="h-7 w-14" />
-            ) : rpcQuery.isError ? (
-              <span className="text-sm text-destructive">—</span>
-            ) : (
-              <div className="flex items-center gap-2">
-                <p className="truncate text-2xl font-semibold tabular-nums text-foreground">
-                  {displayValue ?? "—"}
-                </p>
-                {displayBadge ? (
-                  <Badge variant={badgeVariant} className="shrink-0">
-                    {displayBadge}
-                  </Badge>
-                ) : null}
-              </div>
-            )}
-            {displaySubtitle ? (
-              <p className="truncate text-xs text-muted-foreground">
-                {displaySubtitle}
-              </p>
-            ) : null}
-          </div>
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <PluginIcon name={widget.icon} className="h-4 w-4" />
-          </div>
-        </CardContent>
-      </Card>
-    );
-
-    if (actionRoute && !effectiveConsent) {
-      return (
-        <Link
-          to={actionRoute}
-          className="group block h-full focus:outline-none"
-        >
-          {kpiBody}
-        </Link>
-      );
-    }
-    return kpiBody;
-  }
-
-  return (
-    <Card data-testid={`home-widget-${widget.plugin_id}-${widget.id}`}>
-      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <PluginIcon
-            name={widget.icon}
-            className="h-4 w-4 shrink-0 text-primary"
-          />
-          <CardTitle className="truncate text-sm font-medium">
-            {displayTitle}
-          </CardTitle>
-        </div>
-        {displayBadge ? (
-          <Badge variant={badgeVariant} className="shrink-0">
-            {displayBadge}
-          </Badge>
-        ) : null}
-      </CardHeader>
-
-      <CardContent className="pt-0">
-        {effectiveConsent ? (
-          <div className="flex items-center justify-between gap-3 rounded-md border border-dashed border-border bg-muted/30 px-3 py-2.5">
-            <span className="truncate text-xs text-muted-foreground">
-              {t("workspace.home.widget_consent_needed")}
-            </span>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              data-testid={`widget-authorize-${widget.plugin_id}-${widget.id}`}
-              onClick={() => onRequireConsent(effectiveConsent)}
-              className="h-7 shrink-0 px-2.5 text-xs"
-            >
-              <ShieldCheck className="mr-1 h-3.5 w-3.5" />
-              {t("workspace.home.widget_authorize")}
-            </Button>
-          </div>
-        ) : rpcQuery.isLoading ? (
-          <div className="space-y-2">
-            <Skeleton className="h-7 w-20" />
-            <Skeleton className="h-3.5 w-3/4" />
-          </div>
-        ) : rpcQuery.isError ? (
-          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span className="flex items-center gap-1.5 truncate">
-              <AlertCircle className="h-3.5 w-3.5 shrink-0 text-destructive" />
-              <span className="truncate">{t("workspace.home.load_error")}</span>
-            </span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => void rpcQuery.refetch()}
-              className="h-7 shrink-0 px-2 text-xs"
-            >
-              <RefreshCw className="mr-1 h-3 w-3" />
-              {t("workspace.home.retry")}
-            </Button>
-          </div>
-        ) : showEmpty && data?.empty ? (
-          <div
-            data-testid={`widget-empty-${widget.plugin_id}-${widget.id}`}
-            className="space-y-1.5 rounded-md border border-dashed border-border bg-muted/20 px-3 py-3 text-center"
-          >
-            {(() => {
-              const emptyTitle = resolveI18nText(
-                t,
-                data.empty.title_key,
-                undefined,
-                data.empty.title,
-              );
-              const emptyDesc = resolveI18nText(
-                t,
-                data.empty.description_key,
-                undefined,
-                data.empty.description,
-              );
-              const emptyActionLabel =
-                resolveI18nText(
-                  t,
-                  data.empty.action_label_key,
-                  undefined,
-                  data.empty.action_label,
-                ) ?? t("workspace.home.view_all");
-              const emptyActionRoute = normalizeSafeRoute(
-                data.empty.action_route,
-              );
-              return (
-                <>
-                  {emptyTitle ? (
-                    <p className="text-xs font-medium text-foreground">
-                      {emptyTitle}
-                    </p>
-                  ) : null}
-                  {emptyDesc ? (
-                    <p className="text-xs text-muted-foreground">{emptyDesc}</p>
-                  ) : null}
-                  {emptyActionRoute ? (
-                    <div className="pt-1">
-                      <Button
-                        asChild
-                        size="sm"
-                        variant="outline"
-                        className="h-7 px-2.5 text-xs"
-                      >
-                        <Link to={emptyActionRoute}>{emptyActionLabel}</Link>
-                      </Button>
-                    </div>
-                  ) : null}
-                </>
-              );
-            })()}
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {displayValue !== undefined ? (
-              <p className="text-2xl font-semibold tabular-nums text-foreground">
-                {displayValue}
-              </p>
-            ) : null}
-            {displaySubtitle ? (
-              <p className="line-clamp-2 text-xs text-muted-foreground">
-                {displaySubtitle}
-              </p>
-            ) : null}
-            {items.length > 0 ? (
-              <ul className="space-y-1">
-                {items.map((item, idx) => {
-                  const itemLabel =
-                    resolveI18nText(
-                      t,
-                      item.label_key,
-                      item.label_params,
-                      item.label,
-                    ) ??
-                    item.id ??
-                    "";
-                  const itemMeta = resolveI18nText(
-                    t,
-                    item.meta_key,
-                    item.meta_params,
-                    item.meta,
-                  );
-                  const itemRoute = normalizeSafeRoute(item.route);
-                  const dotClass = item.status
-                    ? ITEM_STATUS_DOT_CLASS[item.status]
-                    : undefined;
-                  const content = (
-                    <>
-                      <span className="flex min-w-0 items-center gap-2">
-                        {dotClass ? (
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              "h-2 w-2 shrink-0 rounded-full",
-                              dotClass,
-                            )}
-                          />
-                        ) : null}
-                        <span className="truncate text-xs font-medium text-foreground">
-                          {itemLabel}
-                        </span>
-                      </span>
-                      {itemMeta ? (
-                        <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-                          {itemMeta}
-                        </span>
-                      ) : null}
-                    </>
-                  );
-                  return (
-                    <li key={item.id ?? idx}>
-                      {itemRoute ? (
-                        <Link
-                          to={itemRoute}
-                          className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-accent/60"
-                        >
-                          {content}
-                        </Link>
-                      ) : (
-                        <div className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5">
-                          {content}
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : null}
-            {(() => {
-              const seen = new Set<string>();
-              const resolvedActions = actions
-                .map((act, idx) => {
-                  const actLabel = resolveI18nText(
-                    t,
-                    act.label_key,
-                    undefined,
-                    act.label,
-                  );
-                  if (!actLabel) return null;
-                  const actRoute = normalizeSafeRoute(act.route);
-                  const dedupeKey = `${actRoute ?? ""}::${actLabel}`;
-                  if (seen.has(dedupeKey)) return null;
-                  seen.add(dedupeKey);
-                  return { act, idx, actLabel, actRoute };
-                })
-                .filter(
-                  (
-                    entry,
-                  ): entry is {
-                    act: NonNullable<(typeof actions)[number]>;
-                    idx: number;
-                    actLabel: string;
-                    actRoute: string | undefined;
-                  } => entry !== null,
-                );
-
-              if (resolvedActions.length > 0) {
-                return (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    {resolvedActions.map(({ act, idx, actLabel, actRoute }) =>
-                      actRoute ? (
-                        <Button
-                          key={act.id ?? idx}
-                          asChild
-                          variant={act.variant ?? "outline"}
-                          size="sm"
-                          className="h-7 px-2.5 text-xs"
-                        >
-                          <Link to={actRoute}>{actLabel}</Link>
-                        </Button>
-                      ) : (
-                        <Button
-                          key={act.id ?? idx}
-                          type="button"
-                          variant={act.variant ?? "outline"}
-                          size="sm"
-                          disabled
-                          className="h-7 px-2.5 text-xs"
-                        >
-                          {actLabel}
-                        </Button>
-                      ),
-                    )}
-                  </div>
-                );
-              }
-
-              if (actionRoute) {
-                return (
-                  <div className="pt-0.5">
-                    <Link
-                      to={actionRoute}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                    >
-                      <span>{actionLabel}</span>
-                      <ArrowRight className="h-3 w-3" />
-                    </Link>
-                  </div>
-                );
-              }
-
-              return null;
-            })()}
-          </div>
-        )}
-      </CardContent>
-    </Card>
-  );
 }
 
 function WidgetConfigForm({
@@ -990,27 +436,21 @@ function SortableWidgetWrapper({
 
 export interface WorkspaceHomeWidgetsProps {
   coreWidgets?: CoreHomeWidgetDefinition[];
-  apps?: NormalizedWorkspaceAppItem[];
   mailboxScope: string;
 }
 
 export function WorkspaceHomeWidgets({
   coreWidgets = [],
-  apps = [],
   mailboxScope,
 }: WorkspaceHomeWidgetsProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const workspaceTheme = useWorkspaceTheme();
   const masonryCols = useMasonryColumns();
   const [editing, setEditing] = useState(false);
   const [draftWidgets, setDraftWidgets] = useState<ResolvedHomeWidget[]>([]);
   const [draftReset, setDraftReset] = useState(false);
   const [configuringId, setConfiguringId] = useState<string | null>(null);
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
-  const [consentReq, setConsentReq] = useState<PluginConsentRequest | null>(
-    null,
-  );
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -1037,88 +477,24 @@ export function WorkspaceHomeWidgets({
   });
 
   const declaredWidgets = useMemo(() => {
-    const appById = new Map<string, NormalizedWorkspaceAppItem>();
-    for (const app of apps) {
-      appById.set(app.plugin_id, app);
-    }
-
     const list: DeclaredWidgetMeta[] = [];
 
     for (const core of coreWidgets) {
       list.push({
-        is_core: true,
         core_def: core,
         id: core.id,
         title_key: core.titleKey,
         config_schema: core.configSchema,
-        plugin_id: "core",
-        plugin_name: t("workspace.home.widget_core_badge"),
         pref_id: core.id,
         slot: core.slot === "kpi" ? "kpi" : "overview",
-        granted: true,
-        consent_required: false,
         default_size: core.defaultSize,
         default_enabled_val: core.defaultEnabled !== false,
         default_config: core.defaultConfig ?? {},
       });
     }
 
-    const rawPlugins: Array<
-      WorkspaceHomeWidgetManifest & {
-        plugin_id: string;
-        granted?: boolean;
-        consent_required?: boolean;
-      }
-    > = [];
-    const seen = new Set<string>();
-
-    for (const hw of workspaceTheme?.homeWidgets ?? []) {
-      const key = `${hw.plugin_id}:${hw.id}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      rawPlugins.push(hw);
-    }
-
-    for (const app of apps) {
-      for (const hw of app.home_widgets ?? []) {
-        const key = `${app.plugin_id}:${hw.id}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        rawPlugins.push({
-          ...hw,
-          plugin_id: app.plugin_id,
-          granted: !app.needs_consent,
-          consent_required: Boolean(
-            app.needs_consent || (app.delegated_scopes?.length ?? 0) > 0,
-          ),
-        });
-      }
-    }
-
-    for (const item of rawPlugins) {
-      const app = appById.get(item.plugin_id);
-      const pluginName = app ? getLocalizedAppName(app, t) : item.plugin_id;
-      const consentRequired = Boolean(item.consent_required);
-      const granted =
-        typeof item.granted === "boolean" ? item.granted : !consentRequired;
-      const defaultSize: HomeWidgetSize = item.size === "2x1" ? "2x1" : "1x1";
-
-      list.push({
-        ...item,
-        is_core: false,
-        plugin_name: pluginName,
-        pref_id: `plugin:${item.plugin_id}:${item.id}`,
-        slot: item.slot === "kpi" ? "kpi" : "overview",
-        granted,
-        consent_required: consentRequired,
-        default_size: defaultSize,
-        default_enabled_val: item.default_enabled !== false,
-        default_config: {},
-      });
-    }
-
     return list;
-  }, [coreWidgets, apps, workspaceTheme?.homeWidgets, t]);
+  }, [coreWidgets]);
 
   const savedPrefs = useMemo(
     () => appearanceQuery.data?.preferences?.home_widgets ?? [],
@@ -1133,11 +509,7 @@ export function WorkspaceHomeWidgets({
 
     return declaredWidgets
       .map((w, idx) => {
-        const pref =
-          prefById.get(w.pref_id) ??
-          (!w.is_core
-            ? (prefById.get(`${w.plugin_id}:${w.id}`) ?? prefById.get(w.id))
-            : undefined);
+        const pref = prefById.get(w.pref_id);
         const size: HomeWidgetSize =
           pref?.size === "1x1" || pref?.size === "2x1"
             ? pref.size
@@ -1324,109 +696,14 @@ export function WorkspaceHomeWidgets({
     );
   };
 
-  const renderWidgetBody = (widget: ResolvedHomeWidget) => {
-    if (widget.is_core && widget.core_def) {
-      return (
-        <div data-testid={`home-widget-${widget.pref_id}`} className="min-w-0">
-          {widget.core_def.render({
-            size: widget.size,
-            config: widget.config,
-          })}
-        </div>
-      );
-    }
-
-    if (widget.kind === "iframe") {
-      const title = t(widget.title_key, { defaultValue: widget.id });
-      const needsConsent = widget.consent_required && !widget.granted;
-      const entryUrl = appendConfigQuery(
-        widget.iframe_url || widget.path || "",
-        widget.config,
-      );
-      const defaultHeight =
-        widget.height && widget.height > 0
-          ? widget.height
-          : widget.slot === "kpi"
-            ? 96
-            : 180;
-
-      return (
-        <Card
-          data-testid={`home-widget-${widget.plugin_id}-${widget.id}`}
-          className="overflow-hidden"
-        >
-          {!widget.frameless && (
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <PluginIcon
-                  name={widget.icon}
-                  className="h-4 w-4 shrink-0 text-primary"
-                />
-                <CardTitle className="truncate text-sm font-medium">
-                  {title}
-                </CardTitle>
-              </div>
-            </CardHeader>
-          )}
-          <CardContent className="p-0">
-            {needsConsent ? (
-              <div className="mx-4 my-4 flex items-center justify-between gap-3 rounded-md border border-dashed border-border bg-muted/30 px-3 py-2.5">
-                <span className="truncate text-xs text-muted-foreground">
-                  {t("workspace.home.widget_consent_needed")}
-                </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  data-testid={`widget-authorize-${widget.plugin_id}-${widget.id}`}
-                  onClick={() =>
-                    setConsentReq({
-                      pluginId: widget.plugin_id,
-                      pluginName: widget.plugin_name,
-                    })
-                  }
-                  className="h-7 shrink-0 px-2.5 text-xs"
-                >
-                  <ShieldCheck className="mr-1 h-3.5 w-3.5" />
-                  {t("workspace.home.widget_authorize")}
-                </Button>
-              </div>
-            ) : (
-              <div
-                className={cn(
-                  "relative",
-                  editing && "pointer-events-none select-none",
-                )}
-              >
-                <WorkspaceAppFrame
-                  borderless
-                  pluginId={widget.plugin_id}
-                  entry={entryUrl}
-                  title={title}
-                  initialHeight={defaultHeight}
-                />
-                {editing && (
-                  <div
-                    aria-hidden="true"
-                    data-testid={`widget-iframe-overlay-${widget.plugin_id}-${widget.id}`}
-                    className="absolute inset-0 z-10 bg-transparent"
-                  />
-                )}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      );
-    }
-
-    return (
-      <DeclarativeWidgetCard
-        widget={widget}
-        mailboxScope={mailboxScope}
-        onRequireConsent={(req) => setConsentReq(req)}
-      />
-    );
-  };
+  const renderWidgetBody = (widget: ResolvedHomeWidget) => (
+    <div data-testid={`home-widget-${widget.pref_id}`} className="min-w-0">
+      {widget.core_def.render({
+        size: widget.size,
+        config: widget.config,
+      })}
+    </div>
+  );
 
   const renderAddDropdownItem = (w: ResolvedHomeWidget) => {
     const wTitle = t(w.title_key, { defaultValue: w.id });
@@ -1436,16 +713,11 @@ export function WorkspaceHomeWidgets({
         data-testid={`add-widget-item-${w.pref_id}`}
         onSelect={() => handleRestoreDraftWidget(w.pref_id)}
       >
-        {w.is_core && w.core_def?.icon ? (
+        {w.core_def.icon ? (
           <span className="shrink-0 text-muted-foreground">
             {w.core_def.icon}
           </span>
-        ) : (
-          <PluginIcon
-            name={w.icon}
-            className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-          />
-        )}
+        ) : null}
         <span className="truncate">{wTitle}</span>
       </DropdownMenuItem>
     );
@@ -1462,7 +734,7 @@ export function WorkspaceHomeWidgets({
   const hasOverviewWidgets = overviewWidgets.length > 0;
   const sectionTitle = hasOverviewWidgets
     ? t("workspace.home.dashboard_title")
-    : t("workspace.home.plugin_widgets_title");
+    : t("workspace.home.dashboard_title");
 
   return (
     <section
@@ -1664,17 +936,11 @@ export function WorkspaceHomeWidgets({
                 {activeDragWidget && activeDragWidget.slot === "kpi" ? (
                   <Card className="w-60 border-primary/50 bg-card/95 shadow-xl ring-2 ring-primary/20">
                     <CardHeader className="flex flex-row items-center gap-2 space-y-0 py-3">
-                      {activeDragWidget.is_core &&
-                      activeDragWidget.core_def?.icon ? (
+                      {activeDragWidget.core_def.icon ? (
                         <span className="shrink-0 text-primary">
                           {activeDragWidget.core_def.icon}
                         </span>
-                      ) : (
-                        <PluginIcon
-                          name={activeDragWidget.icon}
-                          className="h-4 w-4 shrink-0 text-primary"
-                        />
-                      )}
+                      ) : null}
                       <CardTitle className="truncate text-sm font-medium">
                         {t(activeDragWidget.title_key, {
                           defaultValue: activeDragWidget.id,
@@ -1747,17 +1013,11 @@ export function WorkspaceHomeWidgets({
             {activeDragWidget && activeDragWidget.slot !== "kpi" ? (
               <Card className="w-72 border-primary/50 bg-card/95 shadow-xl ring-2 ring-primary/20">
                 <CardHeader className="flex flex-row items-center gap-2 space-y-0 py-3">
-                  {activeDragWidget.is_core &&
-                  activeDragWidget.core_def?.icon ? (
+                  {activeDragWidget.core_def.icon ? (
                     <span className="shrink-0 text-primary">
                       {activeDragWidget.core_def.icon}
                     </span>
-                  ) : (
-                    <PluginIcon
-                      name={activeDragWidget.icon}
-                      className="h-4 w-4 shrink-0 text-primary"
-                    />
-                  )}
+                  ) : null}
                   <CardTitle className="truncate text-sm font-medium">
                     {t(activeDragWidget.title_key, {
                       defaultValue: activeDragWidget.id,
@@ -1803,20 +1063,6 @@ export function WorkspaceHomeWidgets({
           ) : null}
         </DialogContent>
       </Dialog>
-
-      <PluginConsentDialog
-        request={consentReq}
-        onClose={() => setConsentReq(null)}
-        onGranted={() => {
-          void queryClient.invalidateQueries({
-            queryKey: ["workspace", "home-widget-rpc", mailboxScope],
-          });
-          void queryClient.invalidateQueries({
-            queryKey: workspaceKeys.apps(mailboxScope),
-          });
-          workspaceTheme?.reloadThemeBootstrap();
-        }}
-      />
     </section>
   );
 }

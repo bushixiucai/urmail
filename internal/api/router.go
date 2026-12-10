@@ -32,6 +32,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/eas"
 	"github.com/bushixiucai/urmail/internal/i18n"
 	"github.com/bushixiucai/urmail/internal/onboarding"
+	"github.com/bushixiucai/urmail/internal/platform/pluginsecret"
 	"github.com/bushixiucai/urmail/internal/rendercache"
 	"github.com/bushixiucai/urmail/internal/services/identity/org"
 	"github.com/bushixiucai/urmail/internal/services/integration/approval"
@@ -124,11 +125,52 @@ type Options struct {
 	// AgentSocket is the root agent unix socket path.
 	AgentSocket string
 	// PublicIPv4 and PublicIPv6 are the host public addresses used for web DNS generation/checks.
-	PublicIPv4           string
-	PublicIPv6           string
-	GrafanaHostname      string
-	CORSAllowedOrigins   []string
+	PublicIPv4         string
+	PublicIPv6         string
+	GrafanaHostname    string
+	CORSAllowedOrigins []string
+	// PluginInternalSecret is URMAIL_PLUGIN_INTERNAL_SECRET: signs urp_host.
+	// tokens, theme previews and the plugin config pepper fallback. It is NOT
+	// presented to the plugin host (see PluginHookSecret).
 	PluginInternalSecret string
+	// PluginHookSecret authenticates core -> plugin-host /_internal/* requests
+	// (hooks, filters, calls). Empty falls back to the environment
+	// (URMAIL_PLUGIN_HOOK_SECRET, then URMAIL_PLUGIN_INTERNAL_SECRET).
+	PluginHookSecret string
+	// PluginHostControlSecret authenticates core -> plugin-host control calls
+	// (/_internal/call, /_internal/actions, /_internal/events, /_internal/lifecycle).
+	// Empty falls back to the environment (URMAIL_PLUGIN_HOST_CONTROL_SECRET,
+	// then URMAIL_PLUGIN_INTERNAL_SECRET). The milters never receive it.
+	PluginHostControlSecret string
+}
+
+// pluginHostSecret returns the secret core callers present to the plugin host.
+// It resolves through pluginsecret so it always agrees with the host's own
+// fallback rules; opts.PluginInternalSecret is only a last resort for embedders
+// that never set the environment.
+func pluginHostSecret(opts Options) string {
+	if v := strings.TrimSpace(opts.PluginHookSecret); v != "" {
+		return v
+	}
+	if v := pluginsecret.Hook(os.Getenv, nil); v != "" {
+		return v
+	}
+	return strings.TrimSpace(opts.PluginInternalSecret)
+}
+
+// pluginHostControlSecret returns the secret core callers present to the plugin
+// host's control endpoints (/_internal/call etc.). It is a different secret
+// from pluginHostSecret, which is the milter-shared HOOK secret the host refuses
+// on those endpoints. Resolution goes through pluginsecret so it agrees with the
+// host's own fallback to URMAIL_PLUGIN_INTERNAL_SECRET.
+func pluginHostControlSecret(opts Options) string {
+	if v := strings.TrimSpace(opts.PluginHostControlSecret); v != "" {
+		return v
+	}
+	if v := pluginsecret.HostControl(os.Getenv, nil); v != "" {
+		return v
+	}
+	return strings.TrimSpace(opts.PluginInternalSecret)
 }
 
 // workloadPoolDefaults keeps existing embedders working while production supplies
@@ -236,7 +278,7 @@ func New(opts Options) *gin.Engine {
 		PrimaryHost:        opts.MyHostname,
 		CoreVersion:        opts.Version,
 		SigningKey:         themePreviewKey,
-		PluginConfigFilter: handlers.NewHTTPThemeConfigFilter(os.Getenv("URMAIL_PLUGIN_HOST_URL"), os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET")),
+		PluginConfigFilter: handlers.NewHTTPThemeConfigFilter(os.Getenv("URMAIL_PLUGIN_HOST_URL"), pluginHostSecret(opts)),
 	}
 	pluginRuntimeBootstrapHandler := &handlers.PluginRuntimeBootstrapHandler{
 		PlatformPool:      opts.PlatformPool,
@@ -248,9 +290,10 @@ func New(opts Options) *gin.Engine {
 	engine.GET("/_plugin-sdk/ui-base.css", handlers.GetPluginSDKUIBaseCSS)
 	engine.GET("/_plugin-sdk/plugin-ui-sdk.js", handlers.GetPluginSDKUIJS)
 
-	extAssetsHandler := &handlers.ExtAssetsHandler{PlatformPool: opts.PlatformPool}
-	engine.GET("/_ext/plugins/:plugin_id/:version/*filepath", extAssetsHandler.GetPluginAsset)
-	engine.GET("/_ext/themes/:theme_id/:version/*filepath", extAssetsHandler.GetThemeAsset)
+	extAssetsHandler := &handlers.ExtAssetsHandler{PlatformPool: opts.PlatformPool, CoreVersion: opts.Version}
+	// URL contract: /_ext/{plugins|themes}/:id/:version/:digest/*filepath, digest = first 16 hex of the package digest.
+	engine.GET("/_ext/plugins/:plugin_id/:version/:digest/*filepath", extAssetsHandler.GetPluginAsset)
+	engine.GET("/_ext/themes/:theme_id/:version/:digest/*filepath", extAssetsHandler.GetThemeAsset)
 
 	themeServeHandler := &handlers.ThemeServeHandler{
 		PlatformPool: opts.PlatformPool,
@@ -381,9 +424,15 @@ func New(opts Options) *gin.Engine {
 	if strings.TrimSpace(opts.MyHostname) != "" {
 		loopbackPolicy = &certs.LoopbackCertificatePolicy{ServerName: opts.MyHostname, SkipVerification: true}
 	}
-	pluginHookSecret := strings.TrimSpace(opts.PluginInternalSecret)
-	if pluginHookSecret == "" {
-		pluginHookSecret = strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))
+	pluginHookSecret := pluginHostSecret(opts)
+	composeHookInvoker := handlers.NewHTTPPluginHookInvoker(os.Getenv("URMAIL_PLUGIN_HOST_URL"), pluginHookSecret)
+	if opts.PlatformPool != nil && opts.PlatformPool.Pool != nil {
+		// Cold-start hole: without this the compose stage only learns it must
+		// fail closed after one successful host response. Read the protected
+		// stages from the database at start-up and every 60s so an unreachable
+		// host defers the send from the very first request. The loop lives for
+		// the process lifetime.
+		handlers.StartStagePolicyRefresh(context.Background(), composeHookInvoker, &handlers.PGStagePolicySource{Pool: opts.PlatformPool})
 	}
 	mailboxNative := &handlers.MailboxNativeHandler{
 		MailHost:            opts.MyHostname,
@@ -402,7 +451,7 @@ func New(opts Options) *gin.Engine {
 		MaySend:             handlers.MailAllowed(platformQueries),
 		RenderKey:           opts.WebmailRenderKey,
 		RenderCache:         rendercache.New(),
-		HookInvoker:         handlers.NewHTTPPluginHookInvoker(os.Getenv("URMAIL_PLUGIN_HOST_URL"), pluginHookSecret),
+		HookInvoker:         composeHookInvoker,
 		// WEBMAIL-005/006 mailbox self-service: signature, identities,
 		// quota and managed-sieve rules through the existing safe pipeline.
 		SelfSettings: mailboxSelfSettings,
@@ -579,6 +628,10 @@ func New(opts Options) *gin.Engine {
 				PlatformPool: opts.PlatformPool,
 				Secrets:      opts.Secrets,
 				ConfigPepper: pluginConfigPepper,
+
+				PluginHostBaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"),
+				// Bind-info goes through /_internal/call: CONTROL secret.
+				InternalSecret: pluginHostControlSecret(opts),
 			}
 			mailboxAuthed.GET("/connected-apps", mailboxConnectedApps.ListConnectedApps)
 			mailboxAuthed.POST("/connected-apps/:plugin_id/bind-token", mailboxConnectedApps.CreateBindToken)
@@ -604,7 +657,7 @@ func New(opts Options) *gin.Engine {
 
 			workspacePluginsHandler := &handlers.WorkspacePluginsHandler{PlatformPool: opts.PlatformPool}
 			workspacePluginsHandler.RegisterMailboxRoutes(mailboxAuthed)
-			workspaceExtensionsHandler := &handlers.WorkspaceExtensionsHandler{PlatformPool: opts.PlatformPool}
+			workspaceExtensionsHandler := &handlers.WorkspaceExtensionsHandler{PlatformPool: opts.PlatformPool, CoreVersion: opts.Version}
 			workspaceExtensionsHandler.RegisterMailboxRoutes(mailboxAuthed)
 			v1.GET("/workspace/extensions", middleware.RequireMailboxAuth(mailboxSessionLookup, webmailVault), middleware.RequireCSRF(), workspaceExtensionsHandler.GetWorkspaceExtensions)
 			mailboxAuthed.PUT("/rules", mailboxNative.PutRules)
@@ -672,15 +725,14 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/preferences/appearance", mailboxAppearancePrefsHandler.Get)
 			mailboxAuthed.PUT("/preferences/appearance", mailboxAppearancePrefsHandler.Put)
 			mailboxAuthed.PATCH("/preferences/appearance", mailboxAppearancePrefsHandler.Patch)
-			bridgeSecret := strings.TrimSpace(opts.PluginInternalSecret)
-			if bridgeSecret == "" {
-				bridgeSecret = strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))
-			}
+			// The bridge proxies plugin RPC through /_internal/call (CONTROL
+			// secret) and runs render_meta through /_internal/hooks (HOOK secret).
 			mailboxPluginBridge := &handlers.MailboxPluginBridgeHandler{
 				PlatformPool:      opts.PlatformPool,
 				AccessStore:       workspaceAccess,
 				PluginHostBaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"),
-				InternalSecret:    bridgeSecret,
+				InternalSecret:    pluginHostControlSecret(opts),
+				HookSecret:        pluginHostSecret(opts),
 			}
 			mailboxAuthed.GET("/plugins/render-meta", mailboxPluginBridge.HandleRenderMeta)
 			mailboxAuthed.Any("/plugins/:plugin_id/rpc/*path", mailboxPluginBridge.HandlePluginRPC)
@@ -733,14 +785,12 @@ func New(opts Options) *gin.Engine {
 		}
 		setupBootstrapHandler.RegisterRoutes(v1)
 
-		authPolicySecret := strings.TrimSpace(opts.PluginInternalSecret)
-		if authPolicySecret == "" {
-			authPolicySecret = strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))
-		}
+		authPolicySecret := pluginHostSecret(opts)
 		authPolicyHook := &handlers.AuthPolicyHookHandler{
 			PluginHostBaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"),
 			InternalSecret:    authPolicySecret,
 			AdminBypassToken:  os.Getenv("URMAIL_ADMIN_BYPASS_TOKEN"),
+			SuperAdmins:       newSuperAdminChecker(opts.PlatformPool),
 		}
 
 		unifiedAuthHandler := &handlers.UnifiedAuthHandler{
@@ -962,8 +1012,6 @@ func New(opts Options) *gin.Engine {
 		platformOps.GET("/console/appearance/migration-reports", middleware.RequirePermission(rbac.PermAppearanceRead), appearanceHandler.ListMigrationReports)
 		platformOps.DELETE("/console/appearance/migration-reports", middleware.RequirePermission(rbac.PermAppearanceWrite), appearanceHandler.DismissMigrationReport)
 		platformOps.DELETE("/console/appearance/migration-reports/:id", middleware.RequirePermission(rbac.PermAppearanceWrite), appearanceHandler.DismissMigrationReport)
-		appearanceSlotsHandler := &handlers.AppearanceSlotsHandler{PlatformPool: opts.PlatformPool}
-		platformOps.GET("/console/appearance/slots", middleware.RequirePermission(rbac.PermAppearanceRead), appearanceSlotsHandler.GetSlots)
 		consolePluginsHandler := &handlers.MailboxPluginsHandler{PlatformPool: opts.PlatformPool}
 		platformOps.GET("/console/plugins/:plugin_id/i18n/:locale", middleware.RequirePermission(rbac.PermPluginsRead), consolePluginsHandler.GetPluginI18n)
 		esmAuthHandler := &handlers.ESMAuthHandler{
@@ -1375,6 +1423,16 @@ func collaborationProtocolGate(opts Options) gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+// newSuperAdminChecker returns the anti-lockout checker for the auth policy
+// hook, or nil (hook then relies on the console/bypass exemptions only) when
+// the platform pool is unavailable.
+func newSuperAdminChecker(pool *db.Pool) handlers.SuperAdminMailboxChecker {
+	if pool == nil || pool.Pool == nil {
+		return nil
+	}
+	return &handlers.PGSuperAdminMailboxChecker{Pool: pool}
 }
 
 func firstNonEmptyEnv(keys ...string) string {

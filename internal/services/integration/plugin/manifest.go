@@ -1,5 +1,5 @@
-// Package plugin implements the v2 WASM plugin manifest parser,
-// .urplug package archive/signature verification, and plugin lifecycle service.
+// Package plugin implements the Plugin Manifest v4 parser (the only supported
+// schema), .urplug package archive/signature verification, and plugin lifecycle service.
 package plugin
 
 import (
@@ -17,7 +17,11 @@ import (
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 )
 
-// Plugin manifest constants for hook stages, fail policies, UI slots, WASM limits, and routes.
+// SupportedSchemaVersion is the only plugin manifest schema_version accepted by
+// ParseManifest. Schema versions 0, 2 and 3 were removed (decision D-10).
+const SupportedSchemaVersion = 4
+
+// Plugin manifest constants for hook stages, fail policies, WASM limits, and routes.
 const (
 	StageSMTPInbound    = "smtp.inbound"
 	StageSMTPSubmission = "smtp.submission"
@@ -25,14 +29,8 @@ const (
 	FailPolicyOpen   = "fail-open"
 	FailPolicyClosed = "fail-closed"
 
-	MaxHookTimeoutMS   = 3000
-	MaxV3HookTimeoutMS = 1500
-
-	SlotNavMenu        = "nav_menu"
-	SlotTenantSettings = "tenant_settings"
-	SlotUserSettings   = "user_settings"
-	SlotMailSidebar    = "mail_sidebar"
-	SlotToolbarButton  = "toolbar_button"
+	// MaxHookTimeoutMS bounds hooks[].timeout_ms and backend_hooks[].timeout_ms.
+	MaxHookTimeoutMS = 1500
 
 	DefaultWasmMemoryMaxMB   = 64
 	MaxWasmMemoryMaxMB       = 256
@@ -47,17 +45,21 @@ const (
 	RouteKindHTTP   = "http"
 	RouteKindStatic = "static"
 
-	RouteAuthPublic        = "public"
-	RouteAuthPluginSession = "plugin_session"
-)
+	// RouteAuthPublic is the only supported route auth mode: plugin routes are
+	// public and a plugin must authenticate its own callers.
+	RouteAuthPublic = "public"
 
-// NavPlacementValid lists the allowed values for Manifest.NavPlacement.
-var NavPlacementValid = []string{"rail", "more", "settings_only"}
+	// MaxRoutePathLen bounds routes[].path.
+	MaxRoutePathLen = 128
+	// MaxRouteScriptOrigins bounds routes[].allowed_script_origins.
+	MaxRouteScriptOrigins = 5
+)
 
 // Plugin manifest validation sentinel errors and patterns.
 var (
-	ErrInvalidManifest       = errors.New("plugin: invalid manifest")
-	ErrReservedFieldNonEmpty = fmt.Errorf("%w: reserved field must be empty", ErrInvalidManifest)
+	ErrInvalidManifest = errors.New("plugin: invalid manifest")
+	// ErrUnsupportedSchemaVersion is returned for any manifest whose schema_version is not 4.
+	ErrUnsupportedSchemaVersion = fmt.Errorf("%w: unsupported schema_version", ErrInvalidManifest)
 
 	pluginIDPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,48}$`)
 	publisherPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
@@ -73,25 +75,22 @@ var (
 	}
 )
 
-// RuntimeManifest declares how a legacy out-of-process plugin container runs.
-// Retained for compatibility with builtin.go until Wave 3 cleanup.
-type RuntimeManifest struct {
-	Type       string `json:"type"`
-	Port       int    `json:"port,omitempty"`
-	HealthPath string `json:"health_path,omitempty"`
-	EventsPath string `json:"events_path,omitempty"`
-}
-
-// CompatibilityManifest declares the core platform version ranges required by a v3/v4 plugin.
+// CompatibilityManifest declares the core platform contracts a v4 plugin requires.
+// core_sdk is mandatory; host_abi and host_api are optional and checked when declared.
 type CompatibilityManifest struct {
 	HostABI       string `json:"host_abi,omitempty"`
 	HostAPI       string `json:"host_api,omitempty"`
-	CoreSDK       string `json:"core_sdk,omitempty"`
+	CoreSDK       string `json:"core_sdk"`
 	UrmailVersion string `json:"urmail_version,omitempty"`
 	TestedUpTo    string `json:"tested_up_to,omitempty"`
+	// UIContract is the minimum core UI contract version (data-um-* / --um-*
+	// surface) the plugin frontend was built against. Zero means undeclared (== 1).
+	UIContract int `json:"ui_contract,omitempty"`
 }
 
-// BackendHookManifest declares a WordPress-style filter or action hook in manifest v4.
+// BackendHookManifest declares a WordPress-style filter or action bound to a
+// named core hook (backend_hooks[]). Only the hook names registered in
+// contracts.CoreContracts.Hooks with a matching dispatch mode are accepted.
 type BackendHookManifest struct {
 	Hook             string `json:"hook"`
 	Type             string `json:"type"` // "filter" | "action"
@@ -101,7 +100,7 @@ type BackendHookManifest struct {
 	SecurityCritical bool   `json:"security_critical,omitempty"`
 }
 
-// FrontendManifest declares frontend rendering and asset configuration for a v4 plugin.
+// FrontendManifest declares the ESM entry, stylesheets and render mode of a plugin frontend.
 type FrontendManifest struct {
 	Entry       string   `json:"entry,omitempty"`
 	Stylesheets []string `json:"stylesheets,omitempty"`
@@ -123,11 +122,25 @@ type WasmManifest struct {
 	MaxInstances  int `json:"max_instances,omitempty"`
 }
 
-// RouteManifest declares an HTTP or static route exposed via Caddy.
+// RouteManifest declares an HTTP or static route exposed by a plugin.
+//
+// Path is relative to the plugin namespace: the externally visible URL is
+// "/_plugin/<plugin_id>" + path. Route authentication is always "public" (the
+// plugin authenticates its own callers), so Auth only accepts "" or "public".
 type RouteManifest struct {
-	PathPrefix string `json:"path_prefix"`
-	Kind       string `json:"kind"`
-	Auth       string `json:"auth"`
+	Path string `json:"path"`
+	Kind string `json:"kind"`
+	Auth string `json:"auth,omitempty"`
+	// AllowedScriptOrigins extends the CSP script-src of static routes. Entries
+	// must be https origins without wildcards; they are part of the approved
+	// permission snapshot.
+	AllowedScriptOrigins []string `json:"allowed_script_origins,omitempty"`
+	// FromLegacyPathPrefix marks a route of an already stored manifest that was
+	// declared with the removed "path_prefix" key and normalized into Path by the
+	// lenient stored-manifest decode. Such a Path is only meaningful for permission
+	// snapshot comparison and display; it is never used for route matching (the
+	// plugin host decodes its own copy of the manifest).
+	FromLegacyPathPrefix bool `json:"-"`
 }
 
 // TickManifest declares a periodic background tick handled by on_tick.
@@ -153,21 +166,6 @@ type HookManifest struct {
 	SecurityCritical bool   `json:"security_critical,omitempty"`
 }
 
-// UISlotManifest declares a UI slot contribution in manifest.json.
-type UISlotManifest struct {
-	ID          string          `json:"id,omitempty"`
-	Slot        string          `json:"slot"`
-	Kind        string          `json:"kind,omitempty"`
-	LabelKey    string          `json:"label_key,omitempty"`
-	TitleKey    string          `json:"title_key,omitempty"`
-	Icon        string          `json:"icon,omitempty"`
-	IframeURL   string          `json:"iframe_url,omitempty"`
-	Path        string          `json:"path,omitempty"`
-	Sandbox     []string        `json:"sandbox,omitempty"`
-	Action      json.RawMessage `json:"action,omitempty"`
-	VisibleWhen json.RawMessage `json:"visible_when,omitempty"`
-}
-
 // ConsoleMenuManifest declares an admin console menu entry contributed by a plugin.
 type ConsoleMenuManifest struct {
 	ID         string `json:"id"`
@@ -178,100 +176,99 @@ type ConsoleMenuManifest struct {
 	Order      int    `json:"order,omitempty"`
 }
 
-// CommandActionManifest declares a workspace command palette action contributed by a plugin.
-type CommandActionManifest struct {
-	ID        string   `json:"id"`
-	LabelKey  string   `json:"label_key"`
-	Keywords  []string `json:"keywords,omitempty"`
-	Icon      string   `json:"icon,omitempty"`
-	Shortcut  string   `json:"shortcut,omitempty"`
-	Action    string   `json:"action,omitempty"`
-	Route     string   `json:"route,omitempty"`
-	RPCMethod string   `json:"rpc_method,omitempty"`
-	RPCPath   string   `json:"rpc_path,omitempty"`
-}
-
-// HomeWidgetManifest declares a workspace home widget contributed by a plugin.
-type HomeWidgetManifest struct {
-	ID             string          `json:"id"`
-	TitleKey       string          `json:"title_key"`
-	Icon           string          `json:"icon,omitempty"`
-	Slot           string          `json:"slot,omitempty"`
-	Size           string          `json:"size,omitempty"`
-	Kind           string          `json:"kind,omitempty"`
-	Frameless      bool            `json:"frameless,omitempty"`
-	Height         int             `json:"height,omitempty"`
-	RPCPath        string          `json:"rpc_path,omitempty"`
-	IframeURL      string          `json:"iframe_url,omitempty"`
-	Path           string          `json:"path,omitempty"`
-	DefaultEnabled *bool           `json:"default_enabled,omitempty"`
-	ConfigSchema   json.RawMessage `json:"config_schema,omitempty"`
-}
-
-// LocalizedMeta declares locale-specific metadata overrides for a plugin manifest.
-type LocalizedMeta struct {
-	Name        string `json:"name,omitempty"`
-	Description string `json:"description,omitempty"`
-	Readme      string `json:"readme,omitempty"`
-}
-
-// Manifest describes a urMail plugin (Manifest v2, v3, or v4).
+// Manifest describes a urMail plugin (Plugin Manifest v4, the only supported schema).
 type Manifest struct {
-	SchemaVersion        int                      `json:"schema_version,omitempty"`
-	Kind                 string                   `json:"kind,omitempty"`
-	ID                   string                   `json:"id"`
-	Name                 string                   `json:"name,omitempty"`
-	Version              string                   `json:"version"`
-	Publisher            string                   `json:"publisher,omitempty"`
-	Description          string                   `json:"description,omitempty"`
-	I18n                 map[string]LocalizedMeta `json:"i18n,omitempty"`
-	I18nConfig           *I18nManifest            `json:"-"`
-	Author               string                   `json:"author,omitempty"`
-	License              string                   `json:"license,omitempty"`
-	MinHostVersion       string                   `json:"min_host_version,omitempty"`
-	Compatibility        *CompatibilityManifest   `json:"compatibility,omitempty"`
-	Runtime              *RuntimeManifest         `json:"runtime,omitempty"`
-	Wasm                 *WasmManifest            `json:"wasm,omitempty"`
-	HostCapabilities     []string                 `json:"host_capabilities,omitempty"`
-	Provides             []string                 `json:"provides,omitempty"`
-	Scopes               []string                 `json:"scopes"`
-	AccountLinking       *bool                    `json:"account_linking,omitempty"`
-	DelegatedScopes      []string                 `json:"delegated_scopes,omitempty"`
-	Events               []string                 `json:"events"`
-	Routes               []RouteManifest          `json:"routes,omitempty"`
-	AllowedHosts         []string                 `json:"allowed_hosts,omitempty"`
-	Ticks                []TickManifest           `json:"ticks,omitempty"`
-	Actions              []ActionManifest         `json:"actions,omitempty"`
-	Hooks                []HookManifest           `json:"hooks,omitempty"`
-	BackendHooks         []BackendHookManifest    `json:"backend_hooks,omitempty"`
-	Frontend             *FrontendManifest        `json:"frontend,omitempty"`
-	UISlots              []UISlotManifest         `json:"ui_slots,omitempty"`
-	NavPlacement         string                   `json:"nav_placement,omitempty"`
-	ConsoleMenus         []ConsoleMenuManifest    `json:"console_menus,omitempty"`
-	CommandActions       []CommandActionManifest  `json:"command_actions,omitempty"`
-	HomeWidgets          []HomeWidgetManifest     `json:"home_widgets,omitempty"`
-	UserSettingsSchema   json.RawMessage          `json:"user_settings_schema,omitempty"`
-	PlatformConfigSchema json.RawMessage          `json:"platform_config_schema,omitempty"`
-	ConfigSchema         json.RawMessage          `json:"config_schema"`
+	SchemaVersion        int                    `json:"schema_version"`
+	Kind                 string                 `json:"kind,omitempty"`
+	ID                   string                 `json:"id"`
+	Name                 string                 `json:"name,omitempty"`
+	Version              string                 `json:"version"`
+	Publisher            string                 `json:"publisher,omitempty"`
+	Description          string                 `json:"description,omitempty"`
+	I18nConfig           *I18nManifest          `json:"-"`
+	Author               string                 `json:"author,omitempty"`
+	License              string                 `json:"license,omitempty"`
+	Compatibility        *CompatibilityManifest `json:"compatibility,omitempty"`
+	Wasm                 *WasmManifest          `json:"wasm,omitempty"`
+	HostCapabilities     []string               `json:"host_capabilities,omitempty"`
+	Provides             []string               `json:"provides,omitempty"`
+	Scopes               []string               `json:"scopes"`
+	AccountLinking       *bool                  `json:"account_linking,omitempty"`
+	DelegatedScopes      []string               `json:"delegated_scopes,omitempty"`
+	Events               []string               `json:"events"`
+	Routes               []RouteManifest        `json:"routes,omitempty"`
+	AllowedHosts         []string               `json:"allowed_hosts,omitempty"`
+	Ticks                []TickManifest         `json:"ticks,omitempty"`
+	Actions              []ActionManifest       `json:"actions,omitempty"`
+	Hooks                []HookManifest         `json:"hooks,omitempty"`
+	BackendHooks         []BackendHookManifest  `json:"backend_hooks,omitempty"`
+	Frontend             *FrontendManifest      `json:"frontend,omitempty"`
+	ConsoleMenus         []ConsoleMenuManifest  `json:"console_menus,omitempty"`
+	UserSettingsSchema   json.RawMessage        `json:"user_settings_schema,omitempty"`
+	PlatformConfigSchema json.RawMessage        `json:"platform_config_schema,omitempty"`
+	ConfigSchema         json.RawMessage        `json:"config_schema"`
 }
 
 type manifestFields Manifest
 
-// UnmarshalJSON decodes Manifest while supporting both legacy localized-meta maps
-// and v4 I18nManifest objects under the "i18n" key.
+// UnmarshalJSON decodes a stored Manifest (for example a row of integration.plugins).
+// It is deliberately lenient: unknown keys left over from removed contracts are
+// ignored and an unrecognised "i18n" shape is dropped, so a stored legacy row can
+// still be listed, evaluated (and reported incompatible) instead of failing to
+// load. Input from outside the core must go through ParseManifest.
 func (m *Manifest) UnmarshalJSON(data []byte) error {
 	var rawDec struct {
 		manifestFields
 		RawI18n json.RawMessage `json:"i18n,omitempty"`
+		// RawRoutes shadows the embedded Routes field so stored routes can be decoded
+		// with the legacy path_prefix key folded into Path.
+		RawRoutes json.RawMessage `json:"routes,omitempty"`
 	}
 	if err := json.Unmarshal(data, &rawDec); err != nil {
 		return err
 	}
 	*m = Manifest(rawDec.manifestFields)
-	return decodePluginI18n(m, rawDec.RawI18n)
+	routes, err := decodeStoredRoutes(rawDec.RawRoutes)
+	if err != nil {
+		return err
+	}
+	m.Routes = routes
+	if cfg, err := decodePluginI18n(rawDec.RawI18n); err == nil {
+		m.I18nConfig = cfg
+	}
+	return nil
 }
 
-// MarshalJSON encodes Manifest while preserving v4 I18nConfig under the "i18n" key.
+// decodeStoredRoutes decodes routes[] of a stored manifest. Manifests stored by
+// releases that predate Plugin Manifest v4 routes (for example the installed official
+// telegram-bot 3.0.x) declare routes with "path_prefix"; the value is mapped to Path
+// (read-side normalization only) so permission snapshots of stored rows compare
+// against new manifests on the same key. A route that declares both keys keeps path.
+func decodeStoredRoutes(raw json.RawMessage) ([]RouteManifest, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	var stored []struct {
+		RouteManifest
+		LegacyPathPrefix string `json:"path_prefix,omitempty"`
+	}
+	if err := json.Unmarshal(trimmed, &stored); err != nil {
+		return nil, err
+	}
+	out := make([]RouteManifest, 0, len(stored))
+	for _, r := range stored {
+		route := r.RouteManifest
+		if strings.TrimSpace(route.Path) == "" && strings.TrimSpace(r.LegacyPathPrefix) != "" {
+			route.Path = strings.TrimSpace(r.LegacyPathPrefix)
+			route.FromLegacyPathPrefix = true
+		}
+		out = append(out, route)
+	}
+	return out, nil
+}
+
+// MarshalJSON encodes Manifest while preserving I18nConfig under the "i18n" key.
 func (m Manifest) MarshalJSON() ([]byte, error) {
 	if m.I18nConfig != nil {
 		return json.Marshal(struct {
@@ -285,10 +282,77 @@ func (m Manifest) MarshalJSON() ([]byte, error) {
 	return json.Marshal(manifestFields(m))
 }
 
+// checkSchemaVersion rejects every manifest whose schema_version is not 4 before
+// the strict decode, so a pre-v4 manifest gets one actionable upgrade message
+// instead of a list of "unknown field" errors.
+func checkSchemaVersion(raw []byte) error {
+	var probe struct {
+		SchemaVersion *int `json:"schema_version"`
+	}
+	// A decode error is reported by the strict decoder afterwards.
+	_ = json.Unmarshal(raw, &probe)
+	switch {
+	case probe.SchemaVersion == nil:
+		return fmt.Errorf("%w: schema_version is required and must be %d (manifests without schema_version, i.e. v1/v2, are no longer supported); upgrade the plugin to a release built for Plugin Manifest v4 (see sdk/DEVELOPER_GUIDE.md)",
+			ErrUnsupportedSchemaVersion, SupportedSchemaVersion)
+	case *probe.SchemaVersion != SupportedSchemaVersion:
+		return fmt.Errorf("%w: schema_version %d is no longer supported, only %d is accepted; upgrade the plugin to a release built for Plugin Manifest v4 (compatibility.core_sdk, frontend/backend_hooks instead of ui_slots/nav_placement/command_actions/home_widgets; see sdk/DEVELOPER_GUIDE.md)",
+			ErrUnsupportedSchemaVersion, *probe.SchemaVersion, SupportedSchemaVersion)
+	}
+	return nil
+}
+
+// removedManifestKeys lists top-level manifest keys of removed contracts and the
+// hint reported when a v4 manifest still declares one.
+var removedManifestKeys = map[string]string{
+	"ui_slots":         "UI slots were removed; register region items from the ESM frontend (frontend.entry) instead",
+	"nav_placement":    "nav_placement was removed; navigation is registered from the ESM frontend",
+	"command_actions":  "command_actions was removed; register entries in the workspace.command.actions region from the ESM frontend",
+	"home_widgets":     "home_widgets was removed; register widgets in the workspace.home.widgets region from the ESM frontend",
+	"runtime":          "the container runtime block was removed; plugins are WASM packages (wasm)",
+	"min_host_version": "min_host_version was removed; use compatibility.urmail_version",
+}
+
+// checkRemovedKeys rejects removed contract keys with an actionable message:
+// top-level keys, routes[].path_prefix (use routes[].path) and
+// routes[].auth "plugin_session" (routes are always public).
+func checkRemovedKeys(raw []byte) error {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return nil // reported by the strict decoder
+	}
+	keys := make([]string, 0, len(removedManifestKeys))
+	for k := range removedManifestKeys {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if _, ok := top[k]; ok {
+			return fmt.Errorf("%w: field %q was removed: %s", ErrInvalidManifest, k, removedManifestKeys[k])
+		}
+	}
+	var routes []map[string]json.RawMessage
+	if json.Unmarshal(top["routes"], &routes) == nil {
+		for i, r := range routes {
+			if _, ok := r["path_prefix"]; ok {
+				return fmt.Errorf("%w: routes[%d].path_prefix was removed: use routes[].path (relative to /_plugin/<id>)", ErrInvalidManifest, i)
+			}
+		}
+	}
+	return nil
+}
+
 // ParseManifest decodes and strictly validates a plugin manifest.json payload.
+// Only schema_version 4 is accepted; unknown fields are rejected.
 func ParseManifest(raw []byte) (Manifest, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return Manifest{}, fmt.Errorf("%w: empty manifest", ErrInvalidManifest)
+	}
+	if err := checkSchemaVersion(raw); err != nil {
+		return Manifest{}, err
+	}
+	if err := checkRemovedKeys(raw); err != nil {
+		return Manifest{}, err
 	}
 
 	type manifestDecode struct {
@@ -316,47 +380,15 @@ func ParseManifest(raw []byte) (Manifest, error) {
 	if m.Publisher != "" && !publisherPattern.MatchString(m.Publisher) {
 		return Manifest{}, fmt.Errorf("%w: invalid publisher %q", ErrInvalidManifest, m.Publisher)
 	}
-	if m.MinHostVersion != "" && !versionPattern.MatchString(m.MinHostVersion) {
-		return Manifest{}, fmt.Errorf("%w: invalid min_host_version %q", ErrInvalidManifest, m.MinHostVersion)
-	}
 
-	if m.SchemaVersion != 0 && m.SchemaVersion != 2 && m.SchemaVersion != 3 && m.SchemaVersion != 4 {
-		return Manifest{}, fmt.Errorf("%w: unsupported schema_version %d", ErrInvalidManifest, m.SchemaVersion)
-	}
-
-	if err := decodePluginI18n(&m, rawDec.RawI18n); err != nil {
+	cfg, err := decodePluginI18n(rawDec.RawI18n)
+	if err != nil {
 		return Manifest{}, err
 	}
+	m.I18nConfig = cfg
 
-	switch {
-	case m.SchemaVersion < 3:
-		// Reserved fields must remain empty in legacy v2 manifests.
-		if len(m.Hooks) > 0 {
-			return Manifest{}, fmt.Errorf("%w: hooks must be empty", ErrReservedFieldNonEmpty)
-		}
-		if len(m.UISlots) > 0 {
-			return Manifest{}, fmt.Errorf("%w: ui_slots must be empty", ErrReservedFieldNonEmpty)
-		}
-		if len(m.BackendHooks) > 0 {
-			return Manifest{}, fmt.Errorf("%w: backend_hooks must be empty", ErrReservedFieldNonEmpty)
-		}
-		if m.Frontend != nil {
-			return Manifest{}, fmt.Errorf("%w: frontend must be empty", ErrReservedFieldNonEmpty)
-		}
-	case m.SchemaVersion == 3:
-		if len(m.BackendHooks) > 0 {
-			return Manifest{}, fmt.Errorf("%w: backend_hooks must be empty in schema_version 3", ErrReservedFieldNonEmpty)
-		}
-		if m.Frontend != nil {
-			return Manifest{}, fmt.Errorf("%w: frontend must be empty in schema_version 3", ErrReservedFieldNonEmpty)
-		}
-		if err := validateManifestV3(&m); err != nil {
-			return Manifest{}, err
-		}
-	default:
-		if err := validateManifestV4(&m); err != nil {
-			return Manifest{}, err
-		}
+	if err := validateManifestV4(&m); err != nil {
+		return Manifest{}, err
 	}
 
 	for _, scope := range m.Scopes {
@@ -417,9 +449,6 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		}
 	}
 
-	if m.NavPlacement != "" && !slices.Contains(NavPlacementValid, m.NavPlacement) {
-		return Manifest{}, fmt.Errorf("%w: invalid nav_placement %q", ErrInvalidManifest, m.NavPlacement)
-	}
 	for i, cm := range m.ConsoleMenus {
 		if !tokenPattern.MatchString(cm.ID) {
 			return Manifest{}, fmt.Errorf("%w: console_menus[%d] invalid id %q", ErrInvalidManifest, i, cm.ID)
@@ -432,49 +461,6 @@ func ParseManifest(raw []byte) (Manifest, error) {
 			return Manifest{}, fmt.Errorf("%w: console_menus[%d] invalid path %q", ErrInvalidManifest, i, cm.Path)
 		}
 	}
-	for i, ca := range m.CommandActions {
-		if !tokenPattern.MatchString(ca.ID) {
-			return Manifest{}, fmt.Errorf("%w: command_actions[%d] invalid id %q", ErrInvalidManifest, i, ca.ID)
-		}
-		if strings.TrimSpace(ca.LabelKey) == "" {
-			return Manifest{}, fmt.Errorf("%w: command_actions[%d] label_key is required", ErrInvalidManifest, i)
-		}
-	}
-	for i, hw := range m.HomeWidgets {
-		if !tokenPattern.MatchString(hw.ID) {
-			return Manifest{}, fmt.Errorf("%w: home_widgets[%d] invalid id %q", ErrInvalidManifest, i, hw.ID)
-		}
-		if strings.TrimSpace(hw.TitleKey) == "" {
-			return Manifest{}, fmt.Errorf("%w: home_widgets[%d] title_key is required", ErrInvalidManifest, i)
-		}
-		switch hw.Slot {
-		case "", "overview", "kpi":
-		default:
-			return Manifest{}, fmt.Errorf("%w: home_widgets[%d] invalid slot %q", ErrInvalidManifest, i, hw.Slot)
-		}
-		if hw.Height != 0 && (hw.Height < 80 || hw.Height > 1200) {
-			return Manifest{}, fmt.Errorf("%w: home_widgets[%d] height %d must be between 80 and 1200", ErrInvalidManifest, i, hw.Height)
-		}
-		switch hw.Kind {
-		case "", "declarative", "iframe":
-		default:
-			return Manifest{}, fmt.Errorf("%w: home_widgets[%d] invalid kind %q", ErrInvalidManifest, i, hw.Kind)
-		}
-		switch hw.Size {
-		case "", "1x1", "2x1":
-		default:
-			return Manifest{}, fmt.Errorf("%w: home_widgets[%d] invalid size %q", ErrInvalidManifest, i, hw.Size)
-		}
-		if len(bytes.TrimSpace(hw.ConfigSchema)) > 0 {
-			trimmedSchema := bytes.TrimSpace(hw.ConfigSchema)
-			var schemaObj map[string]any
-			if err := json.Unmarshal(trimmedSchema, &schemaObj); err != nil || schemaObj == nil {
-				return Manifest{}, fmt.Errorf("%w: home_widgets[%d] config_schema must be a valid JSON object", ErrInvalidManifest, i)
-			}
-			m.HomeWidgets[i].ConfigSchema = trimmedSchema
-		}
-	}
-
 	if len(bytes.TrimSpace(m.UserSettingsSchema)) > 0 {
 		trimmedUser := bytes.TrimSpace(m.UserSettingsSchema)
 		var userObj map[string]any
@@ -538,35 +524,19 @@ const (
 	minManifestTickInterval = time.Second
 )
 
-var reservedRoutePrefixes = []string{
-	"/api",
-	"/console",
-	"/workspace",
-	"/login",
-	"/_internal",
-	"/_plugin-ui",
-	"/_ext",
-	"/healthz",
-}
+// routePathPattern is the allowed charset for plugin-relative route paths.
+var routePathPattern = regexp.MustCompile(`^/[A-Za-z0-9._~/-]*$`)
 
 func normalizeAndValidateRoute(idx int, r *RouteManifest) error {
-	p := strings.TrimSpace(r.PathPrefix)
-	if p == "" || !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.ContainsAny(p, " \t\r\n") || strings.Contains(p, "..") {
-		return fmt.Errorf("%w: routes[%d] invalid path_prefix %q", ErrInvalidManifest, idx, r.PathPrefix)
+	p := strings.TrimSpace(r.Path)
+	// The path is relative to the plugin namespace (/_plugin/<id>), so it only
+	// needs to be a well-formed relative path; there is no reserved-prefix list.
+	if p == "" || len(p) > MaxRoutePathLen || !routePathPattern.MatchString(p) ||
+		strings.Contains(p, "..") || strings.Contains(p, "//") {
+		return fmt.Errorf("%w: routes[%d] invalid path %q (must start with /, use [A-Za-z0-9._~/-], no \"..\" or \"//\", max %d chars)",
+			ErrInvalidManifest, idx, p, MaxRoutePathLen)
 	}
-	if _, err := url.ParseRequestURI(p); err != nil {
-		return fmt.Errorf("%w: routes[%d] invalid path_prefix %q: %w", ErrInvalidManifest, idx, r.PathPrefix, err)
-	}
-	trimmed := strings.TrimRight(p, "/")
-	if trimmed == "" {
-		return fmt.Errorf("%w: routes[%d] path_prefix %q is reserved", ErrInvalidManifest, idx, r.PathPrefix)
-	}
-	for _, reserved := range reservedRoutePrefixes {
-		if trimmed == reserved || strings.HasPrefix(trimmed, reserved+"/") {
-			return fmt.Errorf("%w: routes[%d] path_prefix %q uses reserved prefix %q", ErrInvalidManifest, idx, r.PathPrefix, reserved)
-		}
-	}
-	r.PathPrefix = p
+	r.Path = p
 
 	switch r.Kind {
 	case RouteKindHTTP, RouteKindStatic:
@@ -574,15 +544,55 @@ func normalizeAndValidateRoute(idx int, r *RouteManifest) error {
 		return fmt.Errorf("%w: routes[%d] kind %q must be http or static", ErrInvalidManifest, idx, r.Kind)
 	}
 
-	if r.Auth == "" {
-		r.Auth = RouteAuthPublic
-	}
 	switch r.Auth {
-	case RouteAuthPublic, RouteAuthPluginSession:
+	case "", RouteAuthPublic:
+		r.Auth = RouteAuthPublic
 	default:
-		return fmt.Errorf("%w: routes[%d] auth %q must be public or plugin_session", ErrInvalidManifest, idx, r.Auth)
+		return fmt.Errorf("%w: routes[%d] auth %q must be public", ErrInvalidManifest, idx, r.Auth)
 	}
+
+	origins, err := normalizeScriptOrigins(r.AllowedScriptOrigins)
+	if err != nil {
+		return fmt.Errorf("%w: routes[%d] allowed_script_origins: %w", ErrInvalidManifest, idx, err)
+	}
+	if len(origins) > 0 && r.Kind != RouteKindStatic {
+		return fmt.Errorf("%w: routes[%d] allowed_script_origins is only valid for static routes", ErrInvalidManifest, idx)
+	}
+	r.AllowedScriptOrigins = origins
 	return nil
+}
+
+// normalizeScriptOrigins validates and canonicalizes a list of https origins.
+func normalizeScriptOrigins(in []string) ([]string, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	if len(in) > MaxRouteScriptOrigins {
+		return nil, fmt.Errorf("at most %d origins are allowed", MaxRouteScriptOrigins)
+	}
+	seen := make(map[string]struct{}, len(in))
+	out := make([]string, 0, len(in))
+	for _, raw := range in {
+		o := strings.TrimSpace(raw)
+		if o == "" || strings.Contains(o, "*") {
+			return nil, fmt.Errorf("origin %q must not be empty or contain wildcards", raw)
+		}
+		u, err := url.Parse(o)
+		if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" || u.User != nil ||
+			u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+			return nil, fmt.Errorf("origin %q must be a bare https origin (https://host[:port])", raw)
+		}
+		if !hostPattern.MatchString(u.Host) {
+			return nil, fmt.Errorf("origin %q has an invalid host", raw)
+		}
+		canonical := "https://" + strings.ToLower(u.Host)
+		if _, dup := seen[canonical]; dup {
+			continue
+		}
+		seen[canonical] = struct{}{}
+		out = append(out, canonical)
+	}
+	return out, nil
 }
 
 // IsValidAllowedHostPattern reports whether pattern is a valid manifest/approved
@@ -673,89 +683,23 @@ func collectPasswordFields(prefix string, node map[string]any, out *[]string) {
 	}
 }
 
-func validateManifestV3(m *Manifest) error {
-	if m.Kind != "" && m.Kind != "plugin" {
-		return fmt.Errorf("%w: kind %q must be \"plugin\" or empty", ErrInvalidManifest, m.Kind)
-	}
-	if m.Compatibility == nil {
-		return fmt.Errorf("%w: compatibility block is required for schema_version 3", ErrInvalidManifest)
-	}
-	if err := contracts.ValidateRange(m.Compatibility.HostABI); err != nil {
-		return fmt.Errorf("%w: compatibility.host_abi %q: %w", ErrInvalidManifest, m.Compatibility.HostABI, err)
-	}
-	if err := contracts.ValidateRange(m.Compatibility.HostAPI); err != nil {
-		return fmt.Errorf("%w: compatibility.host_api %q: %w", ErrInvalidManifest, m.Compatibility.HostAPI, err)
-	}
-	if strings.TrimSpace(m.Compatibility.UrmailVersion) != "" {
-		if err := contracts.ValidateRange(m.Compatibility.UrmailVersion); err != nil {
-			return fmt.Errorf("%w: compatibility.urmail_version %q: %w", ErrInvalidManifest, m.Compatibility.UrmailVersion, err)
-		}
-	}
-	if strings.TrimSpace(m.Compatibility.TestedUpTo) != "" {
-		if _, err := contracts.ParseSemVer(m.Compatibility.TestedUpTo); err != nil {
-			return fmt.Errorf("%w: compatibility.tested_up_to %q: %w", ErrInvalidManifest, m.Compatibility.TestedUpTo, err)
-		}
-	}
-
-	for i, capID := range m.HostCapabilities {
-		if !contractTokenPattern.MatchString(capID) {
-			return fmt.Errorf("%w: host_capabilities[%d] invalid %q", ErrInvalidManifest, i, capID)
-		}
-	}
-	for i, prov := range m.Provides {
-		if !contractTokenPattern.MatchString(prov) {
-			return fmt.Errorf("%w: provides[%d] invalid %q", ErrInvalidManifest, i, prov)
-		}
-	}
-
-	for i, h := range m.Hooks {
-		if strings.TrimSpace(h.Stage) == "" || !contractTokenPattern.MatchString(h.Stage) {
-			return fmt.Errorf("%w: hooks[%d] invalid stage %q", ErrInvalidManifest, i, h.Stage)
-		}
-		if h.TimeoutMS < 0 || h.TimeoutMS > MaxV3HookTimeoutMS {
-			return fmt.Errorf("%w: hooks[%d] timeout_ms %d must be in [0, %d]", ErrInvalidManifest, i, h.TimeoutMS, MaxV3HookTimeoutMS)
-		}
-		switch h.FailPolicy {
-		case "", FailPolicyOpen:
-		case FailPolicyClosed:
-			if !h.SecurityCritical {
-				return fmt.Errorf("%w: hooks[%d] fail-closed requires security_critical: true", ErrInvalidManifest, i)
-			}
-		default:
-			return fmt.Errorf("%w: hooks[%d] invalid fail_policy %q", ErrInvalidManifest, i, h.FailPolicy)
-		}
-	}
-
-	for i, slot := range m.UISlots {
-		if strings.TrimSpace(slot.Slot) == "" || !contractTokenPattern.MatchString(slot.Slot) {
-			return fmt.Errorf("%w: ui_slots[%d] invalid slot %q", ErrInvalidManifest, i, slot.Slot)
-		}
-	}
-	return nil
-}
-
-func decodePluginI18n(m *Manifest, raw json.RawMessage) error {
+// decodePluginI18n decodes the manifest "i18n" key, which must be an object
+// {"textdomain": "...", "locales_dir": "..."}. Absent or null yields (nil, nil).
+func decodePluginI18n(raw json.RawMessage) (*I18nManifest, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil
+		return nil, nil
 	}
-	if m.SchemaVersion >= 4 {
-		var cfg I18nManifest
-		dec := json.NewDecoder(bytes.NewReader(trimmed))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&cfg); err == nil && (cfg.Textdomain != "" || cfg.LocalesDir != "") {
-			m.I18nConfig = &cfg
-			return nil
-		}
-	}
-	var localized map[string]LocalizedMeta
+	var cfg I18nManifest
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&localized); err != nil {
-		return fmt.Errorf("%w: i18n: %w", ErrInvalidManifest, err)
+	if err := dec.Decode(&cfg); err != nil {
+		return nil, fmt.Errorf("%w: i18n must be an object {textdomain, locales_dir}: %w", ErrInvalidManifest, err)
 	}
-	m.I18n = localized
-	return nil
+	if strings.TrimSpace(cfg.Textdomain) == "" {
+		return nil, fmt.Errorf("%w: i18n.textdomain is required", ErrInvalidManifest)
+	}
+	return &cfg, nil
 }
 
 func validateManifestV4(m *Manifest) error {
@@ -765,23 +709,21 @@ func validateManifestV4(m *Manifest) error {
 	if m.Compatibility == nil {
 		return fmt.Errorf("%w: compatibility block is required for schema_version 4", ErrInvalidManifest)
 	}
-	hasCoreSDK := strings.TrimSpace(m.Compatibility.CoreSDK) != ""
-	hasHostABI := strings.TrimSpace(m.Compatibility.HostABI) != ""
-	hasHostAPI := strings.TrimSpace(m.Compatibility.HostAPI) != ""
-	if !hasCoreSDK && (!hasHostABI || !hasHostAPI) {
-		return fmt.Errorf("%w: compatibility requires core_sdk or both host_abi and host_api", ErrInvalidManifest)
+	if strings.TrimSpace(m.Compatibility.CoreSDK) == "" {
+		return fmt.Errorf("%w: compatibility.core_sdk is required (for example \"^%s\")", ErrInvalidManifest, contracts.CurrentCoreSDK)
 	}
-	if hasCoreSDK {
-		if err := contracts.ValidateRange(m.Compatibility.CoreSDK); err != nil {
-			return fmt.Errorf("%w: compatibility.core_sdk %q: %w", ErrInvalidManifest, m.Compatibility.CoreSDK, err)
-		}
+	if err := contracts.ValidateRange(m.Compatibility.CoreSDK); err != nil {
+		return fmt.Errorf("%w: compatibility.core_sdk %q: %w", ErrInvalidManifest, m.Compatibility.CoreSDK, err)
 	}
-	if hasHostABI {
+	if err := contracts.ValidateUIContract(m.Compatibility.UIContract); err != nil {
+		return fmt.Errorf("%w: compatibility.ui_contract: %w", ErrInvalidManifest, err)
+	}
+	if strings.TrimSpace(m.Compatibility.HostABI) != "" {
 		if err := contracts.ValidateRange(m.Compatibility.HostABI); err != nil {
 			return fmt.Errorf("%w: compatibility.host_abi %q: %w", ErrInvalidManifest, m.Compatibility.HostABI, err)
 		}
 	}
-	if hasHostAPI {
+	if strings.TrimSpace(m.Compatibility.HostAPI) != "" {
 		if err := contracts.ValidateRange(m.Compatibility.HostAPI); err != nil {
 			return fmt.Errorf("%w: compatibility.host_api %q: %w", ErrInvalidManifest, m.Compatibility.HostAPI, err)
 		}
@@ -812,8 +754,8 @@ func validateManifestV4(m *Manifest) error {
 		if strings.TrimSpace(h.Stage) == "" || !contractTokenPattern.MatchString(h.Stage) {
 			return fmt.Errorf("%w: hooks[%d] invalid stage %q", ErrInvalidManifest, i, h.Stage)
 		}
-		if h.TimeoutMS < 0 || h.TimeoutMS > MaxV3HookTimeoutMS {
-			return fmt.Errorf("%w: hooks[%d] timeout_ms %d must be in [0, %d]", ErrInvalidManifest, i, h.TimeoutMS, MaxV3HookTimeoutMS)
+		if h.TimeoutMS < 0 || h.TimeoutMS > MaxHookTimeoutMS {
+			return fmt.Errorf("%w: hooks[%d] timeout_ms %d must be in [0, %d]", ErrInvalidManifest, i, h.TimeoutMS, MaxHookTimeoutMS)
 		}
 		switch h.FailPolicy {
 		case "", FailPolicyOpen:
@@ -835,8 +777,8 @@ func validateManifestV4(m *Manifest) error {
 		default:
 			return fmt.Errorf("%w: backend_hooks[%d] type %q must be \"filter\" or \"action\"", ErrInvalidManifest, i, bh.Type)
 		}
-		if bh.TimeoutMS < 0 || bh.TimeoutMS > MaxV3HookTimeoutMS {
-			return fmt.Errorf("%w: backend_hooks[%d] timeout_ms %d must be in [0, %d]", ErrInvalidManifest, i, bh.TimeoutMS, MaxV3HookTimeoutMS)
+		if bh.TimeoutMS < 0 || bh.TimeoutMS > MaxHookTimeoutMS {
+			return fmt.Errorf("%w: backend_hooks[%d] timeout_ms %d must be in [0, %d]", ErrInvalidManifest, i, bh.TimeoutMS, MaxHookTimeoutMS)
 		}
 		switch bh.FailPolicy {
 		case "", FailPolicyOpen:
@@ -887,11 +829,6 @@ func validateManifestV4(m *Manifest) error {
 		}
 	}
 
-	for i, slot := range m.UISlots {
-		if strings.TrimSpace(slot.Slot) == "" || !contractTokenPattern.MatchString(slot.Slot) {
-			return fmt.Errorf("%w: ui_slots[%d] invalid slot %q", ErrInvalidManifest, i, slot.Slot)
-		}
-	}
 	return nil
 }
 
@@ -908,76 +845,87 @@ func sanitizePluginRelPath(raw string) (string, error) {
 	return s, nil
 }
 
-// EffectiveHostCapabilities returns the host capabilities declared by the manifest,
-// or the safe legacy v2 default subset (excluding net:imap_smtp@1) for v2 manifests
-// that do not declare host_capabilities.
-func (m Manifest) EffectiveHostCapabilities() []string {
-	if len(m.HostCapabilities) > 0 || m.SchemaVersion >= 3 {
-		return slices.Clone(m.HostCapabilities)
-	}
-	return []string{"core:api@1", "core:kv@1", "net:http@1"}
-}
-
-// EffectiveCompatibility converts a v2 or v3 Manifest into contracts.PluginCompatInput.
+// EffectiveCompatibility converts the manifest into contracts.PluginCompatInput.
+// A manifest without a compatibility block yields an input without core_sdk,
+// which contracts.EvaluatePlugin reports as incompatible.
 func (m Manifest) EffectiveCompatibility() contracts.PluginCompatInput {
-	if m.SchemaVersion >= 3 {
-		var hostABI, hostAPI, urmailVer, testedUpTo string
-		if m.Compatibility != nil {
-			hostABI = m.Compatibility.HostABI
-			hostAPI = m.Compatibility.HostAPI
-			urmailVer = m.Compatibility.UrmailVersion
-			testedUpTo = m.Compatibility.TestedUpTo
-		}
-		uiSlots := make([]string, 0, len(m.UISlots))
-		for _, s := range m.UISlots {
-			uiSlots = append(uiSlots, s.Slot)
-		}
-		return contracts.PluginCompatInput{
-			HostABI:          hostABI,
-			HostAPI:          hostAPI,
-			UrmailVersion:    urmailVer,
-			TestedUpTo:       testedUpTo,
-			Hooks:            toHookCompatSpecs(m.Hooks),
-			Provides:         slices.Clone(m.Provides),
-			Events:           slices.Clone(m.Events),
-			HostCapabilities: m.EffectiveHostCapabilities(),
-			UISlots:          uiSlots,
-		}
-	}
-
-	var urmailVer string
-	if mh := strings.TrimSpace(m.MinHostVersion); mh != "" {
-		if _, err := contracts.ParseSemVer(mh); err == nil {
-			urmailVer = ">=" + mh
-		}
-	}
-	return contracts.PluginCompatInput{
-		HostABI:          ">=1.0.0",
-		HostAPI:          ">=1.0.0",
-		UrmailVersion:    urmailVer,
-		Hooks:            nil,
-		Provides:         nil,
+	in := contracts.PluginCompatInput{
+		Hooks:            toHookCompatSpecs(m.Hooks),
+		BackendHooks:     toBackendHookSpecs(m.BackendHooks),
+		Provides:         slices.Clone(m.Provides),
 		Events:           slices.Clone(m.Events),
-		HostCapabilities: m.EffectiveHostCapabilities(),
-		UISlots:          nil,
+		HostCapabilities: slices.Clone(m.HostCapabilities),
 	}
+	if m.Compatibility != nil {
+		in.HostABI = m.Compatibility.HostABI
+		in.HostAPI = m.Compatibility.HostAPI
+		in.CoreSDK = m.Compatibility.CoreSDK
+		in.UrmailVersion = m.Compatibility.UrmailVersion
+		in.TestedUpTo = m.Compatibility.TestedUpTo
+		in.UIContract = m.Compatibility.UIContract
+	}
+	return in
 }
+
+// DefaultBackendHookTimeoutMS is the effective timeout of a backend hook that
+// does not declare timeout_ms (mirrors the plugin host default).
+const DefaultBackendHookTimeoutMS = contracts.DefaultBackendHookTimeoutMS
 
 // PermissionSnapshot returns the security-sensitive permissions declared by this manifest
-// for upgrade permission diffing.
+// for upgrade permission diffing. Backend hooks and route script origins are part of the
+// snapshot so that any enlargement requires operator re-approval.
 func (m Manifest) PermissionSnapshot() contracts.PermissionSnapshot {
-	routes := make([]string, 0, len(m.Routes))
-	for _, r := range m.Routes {
-		routes = append(routes, r.PathPrefix)
-	}
 	return contracts.PermissionSnapshot{
 		Scopes:           slices.Clone(m.Scopes),
 		DelegatedScopes:  slices.Clone(m.DelegatedScopes),
-		HostCapabilities: m.EffectiveHostCapabilities(),
+		HostCapabilities: slices.Clone(m.HostCapabilities),
 		AllowedHosts:     slices.Clone(m.AllowedHosts),
-		Routes:           routes,
+		Routes:           routeSnapshotEntries(m.Routes),
 		Hooks:            toHookCompatSpecs(m.Hooks),
+		BackendHooks:     toBackendHookSpecs(m.BackendHooks),
 	}
+}
+
+// routeSnapshotEntries renders route paths plus per-route script origins as the
+// string entries compared by contracts.ComputePermissionDiff.
+func routeSnapshotEntries(routes []RouteManifest) []string {
+	out := make([]string, 0, len(routes))
+	for _, r := range routes {
+		out = append(out, r.Path)
+		for _, o := range r.AllowedScriptOrigins {
+			out = append(out, r.Path+" script-src "+o)
+		}
+	}
+	return out
+}
+
+func normalizedBackendHookTimeout(ms int) int {
+	return contracts.NormalizeBackendHookTimeoutMS(ms)
+}
+
+// toBackendHookSpecs maps backend_hooks[] to their snapshot form. The timeout is
+// normalized to the effective host default so an omitted timeout_ms compares equal
+// to an explicit one with the same value.
+func toBackendHookSpecs(hooks []BackendHookManifest) []contracts.BackendHookSpec {
+	if len(hooks) == 0 {
+		return nil
+	}
+	out := make([]contracts.BackendHookSpec, 0, len(hooks))
+	for _, h := range hooks {
+		fp := h.FailPolicy
+		if fp == FailPolicyClosed {
+			fp = "fail_closed"
+		}
+		out = append(out, contracts.BackendHookSpec{
+			Hook:             h.Hook,
+			Type:             h.Type,
+			Priority:         h.Priority,
+			TimeoutMS:        normalizedBackendHookTimeout(h.TimeoutMS),
+			FailPolicy:       fp,
+			SecurityCritical: h.SecurityCritical,
+		})
+	}
+	return out
 }
 
 func toHookCompatSpecs(hooks []HookManifest) []contracts.HookCompatSpec {
@@ -992,7 +940,7 @@ func toHookCompatSpecs(hooks []HookManifest) []contracts.HookCompatSpec {
 		}
 		out = append(out, contracts.HookCompatSpec{
 			Stage:            h.Stage,
-			TimeoutMS:        h.TimeoutMS,
+			TimeoutMS:        normalizedStageHookTimeout(h.TimeoutMS),
 			FailPolicy:       fp,
 			SecurityCritical: h.SecurityCritical,
 		})

@@ -45,53 +45,22 @@ func TestPluginRuntimeBootstrap(t *testing.T) {
 					Enabled: true,
 					Status:  plugin.StatusRunning,
 					Manifest: plugin.Manifest{
-						UISlots: []plugin.UISlotManifest{
-							{ID: "ai-btn", Slot: "webmail.compose.toolbar@1", LabelKey: "plugin.ai.compose"},
-							{ID: "admin-cfg", Slot: "console.plugin.settings@1", LabelKey: "plugin.ai.admin"},
-						},
-						HomeWidgets: []plugin.HomeWidgetManifest{
-							{
-								ID:           "ai-summary",
-								TitleKey:     "plugin.ai.widget",
-								Kind:         "rpc",
-								RPCPath:      "/widget/summary",
-								Size:         "2x1",
-								ConfigSchema: json.RawMessage(`{"type":"object","properties":{"limit":{"type":"integer"}}}`),
-							},
-							{
-								ID:             "ai-opt-in",
-								TitleKey:       "plugin.ai.optin",
-								Kind:           "rpc",
-								RPCPath:        "/widget/optin",
-								DefaultEnabled: new(false),
-							},
-						},
-						CommandActions: []plugin.CommandActionManifest{
-							{ID: "ai-draft", LabelKey: "plugin.ai.draft", Action: "open_slot"},
-						},
+						Provides: []string{"ai.assistant@1"},
 					},
 				},
 				{
-					ID:      "blocked-ai",
-					Version: "1.0.0",
-					Enabled: true,
-					Status:  plugin.StatusRunning,
-					Manifest: plugin.Manifest{
-						UISlots: []plugin.UISlotManifest{
-							{ID: "blocked-btn", Slot: "webmail.sidebar.nav@1", LabelKey: "plugin.blocked"},
-						},
-					},
+					ID:       "blocked-ai",
+					Version:  "1.0.0",
+					Enabled:  true,
+					Status:   plugin.StatusRunning,
+					Manifest: plugin.Manifest{Provides: []string{"mail.source@1"}},
 				},
 				{
-					ID:      "incompat-plugin",
-					Version: "1.0.0",
-					Enabled: false,
-					Status:  plugin.StatusDisabledIncompatible,
-					Manifest: plugin.Manifest{
-						UISlots: []plugin.UISlotManifest{
-							{ID: "incompat-btn", Slot: "webmail.message.toolbar@1", LabelKey: "plugin.incompat"},
-						},
-					},
+					ID:       "incompat-plugin",
+					Version:  "1.0.0",
+					Enabled:  false,
+					Status:   plugin.StatusDisabledIncompatible,
+					Manifest: plugin.Manifest{Provides: []string{"ai.assistant@1"}},
 				},
 			},
 		},
@@ -113,7 +82,7 @@ func TestPluginRuntimeBootstrap(t *testing.T) {
 		}
 	})
 
-	t.Run("returns domain-scoped ui_slots, home_widgets, command_actions, and capabilities", func(t *testing.T) {
+	t.Run("returns domain-scoped capabilities only", func(t *testing.T) {
 		r := gin.New()
 		r.GET("/api/v1/mailbox/plugins/runtime", func(c *gin.Context) {
 			c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 42, Address: "alice@example.com"})
@@ -128,28 +97,15 @@ func TestPluginRuntimeBootstrap(t *testing.T) {
 		}
 
 		var body struct {
-			UISlots        []ThemeBootstrapUISlot       `json:"ui_slots"`
-			HomeWidgets    []PluginRuntimeHomeWidget    `json:"home_widgets"`
-			CommandActions []PluginRuntimeCommandAction `json:"command_actions"`
-			Capabilities   map[string][]string          `json:"capabilities"`
+			Capabilities map[string][]string `json:"capabilities"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}
-		if len(body.UISlots) != 1 || body.UISlots[0].PluginID != "ai-helper" || body.UISlots[0].Slot != "webmail.compose.toolbar@1" {
-			t.Fatalf("expected only allowed non-console ui_slot, got %+v", body.UISlots)
-		}
-		if len(body.HomeWidgets) != 2 || body.HomeWidgets[0].ID != "ai-summary" || !body.HomeWidgets[0].DefaultEnabled || body.HomeWidgets[0].RPCPath != "/widget/summary" {
-			t.Fatalf("unexpected home_widgets: %+v", body.HomeWidgets)
-		}
-		if string(body.HomeWidgets[0].ConfigSchema) != `{"type":"object","properties":{"limit":{"type":"integer"}}}` {
-			t.Fatalf("unexpected ConfigSchema on home widget 0: %s", body.HomeWidgets[0].ConfigSchema)
-		}
-		if body.HomeWidgets[1].ID != "ai-opt-in" || body.HomeWidgets[1].DefaultEnabled {
-			t.Fatalf("expected DefaultEnabled=false on home widget 1, got %+v", body.HomeWidgets[1])
-		}
-		if len(body.CommandActions) != 1 || body.CommandActions[0].ID != "ai-draft" {
-			t.Fatalf("unexpected command_actions: %+v", body.CommandActions)
+		for _, legacy := range []string{"ui_slots", "home_widgets", "command_actions"} {
+			if strings.Contains(rec.Body.String(), legacy) {
+				t.Fatalf("legacy %s must not be emitted: %s", legacy, rec.Body.String())
+			}
 		}
 		if !slices.Equal(body.Capabilities["ai.assistant@1"], []string{"ai-helper"}) {
 			t.Fatalf("expected ai.assistant@1 capability, got %+v", body.Capabilities)

@@ -175,7 +175,7 @@ func (b *fakeBinder) BindClient(_ context.Context, tenantID int64, pluginID stri
 }
 
 func validManifestJSON() []byte {
-	return []byte(`{
+	return []byte(`{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, 
 		"id": "telegram-bot",
 		"version": "2.1.0",
 		"publisher": "urmail-official",
@@ -183,7 +183,6 @@ func validManifestJSON() []byte {
 		"delegated_scopes": ["mail:read", "mail:send"],
 		"events": ["message.received.v1"],
 		"hooks": [],
-		"ui_slots": [],
 		"config_schema": {
 			"type": "object",
 			"properties": {
@@ -201,21 +200,20 @@ func TestManifestParseValid(t *testing.T) {
 	if m.ID != "telegram-bot" || m.Version != "2.1.0" {
 		t.Fatalf("unexpected manifest identity: %+v", m)
 	}
-	if len(m.Hooks) != 0 || len(m.UISlots) != 0 {
-		t.Fatalf("expected empty hooks and ui_slots")
+	if len(m.Hooks) != 0 {
+		t.Fatalf("expected empty hooks")
 	}
 }
 
 func TestManifestRejectsInvalidFields(t *testing.T) {
 	cases := map[string]string{
-		"uppercase id":       `{"id":"TelegramBot","version":"1.0.0","scopes":[],"events":[],"config_schema":{}}`,
-		"short id":           `{"id":"a","version":"1.0.0","scopes":[],"events":[],"config_schema":{}}`,
-		"bad version":        `{"id":"valid-id","version":"1.0 0","scopes":[],"events":[],"config_schema":{}}`,
-		"non-empty hooks":    `{"id":"valid-id","version":"1.0.0","scopes":[],"events":[],"hooks":[{"stage":"smtp.inbound","endpoint":"grpc://p:9000"}],"config_schema":{}}`,
-		"non-empty ui_slots": `{"id":"valid-id","version":"1.0.0","scopes":[],"events":[],"ui_slots":[{"slot":"nav_menu","label_key":"k","iframe_url":"/x"}],"config_schema":{}}`,
-		"array configSchema": `{"id":"valid-id","version":"1.0.0","scopes":[],"events":[],"config_schema":[]}`,
-		"null configSchema":  `{"id":"valid-id","version":"1.0.0","scopes":[],"events":[],"config_schema":null}`,
-		"unknown field":      `{"id":"valid-id","version":"1.0.0","scopes":[],"events":[],"config_schema":{},"extra":1}`,
+		"uppercase id":       `{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, "id":"TelegramBot","version":"1.0.0","scopes":[],"events":[],"config_schema":{}}`,
+		"short id":           `{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, "id":"a","version":"1.0.0","scopes":[],"events":[],"config_schema":{}}`,
+		"bad version":        `{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, "id":"valid-id","version":"1.0 0","scopes":[],"events":[],"config_schema":{}}`,
+		"removed ui_slots":   `{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, "id":"valid-id","version":"1.0.0","scopes":[],"events":[],"ui_slots":[{"slot":"nav_menu","label_key":"k","iframe_url":"/x"}],"config_schema":{}}`,
+		"array configSchema": `{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, "id":"valid-id","version":"1.0.0","scopes":[],"events":[],"config_schema":[]}`,
+		"null configSchema":  `{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, "id":"valid-id","version":"1.0.0","scopes":[],"events":[],"config_schema":null}`,
+		"unknown field":      `{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, "id":"valid-id","version":"1.0.0","scopes":[],"events":[],"config_schema":{},"extra":1}`,
 	}
 
 	for name, raw := range cases {
@@ -383,10 +381,10 @@ func (m *memoryStore) RollbackPlugin(_ context.Context, pluginID, targetVersion 
 }
 
 func (m *memoryStore) SetPluginEnabledV2(ctx context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts []string, oauthClientID string) (PluginRecord, error) {
-	return m.SetPluginEnabledWithApprovals(ctx, pluginID, enabled, approvedScopes, approvedHosts, nil, nil, oauthClientID)
+	return m.SetPluginEnabledWithApprovals(ctx, pluginID, enabled, approvedScopes, approvedHosts, nil, nil, nil, oauthClientID)
 }
 
-func (m *memoryStore) SetPluginEnabledWithApprovals(_ context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts, approvedHostCaps []string, approvedHooks []HookManifest, oauthClientID string) (PluginRecord, error) {
+func (m *memoryStore) SetPluginEnabledWithApprovals(_ context.Context, pluginID string, enabled bool, approvedScopes, approvedHosts, approvedHostCaps []string, approvedHooks []HookManifest, approvedBackendHooks []BackendHookManifest, oauthClientID string) (PluginRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, ok := m.plugins[pluginID]
@@ -401,13 +399,19 @@ func (m *memoryStore) SetPluginEnabledWithApprovals(_ context.Context, pluginID 
 		if approvedHostCaps != nil {
 			p.ApprovedHostCapabilities = append([]string(nil), approvedHostCaps...)
 		} else {
-			p.ApprovedHostCapabilities = p.Manifest.EffectiveHostCapabilities()
+			p.ApprovedHostCapabilities = p.Manifest.HostCapabilities
 		}
 		if approvedHooks != nil {
 			p.ApprovedHooks = append([]HookManifest(nil), approvedHooks...)
 		} else {
 			p.ApprovedHooks = append([]HookManifest(nil), p.Manifest.Hooks...)
 		}
+		if approvedBackendHooks != nil {
+			p.ApprovedBackendHooks = append([]BackendHookManifest(nil), approvedBackendHooks...)
+		} else {
+			p.ApprovedBackendHooks = append([]BackendHookManifest(nil), p.Manifest.BackendHooks...)
+		}
+		p.HookApprovalRecorded = true
 		if oauthClientID != "" {
 			p.OAuthClientID = oauthClientID
 		}
@@ -801,7 +805,7 @@ func TestV2PackageInstallRollbackEnableDisable(t *testing.T) {
 	}
 
 	buildPkg := func(version string, sign bool) []byte {
-		mRaw := []byte(fmt.Sprintf(`{
+		mRaw := []byte(fmt.Sprintf(`{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, 
 			"id": "demo-wasm",
 			"name": "Demo",
 			"version": %q,
@@ -897,7 +901,7 @@ func TestV2ConfigMaskingAndEncryption(t *testing.T) {
 		t.Fatalf("NewService: %v", err)
 	}
 
-	mRaw := []byte(`{
+	mRaw := []byte(`{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, 
 		"id": "cfg-plugin",
 		"version": "1.0.0",
 		"scopes": [],
@@ -956,7 +960,7 @@ func TestUpdatePluginConfigLegacyCiphertextFallback(t *testing.T) {
 		t.Fatalf("NewService: %v", err)
 	}
 
-	mRaw := []byte(`{
+	mRaw := []byte(`{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, 
 		"id": "legacy-cfg-plugin",
 		"version": "1.0.0",
 		"scopes": [],
@@ -1148,6 +1152,8 @@ func TestEnablePluginPreservesDelegatedScopesAndExistingApprovals(t *testing.T) 
 		t.Fatalf("NewService: %v", err)
 	}
 	_, err = svc.InstallPlugin(ctx, Manifest{
+		SchemaVersion:   SupportedSchemaVersion,
+		Compatibility:   &CompatibilityManifest{CoreSDK: "^2.0.0"},
 		ID:              "telegram-bot",
 		Name:            "Telegram Bot",
 		Version:         "2.1.0",
@@ -1207,6 +1213,8 @@ func (m *memoryStore) SetPluginCompatState(_ context.Context, pluginID string, s
 		p.ApprovedHosts = append([]string(nil), state.ApprovedHosts...)
 		p.ApprovedHostCapabilities = append([]string(nil), state.ApprovedHostCapabilities...)
 		p.ApprovedHooks = append([]HookManifest(nil), state.ApprovedHooks...)
+		p.ApprovedBackendHooks = append([]BackendHookManifest(nil), state.ApprovedBackendHooks...)
+		p.HookApprovalRecorded = true
 	}
 	if state.SyncSubscriptionsAndHooks {
 		m.hookSyncEnabled[pluginID] = state.Enabled
@@ -1216,6 +1224,19 @@ func (m *memoryStore) SetPluginCompatState(_ context.Context, pluginID string, s
 	m.plugins[pluginID] = p
 	m.notifications = append(m.notifications, pluginID)
 	return p, nil
+}
+
+func (m *memoryStore) SetPluginOAuthCredentials(_ context.Context, pluginID, oauthClientID, oauthClientSecretEncrypted string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.plugins[pluginID]
+	if !ok {
+		return ErrPluginNotFound
+	}
+	p.OAuthClientID = oauthClientID
+	p.OAuthClientSecretEncrypted = oauthClientSecretEncrypted
+	m.plugins[pluginID] = p
+	return nil
 }
 
 func (m *memoryStore) SyncPluginHooksAndCapabilities(_ context.Context, pluginID string, manifest Manifest, enabled bool) error {
@@ -1485,11 +1506,10 @@ func TestInstallPackageWithOptionsCheck1(t *testing.T) {
 		return b
 	}
 
-	incompatArchive := buildArchive(`{
-		"schema_version": 3,
+	incompatArchive := buildArchive(`{"schema_version": 4, 
 		"id": "compat-test",
 		"version": "1.0.0",
-		"compatibility": {
+		"compatibility": {"core_sdk": "^2.0.0", 
 			"host_abi": "^2.0.0",
 			"host_api": "^1.0.0",
 			"urmail_version": ">=2.0.0"
@@ -1543,11 +1563,10 @@ func TestInstallPackageWithOptionsCheck1(t *testing.T) {
 	}
 
 	// 3. Upgrade with compatible package and NO permission expansion -> ready_to_restore.
-	compatSamePerms := buildArchive(`{
-		"schema_version": 3,
+	compatSamePerms := buildArchive(`{"schema_version": 4, 
 		"id": "compat-test",
 		"version": "1.1.0",
-		"compatibility": {
+		"compatibility": {"core_sdk": "^2.0.0", 
 			"host_abi": "^2.0.0",
 			"host_api": "^1.0.0",
 			"urmail_version": ">=1.0.0"
@@ -1574,11 +1593,10 @@ func TestInstallPackageWithOptionsCheck1(t *testing.T) {
 	}
 
 	// 4. Upgrade with compatible package and expanded permissions -> pending_reapproval.
-	compatExpandedPerms := buildArchive(`{
-		"schema_version": 3,
+	compatExpandedPerms := buildArchive(`{"schema_version": 4, 
 		"id": "compat-test",
 		"version": "1.2.0",
-		"compatibility": {
+		"compatibility": {"core_sdk": "^2.0.0", 
 			"host_abi": "^2.0.0",
 			"host_api": "^1.0.0",
 			"urmail_version": ">=1.0.0"
@@ -1635,7 +1653,7 @@ func TestTrustedPublisherRevocationAndDevMode(t *testing.T) {
 	}
 
 	buildSignedPkg := func(version string) []byte {
-		mRaw := []byte(fmt.Sprintf(`{
+		mRaw := []byte(fmt.Sprintf(`{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, 
 			"id": "revokable-plugin",
 			"version": %q,
 			"publisher": "partner-pub",
@@ -1699,7 +1717,7 @@ func TestPluginAutoUpdateDefaultsAndToggle(t *testing.T) {
 	}
 
 	buildArchive := func(id, version, publisher string) []byte {
-		mRaw := []byte(fmt.Sprintf(`{
+		mRaw := []byte(fmt.Sprintf(`{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, 
 			"id": %q,
 			"version": %q,
 			"publisher": %q,
@@ -1769,11 +1787,10 @@ func TestPluginDomainScopeAndAllowance(t *testing.T) {
 		t.Fatalf("NewService: %v", err)
 	}
 
-	mRaw := []byte(`{
-		"schema_version": 3,
+	mRaw := []byte(`{"schema_version": 4, 
 		"id": "scoped-plugin",
 		"version": "1.0.0",
-		"compatibility": {
+		"compatibility": {"core_sdk": "^2.0.0", 
 			"host_abi": "^2.0.0",
 			"host_api": "^1.0.0",
 			"urmail_version": ">=1.0.0"
@@ -1862,11 +1879,10 @@ func TestCapabilityProvidersAndDefault(t *testing.T) {
 	}
 
 	install := func(id, provides string, enable bool) {
-		mRaw := []byte(fmt.Sprintf(`{
-			"schema_version": 3,
+		mRaw := []byte(fmt.Sprintf(`{"schema_version": 4, 
 			"id": %q,
 			"version": "1.0.0",
-			"compatibility": {
+			"compatibility": {"core_sdk": "^2.0.0", 
 				"host_abi": "^2.0.0",
 				"host_api": "^1.0.0",
 				"urmail_version": ">=1.0.0"
@@ -2015,13 +2031,13 @@ func TestLiveUpgradeWithExpansionMovesToPendingReapprovalAndPreservesActive(t *t
 
 	v1Archive, _, _, err := PackArchive(PackageArchive{
 		Manifest: Manifest{
-			SchemaVersion:    3,
+			SchemaVersion:    SupportedSchemaVersion,
 			ID:               "live-up",
 			Version:          "1.0.0",
 			Publisher:        "acme",
 			Scopes:           []string{"mail:read"},
 			HostCapabilities: []string{"core:kv@1"},
-			Compatibility:    &CompatibilityManifest{HostABI: "^2.0.0", HostAPI: "^1.0.0", UrmailVersion: "^1.0.0"},
+			Compatibility:    &CompatibilityManifest{CoreSDK: "^2.0.0", HostABI: "^2.0.0", HostAPI: "^1.0.0", UrmailVersion: "^1.0.0"},
 			ConfigSchema:     json.RawMessage(`{"type":"object"}`),
 		},
 		WasmBytes: []byte("\x00asm\x01\x00\x00\x00"),
@@ -2038,13 +2054,13 @@ func TestLiveUpgradeWithExpansionMovesToPendingReapprovalAndPreservesActive(t *t
 
 	v2Archive, _, _, err := PackArchive(PackageArchive{
 		Manifest: Manifest{
-			SchemaVersion:    3,
+			SchemaVersion:    SupportedSchemaVersion,
 			ID:               "live-up",
 			Version:          "2.0.0",
 			Publisher:        "acme",
 			Scopes:           []string{"mail:read", "mail:send"},
 			HostCapabilities: []string{"core:kv@1", "net:http@1"},
-			Compatibility:    &CompatibilityManifest{HostABI: "^2.0.0", HostAPI: "^1.0.0", UrmailVersion: "^1.0.0"},
+			Compatibility:    &CompatibilityManifest{CoreSDK: "^2.0.0", HostABI: "^2.0.0", HostAPI: "^1.0.0", UrmailVersion: "^1.0.0"},
 			ConfigSchema:     json.RawMessage(`{"type":"object"}`),
 		},
 		WasmBytes: []byte("\x00asm\x01\x00\x00\x00"),
@@ -2060,8 +2076,9 @@ func TestLiveUpgradeWithExpansionMovesToPendingReapprovalAndPreservesActive(t *t
 	if err != nil {
 		t.Fatalf("GetPlugin: %v", err)
 	}
-	if rec.Status != StatusPendingReapproval || rec.Enabled {
-		t.Fatalf("expected pending_reapproval & disabled, got status=%s enabled=%v", rec.Status, rec.Enabled)
+	// The staged upgrade waits for approval while the old, approved version stays enabled.
+	if rec.Status != StatusPendingReapproval || !rec.Enabled {
+		t.Fatalf("expected pending_reapproval & still enabled, got status=%s enabled=%v", rec.Status, rec.Enabled)
 	}
 	if rec.ActiveVersion != "1.0.0" || rec.Manifest.Version != "1.0.0" {
 		t.Fatalf("expected active_version/manifest preserved at 1.0.0, got active=%s manifest=%s", rec.ActiveVersion, rec.Manifest.Version)
@@ -2097,13 +2114,13 @@ func TestEnablePluginWithOptionsChecksCompatAndPersistsExplicitHostCaps(t *testi
 	// Explicit empty approved_host_capabilities persists [] instead of granting all manifest capabilities.
 	compatArchive, _, _, err := PackArchive(PackageArchive{
 		Manifest: Manifest{
-			SchemaVersion:    3,
+			SchemaVersion:    SupportedSchemaVersion,
 			ID:               "cap-check",
 			Version:          "1.0.0",
 			Publisher:        "acme",
 			Scopes:           []string{"mail:read"},
 			HostCapabilities: []string{"core:kv@1", "net:http@1"},
-			Compatibility:    &CompatibilityManifest{HostABI: "^2.0.0", HostAPI: "^1.0.0", UrmailVersion: "^1.0.0"},
+			Compatibility:    &CompatibilityManifest{CoreSDK: "^2.0.0", HostABI: "^2.0.0", HostAPI: "^1.0.0", UrmailVersion: "^1.0.0"},
 			ConfigSchema:     json.RawMessage(`{"type":"object"}`),
 		},
 		WasmBytes: []byte("\x00asm\x01\x00\x00\x00"),
@@ -2128,11 +2145,11 @@ func TestEnablePluginWithOptionsChecksCompatAndPersistsExplicitHostCaps(t *testi
 	// Incompatible plugin cannot be enabled or rolled back to.
 	incompatArchive, _, _, err := PackArchive(PackageArchive{
 		Manifest: Manifest{
-			SchemaVersion: 3,
+			SchemaVersion: SupportedSchemaVersion,
 			ID:            "incompat-plug",
 			Version:       "1.0.0",
 			Publisher:     "acme",
-			Compatibility: &CompatibilityManifest{HostABI: ">=99.0.0", HostAPI: "^1.0.0", UrmailVersion: "^1.0.0"},
+			Compatibility: &CompatibilityManifest{CoreSDK: "^2.0.0", HostABI: ">=99.0.0", HostAPI: "^1.0.0", UrmailVersion: "^1.0.0"},
 			ConfigSchema:  json.RawMessage(`{"type":"object"}`),
 		},
 		WasmBytes: []byte("\x00asm\x01\x00\x00\x00"),
@@ -2173,11 +2190,11 @@ func TestInstallPackageInstallSourceAndRejectDowngrade(t *testing.T) {
 
 	packVer := func(ver string) []byte {
 		manifestJSON, _ := json.Marshal(Manifest{
-			SchemaVersion: 3,
+			SchemaVersion: SupportedSchemaVersion,
 			ID:            "downgrade-plug",
 			Version:       ver,
 			Publisher:     "acme",
-			Compatibility: &CompatibilityManifest{HostABI: ">=2.0.0 <3.0.0", HostAPI: "^1.0.0", UrmailVersion: "^1.0.0"},
+			Compatibility: &CompatibilityManifest{CoreSDK: "^2.0.0", HostABI: ">=2.0.0 <3.0.0", HostAPI: "^1.0.0", UrmailVersion: "^1.0.0"},
 			ConfigSchema:  json.RawMessage(`{"type":"object"}`),
 		})
 		raw, _, _, err := PackArchive(PackageArchive{
@@ -2252,7 +2269,8 @@ func TestUninstallPluginWithOptionsPreservedAndPurge(t *testing.T) {
 
 	archive, _, _, err := PackArchive(PackageArchive{
 		Manifest: Manifest{
-			SchemaVersion: 2,
+			SchemaVersion: SupportedSchemaVersion,
+			Compatibility: &CompatibilityManifest{CoreSDK: "^2.0.0"},
 			ID:            "preserve-plug",
 			Version:       "1.0.0",
 			Name:          "Preserve Plug",
@@ -2341,7 +2359,8 @@ func TestUninstallPluginCallsLifecycleHookBestEffort(t *testing.T) {
 	}
 	archive, _, _, err := PackArchive(PackageArchive{
 		Manifest: Manifest{
-			SchemaVersion: 2,
+			SchemaVersion: SupportedSchemaVersion,
+			Compatibility: &CompatibilityManifest{CoreSDK: "^2.0.0"},
 			ID:            "hook-plug",
 			Version:       "1.0.0",
 			Name:          "Hook Plug",

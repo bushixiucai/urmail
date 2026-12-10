@@ -3878,7 +3878,6 @@ describe("WebmailNextEntry theme bootstrap options", () => {
           return {
             ok: true,
             json: async () => ({
-              theme_type: "vellum",
               options: {
                 radius: "rounded",
                 font_stack: "serif",

@@ -104,35 +104,6 @@ export interface PluginActionManifest {
   kind?: string;
 }
 
-export interface PluginUISlotActionManifest {
-  type?: string;
-  entry?: string;
-  iframe_url?: string;
-  title_key?: string;
-  title?: string;
-  method?: string;
-  path?: string;
-  body?: unknown;
-  route?: string;
-}
-
-export interface PluginUISlotManifest {
-  id?: string;
-  slot: string;
-  kind?: string;
-  label_key?: string;
-  label?: string;
-  title_key?: string;
-  title?: string;
-  icon?: string;
-  entry?: string;
-  iframe_url?: string;
-  path?: string;
-  sandbox?: string[];
-  action?: PluginUISlotActionManifest;
-  visible_when?: Record<string, unknown>;
-}
-
 export interface PluginManifest {
   id?: string;
   name?: string;
@@ -147,7 +118,6 @@ export interface PluginManifest {
   events?: string[];
   allowed_hosts?: string[];
   actions?: PluginActionManifest[];
-  ui_slots?: PluginUISlotManifest[];
   homepage_url?: string;
   config_schema?: Record<string, unknown>;
 }
@@ -351,9 +321,7 @@ export interface ThemeCompatibilityManifest {
 }
 
 export interface ThemeManifest {
-  schema_version?: number;
   kind?: string;
-  theme_type?: "skin" | "app" | string;
   id?: string;
   name?: string;
   version?: string;
@@ -362,15 +330,12 @@ export interface ThemeManifest {
   license?: string;
   compatibility?: ThemeCompatibilityManifest;
   entry?: string;
-  supported_ui_slots?: string[];
-  supported_capabilities?: string[];
   csp_connect_src?: string[];
   config_schema?: Record<string, unknown>;
 }
 
 export interface ThemeRecord {
   id: string;
-  theme_type: "skin" | "app" | string;
   active_version: string;
   publisher?: string;
   manifest?: ThemeManifest;

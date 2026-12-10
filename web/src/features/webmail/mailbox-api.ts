@@ -1637,7 +1637,7 @@ export function deleteSenderRule(body: {
   });
 }
 
-// --- Vellum Wave 3: Custom Labels, Snoozes & List-Unsubscribe ---
+// --- Wave 3: Custom Labels, Snoozes & List-Unsubscribe ---
 
 export interface MailboxLabel {
   id: number;
@@ -1726,7 +1726,7 @@ export function unsubscribeMessage(url: string) {
   );
 }
 
-// --- Vellum Wave 5: Mailbox TOTP 2FA & Client App Passwords ---
+// --- Wave 5: Mailbox TOTP 2FA & Client App Passwords ---
 
 export interface MailboxMFAStatusView {
   mfa_enabled: boolean;

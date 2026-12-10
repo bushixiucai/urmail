@@ -5,16 +5,22 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
+
+	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/platform/breaker"
 )
 
 const authBeforeLoginStage = "auth.before_login@1"
@@ -26,6 +32,68 @@ type AuthPolicyHookHandler struct {
 	InternalSecret    string
 	AdminBypassToken  string
 	HTTPClient        *http.Client
+	// SuperAdmins, when set, lets the policy exempt super-admin mailboxes
+	// (anti-lockout): their authentication is never rejected by a plugin,
+	// including Dovecot auth-policy requests that carry no admin session.
+	SuperAdmins SuperAdminMailboxChecker
+	// Guard is the circuit breaker and fail-closed policy cache for the plugin
+	// host. A zero handler lazily builds a default guard.
+	Guard *breaker.HostGuard
+
+	guardOnce sync.Once
+	guard     *breaker.HostGuard
+}
+
+// SuperAdminMailboxChecker reports whether address belongs to an active super
+// administrator. Implementations must fail safe: on lookup errors return false
+// so the normal policy path (which itself fails open) still applies.
+type SuperAdminMailboxChecker interface {
+	IsSuperAdminMailbox(ctx context.Context, address string) bool
+}
+
+// PGSuperAdminMailboxChecker resolves super-admin mailboxes from PostgreSQL.
+type PGSuperAdminMailboxChecker struct {
+	Pool *db.Pool
+}
+
+// IsSuperAdminMailbox implements SuperAdminMailboxChecker.
+func (c *PGSuperAdminMailboxChecker) IsSuperAdminMailbox(ctx context.Context, address string) bool {
+	address = strings.ToLower(strings.TrimSpace(address))
+	if c == nil || c.Pool == nil || c.Pool.Pool == nil || address == "" {
+		return false
+	}
+	pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	var ok bool
+	err := c.Pool.QueryRow(pctx,
+		`SELECT EXISTS (
+		   SELECT 1
+		     FROM identity.admin_profiles ap
+		     JOIN public.users u ON u.id = ap.user_id
+		     JOIN public.mailboxes m ON m.id = ap.mailbox_id
+		    WHERE lower(m.address) = $1
+		      AND ap.is_super_admin
+		      AND u.status = 'active'
+		      AND m.status = 'active')`,
+		address,
+	).Scan(&ok)
+	if err != nil {
+		return false
+	}
+	return ok
+}
+
+func (h *AuthPolicyHookHandler) hostGuard() *breaker.HostGuard {
+	if h == nil {
+		return nil
+	}
+	h.guardOnce.Do(func() {
+		if h.Guard != nil {
+			h.guard = h.Guard
+			return
+		}
+		h.guard = breaker.NewHostGuard(breaker.Config{})
+	})
+	return h.guard
 }
 
 // AuthBeforeLoginInput is the normalized login context evaluated against
@@ -108,6 +176,12 @@ func (h *AuthPolicyHookHandler) EvaluateBeforeLogin(ctx context.Context, input A
 		}
 	}
 
+	// Anti-lockout for super administrators: a plugin must never reject the
+	// authentication of a super-admin mailbox (Dovecot/IMAP/SMTP included).
+	if h.SuperAdmins != nil && h.SuperAdmins.IsSuperAdminMailbox(ctx, input.Login) {
+		return AuthBeforeLoginVerdict{Action: "allow"}
+	}
+
 	baseURL := h.pluginHostBaseURL()
 	if baseURL == "" && h.HTTPClient == nil {
 		return AuthBeforeLoginVerdict{Action: "allow"}
@@ -131,35 +205,10 @@ func (h *AuthPolicyHookHandler) EvaluateBeforeLogin(ctx context.Context, input A
 		return AuthBeforeLoginVerdict{Action: "allow"}
 	}
 
-	targetURL := baseURL + "/_internal/hooks/" + authBeforeLoginStage
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
+	// Decision D6: the auth stage always fails open when the plugin host is
+	// unreachable, slow, erroring or its circuit breaker is open.
+	hookResp, err := h.callPolicyHost(ctx, baseURL, payload)
 	if err != nil {
-		return AuthBeforeLoginVerdict{Action: "allow"}
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	if h.InternalSecret != "" {
-		httpReq.Header.Set("X-Internal-Secret", h.InternalSecret)
-		httpReq.Header.Set("X-Urmail-Internal-Secret", h.InternalSecret)
-	}
-
-	resp, err := h.httpClient().Do(httpReq) //nolint:gosec // G704: targetURL is operator-configured PluginHostBaseURL.
-	if err != nil {
-		// Fail-open default on transport/host error.
-		return AuthBeforeLoginVerdict{Action: "allow"}
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return AuthBeforeLoginVerdict{Action: "allow"}
-	}
-
-	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return AuthBeforeLoginVerdict{Action: "allow"}
-	}
-
-	var hookResp plugingo.HookPipelineResponse
-	if err := json.Unmarshal(rawResp, &hookResp); err != nil {
 		return AuthBeforeLoginVerdict{Action: "allow"}
 	}
 
@@ -180,6 +229,72 @@ func (h *AuthPolicyHookHandler) EvaluateBeforeLogin(ctx context.Context, input A
 		// allow, continue, or safe-mode fallback -> allow
 		return AuthBeforeLoginVerdict{Action: "allow"}
 	}
+}
+
+// policyHostResponse is the host's hook response plus the explicit fail_closed
+// flag (nil when an older host does not report it).
+type policyHostResponse struct {
+	plugingo.HookPipelineResponse
+	FailClosedFlag *bool `json:"fail_closed"`
+}
+
+// callPolicyHost posts one auth.before_login@1 request to the plugin host
+// through the circuit breaker. Any error means "host unusable"; the caller
+// applies the stage's failure semantics (auth: fail open).
+func (h *AuthPolicyHookHandler) callPolicyHost(ctx context.Context, baseURL string, payload []byte) (plugingo.HookPipelineResponse, error) {
+	guard := h.hostGuard()
+	brk := guard.BreakerFor(authBeforeLoginStage)
+	if !brk.Allow() {
+		return plugingo.HookPipelineResponse{}, breaker.ErrOpen
+	}
+
+	targetURL := baseURL + "/_internal/hooks/" + authBeforeLoginStage
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
+	if err != nil {
+		brk.Forget()
+		return plugingo.HookPipelineResponse{}, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if h.InternalSecret != "" {
+		httpReq.Header.Set("X-Internal-Secret", h.InternalSecret)
+		httpReq.Header.Set("X-Urmail-Internal-Secret", h.InternalSecret)
+	}
+
+	resp, err := h.httpClient().Do(httpReq) //nolint:gosec // G704: targetURL is operator-configured PluginHostBaseURL.
+	if err != nil {
+		reportHostOutcome(brk, err)
+		return plugingo.HookPipelineResponse{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// Only 5xx counts against the host; a 4xx must not trip the breaker.
+		brk.ReportStatus(resp.StatusCode)
+		return plugingo.HookPipelineResponse{}, errPluginHostStatus
+	}
+
+	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		reportHostOutcome(brk, err)
+		return plugingo.HookPipelineResponse{}, err
+	}
+	var parsed policyHostResponse
+	if err := json.Unmarshal(rawResp, &parsed); err != nil {
+		brk.Failure()
+		return plugingo.HookPipelineResponse{}, err
+	}
+	brk.Success()
+	guard.Learn(authBeforeLoginStage, parsed.FailClosedFlag)
+	return parsed.HookPipelineResponse, nil
+}
+
+var errPluginHostStatus = errors.New("plugin host returned a non-2xx status")
+
+// reportHostOutcome records a failed host call on b. An explicit cancellation
+// (the client went away) says nothing about host health and is not counted; a
+// deadline is a slow host and is.
+func reportHostOutcome(b *breaker.Breaker, err error) {
+	b.ReportError(err)
 }
 
 // Handle evaluates Dovecot auth-policy requests against auth.before_login@1 plugins.

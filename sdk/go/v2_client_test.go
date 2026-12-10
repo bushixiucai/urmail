@@ -82,35 +82,11 @@ func TestV2OAuthDiscoveryAndDeviceFlow(t *testing.T) {
 	}
 }
 
-func TestV2LinkedAccountsExternalOAuthAndClientBFF(t *testing.T) {
+func TestV2ClientBFF(t *testing.T) {
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/open/v1/profile/linked-accounts":
-			_ = json.NewEncoder(w).Encode(LinkedAccountListResponse{
-				Items: []LinkedAccount{{
-					ID:               10,
-					AccountProfileID: 1,
-					Provider:         "gmail",
-					EmailAddress:     "alice@gmail.com",
-					SyncWindowDays:   90,
-					AIConsentGranted: true,
-					Status:           "active",
-					CreatedAt:        now,
-					UpdatedAt:        now,
-				}},
-			})
-		case r.Method == http.MethodPut && r.URL.Path == "/api/open/v1/admin/external-oauth-apps":
-			_ = json.NewEncoder(w).Encode(ExternalOAuthApp{
-				ID:          2,
-				Provider:    "gmail",
-				ClientID:    "google-client-id",
-				Enabled:     true,
-				RedirectURI: "https://mail.example.com/oauth/external/callback",
-				CreatedAt:   now,
-				UpdatedAt:   now,
-			})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/client/v1/sync/delta":
 			if r.URL.Query().Get("folder") != "INBOX" {
 				t.Fatalf("expected folder=INBOX, got %q", r.URL.RawQuery)
@@ -161,20 +137,6 @@ func TestV2LinkedAccountsExternalOAuthAndClientBFF(t *testing.T) {
 		t.Fatalf("NewClient: %v", err)
 	}
 	ctx := context.Background()
-
-	linked, err := client.ListLinkedAccounts(ctx)
-	if err != nil || len(linked.Items) != 1 || linked.Items[0].Provider != "gmail" {
-		t.Fatalf("ListLinkedAccounts: %+v, err=%v", linked, err)
-	}
-
-	app, err := client.UpsertExternalOAuthApp(ctx, UpsertExternalOAuthAppRequest{
-		Provider:     "gmail",
-		ClientID:     "google-client-id",
-		ClientSecret: "secret",
-	})
-	if err != nil || app.ClientID != "google-client-id" {
-		t.Fatalf("UpsertExternalOAuthApp: %+v, err=%v", app, err)
-	}
 
 	delta, err := client.GetClientSyncDelta(ctx, ClientSyncDeltaQuery{Folder: "INBOX", Limit: 50})
 	if err != nil || delta.NextCursor != "cur-2" || len(delta.Changes) != 1 {

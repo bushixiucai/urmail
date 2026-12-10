@@ -311,6 +311,20 @@ func (o *stubPluginOps) ListAlerts(_ context.Context, _ int) ([]map[string]any, 
 func newTestPluginHostRouter(deps PluginHostDeps) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
+	// Mailbox access is fail-closed without governance; most tests exercise other
+	// behavior and use a permissive stub that mirrors an installed plugin that is
+	// account-linking based (delegation link required, no extra consent row).
+	if deps.Governance == nil {
+		deps.Governance = &stubPluginGovernanceStore{accountLinking: true, autoGrant: true}
+	}
+	RegisterPluginHostRoutes(r.Group("/api/plugin/v1"), deps)
+	return r
+}
+
+// newTestPluginHostRouterRaw mounts the routes exactly as given (no default governance).
+func newTestPluginHostRouterRaw(deps PluginHostDeps) *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
 	RegisterPluginHostRoutes(r.Group("/api/plugin/v1"), deps)
 	return r
 }
@@ -613,10 +627,16 @@ func TestPluginHostAPI_ApprovalRespondVerification(t *testing.T) {
 }
 
 type stubPluginGovernanceStore struct {
+	domainDenied    map[int64]bool
+	autoGrant       bool
 	visible         map[int64]bool
 	grants          map[int64]plugin.MailboxPluginGrant
 	accountLinking  bool
 	delegatedScopes []string
+}
+
+func (g *stubPluginGovernanceStore) IsPluginAllowedForMailbox(_ context.Context, _ string, mailboxID int64) (bool, error) {
+	return !g.domainDenied[mailboxID], nil
 }
 
 func (g *stubPluginGovernanceStore) IsPluginVisibleToMailbox(_ context.Context, _ string, mailboxID int64) (bool, error) {
@@ -627,6 +647,13 @@ func (g *stubPluginGovernanceStore) IsPluginVisibleToMailbox(_ context.Context, 
 }
 
 func (g *stubPluginGovernanceStore) GetMailboxPluginGrant(_ context.Context, _ string, mailboxID int64) (plugin.MailboxPluginGrant, bool, error) {
+	if g.autoGrant {
+		return plugin.MailboxPluginGrant{
+			MailboxID:        mailboxID,
+			AddedToWorkspace: true,
+			GrantedScopes:    []string{"mail:read", "mail:write", "mail:send"},
+		}, true, nil
+	}
 	if g.grants == nil {
 		return plugin.MailboxPluginGrant{}, false, nil
 	}

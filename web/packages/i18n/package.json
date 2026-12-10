@@ -1,0 +1,32 @@
+{
+  "name": "@urmail/i18n",
+  "version": "0.1.0",
+  "private": false,
+  "description": "Translation helpers for urMail extensions (text domains and locale provider).",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "*.ts",
+    "*.tsx",
+    "!*.test.*"
+  ],
+  "peerDependencies": {
+    "i18next": "^26.0.0",
+    "react": "^19.0.0",
+    "react-i18next": "^15.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bushixiucai/urmail.git",
+    "directory": "web/packages/i18n"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

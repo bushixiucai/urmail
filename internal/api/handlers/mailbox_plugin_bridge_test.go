@@ -304,6 +304,9 @@ func TestMailboxPluginBridgeGovernanceEnforcement(t *testing.T) {
 				Manifest: plugin.Manifest{
 					Name:            "AI Assistant",
 					DelegatedScopes: []string{"mail:read"},
+					// The core hard-codes no plugin RPC names: pre-consent endpoints
+					// are opted into through the manifest.
+					UserSettingsSchema: json.RawMessage(`{"type":"object","x-status-endpoint":"/status","x-consent-bootstrap":[{"method":"GET","path":"/consent"},{"method":"GET","path":"/target"},{"method":"GET","path":"/models"},{"method":"POST","path":"/consent"}]}`),
 				},
 			},
 			"hidden-ext": {

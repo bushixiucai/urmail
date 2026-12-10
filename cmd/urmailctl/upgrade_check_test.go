@@ -35,10 +35,11 @@ func TestUpgradeCheckCLI(t *testing.T) {
 				Version: "1.0.0",
 				Status:  plugin.StatusRunning,
 				Manifest: plugin.Manifest{
-					SchemaVersion: 3,
+					SchemaVersion: 4,
 					ID:            "ok-plugin",
 					Version:       "1.0.0",
 					Compatibility: &plugin.CompatibilityManifest{
+						CoreSDK:       "^2.0.0",
 						HostABI:       ">=2.0.0 <3.0.0",
 						HostAPI:       ">=1.0.0 <2.0.0",
 						UrmailVersion: ">=1.0.0 <3.0.0",
@@ -50,10 +51,11 @@ func TestUpgradeCheckCLI(t *testing.T) {
 				Version: "1.0.0",
 				Status:  plugin.StatusRunning,
 				Manifest: plugin.Manifest{
-					SchemaVersion: 3,
+					SchemaVersion: 4,
 					ID:            "old-plugin",
 					Version:       "1.0.0",
 					Compatibility: &plugin.CompatibilityManifest{
+						CoreSDK:       "^2.0.0",
 						HostABI:       ">=2.0.0 <3.0.0",
 						HostAPI:       ">=1.0.0 <2.0.0",
 						UrmailVersion: ">=1.0.0 <2.0.0",
@@ -67,10 +69,11 @@ func TestUpgradeCheckCLI(t *testing.T) {
 					PluginID: "old-plugin",
 					Version:  "2.0.0",
 					Manifest: plugin.Manifest{
-						SchemaVersion: 3,
+						SchemaVersion: 4,
 						ID:            "old-plugin",
 						Version:       "2.0.0",
 						Compatibility: &plugin.CompatibilityManifest{
+							CoreSDK:       "^2.0.0",
 							HostABI:       ">=2.0.0 <3.0.0",
 							HostAPI:       ">=1.0.0 <2.0.0",
 							UrmailVersion: ">=1.0.0 <3.0.0",

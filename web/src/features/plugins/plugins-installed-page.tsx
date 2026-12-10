@@ -41,6 +41,10 @@ import {
 } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
+import {
+  isStepUpCancelled,
+  useStepUpRetry,
+} from "@/features/openplatform/use-step-up-retry";
 import { resolveLocalizedExtensionMeta } from "@/lib/extension-meta";
 import { cn } from "@/lib/utils";
 import {
@@ -59,6 +63,13 @@ import {
   upgradePluginFromCatalog,
 } from "./api";
 import { ExtensionInstallDialog } from "./extension-install-dialog";
+import {
+  isReapprovalRequiredError,
+  ReapprovalDialog,
+  SuperAdminHint,
+  usePluginLifecycleErrorMessage,
+  usePluginSuperAdmin,
+} from "./plugin-lifecycle";
 import {
   getActionButtonVariant,
   getHighRiskScopes,
@@ -86,7 +97,6 @@ type StepUpAction =
   | { kind: "enable"; plugin: ExtendedPluginRecord }
   | { kind: "uninstall"; plugin: ExtendedPluginRecord; purgeData: boolean }
   | { kind: "ack_safe_mode"; stage: string }
-  | { kind: "restore_reapproval"; plugin: ExtendedPluginRecord }
   | { kind: "upgrade"; plugin: ExtendedPluginRecord }
   | { kind: "batch_enable"; plugins: ExtendedPluginRecord[] }
   | { kind: "upgrade_all"; updates: CatalogUpdateRecord[] };
@@ -101,6 +111,10 @@ export function PluginsInstalledPage() {
 
   const auth = useOptionalAuth();
   const canWritePlugins = auth ? auth.hasPermission("plugins:write") : true;
+  // enable / approve / uninstall / auto-update / restore are super-admin-only.
+  const isSuperAdmin = usePluginSuperAdmin();
+  const lifecycleErrorMessage = usePluginLifecycleErrorMessage();
+  const { withStepUp, stepUpDialog } = useStepUpRetry();
 
   const [plugins, setPlugins] = useState<ExtendedPluginRecord[]>([]);
   const [devMode, setDevMode] = useState(false);
@@ -139,6 +153,8 @@ export function PluginsInstalledPage() {
   const [restoringPluginId, setRestoringPluginId] = useState<string | null>(
     null,
   );
+  const [reapprovalPlugin, setReapprovalPlugin] =
+    useState<ExtendedPluginRecord | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -301,11 +317,14 @@ export function PluginsInstalledPage() {
     const pid = getPluginId(plugin);
     setTogglingAutoUpdateId(pid);
     try {
-      await setPluginAutoUpdate(pid, next);
+      await withStepUp((stepUpToken) =>
+        setPluginAutoUpdate(pid, next, stepUpToken),
+      );
       toast.success(t("page.open_platform.plugins.auto_update_saved"));
       await refreshAfterMutation();
     } catch (err: unknown) {
-      toast.error(errorMessage(err));
+      // Dismissing the Step-Up dialog is "never mind": nothing was changed.
+      if (!isStepUpCancelled(err)) toast.error(lifecycleErrorMessage(err));
     } finally {
       setTogglingAutoUpdateId(null);
     }
@@ -349,22 +368,39 @@ export function PluginsInstalledPage() {
     setStepUpAction({ kind: "upgrade", plugin });
   };
 
-  const handleRestore = async (plugin: ExtendedPluginRecord) => {
-    if (plugin.permission_diff) {
-      setStepUpAction({ kind: "restore_reapproval", plugin });
-      return;
-    }
+  const runRestore = async (
+    plugin: ExtendedPluginRecord,
+    approveExpanded: boolean,
+  ) => {
     const pid = getPluginId(plugin);
     setRestoringPluginId(pid);
     try {
-      await restorePlugin(pid);
+      // Step-Up is only demanded for some plugins (re-approval, staged
+      // upgrade, UI surface): let the backend decide and retry once.
+      await withStepUp((stepUpToken) =>
+        restorePlugin(pid, { approveExpanded, stepUpToken }),
+      );
       toast.success(t("page.open_platform.plugins.restore_succeeded"));
       await refreshAfterMutation();
     } catch (err: unknown) {
-      toast.error(errorMessage(err));
+      if (isStepUpCancelled(err)) return;
+      if (!approveExpanded && isReapprovalRequiredError(err)) {
+        // The plugin asks for expanded permissions: make the admin confirm.
+        setReapprovalPlugin(plugin);
+        return;
+      }
+      toast.error(lifecycleErrorMessage(err));
     } finally {
       setRestoringPluginId(null);
     }
+  };
+
+  const handleRestore = async (plugin: ExtendedPluginRecord) => {
+    if (plugin.permission_diff || plugin.status === "pending_reapproval") {
+      setReapprovalPlugin(plugin);
+      return;
+    }
+    await runRestore(plugin, false);
   };
 
   const selectedPlugins = useMemo(
@@ -454,6 +490,8 @@ export function PluginsInstalledPage() {
     if (!stepUpAction) return;
     const action = stepUpAction;
     setStepUpAction(null);
+    // A non-super admin gets 403 FORBIDDEN from every action here.
+    const errorMessage = lifecycleErrorMessage;
 
     if (action.kind === "enable") {
       try {
@@ -582,18 +620,6 @@ export function PluginsInstalledPage() {
         await refreshAfterMutation();
       } catch (err: unknown) {
         toast.error(errorMessage(err));
-      }
-    } else if (action.kind === "restore_reapproval") {
-      const pid = getPluginId(action.plugin);
-      setRestoringPluginId(pid);
-      try {
-        await restorePlugin(pid, { approveExpanded: true, stepUpToken });
-        toast.success(t("page.open_platform.plugins.restore_succeeded"));
-        await refreshAfterMutation();
-      } catch (err: unknown) {
-        toast.error(errorMessage(err));
-      } finally {
-        setRestoringPluginId(null);
       }
     } else if (action.kind === "upgrade") {
       const pid = getPluginId(action.plugin);
@@ -868,32 +894,36 @@ export function PluginsInstalledPage() {
                 })}
               </span>
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="default"
-                  disabled={batchOperating}
-                  onClick={() => {
-                    const toEnable = selectedPlugins.filter((p) => !p.enabled);
-                    if (toEnable.length === 0) {
-                      toast(
-                        t("page.plugins.batch_none_disabled", {
-                          defaultValue:
-                            "All selected plugins are already enabled.",
-                        }),
+                <SuperAdminHint allowed={isSuperAdmin}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="default"
+                    disabled={batchOperating || !isSuperAdmin}
+                    onClick={() => {
+                      const toEnable = selectedPlugins.filter(
+                        (p) => !p.enabled,
                       );
-                      return;
-                    }
-                    setStepUpAction({
-                      kind: "batch_enable",
-                      plugins: toEnable,
-                    });
-                  }}
-                >
-                  {t("page.plugins.batch_enable", {
-                    defaultValue: "Batch Enable",
-                  })}
-                </Button>
+                      if (toEnable.length === 0) {
+                        toast(
+                          t("page.plugins.batch_none_disabled", {
+                            defaultValue:
+                              "All selected plugins are already enabled.",
+                          }),
+                        );
+                        return;
+                      }
+                      setStepUpAction({
+                        kind: "batch_enable",
+                        plugins: toEnable,
+                      });
+                    }}
+                  >
+                    {t("page.plugins.batch_enable", {
+                      defaultValue: "Batch Enable",
+                    })}
+                  </Button>
+                </SuperAdminHint>
                 <Button
                   type="button"
                   size="sm"
@@ -1069,49 +1099,60 @@ export function PluginsInstalledPage() {
                             </span>
                             {plugin.was_enabled_before_incompat &&
                               canWritePlugins && (
-                                <button
-                                  type="button"
-                                  disabled={isRestoring}
-                                  onClick={() => void handleRestore(plugin)}
-                                  className="inline-flex items-center gap-1 font-medium underline cursor-pointer disabled:opacity-50"
-                                >
-                                  <RotateCcw className="h-3 w-3" />
-                                  {t("page.plugins.restore", {
-                                    defaultValue: "Restore",
-                                  })}
-                                </button>
+                                <SuperAdminHint allowed={isSuperAdmin}>
+                                  <button
+                                    type="button"
+                                    disabled={isRestoring || !isSuperAdmin}
+                                    onClick={() => void handleRestore(plugin)}
+                                    className="inline-flex items-center gap-1 font-medium underline cursor-pointer disabled:opacity-50"
+                                  >
+                                    <RotateCcw className="h-3 w-3" />
+                                    {t("page.plugins.restore", {
+                                      defaultValue: "Restore",
+                                    })}
+                                  </button>
+                                </SuperAdminHint>
                               )}
                           </div>
                         )}
 
                         {canWritePlugins && (
                           <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-muted-foreground">
-                            <button
-                              type="button"
-                              onClick={() => void handleToggleEnable(plugin)}
-                              className="hover:text-foreground hover:underline cursor-pointer"
+                            {/* Disabling stays a plain plugins:write action. */}
+                            <SuperAdminHint
+                              allowed={isSuperAdmin || Boolean(plugin.enabled)}
                             >
-                              {plugin.enabled
-                                ? t("page.plugins.action_disable", {
-                                    defaultValue: "Disable",
-                                  })
-                                : t("page.plugins.action_enable", {
-                                    defaultValue: "Enable",
-                                  })}
-                            </button>
+                              <button
+                                type="button"
+                                disabled={!isSuperAdmin && !plugin.enabled}
+                                onClick={() => void handleToggleEnable(plugin)}
+                                className="hover:text-foreground hover:underline cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {plugin.enabled
+                                  ? t("page.plugins.action_disable", {
+                                      defaultValue: "Disable",
+                                    })
+                                  : t("page.plugins.action_enable", {
+                                      defaultValue: "Enable",
+                                    })}
+                              </button>
+                            </SuperAdminHint>
                             <span aria-hidden="true">|</span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPurgeData(false);
-                                setUninstallTarget(plugin);
-                              }}
-                              className="text-destructive hover:underline cursor-pointer"
-                            >
-                              {t("page.plugins.action_delete", {
-                                defaultValue: "Delete",
-                              })}
-                            </button>
+                            <SuperAdminHint allowed={isSuperAdmin}>
+                              <button
+                                type="button"
+                                disabled={!isSuperAdmin}
+                                onClick={() => {
+                                  setPurgeData(false);
+                                  setUninstallTarget(plugin);
+                                }}
+                                className="text-destructive hover:underline cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {t("page.plugins.action_delete", {
+                                  defaultValue: "Delete",
+                                })}
+                              </button>
+                            </SuperAdminHint>
                           </div>
                         )}
                       </TableCell>
@@ -1125,18 +1166,22 @@ export function PluginsInstalledPage() {
                       </TableCell>
 
                       <TableCell className="py-3.5">
-                        <Switch
-                          checked={Boolean(plugin.auto_update)}
-                          disabled={
-                            !canWritePlugins || togglingAutoUpdateId === pid
-                          }
-                          aria-label={t(
-                            "page.open_platform.plugins.auto_update",
-                          )}
-                          onCheckedChange={(checked) =>
-                            void handleToggleAutoUpdate(plugin, checked)
-                          }
-                        />
+                        <SuperAdminHint allowed={isSuperAdmin}>
+                          <Switch
+                            checked={Boolean(plugin.auto_update)}
+                            disabled={
+                              !canWritePlugins ||
+                              !isSuperAdmin ||
+                              togglingAutoUpdateId === pid
+                            }
+                            aria-label={t(
+                              "page.open_platform.plugins.auto_update",
+                            )}
+                            onCheckedChange={(checked) =>
+                              void handleToggleAutoUpdate(plugin, checked)
+                            }
+                          />
+                        </SuperAdminHint>
                       </TableCell>
 
                       <TableCell className="py-3.5 text-right">
@@ -1374,6 +1419,17 @@ export function PluginsInstalledPage() {
         </DialogContent>
       </Dialog>
 
+      <ReapprovalDialog
+        plugin={reapprovalPlugin}
+        busy={restoringPluginId !== null}
+        onCancel={() => setReapprovalPlugin(null)}
+        onConfirm={(target) => {
+          // Close first: the Step-Up dialog must not stack on this one.
+          setReapprovalPlugin(null);
+          void runRestore(target, true);
+        }}
+      />
+
       <StepUpDialog
         open={Boolean(stepUpAction)}
         onOpenChange={(open) => {
@@ -1383,6 +1439,7 @@ export function PluginsInstalledPage() {
           void handleStepUpVerified(token);
         }}
       />
+      {stepUpDialog}
     </div>
   );
 }

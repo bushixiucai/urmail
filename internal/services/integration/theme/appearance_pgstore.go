@@ -152,16 +152,16 @@ func (s *PGStore) SaveAppearanceDraft(
 	if scope == ScopePlatform {
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO integration.appearance_settings (scope, domain_id, theme_id)
-			 VALUES ('platform', NULL, 'builtin-vellum')
-			 ON CONFLICT (scope) WHERE scope = 'platform' DO NOTHING`); err != nil {
+			 VALUES ('platform', NULL, $1)
+			 ON CONFLICT (scope) WHERE scope = 'platform' DO NOTHING`, BuiltinDefaultID); err != nil {
 			return AppearanceSettingsRecord{}, err
 		}
 	} else {
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO integration.appearance_settings (scope, domain_id, theme_id)
-			 VALUES ('domain', $1, 'builtin-vellum')
+			 VALUES ('domain', $1, $2)
 			 ON CONFLICT (scope, domain_id) WHERE scope = 'domain' AND domain_id IS NOT NULL DO NOTHING`,
-			*domainID); err != nil {
+			*domainID, BuiltinDefaultID); err != nil {
 			return AppearanceSettingsRecord{}, err
 		}
 	}
@@ -254,7 +254,7 @@ func (s *PGStore) PublishAppearance(ctx context.Context, scope string, domainID 
 		if _, err := tx.Exec(ctx,
 			`UPDATE integration.themes
 			 SET status = 'running', updated_at = now()
-			 WHERE id = $1`,
+			 WHERE id = $1 AND status = 'stopped'`,
 			rec.ThemeID); err != nil {
 			return AppearanceSettingsRecord{}, err
 		}

@@ -28,6 +28,7 @@ type GetTenantByIDRow struct {
 	CreatedAt   int64       `json:"created_at"`
 }
 
+// sqllint:ignore-tenant
 func (q *Queries) GetTenantByID(ctx context.Context, id int64) (GetTenantByIDRow, error) {
 	row := q.db.QueryRow(ctx, getTenantByID, id)
 	var i GetTenantByIDRow
@@ -66,6 +67,7 @@ type GetTenantBySlugRow struct {
 	CreatedAt   int64       `json:"created_at"`
 }
 
+// sqllint:ignore-tenant
 func (q *Queries) GetTenantBySlug(ctx context.Context, arg GetTenantBySlugParams) (GetTenantBySlugRow, error) {
 	row := q.db.QueryRow(ctx, getTenantBySlug, arg.BrandID, arg.Slug)
 	var i GetTenantBySlugRow
@@ -105,6 +107,7 @@ type UpdateTenantSettingsRow struct {
 	CreatedAt   int64       `json:"created_at"`
 }
 
+// sqllint:ignore-tenant
 func (q *Queries) UpdateTenantSettings(ctx context.Context, arg UpdateTenantSettingsParams) (UpdateTenantSettingsRow, error) {
 	row := q.db.QueryRow(ctx, updateTenantSettings, arg.ID, arg.Settings)
 	var i UpdateTenantSettingsRow
@@ -144,6 +147,7 @@ type UpdateTenantStatusRow struct {
 	CreatedAt   int64       `json:"created_at"`
 }
 
+// sqllint:ignore-tenant
 func (q *Queries) UpdateTenantStatus(ctx context.Context, arg UpdateTenantStatusParams) (UpdateTenantStatusRow, error) {
 	row := q.db.QueryRow(ctx, updateTenantStatus, arg.ID, arg.Status)
 	var i UpdateTenantStatusRow

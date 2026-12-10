@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 )
@@ -25,6 +26,14 @@ type CompatAutoUpdateHooks interface {
 	FindAndFetchCompatibleUpdate(ctx context.Context, pl PluginRecord, core contracts.CoreContracts) (archiveBytes []byte, newVersion string, found bool, err error)
 }
 
+// BootReconcileError records a failure confined to a single plugin (or to one
+// reconcile step) that did not stop the rest of the reconcile.
+type BootReconcileError struct {
+	PluginID string `json:"plugin_id,omitempty"`
+	Step     string `json:"step"`
+	Error    string `json:"error"`
+}
+
 // BootReconcileResult summarizes actions taken by ReconcileBootCompatibility.
 type BootReconcileResult struct {
 	CheckedCount   int      `json:"checked_count"`
@@ -32,6 +41,26 @@ type BootReconcileResult struct {
 	RestoredIDs    []string `json:"restored_ids,omitempty"`
 	AutoUpgraded   []string `json:"auto_upgraded,omitempty"`
 	SafeModeStages []string `json:"safe_mode_stages,omitempty"`
+	// QuarantinedIDs lists plugins whose stored row could not be decoded and that were
+	// parked as disabled_incompatible so the rest of the system ignores them.
+	QuarantinedIDs []string `json:"quarantined_ids,omitempty"`
+	// AutoUpgradeCandidates lists incompatible plugins with auto_update enabled. They are
+	// upgraded out of band by AutoUpgradeIncompatible (network access must never block boot).
+	AutoUpgradeCandidates []string `json:"auto_upgrade_candidates,omitempty"`
+	// Errors collects per-plugin failures that were tolerated.
+	Errors []BootReconcileError `json:"errors,omitempty"`
+}
+
+// TolerantPluginLister is an optional Store extension that lists plugins while skipping
+// (and reporting) rows that cannot be decoded.
+type TolerantPluginLister interface {
+	ListPluginsTolerant(ctx context.Context) ([]PluginRecord, []CorruptPluginRow, error)
+}
+
+// CorruptPluginQuarantiner is an optional Store extension that parks an undecodable
+// plugin row as disabled so nothing depends on it.
+type CorruptPluginQuarantiner interface {
+	QuarantineCorruptPlugin(ctx context.Context, pluginID, reason string) (bool, error)
 }
 
 // ReconcileBootCompatibility implements Check 2:
@@ -43,6 +72,11 @@ type BootReconcileResult struct {
 //     disabled_incompatible with was_enabled_before_incompat=true; if compatible
 //     and no permission expansion occurred vs approved permissions, auto-restores them
 //     and clears unused hook_stage_safe_mode entries.
+//
+// The reconcile is fault tolerant: a failure (or panic) while handling one plugin is
+// recorded in BootReconcileResult.Errors and the remaining plugins are still processed.
+// It never touches the network; auto-upgrades are deferred to AutoUpgradeIncompatible.
+// A non-nil error is returned only when the plugin list itself cannot be read.
 func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts.CoreContracts, hooks CompatReconcileHooks) (BootReconcileResult, error) {
 	if s == nil || s.store == nil {
 		return BootReconcileResult{}, ErrNilStore
@@ -52,145 +86,46 @@ func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts
 		return BootReconcileResult{}, err
 	}
 
-	plugins, err := s.store.ListPlugins(ctx)
+	var res BootReconcileResult
+	plugins, corrupt, err := s.listPluginsTolerant(ctx)
 	if err != nil {
 		return BootReconcileResult{}, err
 	}
-
-	var res BootReconcileResult
 	res.CheckedCount = len(plugins)
 	var changedIDs []string
-	safeModeStageSet := make(map[string]struct{})
-
-	for _, p := range plugins {
-		report := evaluateManifestCompat(core, p.Manifest)
-
-		if p.Enabled && !report.Compatible {
-			repCopy := report
-			if _, err := cs.SetPluginCompatState(ctx, p.ID, CompatStateUpdate{
-				Status:                    StatusDisabledIncompatible,
-				Enabled:                   false,
-				IncompatibleReason:        &repCopy,
-				CheckedCoreVersion:        core.UrmailVersion,
-				WasEnabledBeforeIncompat:  true,
-				SyncSubscriptionsAndHooks: true,
-			}); err != nil {
-				return res, err
+	for _, c := range corrupt {
+		res.Errors = append(res.Errors, BootReconcileError{PluginID: c.PluginID, Step: "decode", Error: errString(c.Err)})
+		if q, ok := s.store.(CorruptPluginQuarantiner); ok && c.PluginID != "" {
+			moved, qErr := q.QuarantineCorruptPlugin(ctx, c.PluginID, "corrupt_record: "+errString(c.Err))
+			if qErr != nil {
+				res.Errors = append(res.Errors, BootReconcileError{PluginID: c.PluginID, Step: "quarantine", Error: qErr.Error()})
+				continue
 			}
-
-			if p.AutoUpdate && hooks != nil {
-				if auHooks, ok := hooks.(CompatAutoUpdateHooks); ok {
-					archiveBytes, newVersion, found, fetchErr := auHooks.FindAndFetchCompatibleUpdate(ctx, p, core)
-					if fetchErr == nil && found && len(archiveBytes) > 0 {
-						if _, instErr := s.installPackageWithCore(ctx, archiveBytes, InstallPackageOptions{AllowUnsigned: false}, core); instErr == nil {
-							if updated, getErr := s.store.GetPlugin(ctx, p.ID); getErr == nil {
-								switch updated.Status {
-								case StatusReadyToRestore:
-									if _, restErr := s.restorePluginWithCore(ctx, p.ID, false, nil, nil, nil, core); restErr == nil {
-										res.AutoUpgraded = append(res.AutoUpgraded, p.ID)
-										changedIDs = append(changedIDs, p.ID)
-										_ = hooks.ResolveAlert(ctx, "plugin_incompatible:"+p.ID)
-										_ = hooks.WriteAuditLog(ctx, "plugin.auto_upgraded", p.ID, map[string]any{
-											"from_version": p.Version,
-											"to_version":   newVersion,
-											"core_version": core.UrmailVersion,
-										})
-										continue
-									}
-								case StatusPendingReapproval:
-									changedIDs = append(changedIDs, p.ID)
-									_ = hooks.UpsertAlert(ctx, "plugin_pending_reapproval:"+p.ID, "warning",
-										fmt.Sprintf("Plugin %s (%s -> %s) requires re-approval after auto-upgrade due to expanded permissions", p.ID, p.Version, newVersion),
-										map[string]any{"plugin_id": p.ID, "from_version": p.Version, "to_version": newVersion, "core_version": core.UrmailVersion},
-									)
-									_ = hooks.WriteAuditLog(ctx, "plugin.auto_upgrade_pending_reapproval", p.ID, map[string]any{
-										"from_version": p.Version,
-										"to_version":   newVersion,
-										"core_version": core.UrmailVersion,
-									})
-									continue
-								}
-							}
-						}
-					}
-				}
+			if moved {
+				changedIDs = append(changedIDs, c.PluginID)
 			}
-
-			res.DisabledIDs = append(res.DisabledIDs, p.ID)
-			changedIDs = append(changedIDs, p.ID)
-
-			for _, h := range p.ApprovedHooks {
-				if h.SecurityCritical && h.FailPolicy == FailPolicyClosed {
-					reasonBytes, _ := json.Marshal(map[string]any{
-						"plugin_id":        p.ID,
-						"plugin_version":   p.Version,
-						"core_version":     core.UrmailVersion,
-						"failed_contracts": report.FailedContracts,
-					})
-					if err := cs.UpsertHookStageSafeMode(ctx, h.Stage, reasonBytes); err != nil {
-						return res, err
-					}
-					if _, seen := safeModeStageSet[h.Stage]; !seen {
-						safeModeStageSet[h.Stage] = struct{}{}
-						res.SafeModeStages = append(res.SafeModeStages, h.Stage)
-					}
-					if hooks != nil {
-						_ = hooks.UpsertAlert(ctx, "hook_stage_safe_mode:"+h.Stage, "critical",
-							fmt.Sprintf("Hook stage %s entered safe mode after %s was disabled", h.Stage, p.ID),
-							map[string]any{"stage": h.Stage, "plugin_id": p.ID, "core_version": core.UrmailVersion},
-						)
-					}
-				}
-			}
-
-			if hooks != nil {
-				_ = hooks.UpsertAlert(ctx, "plugin_incompatible:"+p.ID, "warning",
-					fmt.Sprintf("Plugin %s (%s) disabled: incompatible with core %s", p.ID, p.Version, core.UrmailVersion),
-					report,
-				)
-				_ = hooks.WriteAuditLog(ctx, "plugin.auto_disabled_incompatible", p.ID, map[string]any{
-					"version":          p.Version,
-					"core_version":     core.UrmailVersion,
-					"failed_contracts": report.FailedContracts,
-				})
-			}
-			continue
-		}
-
-		if p.Status == StatusDisabledIncompatible && p.WasEnabledBeforeIncompat && report.Compatible {
-			diff := contracts.ComputePermissionDiff(ApprovedPermissionSnapshot(p), p.Manifest.PermissionSnapshot())
-			if !diff.HasExpansion() {
-				if _, err := cs.SetPluginCompatState(ctx, p.ID, CompatStateUpdate{
-					Status:                    StatusRunning,
-					Enabled:                   true,
-					IncompatibleReason:        nil,
-					CheckedCoreVersion:        core.UrmailVersion,
-					WasEnabledBeforeIncompat:  false,
-					SyncSubscriptionsAndHooks: true,
-				}); err != nil {
-					return res, err
-				}
-				res.RestoredIDs = append(res.RestoredIDs, p.ID)
-				changedIDs = append(changedIDs, p.ID)
-
-				if hooks != nil {
-					_ = hooks.ResolveAlert(ctx, "plugin_incompatible:"+p.ID)
-					_ = hooks.WriteAuditLog(ctx, "plugin.auto_restored_compatible", p.ID, map[string]any{
-						"version":      p.Version,
-						"core_version": core.UrmailVersion,
-					})
-				}
-			}
+			res.QuarantinedIDs = append(res.QuarantinedIDs, c.PluginID)
 		}
 	}
 
-	if err := clearUnusedSafeModes(ctx, s.store, cs, hooks); err != nil {
-		return res, err
+	safeModeStageSet := make(map[string]struct{})
+	for _, p := range plugins {
+		pluginErr := s.runIsolated(func() error {
+			return s.reconcileOnePlugin(ctx, cs, core, hooks, p, &res, &changedIDs, safeModeStageSet)
+		})
+		if pluginErr != nil {
+			res.Errors = append(res.Errors, BootReconcileError{PluginID: p.ID, Step: "reconcile", Error: pluginErr.Error()})
+		}
+	}
+
+	if err := s.runIsolated(func() error { return clearUnusedSafeModes(ctx, s.store, cs, hooks) }); err != nil {
+		res.Errors = append(res.Errors, BootReconcileError{Step: "clear_safe_modes", Error: err.Error()})
 	}
 
 	// Backfill per-plugin OAuth client_credentials for any enabled plugin missing
 	// oauth_client_id or oauth_client_secret_encrypted.
-	if refreshed, listErr := s.store.ListPlugins(ctx); listErr == nil {
+	refreshed, _, listErr := s.listPluginsTolerant(ctx)
+	if listErr == nil {
 		for _, p := range refreshed {
 			if !p.Enabled {
 				continue
@@ -204,10 +139,18 @@ func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts
 				scopes = append(scopes, p.Manifest.Scopes...)
 				scopes = append(scopes, p.Manifest.DelegatedScopes...)
 			}
-			if _, minted, bindErr := s.ensureOAuthCredentials(ctx, p, scopes); bindErr == nil && minted {
-				if !slices.Contains(changedIDs, p.ID) {
-					changedIDs = append(changedIDs, p.ID)
-				}
+			var minted bool
+			bindErr := s.runIsolated(func() error {
+				var e error
+				_, minted, e = s.ensureOAuthCredentials(ctx, p, scopes)
+				return e
+			})
+			if bindErr != nil {
+				res.Errors = append(res.Errors, BootReconcileError{PluginID: p.ID, Step: "oauth_backfill", Error: bindErr.Error()})
+				continue
+			}
+			if minted && !slices.Contains(changedIDs, p.ID) {
+				changedIDs = append(changedIDs, p.ID)
 			}
 		}
 	}
@@ -216,11 +159,227 @@ func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts
 	slices.Sort(res.RestoredIDs)
 	slices.Sort(res.AutoUpgraded)
 	slices.Sort(res.SafeModeStages)
+	slices.Sort(res.QuarantinedIDs)
+	slices.Sort(res.AutoUpgradeCandidates)
 
 	if len(changedIDs) > 0 && hooks != nil {
-		_ = hooks.OnPluginsChanged(ctx, changedIDs)
+		_ = s.runIsolated(func() error { return hooks.OnPluginsChanged(ctx, changedIDs) })
 	}
 	return res, nil
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// runIsolated runs fn and converts a panic into an error so one misbehaving plugin
+// (or hook callback) cannot abort the whole reconcile.
+func (s *Service) runIsolated(fn func() error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("plugin: panic during reconcile: %v", r)
+		}
+	}()
+	return fn()
+}
+
+// listPluginsTolerant lists plugins, skipping undecodable rows when the store supports it.
+func (s *Service) listPluginsTolerant(ctx context.Context) ([]PluginRecord, []CorruptPluginRow, error) {
+	return listPluginsTolerant(ctx, s.store)
+}
+
+// listPluginsTolerant lists plugins through store, skipping (and reporting) rows that
+// cannot be decoded when the store supports it.
+func listPluginsTolerant(ctx context.Context, store Store) ([]PluginRecord, []CorruptPluginRow, error) {
+	if tl, ok := store.(TolerantPluginLister); ok {
+		return tl.ListPluginsTolerant(ctx)
+	}
+	plugins, err := store.ListPlugins(ctx)
+	return plugins, nil, err
+}
+
+func (s *Service) reconcileOnePlugin(ctx context.Context, cs CompatStore, core contracts.CoreContracts, hooks CompatReconcileHooks, p PluginRecord, res *BootReconcileResult, changedIDs *[]string, safeModeStageSet map[string]struct{}) error {
+	report := evaluateManifestCompat(core, p.Manifest)
+
+	if p.Enabled && !report.Compatible {
+		repCopy := report
+		if _, err := cs.SetPluginCompatState(ctx, p.ID, CompatStateUpdate{
+			Status:                    StatusDisabledIncompatible,
+			Enabled:                   false,
+			IncompatibleReason:        &repCopy,
+			CheckedCoreVersion:        core.UrmailVersion,
+			WasEnabledBeforeIncompat:  true,
+			SyncSubscriptionsAndHooks: true,
+		}); err != nil {
+			return err
+		}
+
+		res.DisabledIDs = append(res.DisabledIDs, p.ID)
+		*changedIDs = append(*changedIDs, p.ID)
+		if p.AutoUpdate {
+			res.AutoUpgradeCandidates = append(res.AutoUpgradeCandidates, p.ID)
+		}
+
+		var firstErr error
+		for _, h := range p.ApprovedHooks {
+			if h.SecurityCritical && h.FailPolicy == FailPolicyClosed {
+				reasonBytes, _ := json.Marshal(map[string]any{
+					"plugin_id":        p.ID,
+					"plugin_version":   p.Version,
+					"core_version":     core.UrmailVersion,
+					"failed_contracts": report.FailedContracts,
+				})
+				if err := cs.UpsertHookStageSafeMode(ctx, h.Stage, reasonBytes); err != nil {
+					if firstErr == nil {
+						firstErr = err
+					}
+					continue
+				}
+				if _, seen := safeModeStageSet[h.Stage]; !seen {
+					safeModeStageSet[h.Stage] = struct{}{}
+					res.SafeModeStages = append(res.SafeModeStages, h.Stage)
+				}
+				if hooks != nil {
+					_ = hooks.UpsertAlert(ctx, "hook_stage_safe_mode:"+h.Stage, "critical",
+						fmt.Sprintf("Hook stage %s entered safe mode after %s was disabled", h.Stage, p.ID),
+						map[string]any{"stage": h.Stage, "plugin_id": p.ID, "core_version": core.UrmailVersion},
+					)
+				}
+			}
+		}
+
+		if hooks != nil {
+			_ = hooks.UpsertAlert(ctx, "plugin_incompatible:"+p.ID, "warning",
+				fmt.Sprintf("Plugin %s (%s) disabled: incompatible with core %s", p.ID, p.Version, core.UrmailVersion),
+				report,
+			)
+			_ = hooks.WriteAuditLog(ctx, "plugin.auto_disabled_incompatible", p.ID, map[string]any{
+				"version":          p.Version,
+				"core_version":     core.UrmailVersion,
+				"failed_contracts": report.FailedContracts,
+			})
+		}
+		return firstErr
+	}
+
+	if p.Status == StatusDisabledIncompatible && p.WasEnabledBeforeIncompat && report.Compatible {
+		diff := contracts.ComputePermissionDiff(ApprovedPermissionSnapshot(p), p.Manifest.PermissionSnapshot())
+		if !diff.HasExpansion() {
+			if _, err := cs.SetPluginCompatState(ctx, p.ID, CompatStateUpdate{
+				Status:                    StatusRunning,
+				Enabled:                   true,
+				IncompatibleReason:        nil,
+				CheckedCoreVersion:        core.UrmailVersion,
+				WasEnabledBeforeIncompat:  false,
+				SyncSubscriptionsAndHooks: true,
+			}); err != nil {
+				return err
+			}
+			res.RestoredIDs = append(res.RestoredIDs, p.ID)
+			*changedIDs = append(*changedIDs, p.ID)
+
+			if hooks != nil {
+				_ = hooks.ResolveAlert(ctx, "plugin_incompatible:"+p.ID)
+				_ = hooks.WriteAuditLog(ctx, "plugin.auto_restored_compatible", p.ID, map[string]any{
+					"version":      p.Version,
+					"core_version": core.UrmailVersion,
+				})
+			}
+		}
+	}
+	return nil
+}
+
+// AutoUpgradeIncompatible tries to replace the given incompatible plugins (typically
+// BootReconcileResult.AutoUpgradeCandidates) with a compatible catalog release (D-E14).
+// It may use the network through hooks (CompatAutoUpdateHooks) and is therefore meant to
+// run in the background, never on the startup critical path. Each plugin is handled in
+// isolation with its own timeout; failures are collected in the result.
+func (s *Service) AutoUpgradeIncompatible(ctx context.Context, core contracts.CoreContracts, hooks CompatReconcileHooks, pluginIDs []string, perPluginTimeout time.Duration) BootReconcileResult {
+	var res BootReconcileResult
+	if s == nil || s.store == nil || hooks == nil {
+		return res
+	}
+	auHooks, ok := hooks.(CompatAutoUpdateHooks)
+	if !ok {
+		return res
+	}
+	if perPluginTimeout <= 0 {
+		perPluginTimeout = 30 * time.Second
+	}
+	var changedIDs []string
+	for _, id := range pluginIDs {
+		if ctx.Err() != nil {
+			res.Errors = append(res.Errors, BootReconcileError{PluginID: id, Step: "auto_upgrade", Error: ctx.Err().Error()})
+			break
+		}
+		pluginCtx, cancel := context.WithTimeout(ctx, perPluginTimeout)
+		err := s.runIsolated(func() error {
+			return s.autoUpgradeOne(pluginCtx, core, hooks, auHooks, id, &res, &changedIDs)
+		})
+		cancel()
+		if err != nil {
+			res.Errors = append(res.Errors, BootReconcileError{PluginID: id, Step: "auto_upgrade", Error: err.Error()})
+		}
+	}
+	slices.Sort(res.AutoUpgraded)
+	if len(changedIDs) > 0 {
+		_ = s.runIsolated(func() error { return hooks.OnPluginsChanged(ctx, changedIDs) })
+	}
+	return res
+}
+
+func (s *Service) autoUpgradeOne(ctx context.Context, core contracts.CoreContracts, hooks CompatReconcileHooks, auHooks CompatAutoUpdateHooks, id string, res *BootReconcileResult, changedIDs *[]string) error {
+	p, err := s.store.GetPlugin(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !p.AutoUpdate || p.Status != StatusDisabledIncompatible || !p.WasEnabledBeforeIncompat {
+		return nil
+	}
+	archiveBytes, newVersion, found, fetchErr := auHooks.FindAndFetchCompatibleUpdate(ctx, p, core)
+	if fetchErr != nil {
+		return fetchErr
+	}
+	if !found || len(archiveBytes) == 0 {
+		return nil
+	}
+	if _, err := s.installPackageWithCore(ctx, archiveBytes, InstallPackageOptions{AllowUnsigned: false}, core); err != nil {
+		return err
+	}
+	updated, err := s.store.GetPlugin(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	switch updated.Status {
+	case StatusReadyToRestore:
+		if _, err := s.restorePluginWithCore(ctx, p.ID, false, nil, nil, nil, core); err != nil {
+			return err
+		}
+		res.AutoUpgraded = append(res.AutoUpgraded, p.ID)
+		*changedIDs = append(*changedIDs, p.ID)
+		_ = hooks.ResolveAlert(ctx, "plugin_incompatible:"+p.ID)
+		_ = hooks.WriteAuditLog(ctx, "plugin.auto_upgraded", p.ID, map[string]any{
+			"from_version": p.Version,
+			"to_version":   newVersion,
+			"core_version": core.UrmailVersion,
+		})
+	case StatusPendingReapproval:
+		*changedIDs = append(*changedIDs, p.ID)
+		_ = hooks.UpsertAlert(ctx, "plugin_pending_reapproval:"+p.ID, "warning",
+			fmt.Sprintf("Plugin %s (%s -> %s) requires re-approval after auto-upgrade due to expanded permissions", p.ID, p.Version, newVersion),
+			map[string]any{"plugin_id": p.ID, "from_version": p.Version, "to_version": newVersion, "core_version": core.UrmailVersion},
+		)
+		_ = hooks.WriteAuditLog(ctx, "plugin.auto_upgrade_pending_reapproval", p.ID, map[string]any{
+			"from_version": p.Version,
+			"to_version":   newVersion,
+			"core_version": core.UrmailVersion,
+		})
+	}
+	return nil
 }
 
 // RestorePlugin restores a plugin from disabled_incompatible, ready_to_restore, or
@@ -247,12 +406,22 @@ func (s *Service) restorePluginWithCore(ctx context.Context, pluginID string, ap
 		return PluginRecord{}, err
 	}
 
+	if err := s.ensurePublisherNotRevoked(ctx, vs, p.Publisher); err != nil {
+		return PluginRecord{}, err
+	}
+
 	targetManifest := p.Manifest
-	hasStagedVersion := p.Version != "" && p.Version != p.ActiveVersion
+	stagedVersion := p.stagedVersionOf()
+	hasStagedVersion := stagedVersion != ""
 	if hasStagedVersion {
-		if stagedPkg, pkgErr := vs.GetPackage(ctx, pluginID, p.Version); pkgErr == nil {
-			targetManifest = stagedPkg.Manifest
+		stagedPkg, pkgErr := vs.GetPackage(ctx, pluginID, stagedVersion)
+		if pkgErr != nil {
+			return PluginRecord{}, fmt.Errorf("plugin: staged version %s of %q: %w", stagedVersion, pluginID, pkgErr)
 		}
+		if err := s.ensurePublisherNotRevoked(ctx, vs, stagedPkg.Publisher); err != nil {
+			return PluginRecord{}, err
+		}
+		targetManifest = stagedPkg.Manifest
 	}
 
 	report := evaluateManifestCompat(core, targetManifest)
@@ -269,7 +438,7 @@ func (s *Service) restorePluginWithCore(ctx context.Context, pluginID string, ap
 	}
 
 	if hasStagedVersion {
-		promoted, rollErr := vs.RollbackPlugin(ctx, pluginID, p.Version)
+		promoted, rollErr := vs.RollbackPlugin(ctx, pluginID, stagedVersion)
 		if rollErr != nil {
 			return PluginRecord{}, rollErr
 		}
@@ -304,12 +473,25 @@ func (s *Service) restorePluginWithCore(ctx context.Context, pluginID string, ap
 		effHosts = slices.Clone(p.ApprovedHosts)
 	}
 
-	declaredHostCaps := p.Manifest.EffectiveHostCapabilities()
+	declaredHostCaps := slices.Clone(p.Manifest.HostCapabilities)
 	var effHostCaps []string
 	if len(approvedHostCaps) > 0 {
 		effHostCaps = intersectStringSlice(declaredHostCaps, approvedHostCaps)
 	} else {
 		effHostCaps = slices.Clone(declaredHostCaps)
+	}
+
+	// Hook approval is never widened implicitly: an explicit approveExpanded approves
+	// everything the (new) manifest declares, otherwise only hooks that still fit inside
+	// the previously approved set are re-activated.
+	var effHooks []HookManifest
+	var effBackendHooks []BackendHookManifest
+	if approveExpanded {
+		effHooks = slices.Clone(p.Manifest.Hooks)
+		effBackendHooks = slices.Clone(p.Manifest.BackendHooks)
+	} else {
+		effHooks = effectiveApprovedHooks(p.Manifest.Hooks, p.ApprovedHooks)
+		effBackendHooks = effectiveApprovedBackendHooks(p.Manifest.BackendHooks, p.ApprovedBackendHooks)
 	}
 
 	approved := true
@@ -323,8 +505,8 @@ func (s *Service) restorePluginWithCore(ctx context.Context, pluginID string, ap
 		ApprovedScopes:            effScopes,
 		ApprovedHosts:             effHosts,
 		ApprovedHostCapabilities:  effHostCaps,
-		ApprovedHooks:             slices.Clone(p.Manifest.Hooks),
-		ApprovedBackendHooks:      slices.Clone(p.Manifest.BackendHooks),
+		ApprovedHooks:             effHooks,
+		ApprovedBackendHooks:      effBackendHooks,
 		UpdateApprovedPermissions: true,
 		SyncSubscriptionsAndHooks: true,
 	})
@@ -410,21 +592,14 @@ func (s *Service) UpgradePreflightCheck(ctx context.Context, targetCore contract
 
 // ApprovedPermissionSnapshot returns the currently approved permission snapshot for p.
 func ApprovedPermissionSnapshot(p PluginRecord) contracts.PermissionSnapshot {
-	hostCaps := p.ApprovedHostCapabilities
-	if len(hostCaps) == 0 && p.ApprovedByOperator {
-		hostCaps = p.Manifest.EffectiveHostCapabilities()
-	}
-	routes := make([]string, 0, len(p.Manifest.Routes))
-	for _, r := range p.Manifest.Routes {
-		routes = append(routes, r.PathPrefix)
-	}
 	return contracts.PermissionSnapshot{
 		Scopes:           intersectStringSlice(p.Manifest.Scopes, p.ApprovedScopes),
 		DelegatedScopes:  intersectStringSlice(p.Manifest.DelegatedScopes, p.ApprovedScopes),
-		HostCapabilities: slices.Clone(hostCaps),
+		HostCapabilities: slices.Clone(p.ApprovedHostCapabilities),
 		AllowedHosts:     slices.Clone(p.ApprovedHosts),
-		Routes:           routes,
+		Routes:           routeSnapshotEntries(p.Manifest.Routes),
 		Hooks:            toHookCompatSpecs(p.ApprovedHooks),
+		BackendHooks:     toBackendHookSpecs(p.ApprovedBackendHooks),
 	}
 }
 
@@ -433,7 +608,9 @@ func clearUnusedSafeModes(ctx context.Context, store Store, cs CompatStore, hook
 	if err != nil || len(stages) == 0 {
 		return err
 	}
-	plugins, err := store.ListPlugins(ctx)
+	// A corrupt row must not abort the cleanup: it is skipped (it was quarantined as
+	// disabled by the boot reconcile and its hooks cannot be evaluated anyway).
+	plugins, _, err := listPluginsTolerant(ctx, store)
 	if err != nil {
 		return err
 	}

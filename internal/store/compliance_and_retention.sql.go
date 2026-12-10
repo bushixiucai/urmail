@@ -145,6 +145,7 @@ type GetRetentionPolicyAuthorityParams struct {
 	Column3 int64 `json:"column_3"`
 }
 
+// sqllint:ignore-tenant
 func (q *Queries) GetRetentionPolicyAuthority(ctx context.Context, arg GetRetentionPolicyAuthorityParams) (bool, error) {
 	row := q.db.QueryRow(ctx, getRetentionPolicyAuthority, arg.Column1, arg.Column2, arg.Column3)
 	var allowed bool

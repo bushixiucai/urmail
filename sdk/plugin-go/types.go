@@ -6,11 +6,17 @@ import "encoding/json"
 
 // HTTPRequest is passed as JSON to the plugin's handle_http export.
 type HTTPRequest struct {
-	Method  string            `json:"method"`
-	Path    string            `json:"path"`
-	Query   string            `json:"query,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
-	BodyB64 string            `json:"body_b64,omitempty"`
+	Method string `json:"method"`
+	// Path is relative to the plugin's public namespace (BasePath), e.g.
+	// "/webhook" for an external URL of "/_plugin/<id>/webhook".
+	Path string `json:"path"`
+	// BasePath is the external URL prefix of the plugin namespace
+	// ("/_plugin/<plugin_id>"). Plugins must prepend it when emitting absolute
+	// links.
+	BasePath string            `json:"base_path,omitempty"`
+	Query    string            `json:"query,omitempty"`
+	Headers  map[string]string `json:"headers,omitempty"`
+	BodyB64  string            `json:"body_b64,omitempty"`
 }
 
 // HTTPResponse is returned as JSON from the plugin's handle_http export.
@@ -291,6 +297,12 @@ type HookPipelineResponse struct {
 	ChallengeID      string      `json:"challenge_id,omitempty"`
 	ShortCircuitedBy string      `json:"short_circuited_by,omitempty"`
 	DegradedPlugins  []string    `json:"degraded_plugins,omitempty"`
+	// FailClosed is set by the plugin host on every successful pipeline response.
+	// It is true when the stage has at least one admin-approved security_critical
+	// fail-closed hook. The core caches the last known value per stage so it can
+	// choose between deferring (fail-closed) and allowing (fail-open) when the
+	// host itself is unreachable. Older hosts omit it.
+	FailClosed bool `json:"fail_closed,omitempty"`
 }
 
 // UpgradeRequest is passed as JSON to the plugin's on_upgrade export.

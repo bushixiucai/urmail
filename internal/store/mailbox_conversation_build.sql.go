@@ -422,6 +422,7 @@ const conversationLockMailbox = `-- name: ConversationLockMailbox :exec
 SELECT pg_advisory_xact_lock(hashtextextended('conversation-index:' || $1::bigint::text,0))
 `
 
+// sqllint:ignore-tenant
 func (q *Queries) ConversationLockMailbox(ctx context.Context, mailboxID int64) error {
 	_, err := q.db.Exec(ctx, conversationLockMailbox, mailboxID)
 	return err

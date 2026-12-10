@@ -31,7 +31,43 @@ function assertNonEmpty(value: string, label: string): void {
   }
 }
 
+/** Type guard / predicate deciding whether a filtered value is acceptable. */
+export type FilterValidator<T> = (value: unknown) => value is T;
+
+/**
+ * Returns `result` when `validate(result)` holds; otherwise warns and falls
+ * back to `initialValue`. A throwing validator counts as a failed validation.
+ */
+function acceptFilterResult<T>(
+  hookName: string,
+  initialValue: T,
+  result: T,
+  validate: FilterValidator<T>,
+): T {
+  let ok = false;
+  try {
+    ok = validate(result);
+  } catch {
+    ok = false;
+  }
+  if (ok) return result;
+  console.warn(
+    `[hooks] filter "${hookName}" returned an invalid value; falling back to the initial value`,
+  );
+  return initialValue;
+}
+
 const DEFAULT_ASYNC_HOOK_TIMEOUT_MS = 3000;
+
+/** Maximum nesting of synchronous applyFilters/doAction calls. */
+const MAX_HOOK_CALL_DEPTH = 24;
+/**
+ * Maximum number of subscriber flushes within one macrotask. Beyond this the
+ * delivery is deferred to a timer so a registration storm cannot starve the
+ * event loop with an endless microtask chain.
+ */
+const MAX_NOTIFY_FLUSHES_PER_TASK = 100;
+const STORM_DEFER_MS = 16;
 
 function isThenable(value: unknown): value is PromiseLike<unknown> {
   return (
@@ -75,6 +111,11 @@ export class HookRegistry {
   private readonly listeners = new Set<() => void>();
   private seq = 0;
   private version = 0;
+  private callDepth = 0;
+  private flushQueued = false;
+  private flushDeferred = false;
+  private flushStreak = 0;
+  private streakResetQueued = false;
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -87,15 +128,68 @@ export class HookRegistry {
     return this.version;
   };
 
+  /**
+   * Bumps the snapshot version synchronously (so `getVersion` is always
+   * current) and coalesces subscriber notifications of the same tick into a
+   * single microtask. A storm guard defers delivery when flushes keep
+   * re-triggering within the same macrotask.
+   */
   private notify(): void {
     this.version += 1;
-    for (const listener of this.listeners) {
+    if (this.flushQueued) return;
+    this.flushQueued = true;
+    queueMicrotask(this.flush);
+  }
+
+  private flush = (): void => {
+    this.flushQueued = false;
+    this.flushStreak += 1;
+    if (!this.streakResetQueued) {
+      this.streakResetQueued = true;
+      setTimeout(() => {
+        this.streakResetQueued = false;
+        this.flushStreak = 0;
+      }, 0);
+    }
+    if (this.flushStreak > MAX_NOTIFY_FLUSHES_PER_TASK) {
+      if (!this.flushDeferred) {
+        this.flushDeferred = true;
+        console.warn(
+          "[hooks] registration storm detected; deferring subscriber notifications",
+        );
+        setTimeout(() => {
+          this.flushDeferred = false;
+          this.deliver();
+        }, STORM_DEFER_MS);
+      }
+      return;
+    }
+    this.deliver();
+  };
+
+  private deliver(): void {
+    for (const listener of Array.from(this.listeners)) {
       try {
         listener();
       } catch (err) {
         console.warn("[hooks] subscriber notification failed:", err);
       }
     }
+  }
+
+  private enterCall(hookName: string): boolean {
+    if (this.callDepth >= MAX_HOOK_CALL_DEPTH) {
+      console.warn(
+        `[hooks] recursion depth limit (${MAX_HOOK_CALL_DEPTH}) reached at "${hookName}"; skipping`,
+      );
+      return false;
+    }
+    this.callDepth += 1;
+    return true;
+  }
+
+  private leaveCall(): void {
+    this.callDepth -= 1;
   }
 
   addFilter<T = unknown>(
@@ -190,38 +284,81 @@ export class HookRegistry {
       return initialValue;
     }
 
+    if (!this.enterCall(hookName)) {
+      return initialValue;
+    }
     let current = initialValue;
-    // Snapshot to remain deterministic if a callback mutates registrations.
-    for (const entry of [...list]) {
-      if (entry.isAsync) {
-        console.warn(
-          `[hooks] skipping async filter "${hookName}" from namespace "${entry.namespace}" during synchronous applyFilters`,
-        );
-        continue;
-      }
-      try {
-        const next = (entry.callback as FilterCallback<T>)(current, ...args);
-        if (isThenable(next)) {
-          Promise.resolve(next).catch((err) => {
-            console.warn(
-              `[hooks] async return from sync filter "${hookName}" in namespace "${entry.namespace}" rejected:`,
-              err,
-            );
-          });
+    try {
+      // Snapshot to remain deterministic if a callback mutates registrations.
+      for (const entry of [...list]) {
+        if (entry.isAsync) {
           console.warn(
-            `[hooks] sync filter "${hookName}" in namespace "${entry.namespace}" returned a Promise; ignoring`,
+            `[hooks] skipping async filter "${hookName}" from namespace "${entry.namespace}" during synchronous applyFilters`,
           );
           continue;
         }
-        current = next;
-      } catch (err) {
-        console.warn(
-          `[hooks] filter "${hookName}" failed in namespace "${entry.namespace}":`,
-          err,
-        );
+        try {
+          const next = (entry.callback as FilterCallback<T>)(current, ...args);
+          if (isThenable(next)) {
+            Promise.resolve(next).catch((err) => {
+              console.warn(
+                `[hooks] async return from sync filter "${hookName}" in namespace "${entry.namespace}" rejected:`,
+                err,
+              );
+            });
+            console.warn(
+              `[hooks] sync filter "${hookName}" in namespace "${entry.namespace}" returned a Promise; ignoring`,
+            );
+            continue;
+          }
+          current = next;
+        } catch (err) {
+          console.warn(
+            `[hooks] filter "${hookName}" failed in namespace "${entry.namespace}":`,
+            err,
+          );
+        }
       }
+    } finally {
+      this.leaveCall();
     }
     return current;
+  }
+
+  /**
+   * Like `applyFilters`, but the filtered result must satisfy `validate`.
+   * Extensions can return anything from a filter; callers that feed the value
+   * into rendering or data paths use this variant so a wrong-typed result
+   * (e.g. `null` instead of an array) falls back to `initialValue` with a
+   * `console.warn` instead of crashing the host.
+   */
+  applyFiltersChecked<T>(
+    hookName: string,
+    initialValue: T,
+    validate: FilterValidator<T>,
+    ...args: unknown[]
+  ): T {
+    return acceptFilterResult(
+      hookName,
+      initialValue,
+      this.applyFilters<T>(hookName, initialValue, ...args),
+      validate,
+    );
+  }
+
+  /** Async counterpart of {@link HookRegistry.applyFiltersChecked}. */
+  async applyFiltersAsyncChecked<T>(
+    hookName: string,
+    initialValue: T,
+    validate: FilterValidator<T>,
+    ...args: unknown[]
+  ): Promise<T> {
+    return acceptFilterResult(
+      hookName,
+      initialValue,
+      await this.applyFiltersAsync<T>(hookName, initialValue, ...args),
+      validate,
+    );
   }
 
   async applyFiltersAsync<T>(
@@ -338,32 +475,39 @@ export class HookRegistry {
       return;
     }
 
-    for (const entry of [...list]) {
-      if (entry.isAsync) {
-        console.warn(
-          `[hooks] skipping async action "${hookName}" from namespace "${entry.namespace}" during synchronous doAction`,
-        );
-        continue;
-      }
-      try {
-        const res = (entry.callback as ActionCallback)(...args);
-        if (isThenable(res)) {
-          Promise.resolve(res).catch((err) => {
-            console.warn(
-              `[hooks] async return from sync action "${hookName}" in namespace "${entry.namespace}" rejected:`,
-              err,
-            );
-          });
+    if (!this.enterCall(hookName)) {
+      return;
+    }
+    try {
+      for (const entry of [...list]) {
+        if (entry.isAsync) {
           console.warn(
-            `[hooks] sync action "${hookName}" in namespace "${entry.namespace}" returned a Promise`,
+            `[hooks] skipping async action "${hookName}" from namespace "${entry.namespace}" during synchronous doAction`,
+          );
+          continue;
+        }
+        try {
+          const res = (entry.callback as ActionCallback)(...args);
+          if (isThenable(res)) {
+            Promise.resolve(res).catch((err) => {
+              console.warn(
+                `[hooks] async return from sync action "${hookName}" in namespace "${entry.namespace}" rejected:`,
+                err,
+              );
+            });
+            console.warn(
+              `[hooks] sync action "${hookName}" in namespace "${entry.namespace}" returned a Promise`,
+            );
+          }
+        } catch (err) {
+          console.warn(
+            `[hooks] action "${hookName}" failed in namespace "${entry.namespace}":`,
+            err,
           );
         }
-      } catch (err) {
-        console.warn(
-          `[hooks] action "${hookName}" failed in namespace "${entry.namespace}":`,
-          err,
-        );
       }
+    } finally {
+      this.leaveCall();
     }
   }
 

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -94,9 +95,6 @@ func TestMailboxPluginsListActiveFiltersByDomainScopeAndReturnsCapabilities(t *t
 				Status:  plugin.StatusRunning,
 				Manifest: plugin.Manifest{
 					Provides: []string{"ai.assistant@1"},
-					UISlots: []plugin.UISlotManifest{
-						{Slot: "compose_toolbar", LabelKey: "ai.compose", IframeURL: "/ui/compose"},
-					},
 				},
 			},
 			{
@@ -160,11 +158,11 @@ func TestMailboxPluginsListActiveFiltersByDomainScopeAndReturnsCapabilities(t *t
 	if !slices.Equal(body.Plugins[0].Provides, []string{"ai.assistant@1"}) {
 		t.Fatalf("unexpected provides: %+v", body.Plugins[0].Provides)
 	}
-	if len(body.Plugins[0].UISlots) == 0 || string(body.Plugins[0].UISlots) == "[]" {
-		t.Fatalf("expected non-empty ui_slots, got %s", string(body.Plugins[0].UISlots))
+	if body.Plugins[1].ID != "notes-ext" || len(body.Plugins[1].Provides) != 0 {
+		t.Fatalf("unexpected second plugin: %+v", body.Plugins[1])
 	}
-	if body.Plugins[1].ID != "notes-ext" || len(body.Plugins[1].Provides) != 0 || string(body.Plugins[1].UISlots) != "[]" {
-		t.Fatalf("unexpected second plugin: %+v (ui_slots=%s)", body.Plugins[1], string(body.Plugins[1].UISlots))
+	if strings.Contains(rec.Body.String(), "ui_slots") {
+		t.Fatalf("legacy ui_slots must not be emitted: %s", rec.Body.String())
 	}
 	if !slices.Equal(body.Capabilities["ai.assistant@1"], []string{"ai-helper"}) {
 		t.Fatalf("expected ai.assistant@1 capability -> [ai-helper], got %+v", body.Capabilities)

@@ -18,7 +18,7 @@ const (
 	// DefaultLogsDir is the rotating per-site access & WAF log directory inside Caddy.
 	DefaultLogsDir = "/var/log/urmail-caddy"
 	// DefaultWebRoot is the container path where Caddy serves the built
-	// console, webmail, and tg static applications.
+	// console and webmail static applications.
 	DefaultWebRoot = "/srv/urmail/web"
 	// DefaultLandingPath is the default path for "/" in single-domain static
 	// frontend mode (serves the homepage directly).
@@ -31,8 +31,8 @@ const AdminSocketPath = "/run/urmail-caddy/admin.sock"
 // RenderConfig configures optional Caddy static frontend hosting (FE-001)
 // and single-domain / dual-subdomain routing on top of nginx.Snapshot.
 type RenderConfig struct {
-	// StaticFrontend enables Caddy direct static hosting for /console/*,
-	// /webmail/*, and /tg/* instead of proxying frontend routes to urmaild.
+	// StaticFrontend enables Caddy direct static hosting for /console/* and
+	// /webmail/* instead of proxying frontend routes to urmaild.
 	StaticFrontend bool
 	// WebRoot overrides the base static directory (defaults to DefaultWebRoot).
 	WebRoot string
@@ -160,8 +160,11 @@ func GenerateWithConfig(snapshot nginx.Snapshot, cfg RenderConfig) (map[string]s
 		if snapshot.GrafanaHostname != "" && strings.EqualFold(domain.FQDN, snapshot.GrafanaHostname) {
 			writeDashboardRoutes(&b, authProxyTarget(snapshot), cfg.StaticFrontend, webRoot)
 		}
+		// Access logs for the mail host redact /_plugin webhook secrets and
+		// OAuth query tokens so a shared log cannot leak them.
+		writeAccessLog(&b, logsDirForSnapshot(snapshot), "primary-"+strings.ReplaceAll(lowerFQDN, ".", "-"))
 		writeInternalBlockRoutes(&b)
-		writeProtocolRoutes(&b, cfg.StaticFrontend, snapshot.PluginRoutes)
+		writeProtocolRoutes(&b, cfg.StaticFrontend)
 		if cfg.StaticFrontend {
 			writeSingleDomainStaticFrontend(&b, webRoot, defaultLanding)
 		}
@@ -169,9 +172,9 @@ func GenerateWithConfig(snapshot nginx.Snapshot, cfg RenderConfig) (map[string]s
 	}
 	if dualSubdomain {
 		consoleCert, consoleKey := resolveSubdomainCertPair(cfg.ConsoleTLSCertFile, cfg.ConsoleTLSKeyFile, domainCertByFQDN[consoleHost])
-		writeIsolatedSubdomainSite(&b, consoleHost, consoleCert, consoleKey, "console", webRoot, []string{"webmail", "tg"}, snapshot, &httpHosts)
+		writeIsolatedSubdomainSite(&b, consoleHost, consoleCert, consoleKey, "console", webRoot, []string{"webmail"}, snapshot, &httpHosts)
 		webmailCert, webmailKey := resolveSubdomainCertPair(cfg.WebmailTLSCertFile, cfg.WebmailTLSKeyFile, domainCertByFQDN[webmailHost])
-		writeIsolatedSubdomainSite(&b, webmailHost, webmailCert, webmailKey, "webmail", webRoot, []string{"console", "tg"}, snapshot, &httpHosts)
+		writeIsolatedSubdomainSite(&b, webmailHost, webmailCert, webmailKey, "webmail", webRoot, []string{"console"}, snapshot, &httpHosts)
 	}
 	for _, cs := range customSites {
 		key := strings.ToLower(strings.TrimSpace(cs.Domain))
@@ -213,7 +216,7 @@ func GenerateWithConfig(snapshot nginx.Snapshot, cfg RenderConfig) (map[string]s
 			writeDashboardRoutes(&b, authProxyTarget(snapshot), cfg.StaticFrontend, webRoot)
 		}
 		writeInternalBlockRoutes(&b)
-		writeProtocolRoutes(&b, cfg.StaticFrontend, snapshot.PluginRoutes)
+		writeProtocolRoutes(&b, cfg.StaticFrontend)
 		if cfg.StaticFrontend {
 			writeSingleDomainStaticFrontend(&b, webRoot, defaultLanding)
 		}
@@ -263,8 +266,30 @@ func writeInternalBlockRoutes(b *strings.Builder) {
 	fmt.Fprintf(b, "\thandle /metrics {\n\t\trespond 404\n\t}\n")
 }
 
-func writeProtocolRoutes(b *strings.Builder, staticFrontend bool, pluginRoutes []nginx.PluginRoute) {
-	writePluginRoutes(b, pluginRoutes)
+// pluginHostUpstream is the loopback address the plugin-host container
+// publishes (compose.yaml: 127.0.0.1:18082). Caddy runs on the host network.
+const pluginHostUpstream = "127.0.0.1:18082"
+
+// writePluginNamespaceRoutes renders the single, fixed plugin entry point.
+// Every plugin route lives under /_plugin/<plugin_id>/..., so this one block
+// replaces the former per-plugin prefix rendering: plugins can no longer
+// shadow (or be ordered ahead of) any core route, and the rendered file no
+// longer depends on which plugins are installed.
+func writePluginNamespaceRoutes(b *strings.Builder) {
+	fmt.Fprintf(b, "\thandle /_plugin/* {\n\t\treverse_proxy %s\n\t}\n", pluginHostUpstream)
+}
+
+// writePluginControlPlaneBlock hides the plugin-host control plane from the
+// public listener. /api/plugin/v1/_host/* is served by the gateway only on its
+// plugin unix socket; it must never be reachable through the generic /api/*
+// proxy, so it is answered with 404 ahead of every /api handler.
+func writePluginControlPlaneBlock(b *strings.Builder) {
+	fmt.Fprintf(b, "\thandle /api/plugin/v1/_host/* {\n\t\trespond 404\n\t}\n")
+}
+
+func writeProtocolRoutes(b *strings.Builder, staticFrontend bool) {
+	writePluginControlPlaneBlock(b)
+	writePluginNamespaceRoutes(b)
 	fmt.Fprintf(b, "\thandle /api/open/v1/* {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n")
 	if !staticFrontend {
 		return
@@ -293,46 +318,6 @@ func writeProtocolRoutes(b *strings.Builder, staticFrontend bool, pluginRoutes [
 		"/Autodiscover/*",
 	} {
 		fmt.Fprintf(b, "\thandle %s {\n\t\treverse_proxy 127.0.0.1:8080\n\t}\n", prefix)
-	}
-}
-
-func writePluginRoutes(b *strings.Builder, routes []nginx.PluginRoute) {
-	if len(routes) == 0 {
-		return
-	}
-	normalized := make([]nginx.PluginRoute, 0, len(routes))
-	for _, r := range routes {
-		prefix := strings.TrimSpace(r.PathPrefix)
-		upstream := strings.TrimSpace(r.Upstream)
-		if prefix == "" || upstream == "" {
-			continue
-		}
-		if !strings.HasPrefix(prefix, "/") {
-			prefix = "/" + prefix
-		}
-		if !strings.HasSuffix(prefix, "*") {
-			prefix += "*"
-		}
-		normalized = append(normalized, nginx.PluginRoute{
-			PluginID:   strings.TrimSpace(r.PluginID),
-			PathPrefix: prefix,
-			Upstream:   upstream,
-		})
-	}
-	if len(normalized) == 0 {
-		return
-	}
-	sort.Slice(normalized, func(i, j int) bool {
-		if normalized[i].PathPrefix != normalized[j].PathPrefix {
-			return normalized[i].PathPrefix < normalized[j].PathPrefix
-		}
-		if normalized[i].PluginID != normalized[j].PluginID {
-			return normalized[i].PluginID < normalized[j].PluginID
-		}
-		return normalized[i].Upstream < normalized[j].Upstream
-	})
-	for _, r := range normalized {
-		fmt.Fprintf(b, "\thandle %s {\n\t\treverse_proxy %s\n\t}\n", r.PathPrefix, r.Upstream)
 	}
 }
 
@@ -376,8 +361,9 @@ func writeIsolatedSubdomainSite(
 	if snapshot.GrafanaHostname != "" && strings.EqualFold(host, snapshot.GrafanaHostname) {
 		writeDashboardRoutes(b, authProxyTarget(snapshot), true, webRoot)
 	}
+	writeAccessLog(b, logsDirForSnapshot(snapshot), "primary-"+strings.ReplaceAll(strings.ToLower(host), ".", "-"))
 	writeInternalBlockRoutes(b)
-	writeProtocolRoutes(b, true, snapshot.PluginRoutes)
+	writeProtocolRoutes(b, true)
 	for _, blocked := range blockedApps {
 		fmt.Fprintf(b, "\thandle /%s/* {\n\t\trespond 404\n\t}\n", blocked)
 		fmt.Fprintf(b, "\thandle /%s {\n\t\trespond 404\n\t}\n", blocked)
@@ -543,6 +529,35 @@ func detectCustomSitePluginOrders(snapshot nginx.Snapshot, sites []nginx.CustomS
 	return corazaOrder, rateLimitOrder
 }
 
+// accessLogURIRedactPattern / accessLogURIRedactReplacement mask secrets in the
+// logged request URI: the segment under `/_plugin/<id>/webhook/<secret>` and the
+// values of the OAuth query parameters access_token, token, code and state.
+const (
+	accessLogURIRedactPattern     = `(/_plugin/[^/]+/webhook/)[^/?]+|([?&](?i:access_token|token|code|state)=)[^&]*`
+	accessLogURIRedactReplacement = "${1}${2}***"
+)
+
+// writeAccessLog emits a rotating JSON access log with redaction for the
+// plugin namespace: OAuth/webhook query secrets and the webhook path secret are
+// replaced with `***`.
+func writeAccessLog(b *strings.Builder, logsDir, siteKey string) {
+	fmt.Fprintf(b, "\tlog {\n")
+	fmt.Fprintf(b, "\t\toutput file %s/site-%s.log {\n", logsDir, siteKey)
+	fmt.Fprintf(b, "\t\t\troll_size 50mb\n")
+	fmt.Fprintf(b, "\t\t\troll_keep 3\n")
+	fmt.Fprintf(b, "\t\t\troll_keep_for 168h\n")
+	fmt.Fprintf(b, "\t\t}\n")
+	fmt.Fprintf(b, "\t\tformat filter {\n")
+	fmt.Fprintf(b, "\t\t\twrap json\n")
+	// Caddy keeps one filter per field (a second `request>uri` line silently
+	// replaces the first), so both redactions share a single regexp:
+	//   - path form: /_plugin/<id>/webhook/<secret>[/...] -> secret becomes ***
+	//   - query form: access_token / token / code / state values become ***
+	fmt.Fprintf(b, "\t\t\trequest>uri regexp %s %s\n", accessLogURIRedactPattern, accessLogURIRedactReplacement)
+	fmt.Fprintf(b, "\t\t}\n")
+	fmt.Fprintf(b, "\t}\n")
+}
+
 func logsDirForSnapshot(snapshot nginx.Snapshot) string {
 	if strings.TrimSpace(snapshot.CaddyLogsDir) != "" {
 		return strings.TrimRight(strings.TrimSpace(snapshot.CaddyLogsDir), "/")
@@ -595,7 +610,7 @@ func writeStandaloneCustomSite(b *strings.Builder, cs nginx.CustomSiteConfig, ht
 		fmt.Fprintf(b, "\tencode zstd gzip\n")
 	}
 	if cs.AccessLogEnabled {
-		fmt.Fprintf(b, "\tlog {\n\t\toutput file %s/site-%s.log {\n\t\t\troll_size 50mb\n\t\t\troll_keep 3\n\t\t\troll_keep_for 168h\n\t\t}\n\t\tformat json\n\t}\n", logsDirForSnapshot(snapshot), cs.SiteKey)
+		writeAccessLog(b, logsDirForSnapshot(snapshot), cs.SiteKey)
 	}
 	fmt.Fprintf(b, "\thandle /.well-known/acme-challenge/* {\n")
 	fmt.Fprintf(b, "\t\troot * %s\n", nginx.ACMEWebroot)

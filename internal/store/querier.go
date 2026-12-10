@@ -23,11 +23,13 @@ type Querier interface {
 	BindDomainDNSCredential(ctx context.Context, arg BindDomainDNSCredentialParams) (int64, error)
 	CancelDNSPlan(ctx context.Context, arg CancelDNSPlanParams) error
 	ChangeSupportTicketStatus(ctx context.Context, arg ChangeSupportTicketStatusParams) (Tickets, error)
+	// sqllint:ignore-tenant
 	CheckPlatformAdmin(ctx context.Context, userID int64) (bool, error)
 	ClaimEASSend(ctx context.Context, arg ClaimEASSendParams) (int64, error)
 	ClearExpiredMailboxImportPayloads(ctx context.Context, tenantID int64) error
 	ConfirmDNSPlan(ctx context.Context, arg ConfirmDNSPlanParams) error
 	ConfirmRecallReview(ctx context.Context, arg ConfirmRecallReviewParams) (ConfirmRecallReviewRow, error)
+	// sqllint:ignore-tenant
 	// Removes one recovery code (given as its stored SHA-256 hex hash) from the
 	// user's code list. Zero rows affected means the code did not match.
 	ConsumeRecoveryCode(ctx context.Context, arg ConsumeRecoveryCodeParams) (int64, error)
@@ -48,6 +50,7 @@ type Querier interface {
 	ConversationForgetFolder(ctx context.Context, arg ConversationForgetFolderParams) error
 	ConversationHasExpiredHistory(ctx context.Context, arg ConversationHasExpiredHistoryParams) (pgtype.Bool, error)
 	ConversationInvalidatePages(ctx context.Context, arg ConversationInvalidatePagesParams) error
+	// sqllint:ignore-tenant
 	ConversationLockMailbox(ctx context.Context, mailboxID int64) error
 	ConversationMailboxAddress(ctx context.Context, arg ConversationMailboxAddressParams) (string, error)
 	ConversationPublishStaged(ctx context.Context, arg ConversationPublishStagedParams) (int64, error)
@@ -92,17 +95,24 @@ type Querier interface {
 	DeleteCaddySite(ctx context.Context, arg DeleteCaddySiteParams) error
 	DeleteCaddySiteRoutes(ctx context.Context, arg DeleteCaddySiteRoutesParams) error
 	DeleteDomain(ctx context.Context, arg DeleteDomainParams) error
+	// sqllint:ignore-tenant
 	DeleteExpiredSessions(ctx context.Context) error
 	DeleteMailbox(ctx context.Context, arg DeleteMailboxParams) error
+	// sqllint:ignore-tenant
 	DeleteOtherUserSessions(ctx context.Context, arg DeleteOtherUserSessionsParams) error
 	DeletePlatformDNSCredential(ctx context.Context, arg DeletePlatformDNSCredentialParams) error
+	// sqllint:ignore-tenant
 	DeleteSession(ctx context.Context, id string) error
 	DeleteTLSCertificate(ctx context.Context, arg DeleteTLSCertificateParams) error
+	// sqllint:ignore-tenant
 	DeleteTenantSetting(ctx context.Context, arg DeleteTenantSettingParams) error
+	// sqllint:ignore-tenant
 	DeleteUserSession(ctx context.Context, arg DeleteUserSessionParams) (int64, error)
 	DisableDomainTransportSecurity(ctx context.Context, arg DisableDomainTransportSecurityParams) (int64, error)
 	DisableTenantRetentionPolicy(ctx context.Context, tenantID int64) error
+	// sqllint:ignore-tenant
 	DisableUserMFA(ctx context.Context, id int64) error
+	// sqllint:ignore-tenant
 	EnableUserMFA(ctx context.Context, arg EnableUserMFAParams) error
 	// A single bounded statement gives a consistent export snapshot. The extra
 	// row lets the API reject oversized exports without silently truncating them.
@@ -118,6 +128,7 @@ type Querier interface {
 	GetBillingBusinessTimezone(ctx context.Context, dollar_1 int64) (string, error)
 	GetCaddySite(ctx context.Context, arg GetCaddySiteParams) (CaddySites, error)
 	GetChannelAttributionByTenant(ctx context.Context, tenantID int64) (ChannelAttribution, error)
+	// sqllint:ignore-tenant
 	GetChannelByCode(ctx context.Context, code string) (Channels, error)
 	// Compliance content grants and retention policies.
 	// Provenance columns (granted_by / revoked_by / revoked_at / created_by) are
@@ -158,6 +169,7 @@ type Querier interface {
 	GetRecallReviewPreview(ctx context.Context, arg GetRecallReviewPreviewParams) (RecallRequests, error)
 	GetRecallTarget(ctx context.Context, arg GetRecallTargetParams) (GetRecallTargetRow, error)
 	GetRetentionPolicy(ctx context.Context, tenantID int64) (RetentionPolicies, error)
+	// sqllint:ignore-tenant
 	GetRetentionPolicyAuthority(ctx context.Context, arg GetRetentionPolicyAuthorityParams) (bool, error)
 	// Authentication is valid only while the user is active and, when the
 	// session is bound to a tenant, while that tenant is active or pending.
@@ -167,13 +179,18 @@ type Querier interface {
 	GetSupportAttachment(ctx context.Context, arg GetSupportAttachmentParams) (TicketAttachments, error)
 	GetSupportTicket(ctx context.Context, arg GetSupportTicketParams) (Tickets, error)
 	GetTLSCertificate(ctx context.Context, arg GetTLSCertificateParams) (TlsCertificates, error)
+	// sqllint:ignore-tenant
 	GetTenantByID(ctx context.Context, id int64) (GetTenantByIDRow, error)
+	// sqllint:ignore-tenant
 	GetTenantBySlug(ctx context.Context, arg GetTenantBySlugParams) (GetTenantBySlugRow, error)
 	// Platform-only collector resolution; sender domain is matched to active owned domain.
 	GetTenantIDBySenderDomain(ctx context.Context, fqdn string) (int64, error)
+	// sqllint:ignore-tenant
 	GetTenantSetting(ctx context.Context, arg GetTenantSettingParams) (Settings, error)
 	GetTenantStorageUsage(ctx context.Context, tenantID int64) (GetTenantStorageUsageRow, error)
+	// sqllint:ignore-tenant
 	GetUserByEmail(ctx context.Context, email string) (GetUserByEmailRow, error)
+	// sqllint:ignore-tenant
 	GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, error)
 	GetUserRoleForTenant(ctx context.Context, arg GetUserRoleForTenantParams) (string, error)
 	GetUserTenants(ctx context.Context, userID int64) ([]GetUserTenantsRow, error)
@@ -210,6 +227,7 @@ type Querier interface {
 	ListPlatformDNSCredentials(ctx context.Context, tenantID int64) ([]ListPlatformDNSCredentialsRow, error)
 	ListRecalls(ctx context.Context, tenantID int64) ([]RecallRequests, error)
 	ListSessionsForUser(ctx context.Context, userID int64) ([]ListSessionsForUserRow, error)
+	// sqllint:ignore-tenant
 	ListSettingsByScopes(ctx context.Context, arg ListSettingsByScopesParams) ([]Settings, error)
 	ListSupportAttachments(ctx context.Context, arg ListSupportAttachmentsParams) ([]ListSupportAttachmentsRow, error)
 	ListSupportMessages(ctx context.Context, arg ListSupportMessagesParams) ([]TicketMessages, error)
@@ -242,6 +260,7 @@ type Querier interface {
 	MailboxSpamRemoveSenderList(ctx context.Context, arg MailboxSpamRemoveSenderListParams) (int64, error)
 	MailboxSpamSetSenderList(ctx context.Context, arg MailboxSpamSetSenderListParams) (int64, error)
 	MailboxSpamTokenStats(ctx context.Context, arg MailboxSpamTokenStatsParams) ([]MailboxSpamTokenStatsRow, error)
+	// sqllint:ignore-tenant
 	MarkSessionMFAVerified(ctx context.Context, id string) error
 	ObserveDomainTransportSecurity(ctx context.Context, arg ObserveDomainTransportSecurityParams) (int64, error)
 	PlatformAcceptMailboxScheduledSend(ctx context.Context, arg PlatformAcceptMailboxScheduledSendParams) (MailboxScheduledSends, error)
@@ -662,6 +681,7 @@ type Querier interface {
 	PlatformUpdateMailboxSettings(ctx context.Context, arg PlatformUpdateMailboxSettingsParams) (int64, error)
 	PlatformUpdateMailboxSnippet(ctx context.Context, arg PlatformUpdateMailboxSnippetParams) (MailboxSnippets, error)
 	PlatformUpdateMailboxSnoozeStatus(ctx context.Context, arg PlatformUpdateMailboxSnoozeStatusParams) (int64, error)
+	// sqllint:ignore-tenant
 	PlatformUpdateTLSCertificateStatus(ctx context.Context, arg PlatformUpdateTLSCertificateStatusParams) error
 	PlatformUpdateTenantDirectoryContact(ctx context.Context, arg PlatformUpdateTenantDirectoryContactParams) (TenantDirectoryContacts, error)
 	PlatformUpdateTenantStatus(ctx context.Context, arg PlatformUpdateTenantStatusParams) (PlatformUpdateTenantStatusRow, error)
@@ -695,6 +715,7 @@ type Querier interface {
 	RotateDomainChallenge(ctx context.Context, arg RotateDomainChallengeParams) (RotateDomainChallengeRow, error)
 	SaveDNSCredential(ctx context.Context, arg SaveDNSCredentialParams) (int64, error)
 	SavePlatformDNSCredential(ctx context.Context, arg SavePlatformDNSCredentialParams) (int64, error)
+	// sqllint:ignore-tenant
 	SetMFASecret(ctx context.Context, arg SetMFASecretParams) error
 	SetMailboxEASPingConfig(ctx context.Context, arg SetMailboxEASPingConfigParams) (int64, error)
 	SetMailboxImportItem(ctx context.Context, arg SetMailboxImportItemParams) (int64, error)
@@ -718,12 +739,16 @@ type Querier interface {
 	UpdateMailboxStatus(ctx context.Context, arg UpdateMailboxStatusParams) (UpdateMailboxStatusRow, error)
 	UpdateSessionTenant(ctx context.Context, arg UpdateSessionTenantParams) error
 	UpdateTLSCertificateStatus(ctx context.Context, arg UpdateTLSCertificateStatusParams) error
+	// sqllint:ignore-tenant
 	UpdateTenantSettings(ctx context.Context, arg UpdateTenantSettingsParams) (UpdateTenantSettingsRow, error)
+	// sqllint:ignore-tenant
 	UpdateTenantStatus(ctx context.Context, arg UpdateTenantStatusParams) (UpdateTenantStatusRow, error)
+	// sqllint:ignore-tenant
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
 	UpsertACMESettings(ctx context.Context, arg UpsertACMESettingsParams) (AcmeSettings, error)
 	UpsertRetentionPolicy(ctx context.Context, arg UpsertRetentionPolicyParams) (RetentionPolicies, error)
 	UpsertTLSCertificate(ctx context.Context, arg UpsertTLSCertificateParams) (UpsertTLSCertificateRow, error)
+	// sqllint:ignore-tenant
 	UpsertTenantSetting(ctx context.Context, arg UpsertTenantSettingParams) (Settings, error)
 	VerifyDomainChallenge(ctx context.Context, arg VerifyDomainChallengeParams) (VerifyDomainChallengeRow, error)
 }

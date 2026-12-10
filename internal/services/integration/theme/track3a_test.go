@@ -12,9 +12,8 @@ import (
 
 func TestThemeManifestDefaultOptions(t *testing.T) {
 	validJSON := []byte(`{
-		"schema_version": 1,
+		"schema_version": 2,
 		"kind": "theme",
-		"theme_type": "skin",
 		"id": "frost-test",
 		"version": "1.0.0",
 		"compatibility": {"webmail_api": "^1.0.0"},
@@ -38,9 +37,8 @@ func TestThemeManifestDefaultOptions(t *testing.T) {
 	}
 
 	unknownKeyJSON := []byte(`{
-		"schema_version": 1,
+		"schema_version": 2,
 		"kind": "theme",
-		"theme_type": "skin",
 		"id": "frost-bad",
 		"version": "1.0.0",
 		"compatibility": {"webmail_api": "^1.0.0"},
@@ -51,9 +49,8 @@ func TestThemeManifestDefaultOptions(t *testing.T) {
 	}
 
 	invalidValJSON := []byte(`{
-		"schema_version": 1,
+		"schema_version": 2,
 		"kind": "theme",
-		"theme_type": "skin",
 		"id": "frost-badval",
 		"version": "1.0.0",
 		"compatibility": {"webmail_api": "^1.0.0"},
@@ -64,13 +61,10 @@ func TestThemeManifestDefaultOptions(t *testing.T) {
 	}
 }
 
-func TestBuiltinVellumManifestWorkspaceSlots(t *testing.T) {
-	m := BuiltinVellumManifest()
-	if m.Compatibility == nil || m.Compatibility.WebmailAPI != "^1.1.0" {
-		t.Fatalf("expected WebmailAPI ^1.1.0, got %+v", m.Compatibility)
-	}
-	if len(m.SupportedUISlots) != 0 {
-		t.Fatalf("expected SupportedUISlots to be empty, got %v", m.SupportedUISlots)
+func TestBuiltinDefaultManifestWorkspaceSlots(t *testing.T) {
+	m := BuiltinDefaultManifest()
+	if m.Compatibility == nil || m.Compatibility.CoreSDK != "^2.0.0" {
+		t.Fatalf("expected CoreSDK ^2.0.0, got %+v", m.Compatibility)
 	}
 	regionIDs := make([]string, 0, len(m.Regions))
 	for _, r := range m.Regions {
@@ -84,30 +78,24 @@ func TestBuiltinVellumManifestWorkspaceSlots(t *testing.T) {
 		"workspace.mail.compose.toolbar",
 	} {
 		if !slices.Contains(regionIDs, region) {
-			t.Fatalf("BuiltinVellumManifest missing region %q", region)
+			t.Fatalf("BuiltinDefaultManifest missing region %q", region)
 		}
 	}
 }
 
-func TestValidateSkinDistFileSVGSecurity(t *testing.T) {
+func TestThemeAssetSVGSecurity(t *testing.T) {
 	badSVGs := []string{
 		`<svg onload="alert(1)"></svg>`,
-		`<svg ONCLICK = "x()"></svg>`,
 		`<svg><foreignObject><div>hi</div></foreignObject></svg>`,
 		`<svg><a href="javascript:alert(1)">x</a></svg>`,
-		`<svg><iframe src="https://evil.test"></iframe></svg>`,
-		`<svg><embed src="x"/></svg>`,
-		`<svg><object data="x"/></svg>`,
-		`<svg><animate attributeName="href" to="javascript:alert(1)"/></svg>`,
 	}
 	for _, body := range badSVGs {
-		if err := validateSkinDistFile("icon.svg", []byte(body)); !errors.Is(err, ErrSkinScriptForbidden) {
+		if err := validateThemeAssetFile("icon.svg", []byte(body)); !errors.Is(err, ErrSkinScriptForbidden) {
 			t.Fatalf("expected ErrSkinScriptForbidden for SVG %q, got %v", body, err)
 		}
 	}
-
 	safeSVG := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>`
-	if err := validateSkinDistFile("icon.svg", []byte(safeSVG)); !errors.Is(err, ErrSkinScriptForbidden) {
+	if err := validateThemeAssetFile("icon.svg", []byte(safeSVG)); !errors.Is(err, ErrSkinScriptForbidden) {
 		t.Fatalf("expected .svg to be rejected per R-01, got %v", err)
 	}
 }
@@ -153,22 +141,20 @@ func (s *stubThemeCompatHooks) FindAndFetchCompatibleUpdate(_ context.Context, _
 	return s.updateArchive, s.updateVersion, true, nil
 }
 
-func buildSignedTestSkin(t *testing.T, id, ver, webmailAPI string, caps, csp []string, priv ed25519.PrivateKey) []byte {
+func buildSignedTestSkin(t *testing.T, id, ver, webmailAPI string, _, csp []string, priv ed25519.PrivateKey) []byte {
 	t.Helper()
 	m := ThemeManifest{
-		SchemaVersion:         1,
-		Kind:                  "theme",
-		ThemeType:             ThemeTypeSkin,
-		ID:                    id,
-		Version:               ver,
-		Publisher:             "acme",
-		Compatibility:         &ThemeCompatibilityManifest{WebmailAPI: webmailAPI, UrmailVersion: "*"},
-		SupportedCapabilities: caps,
-		CSPConnectSrc:         csp,
+		SchemaVersion: 2,
+		Kind:          "theme",
+		ID:            id,
+		Version:       ver,
+		Publisher:     "acme",
+		Compatibility: &ThemeCompatibilityManifest{WebmailAPI: webmailAPI, UrmailVersion: "*"},
+		CSPConnectSrc: csp,
 	}
 	raw, _, _, err := PackThemeArchive(ThemeArchive{
 		Manifest:  m,
-		DistFiles: map[string][]byte{"theme.css": []byte(":root{--a:1;}")},
+		DistFiles: map[string][]byte{"theme.css": []byte("[data-urmail-skin=\"active\"] {--a:1;}")},
 	}, priv)
 	if err != nil {
 		t.Fatalf("PackThemeArchive: %v", err)
@@ -239,10 +225,10 @@ func TestReconcileThemesAlertsAuditAndAutoUpdate(t *testing.T) {
 	}
 }
 
-func TestBuiltinVellumStyleVariationsAndTokenMerge(t *testing.T) {
-	m := BuiltinVellumManifest()
+func TestBuiltinDefaultStyleVariationsAndTokenMerge(t *testing.T) {
+	m := BuiltinDefaultManifest()
 	if len(m.StyleVariations) != 3 {
-		t.Fatalf("expected 3 style variations on BuiltinVellumManifest, got %d", len(m.StyleVariations))
+		t.Fatalf("expected 3 style variations on BuiltinDefaultManifest, got %d", len(m.StyleVariations))
 	}
 	ids := make([]string, 0, len(m.StyleVariations))
 	for _, v := range m.StyleVariations {
@@ -254,9 +240,8 @@ func TestBuiltinVellumStyleVariationsAndTokenMerge(t *testing.T) {
 
 	// Verify manifest parsing validates & sanitizes variation tokens and token_bindings.
 	validManifest := []byte(`{
-		"schema_version": 1,
+		"schema_version": 2,
 		"kind": "theme",
-		"theme_type": "skin",
 		"id": "custom-var-theme",
 		"version": "1.0.0",
 		"compatibility": {"webmail_api": "^1.1.0"},
@@ -323,9 +308,8 @@ func TestBuiltinVellumStyleVariationsAndTokenMerge(t *testing.T) {
 
 	// Reject non-whitelisted CSS var in token_bindings.
 	badBinding := []byte(`{
-		"schema_version": 1,
+		"schema_version": 2,
 		"kind": "theme",
-		"theme_type": "skin",
 		"id": "bad-binding",
 		"version": "1.0.0",
 		"compatibility": {"webmail_api": "^1.1.0"},

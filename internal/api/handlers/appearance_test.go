@@ -77,7 +77,7 @@ func (m *mockAppearanceStore) SaveAppearanceDraft(
 			ID:                 1,
 			Scope:              scope,
 			DomainID:           domainID,
-			ThemeID:            theme.BuiltinVellumID,
+			ThemeID:            theme.BuiltinDefaultID,
 			UserChoiceThemeIDs: []string{},
 			Revision:           1,
 		}
@@ -309,19 +309,17 @@ func newAppearanceTestHandler(t *testing.T) (*AppearanceHandler, *mockAppearance
 	// Seed an app theme and a custom skin theme.
 	tStore.themes["nordic-skin"] = theme.ThemeRecord{
 		ID:            "nordic-skin",
-		ThemeType:     theme.ThemeTypeSkin,
 		ActiveVersion: "1.0.0",
 		Status:        theme.StatusRunning,
 		IsBuiltin:     true,
-		Manifest:      theme.ThemeManifest{ID: "nordic-skin", ThemeType: theme.ThemeTypeSkin, Version: "1.0.0"},
+		Manifest:      theme.ThemeManifest{ID: "nordic-skin", Version: "1.0.0"},
 	}
 	tStore.themes["complete-theme"] = theme.ThemeRecord{
 		ID:            "complete-theme",
-		ThemeType:     theme.ThemeTypeTheme,
 		ActiveVersion: "1.0.0",
 		Status:        theme.StatusRunning,
 		IsBuiltin:     true,
-		Manifest:      theme.ThemeManifest{ID: "complete-theme", ThemeType: theme.ThemeTypeTheme, Version: "1.0.0"},
+		Manifest:      theme.ThemeManifest{ID: "complete-theme", Version: "1.0.0"},
 	}
 
 	h := &AppearanceHandler{
@@ -361,7 +359,7 @@ func TestAppearanceSettingsDraftPublishAndConflict(t *testing.T) {
 		"identity_draft": {"site_name": "Acme Mail", "primary_color_light": "#1e40af"},
 		"options_draft": {"radius": "rounded", "layout": {"sidebar": "rail"}},
 		"user_choice_enabled": true,
-		"user_choice_theme_ids": ["builtin-vellum", "nordic-skin"]
+		"user_choice_theme_ids": ["builtin-default", "nordic-skin"]
 	}`
 	w = httptest.NewRecorder()
 	req = httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/v1/console/appearance/draft", strings.NewReader(draftBody))
@@ -409,7 +407,7 @@ func TestAppearanceCompleteThemeUserChoiceAndPublish(t *testing.T) {
 
 	// Save draft selecting a complete theme and including it in user_choice_theme_ids.
 	w := httptest.NewRecorder()
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/v1/console/appearance/draft", strings.NewReader(`{"scope":"platform","theme_id":"complete-theme","user_choice_theme_ids":["builtin-vellum","complete-theme"]}`))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/v1/console/appearance/draft", strings.NewReader(`{"scope":"platform","theme_id":"complete-theme","user_choice_theme_ids":["builtin-default","complete-theme"]}`))
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -608,13 +606,11 @@ func TestAppearanceGetSettingsThemeIDQueryAndTokens(t *testing.T) {
 	// Add a custom skin with manifest default_options.
 	tStore.themes["nordic-skin"] = theme.ThemeRecord{
 		ID:            "nordic-skin",
-		ThemeType:     theme.ThemeTypeSkin,
 		ActiveVersion: "1.0.0",
 		Status:        theme.StatusRunning,
 		Manifest: theme.ThemeManifest{
-			SchemaVersion: 1,
+			SchemaVersion: 2,
 			Kind:          "theme",
-			ThemeType:     theme.ThemeTypeSkin,
 			ID:            "nordic-skin",
 			Version:       "1.0.0",
 			DefaultOptions: map[string]any{

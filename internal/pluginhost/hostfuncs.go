@@ -168,10 +168,14 @@ type HostEnv struct {
 	OutboundClient           *http.Client
 	MailDialContext          func(ctx context.Context, network, addr string) (net.Conn, error)
 	MailTLSConfig            *tls.Config
-	KVStore                  KVStore
-	KVSecretKey              []byte
-	MaxResponseBytes         int64
-	Logger                   *slog.Logger
+	// allowPlaintextMailForTest lets in-package tests drive mock IMAP/SMTP
+	// servers over net.Pipe with tls_mode "plain". It is honoured only together
+	// with MailDialContext and is unreachable from production configuration.
+	allowPlaintextMailForTest bool
+	KVStore                   KVStore
+	KVSecretKey               []byte
+	MaxResponseBytes          int64
+	Logger                    *slog.Logger
 
 	transportMu       sync.Mutex
 	outboundTransport *http.Transport
@@ -726,14 +730,57 @@ func containsOrigin(origin string, allowed []string) bool {
 	return false
 }
 
-func isHardDeniedHostOrPort(host, port string) bool {
+// hardDeniedInternalHosts are compose service names and platform-internal
+// aliases that must never be reachable from a plugin, explicitly allowlisted or
+// not. Names are matched case-insensitively against the bare host (trailing dot
+// and ".<network>" style suffixes are normalised by hardDeniedHostKey).
+var hardDeniedInternalHosts = map[string]struct{}{
+	"metadata.google.internal": {}, "metadata.goog": {}, "metadata": {},
+	"host.docker.internal": {}, "gateway.docker.internal": {}, "kubernetes.docker.internal": {},
+	// compose.yaml services
+	"pg": {}, "postgres": {}, "postgresql": {},
+	"urmaild": {}, "urmail-gateway": {}, "urmail-plugin-host": {}, "urmail-agent": {},
+	"urmail-signer": {}, "urmail-milter-inbound": {}, "urmail-spam": {}, "urmail-milter": {},
+	"urmail-archive": {}, "urmail-readproxy": {}, "w3-readproxy": {},
+	"dovecot": {}, "postfix": {}, "caddy": {},
+	"prometheus": {}, "alertmanager": {}, "grafana": {}, "pushgateway": {}, "node-exporter": {},
+	// legacy / alternate names
+	"signer": {}, "milter": {}, "plugin-host": {}, "gateway": {},
+}
+
+// hardDeniedCorePorts are service ports that are denied for every target.
+var hardDeniedCorePorts = map[int]struct{}{
+	25: {}, 110: {}, 143: {}, 465: {}, 587: {}, 993: {}, 995: {}, 4190: {}, // MTA/MDA
+	5432: {}, 8080: {}, 8081: {}, 12301: {}, 18082: {},
+}
+
+// hardDeniedInternalOnlyPorts are monitoring/control ports of the compose
+// stack. They are denied only when the target looks internal (single-label
+// name or private/loopback IP) so legitimate public services on e.g. :3000 or
+// :9090 stay reachable.
+var hardDeniedInternalOnlyPorts = map[int]struct{}{
+	2019: {}, 3000: {}, 9090: {}, 9091: {}, 9093: {}, 9100: {}, 11339: {}, 12303: {},
+}
+
+func hardDeniedHostKey(host string) string {
 	h := strings.TrimSuffix(strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]")), ".")
-	switch h {
-	case "metadata.google.internal", "metadata.goog",
-		"pg", "postgres", "dovecot", "postfix",
-		"urmaild", "urmail-gateway", "urmail-plugin-host",
-		"urmail-signer", "urmail-agent", "urmail-archive",
-		"urmail-readproxy", "caddy", "grafana":
+	// "urmaild.urmail_default", "pg.urmail-plugins" ...: compose network suffixes.
+	for _, suffix := range []string{".urmail_default", ".urmail-default", ".urmail-plugins", ".urmail_urmail-plugins"} {
+		h = strings.TrimSuffix(h, suffix)
+	}
+	return h
+}
+
+func looksInternalHost(h string) bool {
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate()
+	}
+	return !strings.Contains(h, ".") || h == "localhost" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".internal") || strings.HasSuffix(h, ".local")
+}
+
+func isHardDeniedHostOrPort(host, port string) bool {
+	h := hardDeniedHostKey(host)
+	if _, ok := hardDeniedInternalHosts[h]; ok {
 		return true
 	}
 	if ip := net.ParseIP(h); ip != nil && isHardDeniedIP(ip) {
@@ -743,8 +790,10 @@ func isHardDeniedHostOrPort(host, port string) bool {
 	if err != nil || p <= 0 {
 		return false
 	}
-	switch p {
-	case 25, 110, 143, 465, 587, 993, 995, 4190, 5432, 8080, 8081, 12301, 18082:
+	if _, ok := hardDeniedCorePorts[p]; ok {
+		return true
+	}
+	if _, ok := hardDeniedInternalOnlyPorts[p]; ok && looksInternalHost(h) {
 		return true
 	}
 	if (p >= 18100 && p <= 18199) || (p >= 19100 && p <= 19199) {

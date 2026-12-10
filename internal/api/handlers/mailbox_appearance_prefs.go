@@ -229,7 +229,7 @@ func (h *MailboxAppearancePrefsHandler) savePreferences(c *gin.Context, mergeExi
 	_, ucEnabled, ucThemeIDs := resolveAppearanceConfig(ctx, aStore, domainID)
 
 	if prefs.ThemeID != "" {
-		if !ucEnabled || !slices.Contains(ucThemeIDs, prefs.ThemeID) {
+		if !ucEnabled || !slices.Contains(normalizeThemeIDList(ucThemeIDs), prefs.ThemeID) {
 			authError(c, http.StatusForbidden, "APPEARANCE_USER_CHOICE_FORBIDDEN")
 			return
 		}
@@ -248,7 +248,7 @@ func (h *MailboxAppearancePrefsHandler) savePreferences(c *gin.Context, mergeExi
 			}
 		}
 		if effectiveThemeID == "" {
-			effectiveThemeID = theme.BuiltinVellumID
+			effectiveThemeID = theme.BuiltinDefaultID
 		}
 	}
 
@@ -320,7 +320,7 @@ func parseMailboxAppearancePrefs(rawBody map[string]json.RawMessage, base Mailbo
 			if json.Unmarshal(raw, &val) != nil {
 				return MailboxAppearancePrefs{}, false
 			}
-			prefs.ThemeID = strings.TrimSpace(val)
+			prefs.ThemeID = theme.NormalizeThemeID(strings.TrimSpace(val))
 		}
 	}
 	if raw, ok := rawBody["theme_mode"]; ok {

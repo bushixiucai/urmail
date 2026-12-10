@@ -71,18 +71,10 @@ type CustomSiteConfig struct {
 	Routes                []CustomSiteRouteConfig
 }
 
-// PluginRoute describes a dynamic reverse-proxy route contributed by an enabled plugin.
-type PluginRoute struct {
-	PluginID   string
-	PathPrefix string
-	Upstream   string
-}
-
 // Snapshot represents the set of domains to be configured.
 type Snapshot struct {
 	Domains                []DomainConfig
 	CustomSites            []CustomSiteConfig
-	PluginRoutes           []PluginRoute
 	CaddySupportsCoraza    bool
 	CaddySupportsRateLimit bool
 	CaddyLogsDir           string

@@ -8,7 +8,6 @@ import {
 import { getCSRFToken } from "@/lib/api/client";
 import type { DensityMode, SplitViewMode } from "./types";
 
-export type VellumThemeMode = ThemeMode;
 export type DesktopLayoutMode = "split" | "list";
 export type ReadMarkDelay = "5s" | "instant" | "manual";
 export type UndoSendDelay = 0 | 5 | 10 | 30;

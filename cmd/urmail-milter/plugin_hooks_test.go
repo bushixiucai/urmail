@@ -49,6 +49,7 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 func TestPluginHookClientEnvAndRequest(t *testing.T) {
 	t.Setenv("URMAIL_PLUGIN_HOST_URL", "")
 	t.Setenv("URMAIL_PLUGIN_INTERNAL_SECRET", "")
+	t.Setenv("URMAIL_PLUGIN_HOOK_SECRET", "")
 	if got := newPluginHookClientFromEnv(); got != nil {
 		t.Fatalf("expected nil invoker when URL is empty, got %T", got)
 	}
@@ -339,4 +340,40 @@ func TestInboundHandlerDecide(t *testing.T) {
 			t.Fatalf("expected forged headers stripped even on reject, got %v", resp.DeleteHeaders)
 		}
 	})
+}
+
+// The milter parses untrusted internet mail, so it must only ever be handed the
+// scoped hook secret, never the broader internal/control secrets.
+func TestPluginHookClientFromEnvUsesScopedHookSecret(t *testing.T) {
+	capture := func(t *testing.T) string {
+		t.Helper()
+		inv := newPluginHookClientFromEnv()
+		client, ok := inv.(*PluginHookClient)
+		if !ok {
+			t.Fatalf("expected *PluginHookClient, got %T", inv)
+		}
+		var got string
+		client.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			got = r.Header.Get("X-Urmail-Internal-Secret")
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+		})
+		if _, err := client.InvokeHook(context.Background(), "smtp.inbound@1", plugingo.HookRequest{}); err != nil {
+			t.Fatalf("InvokeHook: %v", err)
+		}
+		return got
+	}
+
+	t.Setenv("URMAIL_PLUGIN_HOST_URL", "http://plugin-host.internal:8090")
+	t.Setenv("URMAIL_PLUGIN_INTERNAL_SECRET", "internal-secret")
+	t.Setenv("URMAIL_PLUGIN_HOST_CONTROL_SECRET", "control-secret")
+	t.Setenv("URMAIL_PLUGIN_HOOK_SECRET", "hook-secret")
+	if got := capture(t); got != "hook-secret" {
+		t.Fatalf("milter must present the hook secret, got %q", got)
+	}
+
+	// Pre-split deployments (INTERNAL only) keep working.
+	t.Setenv("URMAIL_PLUGIN_HOOK_SECRET", "")
+	if got := capture(t); got != "internal-secret" {
+		t.Fatalf("INTERNAL-only fallback must apply, got %q", got)
+	}
 }

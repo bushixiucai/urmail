@@ -300,7 +300,7 @@ test("P1-2 drag three selected rows onto Archive moves all three", async ({
     );
     return row?.style.backgroundColor ?? "";
   });
-  expect(highlighted).toContain("var(--vellum-row-active)");
+  expect(highlighted).toContain("var(--um-row-active)");
   await page.getByTestId("nav-folder-archive").dispatchEvent("drop", {
     dataTransfer,
   });

@@ -17,6 +17,11 @@ export interface RegionProps<TContext = Record<string, unknown>> {
   itemOrder?: string[];
   namespaceFilter?: string | string[];
   maxItemsPerNamespace?: number;
+  /**
+   * Allows `region.override:<name>` filters to replace the whole region.
+   * Defaults to `false`: only regions that explicitly opt in (typically theme
+   * regions declared in a theme manifest) can be replaced by extensions.
+   */
   allowOverride?: boolean;
 }
 
@@ -42,7 +47,7 @@ export function Region<
   itemOrder,
   namespaceFilter,
   maxItemsPerNamespace,
-  allowOverride = true,
+  allowOverride = false,
 }: RegionProps<TContext>) {
   const hookRegistry = useHookRegistry();
 

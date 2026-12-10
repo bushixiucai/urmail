@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, useSyncExternalStore } from "react";
+import { lazy, Suspense, useCallback, useMemo } from "react";
 import { defaultRegionRegistry } from "@urmail/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -49,18 +49,17 @@ import {
   useWebmailPreferences,
   type ReadMarkDelay,
 } from "@/features/webmail-next/use-webmail-preferences";
-import {
-  executeWorkspaceFrameAction,
-  WorkspaceAppFrame,
-} from "../apps/workspace-app-frame";
+import { executeWorkspaceFrameAction } from "../apps/workspace-app-frame";
 import {
   getLocalizedAppDescription,
   getLocalizedAppName,
+  hasPluginSettingsTab,
+  hasUserSettingsSchema,
   normalizeWorkspaceApps,
-  type NormalizedWorkspaceAppItem,
   type WorkspaceAppsResponse,
 } from "../apps/workspace-apps-page";
 import { PluginSchemaSettings } from "./plugin-schema-settings";
+import { useRegionRegistryVersion } from "../use-region-registry-version";
 import { useWorkspaceTheme } from "../workspace-shell";
 import { cn } from "@/lib/utils";
 
@@ -114,23 +113,6 @@ const ImportMigrationSection = lazy(() =>
     (m) => ({ default: m.ImportMigrationSection }),
   ),
 );
-
-const SETTINGS_NAV_SLOT = "workspace.settings.nav@1";
-
-export function hasSettingsNavSlot(app: NormalizedWorkspaceAppItem): boolean {
-  if (app.slot === SETTINGS_NAV_SLOT) return true;
-  if (
-    app.user_settings_schema &&
-    typeof app.user_settings_schema === "object" &&
-    Object.keys(app.user_settings_schema).length > 0
-  ) {
-    return true;
-  }
-  const slots = [...(app.ui_slots ?? []), ...(app.slots ?? [])];
-  return slots.some(
-    (s) => s.slot === SETTINGS_NAV_SLOT || s.id === SETTINGS_NAV_SLOT,
-  );
-}
 
 interface NavItemDef {
   id: string;
@@ -202,9 +184,12 @@ export function WorkspaceSettingsPage() {
     },
   });
 
+  const registryVersion = useRegionRegistryVersion();
   const pluginSettingsApps = useMemo(
-    () => (appsQuery.data ?? []).filter(hasSettingsNavSlot),
-    [appsQuery.data],
+    () => (appsQuery.data ?? []).filter(hasPluginSettingsTab),
+    // `registryVersion` re-evaluates ESM settings tabs registered later.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [appsQuery.data, registryVersion],
   );
 
   const accountGroup: NavItemDef[] = [
@@ -274,11 +259,6 @@ export function WorkspaceSettingsPage() {
     icon: Blocks,
   }));
 
-  useSyncExternalStore(
-    defaultRegionRegistry.subscribe,
-    defaultRegionRegistry.getVersion,
-    defaultRegionRegistry.getVersion,
-  );
   const activePluginId = activeTab.startsWith("plugin:")
     ? activeTab.slice("plugin:".length)
     : null;
@@ -717,28 +697,8 @@ export function WorkspaceSettingsPage() {
 
             {activePluginId
               ? (() => {
-                  const hasSchema = Boolean(
-                    activePluginApp?.user_settings_schema &&
-                    typeof activePluginApp.user_settings_schema === "object" &&
-                    Object.keys(activePluginApp.user_settings_schema).length >
-                      0,
-                  );
-                  const hasIframeSlot = Boolean(
-                    activePluginApp &&
-                    (activePluginApp.slot === SETTINGS_NAV_SLOT ||
-                      [
-                        ...(activePluginApp.ui_slots ?? []),
-                        ...(activePluginApp.slots ?? []),
-                      ].some(
-                        (s) =>
-                          s.slot === SETTINGS_NAV_SLOT ||
-                          s.id === SETTINGS_NAV_SLOT,
-                      )),
-                  );
-                  const isPluginConnected = Boolean(
-                    activePluginApp &&
-                    activePluginApp.connected &&
-                    !activePluginApp.needs_consent,
+                  const hasSchema = hasUserSettingsSchema(
+                    activePluginApp ?? {},
                   );
 
                   if (activePluginESMItems.length > 0) {
@@ -760,27 +720,6 @@ export function WorkspaceSettingsPage() {
                         pluginName={getLocalizedAppName(activePluginApp, t)}
                         schema={activePluginApp.user_settings_schema!}
                         onAction={handleFrameAction}
-                      />
-                    );
-                  }
-
-                  if (hasIframeSlot && isPluginConnected && activePluginApp) {
-                    return (
-                      <WorkspaceAppFrame
-                        borderless
-                        pluginId={activePluginApp.plugin_id}
-                        slots={
-                          activePluginApp.ui_slots ?? activePluginApp.slots
-                        }
-                        slot={SETTINGS_NAV_SLOT}
-                        title={getLocalizedAppName(activePluginApp, t)}
-                        grantedScopes={
-                          activePluginApp.granted_scopes ??
-                          activePluginApp.delegated_scopes ??
-                          []
-                        }
-                        onAction={handleFrameAction}
-                        className="min-h-[520px]"
                       />
                     );
                   }

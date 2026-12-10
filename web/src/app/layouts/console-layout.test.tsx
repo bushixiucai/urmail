@@ -199,7 +199,7 @@ describe("ConsoleLayout", () => {
     expect(screen.getByText("主题库")).toBeTruthy();
     expect(screen.getByText("主题市场")).toBeTruthy();
     expect(screen.getByText("自定义外观")).toBeTruthy();
-    expect(screen.getByText("UI 插槽")).toBeTruthy();
+    expect(screen.queryByText("UI 插槽")).toBeNull();
 
     // Clicking 插件 collapses 外观 (accordion)
     fireEvent.click(pluginsToggle);

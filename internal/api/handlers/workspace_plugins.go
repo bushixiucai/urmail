@@ -29,26 +29,22 @@ type WorkspacePluginCatalogStore interface {
 
 // WorkspaceAppItem describes an enabled, visible plugin in GET /workspace/apps.
 type WorkspaceAppItem struct {
-	PluginID           string                         `json:"plugin_id"`
-	ID                 string                         `json:"id"`
-	Name               string                         `json:"name,omitempty"`
-	Publisher          string                         `json:"publisher,omitempty"`
-	Description        string                         `json:"description,omitempty"`
-	Version            string                         `json:"version"`
-	Connected          bool                           `json:"connected"`
-	AddedToWorkspace   bool                           `json:"added_to_workspace"`
-	Provides           []string                       `json:"provides"`
-	UISlots            json.RawMessage                `json:"ui_slots"`
-	DelegatedScopes    []string                       `json:"delegated_scopes"`
-	GrantedScopes      []string                       `json:"granted_scopes"`
-	NeedsConsent       bool                           `json:"needs_consent"`
-	UserSettingsSchema json.RawMessage                `json:"user_settings_schema,omitempty"`
-	NavPlacement       string                         `json:"nav_placement,omitempty"`
-	RenderMode         string                         `json:"render_mode,omitempty"`
-	Entry              string                         `json:"entry,omitempty"`
-	ConsoleMenus       []plugin.ConsoleMenuManifest   `json:"console_menus,omitempty"`
-	CommandActions     []plugin.CommandActionManifest `json:"command_actions,omitempty"`
-	HomeWidgets        []plugin.HomeWidgetManifest    `json:"home_widgets,omitempty"`
+	PluginID           string                       `json:"plugin_id"`
+	ID                 string                       `json:"id"`
+	Name               string                       `json:"name,omitempty"`
+	Publisher          string                       `json:"publisher,omitempty"`
+	Description        string                       `json:"description,omitempty"`
+	Version            string                       `json:"version"`
+	Connected          bool                         `json:"connected"`
+	AddedToWorkspace   bool                         `json:"added_to_workspace"`
+	Provides           []string                     `json:"provides"`
+	DelegatedScopes    []string                     `json:"delegated_scopes"`
+	GrantedScopes      []string                     `json:"granted_scopes"`
+	NeedsConsent       bool                         `json:"needs_consent"`
+	UserSettingsSchema json.RawMessage              `json:"user_settings_schema,omitempty"`
+	RenderMode         string                       `json:"render_mode,omitempty"`
+	Entry              string                       `json:"entry,omitempty"`
+	ConsoleMenus       []plugin.ConsoleMenuManifest `json:"console_menus,omitempty"`
 }
 
 // WorkspacePluginsHandler serves W5 plugin visibility policy management (console)
@@ -307,12 +303,6 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 		if provides == nil {
 			provides = []string{}
 		}
-		uiSlots := json.RawMessage("[]")
-		if len(rec.Manifest.UISlots) > 0 {
-			if rawSlots, mErr := json.Marshal(rec.Manifest.UISlots); mErr == nil {
-				uiSlots = rawSlots
-			}
-		}
 		delegated := slices.Clone(rec.Manifest.DelegatedScopes)
 		if delegated == nil {
 			delegated = []string{}
@@ -340,7 +330,7 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 		}
 
 		renderMode := ""
-		if rec.Manifest.Frontend != nil && rec.Manifest.Frontend.RenderMode == "esm" && !hasWorkspaceAppIframeSlot(rec.Manifest.UISlots) {
+		if rec.Manifest.Frontend != nil && rec.Manifest.Frontend.RenderMode == "esm" {
 			renderMode = "esm"
 		}
 
@@ -354,16 +344,12 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 			Connected:          activeGrant,
 			AddedToWorkspace:   activeGrant,
 			Provides:           provides,
-			UISlots:            uiSlots,
 			DelegatedScopes:    delegated,
 			GrantedScopes:      grantedScopes,
 			NeedsConsent:       needsConsent,
 			UserSettingsSchema: rec.Manifest.UserSettingsSchema,
-			NavPlacement:       rec.Manifest.NavPlacement,
 			RenderMode:         renderMode,
 			ConsoleMenus:       slices.Clone(rec.Manifest.ConsoleMenus),
-			CommandActions:     slices.Clone(rec.Manifest.CommandActions),
-			HomeWidgets:        slices.Clone(rec.Manifest.HomeWidgets),
 		})
 	}
 
@@ -514,15 +500,6 @@ func (h *WorkspacePluginsHandler) RevokeWorkspaceApp(c *gin.Context) {
 		"added_to_workspace": false,
 		"revoked":            true,
 	})
-}
-
-func hasWorkspaceAppIframeSlot(slots []plugin.UISlotManifest) bool {
-	for _, s := range slots {
-		if s.Slot == "workspace.app@1" && s.Kind != "esm" {
-			return true
-		}
-	}
-	return false
 }
 
 func isPluginRunningAndEnabled(rec plugin.PluginRecord) bool {

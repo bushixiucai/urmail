@@ -82,7 +82,18 @@ services:
       URMAIL_LISTEN_ADDR: 127.0.0.1:${URMAIL_HTTP_PORT:-8080}
       URMAIL_GATEWAY_PLUGIN_SOCKET: /run/urmail-plugin-gw/gateway-plugin.sock
       URMAIL_PLUGIN_HOST_URL: ${URMAIL_PLUGIN_HOST_URL:-http://127.0.0.1:18082}
+      # Plugin-plane secrets (D10 split). Only urmaild and plugin-host hold
+      # all three: the legacy/KV secret, the CONTROL secret (plugin-host ->
+      # gateway control plane, and core -> plugin-host /_internal/call,
+      # /_internal/actions, /_internal/events, /_internal/lifecycle) and the
+      # HOOK secret (/_internal/hooks, /_internal/filters, /_internal/hook-actions,
+      # /_internal/stage-policy), which is the only one shared with the milters.
+      # The plugin host refuses each secret on the other's endpoints. The nested
+      # defaults keep an .env that predates the split working (both fall back to
+      # the legacy value; install.sh/upgrade.sh generate dedicated values).
       URMAIL_PLUGIN_INTERNAL_SECRET: ${URMAIL_PLUGIN_INTERNAL_SECRET:-}
+      URMAIL_PLUGIN_HOST_CONTROL_SECRET: ${URMAIL_PLUGIN_HOST_CONTROL_SECRET:-${URMAIL_PLUGIN_INTERNAL_SECRET:-}}
+      URMAIL_PLUGIN_HOOK_SECRET: ${URMAIL_PLUGIN_HOOK_SECRET:-${URMAIL_PLUGIN_INTERNAL_SECRET:-}}
       URMAIL_INBOUND_PLUGIN_MILTER_ADDR: ${URMAIL_INBOUND_PLUGIN_MILTER_ADDR:-}
       URMAIL_API_KEY_PEPPER: ${URMAIL_API_KEY_PEPPER:-}
       URMAIL_PRINCIPAL_SECRET: ${URMAIL_PRINCIPAL_SECRET:-}
@@ -194,6 +205,8 @@ services:
       URMAIL_GATEWAY_URL: ${URMAIL_GATEWAY_URL:-unix:///run/urmail-plugin-gw/gateway-plugin.sock}
       URMAIL_PLUGIN_HOST_URL: http://127.0.0.1:${URMAIL_PLUGIN_HOST_PORT:-18082}
       URMAIL_PLUGIN_INTERNAL_SECRET: ${URMAIL_PLUGIN_INTERNAL_SECRET:-}
+      URMAIL_PLUGIN_HOST_CONTROL_SECRET: ${URMAIL_PLUGIN_HOST_CONTROL_SECRET:-${URMAIL_PLUGIN_INTERNAL_SECRET:-}}
+      URMAIL_PLUGIN_HOOK_SECRET: ${URMAIL_PLUGIN_HOOK_SECRET:-${URMAIL_PLUGIN_INTERNAL_SECRET:-}}
       URMAIL_OUTBOUND_PROXY_URL: ${URMAIL_OUTBOUND_PROXY_URL:-}
       URMAIL_PLUGIN_RECONCILE_INTERVAL: ${URMAIL_PLUGIN_RECONCILE_INTERVAL:-30s}
     volumes:
@@ -232,7 +245,11 @@ services:
       URMAIL_DKIM_SELECTOR: mail
       URMAIL_SENDER_LOGIN_MAP: /srv/urmail/config/postfix/urmail/sender_login.map
       URMAIL_PLUGIN_HOST_URL: ${URMAIL_PLUGIN_HOST_URL:-http://urmail-plugin-host:18082}
-      URMAIL_PLUGIN_INTERNAL_SECRET: ${URMAIL_PLUGIN_INTERNAL_SECRET:-}
+      # Milters parse untrusted internet mail: they get ONLY the hook secret
+      # (never the CONTROL / INTERNAL secrets, so they cannot reach
+      # /_internal/call, /_internal/actions or /_internal/lifecycle). The nested
+      # default keeps a pre-split .env working until a dedicated value is generated.
+      URMAIL_PLUGIN_HOOK_SECRET: ${URMAIL_PLUGIN_HOOK_SECRET:-${URMAIL_PLUGIN_INTERNAL_SECRET:-}}
     volumes:
       # DKIM keys are rendered by urmail-agent into <config>/dkim/keys (or
       # overridden via URMAIL_DKIM_KEY_HOST_DIR), read-only to the signer.
@@ -261,7 +278,11 @@ services:
     environment:
       URMAIL_MILTER_LISTEN: 0.0.0.0:12303
       URMAIL_PLUGIN_HOST_URL: ${URMAIL_PLUGIN_HOST_URL:-http://urmail-plugin-host:18082}
-      URMAIL_PLUGIN_INTERNAL_SECRET: ${URMAIL_PLUGIN_INTERNAL_SECRET:-}
+      # Milters parse untrusted internet mail: they get ONLY the hook secret
+      # (never the CONTROL / INTERNAL secrets, so they cannot reach
+      # /_internal/call, /_internal/actions or /_internal/lifecycle). The nested
+      # default keeps a pre-split .env working until a dedicated value is generated.
+      URMAIL_PLUGIN_HOOK_SECRET: ${URMAIL_PLUGIN_HOOK_SECRET:-${URMAIL_PLUGIN_INTERNAL_SECRET:-}}
 
   # 垃圾判定 milter（§1.1）：需要 urmail-milter spam 二进制；当前 urmaild 进程
   # 内嵌 loopback 版本（main.go spamMilter），独立服务待二进制拆出后启用。

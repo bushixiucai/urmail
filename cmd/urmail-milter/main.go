@@ -97,6 +97,13 @@ func (h *signHandler) Decide(ctx context.Context, req mailspam.VerdictRequest) m
 	if h.hooks != nil {
 		hookResp, hookErr := h.hooks.InvokeHook(ctx, "smtp.submission@1", buildHookRequest("smtp.submission@1", domain, req))
 		if hookErr != nil {
+			// Decision D6: defer (451, the client retries) when the plugin host last
+			// reported an approved security_critical fail-closed hook for this
+			// stage; otherwise fail open.
+			if fc, ok := h.hooks.(stageFailClosedReporter); ok && fc.FailClosed("smtp.submission@1") {
+				fmt.Fprintf(os.Stderr, "urmail-milter: submission hook failed (fail-closed, deferring): %v\n", hookErr)
+				return mailspam.VerdictResponse{TempFail: true, TempFailReason: deferOnHostFailureReason}
+			}
 			fmt.Fprintf(os.Stderr, "urmail-milter: submission hook failed (fail-open): %v\n", hookErr)
 		} else {
 			switch strings.ToLower(strings.TrimSpace(hookResp.Action)) {
@@ -238,12 +245,13 @@ func runSign() error {
 	} else {
 		fmt.Fprintf(os.Stderr, "urmail-milter: key dir %s unreadable: %v\n", keyDir, err)
 	}
+	hooks := newPluginHookClientFromEnv()
 	server := &mailspam.Server{
 		Addr: listen,
 		Handler: &signHandler{
 			store:          store,
 			senderLoginMap: os.Getenv("URMAIL_SENDER_LOGIN_MAP"),
-			hooks:          newPluginHookClientFromEnv(),
+			hooks:          hooks,
 		},
 		Config: mailspam.MilterConfig{KeepFullBody: true, MaxFullBodyBytes: 32 << 20, DenyActions: true},
 	}
@@ -252,6 +260,7 @@ func runSign() error {
 	// accept, so a restarting signer never blocks mail).
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	startStagePolicyRefresh(ctx, hooks)
 	if err := server.ListenAndServe(ctx); err != nil && ctx.Err() == nil {
 		return fmt.Errorf("milter serve: %w", err)
 	}
@@ -275,9 +284,11 @@ func newInboundServer(listen string, hooks PluginHookInvoker) *mailspam.Server {
 
 // runInbound runs the inbound plugin/before-store milter until SIGTERM/SIGINT.
 func runInbound() error {
-	server := newInboundServer(inboundListenAddr(), newPluginHookClientFromEnv())
+	hooks := newPluginHookClientFromEnv()
+	server := newInboundServer(inboundListenAddr(), hooks)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	startStagePolicyRefresh(ctx, hooks)
 	if err := server.ListenAndServe(ctx); err != nil && ctx.Err() == nil {
 		return fmt.Errorf("inbound milter serve: %w", err)
 	}

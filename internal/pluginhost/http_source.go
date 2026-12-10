@@ -1,8 +1,10 @@
 package pluginhost
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,6 +16,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -86,7 +91,13 @@ var (
 	_ SafeModeChecker            = (*HTTPPluginSource)(nil)
 	_ RecoveryModeChecker        = (*HTTPPluginSource)(nil)
 	_ PluginChangeWatcher        = (*HTTPPluginSource)(nil)
+	_ StatusDrivenSafeMode       = (*HTTPPluginSource)(nil)
 )
+
+// ControlPlaneActivatesSafeMode reports that the gateway control plane writes
+// integration.hook_stage_safe_mode itself when ReportStatus delivers
+// disabled_crashloop, so no separate safe-mode call is needed.
+func (s *HTTPPluginSource) ControlPlaneActivatesSafeMode() bool { return true }
 
 func (s *HTTPPluginSource) baseHTTPURL() (string, error) {
 	raw := strings.TrimSpace(s.GatewayURL)
@@ -190,10 +201,9 @@ func (s *HTTPPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec
 			continue
 		}
 
+		// An absent list means "nothing approved", never "everything declared".
 		approvedHostCaps := item.ApprovedHostCapabilities
-		if item.SchemaVersion < 3 && len(approvedHostCaps) == 0 {
-			approvedHostCaps = nil
-		} else if item.SchemaVersion >= 3 && approvedHostCaps == nil {
+		if approvedHostCaps == nil {
 			approvedHostCaps = []string{}
 		}
 
@@ -281,6 +291,12 @@ func (s *HTTPPluginSource) getOrFetchPackage(ctx context.Context, pluginID, vers
 	}
 	if len(pkgBytes) > maxPackageDownloadBytes {
 		return nil, errors.New("pluginhost: package exceeds maximum download size")
+	}
+	// Never trust the control plane's (version, digest) pair or the cache key:
+	// recompute the canonical tree digest from the downloaded bytes and refuse
+	// to load anything that does not match what was announced.
+	if err := verifyPackageDigest(pkgBytes, digest); err != nil {
+		return nil, fmt.Errorf("pluginhost: package %s@%s rejected: %w", pluginID, version, err)
 	}
 
 	s.cacheMu.Lock()
@@ -432,4 +448,92 @@ func (s *HTTPPluginSource) watchOnce(ctx context.Context, notifyCh chan<- struct
 		return err
 	}
 	return errors.New("sse stream closed")
+}
+
+// canonicalPackageDigest recomputes the canonical tree digest of a .urplug
+// archive: sha256 over every regular entry except "signature", sorted by name,
+// each framed as name NUL len NUL data NUL. It mirrors the control plane's
+// digest so the two sides can be compared without trusting either cache.
+func canonicalPackageDigest(pkgBytes []byte) (string, error) {
+	gz, err := gzip.NewReader(bytes.NewReader(pkgBytes))
+	if err != nil {
+		return "", fmt.Errorf("open gzip: %w", err)
+	}
+	defer func() { _ = gz.Close() }()
+
+	tr := tar.NewReader(gz)
+	entries := make(map[string][]byte)
+	var total int64
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", fmt.Errorf("read tar: %w", err)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		clean := path.Clean(strings.TrimPrefix(hdr.Name, "./"))
+		if clean == "." || strings.HasPrefix(clean, "../") || path.IsAbs(clean) {
+			return "", fmt.Errorf("invalid archive path %q", hdr.Name)
+		}
+		if _, dup := entries[clean]; dup {
+			return "", fmt.Errorf("duplicate archive entry %q", clean)
+		}
+		if hdr.Size < 0 || total+hdr.Size > maxExtractTotalBytes {
+			return "", errors.New("archive exceeds maximum extracted size")
+		}
+		data, err := io.ReadAll(io.LimitReader(tr, hdr.Size+1))
+		if err != nil {
+			return "", fmt.Errorf("read entry %q: %w", clean, err)
+		}
+		if int64(len(data)) > hdr.Size {
+			return "", fmt.Errorf("entry %q exceeded declared size", clean)
+		}
+		total += int64(len(data))
+		entries[clean] = data
+	}
+
+	names := make([]string, 0, len(entries))
+	for name := range entries {
+		if name == "signature" {
+			continue
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	h := sha256.New()
+	for _, name := range names {
+		data := entries[name]
+		_, _ = h.Write([]byte(name))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(strconv.Itoa(len(data))))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write(data)
+		_, _ = h.Write([]byte{0})
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// verifyPackageDigest checks that pkgBytes hash to the announced digest. An
+// empty announced digest is rejected: a package whose identity cannot be
+// verified must not be loaded.
+func verifyPackageDigest(pkgBytes []byte, announced string) error {
+	want := strings.ToLower(strings.TrimSpace(announced))
+	if want == "" {
+		return errors.New("control plane announced no package digest")
+	}
+	if !strings.HasPrefix(want, "sha256:") {
+		want = "sha256:" + want
+	}
+	got, err := canonicalPackageDigest(pkgBytes)
+	if err != nil {
+		return fmt.Errorf("compute package digest: %w", err)
+	}
+	if got != want {
+		return fmt.Errorf("package digest mismatch: announced %s, computed %s", want, got)
+	}
+	return nil
 }

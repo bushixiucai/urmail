@@ -49,10 +49,11 @@ func TestUpgradeCheckHandler_Post(t *testing.T) {
 				Version: "1.0.0",
 				Status:  plugin.StatusRunning,
 				Manifest: plugin.Manifest{
-					SchemaVersion: 3,
+					SchemaVersion: 4,
 					ID:            "compat-plugin",
 					Version:       "1.0.0",
 					Compatibility: &plugin.CompatibilityManifest{
+						CoreSDK:       "^2.0.0",
 						HostABI:       ">=2.0.0 <3.0.0",
 						HostAPI:       ">=1.0.0 <2.0.0",
 						UrmailVersion: ">=1.0.0 <3.0.0",
@@ -64,10 +65,11 @@ func TestUpgradeCheckHandler_Post(t *testing.T) {
 				Version: "1.0.0",
 				Status:  plugin.StatusRunning,
 				Manifest: plugin.Manifest{
-					SchemaVersion: 3,
+					SchemaVersion: 4,
 					ID:            "breaking-plugin",
 					Version:       "1.0.0",
 					Compatibility: &plugin.CompatibilityManifest{
+						CoreSDK:       "^2.0.0",
 						HostABI:       ">=2.0.0 <3.0.0",
 						HostAPI:       ">=1.0.0 <2.0.0",
 						UrmailVersion: ">=1.0.0 <2.0.0",
@@ -81,10 +83,11 @@ func TestUpgradeCheckHandler_Post(t *testing.T) {
 					PluginID: "breaking-plugin",
 					Version:  "2.0.0",
 					Manifest: plugin.Manifest{
-						SchemaVersion: 3,
+						SchemaVersion: 4,
 						ID:            "breaking-plugin",
 						Version:       "2.0.0",
 						Compatibility: &plugin.CompatibilityManifest{
+							CoreSDK:       "^2.0.0",
 							HostABI:       ">=2.0.0 <3.0.0",
 							HostAPI:       ">=1.0.0 <2.0.0",
 							UrmailVersion: ">=1.0.0 <3.0.0",
@@ -170,10 +173,11 @@ func TestUpgradeCheckHandler_Post(t *testing.T) {
 					Version: "1.0.0",
 					Status:  plugin.StatusRunning,
 					Manifest: plugin.Manifest{
-						SchemaVersion: 3,
+						SchemaVersion: 4,
 						ID:            "catalog-plugin",
 						Version:       "1.0.0",
 						Compatibility: &plugin.CompatibilityManifest{
+							CoreSDK:       "^2.0.0",
 							HostABI:       ">=2.0.0 <3.0.0",
 							HostAPI:       ">=1.0.0 <2.0.0",
 							UrmailVersion: ">=1.0.0 <2.0.0",
@@ -241,20 +245,19 @@ func TestUpgradeCheckHandler_ThemesAndCatalog(t *testing.T) {
 	tLister := &stubUpgradeThemeLister{
 		themes: []theme.ThemeRecord{
 			{
-				ID:            "builtin-vellum",
+				ID:            "builtin-default",
 				IsBuiltin:     true,
 				ActiveVersion: "1.0.0",
 				Status:        theme.StatusRunning,
-				Manifest:      theme.BuiltinVellumManifest(),
+				Manifest:      theme.BuiltinDefaultManifest(),
 			},
 			{
 				ID:            "compat-skin",
 				ActiveVersion: "1.0.0",
 				Status:        theme.StatusRunning,
 				Manifest: theme.ThemeManifest{
-					SchemaVersion: 1,
+					SchemaVersion: 2,
 					Kind:          "theme",
-					ThemeType:     theme.ThemeTypeSkin,
 					ID:            "compat-skin",
 					Version:       "1.0.0",
 					Compatibility: &theme.ThemeCompatibilityManifest{
@@ -268,9 +271,8 @@ func TestUpgradeCheckHandler_ThemesAndCatalog(t *testing.T) {
 				ActiveVersion: "1.0.0",
 				Status:        theme.StatusRunning,
 				Manifest: theme.ThemeManifest{
-					SchemaVersion: 1,
+					SchemaVersion: 2,
 					Kind:          "theme",
-					ThemeType:     theme.ThemeTypeSkin,
 					ID:            "old-skin",
 					Version:       "1.0.0",
 					Compatibility: &theme.ThemeCompatibilityManifest{

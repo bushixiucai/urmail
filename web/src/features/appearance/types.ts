@@ -68,26 +68,6 @@ export interface ThemeTokenBinding {
   unit?: string;
 }
 
-export interface AppearanceSlotPluginEntry {
-  plugin_id: string;
-  plugin_name: string;
-  version: string;
-  slot_id?: string;
-  slot: string;
-  kind?: string;
-  label_key?: string;
-  title_key?: string;
-  icon?: string;
-  path?: string;
-  iframe_url?: string;
-}
-
-export interface AppearanceSlotsResponse {
-  theme_id: string;
-  supported_ui_slots: string[];
-  slots: Record<string, AppearanceSlotPluginEntry[]>;
-}
-
 export interface LoginBgPreset {
   id: string;
   labelKey: string;
@@ -99,8 +79,8 @@ export interface LoginBgPreset {
 export const LOGIN_BG_SOLID_PRESETS: LoginBgPreset[] = [
   {
     id: "um-ground",
-    labelKey: "appearance.customizer.bg_preset_vellum",
-    defaultLabel: "Vellum",
+    labelKey: "appearance.customizer.bg_preset_ground",
+    defaultLabel: "Ground",
     type: "solid",
     value: "#faf8f5",
   },
@@ -171,11 +151,8 @@ export interface ThemeOptionsPayload {
   custom?: Record<string, unknown>;
 }
 
-export type ThemeType = "theme" | string;
-
 export interface AppearanceThemeSummary {
   id: string;
-  theme_type: ThemeType;
   active_version: string;
   publisher?: string;
   is_builtin: boolean;
@@ -192,8 +169,6 @@ export interface AppearanceThemeSummary {
     readme?: string;
     i18n?: Record<string, LocalizedMeta>;
     license?: string;
-    supported_ui_slots?: string[];
-    supported_capabilities?: string[];
     stylesheets?: string[];
     config_schema?: Record<string, unknown>;
     default_options?: Record<string, unknown>;
@@ -327,7 +302,6 @@ export interface CatalogEntryRecord {
   id: string;
   name: string;
   kind: "theme" | "plugin" | string;
-  theme_type?: ThemeType;
   publisher?: string;
   description?: string;
   readme?: string;
@@ -368,7 +342,6 @@ export interface ThemeInspectResult {
   id: string;
   name?: string;
   version: string;
-  theme_type?: string;
   publisher?: string;
   signature?: string;
   trusted?: boolean;

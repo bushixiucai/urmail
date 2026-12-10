@@ -47,21 +47,6 @@ var themeArchiveCache = struct {
 	entries: make(map[themeAssetCacheKey]*cachedThemeArchive),
 }
 
-// BuildAppThemeCSP constructs the strict Content-Security-Policy header for an
-// app theme, reusing BuildThemeCSP and ensuring frame-src 'self' is present
-// while forbidding unsafe-eval and undeclared origins.
-func BuildAppThemeCSP(m ThemeManifest) string {
-	base := BuildThemeCSP(m)
-	if !strings.Contains(base, "frame-src ") {
-		if strings.Contains(base, "; frame-ancestors ") {
-			base = strings.Replace(base, "; frame-ancestors ", "; frame-src 'self'; frame-ancestors ", 1)
-		} else {
-			base += "; frame-src 'self'"
-		}
-	}
-	return base
-}
-
 // LoadThemeAsset loads a static asset (CSS, font, image) from the unpacked
 // .urtheme archive for (themeID, version), caching assets, tokens, and
 // preview.png in memory by (themeID, version, digest).
@@ -103,7 +88,7 @@ func (s *Service) LoadThemeAsset(ctx context.Context, themeID, version, assetPat
 		return nil, "", "", ErrAssetNotFound
 	}
 	if strings.EqualFold(path.Ext(targetRel), ".css") {
-		if cssErr := SanitizeThemeCSS(data); cssErr != nil {
+		if cssErr := SanitizeThemeCSSForTheme(data, themeID); cssErr != nil {
 			return nil, "", "", ErrInvalidAssetPath
 		}
 	}

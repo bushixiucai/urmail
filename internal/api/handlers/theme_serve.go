@@ -29,10 +29,6 @@ const (
 	// scoping an admin's single-session theme sandbox preview exclusively to /webmail.
 	ThemePreviewCookieName = "urmail_theme_preview"
 
-	// ThemeFallbackHeader is set to "1" when /webmail falls back from a broken,
-	// incompatible, or bypassed (?fallback_theme=1) app theme to built-in Vellum.
-	ThemeFallbackHeader = "X-Urmail-Theme-Fallback"
-
 	themePreviewTTL = 30 * time.Minute
 )
 
@@ -52,7 +48,10 @@ type ThemeServeHandler struct {
 	DomainResolver ThemeDomainResolver
 	SigningKey     []byte
 	CoreVersion    string
+	// Recovery overrides the PostgreSQL-backed global recovery state (tests).
+	Recovery ExtRecoveryProvider
 
+	recovery         recoveryHolder
 	ephemeralKeyOnce sync.Once
 	ephemeralKey     []byte
 }
@@ -73,6 +72,15 @@ func (h *ThemeServeHandler) themeServiceAndStore() (*theme.Service, theme.Store)
 		}
 	}
 	return tSvc, tStore
+}
+
+// safeMode reports global recovery mode or an explicit ?safe_mode=1.
+func (h *ThemeServeHandler) safeMode(c *gin.Context) bool {
+	if h == nil {
+		return extSafeModeQuery(c)
+	}
+	global, request := extRecoveryActive(c, h.recovery.get(h.Recovery, h.PlatformPool))
+	return global || request
 }
 
 func (h *ThemeServeHandler) domainResolver() ThemeDomainResolver {
@@ -139,14 +147,28 @@ func (h *ThemeServeHandler) ServeThemeAsset(c *gin.Context) {
 		return
 	}
 
+	// Recovery mode: no theme package asset is delivered, only the built-in defaults remain.
+	if h.safeMode(c) {
+		extNoStore(c)
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "ASSET_NOT_FOUND", "message": "error.NOT_FOUND"}})
+		return
+	}
+
 	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	rec, err := tSvc.GetTheme(ctx, themeID)
 	if err != nil {
+		extNoStore(c)
 		if errors.Is(err, theme.ErrThemeNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "THEME_NOT_FOUND", "message": "error.NOT_FOUND"}})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "INTERNAL_ERROR", "message": "error.INTERNAL_ERROR"}})
+		return
+	}
+	// Corrupt or contract-incompatible themes never leave the server.
+	if !tSvc.ThemeDeliverable(rec) {
+		extNoStore(c)
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "ASSET_NOT_FOUND", "message": "error.NOT_FOUND"}})
 		return
 	}
 
@@ -172,139 +194,6 @@ func (h *ThemeServeHandler) ServeThemeAsset(c *gin.Context) {
 			c.AbortWithStatus(http.StatusNotModified)
 			return
 		}
-	}
-	if c.Request.Method == http.MethodHead {
-		c.Header("Content-Type", contentType)
-		c.Status(http.StatusOK)
-		return
-	}
-	c.Data(http.StatusOK, contentType, content)
-}
-
-// ServeWebmailAppTheme handles /webmail/* requests according to D-E05 and D-E16.
-func (h *ThemeServeHandler) ServeWebmailAppTheme(c *gin.Context, next gin.HandlerFunc) {
-	callNext := func(fallback bool) {
-		if fallback {
-			c.Header(ThemeFallbackHeader, "1")
-		}
-		if next != nil {
-			next(c)
-			return
-		}
-		web.ServeIndex(c)
-	}
-
-	reqPath := c.Request.URL.Path
-	if !isWorkspaceThemeServePath(reqPath) {
-		callNext(false)
-		return
-	}
-	if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
-		callNext(false)
-		return
-	}
-
-	subPath := strings.TrimPrefix(strings.TrimPrefix(reqPath, "/workspace"), "/")
-	if hasPluginUIPathTraversal(subPath) || hasPluginUIPathTraversal(c.Request.URL.RawPath) || hasPluginUIPathTraversal(c.Request.RequestURI) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PATH", "message": "error.INVALID_PATH"}})
-		return
-	}
-
-	if c.Query("fallback_theme") == "1" || strings.EqualFold(c.Query("fallback_theme"), "true") {
-		callNext(true)
-		return
-	}
-
-	tSvc, tStore := h.themeServiceAndStore()
-	if tSvc == nil || tStore == nil {
-		callNext(false)
-		return
-	}
-
-	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
-
-	var (
-		rec       theme.ThemeRecord
-		isPreview bool
-	)
-
-	if rawCookie, err := c.Cookie(ThemePreviewCookieName); err == nil && strings.TrimSpace(rawCookie) != "" {
-		if previewThemeID, ok := h.verifyPreviewCookie(rawCookie); ok {
-			isPreview = true
-			if theme.IsBuiltinThemeID(previewThemeID) {
-				callNext(false)
-				return
-			}
-			fetched, getErr := tSvc.GetTheme(ctx, previewThemeID)
-			if getErr != nil {
-				callNext(true)
-				return
-			}
-			rec = fetched
-		}
-	}
-
-	if !isPreview {
-		rawHost := strings.TrimSpace(c.Query("domain"))
-		if rawHost == "" {
-			rawHost = c.Request.Host
-		}
-		domainID, _, _ := h.domainResolver().ResolveDomainByHost(ctx, rawHost)
-
-		assign, ok, err := resolveActiveThemeAssignment(ctx, tStore, domainID)
-		if err != nil || !ok || assign.ThemeID == "" || theme.IsBuiltinThemeID(assign.ThemeID) {
-			callNext(false)
-			return
-		}
-		fetched, getErr := tSvc.GetTheme(ctx, assign.ThemeID)
-		if getErr != nil {
-			callNext(true)
-			return
-		}
-		rec = fetched
-	}
-
-	if rec.ThemeType != theme.ThemeTypeApp {
-		// Skin themes and builtin-vellum render through the built-in Vellum SPA shell.
-		callNext(false)
-		return
-	}
-
-	if rec.Status == theme.StatusDisabledIncompatible ||
-		(!rec.IsBuiltin && !contracts.EvaluateTheme(tSvc.CoreContracts(), rec.Manifest.EffectiveCompatibility()).Compatible) {
-		callNext(true)
-		return
-	}
-
-	content, contentType, etag, err := tSvc.LoadThemeAsset(ctx, rec.ID, rec.ActiveVersion, subPath)
-	if errors.Is(err, theme.ErrInvalidAssetPath) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PATH", "message": "error.INVALID_PATH"}})
-		return
-	}
-	if err != nil {
-		callNext(true)
-		return
-	}
-
-	c.Header("Content-Security-Policy", theme.BuildAppThemeCSP(rec.Manifest))
-	c.Header("X-Content-Type-Options", "nosniff")
-	c.Header("Referrer-Policy", "same-origin")
-	c.Header("Cross-Origin-Resource-Policy", "same-origin")
-	if etag != "" {
-		c.Header("ETag", etag)
-	}
-	switch {
-	case isPreview:
-		c.Header("Cache-Control", "no-store")
-	case strings.HasPrefix(contentType, "text/html"):
-		c.Header("Cache-Control", "no-cache")
-	default:
-		c.Header("Cache-Control", "public, max-age=3600, must-revalidate")
-	}
-
-	if !isPreview && etag != "" && themeETagMatches(c.Request.Header.Get("If-None-Match"), etag) {
-		c.AbortWithStatus(http.StatusNotModified)
-		return
 	}
 	if c.Request.Method == http.MethodHead {
 		c.Header("Content-Type", contentType)
@@ -371,12 +260,7 @@ func (h *ThemeServeHandler) CreatePreviewSession(c *gin.Context) {
 	}
 
 	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
-	themeType := theme.ThemeTypeTheme
-	if b, ok := theme.GetBuiltinTheme(themeID); ok {
-		if b.Manifest.ThemeType != "" {
-			themeType = b.Manifest.ThemeType
-		}
-	} else {
+	if _, ok := theme.GetBuiltinTheme(themeID); !ok {
 		rec, err := tSvc.GetTheme(ctx, themeID)
 		if err != nil {
 			if errors.Is(err, theme.ErrThemeNotFound) {
@@ -386,13 +270,10 @@ func (h *ThemeServeHandler) CreatePreviewSession(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "INTERNAL_ERROR", "message": "error.INTERNAL_ERROR"}})
 			return
 		}
-		if rec.Status == theme.StatusDisabledIncompatible ||
+		if rec.Status == theme.StatusDisabledIncompatible || rec.Status == theme.StatusDisabledCorrupt ||
 			(!rec.IsBuiltin && !contracts.EvaluateTheme(tSvc.CoreContracts(), rec.Manifest.EffectiveCompatibility()).Compatible) {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": gin.H{"code": "THEME_INCOMPATIBLE", "message": "error.THEME_INCOMPATIBLE"}})
 			return
-		}
-		if rec.ThemeType != "" && rec.ThemeType != theme.ThemeTypeSkin {
-			themeType = rec.ThemeType
 		}
 	}
 
@@ -416,7 +297,6 @@ func (h *ThemeServeHandler) CreatePreviewSession(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"theme_id":    themeID,
-		"theme_type":  themeType,
 		"preview_url": "/workspace/?preview_theme=" + themeID,
 		"expires_at":  expiresAt.UTC().Format(time.RFC3339),
 	})
@@ -503,16 +383,6 @@ func resolveActiveThemeAssignment(ctx context.Context, tStore theme.Store, domai
 		return theme.ThemeAssignmentRecord{}, false, nil
 	}
 	return theme.ThemeAssignmentRecord{}, false, err
-}
-
-func isWorkspaceThemeServePath(p string) bool {
-	if strings.HasPrefix(p, "/console") ||
-		strings.HasPrefix(p, "/login") ||
-		strings.HasPrefix(p, "/api/") ||
-		strings.HasPrefix(p, "/_plugin-ui/") {
-		return false
-	}
-	return p == "/workspace" || strings.HasPrefix(p, "/workspace/")
 }
 
 func themeETagMatches(header, etag string) bool {

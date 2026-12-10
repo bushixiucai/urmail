@@ -269,7 +269,6 @@ func (s *schedulerThemeStore) SaveThemePackage(_ context.Context, pkg theme.Them
 			Status:     theme.StatusStopped,
 		}
 	}
-	rec.ThemeType = pkg.Manifest.ThemeType
 	rec.ActiveVersion = pkg.Version
 	rec.Publisher = pkg.Publisher
 	rec.Manifest = pkg.Manifest
@@ -401,14 +400,14 @@ func (a *memAuditor) LogPluginAction(_ context.Context, _, _ int64, action, plug
 func buildSignedPluginZip(t *testing.T, priv ed25519.PrivateKey, id, version, publisher string, scopes []string) ([]byte, string) {
 	t.Helper()
 	m := plugin.Manifest{
-		SchemaVersion: 3,
+		SchemaVersion: plugin.SupportedSchemaVersion,
 		ID:            id,
 		Name:          id,
 		Version:       version,
 		Publisher:     publisher,
 		Scopes:        scopes,
 		ConfigSchema:  json.RawMessage(`{"type":"object"}`),
-		Compatibility: &plugin.CompatibilityManifest{
+		Compatibility: &plugin.CompatibilityManifest{CoreSDK: "^2.0.0",
 			HostABI:       ">=1.0.0",
 			HostAPI:       ">=1.0.0",
 			UrmailVersion: ">=1.0.0",
@@ -432,12 +431,11 @@ func buildSignedPluginZip(t *testing.T, priv ed25519.PrivateKey, id, version, pu
 func buildSignedThemeZip(t *testing.T, priv ed25519.PrivateKey, id, version, publisher string) ([]byte, string) {
 	t.Helper()
 	m := theme.ThemeManifest{
-		SchemaVersion: 1,
+		SchemaVersion: theme.SupportedSchemaVersion,
 		Kind:          "theme",
 		ID:            id,
 		Name:          id,
 		Version:       version,
-		ThemeType:     theme.ThemeTypeSkin,
 		Publisher:     publisher,
 		Compatibility: &theme.ThemeCompatibilityManifest{
 			WebmailAPI:    ">=1.0.0",
@@ -451,7 +449,7 @@ func buildSignedThemeZip(t *testing.T, priv ed25519.PrivateKey, id, version, pub
 	}
 	archiveBytes, _, _, err := theme.PackThemeArchive(theme.ThemeArchive{
 		ManifestRaw: manifestRaw,
-		TokensJSON:  []byte(`{"--color-primary":"#111111"}`),
+		TokensJSON:  []byte(`{"light":{"--um-ground":"#111111"},"dark":{}}`),
 	}, priv)
 	if err != nil {
 		t.Fatalf("pack theme archive: %v", err)
@@ -511,7 +509,7 @@ func TestSchedulerSyncAndAutoUpdate(t *testing.T) {
 				Releases: []ReleaseEntry{{
 					Version: "1.1.0", Digest: safeDigest, DownloadURL: "http://catalog.local/safe-1.1.0.urplug",
 					Scopes:        []string{"mail:read"},
-					Compatibility: &CatalogCompatibility{HostABI: ">=1.0.0", HostAPI: ">=1.0.0", UrmailVersion: ">=1.0.0"},
+					Compatibility: &CatalogCompatibility{CoreSDK: "^2.0.0", HostABI: ">=1.0.0", HostAPI: ">=1.0.0", UrmailVersion: ">=1.0.0"},
 				}},
 			},
 			{
@@ -519,7 +517,7 @@ func TestSchedulerSyncAndAutoUpdate(t *testing.T) {
 				Releases: []ReleaseEntry{{
 					Version: "1.1.0", Digest: permDigest, DownloadURL: "http://catalog.local/perm-1.1.0.urplug",
 					Scopes:        []string{"mail:read", "mail:write"},
-					Compatibility: &CatalogCompatibility{HostABI: ">=1.0.0", HostAPI: ">=1.0.0", UrmailVersion: ">=1.0.0"},
+					Compatibility: &CatalogCompatibility{CoreSDK: "^2.0.0", HostABI: ">=1.0.0", HostAPI: ">=1.0.0", UrmailVersion: ">=1.0.0"},
 				}},
 			},
 			{
@@ -527,7 +525,7 @@ func TestSchedulerSyncAndAutoUpdate(t *testing.T) {
 				Releases: []ReleaseEntry{{
 					Version: "2.0.0", Digest: majorDigest, DownloadURL: "http://catalog.local/major-2.0.0.urplug",
 					Scopes:        []string{"mail:read"},
-					Compatibility: &CatalogCompatibility{HostABI: ">=1.0.0", HostAPI: ">=1.0.0", UrmailVersion: ">=1.0.0"},
+					Compatibility: &CatalogCompatibility{CoreSDK: "^2.0.0", HostABI: ">=1.0.0", HostAPI: ">=1.0.0", UrmailVersion: ">=1.0.0"},
 				}},
 			},
 			{
@@ -535,20 +533,20 @@ func TestSchedulerSyncAndAutoUpdate(t *testing.T) {
 				Releases: []ReleaseEntry{{
 					Version: "1.1.0", Digest: manualDigest, DownloadURL: "http://catalog.local/manual-1.1.0.urplug",
 					Scopes:        []string{"mail:read"},
-					Compatibility: &CatalogCompatibility{HostABI: ">=1.0.0", HostAPI: ">=1.0.0", UrmailVersion: ">=1.0.0"},
+					Compatibility: &CatalogCompatibility{CoreSDK: "^2.0.0", HostABI: ">=1.0.0", HostAPI: ">=1.0.0", UrmailVersion: ">=1.0.0"},
 				}},
 			},
 		},
 		Themes: []CatalogItem{
 			{
-				ID: "safe-theme", Name: "Safe Theme", Kind: KindTheme, ThemeType: theme.ThemeTypeSkin, Publisher: publisher,
+				ID: "safe-theme", Name: "Safe Theme", Kind: KindTheme, Publisher: publisher,
 				Releases: []ReleaseEntry{{
 					Version: "1.0.1", Digest: themeDigest, DownloadURL: "http://catalog.local/safe-theme-1.0.1.urtheme",
 					Compatibility: &CatalogCompatibility{WebmailAPI: ">=1.0.0", ThemeSDK: ">=1.0.0", UrmailVersion: ">=1.0.0"},
 				}},
 			},
 			{
-				ID: "major-theme", Name: "Major Theme", Kind: KindTheme, ThemeType: theme.ThemeTypeSkin, Publisher: publisher,
+				ID: "major-theme", Name: "Major Theme", Kind: KindTheme, Publisher: publisher,
 				Releases: []ReleaseEntry{{
 					Version: "2.0.0", Digest: majorThemeDigest, DownloadURL: "http://catalog.local/major-theme-2.0.0.urtheme",
 					Compatibility: &CatalogCompatibility{WebmailAPI: ">=1.0.0", ThemeSDK: ">=1.0.0", UrmailVersion: ">=1.0.0"},
@@ -594,6 +592,7 @@ func TestSchedulerSyncAndAutoUpdate(t *testing.T) {
 
 	catStore := newMemStore()
 	catSvc := NewService(catStore, httpClient)
+	catSvc.clock = func() time.Time { return freshnessNow } // legacy (unsequenced) test indexes are only accepted before the grace deadline
 	if _, err := catSvc.AddSource(ctx, SourceRecord{
 		Name: "test-source", IndexURL: "http://catalog.local/index.json",
 		Publisher: publisher, PublicKeyB64: pubB64, Enabled: true,
@@ -636,10 +635,10 @@ func TestSchedulerSyncAndAutoUpdate(t *testing.T) {
 	thStore := newSchedulerThemeStore()
 	thStore.publishers[publisher] = theme.TrustedPublisherRecord{Publisher: publisher, PublicKeyB64: pubB64}
 	thStore.themes["safe-theme"] = theme.ThemeRecord{
-		ID: "safe-theme", ThemeType: theme.ThemeTypeSkin, ActiveVersion: "1.0.0", Publisher: publisher, AutoUpdate: true,
+		ID: "safe-theme", ActiveVersion: "1.0.0", Publisher: publisher, AutoUpdate: true,
 	}
 	thStore.themes["major-theme"] = theme.ThemeRecord{
-		ID: "major-theme", ThemeType: theme.ThemeTypeSkin, ActiveVersion: "1.0.0", Publisher: publisher, AutoUpdate: true,
+		ID: "major-theme", ActiveVersion: "1.0.0", Publisher: publisher, AutoUpdate: true,
 	}
 	thSvc := theme.NewService(thStore)
 

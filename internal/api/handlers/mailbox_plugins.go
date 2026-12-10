@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
@@ -19,12 +18,11 @@ import (
 
 // ActiveMailboxPlugin describes an enabled WASM plugin visible to Webmail extensions.
 type ActiveMailboxPlugin struct {
-	ID              string          `json:"id"`
-	Version         string          `json:"version"`
-	Provides        []string        `json:"provides"`
-	UISlots         json.RawMessage `json:"ui_slots"`
-	Granted         bool            `json:"granted"`
-	ConsentRequired bool            `json:"consent_required"`
+	ID              string   `json:"id"`
+	Version         string   `json:"version"`
+	Provides        []string `json:"provides"`
+	Granted         bool     `json:"granted"`
+	ConsentRequired bool     `json:"consent_required"`
 }
 
 // MailboxPluginDiscoveryStore abstracts plugin discovery and domain-scope filtering.
@@ -165,18 +163,11 @@ func (h *MailboxPluginsHandler) ListActive(c *gin.Context) {
 		if provides == nil {
 			provides = []string{}
 		}
-		uiSlots := json.RawMessage("[]")
-		if len(rec.Manifest.UISlots) > 0 {
-			if rawSlots, mErr := json.Marshal(rec.Manifest.UISlots); mErr == nil {
-				uiSlots = rawSlots
-			}
-		}
 
 		plugins = append(plugins, ActiveMailboxPlugin{
 			ID:              rec.ID,
 			Version:         rec.Version,
 			Provides:        provides,
-			UISlots:         uiSlots,
 			Granted:         granted,
 			ConsentRequired: consentRequired,
 		})

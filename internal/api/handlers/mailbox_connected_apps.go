@@ -31,6 +31,13 @@ type MailboxConnectedAppsHandler struct {
 	PlatformPool *db.Pool
 	Secrets      SecretsBox
 	ConfigPepper string
+	// PluginHostBaseURL, InternalSecret and HTTPClient are used to ask the
+	// plugin for its bind presentation (deep link / hint). InternalSecret is the
+	// plugin-host CONTROL secret (it authenticates /_internal/call). Leaving PluginHostBaseURL empty disables the
+	// lookup; the bind token is then returned without presentation fields.
+	PluginHostBaseURL string
+	InternalSecret    string
+	HTTPClient        *http.Client
 }
 
 type connectedAppSummary struct {
@@ -244,11 +251,10 @@ func (h *MailboxConnectedAppsHandler) CreateBindToken(c *gin.Context) {
 	ctx := c.Request.Context()
 	var enabled bool
 	var manifestRaw []byte
-	var configEnc string
 	err := h.PlatformPool.Pool.QueryRow(ctx,
-		`SELECT enabled, manifest, COALESCE(config_encrypted, '') FROM integration.plugins WHERE id = $1`,
+		`SELECT enabled, manifest FROM integration.plugins WHERE id = $1`,
 		pluginID,
-	).Scan(&enabled, &manifestRaw, &configEnc)
+	).Scan(&enabled, &manifestRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		authError(c, http.StatusNotFound, "PLUGIN_NOT_FOUND")
 		return
@@ -426,11 +432,10 @@ func (h *MailboxConnectedAppsHandler) CreateBindToken(c *gin.Context) {
 		"delegated_scopes": granted,
 		"expires_at":       exp.Format(time.RFC3339),
 	}
-	cfgMap := extractPluginConfigMap(h.ConfigPepper, configEnc)
-	if botUsername, _ := cfgMap["bot_username"].(string); strings.TrimSpace(botUsername) != "" {
-		cleanUser := strings.TrimPrefix(strings.TrimSpace(botUsername), "@")
-		resp["command"] = "/bind " + plainToken
-		resp["deep_link"] = "https://t.me/" + cleanUser + "?start=bind_" + plainToken
+	// The core knows nothing about any particular app: the plugin itself says how
+	// the token is presented to the user (deep link, copyable command, hint).
+	if info := h.fetchBindInfo(ctx, pluginID, plainToken, session.TenantID, session.MailboxID); !info.empty() {
+		info.applyTo(resp)
 	}
 	c.JSON(http.StatusOK, resp)
 }

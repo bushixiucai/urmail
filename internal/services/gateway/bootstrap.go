@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
+	"github.com/bushixiucai/urmail/internal/platform/pluginsecret"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/platform/ratelimit"
 	"github.com/bushixiucai/urmail/internal/services/compliance/grants"
@@ -173,7 +175,9 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		return nil, nil, nil, nil, err
 	}
 
-	pluginSvc, err := plugin.NewService(plugin.NewPGStore(pool), &pgPluginClientBinder{oauth: oauthSvc})
+	pluginStore := plugin.NewPGStore(pool)
+	pluginStore.SetLogger(logger)
+	pluginSvc, err := plugin.NewService(pluginStore, &pgPluginClientBinder{oauth: oauthSvc})
 	if err != nil {
 		closePools()
 		return nil, nil, nil, nil, err
@@ -210,7 +214,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 	}
 
 	pluginHostBaseURL := strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_HOST_URL"))
-	pluginInternalSecret := []byte(strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET")))
+	pluginInternalSecret := []byte(pluginsecret.Internal(os.Getenv))
 	pluginDispatcher, err := webhook.NewPluginDispatcher(&pgPluginDeliveryStore{
 		pool:           platformPool,
 		baseURL:        pluginHostBaseURL,
@@ -269,22 +273,24 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		siteBaseURL = "https://" + myHostname
 	}
 
-	pluginInternalSecretStr := strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))
+	pluginInternalSecretStr := pluginsecret.Internal(os.Getenv)
 	pluginMailProxy := &pgPluginMailProxy{urmaildURL: strings.TrimRight(strings.TrimSpace(opts.UrmaildBaseURL), "/"), internalSecret: pluginInternalSecretStr}
 	pluginHostDeps := &PluginHostDeps{
-		Authenticator:        &oauthPluginAuthenticator{oauth: oauthSvc, plugins: pluginSvc, internalSecret: []byte(pluginInternalSecretStr)},
-		Store:                &pgPluginHostStore{plugins: pluginSvc, pool: platformPool, pepper: pepper, cipher: cipher, mailProxy: pluginMailProxy},
-		Mail:                 pluginMailProxy,
-		Approvals:            &pgPluginApprovalResponder{plugins: pluginSvc},
-		Ops:                  &pgPluginOpsReader{ops: opsSvc, pool: platformPool},
-		Capabilities:         pluginSvc,
-		PluginHostBaseURL:    pluginHostBaseURL,
-		PluginInternalSecret: pluginInternalSecretStr,
-		SiteBaseURL:          siteBaseURL,
-		PrimaryDomain:        primaryDomain,
-		MyHostname:           myHostname,
+		Authenticator:           &oauthPluginAuthenticator{oauth: oauthSvc, plugins: pluginSvc, internalSecret: []byte(pluginInternalSecretStr)},
+		Store:                   &pgPluginHostStore{plugins: pluginSvc, pool: platformPool, pepper: pepper, cipher: cipher, mailProxy: pluginMailProxy},
+		Governance:              newPGPluginGovernance(pluginSvc, platformPool),
+		Mail:                    pluginMailProxy,
+		Approvals:               &pgPluginApprovalResponder{plugins: pluginSvc},
+		Ops:                     &pgPluginOpsReader{ops: opsSvc, pool: platformPool},
+		Capabilities:            pluginSvc,
+		PluginHostBaseURL:       pluginHostBaseURL,
+		PluginHostControlSecret: pluginsecret.HostControl(os.Getenv, nil),
+		SiteBaseURL:             siteBaseURL,
+		PrimaryDomain:           primaryDomain,
+		MyHostname:              myHostname,
 	}
 
+	selfCheckPluginHostGovernance(logger, pluginHostDeps)
 	deps := &OpenAPIDeps{
 		APIKeys:           apiKeySvc,
 		PATs:              patSvc,
@@ -349,9 +355,11 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		PluginConfigPepper: pepper,
 		PluginHostBaseURL:  pluginHostBaseURL,
 		PluginHost:         pluginHostDeps,
+		PluginSafeMode:     &pgPluginHookSafeModeStore{pool: platformPool},
 		PluginHostControl: &PluginHostControlDeps{
-			InternalSecret: pluginInternalSecretStr,
+			InternalSecret: pluginHostControlSecret(logger),
 			Store: &pgPluginHostControlStore{
+				logger:         logger,
 				pool:           platformPool,
 				pepper:         pepper,
 				cipher:         cipher,
@@ -432,9 +440,21 @@ func seedBundledPluginsIfEmpty(ctx context.Context, logger *zap.Logger, pluginSv
 	}
 }
 
+// pluginAccessTokenVerifier verifies OAuth access tokens (implemented by *oauth.Service).
+type pluginAccessTokenVerifier interface {
+	VerifyAccessToken(ctx context.Context, rawAccessToken string) (*oauth.AccessTokenInfo, error)
+}
+
+// pluginRecordLookup is the narrow plugin lookup surface the authenticator needs
+// (implemented by *plugin.Service). Lookups are single-row; never a full-table scan.
+type pluginRecordLookup interface {
+	GetPlugin(ctx context.Context, pluginID string) (plugin.PluginRecord, error)
+	GetPluginByClientID(ctx context.Context, clientID string) (plugin.PluginRecord, error)
+}
+
 type oauthPluginAuthenticator struct {
-	oauth          *oauth.Service
-	plugins        *plugin.Service
+	oauth          pluginAccessTokenVerifier
+	plugins        pluginRecordLookup
 	internalSecret []byte
 }
 
@@ -470,19 +490,17 @@ func (a *oauthPluginAuthenticator) Authenticate(ctx context.Context, bearerToken
 	if err != nil || info == nil {
 		return PluginIdentity{}, ErrPluginUnauthorized
 	}
-	all, err := a.plugins.ListPlugins(ctx)
-	if err != nil {
+	// Single indexed lookup: a corrupt or unrelated plugin row must never affect
+	// (or slow down) authentication of a healthy plugin. The DB approved_scopes
+	// column stays authoritative regardless of the scopes baked into the OAuth client.
+	pl, err := a.plugins.GetPluginByClientID(ctx, info.ClientID)
+	if err != nil || !pl.Enabled || !pl.ApprovedByOperator {
 		return PluginIdentity{}, ErrPluginUnauthorized
 	}
-	for _, pl := range all {
-		if pl.OAuthClientID == info.ClientID && pl.Enabled {
-			return PluginIdentity{
-				PluginID:       pl.ID,
-				ApprovedScopes: pl.ApprovedScopes,
-			}, nil
-		}
-	}
-	return PluginIdentity{}, ErrPluginUnauthorized
+	return PluginIdentity{
+		PluginID:       pl.ID,
+		ApprovedScopes: pl.ApprovedScopes,
+	}, nil
 }
 
 type pgPluginHostStore struct {
@@ -1501,83 +1519,189 @@ func normalizeCoreVersion(v string) string {
 	return strings.TrimPrefix(trimmed, "v")
 }
 
+const (
+	// bootAutoUpgradePerPluginTimeout bounds one catalog fetch + install during the
+	// background auto-upgrade pass.
+	bootAutoUpgradePerPluginTimeout = 30 * time.Second
+	// bootAutoUpgradeTotalTimeout bounds the whole background auto-upgrade pass.
+	bootAutoUpgradeTotalTimeout = 5 * time.Minute
+	// bootThemeFetchTimeout bounds a single theme catalog fetch on the boot path.
+	bootThemeFetchTimeout = 5 * time.Second
+	// bootThemeFetchBudget is the total network time themes may spend during boot.
+	bootThemeFetchBudget = 20 * time.Second
+)
+
+// PluginSubsystemDegraded reports whether the boot compatibility check hit a failure it
+// had to tolerate (the core keeps running; the plugin/theme subsystem may be partial).
+func (s *Service) PluginSubsystemDegraded() bool {
+	return s != nil && s.pluginDegraded.Load()
+}
+
+func (s *Service) markPluginSubsystemDegraded(reason string, err error) {
+	if s == nil {
+		return
+	}
+	s.pluginDegraded.Store(true)
+	if s.logger != nil {
+		s.logger.Error("plugin subsystem degraded; core startup continues",
+			zap.String("reason", reason), zap.Error(err))
+	}
+}
+
 // RunBootCompatibilityCheck evaluates installed plugins and themes against the running core
 // contracts, disabling incompatible extensions (and activating hook safe mode where
 // required) or auto-restoring previously disabled extensions after a core rollback.
+//
+// A misbehaving plugin or theme must never stop the core: every failure (including a
+// panic) is logged, flips the "plugin subsystem degraded" flag and is otherwise ignored,
+// so this method never returns an error for extension problems. Catalog network access
+// (auto-upgrade) happens in a background goroutine with independent timeouts.
 func (s *Service) RunBootCompatibilityCheck(ctx context.Context, onChanged func(context.Context)) error {
 	if s == nil {
 		return nil
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			s.markPluginSubsystemDegraded("panic in boot compatibility check", fmt.Errorf("%v", r))
+		}
+	}()
 	coreVer := normalizeCoreVersion(s.coreVersion)
 	core := contracts.CurrentCoreContracts(coreVer)
 
-	if s.openAPI != nil && s.openAPI.Plugins != nil {
-		bundledDir := strings.TrimSpace(s.bundledPluginsDir)
-		if bundledDir == "" {
-			bundledDir = strings.TrimSpace(s.openAPI.BundledPluginsDir)
+	s.runPluginBootCheck(ctx, core, coreVer, onChanged)
+	s.runThemeBootCheck(ctx, core, coreVer)
+	return nil
+}
+
+func (s *Service) runPluginBootCheck(ctx context.Context, core contracts.CoreContracts, coreVer string, onChanged func(context.Context)) {
+	if s.openAPI == nil || s.openAPI.Plugins == nil {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			s.markPluginSubsystemDegraded("panic in plugin boot reconcile", fmt.Errorf("%v", r))
 		}
-		if bundledDir == "" {
-			bundledDir = catalog.DefaultBundledDir
-		}
-		hooks := &bootCompatHooks{
-			pool:       s.platformPool,
-			auditor:    s.openAPI.PluginAuditor,
-			catalog:    s.openAPI.Catalog,
-			bundledDir: bundledDir,
-			logger:     s.logger,
-			onChanged:  onChanged,
-		}
-		res, err := s.openAPI.Plugins.ReconcileBootCompatibility(ctx, core, hooks)
-		if err != nil {
-			return err
-		}
-		if s.logger != nil && (len(res.DisabledIDs) > 0 || len(res.RestoredIDs) > 0 || len(res.SafeModeStages) > 0) {
-			s.logger.Info("boot plugin compatibility check completed",
-				zap.String("core_version", coreVer),
-				zap.Int("checked", res.CheckedCount),
-				zap.Strings("disabled", res.DisabledIDs),
-				zap.Strings("restored", res.RestoredIDs),
-				zap.Strings("safe_mode_stages", res.SafeModeStages),
-			)
+	}()
+	bundledDir := strings.TrimSpace(s.bundledPluginsDir)
+	if bundledDir == "" {
+		bundledDir = strings.TrimSpace(s.openAPI.BundledPluginsDir)
+	}
+	if bundledDir == "" {
+		bundledDir = catalog.DefaultBundledDir
+	}
+	hooks := &bootCompatHooks{
+		pool:       s.platformPool,
+		auditor:    s.openAPI.PluginAuditor,
+		catalog:    s.openAPI.Catalog,
+		bundledDir: bundledDir,
+		logger:     s.logger,
+		onChanged:  onChanged,
+	}
+	res, err := s.openAPI.Plugins.ReconcileBootCompatibility(ctx, core, hooks)
+	if err != nil {
+		s.markPluginSubsystemDegraded("plugin boot reconcile failed", err)
+	}
+	for _, e := range res.Errors {
+		if s.logger != nil {
+			s.logger.Warn("plugin boot reconcile: tolerated error",
+				zap.String("plugin_id", e.PluginID), zap.String("step", e.Step), zap.String("error", e.Error))
 		}
 	}
+	if len(res.Errors) > 0 || len(res.QuarantinedIDs) > 0 {
+		s.markPluginSubsystemDegraded("plugin boot reconcile tolerated failures",
+			fmt.Errorf("%d error(s), quarantined=%v", len(res.Errors), res.QuarantinedIDs))
+	}
+	if s.logger != nil && (len(res.DisabledIDs) > 0 || len(res.RestoredIDs) > 0 || len(res.SafeModeStages) > 0 || len(res.QuarantinedIDs) > 0) {
+		s.logger.Info("boot plugin compatibility check completed",
+			zap.String("core_version", coreVer),
+			zap.Int("checked", res.CheckedCount),
+			zap.Strings("disabled", res.DisabledIDs),
+			zap.Strings("restored", res.RestoredIDs),
+			zap.Strings("quarantined", res.QuarantinedIDs),
+			zap.Strings("safe_mode_stages", res.SafeModeStages),
+		)
+	}
+	if len(res.AutoUpgradeCandidates) > 0 {
+		s.startBackgroundAutoUpgrade(ctx, core, hooks, res.AutoUpgradeCandidates)
+	}
+}
 
+// startBackgroundAutoUpgrade runs the catalog-dependent auto-upgrade pass outside the
+// startup critical path, bounded by independent timeouts.
+func (s *Service) startBackgroundAutoUpgrade(ctx context.Context, core contracts.CoreContracts, hooks plugin.CompatReconcileHooks, ids []string) {
+	plugins := s.openAPI.Plugins
+	logger := s.logger
+	ids = slices.Clone(ids)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				s.markPluginSubsystemDegraded("panic in background plugin auto-upgrade", fmt.Errorf("%v", r))
+			}
+		}()
+		bgCtx, cancel := context.WithTimeout(ctx, bootAutoUpgradeTotalTimeout)
+		defer cancel()
+		res := plugins.AutoUpgradeIncompatible(bgCtx, core, hooks, ids, bootAutoUpgradePerPluginTimeout)
+		if logger == nil {
+			return
+		}
+		for _, e := range res.Errors {
+			logger.Warn("plugin auto-upgrade: tolerated error",
+				zap.String("plugin_id", e.PluginID), zap.String("step", e.Step), zap.String("error", e.Error))
+		}
+		if len(res.AutoUpgraded) > 0 {
+			logger.Info("background plugin auto-upgrade completed", zap.Strings("auto_upgraded", res.AutoUpgraded))
+		}
+	}()
+}
+
+func (s *Service) runThemeBootCheck(ctx context.Context, core contracts.CoreContracts, coreVer string) {
 	themeSvc := s.Themes
 	if themeSvc == nil && s.openAPI != nil {
 		themeSvc = s.openAPI.Themes
 	}
-	if themeSvc != nil {
-		var thHooks theme.CompatReconcileHooks
-		if s.openAPI != nil {
-			bundledDir := strings.TrimSpace(s.openAPI.BundledPluginsDir)
-			if bundledDir == "" {
-				bundledDir = catalog.DefaultBundledDir
-			}
-			thHooks = &themeBootCompatHooks{
-				bootCompatHooks: &bootCompatHooks{
-					pool:       s.platformPool,
-					auditor:    s.openAPI.PluginAuditor,
-					catalog:    s.openAPI.Catalog,
-					bundledDir: bundledDir,
-					logger:     s.logger,
-				},
-			}
+	if themeSvc == nil {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			s.markPluginSubsystemDegraded("panic in theme boot reconcile", fmt.Errorf("%v", r))
 		}
-		tres, err := themeSvc.ReconcileThemes(ctx, core, thHooks)
-		if err != nil {
-			return err
+	}()
+	var thHooks theme.CompatReconcileHooks
+	if s.openAPI != nil {
+		bundledDir := strings.TrimSpace(s.openAPI.BundledPluginsDir)
+		if bundledDir == "" {
+			bundledDir = catalog.DefaultBundledDir
 		}
-		if s.logger != nil && (len(tres.DisabledIDs) > 0 || len(tres.RestoredIDs) > 0 || len(tres.AutoUpgraded) > 0) {
-			s.logger.Info("boot theme compatibility check completed",
-				zap.String("core_version", coreVer),
-				zap.Int("checked", tres.CheckedCount),
-				zap.Strings("disabled", tres.DisabledIDs),
-				zap.Strings("restored", tres.RestoredIDs),
-				zap.Strings("auto_upgraded", tres.AutoUpgraded),
-			)
+		thHooks = &themeBootCompatHooks{
+			bootCompatHooks: &bootCompatHooks{
+				pool:       s.platformPool,
+				auditor:    s.openAPI.PluginAuditor,
+				catalog:    s.openAPI.Catalog,
+				bundledDir: bundledDir,
+				logger:     s.logger,
+			},
+			fetchBudgetUntil: time.Now().Add(bootThemeFetchBudget),
 		}
 	}
-	return nil
+	tres, err := themeSvc.ReconcileThemes(ctx, core, thHooks)
+	if err != nil {
+		s.markPluginSubsystemDegraded("theme boot reconcile failed", err)
+		return
+	}
+	if len(tres.Errors) > 0 {
+		s.markPluginSubsystemDegraded("theme boot reconcile tolerated failures",
+			fmt.Errorf("%d error(s)", len(tres.Errors)))
+	}
+	if s.logger != nil && (len(tres.DisabledIDs) > 0 || len(tres.RestoredIDs) > 0 || len(tres.AutoUpgraded) > 0) {
+		s.logger.Info("boot theme compatibility check completed",
+			zap.String("core_version", coreVer),
+			zap.Int("checked", tres.CheckedCount),
+			zap.Strings("disabled", tres.DisabledIDs),
+			zap.Strings("restored", tres.RestoredIDs),
+			zap.Strings("auto_upgraded", tres.AutoUpgraded),
+		)
+	}
 }
 
 type bootCompatHooks struct {
@@ -1621,6 +1745,8 @@ func (h *bootCompatHooks) FindAndFetchCompatibleUpdate(ctx context.Context, pl p
 
 type themeBootCompatHooks struct {
 	*bootCompatHooks
+	// fetchBudgetUntil caps the total time boot may spend on theme catalog fetches.
+	fetchBudgetUntil time.Time
 }
 
 var _ theme.CompatAutoUpdateHooks = (*themeBootCompatHooks)(nil)
@@ -1629,6 +1755,14 @@ func (h *themeBootCompatHooks) FindAndFetchCompatibleUpdate(ctx context.Context,
 	if h == nil || h.bootCompatHooks == nil || h.catalog == nil {
 		return nil, "", false, nil
 	}
+	// Themes are reconciled synchronously during boot, so catalog access is strictly
+	// bounded: a per-fetch timeout plus an overall budget; beyond it nothing is fetched.
+	if !h.fetchBudgetUntil.IsZero() && !time.Now().Before(h.fetchBudgetUntil) {
+		return nil, "", false, nil
+	}
+	fetchCtx, cancel := context.WithTimeout(ctx, bootThemeFetchTimeout)
+	defer cancel()
+	ctx = fetchCtx
 	bundledDir := strings.TrimSpace(h.bundledDir)
 	if bundledDir == "" {
 		bundledDir = catalog.DefaultBundledDir
@@ -1811,6 +1945,14 @@ func (b *pgPluginClientBinder) BindClient(ctx context.Context, tenantID int64, p
 		return "", "", err
 	}
 	return resp.Client.ClientID, resp.ClientSecret, nil
+}
+
+// RevokeClient revokes a plugin's OAuth client and every token issued to it.
+func (b *pgPluginClientBinder) RevokeClient(ctx context.Context, clientID string) error {
+	if b == nil || b.oauth == nil {
+		return errors.New("plugin oauth binder is not configured")
+	}
+	return b.oauth.RevokeClient(ctx, clientID)
 }
 
 func newUrmaildSessionResolver(baseURL string) func(ctx context.Context, r *http.Request) (*principal.Principal, error) {

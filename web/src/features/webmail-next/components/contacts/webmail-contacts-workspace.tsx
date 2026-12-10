@@ -1,5 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useHookRegistry } from "@urmail/hooks";
+import { isSourceList } from "@/lib/hook-validators";
 import {
   ContactsAppDataProvider,
   type AddressBookSourceItem,
@@ -98,6 +99,8 @@ function ContactsWorkspaceInner({
 }: WebmailContactsWorkspaceProps) {
   const { t } = useTranslation();
   const hooks = useHookRegistry();
+  // Re-derive filter results when a hook is (un)registered after mount.
+  const hookVersion = hooks.getVersion();
   const errorMessage = useApiErrorMessage();
   const queryClient = useQueryClient();
 
@@ -588,6 +591,8 @@ function ContactsWorkspaceInner({
           : corpSearchQuery.isLoading;
 
   const addressBooks = useMemo(() => {
+    // `hookVersion` is a cache key: filters may be registered after mount.
+    void hookVersion;
     const base: AddressBookSourceItem[] = [
       { id: "all", name: t("people.all_contacts"), count: liveAllCount },
       ...groups.map((g) => ({
@@ -595,15 +600,16 @@ function ContactsWorkspaceInner({
         name: g.name,
       })),
     ];
-    return hooks.applyFilters<AddressBookSourceItem[]>(
+    return hooks.applyFiltersChecked<AddressBookSourceItem[]>(
       "contacts.sources",
       base,
+      isSourceList<AddressBookSourceItem>(),
       {
         view,
         corpEnabled,
       },
     );
-  }, [hooks, t, liveAllCount, groups, view, corpEnabled]);
+  }, [hooks, hookVersion, t, liveAllCount, groups, view, corpEnabled]);
 
   const activeAddressBookId =
     view === "group" && selectedGroupId !== null

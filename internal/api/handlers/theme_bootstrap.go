@@ -50,7 +50,6 @@ type BootstrapThemePayload struct {
 // PublicLoginSkin represents the sanitized theme tokens and metadata returned on public login routes.
 type PublicLoginSkin struct {
 	ID        string          `json:"id"`
-	ThemeType string          `json:"theme_type"`
 	Version   string          `json:"version"`
 	Tokens    json.RawMessage `json:"tokens"`
 	Fallback  bool            `json:"fallback"`
@@ -59,9 +58,8 @@ type PublicLoginSkin struct {
 
 // UserChoiceThemeItem describes an allowlisted skin theme selectable by mailbox users.
 type UserChoiceThemeItem struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	ThemeType string `json:"theme_type"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // PluginThemeConfigFilter applies the "theme.config.plugins" filter hook to compute
@@ -134,6 +132,25 @@ type ThemeBootstrapHandler struct {
 	PrimaryHost        string
 	CoreVersion        string
 	SigningKey         []byte
+	// Recovery overrides the PostgreSQL-backed global recovery state (tests).
+	Recovery ExtRecoveryProvider
+
+	recovery recoveryHolder
+}
+
+// safeMode reports whether this request must receive default-only tokens:
+// global recovery mode (urmailctl safe-mode) or an explicit ?safe_mode=1.
+func (h *ThemeBootstrapHandler) safeMode(c *gin.Context) bool {
+	var pool *db.Pool
+	if h != nil {
+		pool = h.PlatformPool
+	}
+	var provider ExtRecoveryProvider
+	if h != nil {
+		provider = h.recovery.get(h.Recovery, pool)
+	}
+	global, request := extRecoveryActive(c, provider)
+	return global || request
 }
 
 func (h *ThemeBootstrapHandler) settingsStore() MailboxSelfSettingsStore {
@@ -246,7 +263,12 @@ func resolveThemeOptionsWithPluginFilter(
 	var pluginLayer theme.ThemeOptionsPayload
 	if pluginFilter != nil {
 		if filtered, err := pluginFilter(ctx, pluginLayer, domainID, themeID); err == nil {
-			pluginLayer = filtered
+			// Plugin output is untrusted: it goes through the same validation as admin
+			// input (URL schemes, value shapes, size cap). A rejected payload is
+			// dropped entirely rather than partially applied.
+			if validated, vErr := theme.ValidateThemeOptions(filtered); vErr == nil {
+				pluginLayer = validated
+			}
 		}
 	}
 	userLayer := theme.MergeThemeOptionLayers(platformOpts.Options, domainOpts.Options)
@@ -313,8 +335,16 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	domainID, _, _ := h.domainResolver().ResolveMailboxDomain(ctx, sess.MailboxID, sess.Address)
 
-	forceFallback := c.Query("fallback_theme") == "1" || strings.EqualFold(c.Query("fallback_theme"), "true")
-	previewThemeID := strings.TrimSpace(c.Query("preview_theme"))
+	safeMode := h.safeMode(c)
+	if safeMode {
+		// Never cache a recovery response; it must not outlive the recovery window.
+		c.Header("Cache-Control", "no-store")
+	}
+	forceFallback := safeMode || c.Query("fallback_theme") == "1" || strings.EqualFold(c.Query("fallback_theme"), "true")
+	previewThemeID := theme.NormalizeThemeID(strings.TrimSpace(c.Query("preview_theme")))
+	if safeMode {
+		previewThemeID = ""
+	}
 	if previewThemeID != "" {
 		rawCookie, err := c.Cookie(ThemePreviewCookieName)
 		if err != nil {
@@ -338,25 +368,37 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 	identity, ucEnabled, ucThemeIDs := resolveAppearanceConfig(ctx, aStore, domainID)
 
 	selectedThemeID := ""
-	if !forceFallback && previewThemeID == "" && ucEnabled && userPrefs.ThemeID != "" && slices.Contains(ucThemeIDs, userPrefs.ThemeID) {
-		if rec, ok := resolveCompatibleThemeRecord(ctx, tSvc, userPrefs.ThemeID); ok {
+	userPrefThemeID := theme.NormalizeThemeID(userPrefs.ThemeID)
+	if !forceFallback && previewThemeID == "" && ucEnabled && userPrefThemeID != "" && slices.Contains(normalizeThemeIDList(ucThemeIDs), userPrefThemeID) {
+		if rec, ok := resolveCompatibleThemeRecord(ctx, tSvc, userPrefThemeID); ok {
 			resolved = buildResolvedThemeFromRecord(ctx, tStore, rec)
-			selectedThemeID = userPrefs.ThemeID
+			selectedThemeID = userPrefThemeID
 		}
 	}
 
 	resolvedManifest := resolveThemeManifest(ctx, tStore, resolved.ID)
 	var manifestOpts theme.ThemeOptionsPayload
+	var options theme.ThemeOptionsPayload
 	if len(resolved.DefaultOptions) > 0 {
 		_ = json.Unmarshal(resolved.DefaultOptions, &manifestOpts)
 	} else {
 		manifestOpts = resolvedManifest.DefaultOptionsPayload()
 	}
-	options := resolveThemeOptionsWithPluginFilter(ctx, aStore, domainID, resolved.ID, manifestOpts, h.PluginConfigFilter)
+	pluginFilter := h.PluginConfigFilter
+	if safeMode {
+		// Recovery: no plugin layer, no stored options; only core defaults apply.
+		pluginFilter = nil
+		options = theme.ThemeOptionsPayload{}
+	} else {
+		options = resolveThemeOptionsWithPluginFilter(ctx, aStore, domainID, resolved.ID, manifestOpts, pluginFilter)
+	}
 	mergedTokens, activeVariation := theme.MergeAndResolveTokens(resolved.Tokens, resolvedManifest, options, identity)
 	resolved.Tokens = mergedTokens
 
-	stylesheets := resolveThemeStylesheetURLsWithService(ctx, tSvc, tStore, resolved.ID, resolved.Version)
+	stylesheets := []string{}
+	if !safeMode {
+		stylesheets = resolveThemeStylesheetURLsWithService(ctx, tSvc, tStore, resolved.ID, resolved.Version)
+	}
 
 	allowedThemes := resolveAllowedUserChoiceThemes(ctx, tSvc, ucThemeIDs)
 	userChoice := gin.H{
@@ -384,7 +426,17 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 		"user_choice":            userChoice,
 		"user_preferences":       userPrefs,
 		"preview":                gin.H{"active": previewThemeID != "", "theme_id": previewThemeID},
+		"safe_mode":              safeMode,
 	})
+}
+
+// normalizeThemeIDList trims theme ids (no legacy alias rewriting; stored rows were migrated by 0210).
+func normalizeThemeIDList(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, theme.NormalizeThemeID(id))
+	}
+	return out
 }
 
 func (h *ThemeBootstrapHandler) resolveMailboxTheme(ctx context.Context, domainID int64, forceFallback bool, previewThemeID string) theme.ResolvedTheme {
@@ -441,13 +493,8 @@ func resolveCompatibleThemeRecord(ctx context.Context, tSvc *theme.Service, them
 			err = theme.ErrThemeNotFound
 		}
 		if err != nil {
-			themeType := b.Manifest.ThemeType
-			if themeType == "" {
-				themeType = theme.ThemeTypeSkin
-			}
 			rec = theme.ThemeRecord{
 				ID:            b.ID,
-				ThemeType:     themeType,
 				ActiveVersion: b.Manifest.Version,
 				Publisher:     b.Manifest.Publisher,
 				Manifest:      b.Manifest,
@@ -465,7 +512,7 @@ func resolveCompatibleThemeRecord(ctx context.Context, tSvc *theme.Service, them
 	if err != nil {
 		return theme.ThemeRecord{}, false
 	}
-	if rec.Status == theme.StatusDisabledIncompatible {
+	if rec.Status == theme.StatusDisabledIncompatible || rec.Status == theme.StatusDisabledCorrupt {
 		return theme.ThemeRecord{}, false
 	}
 	if !rec.IsBuiltin && tSvc != nil {
@@ -477,18 +524,7 @@ func resolveCompatibleThemeRecord(ctx context.Context, tSvc *theme.Service, them
 	return rec, true
 }
 
-func effectiveThemeType(rec theme.ThemeRecord) string {
-	if rec.ThemeType != "" {
-		return rec.ThemeType
-	}
-	if rec.Manifest.ThemeType != "" {
-		return rec.Manifest.ThemeType
-	}
-	return theme.ThemeTypeSkin
-}
-
 func buildResolvedThemeFromRecord(ctx context.Context, tStore theme.Store, rec theme.ThemeRecord) theme.ResolvedTheme {
-	themeType := effectiveThemeType(rec)
 	version := rec.ActiveVersion
 	if version == "" {
 		version = rec.Manifest.Version
@@ -526,7 +562,6 @@ func buildResolvedThemeFromRecord(ctx context.Context, tStore theme.Store, rec t
 
 	return theme.ResolvedTheme{
 		ID:              rec.ID,
-		ThemeType:       themeType,
 		Version:         version,
 		Tokens:          tokens,
 		Config:          cfg,
@@ -545,7 +580,7 @@ func resolveThemeManifest(ctx context.Context, tStore theme.Store, themeID strin
 			return rec.Manifest
 		}
 	}
-	return theme.BuiltinVellumManifest()
+	return theme.BuiltinDefaultManifest()
 }
 
 func resolveAllowedUserChoiceThemes(ctx context.Context, tSvc *theme.Service, ucThemeIDs []string) []UserChoiceThemeItem {
@@ -560,9 +595,8 @@ func resolveAllowedUserChoiceThemes(ctx context.Context, tSvc *theme.Service, uc
 			name = rec.ID
 		}
 		items = append(items, UserChoiceThemeItem{
-			ID:        rec.ID,
-			Name:      name,
-			ThemeType: effectiveThemeType(rec),
+			ID:   rec.ID,
+			Name: name,
 		})
 	}
 	return items
@@ -631,7 +665,20 @@ func (h *ThemeBootstrapHandler) GetThemeAsset(c *gin.Context) {
 		return
 	}
 
+	// Recovery mode: no theme package asset leaves the server.
+	if h.safeMode(c) {
+		c.Header("Cache-Control", "no-store")
+		authError(c, http.StatusNotFound, "THEME_ASSET_NOT_FOUND")
+		return
+	}
+
 	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	// Corrupt or contract-incompatible themes are never delivered.
+	if rec, recErr := tSvc.GetTheme(ctx, themeID); recErr == nil && !tSvc.ThemeDeliverable(rec) {
+		c.Header("Cache-Control", "no-store")
+		authError(c, http.StatusNotFound, "THEME_ASSET_NOT_FOUND")
+		return
+	}
 	content, contentType, etag, err := tSvc.LoadThemeAsset(ctx, themeID, "", assetPath)
 	if err != nil {
 		switch {
@@ -672,9 +719,13 @@ func (h *ThemeBootstrapHandler) GetPublicLoginSkin(c *gin.Context) {
 
 	domainID, resolvedDomain, _ := h.domainResolver().ResolveDomainByHost(ctx, rawHost)
 
+	safeMode := h.safeMode(c)
 	var resolved theme.ResolvedTheme
 	tSvc, _ := h.themeServiceAndStore()
-	if tSvc != nil {
+	if safeMode {
+		// Recovery: the public login page only ever receives default tokens.
+		resolved = builtinFallbackResolvedTheme(true)
+	} else if tSvc != nil {
 		r, err := tSvc.ResolveThemeForDomain(ctx, domainID, false)
 		if err != nil {
 			resolved = builtinFallbackResolvedTheme(true)
@@ -682,12 +733,6 @@ func (h *ThemeBootstrapHandler) GetPublicLoginSkin(c *gin.Context) {
 			resolved = ensureResolvedThemeDefaults(r)
 		}
 	} else {
-		resolved = builtinFallbackResolvedTheme(true)
-	}
-
-	// Login skin only applies skin/theme tokens; legacy app themes do not inject unverified
-	// scripts onto the public login route and fall back to builtin-vellum tokens.
-	if resolved.ThemeType == theme.ThemeTypeApp {
 		resolved = builtinFallbackResolvedTheme(true)
 	}
 
@@ -709,14 +754,20 @@ func (h *ThemeBootstrapHandler) GetPublicLoginSkin(c *gin.Context) {
 
 	skin := PublicLoginSkin{
 		ID:        resolved.ID,
-		ThemeType: resolved.ThemeType,
 		Version:   resolved.Version,
 		Tokens:    tokens,
 		Fallback:  resolved.Fallback,
 		CSPHeader: resolved.CSPHeader,
 	}
 
-	identity, options, _ := h.resolveAppearance(ctx, domainID, resolved.ID)
+	var identity theme.SiteIdentity
+	var options theme.ThemeOptionsPayload
+	if safeMode {
+		// Skip the plugin filter and stored options entirely during recovery.
+		identity, _, _ = resolveAppearanceConfig(ctx, h.appearanceStore(), domainID)
+	} else {
+		identity, options, _ = h.resolveAppearance(ctx, domainID, resolved.ID)
+	}
 	_, tStore := h.themeServiceAndStore()
 	resolvedManifest := resolveThemeManifest(ctx, tStore, resolved.ID)
 	mergedTokens, activeVariation := theme.MergeAndResolveTokens(tokens, resolvedManifest, options, identity)
@@ -734,6 +785,7 @@ func (h *ThemeBootstrapHandler) GetPublicLoginSkin(c *gin.Context) {
 		"login_background":       options.LoginBackground,
 		"login_tagline":          options.LoginTagline,
 		"options":                options,
+		"safe_mode":              safeMode,
 	})
 }
 
@@ -769,10 +821,9 @@ func (h *ThemeBootstrapHandler) verifyPreviewCookie(raw string) (string, bool) {
 }
 
 func builtinFallbackResolvedTheme(fallback bool) theme.ResolvedTheme {
-	manifest := theme.BuiltinVellumManifest()
+	manifest := theme.BuiltinDefaultManifest()
 	return theme.ResolvedTheme{
-		ID:        theme.BuiltinVellumID,
-		ThemeType: theme.ThemeTypeSkin,
+		ID:        theme.BuiltinDefaultID,
 		Version:   manifest.Version,
 		Tokens:    theme.NormalizeThemeTokensJSON(nil),
 		Config:    json.RawMessage(`{}`),
@@ -783,10 +834,7 @@ func builtinFallbackResolvedTheme(fallback bool) theme.ResolvedTheme {
 
 func ensureResolvedThemeDefaults(r theme.ResolvedTheme) theme.ResolvedTheme {
 	if r.ID == "" {
-		r.ID = theme.BuiltinVellumID
-	}
-	if r.ThemeType == "" {
-		r.ThemeType = theme.ThemeTypeSkin
+		r.ID = theme.BuiltinDefaultID
 	}
 	if r.Version == "" {
 		r.Version = "1.0.0"
@@ -798,7 +846,7 @@ func ensureResolvedThemeDefaults(r theme.ResolvedTheme) theme.ResolvedTheme {
 		r.Config = json.RawMessage(`{}`)
 	}
 	if r.CSPHeader == "" {
-		r.CSPHeader = theme.BuildThemeCSP(theme.BuiltinVellumManifest())
+		r.CSPHeader = theme.BuildThemeCSP(theme.BuiltinDefaultManifest())
 	}
 	return r
 }

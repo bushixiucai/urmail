@@ -100,18 +100,16 @@ describe("AppearancePage & ThemesCatalogTab", () => {
   it("renders 3 tabs, fetches catalog themes, and installs a theme from catalog", async () => {
     let installedThemes = [
       {
-        id: "builtin-vellum",
-        theme_type: "skin",
+        id: "builtin-default",
         active_version: "1.0.0",
         publisher: "urmail-official",
         is_builtin: true,
         auto_update: false,
         status: "running",
-        manifest: { name: "Vellum" },
+        manifest: { name: "Default" },
       },
       {
         id: "nord-skin",
-        theme_type: "skin",
         active_version: "1.0.0",
         publisher: "urmail-official",
         is_builtin: false,
@@ -121,7 +119,6 @@ describe("AppearancePage & ThemesCatalogTab", () => {
       },
       {
         id: "frost",
-        theme_type: "skin",
         active_version: "1.3.0",
         publisher: "urmail-official",
         is_builtin: false,
@@ -136,7 +133,7 @@ describe("AppearancePage & ThemesCatalogTab", () => {
         if (url === "/api/v1/console/appearance/themes") {
           return {
             themes: installedThemes,
-            assignments: [{ scope: "platform", theme_id: "builtin-vellum" }],
+            assignments: [{ scope: "platform", theme_id: "builtin-default" }],
           };
         }
         if (url === "/api/v1/console/appearance/migration-reports") {
@@ -150,7 +147,6 @@ describe("AppearancePage & ThemesCatalogTab", () => {
                 id: "tokyo-night",
                 name: "Tokyo Night",
                 kind: "theme",
-                theme_type: "skin",
                 publisher: "urmail-official",
                 version: "1.2.0",
                 description: "Dark coding palette",
@@ -160,7 +156,6 @@ describe("AppearancePage & ThemesCatalogTab", () => {
                 id: "nord-skin",
                 name: "Nord Skin",
                 kind: "theme",
-                theme_type: "skin",
                 publisher: "urmail-official",
                 version: "1.3.0",
                 description: "Arctic theme",
@@ -170,7 +165,6 @@ describe("AppearancePage & ThemesCatalogTab", () => {
                 id: "frost",
                 name: "Frost",
                 kind: "theme",
-                theme_type: "skin",
                 publisher: "urmail-official",
                 version: "1.1.1",
                 description: "Crisp light theme",
@@ -180,7 +174,6 @@ describe("AppearancePage & ThemesCatalogTab", () => {
                 id: "legacy-skin",
                 name: "Legacy Skin",
                 kind: "theme",
-                theme_type: "skin",
                 publisher: "community",
                 version: "0.9.0",
                 compatible: false,
@@ -197,7 +190,6 @@ describe("AppearancePage & ThemesCatalogTab", () => {
             ...installedThemes,
             {
               id: "tokyo-night",
-              theme_type: "skin",
               active_version: "1.2.0",
               publisher: "urmail-official",
               is_builtin: false,
@@ -308,7 +300,9 @@ describe("AppearancePage & ThemesCatalogTab", () => {
     });
     render(
       <QueryClientProvider client={qc}>
-        <MemoryRouter initialEntries={["/console/appearance/themes?tab=catalog"]}>
+        <MemoryRouter
+          initialEntries={["/console/appearance/themes?tab=catalog"]}
+        >
           <Routes>
             <Route
               path="/console/appearance/themes"

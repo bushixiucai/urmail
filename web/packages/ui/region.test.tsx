@@ -127,7 +127,7 @@ describe("@urmail/ui ExtensionErrorBoundary & Region", () => {
 
     render(
       <HookRegistryProvider registry={hooks}>
-        <Region name="header" regionRegistry={regions} />
+        <Region name="header" regionRegistry={regions} allowOverride />
       </HookRegistryProvider>,
     );
 

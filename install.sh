@@ -407,6 +407,10 @@ else
     ensure_env_secret .env URMAIL_PRINCIPAL_SECRET 32
     ensure_env_secret .env URMAIL_API_KEY_PEPPER 32
     ensure_env_secret .env URMAIL_PLUGIN_INTERNAL_SECRET 32
+    # Plugin-plane secret split (D10): control plane (urmaild <-> plugin-host)
+    # and hook/route calls (core, milters, signer -> plugin-host).
+    ensure_env_secret .env URMAIL_PLUGIN_HOST_CONTROL_SECRET 32
+    ensure_env_secret .env URMAIL_PLUGIN_HOOK_SECRET 32
     if [ "$OBSERVABILITY_MODE" = "on" ]; then
         set_env_var .env COMPOSE_PROFILES "observability"
         ensure_env_secret .env URMAIL_GRAFANA_ADMIN_PASSWORD 16

@@ -13,18 +13,18 @@ func TestBuiltinThemeRegistry(t *testing.T) {
 	if len(themes) != 1 {
 		t.Fatalf("expected 1 builtin theme (vellum), got %d", len(themes))
 	}
-	if !IsBuiltinThemeID(BuiltinVellumID) {
-		t.Fatalf("expected %q to be a builtin theme ID", BuiltinVellumID)
+	if !IsBuiltinThemeID(BuiltinDefaultID) {
+		t.Fatalf("expected %q to be a builtin theme ID", BuiltinDefaultID)
 	}
 	if IsBuiltinThemeID("custom-theme") {
 		t.Fatal("expected custom-theme not to be a builtin theme ID")
 	}
 
-	vellum, ok := GetBuiltinTheme(BuiltinVellumID)
+	vellum, ok := GetBuiltinTheme(BuiltinDefaultID)
 	if !ok {
-		t.Fatalf("expected GetBuiltinTheme(%q) to succeed", BuiltinVellumID)
+		t.Fatalf("expected GetBuiltinTheme(%q) to succeed", BuiltinDefaultID)
 	}
-	if vellum.ID != BuiltinVellumID || vellum.Manifest.ID != BuiltinVellumID {
+	if vellum.ID != BuiltinDefaultID || vellum.Manifest.ID != BuiltinDefaultID {
 		t.Fatalf("unexpected vellum builtin def: %+v", vellum)
 	}
 	if string(vellum.TokensJSON) != `{"light":{},"dark":{}}` {
@@ -33,7 +33,7 @@ func TestBuiltinThemeRegistry(t *testing.T) {
 
 	// Mutating returned slice/bytes must not affect registry.
 	themes[0].TokensJSON[0] = 'X'
-	vellum2, ok := GetBuiltinTheme(BuiltinVellumID)
+	vellum2, ok := GetBuiltinTheme(BuiltinDefaultID)
 	if !ok || string(vellum2.TokensJSON) != `{"light":{},"dark":{}}` {
 		t.Fatalf("registry mutated via returned slice: %s", string(vellum2.TokensJSON))
 	}
@@ -76,7 +76,6 @@ func TestServiceEnsureBuiltinThemesPrunesStaleBuiltin(t *testing.T) {
 		// Seed legacy builtin-frost and assign platform + domain to it.
 		if err := store.EnsureBuiltinTheme(ctx, ThemeRecord{
 			ID:            "builtin-frost",
-			ThemeType:     ThemeTypeSkin,
 			ActiveVersion: "1.0.0",
 			Publisher:     OfficialPublisher,
 			IsBuiltin:     true,
@@ -100,12 +99,12 @@ func TestServiceEnsureBuiltinThemesPrunesStaleBuiltin(t *testing.T) {
 			t.Fatalf("expected builtin-frost to be pruned, got err=%v", err)
 		}
 		platAssign, err := store.GetThemeAssignment(ctx, ScopePlatform, nil)
-		if err != nil || platAssign.ThemeID != BuiltinVellumID {
-			t.Fatalf("expected platform assignment fallback to %s, got %+v err=%v", BuiltinVellumID, platAssign, err)
+		if err != nil || platAssign.ThemeID != BuiltinDefaultID {
+			t.Fatalf("expected platform assignment fallback to %s, got %+v err=%v", BuiltinDefaultID, platAssign, err)
 		}
 		domAssign, err := store.GetThemeAssignment(ctx, ScopeDomain, &domID)
-		if err != nil || domAssign.ThemeID != BuiltinVellumID {
-			t.Fatalf("expected domain assignment fallback to %s, got %+v err=%v", BuiltinVellumID, domAssign, err)
+		if err != nil || domAssign.ThemeID != BuiltinDefaultID {
+			t.Fatalf("expected domain assignment fallback to %s, got %+v err=%v", BuiltinDefaultID, domAssign, err)
 		}
 	})
 
@@ -117,7 +116,6 @@ func TestServiceEnsureBuiltinThemesPrunesStaleBuiltin(t *testing.T) {
 		store.mu.Lock()
 		store.themes["frost"] = ThemeRecord{
 			ID:            "frost",
-			ThemeType:     ThemeTypeTheme,
 			ActiveVersion: "1.0.0",
 			Publisher:     OfficialPublisher,
 			Status:        StatusRunning,
@@ -125,7 +123,6 @@ func TestServiceEnsureBuiltinThemesPrunesStaleBuiltin(t *testing.T) {
 		store.mu.Unlock()
 		if err := store.EnsureBuiltinTheme(ctx, ThemeRecord{
 			ID:            "builtin-frost",
-			ThemeType:     ThemeTypeTheme,
 			ActiveVersion: "1.0.0",
 			Publisher:     OfficialPublisher,
 			IsBuiltin:     true,
@@ -145,8 +142,8 @@ func TestServiceEnsureBuiltinThemesPrunesStaleBuiltin(t *testing.T) {
 			t.Fatalf("expected builtin-frost to be pruned, got err=%v", err)
 		}
 		platAssign, err := store.GetThemeAssignment(ctx, ScopePlatform, nil)
-		if err != nil || platAssign.ThemeID != BuiltinVellumID {
-			t.Fatalf("expected platform assignment fallback to %s, got %+v err=%v", BuiltinVellumID, platAssign, err)
+		if err != nil || platAssign.ThemeID != BuiltinDefaultID {
+			t.Fatalf("expected platform assignment fallback to %s, got %+v err=%v", BuiltinDefaultID, platAssign, err)
 		}
 	})
 }

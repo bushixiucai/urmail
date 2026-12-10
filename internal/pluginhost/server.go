@@ -1,6 +1,7 @@
 package pluginhost
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -11,12 +12,16 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/webhooks"
 )
 
@@ -26,7 +31,28 @@ const (
 )
 
 // ServerConfig configures the plugin host HTTP server.
+//
+// The /_internal/* endpoints are split by blast radius and authenticated with
+// different secrets:
+//
+//   - HookSecret (URMAIL_PLUGIN_HOOK_SECRET) guards the endpoints the milters
+//     and signer may call, which parse untrusted internet mail:
+//     /_internal/hooks, /_internal/filters, /_internal/hook-actions and
+//     /_internal/stage-policy.
+//   - ControlSecret (URMAIL_PLUGIN_HOST_CONTROL_SECRET) guards the endpoints
+//     that drive plugin code directly or manage its lifecycle:
+//     /_internal/call, /_internal/actions, /_internal/lifecycle, and it is the
+//     fallback signing secret of /_internal/events. Only urmaild holds it.
+//
+// The two sets never accept each other's secret. Callers resolve both through
+// internal/platform/pluginsecret, which falls back to
+// URMAIL_PLUGIN_INTERNAL_SECRET for deployments that predate the split.
 type ServerConfig struct {
+	HookSecret    []byte
+	ControlSecret []byte
+	// InternalSecret is the legacy single-secret mode: it stands in for
+	// whichever of HookSecret / ControlSecret is empty. Production wiring sets
+	// the two explicit fields.
 	InternalSecret     []byte
 	SignatureTolerance time.Duration
 	MaxBodyBytes       int64
@@ -35,12 +61,13 @@ type ServerConfig struct {
 
 // Server exposes healthz, internal event/action endpoints, and declared plugin routes.
 type Server struct {
-	manager        *HostManager
-	internalSecret []byte
-	sigTolerance   time.Duration
-	maxBodyBytes   int64
-	logger         *slog.Logger
-	handler        http.Handler
+	manager       *HostManager
+	hookSecret    []byte
+	controlSecret []byte
+	sigTolerance  time.Duration
+	maxBodyBytes  int64
+	logger        *slog.Logger
+	handler       http.Handler
 }
 
 // NewServer creates a Server backed by manager.
@@ -57,37 +84,68 @@ func NewServer(manager *HostManager, cfg ServerConfig) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	hookSecret := cfg.HookSecret
+	if len(hookSecret) == 0 {
+		hookSecret = cfg.InternalSecret
+	}
+	controlSecret := cfg.ControlSecret
+	if len(controlSecret) == 0 {
+		controlSecret = cfg.InternalSecret
+	}
 	s := &Server{
-		manager:        manager,
-		internalSecret: append([]byte(nil), cfg.InternalSecret...),
-		sigTolerance:   tol,
-		maxBodyBytes:   maxBody,
-		logger:         logger,
+		manager:       manager,
+		hookSecret:    append([]byte(nil), hookSecret...),
+		controlSecret: append([]byte(nil), controlSecret...),
+		sigTolerance:  tol,
+		maxBodyBytes:  maxBody,
+		logger:        logger,
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
+	// Prometheus counters (hook downgrades, reject-rate breaker, ...). The host
+	// listens only on the internal compose network and Caddy forwards nothing
+	// but /_plugin/*, so this is intra-network only; requests that carry proxy
+	// headers are refused as defence in depth.
+	mux.Handle("GET /metrics", internalOnly(promhttp.Handler()))
 	mux.HandleFunc("POST /_internal/events/{plugin_id}", s.handleEvent)
 	mux.HandleFunc("POST /_internal/actions/{plugin_id}/{action_id}", s.handleAction)
 	mux.HandleFunc("POST /_internal/call/{plugin_id}", s.handleInternalCall)
 	mux.HandleFunc("POST /_internal/hooks/{stage}", s.handleInternalHook)
 	mux.HandleFunc("POST /_internal/filters/{hook}", s.handleInternalFilter)
 	mux.HandleFunc("POST /_internal/hook-actions/{hook}", s.handleInternalHookAction)
+	mux.HandleFunc("GET /_internal/stage-policy", s.handleStagePolicy)
 	mux.HandleFunc("POST /_internal/lifecycle/{plugin_id}/{event}", s.handleInternalLifecycle)
 	mux.HandleFunc("GET /_plugin-ui/{plugin_id}", s.handlePluginUI)
 	mux.HandleFunc("GET /_plugin-ui/{plugin_id}/{path...}", s.handlePluginUI)
-	mux.HandleFunc("/", s.handlePluginRoute)
+	// Plugin routes live exclusively under /_plugin/<id>/...; anything else is 404.
+	mux.HandleFunc(pluginNamespacePrefix, s.handlePluginRoute)
 	s.handler = mux
 	return s
 }
 
 // ServeHTTP implements http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if isPluginUIRequest(r) && hasPluginUITraversal(r) {
+	if (isPluginUIRequest(r) || isPluginNamespaceRequest(r)) && hasPluginUITraversal(r) {
 		http.Error(w, "invalid path", http.StatusBadRequest)
 		return
 	}
 	s.handler.ServeHTTP(w, r)
+}
+
+// internalOnly refuses requests that were relayed by a reverse proxy
+// (X-Forwarded-* / Forwarded headers), i.e. anything that did not reach the
+// host directly over the internal network.
+func internalOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, h := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip", "Forwarded"} {
+			if r.Header.Get(h) != "" {
+				http.NotFound(w, r)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
@@ -115,9 +173,12 @@ func (s *Server) handleEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Events are authenticated by their webhook signature. The signing secret
+	// is the plugin's own event secret; the fallback is the control secret and
+	// never the hook secret, which the milters hold.
 	secret := rt.spec.EventSecret
 	if len(secret) == 0 {
-		secret = s.internalSecret
+		secret = s.controlSecret
 	}
 	if len(secret) == 0 {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "event signature secret not configured"})
@@ -176,7 +237,7 @@ func (s *Server) handleEvent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
-	if !s.verifyInternalSecret(r) {
+	if !s.verifyControlSecret(r) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
@@ -217,7 +278,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleInternalCall(w http.ResponseWriter, r *http.Request) {
-	if !s.verifyInternalSecret(r) {
+	if !s.verifyControlSecret(r) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
@@ -249,7 +310,7 @@ func (s *Server) handleInternalCall(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleInternalHook(w http.ResponseWriter, r *http.Request) {
-	if !s.verifyInternalSecret(r) {
+	if !s.verifyHookSecret(r) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
@@ -271,43 +332,92 @@ func (s *Server) handleInternalHook(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	resp := s.manager.ExecuteHookPipeline(r.Context(), stage, req)
-	if stage == "mail.message.render_meta@1" {
-		hookName := strings.TrimSuffix(stage, "@1")
-		if hookName != "" {
-			initialVal := map[string]any{
-				"badges":  []any{},
-				"banners": []any{},
-				"tags":    []string{},
-			}
-			fRes, fErr := s.manager.ExecuteFilterPipeline(r.Context(), hookName, initialVal, req.Metadata, plugingo.HookContext{
-				Domain:      req.Domain,
-				MailboxAddr: req.SASLUser,
-				Metadata:    req.Metadata,
-			})
-			if fErr == nil && len(fRes.Value) > 0 {
-				var outMap map[string]any
-				if err := json.Unmarshal(fRes.Value, &outMap); err == nil && outMap != nil {
-					if resp.Action == "" {
-						resp.Action = "allow"
-					}
-					merged, mErr := json.Marshal(resp)
-					if mErr == nil {
-						var respMap map[string]any
-						if uErr := json.Unmarshal(merged, &respMap); uErr == nil {
-							for _, k := range []string{"badges", "banners", "tags"} {
-								if v, ok := outMap[k]; ok {
-									respMap[k] = v
-								}
-							}
-							writeJSON(w, http.StatusOK, respMap)
-							return
-						}
-					}
-				}
+	// Tell the core whether this stage has an approved security_critical
+	// fail-closed hook so it can fail closed itself if this host is unreachable.
+	failClosed := s.manager.StageFailClosed(stage)
+	resp.FailClosed = failClosed
+	// Filter-mode hook contracts (contracts.HookModeFilter) are dispatched by the
+	// same name through the filter pipeline as well; the filter output is merged
+	// into the stage response. The host knows no concrete hook: the contract
+	// registry says which stages are filter-mode and the caller supplies the
+	// filter's initial value.
+	if merged, ok := s.mergeFilterIntoStageResponse(r.Context(), stage, req, resp, failClosed); ok {
+		writeJSON(w, http.StatusOK, merged)
+		return
+	}
+	writeJSON(w, http.StatusOK, hookResponseWithFailClosed(resp, failClosed))
+}
+
+// metadataFilterInitial is the request metadata key under which the caller of a
+// filter-mode stage supplies the filter's initial value (a JSON value).
+const metadataFilterInitial = "filter_initial"
+
+// stageResponseReservedKeys are decision / pipeline fields a filter output must
+// never overwrite when it is merged into a stage response.
+var stageResponseReservedKeys = map[string]struct{}{
+	"action": {}, "reason": {}, "challenge_id": {}, "short_circuited_by": {},
+	"fail_closed": {}, "degraded_plugins": {}, "add_headers": {}, "set_headers": {}, "folder": {},
+}
+
+var (
+	filterModeStagesOnce sync.Once
+	filterModeStages     map[string]struct{}
+)
+
+// isFilterModeStage reports whether the core contract registry declares stage
+// as a filter-mode hook.
+func isFilterModeStage(stage string) bool {
+	filterModeStagesOnce.Do(func() {
+		filterModeStages = make(map[string]struct{})
+		for id, entry := range contracts.CurrentCoreContracts("").Hooks {
+			if entry.Mode == contracts.HookModeFilter {
+				filterModeStages[id] = struct{}{}
 			}
 		}
+	})
+	_, ok := filterModeStages[stage]
+	return ok
+}
+
+// mergeFilterIntoStageResponse runs the same-named filter pipeline for a
+// filter-mode stage and merges the resulting object into the stage response. It
+// returns ok=false when stage is not filter-mode or the filters produced no
+// usable object, in which case the plain stage response is used.
+func (s *Server) mergeFilterIntoStageResponse(ctx context.Context, stage string, req plugingo.HookRequest, resp plugingo.HookPipelineResponse, failClosed bool) (map[string]any, bool) {
+	if !isFilterModeStage(stage) {
+		return nil, false
 	}
-	writeJSON(w, http.StatusOK, resp)
+	hookName, _, _ := strings.Cut(stage, "@")
+	if hookName == "" {
+		return nil, false
+	}
+	var initial any = map[string]any{}
+	if v, ok := req.Metadata[metadataFilterInitial]; ok && v != nil {
+		initial = v
+	}
+	fRes, err := s.manager.ExecuteFilterPipeline(ctx, hookName, initial, req.Metadata, plugingo.HookContext{
+		Domain:      req.Domain,
+		MailboxAddr: req.SASLUser,
+		Metadata:    req.Metadata,
+	})
+	if err != nil || len(fRes.Value) == 0 {
+		return nil, false
+	}
+	var out map[string]any
+	if err := json.Unmarshal(fRes.Value, &out); err != nil || out == nil {
+		return nil, false
+	}
+	if resp.Action == "" {
+		resp.Action = "allow"
+	}
+	merged := hookResponseWithFailClosed(resp, failClosed)
+	for k, v := range out {
+		if _, reserved := stageResponseReservedKeys[k]; reserved {
+			continue
+		}
+		merged[k] = v
+	}
+	return merged, true
 }
 
 type internalFilterRequest struct {
@@ -323,7 +433,7 @@ type internalFilterRequest struct {
 }
 
 func (s *Server) handleInternalFilter(w http.ResponseWriter, r *http.Request) {
-	if !s.verifyInternalSecret(r) {
+	if !s.verifyHookSecret(r) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
@@ -358,7 +468,7 @@ func (s *Server) handleInternalFilter(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleInternalHookAction(w http.ResponseWriter, r *http.Request) {
-	if !s.verifyInternalSecret(r) {
+	if !s.verifyHookSecret(r) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
@@ -393,7 +503,7 @@ func (s *Server) handleInternalHookAction(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleInternalLifecycle(w http.ResponseWriter, r *http.Request) {
-	if !s.verifyInternalSecret(r) {
+	if !s.verifyControlSecret(r) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
@@ -446,8 +556,20 @@ func (s *Server) handleInternalLifecycle(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, plugingo.LifecycleEventResponse{OK: true})
 }
 
-func (s *Server) verifyInternalSecret(r *http.Request) bool {
-	if len(s.internalSecret) == 0 {
+// verifyHookSecret authenticates the milter-facing endpoints (hooks, filters,
+// hook-actions, stage-policy) with the HOOK secret only.
+func (s *Server) verifyHookSecret(r *http.Request) bool {
+	return verifySecret(r, s.hookSecret)
+}
+
+// verifyControlSecret authenticates the control endpoints (call, actions,
+// lifecycle) with the CONTROL secret only.
+func (s *Server) verifyControlSecret(r *http.Request) bool {
+	return verifySecret(r, s.controlSecret)
+}
+
+func verifySecret(r *http.Request, secret []byte) bool {
+	if len(secret) == 0 {
 		return false
 	}
 	got := r.Header.Get("X-Internal-Secret")
@@ -463,11 +585,61 @@ func (s *Server) verifyInternalSecret(r *http.Request) bool {
 	if got == "" {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(got), s.internalSecret) == 1
+	return subtle.ConstantTimeCompare([]byte(got), secret) == 1
+}
+
+// stagePolicyResponse is the body of GET /_internal/stage-policy.
+type stagePolicyResponse struct {
+	// FailClosedStages lists every stage with an enabled, approved
+	// security_critical fail-closed hook.
+	FailClosedStages []string `json:"fail_closed_stages"`
+}
+
+// handleStagePolicy lets the milters (which have no database) learn which stages
+// must defer when this host is unreachable, even before they completed a hook
+// call. It is a read-only, parameterless snapshot guarded by the HOOK secret.
+func (s *Server) handleStagePolicy(w http.ResponseWriter, r *http.Request) {
+	if !s.verifyHookSecret(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	writeJSON(w, http.StatusOK, stagePolicyResponse{FailClosedStages: s.manager.FailClosedStages()})
+}
+
+// pluginNamespacePrefix is the external URL namespace of every plugin route:
+// "/_plugin/<plugin_id>" + routes[].path. Plugins can only ever be reached
+// below their own id, so they cannot shadow core routes or each other.
+const pluginNamespacePrefix = "/_plugin/"
+
+// pluginNamespaceIDPattern mirrors the manifest plugin id rule.
+var pluginNamespaceIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,48}$`)
+
+// splitPluginNamespace splits "/_plugin/<id>/<rest>" into the plugin id and
+// the plugin-relative path ("/<rest>", or "/" when absent).
+func splitPluginNamespace(p string) (pluginID, rel string, ok bool) {
+	if !strings.HasPrefix(p, pluginNamespacePrefix) {
+		return "", "", false
+	}
+	id, tail, _ := strings.Cut(strings.TrimPrefix(p, pluginNamespacePrefix), "/")
+	if !pluginNamespaceIDPattern.MatchString(id) {
+		return "", "", false
+	}
+	return id, "/" + tail, true
+}
+
+func isPluginNamespaceRequest(r *http.Request) bool {
+	return r.URL.Path == "/_plugin" ||
+		strings.HasPrefix(r.URL.Path, pluginNamespacePrefix) ||
+		strings.HasPrefix(r.URL.RawPath, pluginNamespacePrefix)
 }
 
 func (s *Server) handlePluginRoute(w http.ResponseWriter, r *http.Request) {
-	match, ok := s.manager.MatchRoute(r.URL.Path)
+	pluginID, rel, ok := splitPluginNamespace(r.URL.Path)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	match, ok := s.manager.MatchRoute(pluginID, rel)
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -475,21 +647,39 @@ func (s *Server) handlePluginRoute(w http.ResponseWriter, r *http.Request) {
 
 	switch match.Route.Kind {
 	case "static":
-		s.serveStatic(w, r, match)
+		s.serveStatic(w, r, match, rel)
 	case "http":
-		s.serveHTTP(w, r, match)
+		s.serveHTTP(w, r, match, rel)
 	default:
 		http.NotFound(w, r)
 	}
 }
 
-func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, match RouteMatch) {
+// staticCSP builds the Content-Security-Policy of a static plugin route.
+// frame-ancestors is deliberately absent so third-party containers can embed
+// the page; sandbox is deliberately absent so the page keeps its own origin
+// for same-origin fetches (the path namespace is the isolation boundary).
+func staticCSP(extraScriptOrigins []string) string {
+	script := "'self'"
+	for _, origin := range extraScriptOrigins {
+		origin = strings.TrimSpace(origin)
+		// Reject anything that could smuggle extra directives or keywords.
+		if origin == "" || strings.ContainsAny(origin, " \t\r\n;,'\"") {
+			continue
+		}
+		script += " " + origin
+	}
+	return "default-src 'self'; script-src " + script +
+		"; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"
+}
+
+func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, match RouteMatch, relPath string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	prefix := strings.TrimRight(match.Route.PathPrefix, "/")
-	rel := strings.TrimPrefix(r.URL.Path, prefix)
+	prefix := strings.TrimRight(match.Route.RelPath(), "/")
+	rel := strings.TrimPrefix(relPath, prefix)
 	rel = strings.TrimLeft(rel, "/")
 	if rel == "" {
 		rel = "index.html"
@@ -515,17 +705,26 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, match Route
 		return
 	}
 
+	// Security headers are set before any early return so 304 responses carry
+	// them too. Revalidation (ETag + no-cache) replaces the old shared
+	// max-age so a revoked or updated plugin is never served stale.
+	h := w.Header()
+	h.Set("Content-Security-Policy", staticCSP(match.Route.AllowedScriptOrigins))
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	h.Set("Cache-Control", "private, no-cache")
+
 	if file.ETag != "" && r.Header.Get("If-None-Match") == file.ETag {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	if file.ContentType != "" {
-		w.Header().Set("Content-Type", file.ContentType)
+		h.Set("Content-Type", file.ContentType)
 	}
 	if file.ETag != "" {
-		w.Header().Set("ETag", file.ETag)
+		h.Set("ETag", file.ETag)
 	}
-	w.Header().Set("Cache-Control", "public, max-age=300")
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(file.Content)
@@ -618,7 +817,7 @@ func (s *Server) handlePluginUI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request, match RouteMatch) {
+func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request, match RouteMatch, relPath string) {
 	body, err := readCapped(r.Body, s.maxBodyBytes)
 	if err != nil {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
@@ -630,22 +829,36 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request, match RouteMa
 	}
 
 	resp, err := s.manager.CallHTTP(r.Context(), match.PluginID, plugingo.HTTPRequest{
-		Method:  r.Method,
-		Path:    r.URL.Path,
-		Query:   r.URL.RawQuery,
-		Headers: flattenHeaders(r.Header),
-		BodyB64: bodyB64,
+		Method:   r.Method,
+		Path:     relPath,
+		BasePath: pluginNamespacePrefix + match.PluginID,
+		Query:    r.URL.RawQuery,
+		Headers:  flattenPluginRequestHeaders(r.Header),
+		BodyB64:  bodyB64,
 	})
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		// The public namespace must not leak wasm/runtime internals; the
+		// detail stays in the host log.
+		s.logger.Warn("plugin http route failed", "plugin_id", match.PluginID, "path", relPath, "error", err)
+		status := http.StatusBadGateway
+		if errors.Is(err, ErrPluginNotFound) {
+			status = http.StatusNotFound
+		}
+		writeJSON(w, status, map[string]string{"error": "plugin unavailable"})
 		return
 	}
 
 	contentType := sanitizePluginHTTPHeaders(resp.Headers, w.Header().Set)
 	w.Header().Set("Content-Type", contentType)
 	status := resp.Status
-	if status <= 0 {
+	switch {
+	case status <= 0:
 		status = http.StatusOK
+	case status < 200 || status > 599:
+		// A misbehaving plugin must not be able to panic WriteHeader (<100,
+		// >999) or emit interim 1xx statuses to the public client.
+		s.logger.Warn("plugin returned invalid http status", "plugin_id", match.PluginID, "status", resp.Status)
+		status = http.StatusBadGateway
 	}
 	w.WriteHeader(status)
 	if resp.BodyB64 != "" {
@@ -699,6 +912,48 @@ func sanitizePluginHTTPHeaders(headers map[string]string, setHeader func(k, v st
 	setHeader("X-Content-Type-Options", "nosniff")
 	setHeader("Content-Security-Policy", "default-src 'none'; sandbox")
 	return contentType
+}
+
+// pluginRequestHeaderAllowlist is the only set of browser request headers
+// forwarded to plugins (case-insensitive). Everything else — Cookie,
+// Authorization, X-Forwarded-*, X-Urmail-* and any other identity-bearing or
+// client-forgeable header — is dropped so a plugin can neither steal
+// credentials nor be fooled by spoofed trust headers.
+var pluginRequestHeaderAllowlist = map[string]struct{}{
+	"content-type":      {},
+	"content-length":    {},
+	"accept":            {},
+	"accept-language":   {},
+	"user-agent":        {},
+	"x-request-id":      {},
+	"if-none-match":     {},
+	"if-modified-since": {},
+	"range":             {},
+	"origin":            {},
+	"referer":           {},
+}
+
+// flattenPluginRequestHeaders flattens an inbound browser request's headers
+// for a plugin, keeping only allowlisted names. Outbound response headers use
+// flattenHeaders instead.
+func flattenPluginRequestHeaders(h http.Header) map[string]string {
+	if len(h) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(pluginRequestHeaderAllowlist))
+	for k, vals := range h {
+		if len(vals) == 0 {
+			continue
+		}
+		if _, ok := pluginRequestHeaderAllowlist[strings.ToLower(k)]; !ok {
+			continue
+		}
+		out[http.CanonicalHeaderKey(k)] = strings.Join(vals, ", ")
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

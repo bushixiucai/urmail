@@ -1,0 +1,268 @@
+{
+  "schema_version": 4,
+  "kind": "plugin",
+  "id": "telegram-bot",
+  "name": "Telegram Bot",
+  "version": "3.1.0",
+  "publisher": "urmail-official",
+  "description": "Official urMail Telegram Bot plugin: real-time new email notifications, on-demand AI summaries, quick actions, reply/compose, Push 2FA approvals, admin alerts, and platform ops status.",
+  "i18n": {
+    "textdomain": "plugin:telegram-bot",
+    "locales_dir": "i18n"
+  },
+  "license": "AGPL-3.0",
+  "compatibility": {
+    "host_abi": "^2.0.0",
+    "host_api": "^1.0.0",
+    "core_sdk": "^2.0.0",
+    "urmail_version": ">=1.0.0 <2.0.0",
+    "tested_up_to": "1.2.0",
+    "ui_contract": 1
+  },
+  "frontend": {
+    "entry": "dist/index.mjs",
+    "stylesheets": [],
+    "render_mode": "esm"
+  },
+  "host_capabilities": [
+    "core:api@1",
+    "core:kv@1",
+    "net:http@1"
+  ],
+  "wasm": {
+    "memory_max_mb": 64,
+    "call_timeout_ms": 5000,
+    "tick_timeout_ms": 35000,
+    "max_instances": 8
+  },
+  "scopes": [
+    "ops:read"
+  ],
+  "account_linking": true,
+  "delegated_scopes": [
+    "mail:read",
+    "mail:send",
+    "auth:challenge:respond"
+  ],
+  "events": [
+    "message.received.v1",
+    "auth.login_failed_anomaly.v1",
+    "auth.login_challenge.v1",
+    "domain.dns_error.v1",
+    "quota.warning.v1",
+    "bounce_rate.high.v1",
+    "backup.failed.v1"
+  ],
+  "routes": [
+    {
+      "path": "/webhook",
+      "kind": "http",
+      "auth": "public"
+    },
+    {
+      "path": "/app",
+      "kind": "static",
+      "auth": "public",
+      "allowed_script_origins": ["https://telegram.org"]
+    },
+    {
+      "path": "/app/api",
+      "kind": "http",
+      "auth": "public"
+    }
+  ],
+  "allowed_hosts": [
+    "api.telegram.org"
+  ],
+  "ticks": [
+    {
+      "name": "poll_updates",
+      "interval": "5s"
+    }
+  ],
+  "actions": [
+    {
+      "id": "test",
+      "label_key": "plugin.telegram.action.test",
+      "kind": "primary"
+    }
+  ],
+  "user_settings_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Telegram Bot Preferences",
+    "type": "object",
+    "x-endpoint": "/preferences",
+    "x-status-endpoint": "/status",
+    "x-sections": [
+      {
+        "id": "notification_preferences",
+        "title": "Notification Preferences",
+        "title_key": "plugin.telegram-bot.user_section.notifications",
+        "fields": ["notify_new_mail", "include_ai_summary", "notify_login_alerts"],
+        "x-actions": [
+          {
+            "id": "generate_link_code",
+            "label": "Generate Link Code",
+            "label_key": "plugin.telegram.ui.generate_link_code",
+            "method": "POST",
+            "rpc_path": "/link-code",
+            "variant": "outline"
+          }
+        ]
+      }
+    ],
+    "properties": {
+      "notify_new_mail": {
+        "type": "boolean",
+        "title": "Notify on new incoming email",
+        "title_key": "plugin.telegram.ui.pref_new_mail",
+        "default": true
+      },
+      "include_ai_summary": {
+        "type": "boolean",
+        "title": "Include AI summary in notifications",
+        "title_key": "plugin.telegram.ui.pref_ai_summary",
+        "default": false
+      },
+      "notify_login_alerts": {
+        "type": "boolean",
+        "title": "Receive 2FA approvals and login alerts",
+        "title_key": "plugin.telegram.ui.pref_login_alerts",
+        "default": true
+      }
+    }
+  },
+  "config_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Telegram Bot Configuration",
+    "type": "object",
+    "additionalProperties": false,
+    "x-sections": [
+      {
+        "id": "bot_connection",
+        "title": "Bot Connection",
+        "title_key": "plugin.telegram-bot.section.bot_connection",
+        "fields": ["bot_token", "bot_username", "mode", "webhook_url", "api_base_url", "mini_app_url"],
+        "x-actions": [
+          {
+            "id": "test",
+            "label": "Test Connection",
+            "label_key": "plugin.telegram.action.test",
+            "variant": "outline"
+          }
+        ]
+      },
+      {
+        "id": "notifications_policy",
+        "title": "Notifications & Policy",
+        "title_key": "plugin.telegram-bot.section.notifications_policy",
+        "fields": ["content_policy", "default_filters", "notify_anomalous_logins", "notify_alerts"]
+      },
+      {
+        "id": "group_chats",
+        "title": "Ops & Admin Group Chats",
+        "title_key": "plugin.telegram-bot.section.group_chats",
+        "fields": ["ops_chat_ids", "admin_chat_ids"]
+      }
+    ],
+    "x-actions": [
+      {
+        "id": "test",
+        "label": "Test Connection",
+        "label_key": "plugin.telegram.action.test",
+        "variant": "outline"
+      }
+    ],
+    "properties": {
+      "bot_token": {
+        "type": "string",
+        "title": "Bot Token",
+        "description": "Single platform-wide Telegram Bot API token from @BotFather.",
+        "format": "password"
+      },
+      "bot_username": {
+        "type": "string",
+        "title": "Bot Username",
+        "description": "Telegram @username of the bot (auto-populated on connection test)."
+      },
+      "mode": {
+        "type": "string",
+        "title": "Update Mode",
+        "enum": ["webhook", "polling"],
+        "default": "webhook"
+      },
+      "webhook_url": {
+        "type": "string",
+        "title": "Webhook URL",
+        "description": "Public HTTPS webhook endpoint. Leave empty to use https://<your-domain>/_plugin/telegram-bot/webhook (the secret path segment is added automatically). Click Test Connection after changing it.",
+        "x-visible-when": { "field": "mode", "notEquals": "polling" }
+      },
+      "api_base_url": {
+        "type": "string",
+        "title": "Telegram API Base URL",
+        "description": "Optional custom Telegram Bot API base URL or proxy.",
+        "default": "https://api.telegram.org"
+      },
+      "mini_app_url": {
+        "type": "string",
+        "title": "Mini App URL",
+        "description": "Public HTTPS URL for the Telegram Mini App (defaults to https://<host>/_plugin/telegram-bot/app). Set the same URL in BotFather."
+      },
+      "ops_chat_ids": {
+        "type": "array",
+        "title": "Platform Ops Group Chat IDs",
+        "description": "Optional Telegram group chat IDs for platform ops alerts and /ops queries.",
+        "items": { "type": "integer" },
+        "default": []
+      },
+      "admin_chat_ids": {
+        "type": "array",
+        "title": "Admin Group Chat IDs",
+        "description": "Optional Telegram group chat IDs for admin alerts (DNS errors, quota warnings, bounce rate spikes).",
+        "items": { "type": "integer" },
+        "default": []
+      },
+      "content_policy": {
+        "type": "string",
+        "title": "Content Delivery Policy",
+        "description": "Controls how much email data may be transmitted through Telegram servers. Defaults to notify_only.",
+        "enum": [
+          "notify_only",
+          "summary",
+          "full_body",
+          "allow_send"
+        ],
+        "default": "notify_only"
+      },
+      "default_filters": {
+        "type": "object",
+        "title": "Default Notification Filters",
+        "additionalProperties": false,
+        "properties": {
+          "senders": {
+            "type": "array",
+            "title": "Allowed Senders or @Domains",
+            "items": { "type": "string" },
+            "default": []
+          },
+          "folders": {
+            "type": "array",
+            "title": "Extra Monitored Folders",
+            "items": { "type": "string" },
+            "default": []
+          }
+        }
+      },
+      "notify_anomalous_logins": {
+        "type": "boolean",
+        "title": "Notify Anomalous Logins",
+        "default": true
+      },
+      "notify_alerts": {
+        "type": "boolean",
+        "title": "Notify Admin Alerts",
+        "default": true
+      }
+    }
+  }
+}

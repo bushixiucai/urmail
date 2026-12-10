@@ -166,6 +166,7 @@ func TestMailIMAPOpMockServer(t *testing.T) {
 				return []net.IP{net.ParseIP("93.184.216.34")}, nil
 			},
 		},
+		allowPlaintextMailForTest: true,
 		MailDialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
 			c, s := net.Pipe()
 			go serveMockIMAP(s)
@@ -462,6 +463,7 @@ func TestMailIMAPSyncUIDsNewestFirst(t *testing.T) {
 				return []net.IP{net.ParseIP("93.184.216.34")}, nil
 			},
 		},
+		allowPlaintextMailForTest: true,
 		MailDialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
 			c, s := net.Pipe()
 			go func(conn net.Conn) {
@@ -647,6 +649,7 @@ func TestMailIMAPFetchHeadersBeforeUnix(t *testing.T) {
 				return []net.IP{net.ParseIP("93.184.216.34")}, nil
 			},
 		},
+		allowPlaintextMailForTest: true,
 		MailDialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
 			c, s := net.Pipe()
 			go func(conn net.Conn) {
@@ -896,5 +899,171 @@ func TestSTARTTLSFailClosedAndXOAuth2RequiresTLS(t *testing.T) {
 	imapResp := imapEnv.handleMailIMAPOp(ctx, imapRaw)
 	if imapResp.OK || !strings.Contains(imapResp.Error, "does not advertise STARTTLS") {
 		t.Fatalf("expected IMAP STARTTLS fail-closed error, got %+v", imapResp)
+	}
+}
+
+func TestMailTLSModeWhitelist(t *testing.T) {
+	ctx := context.Background()
+	dialed := false
+	env := &HostEnv{
+		ApprovedHosts:            []string{"imap.example.com"},
+		ApprovedHostCapabilities: []string{"net:imap_smtp@1"},
+		SSRFGuard: &ssrf.Guard{
+			LookupIP: func(_ context.Context, _, _ string) ([]net.IP, error) {
+				return []net.IP{net.ParseIP("93.184.216.34")}, nil
+			},
+		},
+		MailDialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			dialed = true
+			return nil, fmt.Errorf("must not dial")
+		},
+	}
+	for _, mode := range []string{"plain", "none", "off", "PLAINTEXT", "ssl", "tls1"} {
+		imapRaw, _ := json.Marshal(plugingo.IMAPOpRequest{
+			Host: "imap.example.com", Port: 143, TLSMode: mode,
+			Username: "alice@example.com", Password: "pw", Op: "ping",
+		})
+		if resp := env.handleMailIMAPOp(ctx, imapRaw); resp.OK || !strings.Contains(resp.Error, "unsupported tls_mode") {
+			t.Fatalf("IMAP tls_mode %q must be rejected, got %+v", mode, resp)
+		}
+		smtpRaw, _ := json.Marshal(plugingo.SMTPSendRequest{
+			Host: "imap.example.com", Port: 587, TLSMode: mode,
+			Username: "alice@example.com", Password: "pw", From: "alice@example.com",
+			To:            []string{"bob@example.com"},
+			RawMessageB64: base64.StdEncoding.EncodeToString([]byte("Subject: hi\r\n\r\nhello")),
+		})
+		if resp := env.handleMailSMTPSend(ctx, smtpRaw); resp.OK || !strings.Contains(resp.Error, "unsupported tls_mode") {
+			t.Fatalf("SMTP tls_mode %q must be rejected, got %+v", mode, resp)
+		}
+	}
+	if dialed {
+		t.Fatal("an invalid tls_mode must be rejected before any connection is made")
+	}
+
+	// "plain" is not honoured without the in-package test hook either.
+	if _, err := (&HostEnv{MailDialContext: env.MailDialContext}).resolveMailTLSMode("plain", 143, 993); err == nil {
+		t.Fatal("plain must be rejected without the test-only hook")
+	}
+
+	for raw, want := range map[string]string{"": "starttls", "TLS": "tls", " starttls ": "starttls"} {
+		got, err := env.resolveMailTLSMode(raw, 143, 993)
+		if err != nil || got != want {
+			t.Fatalf("resolveMailTLSMode(%q) = %q, %v; want %q", raw, got, err, want)
+		}
+	}
+	if got, _ := env.resolveMailTLSMode("", 993, 993); got != "tls" {
+		t.Fatalf("default mode on the implicit-TLS port = %q, want tls", got)
+	}
+}
+
+func TestIMAPReadLineBoundedAndResponseFloodsRejected(t *testing.T) {
+	// A server streaming an endless line is cut off at maxIMAPLineBytes.
+	c1, s1 := net.Pipe()
+	go func() {
+		defer func() { _ = s1.Close() }()
+		chunk := []byte(strings.Repeat("A", 8<<10))
+		for i := 0; i < (maxIMAPLineBytes/len(chunk))+4; i++ {
+			if _, err := s1.Write(chunk); err != nil {
+				return
+			}
+		}
+	}()
+	ic1 := newHostIMAPConn(c1, 5*time.Second)
+	_, err := ic1.readLine()
+	_ = c1.Close()
+	if err == nil || !strings.Contains(err.Error(), "exceeds limit") {
+		t.Fatalf("expected line limit error, got %v", err)
+	}
+
+	// A line just under the limit is still accepted.
+	c2, s2 := net.Pipe()
+	go func() {
+		defer func() { _ = s2.Close() }()
+		_, _ = s2.Write([]byte(strings.Repeat("B", maxIMAPLineBytes-2) + "\r\n"))
+	}()
+	ic2 := newHostIMAPConn(c2, 5*time.Second)
+	line, err := ic2.readLine()
+	_ = c2.Close()
+	if err != nil || len(line) != maxIMAPLineBytes-2 {
+		t.Fatalf("near-limit line rejected: len=%d err=%v", len(line), err)
+	}
+
+	// Blank-line floods are bounded by the line-count cap, not just bytes.
+	c3, s3 := net.Pipe()
+	go func() {
+		defer func() { _ = s3.Close() }()
+		r := bufio.NewReader(s3)
+		_, _ = r.ReadString('\n')
+		w := bufio.NewWriter(s3)
+		for i := 0; i < maxIMAPResponseLines+10; i++ {
+			if _, err := w.WriteString("\r\n"); err != nil {
+				return
+			}
+		}
+		_ = w.Flush()
+	}()
+	ic3 := newHostIMAPConn(c3, 10*time.Second)
+	_, err = ic3.cmd("NOOP")
+	_ = c3.Close()
+	if err == nil || !strings.Contains(err.Error(), "exceeded limit") {
+		t.Fatalf("expected line-count limit error, got %v", err)
+	}
+}
+
+func TestExplicitMailTargetRequiresExactHostPort(t *testing.T) {
+	allowed := []string{"imap://10.0.0.50:993", "smtps://MAIL.internal.test:465", "10.0.0.60", "[fd00::1]:993"}
+	cases := []struct {
+		host string
+		port int
+		want bool
+	}{
+		{"10.0.0.50", 993, true},
+		{"10.0.0.50", 143, false}, // same host, other port
+		{"mail.internal.test", 465, true},
+		{"mail.internal.test", 587, false},
+		{"10.0.0.60", 993, false}, // bare host entries no longer open every port
+		{"fd00::1", 993, true},
+		{"10.0.0.51", 993, false},
+	}
+	for _, tc := range cases {
+		if got := isExplicitMailTarget(tc.host, tc.port, allowed); got != tc.want {
+			t.Errorf("isExplicitMailTarget(%s:%d) = %v, want %v", tc.host, tc.port, got, tc.want)
+		}
+	}
+}
+
+func TestHardDeniedComposeServicesAndPorts(t *testing.T) {
+	denied := []struct{ host, port string }{
+		{"pg", "5432"}, {"pg", "1"}, {"PG.", "443"}, {"urmaild", "443"}, {"urmail-plugin-host", "443"},
+		{"urmail-signer", "443"}, {"urmail-milter-inbound", "443"}, {"prometheus", "9090"},
+		{"alertmanager", "443"}, {"grafana", "443"}, {"pushgateway", "443"}, {"w3-readproxy", "443"},
+		{"node-exporter", "443"}, {"caddy", "443"}, {"urmaild.urmail_default", "443"},
+		{"host.docker.internal", "443"},
+		{"127.0.0.1", "3000"}, {"10.1.2.3", "9090"}, {"10.1.2.3", "9093"}, {"172.18.0.4", "12303"},
+		{"grafana-internal", "3000"}, // single-label name on a monitoring port
+		{"example.com", "8080"}, {"example.com", "18082"}, {"example.com", "18150"},
+	}
+	for _, tc := range denied {
+		if !isHardDeniedHostOrPort(tc.host, tc.port) {
+			t.Errorf("%s:%s must be hard denied", tc.host, tc.port)
+		}
+	}
+	allowed := []struct{ host, port string }{
+		{"api.example.com", "443"}, {"api.example.com", "3000"}, {"api.example.com", "9090"},
+		{"93.184.216.34", "3000"}, {"10.1.2.3", "11434"}, {"127.0.0.1", "11434"},
+	}
+	for _, tc := range allowed {
+		if isHardDeniedHostOrPort(tc.host, tc.port) {
+			t.Errorf("%s:%s must not be hard denied", tc.host, tc.port)
+		}
+	}
+	// Explicit mail targets keep standard mail ports but never platform ports.
+	if isHardDeniedNonMailPort("10.0.0.50", 993) || isHardDeniedNonMailPort("10.0.0.50", 587) {
+		t.Error("standard mail ports must stay usable for explicit targets")
+	}
+	for _, port := range []int{5432, 8080, 3000, 9090, 18082, 12303} {
+		if !isHardDeniedNonMailPort("10.0.0.50", port) {
+			t.Errorf("explicit mail target on port %d must be denied", port)
+		}
 	}
 }

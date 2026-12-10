@@ -18,12 +18,17 @@ import {
   type RegionRegistry,
 } from "./regions";
 import { getActiveTheme, setActiveTheme } from "./templates";
+import {
+  createExtensionApiClient,
+  guardExtensionApiClient,
+  type ExtensionApiClient,
+} from "./extension-api";
+import {
+  checkExtensionHookRegistration,
+  type ExtensionLease,
+} from "./extension-leases";
 
-export interface ExtensionApiClient {
-  request<T = unknown>(path: string, init?: RequestInit): Promise<T>;
-  get<T = unknown>(path: string): Promise<T>;
-  post<T = unknown>(path: string, body?: unknown): Promise<T>;
-}
+export type { ExtensionApiClient } from "./extension-api";
 
 export interface ExtensionRouter {
   navigate(to: string): void;
@@ -112,79 +117,39 @@ export interface CreateExtensionContextOptions {
   api?: ExtensionApiClient;
   router?: ExtensionRouter;
   locale?: string;
+  /**
+   * Lease granted by the loader. When present, every registration and API call
+   * made through the context stops working once the lease is revoked (timeout,
+   * failure or unload), which neutralises modules that finish executing late.
+   */
+  lease?: ExtensionLease;
 }
 
-function readCookieValue(name: string): string | null {
-  if (typeof document === "undefined" || !document.cookie) {
-    return null;
-  }
-  const pairs = document.cookie.split(";");
-  for (const pair of pairs) {
-    const idx = pair.indexOf("=");
-    if (idx === -1) continue;
-    const key = pair.slice(0, idx).trim();
-    if (key === name) {
-      return decodeURIComponent(pair.slice(idx + 1).trim());
-    }
-  }
-  return null;
-}
-
-function assertSameOriginApiPath(path: string): string {
-  const trimmed = String(path ?? "").trim();
-  if (!trimmed || trimmed.startsWith("//") || trimmed.includes("\\")) {
-    throw new Error(`Disallowed extension API URL: ${path}`);
-  }
-  const resolved = new URL(trimmed, window.location.origin);
-  if (
-    resolved.origin !== window.location.origin ||
-    !resolved.pathname.startsWith("/api/")
-  ) {
-    throw new Error(`Disallowed extension API URL: ${path}`);
-  }
-  return `${resolved.pathname}${resolved.search}`;
-}
-
-function createDefaultApiClient(): ExtensionApiClient {
-  const request = async <T = unknown>(
-    path: string,
-    init?: RequestInit,
-  ): Promise<T> => {
-    const safePath = assertSameOriginApiPath(path);
-    const method = (init?.method ?? "GET").toUpperCase();
-    const headers = new Headers(init?.headers);
-    if (
-      method !== "GET" &&
-      method !== "HEAD" &&
-      method !== "OPTIONS" &&
-      !headers.has("X-CSRF-Token")
-    ) {
-      const csrf =
-        readCookieValue("__Host-urmail_csrf") ?? readCookieValue("urmail_csrf");
-      if (csrf) {
-        headers.set("X-CSRF-Token", csrf);
-      }
-    }
-    const response = await globalThis.fetch(safePath, {
-      credentials: "same-origin",
-      ...init,
-      headers,
-    });
-    if (!response.ok) {
-      throw new Error(`Request failed (${response.status}): ${safePath}`);
-    }
-    return (await response.json()) as T;
-  };
-
+/**
+ * Wraps a router so extensions can only navigate to same-origin absolute
+ * paths (never to external URLs or `javascript:` targets), and stop being able
+ * to navigate once their lease is revoked.
+ */
+function guardExtensionRouter(
+  router: ExtensionRouter,
+  lease?: ExtensionLease,
+): ExtensionRouter {
   return {
-    request,
-    get: <T = unknown>(path: string) => request<T>(path, { method: "GET" }),
-    post: <T = unknown>(path: string, body?: unknown) =>
-      request<T>(path, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      }),
+    navigate(to: string) {
+      if (lease && !lease.isActive()) return;
+      if (
+        typeof to !== "string" ||
+        !to.startsWith("/") ||
+        to.startsWith("//")
+      ) {
+        console.warn(
+          `[sdk/extension] Blocked extension navigation to "${String(to)}"`,
+        );
+        return;
+      }
+      router.navigate(to);
+    },
+    getCurrentPath: () => router.getCurrentPath(),
   };
 }
 
@@ -205,24 +170,40 @@ function createDefaultRouter(): ExtensionRouter {
   };
 }
 
+const NOOP = (): void => {};
+
 function createScopedHooks(
   registry: HookRegistry,
   namespace: string,
+  lease?: ExtensionLease,
 ): ScopedHooks {
+  // `lease === undefined` means an unbound context (unit tests / host code):
+  // namespace format and template rules still apply, the loaded-set check does not.
+  const leaseBinding = lease ?? null;
+  const allowed = (kind: "filter" | "action", hookName: string): boolean =>
+    checkExtensionHookRegistration(kind, hookName, namespace, leaseBinding);
   return {
     addFilter: (hookName, cb, priority) =>
-      registry.addFilter(hookName, namespace, cb, priority),
+      allowed("filter", hookName)
+        ? registry.addFilter(hookName, namespace, cb, priority)
+        : NOOP,
     addFilterAsync: (hookName, cb, priority) =>
-      registry.addFilterAsync(hookName, namespace, cb, priority),
+      allowed("filter", hookName)
+        ? registry.addFilterAsync(hookName, namespace, cb, priority)
+        : NOOP,
     removeFilter: (hookName) => registry.removeFilter(hookName, namespace),
     applyFilters: (hookName, initialValue, ...args) =>
       registry.applyFilters(hookName, initialValue, ...args),
     applyFiltersAsync: (hookName, initialValue, ...args) =>
       registry.applyFiltersAsync(hookName, initialValue, ...args),
     addAction: (hookName, cb, priority) =>
-      registry.addAction(hookName, namespace, cb, priority),
+      allowed("action", hookName)
+        ? registry.addAction(hookName, namespace, cb, priority)
+        : NOOP,
     addActionAsync: (hookName, cb, priority) =>
-      registry.addActionAsync(hookName, namespace, cb, priority),
+      allowed("action", hookName)
+        ? registry.addActionAsync(hookName, namespace, cb, priority)
+        : NOOP,
     removeAction: (hookName) => registry.removeAction(hookName, namespace),
     doAction: (hookName, ...args) => registry.doAction(hookName, ...args),
     doActionAsync: (hookName, ...args) =>
@@ -234,13 +215,18 @@ function createScopedHooks(
 function createScopedRegions(
   registry: RegionRegistry,
   namespace: string,
+  lease?: ExtensionLease,
 ): ScopedRegions {
   return {
-    register: (regionName, item) =>
-      registry.registerRegionItem(regionName, {
+    register: (regionName, item) => {
+      if (lease && !lease.isActive()) {
+        return NOOP;
+      }
+      return registry.registerRegionItem(regionName, {
         ...item,
         namespace,
-      } as unknown as RegionItem<Record<string, unknown>>),
+      } as unknown as RegionItem<Record<string, unknown>>);
+    },
     removeAll: () => registry.removeItemsByNamespace(namespace),
   };
 }
@@ -293,15 +279,23 @@ export function createPluginContext(
   const namespace: `plugin:${string}` = `plugin:${pluginId}`;
   const hookRegistry = options.hooks ?? defaultHookRegistry;
   const regionRegistry = options.regions ?? defaultRegionRegistry;
+  const { lease } = options;
 
   return {
     pluginId,
     namespace,
-    hooks: createScopedHooks(hookRegistry, namespace),
-    regions: createScopedRegions(regionRegistry, namespace),
+    hooks: createScopedHooks(hookRegistry, namespace, lease),
+    regions: createScopedRegions(regionRegistry, namespace, lease),
     i18n: createScopedI18n(hookRegistry, namespace, options.locale),
-    api: options.api ?? createDefaultApiClient(),
-    router: options.router ?? createDefaultRouter(),
+    api: guardExtensionApiClient(
+      options.api ?? createExtensionApiClient(),
+      lease,
+      namespace,
+    ),
+    router: guardExtensionRouter(
+      options.router ?? createDefaultRouter(),
+      lease,
+    ),
   };
 }
 
@@ -312,16 +306,25 @@ export function createThemeContext(
   const namespace: `theme:${string}` = `theme:${themeId}`;
   const hookRegistry = options.hooks ?? defaultHookRegistry;
   const regionRegistry = options.regions ?? defaultRegionRegistry;
+  const { lease } = options;
 
   return {
     themeId,
     namespace,
-    hooks: createScopedHooks(hookRegistry, namespace),
-    regions: createScopedRegions(regionRegistry, namespace),
+    hooks: createScopedHooks(hookRegistry, namespace, lease),
+    regions: createScopedRegions(regionRegistry, namespace, lease),
     i18n: createScopedI18n(hookRegistry, namespace, options.locale),
-    api: options.api ?? createDefaultApiClient(),
-    router: options.router ?? createDefaultRouter(),
+    api: guardExtensionApiClient(
+      options.api ?? createExtensionApiClient(),
+      lease,
+      namespace,
+    ),
+    router: guardExtensionRouter(
+      options.router ?? createDefaultRouter(),
+      lease,
+    ),
     registerTemplate(name, component) {
+      if (lease && !lease.isActive()) return;
       const current = getActiveTheme();
       const typedComponent = component as unknown as ComponentType<
         Record<string, unknown>

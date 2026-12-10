@@ -126,6 +126,7 @@ func TestServiceSyncAndAvailableUpdates(t *testing.T) {
 						Digest:      "sha256:1234",
 						DownloadURL: "https://catalog.example.com/telegram-bot-1.2.0.urplug",
 						Compatibility: &CatalogCompatibility{
+							CoreSDK:       "^2.0.0",
 							HostABI:       "^2.0.0",
 							HostAPI:       "^1.0.0",
 							UrmailVersion: ">=2.0.0",
@@ -167,6 +168,7 @@ func TestServiceSyncAndAvailableUpdates(t *testing.T) {
 
 	store := newMemStore()
 	svc := NewService(store, httpClient)
+	svc.clock = func() time.Time { return freshnessNow } // legacy (unsequenced) test indexes are only accepted before the grace deadline
 
 	ctx := context.Background()
 	src, err := svc.AddSource(ctx, SourceRecord{
@@ -205,13 +207,13 @@ func TestServiceSyncAndAvailableUpdates(t *testing.T) {
 	}
 	pkgBytes, pkgDigest, _, err := plugin.PackArchive(plugin.PackageArchive{
 		Manifest: plugin.Manifest{
-			SchemaVersion: 3,
+			SchemaVersion: plugin.SupportedSchemaVersion,
 			Kind:          "plugin",
 			ID:            "urmail-ai",
 			Name:          "urMail AI",
 			Version:       "2.0.0",
 			Publisher:     plugin.OfficialPublisher,
-			Compatibility: &plugin.CompatibilityManifest{
+			Compatibility: &plugin.CompatibilityManifest{CoreSDK: "^2.0.0",
 				HostABI:       "^2.0.0",
 				HostAPI:       "^1.0.0",
 				UrmailVersion: ">=2.0.0",
@@ -290,6 +292,7 @@ func TestServiceSyncBadSignatureRecordsError(t *testing.T) {
 
 	store := newMemStore()
 	svc := NewService(store, httpClient)
+	svc.clock = func() time.Time { return freshnessNow } // legacy (unsequenced) test indexes are only accepted before the grace deadline
 	ctx := context.Background()
 
 	src, err := svc.AddSource(ctx, SourceRecord{
@@ -361,10 +364,10 @@ func TestServiceDownloadRelease(t *testing.T) {
 	}
 	pkgBytes, canonicalDigest, _, err := plugin.PackArchive(plugin.PackageArchive{
 		Manifest: plugin.Manifest{
-			SchemaVersion: 3,
+			SchemaVersion: plugin.SupportedSchemaVersion,
 			ID:            "local-test",
 			Version:       "1.0.0",
-			Compatibility: &plugin.CompatibilityManifest{
+			Compatibility: &plugin.CompatibilityManifest{CoreSDK: "^2.0.0",
 				HostABI: "^2.0.0",
 				HostAPI: "^1.0.0",
 			},
@@ -483,9 +486,8 @@ func TestDownloadReleaseThemeDigestAndBundledDir(t *testing.T) {
 	}
 	themeBytes, themeDigest, _, err := theme.PackThemeArchive(theme.ThemeArchive{
 		Manifest: theme.ThemeManifest{
-			SchemaVersion: 1,
+			SchemaVersion: theme.SupportedSchemaVersion,
 			Kind:          "theme",
-			ThemeType:     theme.ThemeTypeSkin,
 			ID:            "bundled-skin",
 			Name:          "Bundled Skin",
 			Version:       "1.0.0",
@@ -495,7 +497,7 @@ func TestDownloadReleaseThemeDigestAndBundledDir(t *testing.T) {
 			},
 		},
 		DistFiles: map[string][]byte{
-			"theme.css": []byte(":root { --bg: #fff; }"),
+			"theme.css": []byte(`:root[data-urmail-skin="active"] { --bg: #fff; }`),
 		},
 	}, priv)
 	if err != nil {

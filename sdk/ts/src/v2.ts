@@ -46,76 +46,6 @@ export interface OAuthDeviceApproveResponse {
   client_id: string;
 }
 
-export type LinkedAccountProvider =
-  | "local_dovecot"
-  | "gmail"
-  | "msgraph"
-  | "generic_imap_smtp";
-
-export type LinkedAccountStatus = "active" | "disabled" | "error" | "revoked";
-
-export interface LinkedAccount {
-  id: number;
-  account_profile_id: number;
-  provider: LinkedAccountProvider;
-  email_address: string;
-  local_mailbox_id?: number;
-  imap_host?: string;
-  imap_port?: number;
-  smtp_host?: string;
-  smtp_port?: number;
-  sync_window_days: number;
-  ai_consent_granted: boolean;
-  admin_disabled?: boolean;
-  status: LinkedAccountStatus;
-  last_sync_at?: string;
-  last_error?: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface LinkedAccountListResponse {
-  items: LinkedAccount[];
-}
-
-export interface CreateLinkedAccountRequest {
-  provider: Exclude<LinkedAccountProvider, "local_dovecot">;
-  email_address: string;
-  imap_host?: string;
-  imap_port?: number;
-  smtp_host?: string;
-  smtp_port?: number;
-  username?: string;
-  password?: string;
-  oauth_authorization_code?: string;
-  sync_window_days?: number;
-  ai_consent_granted?: boolean;
-}
-
-export type ExternalOAuthProvider = "gmail" | "msgraph";
-
-export interface ExternalOAuthApp {
-  id: number;
-  provider: ExternalOAuthProvider;
-  client_id: string;
-  enabled: boolean;
-  redirect_uri: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface ExternalOAuthAppListResponse {
-  items: ExternalOAuthApp[];
-}
-
-export interface UpsertExternalOAuthAppRequest {
-  provider: ExternalOAuthProvider;
-  client_id: string;
-  client_secret: string;
-  enabled?: boolean;
-  redirect_uri?: string;
-}
-
 // --- Client BFF (/api/client/v1) types ---
 
 export interface ClientSyncDeltaQuery {
@@ -265,28 +195,6 @@ export class UrMailV2Client {
 
   public revokeOAuthDevice(deviceId: string, options?: RequestOptions): Promise<void> {
     return this.transport.request("DELETE", `/oauth/devices/${encodeURIComponent(deviceId)}`, undefined, options);
-  }
-
-  public listLinkedAccounts(options?: RequestOptions): Promise<LinkedAccountListResponse> {
-    return this.transport.request("GET", "/profile/linked-accounts", undefined, options);
-  }
-
-  public createLinkedAccount(
-    body: CreateLinkedAccountRequest,
-    options?: RequestOptions,
-  ): Promise<LinkedAccount> {
-    return this.transport.request("POST", "/profile/linked-accounts", body, options);
-  }
-
-  public listExternalOAuthApps(options?: RequestOptions): Promise<ExternalOAuthAppListResponse> {
-    return this.transport.request("GET", "/admin/external-oauth-apps", undefined, options);
-  }
-
-  public upsertExternalOAuthApp(
-    body: UpsertExternalOAuthAppRequest,
-    options?: RequestOptions,
-  ): Promise<ExternalOAuthApp> {
-    return this.transport.request("PUT", "/admin/external-oauth-apps", body, options);
   }
 
   public getClientSyncDelta(

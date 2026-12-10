@@ -7,7 +7,6 @@ import {
   Palette,
   RotateCcw,
 } from "lucide-react";
-import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
 import { useOptionalAuth } from "@/app/auth-context";
@@ -18,7 +17,17 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
-import { authorizeThemeESM, listThemePackages, rollbackTheme } from "./api";
+import {
+  isStepUpCancelled,
+  useStepUpRetry,
+} from "@/features/openplatform/use-step-up-retry";
+import {
+  authorizeThemeESM,
+  listThemePackages,
+  rollbackTheme,
+  setThemeAutoUpdate,
+} from "./api";
+import { isBuiltinDefaultThemeId } from "./builtin-theme";
 import type { AppearanceThemeSummary, ThemePackageVersion } from "./types";
 
 interface FailedContract {
@@ -95,6 +104,7 @@ export function ThemeDetailDrawer({
 
   const [imageError, setImageError] = useState(false);
   const [togglingAutoUpdate, setTogglingAutoUpdate] = useState(false);
+  const { withStepUp, stepUpDialog } = useStepUpRetry();
   const [esmAuthTarget, setEsmAuthTarget] = useState<boolean | null>(null);
   const [esmAuthSaving, setEsmAuthSaving] = useState(false);
   const [packages, setPackages] = useState<ThemePackageVersion[]>([]);
@@ -133,15 +143,14 @@ export function ThemeDetailDrawer({
     return null;
   }
 
-  const isBuiltin = Boolean(theme.is_builtin) || theme.id === "builtin-vellum";
+  const isBuiltin =
+    Boolean(theme.is_builtin) || isBuiltinDefaultThemeId(theme.id);
   const publisher = theme.publisher;
   const license = theme.manifest?.license;
   const rawDescription = theme.manifest?.description?.trim() ?? "";
   const description = t(`theme.${theme.id}.description`, {
     defaultValue: rawDescription,
   });
-  const supportedSlots = theme.manifest?.supported_ui_slots ?? [];
-  const supportedCapabilities = theme.manifest?.supported_capabilities ?? [];
   const compat = theme.manifest?.compatibility;
   const incompatibleReasons = theme.incompatible_reason?.reasons ?? [];
   const failedContracts =
@@ -154,11 +163,18 @@ export function ThemeDetailDrawer({
   const handleToggleAutoUpdate = async (next: boolean) => {
     setTogglingAutoUpdate(true);
     try {
-      await request(
-        `/api/open/v1/themes/${encodeURIComponent(theme.id)}/auto-update`,
+      await withStepUp(
+        (stepUpToken) => setThemeAutoUpdate(theme.id, next, stepUpToken),
         {
-          method: "POST",
-          body: { auto_update: next },
+          proactive: true,
+          title: t("appearance.detail.auto_update_step_up_title", {
+            defaultValue: "Confirm Auto-update Change",
+          }),
+          description: t("appearance.detail.auto_update_step_up_desc", {
+            defaultValue:
+              "Verify your identity to change the auto-update setting of {{name}}.",
+            name: getThemeName(theme, t),
+          }),
         },
       );
       toast.success(
@@ -168,7 +184,7 @@ export function ThemeDetailDrawer({
       );
       await onAutoUpdateChanged?.();
     } catch (err: unknown) {
-      toast.error(errorMessage(err));
+      if (!isStepUpCancelled(err)) toast.error(errorMessage(err));
     } finally {
       setTogglingAutoUpdate(false);
     }
@@ -442,62 +458,6 @@ export function ThemeDetailDrawer({
           </div>
         )}
 
-        {/* Supported UI Slots */}
-        <div className="space-y-2">
-          <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            {t("appearance.detail.supported_ui_slots", {
-              defaultValue: "Supported UI Slots",
-            })}
-          </h4>
-          {supportedSlots.length === 0 ? (
-            <p className="text-xs text-muted-foreground">
-              {t("appearance.detail.none_declared", {
-                defaultValue: "None declared",
-              })}
-            </p>
-          ) : (
-            <div className="flex flex-wrap gap-1.5">
-              {supportedSlots.map((slot) => (
-                <Badge
-                  key={slot}
-                  variant="secondary"
-                  className="font-mono text-[11px]"
-                >
-                  {slot}
-                </Badge>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Supported Capabilities */}
-        <div className="space-y-2">
-          <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            {t("appearance.detail.supported_capabilities", {
-              defaultValue: "Supported Capabilities",
-            })}
-          </h4>
-          {supportedCapabilities.length === 0 ? (
-            <p className="text-xs text-muted-foreground">
-              {t("appearance.detail.none_declared", {
-                defaultValue: "None declared",
-              })}
-            </p>
-          ) : (
-            <div className="flex flex-wrap gap-1.5">
-              {supportedCapabilities.map((cap) => (
-                <Badge
-                  key={cap}
-                  variant="outline"
-                  className="font-mono text-[11px]"
-                >
-                  {cap}
-                </Badge>
-              ))}
-            </div>
-          )}
-        </div>
-
         {/* Version History & Rollback */}
         <div
           className="space-y-2.5"
@@ -649,6 +609,7 @@ export function ThemeDetailDrawer({
           </div>
         )}
       </div>
+      {stepUpDialog}
       <StepUpDialog
         open={Boolean(rollbackTargetVersion)}
         onOpenChange={(nextOpen) => {

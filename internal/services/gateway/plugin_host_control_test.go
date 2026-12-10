@@ -60,7 +60,13 @@ func (s *stubHostControlStore) ReportPluginIncompatible(_ context.Context, plugi
 	return nil
 }
 
-func newTestHostControlEngine(store PluginHostControlStore, secret string) *gin.Engine {
+func newTestHostControlEngine(store PluginHostControlStore, secret string) http.Handler {
+	return NewPluginSocketHandler(newTestHostControlMainListener(store, secret))
+}
+
+// newTestHostControlMainListener is the engine as served on the main (network) listener,
+// i.e. without the plugin-socket marker.
+func newTestHostControlMainListener(store PluginHostControlStore, secret string) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	RegisterPluginHostControlRoutes(r.Group("/api/plugin/v1/_host"), PluginHostControlDeps{
@@ -68,6 +74,30 @@ func newTestHostControlEngine(store PluginHostControlStore, secret string) *gin.
 		Store:          store,
 	})
 	return r
+}
+
+func TestPluginHostControlIs404OnMainListener(t *testing.T) {
+	r := newTestHostControlMainListener(&stubHostControlStore{}, "top-secret")
+	w := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/plugin/v1/_host/plugins", nil)
+	// Even a correct secret must not reach the control plane off the plugin socket.
+	req.Header.Set("X-Urmail-Internal-Secret", "top-secret")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for _host on the main listener, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestPluginHostControlSecretPrefersDedicatedEnv(t *testing.T) {
+	t.Setenv("URMAIL_PLUGIN_INTERNAL_SECRET", "internal")
+	t.Setenv("URMAIL_PLUGIN_HOST_CONTROL_SECRET", "")
+	if got := pluginHostControlSecret(nil); got != "internal" {
+		t.Fatalf("expected fallback to internal secret, got %q", got)
+	}
+	t.Setenv("URMAIL_PLUGIN_HOST_CONTROL_SECRET", "control")
+	if got := pluginHostControlSecret(nil); got != "control" {
+		t.Fatalf("expected dedicated control secret, got %q", got)
+	}
 }
 
 func TestPluginHostControlAuth(t *testing.T) {

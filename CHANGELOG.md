@@ -4,6 +4,29 @@
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-10
+
+### 破坏性变更（插件 / 主题契约收口）
+- **核心与扩展完全解耦**：核心边界收敛为后端 + `/login` + `/console`；`/workspace` 可降级但可自愈。一次性删除全部历史兼容契约（manifest schema 0/2/3、`ui_slots`、`nav_placement`、`command_actions`、`home_widgets`、`ThemeType`、主题 schema 1 等）。
+- **插件 HTTP 路由命名空间**：插件公开路由统一位于 `/_plugin/<id>/…`，manifest `routes[].path` 改为插件内相对路径（宿主传入相对 `path` 与 `base_path`）。Telegram Bot 的 `/tg-app` 迁移到 `/_plugin/telegram-bot/app`，webhook 迁移到 `/_plugin/telegram-bot/webhook/<secret>`；升级 telegram-bot 3.1.0 后需在 BotFather 更新 Mini App URL 并在插件设置中点击「测试连接」重新注册 webhook。
+- **UI 契约 v1**：新增 `sdk/UI_CONTRACT.md` 与 `sdk/ui-contract.json`（`data-um-*` 属性、`--um-*` 变量、`--um-ext-*` 扩展命名空间）；manifest `compatibility.ui_contract` 声明所依赖版本。
+
+### 安全与稳定性
+- **扩展运行时隔离**：同源 ESM 仅限官方包与超管授权的第三方包；启动看门狗（连续失败自动进入安全模式）、服务端安全模式（全局恢复模式与 `?safe_mode=1`）、离开工作台时整页导航卸载扩展、授权即时撤销；`@urmail/hooks` 公开门面只读，`ctx.api` 拒绝名单与跨插件 RPC 限制。
+- **钩子管线**：终止类动作（reject/defer/deny/require_challenge/quarantine）仅对「超管批准的 security_critical」钩子生效，其余降级为放行 + 审计；拒绝率熔断；SMTP 阶段在宿主不可达时 fail-closed（451），认证阶段 fail-open；审批匹配同时校验阶段、优先级、超时、`security_critical`、`fail_policy`。
+- **内部密钥拆分**：新增 `URMAIL_PLUGIN_HOST_CONTROL_SECRET` 与 `URMAIL_PLUGIN_HOOK_SECRET`，与 `URMAIL_PLUGIN_INTERNAL_SECRET` 严格分离（缺省回退并一次性告警）；`upgrade.sh` 自动补齐缺失密钥。
+- **`/_ext` 资源服务**：URL 含包摘要，摘要不符先查元数据即 404；进程级 LRU 缓存与按 IP 限流；同版本不同摘要拒绝；主题 CSS 词法校验（作用域选择器、禁外链、keyframes/font-family 须带主题 id 前缀）与包体限制。
+- **供应链**：catalog 索引签名新增 `sequence` / `expires_at`（客户端棘轮 + 迁移 `0212`），摘要必填，禁止同版本覆盖，发布工作流 SHA 固定与 `npm ci`。
+- **插件生命周期权限**：启用/批准/回滚/卸载/目录源/自动更新/域范围需超级管理员 + Step-Up；发布者所有权校验；隔离的插件修复后可恢复启用。
+- **Caddy 日志脱敏**：`/_plugin/*` 的 webhook 路径密钥与 `access_token`/`token`/`code`/`state` 查询值在访问日志中替换为 `***`。
+
+### 迁移
+- `0209`（发布者所有权与 OAuth 客户端索引、`hook_approval_recorded`）、`0210`（`builtin-vellum` 归一为 `builtin-default`）、`0211`（旧契约清理，两阶段：本版不删除 `theme_type` 列）、`0212`（catalog 索引棘轮）。
+
+### 升级注意
+- 官方插件需同步升级到 3.1.0（telegram-bot 需在控制台重新批准）；核心升级与 telegram-bot 升级之间，旧的 `/tg-app` 与 webhook 会短暂 404。
+- 第三方主题若 `@keyframes` / `font-family` 名称缺少主题 id 前缀，将无法安装。
+
 ## [1.2.0] - 2026-12-09
 
 ### 新增与优化

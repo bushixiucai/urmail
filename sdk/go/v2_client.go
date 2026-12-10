@@ -65,72 +65,6 @@ type OAuthDeviceApproveResponse struct {
 	ClientID string `json:"client_id"`
 }
 
-// LinkedAccount represents a local or external mail account linked to an account profile.
-type LinkedAccount struct {
-	ID               int64      `json:"id"`
-	AccountProfileID int64      `json:"account_profile_id"`
-	Provider         string     `json:"provider"`
-	EmailAddress     string     `json:"email_address"`
-	LocalMailboxID   *int64     `json:"local_mailbox_id,omitempty"`
-	IMAPHost         string     `json:"imap_host,omitempty"`
-	IMAPPort         int        `json:"imap_port,omitempty"`
-	SMTPHost         string     `json:"smtp_host,omitempty"`
-	SMTPPort         int        `json:"smtp_port,omitempty"`
-	SyncWindowDays   int        `json:"sync_window_days"`
-	AIConsentGranted bool       `json:"ai_consent_granted"`
-	AdminDisabled    bool       `json:"admin_disabled,omitempty"`
-	Status           string     `json:"status"`
-	LastSyncAt       *time.Time `json:"last_sync_at,omitempty"`
-	LastError        string     `json:"last_error,omitempty"`
-	CreatedAt        time.Time  `json:"created_at"`
-	UpdatedAt        time.Time  `json:"updated_at"`
-}
-
-// LinkedAccountListResponse is returned by GET /api/open/v1/profile/linked-accounts.
-type LinkedAccountListResponse struct {
-	Items []LinkedAccount `json:"items"`
-}
-
-// CreateLinkedAccountRequest links an external mail account to the caller's profile.
-type CreateLinkedAccountRequest struct {
-	Provider               string `json:"provider"`
-	EmailAddress           string `json:"email_address"`
-	IMAPHost               string `json:"imap_host,omitempty"`
-	IMAPPort               int    `json:"imap_port,omitempty"`
-	SMTPHost               string `json:"smtp_host,omitempty"`
-	SMTPPort               int    `json:"smtp_port,omitempty"`
-	Username               string `json:"username,omitempty"`
-	Password               string `json:"password,omitempty"`
-	OAuthAuthorizationCode string `json:"oauth_authorization_code,omitempty"`
-	SyncWindowDays         int    `json:"sync_window_days,omitempty"`
-	AIConsentGranted       bool   `json:"ai_consent_granted,omitempty"`
-}
-
-// ExternalOAuthApp represents an admin-configured BYO Google/Microsoft OAuth app.
-type ExternalOAuthApp struct {
-	ID          int64     `json:"id"`
-	Provider    string    `json:"provider"`
-	ClientID    string    `json:"client_id"`
-	Enabled     bool      `json:"enabled"`
-	RedirectURI string    `json:"redirect_uri"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
-}
-
-// ExternalOAuthAppListResponse is returned by GET /api/open/v1/admin/external-oauth-apps.
-type ExternalOAuthAppListResponse struct {
-	Items []ExternalOAuthApp `json:"items"`
-}
-
-// UpsertExternalOAuthAppRequest creates or updates a BYO external OAuth app.
-type UpsertExternalOAuthAppRequest struct {
-	Provider     string `json:"provider"`
-	ClientID     string `json:"client_id"`
-	ClientSecret string `json:"client_secret"`
-	Enabled      *bool  `json:"enabled,omitempty"`
-	RedirectURI  string `json:"redirect_uri,omitempty"`
-}
-
 // --- Client BFF (/api/client/v1) models ---
 
 // ClientSyncDeltaQuery configures query parameters for GET /api/client/v1/sync/delta.
@@ -388,34 +322,6 @@ func (c *Client) ApproveDeviceCode(ctx context.Context, req OAuthDeviceApproveRe
 // RevokeOAuthDevice revokes a registered OAuth device via DELETE /api/open/v1/oauth/devices/{device_id}.
 func (c *Client) RevokeOAuthDevice(ctx context.Context, deviceID string, opts ...RequestOption) error {
 	return c.Delete(ctx, "/oauth/devices/"+url.PathEscape(deviceID), nil, opts...)
-}
-
-// ListLinkedAccounts lists linked mail accounts via GET /api/open/v1/profile/linked-accounts.
-func (c *Client) ListLinkedAccounts(ctx context.Context, opts ...RequestOption) (LinkedAccountListResponse, error) {
-	var out LinkedAccountListResponse
-	err := c.Get(ctx, "/profile/linked-accounts", &out, opts...)
-	return out, err
-}
-
-// CreateLinkedAccount links an external mail account via POST /api/open/v1/profile/linked-accounts.
-func (c *Client) CreateLinkedAccount(ctx context.Context, req CreateLinkedAccountRequest, opts ...RequestOption) (LinkedAccount, error) {
-	var out LinkedAccount
-	err := c.Post(ctx, "/profile/linked-accounts", req, &out, opts...)
-	return out, err
-}
-
-// ListExternalOAuthApps lists admin-configured BYO external OAuth apps via GET /api/open/v1/admin/external-oauth-apps.
-func (c *Client) ListExternalOAuthApps(ctx context.Context, opts ...RequestOption) (ExternalOAuthAppListResponse, error) {
-	var out ExternalOAuthAppListResponse
-	err := c.Get(ctx, "/admin/external-oauth-apps", &out, opts...)
-	return out, err
-}
-
-// UpsertExternalOAuthApp creates or updates a BYO external OAuth app via PUT /api/open/v1/admin/external-oauth-apps.
-func (c *Client) UpsertExternalOAuthApp(ctx context.Context, req UpsertExternalOAuthAppRequest, opts ...RequestOption) (ExternalOAuthApp, error) {
-	var out ExternalOAuthApp
-	err := c.Do(ctx, http.MethodPut, "/admin/external-oauth-apps", req, &out, opts...)
-	return out, err
 }
 
 // GetClientSyncDelta fetches incremental sync deltas from GET /api/client/v1/sync/delta.

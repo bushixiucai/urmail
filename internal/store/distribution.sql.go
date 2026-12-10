@@ -106,6 +106,7 @@ FROM channels
 WHERE code = $1 AND active = true
 `
 
+// sqllint:ignore-tenant
 func (q *Queries) GetChannelByCode(ctx context.Context, code string) (Channels, error) {
 	row := q.db.QueryRow(ctx, getChannelByCode, code)
 	var i Channels

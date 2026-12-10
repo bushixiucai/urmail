@@ -56,7 +56,7 @@ describe("sanitizeSkinTokens", () => {
       light: {
         "--z-index": "9999",
         "--skin-custom": "4px",
-        "--vellum_bad": "#000",
+        "--legacy_bad": "#000",
         "--um-UPPER": "#000",
         "bad-key": "1px",
         "--um-surface": "#f4f4f5",
@@ -232,7 +232,7 @@ describe("resolveMergedSkinTokens", () => {
       tokenBindings: {
         corner_radius: { css_var: "--um-radius", unit: "px" },
         accent: { light: "--brand-accent" },
-        unsafe_key: { css_var: "--arbitrary-non-vellum" },
+        unsafe_key: { css_var: "--arbitrary-non-um" },
       },
       customOptions: {
         corner_radius: 10,
@@ -249,7 +249,7 @@ describe("resolveMergedSkinTokens", () => {
     expect(merged.light["--um-radius"]).toBe("10px");
     expect(merged.dark["--um-radius"]).toBe("10px");
     expect(merged.light["--brand-accent"]).toBe("#7c3aed");
-    expect(merged.light["--arbitrary-non-vellum"]).toBeUndefined();
+    expect(merged.light["--arbitrary-non-um"]).toBeUndefined();
     expect(merged.light["--brand-primary"]).toBe("#2563eb");
   });
 });

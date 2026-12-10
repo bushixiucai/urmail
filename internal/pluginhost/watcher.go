@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
+	"github.com/bushixiucai/urmail/internal/platform/hookapproval"
 )
 
 const (
@@ -95,6 +96,7 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 					'timeout_ms', h.timeout_ms,
 					'fail_policy', h.fail_policy,
 					'security_critical', h.security_critical,
+					'approved', ` + hookapproval.ApprovedPredicate + `,
 					'enabled', h.enabled
 				) ORDER BY h.priority ASC, h.stage ASC)
 				FROM integration.plugin_hooks h
@@ -149,9 +151,8 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 		); err != nil {
 			return nil, err
 		}
-		if schemaVersion < 3 && len(approvedHostCaps) == 0 {
-			approvedHostCaps = nil
-		} else if schemaVersion >= 3 && approvedHostCaps == nil {
+		// An absent list means "nothing approved", never "everything declared".
+		if approvedHostCaps == nil {
 			approvedHostCaps = []string{}
 		}
 
@@ -188,6 +189,8 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 						FailPolicy:       bh.FailPolicy,
 						SecurityCritical: bh.SecurityCritical,
 						Enabled:          true,
+						// The column holds only administrator-approved backend hooks.
+						Approved: true,
 					})
 				}
 			}
@@ -414,6 +417,52 @@ func (s *PGPluginSource) ReportStatus(ctx context.Context, pluginID, status, las
 	return err
 }
 
+var _ SafeModeReporter = (*PGPluginSource)(nil)
+
+// ReportHookStageSafeMode (re)activates integration.hook_stage_safe_mode for
+// stage and raises a critical operational alert. It is used when a plugin that
+// owns a security-critical fail-closed hook is disabled by crash-loop
+// protection, mirroring what the incompatibility path does in the control plane.
+func (s *PGPluginSource) ReportHookStageSafeMode(ctx context.Context, stage string, reason json.RawMessage) error {
+	if s == nil || s.Pool == nil || strings.TrimSpace(stage) == "" {
+		return nil
+	}
+	if len(reason) == 0 {
+		reason = json.RawMessage(`{}`)
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO integration.hook_stage_safe_mode (stage, reason, entered_at, acked_by, acked_at)
+		 VALUES ($1, $2, now(), NULL, NULL)
+		 ON CONFLICT (stage) DO UPDATE
+		 SET reason = EXCLUDED.reason,
+		     entered_at = now(),
+		     acked_by = NULL,
+		     acked_at = NULL`,
+		stage, []byte(reason),
+	); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO public.operational_alerts (alert_key, kind, state)
+		 VALUES ($1, 'critical', 'firing')
+		 ON CONFLICT (alert_key) DO UPDATE
+		 SET kind = EXCLUDED.kind,
+		     state = 'firing',
+		     first_seen_at = CASE WHEN public.operational_alerts.state = 'resolved' THEN now() ELSE public.operational_alerts.first_seen_at END,
+		     last_seen_at = now(),
+		     resolved_at = NULL`,
+		"hook_stage_safe_mode:"+stage,
+	); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // ReportIncompatible disables an incompatible plugin and persists its
 // compatibility failure report in PostgreSQL.
 func (s *PGPluginSource) ReportIncompatible(ctx context.Context, pluginID string, report contracts.CompatibilityReport) error {
@@ -451,6 +500,17 @@ func NewWatcher(source PluginSource, pool *pgxpool.Pool, manager *HostManager, s
 	}
 	if logger == nil {
 		logger = slog.Default()
+	}
+	// Sources that can activate hook-stage safe mode (the PostgreSQL source)
+	// let the manager notify the control plane when a plugin that protects an
+	// SMTP/auth stage is disabled by crash-loop protection.
+	if reporter, ok := source.(SafeModeReporter); ok && manager != nil {
+		manager.SetSafeModeReporter(reporter)
+	}
+	// The gateway control plane (HTTPPluginSource) writes safe mode itself when
+	// it receives the disabled_crashloop status report.
+	if sd, ok := source.(StatusDrivenSafeMode); ok && manager != nil && sd.ControlPlaneActivatesSafeMode() {
+		manager.SetSafeModeStatusDriven(true)
 	}
 	return &Watcher{
 		source:            source,
@@ -517,6 +577,13 @@ func (w *Watcher) Reconcile(ctx context.Context) error {
 
 	for _, id := range w.manager.ListIDs() {
 		if _, ok := desired[id]; !ok {
+			if stages := w.manager.criticalFailClosedStages(id); len(stages) > 0 {
+				// The host cannot tell an administrator disable from a publisher
+				// revocation; the control plane that performed the disable owns
+				// activating hook_stage_safe_mode for these stages.
+				w.logger.Warn("plugin with security-critical fail-closed hooks left the enabled set",
+					"plugin_id", id, "stages", strings.Join(stages, ","))
+			}
 			w.manager.Unload(ctx, id)
 		}
 	}
