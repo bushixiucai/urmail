@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-10
+
+### 修复
+- **`urmailctl safe-mode enable/disable` 在线上报错**：写审计日志时直接使用 `store.New(tx)`，绕过了 `timestamptz`↔`int64` 的 PostgreSQL 兼容层，导致 `audit_log.created_at` 扫描失败（该问题自 1.2.x 起存在）。改用 `db.Queries(tx)`；`urmailctl sieve migrate-legacy` 同样修正。
+
 ## [1.3.0] - 2026-12-10
 
 ### 破坏性变更（插件 / 主题契约收口）

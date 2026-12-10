@@ -92,7 +92,10 @@ func (s *pgSafeModeStore) SetState(ctx context.Context, enabled bool, reason str
 		"enabled":    enabled,
 		"reason":     reason,
 	})
-	q := store.New(tx)
+	// db.Queries wraps tx with the PostgreSQL compatibility layer that converts
+	// timestamptz columns to the int64 microseconds sqlc generated; store.New(tx)
+	// would fail scanning audit_log.created_at.
+	q := db.Queries(tx)
 	if _, err := q.CreateAuditLog(pctx, store.CreateAuditLogParams{
 		Action:     action,
 		TargetType: pgtype.Text{String: "recovery_mode_state", Valid: true},

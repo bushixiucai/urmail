@@ -78,7 +78,7 @@ func runSieveMigrateLegacy(ctx context.Context, args []string) error {
 	}
 
 	var migratedWithRules, migratedEmpty, skipped int
-	q := store.New(pool)
+	q := db.Queries(pool)
 	platformCtx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
 
 	for _, m := range targets {
