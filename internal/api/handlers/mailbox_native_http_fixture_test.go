@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"net/mail"
-	"sync"
 	"testing"
 	"time"
 
@@ -31,7 +30,6 @@ type nativeFixturePrincipal struct {
 
 type nativeAIFixtureMail struct {
 	*fakeIMAPClient
-	mu       sync.Mutex
 	messages map[string]map[uint32]*webmail.Message
 	next     uint32
 }

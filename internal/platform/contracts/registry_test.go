@@ -71,15 +71,15 @@ func TestCurrentCoreContracts(t *testing.T) {
 }
 
 func TestBackendHookContractID(t *testing.T) {
-	cases := map[string]string{
-		"mail.message.render_meta":   "mail.message.render_meta@1",
-		"mail.message.render_meta@1": "mail.message.render_meta@1",
-		"  smtp.inbound ":            "smtp.inbound@1",
-		"":                           "",
+	cases := []struct{ input, want string }{
+		{"mail.message.render_meta", "mail.message.render_meta@1"},
+		{"mail.message.render_meta@1", "mail.message.render_meta@1"},
+		{"  smtp.inbound ", "smtp.inbound@1"},
+		{"", ""},
 	}
-	for in, want := range cases {
-		if got := BackendHookContractID(in); got != want {
-			t.Fatalf("BackendHookContractID(%q) = %q, want %q", in, got, want)
+	for _, tc := range cases {
+		if got := BackendHookContractID(tc.input); got != tc.want {
+			t.Fatalf("BackendHookContractID(%q) = %q, want %q", tc.input, got, tc.want)
 		}
 	}
 }

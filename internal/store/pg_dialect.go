@@ -10,6 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/bushixiucai/urmail/internal/db/isolation"
 )
 
 // errNilPGXRows is returned when the PostgreSQL handle reports success without
@@ -124,13 +126,48 @@ func sqlcQueryName(query string) (string, bool) {
 	return rest[:idx], true
 }
 
+// checkQueryScope applies the scope contracts of cross-mailbox workers before
+// dispatch to a pooled connection that can have PostgreSQL BYPASSRLS.
+func checkQueryScope(ctx context.Context, method string, args []any) error {
+	scope, bound := isolation.ScopeFromContext(ctx)
+	switch method {
+	case "PlatformGetLegacyScheduledCopy", "PlatformHoldUnauthorizedScheduledCopies":
+		// Only the scheduled-mail worker is allowed to recover legacy copies.
+		if !bound || scope.Scope != isolation.ScopePlatform {
+			return isolation.ErrPlatformScopeRequired
+		}
+	case "PlatformListSieveScripts", "PlatformListDomains", "PlatformGetCollectorCheckpoint":
+		// Trusted system callers also invoke these read-only queries without
+		// a request scope. A bound caller must have the platform capability.
+		if bound && scope.Scope != isolation.ScopePlatform {
+			return isolation.ErrPlatformScopeRequired
+		}
+	case "GetMailboxByID":
+		if bound && scope.Scope == isolation.ScopeTenant {
+			if scope.TenantID <= 0 {
+				return isolation.ErrMissingTenantScope
+			}
+			if len(args) == 0 || args[0] != scope.TenantID {
+				return isolation.ErrCrossTenantAccess
+			}
+		}
+	}
+	return nil
+}
+
 func (p *pgDialectDBTX) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
 	method, _ := sqlcQueryName(query)
+	if err := checkQueryScope(ctx, method, args); err != nil {
+		return pgconn.CommandTag{}, err
+	}
 	return p.inner.Exec(ctx, query, adaptPostgresArgs(method, args)...)
 }
 
 func (p *pgDialectDBTX) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
 	method, _ := sqlcQueryName(query)
+	if err := checkQueryScope(ctx, method, args); err != nil {
+		return nil, err
+	}
 	rows, err := p.inner.Query(ctx, query, adaptPostgresArgs(method, args)...)
 	if err != nil {
 		return nil, err
@@ -143,6 +180,9 @@ func (p *pgDialectDBTX) Query(ctx context.Context, query string, args ...any) (p
 
 func (p *pgDialectDBTX) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
 	method, _ := sqlcQueryName(query)
+	if err := checkQueryScope(ctx, method, args); err != nil {
+		return pgErrorRow{err: err}
+	}
 	rows, err := p.inner.Query(ctx, query, adaptPostgresArgs(method, args)...)
 	if err != nil {
 		return pgErrorRow{err: err}

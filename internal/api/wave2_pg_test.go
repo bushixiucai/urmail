@@ -31,33 +31,44 @@ func TestMailboxSnoozeScheduleAndLabelsEnrichmentPG(t *testing.T) {
 	if err := platformPool.QueryRow(ctx, `INSERT INTO tenants(brand_id, name, slug, status) VALUES($1, 'MB Co', $2, 'active') RETURNING id`, brandID, "mbco-"+sfx).Scan(&tenantID); err != nil {
 		t.Fatal(err)
 	}
-	if err := platformPool.QueryRow(ctx, `INSERT INTO domains(tenant_id, fqdn, verification_token, status) VALUES($1, $2, $3, 'active') RETURNING id`, tenantID, "mb-"+sfx+".example", "tok-mb-"+sfx).Scan(&domainID); err != nil {
+	if err := platformPool.QueryRow(ctx, `INSERT INTO domains(tenant_id, fqdn, verification_token, status, verified_at) VALUES($1, $2, $3, 'active', now()) RETURNING id`, tenantID, "mb-"+sfx+".example", "tok-mb-"+sfx).Scan(&domainID); err != nil {
 		t.Fatal(err)
 	}
 	if err := platformPool.QueryRow(ctx, `INSERT INTO mailboxes(tenant_id, domain_id, local_part, address, password_hash, quota_bytes, status) VALUES($1, $2, 'alice', $3, 'hash', 1048576, 'active') RETURNING id`, tenantID, domainID, "alice@mb-"+sfx+".example").Scan(&mailboxID); err != nil {
 		t.Fatal(err)
 	}
 
-	// Seed conversation index + snooze + scheduled send + label.
-	if _, err := platformPool.Exec(ctx, `INSERT INTO mailbox_conversation_folders(tenant_id, mailbox_id, folder, uid_validity) VALUES($1, $2, 'Snoozed', 100), ($1, $2, 'Drafts', 200)`, tenantID, mailboxID); err != nil {
+	// Seed mailbox-owned rows in the same scope used by the reader.
+	tx, err := platformPool.MailboxTx(ctx, tenantID, mailboxID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := platformPool.Exec(ctx, `INSERT INTO mailbox_conversation_messages(tenant_id, mailbox_id, folder, uid_validity, uid, conversation_id, arrival_date, subject, sender, size_bytes, flags, message_id, reply_ids) VALUES($1, $2, 'Snoozed', 100, 10, 'c1', now(), 'Quarterly Report', 'Bob <bob@example.com>', 100, '{}', '<m1>', '{}'), ($1, $2, 'Drafts', 200, 20, 'c2', now(), 'Scheduled Hello', 'alice@mb-wave2.example', 100, '{}', '<m2>', '{}')`, tenantID, mailboxID); err != nil {
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `INSERT INTO mailbox_conversation_folders(tenant_id, mailbox_id, folder, uid_validity, guid, uid_next, message_count, highest_modseq, revision, indexed_at, enabled)
+		VALUES($1, $2, 'Snoozed', 100, 'snooze-fixture', 12, 1, 1, 1, now(), true), ($1, $2, 'Drafts', 200, 'draft-fixture', 21, 1, 1, 1, now(), true)`, tenantID, mailboxID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := platformPool.Exec(ctx, `INSERT INTO snoozes(tenant_id, mailbox_id, folder, uid, uid_validity, snooze_until, status) VALUES($1, $2, 'Snoozed', 10, 100, now() + interval '1 day', 'pending'), ($1, $2, 'Snoozed', 11, 100, now() + interval '2 days', 'pending')`, tenantID, mailboxID); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO mailbox_conversation_messages(tenant_id, mailbox_id, folder, uid_validity, uid, conversation_id, arrival_date, subject, sender, size_bytes, flags, message_id, reply_ids) VALUES($1, $2, 'Snoozed', 100, 10, 'c1', now(), 'Quarterly Report', 'Bob <bob@example.com>', 100, '{}', '<m1>', '{}'), ($1, $2, 'Drafts', 200, 20, 'c2', now(), 'Scheduled Hello', 'alice@mb-wave2.example', 100, '{}', '<m2>', '{}')`, tenantID, mailboxID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO snoozes(tenant_id, mailbox_id, folder, uid, uid_validity, snooze_until, status) VALUES($1, $2, 'Snoozed', 10, 100, now() + interval '1 day', 'pending'), ($1, $2, 'Snoozed', 11, 100, now() + interval '2 days', 'pending')`, tenantID, mailboxID); err != nil {
 		t.Fatal(err)
 	}
 	var schedID int64
-	if err := platformPool.QueryRow(ctx, `INSERT INTO mailbox_scheduled_sends(tenant_id, mailbox_id, draft_folder, draft_uid, draft_uidvalidity, send_at, next_attempt_at, status, smtp_secret, idempotency_key, request_hash) VALUES($1, $2, 'Drafts', 20, 200, now() + interval '2 hours', now() + interval '2 hours', 'pending', 'sec', 'idem-wave2-12345678', 'hash') RETURNING id`, tenantID, mailboxID).Scan(&schedID); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO mailbox_scheduled_sends(tenant_id, mailbox_id, draft_folder, draft_uid, draft_uidvalidity, send_at, next_attempt_at, status, smtp_secret, idempotency_key, request_hash) VALUES($1, $2, 'Drafts', 20, 200, now() + interval '2 hours', now() + interval '2 hours', 'pending', 'sec', 'idem-wave2-12345678', 'hash') RETURNING id`, tenantID, mailboxID).Scan(&schedID); err != nil {
 		t.Fatal(err)
 	}
 	var labelID int64
-	if err := platformPool.QueryRow(ctx, `INSERT INTO labels(tenant_id, mailbox_id, name, color_idx, sort) VALUES($1, $2, 'VIP', 1, 0) RETURNING id`, tenantID, mailboxID).Scan(&labelID); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO labels(tenant_id, mailbox_id, name, color_idx, sort) VALUES($1, $2, 'VIP', 1, 0) RETURNING id`, tenantID, mailboxID).Scan(&labelID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 
-	h := &handlers.MailboxNativeHandler{Enabled: true, Pool: platformPool}
+	nativeStore := handlers.StoreMailboxNative{Q: store.New(platformPool.Pool)}
+	h := &handlers.MailboxNativeHandler{Enabled: true, Pool: platformPool, Auth: nativeStore, Sessions: nativeStore}
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
@@ -126,6 +137,4 @@ func TestMailboxSnoozeScheduleAndLabelsEnrichmentPG(t *testing.T) {
 		t.Fatalf("rename-only label patch failed: %d %s", w.Code, w.Body.String())
 	}
 
-	// Keep store import used.
-	_ = store.New(platformPool.Pool)
 }

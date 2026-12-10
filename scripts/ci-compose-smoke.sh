@@ -116,8 +116,23 @@ docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml exe
 docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml exec -T urmaild \
     curl -fsS --retry 10 --retry-connrefused --max-time 5 \
     -w "\nHTTP %{http_code}\n" http://urmail-plugin-host:18082/healthz
-docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml exec -T dovecot \
-    doveadm -c /srv/urmail/config/dovecot/dovecot.conf process status
+
+# Probe the running listener while the agent may be rendering another config.
+echo "[smoke] Waiting for the Dovecot IMAPS greeting..."
+imap_ready=0
+for _ in $(seq 1 30); do
+    greeting=$(docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml exec -T dovecot \
+        sh -c 'printf "a LOGOUT\r\n" | timeout 5 openssl s_client -quiet -connect 127.0.0.1:993' 2>/dev/null) || true
+    if printf '%s\n' "$greeting" | grep -q '^\* OK '; then
+        imap_ready=1
+        break
+    fi
+    sleep 1
+done
+if [ "$imap_ready" -ne 1 ]; then
+    echo "FAIL: Dovecot did not return an IMAPS greeting" >&2
+    exit 1
+fi
 
 echo "[smoke] 3/4 Running first-boot config render and checking artifacts..."
 docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml exec -T \

@@ -164,6 +164,7 @@ func (s *PGWorkspaceAccessStore) GetVisibilityPolicy(ctx context.Context, plugin
 	return s.GetAppPolicy(ctx, AppPlugin, pluginID)
 }
 
+// SetVisibilityPolicy stores the application visibility rules for a plugin.
 func (s *PGWorkspaceAccessStore) SetVisibilityPolicy(ctx context.Context, policy VisibilityPolicy) (VisibilityPolicy, error) {
 	return s.SetAppPolicy(ctx, AppPlugin, policy)
 }

@@ -17,6 +17,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api"
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	domainSettings "github.com/bushixiucai/urmail/internal/domain/settings"
 	"github.com/bushixiucai/urmail/internal/i18n"
 	"github.com/bushixiucai/urmail/internal/store"
 )
@@ -44,6 +45,7 @@ func TestBrandSettingsHTTPInheritanceAndIsolation(t *testing.T) {
 	low := scalar("INSERT INTO users(email,password_hash) VALUES('settings-owner@v3.test','x') RETURNING id")
 	ta := scalar("INSERT INTO tenants(brand_id,name,slug) VALUES($1,'A','settings-a') RETURNING id", a)
 	tb := scalar("INSERT INTO tenants(brand_id,name,slug) VALUES($1,'B','settings-b') RETURNING id", b)
+	exec("INSERT INTO identity.admin_profiles(user_id,role_preset,permissions) VALUES($1,'custom',ARRAY['domains:read'])", low)
 	exec("INSERT INTO platform_admins(user_id) VALUES($1)", admin)
 	exec("INSERT INTO user_tenant_roles(user_id,tenant_id,role) VALUES($1,$2,'owner'),($3,$4,'owner')", admin, ta, low, tb)
 	q := store.New(platform.Pool)
@@ -104,30 +106,60 @@ func TestBrandSettingsHTTPInheritanceAndIsolation(t *testing.T) {
 	if len(call(http.MethodGet, brandB, "settings-admin", nil, 200)["settings"].(map[string]any)) != 0 {
 		t.Fatal("brand A overwrote brand B")
 	}
-	current := func(token string) map[string]any {
+	// Keep verifying inherited values from stored tenant overrides after the public
+	// tenant settings endpoint retired. System and brand writes still use HTTP.
+	entries := func(brandID, tenantID int64) []domainSettings.SettingEntry {
 		t.Helper()
-		return call(http.MethodGet, "/tenants/current", token, nil, 200)["settings"].(map[string]any)
+		rows, err := q.ListSettingsByScopes(ctx, store.ListSettingsByScopesParams{ScopeID: brandID, ScopeID_2: tenantID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries := make([]domainSettings.SettingEntry, 0, len(rows))
+		for _, row := range rows {
+			entries = append(entries, domainSettings.SettingEntry{Scope: domainSettings.Scope(row.Scope), ScopeID: row.ScopeID, Key: row.Key, Value: row.Value})
+		}
+		return entries
 	}
-	if current("settings-admin")["locale"] != "zh-CN" || current("settings-low")["locale"] != "en" {
+	current := func(brandID, tenantID int64, key string) string {
+		t.Helper()
+		merged, err := domainSettings.Merge3Layers(entries(brandID, tenantID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(merged[key])
+	}
+	seedTenantOverride := func(key string, value any) {
+		t.Helper()
+		if value == nil {
+			exec("DELETE FROM settings WHERE scope='tenant' AND scope_id=$1 AND key=$2", ta, key)
+			return
+		}
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec("INSERT INTO settings(scope,scope_id,key,value) VALUES('tenant',$1,$2,$3) ON CONFLICT(scope,scope_id,key) DO UPDATE SET value=EXCLUDED.value", ta, key, raw)
+	}
+	if current(a, ta, "locale") != `"zh-CN"` || current(b, tb, "locale") != `"en"` {
 		t.Fatal("brand inheritance crossed tenant brand")
 	}
-	if current("settings-admin")["mailbox_default_quota_bytes"] != float64(2048) || current("settings-low")["mailbox_default_quota_bytes"] != float64(1024) {
+	if current(a, ta, "mailbox_default_quota_bytes") != "2048" || current(b, tb, "mailbox_default_quota_bytes") != "1024" {
 		t.Fatal("brand quota inheritance crossed brands")
 	}
-	patch("/tenants/current", map[string]any{"locale": "en"})
-	if current("settings-admin")["locale"] != "en" {
+	seedTenantOverride("locale", "en")
+	if current(a, ta, "locale") != `"en"` {
 		t.Fatal("tenant did not override brand")
 	}
-	patch("/tenants/current", map[string]any{"locale": nil})
-	if current("settings-admin")["locale"] != "zh-CN" {
+	seedTenantOverride("locale", nil)
+	if current(a, ta, "locale") != `"zh-CN"` {
 		t.Fatal("tenant reset did not inherit brand")
 	}
 	patch(brandA, map[string]any{"locale": nil})
-	if current("settings-admin")["locale"] != "en" {
+	if current(a, ta, "locale") != `"en"` {
 		t.Fatal("brand reset did not inherit platform")
 	}
 	call(http.MethodPatch, brandA, "settings-admin", map[string]any{"settings": map[string]any{"locale": "zh-CN", "unapproved": nil}}, 400)
-	if current("settings-admin")["locale"] != "en" {
+	if current(a, ta, "locale") != `"en"` {
 		t.Fatal("invalid multi-key request partially wrote")
 	}
 	for _, method := range []string{http.MethodGet, http.MethodPatch} {
@@ -158,7 +190,12 @@ func TestBrandSettingsHTTPInheritanceAndIsolation(t *testing.T) {
 	}
 	tenantTheme := func() map[string]any {
 		t.Helper()
-		return call(http.MethodGet, "/tenants/current", "settings-admin", nil, 200)["theme"].(map[string]any)
+		raw := call(http.MethodGet, "/console/overview", "settings-admin", nil, 200)
+		theme, ok := raw["theme"].(map[string]any)
+		if !ok {
+			t.Fatalf("missing authenticated console theme: %#v", raw["theme"])
+		}
+		return theme
 	}
 	assertPrimary := func(theme map[string]any, want string) {
 		t.Helper()
@@ -168,13 +205,13 @@ func TestBrandSettingsHTTPInheritanceAndIsolation(t *testing.T) {
 	}
 	assertPrimary(publicTheme(), "#445566")
 	assertPrimary(tenantTheme(), "#445566")
-	patch("/tenants/current", map[string]any{"theme": map[string]any{"primary": "#778899"}})
+	seedTenantOverride("theme", map[string]any{"primary": "#778899"})
 	assertPrimary(tenantTheme(), "#778899")
 	assertPrimary(publicTheme(), "#445566")
 	patch(brandA, map[string]any{"theme": nil})
 	assertPrimary(publicTheme(), "#112233")
 	assertPrimary(tenantTheme(), "#778899")
-	patch("/tenants/current", map[string]any{"theme": nil})
+	seedTenantOverride("theme", nil)
 	assertPrimary(tenantTheme(), "#112233")
 
 	// Saving row-level branding must beat the configured platform primary.
@@ -182,14 +219,14 @@ func TestBrandSettingsHTTPInheritanceAndIsolation(t *testing.T) {
 	assertPrimary(publicTheme(), "#abcdef")
 	assertPrimary(tenantTheme(), "#abcdef")
 	patch(brandA, map[string]any{"theme": map[string]any{"primary": "#102030"}})
-	patch("/tenants/current", map[string]any{"theme": map[string]any{"primary": "#334455"}})
+	seedTenantOverride("theme", map[string]any{"primary": "#334455"})
 	assertPrimary(publicTheme(), "#102030")
 	assertPrimary(tenantTheme(), "#334455")
 	// Null removes the settings override, retaining the explicit brand row base.
 	patch(brandA, map[string]any{"theme": nil})
 	assertPrimary(publicTheme(), "#abcdef")
 	assertPrimary(tenantTheme(), "#334455")
-	patch("/tenants/current", map[string]any{"theme": nil})
+	seedTenantOverride("theme", nil)
 	assertPrimary(tenantTheme(), "#abcdef")
 	call(http.MethodPost, "/system/brands", "settings-admin", map[string]any{"slug": "brand-settings-a", "name": "A saved", "primary_color": "#998877", "theme": map[string]string{}, "status": "active"}, 200)
 	assertPrimary(publicTheme(), "#998877")

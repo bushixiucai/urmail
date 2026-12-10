@@ -1,12 +1,14 @@
 package db_test
 
 import (
-	"github.com/bushixiucai/urmail/internal/db"
-	"github.com/bushixiucai/urmail/internal/testdb"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/testdb"
 )
 
 func TestPGSQLCTimestamptzRoundTrip(t *testing.T) {

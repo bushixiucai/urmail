@@ -454,8 +454,9 @@ func TestMCPServer_WriteToolsRequireWriteScope(t *testing.T) {
 	if err != nil || respDraft.Error != nil {
 		t.Fatalf("tools/list draftOnly failed: resp=%+v err=%v", respDraft, err)
 	}
-	var draftNames []string
-	for _, tool := range respDraft.Result.(ListToolsResult).Tools {
+	draftTools := respDraft.Result.(ListToolsResult).Tools
+	draftNames := make([]string, 0, len(draftTools))
+	for _, tool := range draftTools {
 		draftNames = append(draftNames, tool.Name)
 	}
 	if !slices.Contains(draftNames, ToolCreateDraft) || slices.Contains(draftNames, ToolLabelMessage) {

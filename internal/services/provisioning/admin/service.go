@@ -38,11 +38,11 @@ const (
 
 // Provisioning admin sentinel errors.
 var (
-	ErrNilStore       = errors.New("provisioning/admin: store must not be nil")
-	ErrInvalidInput   = errors.New("provisioning/admin: invalid input")
-	ErrNotFound       = errors.New("provisioning/admin: not found")
-	ErrConflict       = errors.New("provisioning/admin: conflict")
-	ErrETagMismatch   = errors.New("provisioning/admin: etag mismatch")
+	ErrNilStore                 = errors.New("provisioning/admin: store must not be nil")
+	ErrInvalidInput             = errors.New("provisioning/admin: invalid input")
+	ErrNotFound                 = errors.New("provisioning/admin: not found")
+	ErrConflict                 = errors.New("provisioning/admin: conflict")
+	ErrETagMismatch             = errors.New("provisioning/admin: etag mismatch")
 	ErrForbidden                = errors.New("provisioning/admin: forbidden")
 	ErrForbiddenScope           = errors.New("provisioning/admin: missing required scope")
 	ErrDNSVerifierNotConfigured = errors.New("provisioning/admin: dns verifier is not configured")
@@ -568,7 +568,7 @@ func (s *Service) CreateDomain(ctx context.Context, p principal.Principal, in Cr
 	}
 	fqdn, err := validation.NormalizeDomain(in.FQDN)
 	if err != nil {
-		return Domain{}, fmt.Errorf("%w: invalid fqdn: %v", ErrInvalidInput, err)
+		return Domain{}, fmt.Errorf("%w: invalid fqdn: %w", ErrInvalidInput, err)
 	}
 	mode := strings.TrimSpace(in.Mode)
 	if mode == "" {

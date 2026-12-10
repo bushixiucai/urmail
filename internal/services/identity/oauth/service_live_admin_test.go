@@ -22,11 +22,11 @@ func TestVerifyAndRefresh_LiveAdminAndClientRevocation(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	resolver := &stubAdminResolver{
 		snap: AdminProfileSnapshot{
-			Active:       true,
-			IsSuperAdmin: false,
-			DomainScope:  "selected",
+			Active:           true,
+			IsSuperAdmin:     false,
+			DomainScope:      "selected",
 			AllowedDomainIDs: []int64{10},
-			Permissions:  []string{"domains:read"},
+			Permissions:      []string{"domains:read"},
 		},
 	}
 
@@ -39,12 +39,12 @@ func TestVerifyAndRefresh_LiveAdminAndClientRevocation(t *testing.T) {
 	}
 
 	client, err := st.CreateClient(ctx, &ClientRecord{
-		ClientID:                "cli-admin",
-		GrantTypes:              []string{GrantAuthorizationCode, GrantRefreshToken},
-		RedirectURIs:            []string{"https://app.example.com/cb"},
-		Approved:                true,
-		AllowedScopes:           []string{"domains:read", "domains:write"},
-		TrustTier:               TrustTierApproved,
+		ClientID:      "cli-admin",
+		GrantTypes:    []string{GrantAuthorizationCode, GrantRefreshToken},
+		RedirectURIs:  []string{"https://app.example.com/cb"},
+		Approved:      true,
+		AllowedScopes: []string{"domains:read", "domains:write"},
+		TrustTier:     TrustTierApproved,
 	})
 	if err != nil {
 		t.Fatalf("CreateClient: %v", err)

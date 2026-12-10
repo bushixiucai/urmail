@@ -536,7 +536,7 @@ func TestService_NewServiceCheckRedirect(t *testing.T) {
 	}
 
 	// 1. Valid HTTPS redirect to a public IP is allowed without network DNS.
-	okReq, _ := http.NewRequest(http.MethodGet, "https://93.184.216.34/some/asset", nil)
+	okReq, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://93.184.216.34/some/asset", nil)
 	if err := svc.httpClient.CheckRedirect(okReq, make([]*http.Request, 1)); err != nil {
 		t.Fatalf("expected valid HTTPS redirect allowed, got %v", err)
 	}
@@ -552,7 +552,7 @@ func TestService_NewServiceCheckRedirect(t *testing.T) {
 		"https://127.0.0.1/file.urplug",
 		"https://169.254.169.254/latest/meta-data/",
 	} {
-		badReq, _ := http.NewRequest(http.MethodGet, blocked, nil)
+		badReq, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, blocked, nil)
 		if err := svc.httpClient.CheckRedirect(badReq, make([]*http.Request, 1)); err == nil {
 			t.Fatalf("expected SSRF-blocked redirect target %q to be rejected", blocked)
 		}

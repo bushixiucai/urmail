@@ -23,7 +23,7 @@ import (
 
 var freshnessNow = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
-// freshnessEnv serves a mutable signed index so sync behaviour can be exercised across
+// freshnessEnv serves a mutable signed index so sync behavior can be exercised across
 // successive publications (including rollbacks, legacy indexes and expiry).
 type freshnessEnv struct {
 	t    *testing.T

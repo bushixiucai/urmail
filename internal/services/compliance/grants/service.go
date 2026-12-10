@@ -67,6 +67,7 @@ type transactionalStore interface {
 	CreateGrantAndAudit(ctx context.Context, g Grant, entry AuditEntry) (Grant, error)
 	RevokeGrantAndAudit(ctx context.Context, tenantID, grantID int64, revokedAt time.Time, entry AuditEntry) error
 }
+
 // Store abstracts persistence for compliance grants and append-only audit logs.
 type Store interface {
 	CreateGrant(ctx context.Context, g Grant) (Grant, error)

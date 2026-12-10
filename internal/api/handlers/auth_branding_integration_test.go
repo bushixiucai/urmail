@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bushixiucai/urmail/internal/timeutil"
-
 	"github.com/gin-gonic/gin"
 	"github.com/pquerna/otp/totp"
 
@@ -101,8 +99,6 @@ func TestAuthCredentialsAndBrandingWithRealRoles(t *testing.T) {
 	defaultBrand := scalar("INSERT INTO brands(slug,name) VALUES('default','Default') RETURNING id")
 	tenant := scalar("INSERT INTO tenants(brand_id,name,slug,status,owner_user_id) VALUES($1,'Tenant','tenant','active',$2) RETURNING id", defaultBrand, uid)
 	exec("INSERT INTO user_tenant_roles(user_id,tenant_id,role) VALUES($1,$2,'owner')", uid, tenant)
-	domain := scalar("INSERT INTO domains(tenant_id,fqdn,status,verification_token,verified_at) VALUES($1,'example.test','active','test-verification',now()) RETURNING id", tenant)
-	mailbox := scalar("INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash,quota_bytes,status,send_enabled) VALUES($1,$2,'test','test@example.test',$3,1048576,'active',true) RETURNING id", tenant, domain, hash)
 	auth := NewAuthHandler(q)
 	auth.Secrets = authFixtureSecrets()
 	branding := NewBrandingHandler(q)
@@ -110,12 +106,13 @@ func TestAuthCredentialsAndBrandingWithRealRoles(t *testing.T) {
 	r.POST("/login", auth.Login)
 	r.POST("/verify", auth.MFAVerify)
 	r.GET("/branding", branding.Public)
-	managed := r.Group("/platform")
+	managed := r.Group("/system")
 	managed.Use(middleware.RequireAuth(q), middleware.RequirePlatformAdmin(q), middleware.RequireCSRF())
 	managed.POST("/brands", branding.Save)
 	managed.DELETE("/brands/:id", branding.Delete)
 	managed.PATCH("/brands/:id/status", branding.SetStatus)
-	managed.POST("/hosts", branding.BindHost)
+	managed.GET("/brand-hosts", branding.Hosts)
+	managed.POST("/brand-hosts", branding.BindHost)
 	request := func(method, path string, body any, token, csrf, basic string) (int, map[string]any, string) {
 		t.Helper()
 		var encoded string
@@ -160,142 +157,19 @@ func TestAuthCredentialsAndBrandingWithRealRoles(t *testing.T) {
 	}
 	token := session["token"].(string)
 	csrf := session["csrf_token"].(string)
-	if status, _, _ := request("GET", "/admin/system/status", nil, "", "", password); status != 403 {
-		t.Fatalf("MFA password bypass status=%d", status)
+	// The v2 platform retired the MIAB endpoints and application credentials in
+	// migration 0165. Panel operations require the MFA-verified session.
+	if scalar("SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename='application_credentials'") != 0 {
+		t.Fatal("retired application credential store is present")
 	}
-	if status, _, _ := request("GET", "/admin/system/status", nil, token, "", ""); status != 401 {
-		t.Fatalf("panel MFA token bypassed explicit legacy-session exchange: status=%d", status)
+	if status, _, _ := request("GET", "/system/brand-hosts", nil, "", "", password); status != 401 {
+		t.Fatalf("password authorized a protected panel operation: %d", status)
 	}
-	if status, _, _ := request("POST", "/auth/credentials", map[string]any{"name": "missing factor", "scopes": []string{"legacy:read"}, "expires_at": time.Now().Add(time.Hour)}, token, csrf, ""); status != 400 {
-		t.Fatal("fresh MFA must be supplied")
-	}
-	if status, _, _ := request("POST", "/auth/credentials", map[string]any{"name": "wrong factor", "scopes": []string{"legacy:read"}, "expires_at": time.Now().Add(time.Hour), "code": "invalid"}, token, csrf, ""); status != 401 {
-		t.Fatal("wrong fresh MFA must be rejected")
-	}
-	create := func(scopes []string) (string, int64) {
-		t.Helper()
-		status, out, body := request("POST", "/auth/credentials", map[string]any{"name": "backup job", "scopes": scopes, "expires_at": time.Now().Add(time.Hour), "code": code()}, token, csrf, "")
-		if status != 201 {
-			t.Fatalf("credential create status=%d body=%s", status, body)
-		}
-		credential := out["credential"].(map[string]any)
-		return out["token"].(string), int64(credential["id"].(float64))
-	}
-	readCredential, readID := create([]string{"legacy:read"})
-	otherUser := scalar("INSERT INTO users(email,password_hash) VALUES('other@example.test',$1) RETURNING id", hash)
-	_, err = q.CreateSession(ctx, store.CreateSessionParams{ID: middleware.HashSessionToken("other-panel"), UserID: otherUser, ExpectedHash: hash, ExpectedVersion: 0, CsrfToken: "other-csrf", ExpiresAt: timeutil.Micro(time.Now().Add(time.Hour))})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if status, _, body := request("GET", "/auth/credentials", nil, "other-panel", "", ""); status != 200 || strings.Contains(body, "backup job") {
-		t.Fatal("credential list crossed owner boundary")
-	}
-	if status, _, _ := request("DELETE", "/auth/credentials/"+strconv.FormatInt(readID, 10), nil, "other-panel", "other-csrf", ""); status != 404 {
-		t.Fatal("credential revocation crossed owner boundary")
-	}
-	if status, _, _ := request("POST", "/auth/credentials", map[string]any{"name": "unauthorized", "scopes": []string{"legacy:read"}, "expires_at": time.Now().Add(time.Hour), "code": code()}, "other-panel", "other-csrf", ""); status != 403 {
-		t.Fatal("non-administrator minted legacy credentials")
-	}
-	exec("INSERT INTO platform_admins(user_id) VALUES($1)", otherUser)
-	if status, _, _ := request("POST", "/auth/credentials", map[string]any{"name": "no mfa", "scopes": []string{"legacy:read"}, "expires_at": time.Now().Add(time.Hour), "code": code()}, "other-panel", "other-csrf", ""); status != 403 {
-		t.Fatal("administrator without MFA minted application credentials")
-	}
-
-	var persisted string
-	if err = platform.QueryRow(ctx, "SELECT token_hash FROM application_credentials WHERE id=$1", readID).Scan(&persisted); err != nil {
-		t.Fatal(err)
-	}
-	if persisted != middleware.HashSessionToken(readCredential) || persisted == readCredential {
-		t.Fatal("credential secret was not hash-only")
-	}
-	if status, _, body := request("GET", "/auth/credentials", nil, token, "", ""); status != 200 || strings.Contains(body, readCredential) || strings.Contains(body, "token_hash") {
-		t.Fatal("credential list exposed a token")
-	}
-	if _, err := app.Exec(ctx, "SELECT token_hash FROM application_credentials"); err == nil {
-		t.Fatal("app role may not access credential verifiers")
+	if status, _, body := request("GET", "/system/brand-hosts", nil, token, "", ""); status != 200 {
+		t.Fatalf("MFA session failed to read protected brand hosts: %d %s", status, body)
 	}
 	if _, err := app.Exec(ctx, "SELECT * FROM brand_hosts"); err == nil {
 		t.Fatal("app role may not enumerate brand bindings")
-	}
-	if status, _, _ := request("GET", "/admin/system/status", nil, "", "", readCredential); status != 200 {
-		t.Fatal("read credential rejected")
-	}
-	before := scalar("SELECT count(*) FROM application_credentials")
-	form := httptest.NewRequestWithContext(context.Background(), "POST", "https://panel.example.test/admin/mail/users/password", strings.NewReader("email=test%40example.test&password=replacement-secret"))
-	form.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	form.SetBasicAuth("admin@example.test", readCredential)
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, form)
-	if w.Code != 403 {
-		t.Fatal("read credential gained write scope")
-	}
-	var unchanged string
-	if err = platform.QueryRow(ctx, "SELECT password_hash FROM mailboxes WHERE id=$1", mailbox).Scan(&unchanged); err != nil || unchanged != hash {
-		t.Fatal("rejected scope changed mailbox")
-	}
-	if before != scalar("SELECT count(*) FROM application_credentials") {
-		t.Fatal("rejected request changed credentials")
-	}
-	writable, writeID := create([]string{"legacy:read", "legacy:write"})
-	write := func() int {
-		form := httptest.NewRequestWithContext(context.Background(), "POST", "https://panel.example.test/admin/mail/users/password", strings.NewReader("email=test%40example.test&password=replacement-secret"))
-		form.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		form.SetBasicAuth("admin@example.test", writable)
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, form)
-		return w.Code
-	}
-	if write() != 200 {
-		t.Fatal("write credential rejected")
-	}
-	if err = platform.QueryRow(ctx, "SELECT password_hash FROM mailboxes WHERE id=$1", mailbox).Scan(&unchanged); err != nil || !mail.VerifyPassword("replacement-secret", unchanged) {
-		t.Fatal("authorized legacy mutation was not persisted")
-	}
-	// Creator status and role are checked live, not copied into the credential.
-	exec("UPDATE users SET status='disabled' WHERE id=$1", uid)
-	if status, _, _ := request("GET", "/admin/system/status", nil, "", "", writable); status != 403 {
-		t.Fatal("disabled creator retained credential access")
-	}
-	exec("UPDATE users SET status='active' WHERE id=$1", uid)
-	exec("DELETE FROM platform_admins WHERE user_id=$1", uid)
-	if status, _, _ := request("GET", "/admin/system/status", nil, "", "", writable); status != 403 {
-		t.Fatal("demoted creator retained credential access")
-	}
-	exec("INSERT INTO platform_admins(user_id) VALUES($1)", uid)
-	if status, _, _ := request("DELETE", "/auth/credentials/"+strconv.FormatInt(writeID, 10), nil, token, csrf, ""); status != 200 {
-		t.Fatal("credential revoke failed")
-	}
-	if write() != 403 {
-		t.Fatal("revoked credential accepted")
-	}
-	exec("UPDATE application_credentials SET created_at=now()-interval '2 hours',expires_at=now()-interval '1 hour' WHERE id=$1", readID)
-	if status, _, _ := request("GET", "/admin/system/status", nil, "", "", readCredential); status != 403 {
-		t.Fatal("expired credential accepted")
-	}
-	if scalar("SELECT count(*) FROM audit_logs WHERE action='application_credential.create'") != 2 || scalar("SELECT count(*) FROM audit_logs WHERE action='application_credential.revoke'") != 1 {
-		t.Fatal("credential lifecycle audit is incomplete")
-	}
-	if scalar("SELECT count(*) FROM audit_logs WHERE detail::text LIKE '%' || $1 || '%'", writable) != 0 {
-		t.Fatal("audit exposed credential")
-	}
-	shortStatus, shortSession, _ := request("POST", "/auth/legacy-session", map[string]any{"code": code()}, token, csrf, "")
-	if shortStatus != 201 || shortSession["csrf_token"] == nil {
-		t.Fatal("fresh MFA short session failed")
-	}
-	shortToken := shortSession["token"].(string)
-	if status, _, _ := request("GET", "/admin/system/status", nil, shortToken, "", ""); status != 200 {
-		t.Fatal("short MFA session could not access legacy API")
-	}
-	if status, _, _ := request("GET", "/auth/credentials", nil, shortToken, "", ""); status != 401 {
-		t.Fatal("legacy-only session gained general v1 access")
-	}
-	exec("UPDATE sessions SET expires_at=now()-interval '1 minute' WHERE id=$1", middleware.HashSessionToken(shortToken))
-	if status, _, _ := request("GET", "/admin/system/status", nil, shortToken, "", ""); status != 401 {
-		t.Fatal("expired short MFA session retained legacy access")
-	}
-	exec("UPDATE sessions SET mfa_verified_at=now()-interval '16 minutes' WHERE id=$1", middleware.HashSessionToken(token))
-	if status, _, _ := request("GET", "/admin/system/status", nil, token, "", ""); status != 401 {
-		t.Fatal("old MFA authorization remained valid")
 	}
 
 	t.Run("public brand selection never grants authority", func(t *testing.T) {
@@ -342,18 +216,22 @@ func TestAuthCredentialsAndBrandingWithRealRoles(t *testing.T) {
 		if slug, _ := public("unbound.example.test", "/branding?brand=linked"); slug != "default" {
 			t.Fatal("disabled link remained public")
 		}
-		if status, _, _ := request("POST", "/platform/hosts", map[string]any{"hostname": "new.example.test", "brand_id": hosted}, "", "", ""); status != 401 {
+		if status, _, _ := request("POST", "/system/brand-hosts", map[string]any{"hostname": "new.example.test", "brand_id": hosted}, "", "", ""); status != 401 {
 			t.Fatal("public brand selection bypassed admin authentication")
 		}
 		// Referenced brands cannot be destroyed to satisfy a cosmetic CRUD check.
-		if status, _, _ := request("DELETE", "/platform/brands/"+strconv.FormatInt(defaultBrand, 10), nil, token, csrf, ""); status != 404 && status != 409 {
+		if status, _, _ := request("DELETE", "/system/brands/"+strconv.FormatInt(defaultBrand, 10), nil, token, csrf, ""); status != 404 && status != 409 {
 			t.Fatal("default brand deleted")
 		}
 		exec("INSERT INTO tenants(brand_id,name,slug,status) VALUES($1,'Referenced','ref','active')", hosted)
-		if status, _, _ := request("DELETE", "/platform/brands/"+strconv.FormatInt(hosted, 10), nil, token, csrf, ""); status != 409 {
+		if status, _, _ := request("DELETE", "/system/brands/"+strconv.FormatInt(hosted, 10), nil, token, csrf, ""); status != 409 {
 			t.Fatal("referenced brand deletion did not conflict")
 		}
 	})
-	// Ordinary password/session revocation is independent of explicitly revoked
-	// application credentials; their owner status, scope and expiry always apply.
+	if _, err := platform.Exec(ctx, "UPDATE sessions SET expires_at=now()-interval '1 minute' WHERE id=$1", middleware.HashSessionToken(token)); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, _ := request("GET", "/system/brand-hosts", nil, token, "", ""); status != 401 {
+		t.Fatalf("expired panel session retained access: %d", status)
+	}
 }

@@ -73,10 +73,16 @@ func TestSupportAuthorIsolationStaffReplyAndNotification(t *testing.T) {
 		t.Fatalf("create %d %s", response.Code, response.Body)
 	}
 	var result struct {
-		Ticket store.Tickets `json:"ticket"`
+		Ticket struct {
+			ID        int64     `json:"id"`
+			CreatedAt time.Time `json:"created_at"`
+		} `json:"ticket"`
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
+	}
+	if result.Ticket.CreatedAt.IsZero() {
+		t.Fatal("missing ticket creation time")
 	}
 	id := result.Ticket.ID
 	response = call(route(other), http.MethodGet, fmt.Sprintf("/tickets/%d", id), "")
@@ -99,7 +105,11 @@ func TestSupportAuthorIsolationStaffReplyAndNotification(t *testing.T) {
 		t.Fatalf("get %d %s", response.Code, response.Body)
 	}
 	var details struct {
-		Messages []store.TicketMessages `json:"messages"`
+		Messages []struct {
+			ID       int64 `json:"id"`
+			AuthorID int64 `json:"author_id"`
+			IsStaff  bool  `json:"is_staff"`
+		} `json:"messages"`
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &details); err != nil {
 		t.Fatal(err)

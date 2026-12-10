@@ -421,10 +421,11 @@ func TestHostGuardBreakersAreIsolatedPerStage(t *testing.T) {
 	if g.BreakerFor("message.before_store@1").Allow() {
 		t.Fatal("the failing stage's breaker must be open")
 	}
-	if !g.BreakerFor("smtp.inbound@1").Allow() {
+	inbound := g.BreakerFor("smtp.inbound@1")
+	if !inbound.Allow() {
 		t.Fatal("another stage must be unaffected")
 	}
-	if g.BreakerFor("smtp.inbound@1") != g.BreakerFor("smtp.inbound@1") {
+	if g.BreakerFor("smtp.inbound@1") != inbound {
 		t.Fatal("the same stage must reuse its breaker")
 	}
 	var nilG *HostGuard

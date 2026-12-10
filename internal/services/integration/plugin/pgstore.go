@@ -879,7 +879,8 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 				 WHERE plugin_id = $1`,
 				pkg.PluginID,
 			).Scan(&preservedConfig, &preservedScope, &preservedDomainIDs, &preservedPublisher)
-			if err == nil && !preservedDataBelongsTo(preservedPublisher, pkg.Publisher) {
+			switch {
+			case err == nil && !preservedDataBelongsTo(preservedPublisher, pkg.Publisher):
 				// A different publisher is reusing the plugin id: never hand it the previous
 				// owner's config, domain scope or KV data.
 				for _, q := range []string{
@@ -890,7 +891,7 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 						return PackageRecord{}, delErr
 					}
 				}
-			} else if err == nil {
+			case err == nil:
 				if preservedScope == "" {
 					preservedScope = "all"
 				}
@@ -922,7 +923,7 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 				); err != nil {
 					return PackageRecord{}, err
 				}
-			} else if !errors.Is(err, pgx.ErrNoRows) {
+			case !errors.Is(err, pgx.ErrNoRows):
 				return PackageRecord{}, err
 			}
 		}

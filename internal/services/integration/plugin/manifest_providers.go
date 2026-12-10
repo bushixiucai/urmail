@@ -7,8 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
+
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 )
 
 // DeclaredEvents is the subscription list registered when the package becomes active.

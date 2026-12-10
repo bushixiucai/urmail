@@ -22,6 +22,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/bushixiucai/urmail/internal/i18n"
@@ -81,11 +82,11 @@ func main() {
 }
 
 func loadAllowlist(path string) ([]AllowEntry, error) {
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G304 -- The operator selects the local allowlist file.
 	if err != nil {
 		return nil, fmt.Errorf("open allowlist: %w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	return readAllowlist(file, path)
 }
 
@@ -126,6 +127,7 @@ func CheckConsistency(locales []string, catalogs map[string]map[string]string, r
 		}
 		sort.Strings(missing)
 		sort.Strings(extra)
+		problems = slices.Grow(problems, len(missing)+len(extra))
 
 		for _, key := range missing {
 			problems = append(problems, fmt.Sprintf("%s: missing key %q", locale, key))

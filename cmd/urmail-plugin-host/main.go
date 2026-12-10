@@ -48,7 +48,7 @@ func run() int {
 	// KV/config encryption fallback.
 	getenv := func(key string) string {
 		if key == pluginhost.EnvPluginInternalSecret {
-			return *internalSecret // honours the -internal-secret flag override
+			return *internalSecret // honors the -internal-secret flag override
 		}
 		return os.Getenv(key)
 	}

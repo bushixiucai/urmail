@@ -6,8 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
+
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 )
 
 func TestManifestV5ProviderDeclarations(t *testing.T) {

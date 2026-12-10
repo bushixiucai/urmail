@@ -215,7 +215,7 @@ type manifestFields Manifest
 
 // UnmarshalJSON decodes a stored Manifest (for example a row of integration.plugins).
 // It is deliberately lenient: unknown keys left over from removed contracts are
-// ignored and an unrecognised "i18n" shape is dropped, so a stored legacy row can
+// ignored and an unrecognized "i18n" shape is dropped, so a stored legacy row can
 // still be listed, evaluated (and reported incompatible) instead of failing to
 // load. Input from outside the core must go through ParseManifest.
 func (m *Manifest) UnmarshalJSON(data []byte) error {
@@ -249,7 +249,7 @@ func (m *Manifest) UnmarshalJSON(data []byte) error {
 func decodeStoredRoutes(raw json.RawMessage) ([]RouteManifest, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil, nil
+		return nil, nil //nolint:nilnil // An omitted optional i18n declaration decodes to a nil manifest.
 	}
 	var stored []struct {
 		RouteManifest
@@ -728,7 +728,7 @@ func collectPasswordFields(prefix string, node map[string]any, out *[]string) {
 func decodePluginI18n(raw json.RawMessage) (*I18nManifest, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil, nil
+		return nil, nil //nolint:nilnil // An omitted optional i18n declaration decodes to a nil manifest.
 	}
 	var cfg I18nManifest
 	dec := json.NewDecoder(bytes.NewReader(trimmed))

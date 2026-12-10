@@ -104,32 +104,41 @@ func ScanUsage(root string, dirs, exts []string) (map[string]struct{}, error) {
 	}
 
 	tokens := make(map[string]struct{}, 1<<16)
+	sourceRoot, err := os.OpenRoot(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return tokens, nil
+		}
+		return nil, err
+	}
+	defer func() { _ = sourceRoot.Close() }()
+	sources := sourceRoot.FS()
 	for _, dir := range dirs {
-		base := filepath.Join(root, dir)
-		if _, err := os.Stat(base); err != nil {
+		base := filepath.ToSlash(filepath.Clean(dir))
+		if _, err := fs.Stat(sources, base); err != nil {
 			if os.IsNotExist(err) {
 				continue
 			}
 			return nil, err
 		}
-		err := filepath.WalkDir(base, func(path string, entry fs.DirEntry, walkErr error) error {
+		err := fs.WalkDir(sources, base, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
 			if entry.IsDir() {
 				if skipDirs[entry.Name()] {
-					return filepath.SkipDir
+					return fs.SkipDir
 				}
 				// The checker's own sources quote example keys in comments.
-				if rel, relErr := filepath.Rel(root, path); relErr == nil && filepath.ToSlash(rel) == "cmd/i18ncheck" {
-					return filepath.SkipDir
+				if path == "cmd/i18ncheck" {
+					return fs.SkipDir
 				}
 				return nil
 			}
 			if !extSet[filepath.Ext(entry.Name())] || isTestFile(entry.Name()) {
 				return nil
 			}
-			raw, err := os.ReadFile(path)
+			raw, err := sourceRoot.ReadFile(filepath.FromSlash(path))
 			if err != nil {
 				return fmt.Errorf("read %s: %w", path, err)
 			}

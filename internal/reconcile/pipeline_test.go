@@ -257,11 +257,3 @@ func TestReconcileAndWaitRequiresDomainAndApplier(t *testing.T) {
 		t.Fatalf("SpamPolicies was not passed to applier: %+v", appliedParams[0].SpamPolicies)
 	}
 }
-
-type testVersionedStore struct {
-	*reconcile.VersionedStore
-}
-
-func (testVersionedStore) ReserveZoneSerial(_ context.Context, _, _ string, seed uint32) (uint32, error) {
-	return seed, nil
-}

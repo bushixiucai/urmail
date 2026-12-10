@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/db"
@@ -35,6 +34,11 @@ func (h MailboxCalendarHandler) applyMailInvitation(c *gin.Context) {
 	}
 	if message.Digest != body.SourceDigest {
 		authError(c, 409, "CALENDAR_SOURCE_CHANGED")
+		return
+	}
+	// Re-read and verify the current message even when an earlier action has a receipt.
+	if !message.Verified && !calendarActionAllowed(schedulingActions(message, nil, recipient), body.Action) {
+		authError(c, 403, "INVITATION_ACTION_REFUSED")
 		return
 	}
 	sendReply := body.Action == "accept" || body.Action == "decline" || body.Action == "tentative"
@@ -79,6 +83,17 @@ func (h MailboxCalendarHandler) applyMailInvitation(c *gin.Context) {
 		authError(c, 400, "INVALID_PARAMS")
 		return
 	}
+	allowed := calendarActionAllowed(schedulingActions(message, linked, recipient), body.Action)
+	if body.Action == "apply_reply" {
+		if !allowed {
+			authError(c, 403, "INVITATION_REPLY_REFUSED")
+			return
+		}
+		if message.Message.Sequence != int(linked.InvitationSequence) {
+			authError(c, 409, "EVENT_CONFLICT")
+			return
+		}
+	}
 	key := calendarActionKey(message, body.Action, recipient)
 	kind := "calendar_mail_action"
 	if sendReply {
@@ -97,7 +112,7 @@ func (h MailboxCalendarHandler) applyMailInvitation(c *gin.Context) {
 		authError(c, 503, "CALENDAR_UNAVAILABLE")
 		return
 	}
-	if !calendarActionAllowed(schedulingActions(message, linked, recipient), body.Action) {
+	if !allowed {
 		authError(c, 403, "INVITATION_ACTION_REFUSED")
 		return
 	}
@@ -140,10 +155,6 @@ func (h MailboxCalendarHandler) applyMailInvitation(c *gin.Context) {
 		}
 		eventID = saved.ID
 	case "apply_reply":
-		if linked == nil || !strings.EqualFold(message.Message.Organizer, recipient) || message.Message.Sequence != int(linked.InvitationSequence) {
-			authError(c, 409, "EVENT_CONFLICT")
-			return
-		}
 		next, e := collab.ApplyReply(event, *message.Message.Reply)
 		if e != nil {
 			authError(c, 403, "INVITATION_REPLY_REFUSED")

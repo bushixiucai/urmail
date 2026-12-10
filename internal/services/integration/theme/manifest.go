@@ -130,7 +130,7 @@ type themeManifestFields ThemeManifest
 
 // UnmarshalJSON decodes a stored ThemeManifest (for example a row of integration.themes).
 // It is deliberately lenient: keys left over from removed contracts are ignored and
-// an unrecognised "i18n" shape is dropped, so a stored legacy row can still be loaded
+// an unrecognized "i18n" shape is dropped, so a stored legacy row can still be loaded
 // and reported incompatible. Input from outside the core must go through
 // ParseThemeManifest.
 func (m *ThemeManifest) UnmarshalJSON(data []byte) error {
@@ -353,7 +353,7 @@ func validateThemeCompatibility(m *ThemeManifest) error {
 func decodeThemeI18n(raw json.RawMessage) (*ThemeI18nManifest, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil, nil
+		return nil, nil //nolint:nilnil // The optional manifest section is absent.
 	}
 	var cfg ThemeI18nManifest
 	dec := json.NewDecoder(bytes.NewReader(trimmed))

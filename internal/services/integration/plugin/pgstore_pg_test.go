@@ -146,7 +146,7 @@ func TestPGBootReconcileSurvivesCorruptPluginRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListPlugins must skip a corrupt row instead of failing: %v", err)
 	}
-	var ids []string
+	ids := make([]string, 0, len(plugins))
 	for _, p := range plugins {
 		ids = append(ids, p.ID)
 	}

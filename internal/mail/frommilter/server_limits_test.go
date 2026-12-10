@@ -33,7 +33,9 @@ func TestSessionCapsFromHeaders(t *testing.T) {
 }
 
 func TestServeWithLimitRejectsExcessConnections(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ctx := t.Context()
+	var listener net.ListenConfig
+	ln, err := listener.Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -43,13 +45,14 @@ func TestServeWithLimitRejectsExcessConnections(t *testing.T) {
 		_ = serveWithLimit(ln, allowAllHandler{}, 1)
 	}()
 
-	c1, err := net.Dial("tcp", ln.Addr().String())
+	var dialer net.Dialer
+	c1, err := dialer.DialContext(ctx, "tcp", ln.Addr().String())
 	if err != nil {
 		t.Fatalf("dial c1: %v", err)
 	}
 	defer func() { _ = c1.Close() }()
 
-	c2, err := net.Dial("tcp", ln.Addr().String())
+	c2, err := dialer.DialContext(ctx, "tcp", ln.Addr().String())
 	if err == nil {
 		var b [1]byte
 		_, rerr := c2.Read(b[:])

@@ -43,14 +43,14 @@ func ValidateUIContract(declared int) error {
 }
 
 // EvaluateUIContract reports whether the extension minimum contract version
-// (min, where 0 means undeclared and is treated as DefaultUIContract) is
+// (minimum, where 0 means undeclared and is treated as DefaultUIContract) is
 // satisfied by CurrentUIContract. It is shared by theme and plugin manifest
 // evaluation.
-func EvaluateUIContract(min int) error {
-	if err := ValidateUIContract(min); err != nil {
+func EvaluateUIContract(minimum int) error {
+	if err := ValidateUIContract(minimum); err != nil {
 		return err
 	}
-	required := NormalizeUIContract(min)
+	required := NormalizeUIContract(minimum)
 	if required > CurrentUIContract {
 		return fmt.Errorf("%w: requires %d, core provides %d", ErrUIContractIncompatible, required, CurrentUIContract)
 	}

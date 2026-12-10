@@ -32,16 +32,16 @@ var labelKeywordPattern = regexp.MustCompile(`^\$urmail_l_[a-z0-9]{1,16}$`)
 
 // Rule is one bounded header condition (or compound conditions) and delivery action.
 type Rule struct {
-	Disabled   bool            `json:"disabled,omitempty"`
-	Header     string          `json:"header,omitempty"`
-	Match      string          `json:"match,omitempty"`
-	Value      string          `json:"value,omitempty"`
-	Conditions []RuleCondition `json:"conditions,omitempty"`
-	MatchType  string          `json:"match_type,omitempty"` // "all" or "any"
-	Action     string          `json:"action"`
-	Folder     string          `json:"folder,omitempty"`
-	MarkRead   bool            `json:"mark_read,omitempty"`
-	Star       bool            `json:"star,omitempty"`
+	Disabled       bool            `json:"disabled,omitempty"`
+	Header         string          `json:"header,omitempty"`
+	Match          string          `json:"match,omitempty"`
+	Value          string          `json:"value,omitempty"`
+	Conditions     []RuleCondition `json:"conditions,omitempty"`
+	MatchType      string          `json:"match_type,omitempty"` // "all" or "any"
+	Action         string          `json:"action"`
+	Folder         string          `json:"folder,omitempty"`
+	MarkRead       bool            `json:"mark_read,omitempty"`
+	Star           bool            `json:"star,omitempty"`
 	Labels         []string        `json:"labels,omitempty"`
 	ForwardTo      string          `json:"forward_to,omitempty"`
 	ForwardTargets []string        `json:"forward_targets,omitempty"`

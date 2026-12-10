@@ -1014,7 +1014,7 @@ func readStagedZipFile(stagingRoot, zipPath string, maxBytes int64) ([]byte, err
 	if err != nil {
 		return nil, fmt.Errorf("open staged zip: %w", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	info, err := f.Stat()
 	if err != nil {

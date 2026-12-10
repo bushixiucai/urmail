@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http/httptest"
@@ -24,6 +25,8 @@ func (identityFakeSieve) ActivateSieve(context.Context, int64, int64, string) er
 func newIdentityHTTPFixture(t *testing.T) nativeAIHTTPFixture {
 	t.Helper()
 	f := newNativeAIHTTPFixture(t)
+	f.native.SelfSettings = StoreMailboxSelfSettings{Pool: f.pool}
+	f.native.Rules = StoreMailboxRules{Pool: f.pool}
 	f.native.Sieve = identityFakeSieve{}
 	auth := f.router.Group("/api/v1/mailbox")
 	auth.Use(middleware.RequireMailboxAuth(StoreMailboxNative{Q: store.New(f.pool)}, f.native.Vault))
@@ -108,15 +111,30 @@ func TestMailboxIdentityProfilesAndDraftRevocationPG(t *testing.T) {
 	if err != nil || from.Address != alias || from.Name != "Team Desk" || submit.auth[0] != f.principal.Address {
 		t.Fatal("trusted display name or SMTP auth identity lost")
 	}
+	drafts := &draftJournalIMAP{fakeIMAPClient: &fakeIMAPClient{}, raw: map[uint32][]byte{}}
+	f.native.Dialer = &fakeDialer{wantAddress: f.principal.Address, client: drafts}
 	draft := map[string]any{"from": alias, "to": send["to"], "subject": "Alias draft", "text": "Keep my alias"}
-	if rec := identityJSON(t, f, token, "PUT", "/api/v1/mailbox/drafts", draft); rec.Code != 200 {
-		t.Fatalf("alias draft %d %s", rec.Code, rec.Body.String())
+	result := identityJSON(t, f, token, "PUT", "/api/v1/mailbox/drafts", draft)
+	if result.Code != 200 {
+		t.Fatalf("alias draft %d %s", result.Code, result.Body.String())
 	}
-	f.mail.mu.Lock()
-	saved := f.mail.messages["Drafts"][f.mail.next]
-	f.mail.mu.Unlock()
-	if len(saved.From) != 1 || saved.From[0].Email != alias || saved.From[0].Name != "Team Desk" {
-		t.Fatal("draft silently changed alias identity")
+	var receipt struct {
+		UID uint32 `json:"uid"`
+	}
+	if err := json.Unmarshal(result.Body.Bytes(), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	raw, _, err := drafts.GetRawMessage(t.Context(), "Drafts", receipt.UID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender, err := saved.Header.AddressList("From")
+	if err != nil || len(sender) != 1 || sender[0].Address != alias || sender[0].Name != "Team Desk" {
+		t.Fatalf("draft silently changed alias identity: %v, %v", sender, err)
 	}
 	// The old UI/draft remains stale; server rechecks the same grant on both paths.
 	if _, err := f.pool.Exec(t.Context(), "UPDATE mailbox_aliases SET active=false WHERE tenant_id=$1 AND local_part='team'", f.principal.TenantID); err != nil {
@@ -130,8 +148,8 @@ func TestMailboxIdentityProfilesAndDraftRevocationPG(t *testing.T) {
 			t.Fatalf("revoked identity accepted %d %s", rec.Code, rec.Body.String())
 		}
 	}
-	if len(submit.messages) != 1 {
-		t.Fatal("revoked identity reached SMTP")
+	if len(submit.messages) != 1 || drafts.appends != 1 {
+		t.Fatal("revoked identity reached SMTP or draft append")
 	}
 	request["expected_version"] = 1
 	request["identity_profiles"] = map[string]any{"other@outside.test": map[string]string{"display_name": "Forged"}}

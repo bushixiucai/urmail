@@ -162,8 +162,13 @@ func schedulingActions(message appcollab.SchedulingMail, linked *store.MailboxEv
 			actions = []string{"apply_cancel"}
 		}
 	case collab.MethodReply:
-		if linked != nil && strings.EqualFold(message.Message.Organizer, recipient) && (linked.Organizer == "" || strings.EqualFold(linked.Organizer, message.Message.Organizer)) {
-			actions = []string{"apply_reply"}
+		if linked != nil && message.Message.Reply != nil && strings.EqualFold(message.Message.Organizer, recipient) && (linked.Organizer == "" || strings.EqualFold(linked.Organizer, message.Message.Organizer)) {
+			attendees, _ := appcollab.DecodeAttendees(linked.Attendees)
+			for _, attendee := range attendees {
+				if strings.EqualFold(attendee, message.Message.Reply.Replier) {
+					return []string{"apply_reply"}
+				}
+			}
 		}
 	}
 	return actions

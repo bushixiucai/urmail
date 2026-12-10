@@ -115,10 +115,10 @@ func (l *cssLexer) wouldStartIdent(i int) bool {
 
 func (l *cssLexer) wouldStartNumber(i int) bool {
 	c0, c1, c2 := l.at(i), l.at(i+1), l.at(i+2)
-	switch {
-	case c0 == '+' || c0 == '-':
+	switch c0 {
+	case '+', '-':
 		return isCSSDigit(c1) || (c1 == '.' && isCSSDigit(c2))
-	case c0 == '.':
+	case '.':
 		return isCSSDigit(c1)
 	}
 	return isCSSDigit(c0)
@@ -196,15 +196,15 @@ func (l *cssLexer) consumeString(quote rune) (string, error) {
 	var sb strings.Builder
 	for {
 		c := l.at(l.pos)
-		switch {
-		case c == -1:
+		switch c {
+		case -1:
 			return "", errors.New("unterminated string")
-		case c == quote:
+		case quote:
 			l.pos++
 			return sb.String(), nil
-		case c == '\n':
+		case '\n':
 			return "", errors.New("newline inside string")
-		case c == '\\':
+		case '\\':
 			n := l.at(l.pos + 1)
 			if n == -1 {
 				l.pos++
@@ -505,7 +505,7 @@ func checkCSSURL(raw string) error {
 }
 
 // ---------------------------------------------------------------------------
-// Flat token checks (position independent, defence in depth)
+// Flat token checks (position independent, defense in depth)
 // ---------------------------------------------------------------------------
 
 var cssForbiddenIdents = map[string]bool{
@@ -973,10 +973,10 @@ func SanitizeThemeCSS(data []byte) error {
 // @keyframes/@font-face at all, so the strict mode is safe to ship.
 const enforceThemeCSSNamespace = true
 
-// ThemeCSSNamePrefix returns the prefix (e.g. "frost-") that every @keyframes
+// CSSNamePrefix returns the prefix (e.g. "frost-") that every @keyframes
 // name and @font-face family declared by theme themeID must start with. It is
 // empty when themeID has no usable characters.
-func ThemeCSSNamePrefix(themeID string) string {
+func CSSNamePrefix(themeID string) string {
 	var sb strings.Builder
 	for _, r := range strings.ToLower(strings.TrimSpace(themeID)) {
 		switch {
@@ -996,7 +996,7 @@ func ThemeCSSNamePrefix(themeID string) string {
 // SanitizeThemeCSSForTheme runs SanitizeThemeCSS and additionally enforces the
 // global-name namespace: @keyframes names and @font-face font-family values are
 // global to the whole document, so a theme may only declare names starting with
-// ThemeCSSNamePrefix(themeID); otherwise it could replace core animations or
+// CSSNamePrefix(themeID); otherwise it could replace core animations or
 // fonts. With an empty themeID only the plain rules apply.
 func SanitizeThemeCSSForTheme(data []byte, themeID string) error {
 	return sanitizeThemeCSS(data, themeID, enforceThemeCSSNamespace)
@@ -1017,7 +1017,7 @@ func sanitizeThemeCSS(data []byte, themeID string, enforceNames bool) error {
 	if err := checkCSSFlat(toks, match); err != nil {
 		return err
 	}
-	p := &cssParser{toks: toks, match: match, themeID: themeID, namePrefix: ThemeCSSNamePrefix(themeID), enforceNames: enforceNames}
+	p := &cssParser{toks: toks, match: match, themeID: themeID, namePrefix: CSSNamePrefix(themeID), enforceNames: enforceNames}
 	return p.parseRuleList(0, len(toks), 0, false)
 }
 

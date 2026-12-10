@@ -60,7 +60,7 @@ func validateAssetMagic(archivePath, ext string, data []byte) error {
 			return bad("WebP")
 		}
 	case ".avif":
-		if !hasPrefixAt(data, 4, "ftyp") || !(hasPrefixAt(data, 8, "avif") || hasPrefixAt(data, 8, "avis")) {
+		if !hasPrefixAt(data, 4, "ftyp") || (!hasPrefixAt(data, 8, "avif") && !hasPrefixAt(data, 8, "avis")) {
 			return bad("AVIF")
 		}
 	case ".ico":
@@ -97,7 +97,7 @@ func validateAssetMagic(archivePath, ext string, data []byte) error {
 		}
 		return nil
 	}
-	// Defence in depth: nothing that sniffs as markup may pass as a binary asset.
+	// Defense in depth: nothing that sniffs as markup may pass as a binary asset.
 	head := bytes.ToLower(bytes.TrimLeft(data[:min(len(data), 512)], " \t\r\n\xef\xbb\xbf"))
 	for _, marker := range []string{"<svg", "<!doctype", "<html", "<?xml", "<script", "<body", "<iframe"} {
 		if bytes.HasPrefix(head, []byte(marker)) {

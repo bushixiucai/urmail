@@ -274,7 +274,18 @@ func TestIncomingAttendeeReplyUsesOriginalMessageAndSequencePG(t *testing.T) {
 	// A trusted signing domain cannot authorize a body claiming another sender.
 	forged := strings.Replace(body, "mailto:host@outside.example", "mailto:someone@outside.example", 1)
 	f.mail.raw[11] = f.sign(t, "host@outside.example", f.base.principal.Address, forged, 1)
-	if rec := f.request(t, "GET", 11, nil); rec.Code == 200 {
-		t.Fatal("signed From/body attendee mismatch trusted")
+	mismatch := f.preview(t, 11)
+	if mismatch["verification"] != "unverified" || mismatch["verification_reason"] != "SENDER_MISMATCH" || len(mismatch["actions"].([]any)) != 0 {
+		t.Fatal("mismatched attendee must have an unverified, read-only preview")
+	}
+
+	// A fresh signature over the same legitimate scheduling reply reuses the receipt.
+	f.mail.raw[12] = f.sign(t, "host@outside.example", f.base.principal.Address, body, 2)
+	retry := f.action(t, 12, f.preview(t, 12), "apply_reply")
+	var receipt struct {
+		AlreadyApplied bool `json:"already_applied"`
+	}
+	if retry.Code != 200 || json.Unmarshal(retry.Body.Bytes(), &receipt) != nil || !receipt.AlreadyApplied {
+		t.Fatalf("legitimate re-signed reply did not reuse receipt: %d", retry.Code)
 	}
 }

@@ -198,7 +198,7 @@ func TestSanitizeThemeCSSEscapedScopeCannotForgeBraces(t *testing.T) {
 	}
 }
 
-func TestThemeCSSNamePrefix(t *testing.T) {
+func TestCSSNamePrefix(t *testing.T) {
 	for id, want := range map[string]string{
 		"frost":        "frost-",
 		"My_Theme.2":   "my_theme-2-",
@@ -208,8 +208,8 @@ func TestThemeCSSNamePrefix(t *testing.T) {
 		"a/b":          "a-b-",
 		"theme-id-001": "theme-id-001-",
 	} {
-		if got := ThemeCSSNamePrefix(id); got != want {
-			t.Errorf("ThemeCSSNamePrefix(%q) = %q, want %q", id, got, want)
+		if got := CSSNamePrefix(id); got != want {
+			t.Errorf("CSSNamePrefix(%q) = %q, want %q", id, got, want)
 		}
 	}
 }

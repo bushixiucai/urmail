@@ -30,7 +30,7 @@ func (f *faultyCompatStore) SetPluginCompatState(ctx context.Context, id string,
 }
 
 func (f *faultyCompatStore) ListPluginsTolerant(ctx context.Context) ([]PluginRecord, []CorruptPluginRow, error) {
-	plugins, err := f.memoryStore.ListPlugins(ctx)
+	plugins, err := f.ListPlugins(ctx)
 	return plugins, f.corrupt, err
 }
 

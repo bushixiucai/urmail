@@ -5,25 +5,20 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
-	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/testdb"
 )
 
 func TestProbeRepositoriesReleaseRealTransactionsAndRevalidate(t *testing.T) {
 	ctx := context.Background()
-	p, err := db.OpenPlatform(ctx, testdb.New(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer p.Close()
+	p, app := testdb.OpenMigrated(t)
+	var err error
 	var brandID, tenantID, uid int64
 	if err = p.QueryRow(ctx, "INSERT INTO brands(slug,name) VALUES('probe-brand','Probe Brand') RETURNING id").Scan(&brandID); err != nil {
 		t.Fatal(err)
@@ -38,11 +33,6 @@ func TestProbeRepositoriesReleaseRealTransactionsAndRevalidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	actor := ProbeActor{TenantID: tenantID, UserID: uid}
-	app, err := db.OpenApp(ctx, p.Config().ConnString())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer app.Close()
 	domainRepo := NewDomainVerificationRepository(app)
 	var domainID int64
 	if err = p.QueryRow(ctx, "INSERT INTO domains(tenant_id,fqdn,status,verification_token) VALUES($1,'probe.example.test','pending_dns','proof') RETURNING id", actor.TenantID).Scan(&domainID); err != nil {
@@ -77,6 +67,17 @@ func TestProbeRepositoriesReleaseRealTransactionsAndRevalidate(t *testing.T) {
 			t.Fatal("probe retained tenant lock across network")
 		}
 	}
+	// The callback receives the same bounded context as begin/role/commit,
+	// rather than accidentally capturing the unbounded request context.
+	if e := (probeRepository{pool: app}).transaction(ctx, actor, func(boundedCtx context.Context, _ *store.Queries) error {
+		deadline, ok := boundedCtx.Deadline()
+		if !ok || time.Until(deadline) > 3*time.Second {
+			t.Error("query phase did not receive three-second transaction budget")
+		}
+		return nil
+	}); e != nil {
+		t.Fatal(e)
+	}
 	for _, kind := range []string{"domain"} {
 		for _, change := range []string{"none", "version", "authorization"} {
 			t.Run(kind+"/"+change, func(t *testing.T) {
@@ -93,7 +94,10 @@ func TestProbeRepositoriesReleaseRealTransactionsAndRevalidate(t *testing.T) {
 						t.Error("network timeout missing")
 					}
 					close(entered)
-					<-release
+					select {
+					case <-release:
+					case <-c.Done():
+					}
 				}
 				var handler gin.HandlerFunc
 				if _, e := p.Exec(ctx, "UPDATE domains SET status='pending_dns',verified_at=NULL,verification_token='proof' WHERE tenant_id=$1 AND id=$2", actor.TenantID, domainID); e != nil {
@@ -114,10 +118,16 @@ func TestProbeRepositoriesReleaseRealTransactionsAndRevalidate(t *testing.T) {
 				done := make(chan *httptest.ResponseRecorder, 1)
 				go func() {
 					w := httptest.NewRecorder()
-					r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(`{"provider":"ollama","endpoint":"http://127.0.0.1:11434","model":"test"}`)))
+					r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil))
 					done <- w
 				}()
-				<-entered
+				select {
+				case <-entered:
+				case w := <-done:
+					t.Fatalf("domain probe returned before lookup: status=%d body=%s", w.Code, w.Body.String())
+				case <-time.After(10 * time.Second):
+					t.Fatal("domain probe did not reach the lookup")
+				}
 				assertReleased()
 				switch change {
 				case "version":
@@ -166,15 +176,5 @@ func TestProbeRepositoriesReleaseRealTransactionsAndRevalidate(t *testing.T) {
 			})
 		}
 	}
-	// The callback receives the same bounded context as begin/role/commit,
-	// rather than accidentally capturing the unbounded request context.
-	if e := (probeRepository{pool: p}).transaction(ctx, actor, func(boundedCtx context.Context, _ *store.Queries) error {
-		deadline, ok := boundedCtx.Deadline()
-		if !ok || time.Until(deadline) > 3*time.Second {
-			t.Error("query phase did not receive three-second transaction budget")
-		}
-		return nil
-	}); e != nil {
-		t.Fatal(e)
-	}
+
 }

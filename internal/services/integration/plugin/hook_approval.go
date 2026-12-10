@@ -6,10 +6,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 )
 
-// defaultStageHookTimeoutMS is the effective timeout of a stage hook that does not
-// declare timeout_ms (mirrors the default written by syncPluginHooksTx).
-const defaultStageHookTimeoutMS = contracts.DefaultStageHookTimeoutMS
-
 func normalizedStageHookTimeout(ms int) int {
 	return contracts.NormalizeStageHookTimeoutMS(ms)
 }
@@ -117,7 +113,7 @@ func selectBackendHooks(declared, want []BackendHookManifest) []BackendHookManif
 }
 
 // hasRecordedHookApproval reports whether the stored approved lists carry an explicit
-// operator decision that must be honoured as-is on a later enable without a list:
+// operator decision that must be honored as-is on a later enable without a list:
 // either the approval was recorded explicitly (HookApprovalRecorded, which also covers
 // "approved zero hooks") or, for rows written before the marker existed, a non-empty
 // list is present. An empty list alone is ambiguous only for never-approved rows,
