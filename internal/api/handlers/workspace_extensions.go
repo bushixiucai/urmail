@@ -40,7 +40,8 @@ type WorkspaceExtensionPluginCandidate struct {
 // WorkspaceExtensionThemeCandidate holds the active domain theme metadata needed
 // to evaluate whether it should be included in the workspace ESM extensions list.
 type WorkspaceExtensionThemeCandidate struct {
-	Record theme.ThemeRecord
+	Record            theme.ThemeRecord
+	SignatureVerified bool
 }
 
 // WorkspaceExtensionsStore abstracts database queries for workspace ESM extension discovery.
@@ -142,18 +143,28 @@ func (h *WorkspaceExtensionsHandler) GetWorkspaceExtensions(c *gin.Context) {
 	if err == nil && activeTheme != nil {
 		tRec := activeTheme.Record
 		if tRec.Status != theme.StatusDisabledIncompatible &&
+			activeTheme.SignatureVerified &&
 			tRec.ESMAuthorized &&
+			tRec.ESMRenderMode == "esm" &&
 			tRec.Manifest.Frontend != nil &&
 			strings.TrimSpace(tRec.Manifest.Frontend.Entry) != "" &&
 			strings.TrimSpace(tRec.ActiveVersion) != "" {
 			entry := strings.TrimPrefix(strings.TrimSpace(tRec.Manifest.Frontend.Entry), "/")
 			entryURL := fmt.Sprintf("/_ext/themes/%s/%s/%s", url.PathEscape(tRec.ID), url.PathEscape(tRec.ActiveVersion), entry)
+			themeStylesheets := make([]string, 0, len(tRec.Manifest.Stylesheets))
+			for _, ss := range tRec.Manifest.Stylesheets {
+				trimmed := strings.TrimPrefix(strings.TrimSpace(ss), "/")
+				if trimmed == "" {
+					continue
+				}
+				themeStylesheets = append(themeStylesheets, fmt.Sprintf("/_ext/themes/%s/%s/%s", url.PathEscape(tRec.ID), url.PathEscape(tRec.ActiveVersion), trimmed))
+			}
 			extensions = append(extensions, WorkspaceExtensionItem{
 				ID:          tRec.ID,
 				Kind:        "theme",
 				Version:     tRec.ActiveVersion,
 				EntryURL:    entryURL,
-				Stylesheets: []string{},
+				Stylesheets: themeStylesheets,
 			})
 		}
 	}
@@ -272,15 +283,20 @@ func (s *pgWorkspaceExtensionsStore) ResolveActiveDomainTheme(ctx context.Contex
 
 	var rec theme.ThemeRecord
 	var manifestBytes []byte
+	var sig string
 	err := s.pool.QueryRow(ctx,
-		`SELECT id,
-		        active_version,
-		        COALESCE(status, ''),
-		        manifest,
-		        COALESCE(esm_authorized, false),
-		        COALESCE(esm_render_mode, 'none')
-		   FROM integration.themes
-		  WHERE id = $1`,
+		`SELECT t.id,
+		        t.active_version,
+		        COALESCE(t.status, ''),
+		        t.manifest,
+		        COALESCE(t.esm_authorized, false),
+		        COALESCE(t.esm_render_mode, 'none'),
+		        COALESCE(pkg.signature, '')
+		   FROM integration.themes t
+		   LEFT JOIN integration.theme_packages pkg
+		     ON pkg.theme_id = t.id
+		    AND pkg.version = t.active_version
+		  WHERE t.id = $1`,
 		themeID,
 	).Scan(
 		&rec.ID,
@@ -289,6 +305,7 @@ func (s *pgWorkspaceExtensionsStore) ResolveActiveDomainTheme(ctx context.Contex
 		&manifestBytes,
 		&rec.ESMAuthorized,
 		&rec.ESMRenderMode,
+		&sig,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -301,5 +318,8 @@ func (s *pgWorkspaceExtensionsStore) ResolveActiveDomainTheme(ctx context.Contex
 			return nil, err
 		}
 	}
-	return &WorkspaceExtensionThemeCandidate{Record: rec}, nil
+	return &WorkspaceExtensionThemeCandidate{
+		Record:            rec,
+		SignatureVerified: strings.TrimSpace(sig) != "",
+	}, nil
 }

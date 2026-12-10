@@ -9,6 +9,7 @@ import {
 import {
   initRuntimeBridge,
   registerExtensionDeactivator,
+  unloadExtension,
 } from "./runtime-bridge";
 
 export interface WorkspaceExtensionDescriptor {
@@ -152,6 +153,9 @@ export async function loadWorkspaceExtensions(
     const namespace =
       ext.kind === "theme" ? `theme:${ext.id}` : `plugin:${ext.id}`;
     try {
+      // Ensure idempotency when loadWorkspaceExtensions runs again (e.g., locale
+      // or bootstrap reload) by tearing down any prior registration first.
+      unloadExtension(namespace);
       injectExtensionStylesheets(ext.stylesheets);
       const mod = await importer(ext.entryUrl);
       const ctx =

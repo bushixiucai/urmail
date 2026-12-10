@@ -38,6 +38,7 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
+import { Region } from "@urmail/ui";
 import {
   getMailboxAddress,
   mailboxRequest,
@@ -782,6 +783,11 @@ export function WorkspaceSettingsPage() {
                 })()
               : null}
           </Suspense>
+          <Region
+            name="workspace.settings.tabs"
+            layout="vertical"
+            context={{ activeTab, pluginId: activePluginId }}
+          />
         </div>
       </div>
     </div>

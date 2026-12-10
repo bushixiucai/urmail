@@ -152,6 +152,7 @@ func TestGetWorkspaceExtensions(t *testing.T) {
 			},
 		},
 		theme: &WorkspaceExtensionThemeCandidate{
+			SignatureVerified: true,
 			Record: theme.ThemeRecord{
 				ID:            "nordic-theme",
 				ActiveVersion: "2.0.0",
@@ -162,6 +163,7 @@ func TestGetWorkspaceExtensions(t *testing.T) {
 					Frontend: &theme.ThemeFrontendManifest{
 						Entry: "dist/theme.mjs",
 					},
+					Stylesheets: []string{"styles/theme.css"},
 				},
 			},
 		},

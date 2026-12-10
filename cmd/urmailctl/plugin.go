@@ -759,6 +759,11 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 		hostCaps = []string{}
 	}
 
+	esmRenderMode := "iframe"
+	if pkg.Manifest.Frontend != nil && strings.EqualFold(strings.TrimSpace(pkg.Manifest.Frontend.RenderMode), "esm") {
+		esmRenderMode = "esm"
+	}
+
 	var isEnabled bool
 	if pkg.CompatReport != nil {
 		reasonJSON, mErr := json.Marshal(pkg.CompatReport)
@@ -766,8 +771,8 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 			return mErr
 		}
 		err = tx.QueryRow(ctx, `
-			INSERT INTO integration.plugins (id, version, active_version, image_digest, manifest, publisher, approved_scopes, approved_hosts, approved_host_capabilities, approved_by_operator, enabled, status, install_source, incompatible_reason, checked_core_version, was_enabled_before_incompat, updated_at)
-			VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, TRUE, FALSE, 'disabled_incompatible', 'cli', $9, $10, FALSE, NOW())
+			INSERT INTO integration.plugins (id, version, active_version, image_digest, manifest, publisher, approved_scopes, approved_hosts, approved_host_capabilities, approved_by_operator, enabled, status, install_source, incompatible_reason, checked_core_version, was_enabled_before_incompat, esm_render_mode, updated_at)
+			VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, TRUE, FALSE, 'disabled_incompatible', 'cli', $9, $10, FALSE, $11, NOW())
 			ON CONFLICT (id) DO UPDATE
 			SET version = EXCLUDED.version,
 			    active_version = EXCLUDED.active_version,
@@ -784,13 +789,42 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 			    incompatible_reason = EXCLUDED.incompatible_reason,
 			    checked_core_version = EXCLUDED.checked_core_version,
 			    was_enabled_before_incompat = integration.plugins.enabled OR integration.plugins.was_enabled_before_incompat,
+			    esm_authorized = CASE
+			      WHEN integration.plugins.esm_authorized = true
+			       AND integration.plugins.esm_authorized_publisher = EXCLUDED.publisher
+			       AND NOT (COALESCE(integration.plugins.esm_render_mode, 'iframe') = 'iframe' AND EXCLUDED.esm_render_mode = 'esm')
+			      THEN true
+			      ELSE false
+			    END,
+			    esm_authorized_publisher = CASE
+			      WHEN integration.plugins.esm_authorized = true
+			       AND integration.plugins.esm_authorized_publisher = EXCLUDED.publisher
+			       AND NOT (COALESCE(integration.plugins.esm_render_mode, 'iframe') = 'iframe' AND EXCLUDED.esm_render_mode = 'esm')
+			      THEN integration.plugins.esm_authorized_publisher
+			      ELSE ''
+			    END,
+			    esm_authorized_at = CASE
+			      WHEN integration.plugins.esm_authorized = true
+			       AND integration.plugins.esm_authorized_publisher = EXCLUDED.publisher
+			       AND NOT (COALESCE(integration.plugins.esm_render_mode, 'iframe') = 'iframe' AND EXCLUDED.esm_render_mode = 'esm')
+			      THEN integration.plugins.esm_authorized_at
+			      ELSE NULL
+			    END,
+			    esm_authorized_by = CASE
+			      WHEN integration.plugins.esm_authorized = true
+			       AND integration.plugins.esm_authorized_publisher = EXCLUDED.publisher
+			       AND NOT (COALESCE(integration.plugins.esm_render_mode, 'iframe') = 'iframe' AND EXCLUDED.esm_render_mode = 'esm')
+			      THEN integration.plugins.esm_authorized_by
+			      ELSE NULL
+			    END,
+			    esm_render_mode = EXCLUDED.esm_render_mode,
 			    updated_at = NOW()
 			RETURNING enabled
-		`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts, hostCaps, reasonJSON, pkg.CompatReport.CheckedCoreVer).Scan(&isEnabled)
+		`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts, hostCaps, reasonJSON, pkg.CompatReport.CheckedCoreVer, esmRenderMode).Scan(&isEnabled)
 	} else {
 		err = tx.QueryRow(ctx, `
-			INSERT INTO integration.plugins (id, version, active_version, image_digest, manifest, publisher, approved_scopes, approved_hosts, approved_host_capabilities, approved_by_operator, enabled, status, install_source, updated_at)
-			VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, TRUE, FALSE, 'stopped', 'cli', NOW())
+			INSERT INTO integration.plugins (id, version, active_version, image_digest, manifest, publisher, approved_scopes, approved_hosts, approved_host_capabilities, approved_by_operator, enabled, status, install_source, esm_render_mode, updated_at)
+			VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, TRUE, FALSE, 'stopped', 'cli', $9, NOW())
 			ON CONFLICT (id) DO UPDATE
 			SET version = EXCLUDED.version,
 			    active_version = EXCLUDED.active_version,
@@ -802,9 +836,38 @@ func (s *pgPluginCLIStore) InstallPackage(ctx context.Context, pkg *urplugPackag
 			    approved_host_capabilities = EXCLUDED.approved_host_capabilities,
 			    approved_by_operator = TRUE,
 			    install_source = 'cli',
+			    esm_authorized = CASE
+			      WHEN integration.plugins.esm_authorized = true
+			       AND integration.plugins.esm_authorized_publisher = EXCLUDED.publisher
+			       AND NOT (COALESCE(integration.plugins.esm_render_mode, 'iframe') = 'iframe' AND EXCLUDED.esm_render_mode = 'esm')
+			      THEN true
+			      ELSE false
+			    END,
+			    esm_authorized_publisher = CASE
+			      WHEN integration.plugins.esm_authorized = true
+			       AND integration.plugins.esm_authorized_publisher = EXCLUDED.publisher
+			       AND NOT (COALESCE(integration.plugins.esm_render_mode, 'iframe') = 'iframe' AND EXCLUDED.esm_render_mode = 'esm')
+			      THEN integration.plugins.esm_authorized_publisher
+			      ELSE ''
+			    END,
+			    esm_authorized_at = CASE
+			      WHEN integration.plugins.esm_authorized = true
+			       AND integration.plugins.esm_authorized_publisher = EXCLUDED.publisher
+			       AND NOT (COALESCE(integration.plugins.esm_render_mode, 'iframe') = 'iframe' AND EXCLUDED.esm_render_mode = 'esm')
+			      THEN integration.plugins.esm_authorized_at
+			      ELSE NULL
+			    END,
+			    esm_authorized_by = CASE
+			      WHEN integration.plugins.esm_authorized = true
+			       AND integration.plugins.esm_authorized_publisher = EXCLUDED.publisher
+			       AND NOT (COALESCE(integration.plugins.esm_render_mode, 'iframe') = 'iframe' AND EXCLUDED.esm_render_mode = 'esm')
+			      THEN integration.plugins.esm_authorized_by
+			      ELSE NULL
+			    END,
+			    esm_render_mode = EXCLUDED.esm_render_mode,
 			    updated_at = NOW()
 			RETURNING enabled
-		`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts, hostCaps).Scan(&isEnabled)
+		`, pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, pkg.ManifestRaw, pkg.Manifest.Publisher, scopes, hosts, hostCaps, esmRenderMode).Scan(&isEnabled)
 	}
 	if err != nil {
 		return err

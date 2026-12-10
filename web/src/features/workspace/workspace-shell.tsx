@@ -107,7 +107,12 @@ import type {
   WorkspaceHomeWidgetManifest,
 } from "@/features/workspace/apps/workspace-apps-page";
 import { loadTextdomain } from "@urmail/i18n";
-import { loadWorkspaceExtensions, resolveTemplate } from "@urmail/sdk";
+import {
+  isWorkspaceRoute,
+  loadWorkspaceExtensions,
+  resolveTemplate,
+  type ExtensionApiClient,
+} from "@urmail/sdk";
 import { Region } from "@urmail/ui";
 
 export interface WorkspaceThemeUISlotAction {
@@ -449,7 +454,9 @@ function WorkspaceShellDefault() {
     readStoredHiddenCoreApps(),
   );
   const userEditedHiddenCoreRef = useRef(false);
-  const loadedExtensionsRef = useRef<string[]>([]);
+  const [loadedExtensionNamespaces, setLoadedExtensionNamespaces] = useState<
+    string[]
+  >([]);
 
   const mainRef = useRef<HTMLElement>(null);
 
@@ -773,21 +780,66 @@ function WorkspaceShellDefault() {
     };
   }, [bootstrapReloadNonce]);
 
+  const inWorkspace = isWorkspaceRoute(location.pathname);
+
   useEffect(() => {
+    if (!inWorkspace) return;
     let cancelled = false;
     const token = getMailboxToken();
     const headers: Record<string, string> = {};
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }
+
+    const extensionApi: ExtensionApiClient = {
+      async request<T = unknown>(path: string, init?: RequestInit): Promise<T> {
+        const method = (init?.method ?? "GET").toUpperCase();
+        const reqHeaders = new Headers(init?.headers);
+        const currentToken = getMailboxToken();
+        if (currentToken && !reqHeaders.has("Authorization")) {
+          reqHeaders.set("Authorization", `Bearer ${currentToken}`);
+        }
+        if (
+          method !== "GET" &&
+          method !== "HEAD" &&
+          method !== "OPTIONS" &&
+          !reqHeaders.has("X-CSRF-Token")
+        ) {
+          const csrf = getCSRFToken();
+          if (csrf) {
+            reqHeaders.set("X-CSRF-Token", csrf);
+          }
+        }
+        const response = await globalThis.fetch(path, {
+          credentials: "same-origin",
+          ...init,
+          headers: reqHeaders,
+        });
+        if (!response.ok) {
+          throw new Error(`Request failed (${response.status}): ${path}`);
+        }
+        return (await response.json()) as T;
+      },
+      get<T = unknown>(path: string): Promise<T> {
+        return extensionApi.request<T>(path, { method: "GET" });
+      },
+      post<T = unknown>(path: string, body?: unknown): Promise<T> {
+        return extensionApi.request<T>(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+      },
+    };
+
     void loadWorkspaceExtensions({
       pathname: location.pathname,
-      contextOptions: { locale },
+      contextOptions: { locale, api: extensionApi },
       headers,
     })
       .then((result) => {
         if (cancelled || result.skipped) return;
-        loadedExtensionsRef.current = result.loaded;
+        setLoadedExtensionNamespaces(result.loaded);
       })
       .catch(() => {
         // Extension loader failures are isolated per-extension.
@@ -796,11 +848,11 @@ function WorkspaceShellDefault() {
     return () => {
       cancelled = true;
     };
-  }, [location.pathname, locale, bootstrapReloadNonce]);
+  }, [inWorkspace, locale, bootstrapReloadNonce]);
 
   useEffect(() => {
     const textdomains = new Set<string>();
-    for (const ns of loadedExtensionsRef.current) {
+    for (const ns of loadedExtensionNamespaces) {
       if (ns) textdomains.add(ns);
     }
     if (capabilities) {
@@ -826,7 +878,7 @@ function WorkspaceShellDefault() {
     return () => {
       cancelled = true;
     };
-  }, [capabilities, locale]);
+  }, [capabilities, locale, loadedExtensionNamespaces]);
 
   useEffect(() => {
     if (!themeCtx) return;

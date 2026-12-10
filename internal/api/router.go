@@ -716,6 +716,9 @@ func New(opts Options) *gin.Engine {
 		i18nDomainHandler := &handlers.I18nDomainHandler{
 			PlatformPool: opts.PlatformPool,
 			Messages:     opts.Messages,
+			AuthSessionChecker: func(c *gin.Context) bool {
+				return middleware.TryResolveAnySession(c, authStore, mailboxSessionLookup)
+			},
 		}
 		v1.GET("/i18n/core/:locale", i18nDomainHandler.GetCoreI18n)
 		v1.GET("/i18n/plugins/:plugin_id/:locale", i18nDomainHandler.GetPluginI18n)

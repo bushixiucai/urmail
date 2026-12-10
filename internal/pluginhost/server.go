@@ -71,6 +71,8 @@ func NewServer(manager *HostManager, cfg ServerConfig) *Server {
 	mux.HandleFunc("POST /_internal/actions/{plugin_id}/{action_id}", s.handleAction)
 	mux.HandleFunc("POST /_internal/call/{plugin_id}", s.handleInternalCall)
 	mux.HandleFunc("POST /_internal/hooks/{stage}", s.handleInternalHook)
+	mux.HandleFunc("POST /_internal/filters/{hook}", s.handleInternalFilter)
+	mux.HandleFunc("POST /_internal/hook-actions/{hook}", s.handleInternalHookAction)
 	mux.HandleFunc("POST /_internal/lifecycle/{plugin_id}/{event}", s.handleInternalLifecycle)
 	mux.HandleFunc("GET /_plugin-ui/{plugin_id}", s.handlePluginUI)
 	mux.HandleFunc("GET /_plugin-ui/{plugin_id}/{path...}", s.handlePluginUI)
@@ -269,7 +271,125 @@ func (s *Server) handleInternalHook(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	resp := s.manager.ExecuteHookPipeline(r.Context(), stage, req)
+	if stage == "mail.message.render_meta@1" || (resp.Action == "allow" && len(resp.Tags) == 0 && len(resp.AddHeaders) == 0 && len(resp.SetHeaders) == 0 && resp.ShortCircuitedBy == "") {
+		hookName := strings.TrimSuffix(stage, "@1")
+		if hookName != "" {
+			initialVal := map[string]any{
+				"badges":  []any{},
+				"banners": []any{},
+				"tags":    []string{},
+			}
+			fRes, fErr := s.manager.ExecuteFilterPipeline(r.Context(), hookName, initialVal, req.Metadata, plugingo.HookContext{
+				Domain:      req.Domain,
+				MailboxAddr: req.SASLUser,
+				Metadata:    req.Metadata,
+			})
+			if fErr == nil && len(fRes.Value) > 0 {
+				var outMap map[string]any
+				if err := json.Unmarshal(fRes.Value, &outMap); err == nil && outMap != nil {
+					if resp.Action == "" {
+						resp.Action = "allow"
+					}
+					merged, mErr := json.Marshal(resp)
+					if mErr == nil {
+						var respMap map[string]any
+						if uErr := json.Unmarshal(merged, &respMap); uErr == nil {
+							for _, k := range []string{"badges", "banners", "tags"} {
+								if v, ok := outMap[k]; ok {
+									respMap[k] = v
+								}
+							}
+							writeJSON(w, http.StatusOK, respMap)
+							return
+						}
+					}
+				}
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+type internalFilterRequest struct {
+	Hook         string          `json:"hook,omitempty"`
+	InitialValue json.RawMessage `json:"initial_value,omitempty"`
+	Args         json.RawMessage `json:"args,omitempty"`
+	Context      struct {
+		Domain   string         `json:"domain,omitempty"`
+		TenantID int64          `json:"tenant_id,omitempty"`
+		User     string         `json:"user,omitempty"`
+		Metadata map[string]any `json:"metadata,omitempty"`
+	} `json:"context,omitempty"`
+}
+
+func (s *Server) handleInternalFilter(w http.ResponseWriter, r *http.Request) {
+	if !s.verifyInternalSecret(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	hook := r.PathValue("hook")
+	if hook == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing hook"})
+		return
+	}
+	body, err := readCapped(r.Body, s.maxBodyBytes)
+	if err != nil {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
+		return
+	}
+	var req internalFilterRequest
+	if len(strings.TrimSpace(string(body))) > 0 {
+		if err := json.Unmarshal(body, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid filter request JSON"})
+			return
+		}
+	}
+	res, err := s.manager.ExecuteFilterPipeline(r.Context(), hook, req.InitialValue, req.Args, plugingo.HookContext{
+		Domain:      req.Context.Domain,
+		TenantID:    req.Context.TenantID,
+		MailboxAddr: req.Context.User,
+		Metadata:    req.Context.Metadata,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleInternalHookAction(w http.ResponseWriter, r *http.Request) {
+	if !s.verifyInternalSecret(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	hook := r.PathValue("hook")
+	if hook == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing hook"})
+		return
+	}
+	body, err := readCapped(r.Body, s.maxBodyBytes)
+	if err != nil {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
+		return
+	}
+	var req internalFilterRequest
+	if len(strings.TrimSpace(string(body))) > 0 {
+		if err := json.Unmarshal(body, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid action request JSON"})
+			return
+		}
+	}
+	res, err := s.manager.ExecuteHookAction(r.Context(), hook, req.Args, plugingo.HookContext{
+		Domain:      req.Context.Domain,
+		TenantID:    req.Context.TenantID,
+		MailboxAddr: req.Context.User,
+		Metadata:    req.Context.Metadata,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleInternalLifecycle(w http.ResponseWriter, r *http.Request) {

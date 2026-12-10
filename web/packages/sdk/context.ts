@@ -114,14 +114,45 @@ export interface CreateExtensionContextOptions {
   locale?: string;
 }
 
+function readCookieValue(name: string): string | null {
+  if (typeof document === "undefined" || !document.cookie) {
+    return null;
+  }
+  const pairs = document.cookie.split(";");
+  for (const pair of pairs) {
+    const idx = pair.indexOf("=");
+    if (idx === -1) continue;
+    const key = pair.slice(0, idx).trim();
+    if (key === name) {
+      return decodeURIComponent(pair.slice(idx + 1).trim());
+    }
+  }
+  return null;
+}
+
 function createDefaultApiClient(): ExtensionApiClient {
   const request = async <T = unknown>(
     path: string,
     init?: RequestInit,
   ): Promise<T> => {
+    const method = (init?.method ?? "GET").toUpperCase();
+    const headers = new Headers(init?.headers);
+    if (
+      method !== "GET" &&
+      method !== "HEAD" &&
+      method !== "OPTIONS" &&
+      !headers.has("X-CSRF-Token")
+    ) {
+      const csrf =
+        readCookieValue("__Host-urmail_csrf") ?? readCookieValue("urmail_csrf");
+      if (csrf) {
+        headers.set("X-CSRF-Token", csrf);
+      }
+    }
     const response = await globalThis.fetch(path, {
       credentials: "same-origin",
       ...init,
+      headers,
     });
     if (!response.ok) {
       throw new Error(`Request failed (${response.status}): ${path}`);

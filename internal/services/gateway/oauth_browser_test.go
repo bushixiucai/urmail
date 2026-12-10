@@ -41,7 +41,7 @@ func TestOAuthBrowserAuthorizeRedirects(t *testing.T) {
 	}
 
 	// Mailbox cookie -> /webmail/oauth/authorize
-	reqMail := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/oauth/authorize?response_type=code&client_id=cli-1&redirect_uri=https://app.example.com/cb", nil)
+	reqMail := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "https://mail.example.com/oauth/authorize?response_type=code&client_id=cli-1&redirect_uri=https://app.example.com/cb", nil)
 	reqMail.AddCookie(&http.Cookie{Name: CookieMailSIDHost, Value: "mail-sid"})
 	recMail := httptest.NewRecorder()
 	r.ServeHTTP(recMail, reqMail)

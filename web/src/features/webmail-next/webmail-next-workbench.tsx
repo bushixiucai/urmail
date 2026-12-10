@@ -743,6 +743,17 @@ function WebmailNextWorkbenchDefault({
     refetchInterval: 30_000,
   });
 
+  const [externalAccountsNonce, setExternalAccountsNonce] = useState(0);
+  useEffect(() => {
+    return hooks.addAction(
+      "mail.accounts.changed",
+      "core:webmail-workbench",
+      () => {
+        setExternalAccountsNonce((n) => n + 1);
+      },
+    );
+  }, [hooks]);
+
   const rawFolders = useMemo(
     () =>
       folderData?.folders || [
@@ -753,7 +764,7 @@ function WebmailNextWorkbenchDefault({
   const folders = useFilteredValue<typeof rawFolders>(
     "mail.accounts.tree",
     rawFolders,
-    { activeFolder },
+    { activeFolder, externalAccountsNonce },
   );
   const inboxFolder = resolveSpecialFolder(folders, "\\Inbox", "INBOX");
   const inboxEnc = inboxFolder?.name_enc ?? "INBOX";

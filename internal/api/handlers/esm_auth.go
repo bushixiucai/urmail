@@ -210,6 +210,10 @@ func (s *pgESMAuthStore) SetPluginESMAuth(ctx context.Context, pluginID string, 
 		        esm_authorized_publisher = CASE WHEN $2 THEN COALESCE(publisher, '') ELSE '' END,
 		        esm_authorized_at = CASE WHEN $2 THEN NOW() ELSE NULL END,
 		        esm_authorized_by = CASE WHEN $2 THEN $3::bigint ELSE NULL END,
+		        esm_render_mode = CASE
+		          WHEN $2 AND COALESCE(manifest->'frontend'->>'render_mode', '') = 'esm' THEN 'esm'
+		          ELSE esm_render_mode
+		        END,
 		        updated_at = NOW()
 		  WHERE id = $1
 		  RETURNING id,
@@ -266,6 +270,10 @@ func (s *pgESMAuthStore) SetThemeESMAuth(ctx context.Context, themeID string, au
 		        esm_authorized_publisher = CASE WHEN $2 THEN COALESCE(publisher, '') ELSE '' END,
 		        esm_authorized_at = CASE WHEN $2 THEN NOW() ELSE NULL END,
 		        esm_authorized_by = CASE WHEN $2 THEN $3::bigint ELSE NULL END,
+		        esm_render_mode = CASE
+		          WHEN $2 AND COALESCE(manifest->'frontend'->>'entry', '') <> '' THEN 'esm'
+		          ELSE esm_render_mode
+		        END,
 		        updated_at = NOW()
 		  WHERE id = $1
 		  RETURNING id,

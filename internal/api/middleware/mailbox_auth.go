@@ -112,3 +112,61 @@ func GetMailboxSession(c *gin.Context) (webmail.Session, bool) {
 	session, ok := val.(webmail.Session)
 	return session, ok
 }
+
+// TryResolveAnySession checks whether the request carries a valid mailbox or admin session
+// (via Bearer token or session cookie) without aborting unauthenticated requests.
+// When a valid mailbox session is found, it populates ContextMailboxSession on c.
+func TryResolveAnySession(c *gin.Context, authStore SessionStore, mailboxLookup MailboxSessionLookup) bool {
+	if uid, ok := GetUserID(c); ok && uid > 0 {
+		return true
+	}
+	if sess, ok := GetMailboxSession(c); ok && sess.MailboxID > 0 {
+		return true
+	}
+	if c == nil || c.Request == nil {
+		return false
+	}
+
+	var bearer string
+	if authHeader := c.GetHeader("Authorization"); authHeader != "" {
+		parts := strings.SplitN(authHeader, " ", 2)
+		if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
+			bearer = strings.TrimSpace(parts[1])
+		}
+	}
+
+	if mailboxLookup != nil {
+		mbToken := bearer
+		if mbToken == "" {
+			if tok, ok := ReadMailboxSessionCookie(c); ok {
+				mbToken = tok
+			}
+		}
+		if mbToken != "" {
+			sess, err := mailboxLookup.GetMailboxSession(c.Request.Context(), mailboxprincipal.HashToken(mbToken))
+			if webmail.ClassifySessionLookup(sess, err, time.Now()) == webmail.SessionValid {
+				c.Set(ContextMailboxSession, sess)
+				c.Set(ContextMailboxAddress, sess.Address)
+				return true
+			}
+		}
+	}
+
+	if authStore != nil {
+		adminToken := bearer
+		if adminToken == "" {
+			if tok, ok := ReadAdminSessionCookie(c); ok {
+				adminToken = tok
+			}
+		}
+		if adminToken != "" {
+			session, err := authStore.GetSessionByID(c.Request.Context(), HashSessionToken(adminToken))
+			if err == nil && session.UserID > 0 && session.ExpiresAt > time.Now().Unix() {
+				c.Set(ContextUserID, session.UserID)
+				return true
+			}
+		}
+	}
+
+	return false
+}

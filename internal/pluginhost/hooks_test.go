@@ -638,3 +638,45 @@ func TestExecuteHookActionOrderingAndFailClosed(t *testing.T) {
 		t.Fatalf("DegradedPlugins = %v, want [act-open]", res.DegradedPlugins)
 	}
 }
+
+func TestInternalFilterAndRenderMetaHookEndpoint(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	m := NewHostManager(logger, nil)
+	registerTestRuntime(t, m, PluginSpec{
+		PluginID:    "urmail-ai",
+		DomainScope: "all",
+		ApprovedBackendHooks: []ApprovedHookSpec{
+			{Stage: "mail.message.render_meta", Priority: 10, FailPolicy: "fail-open", Enabled: true},
+		},
+	})
+	m.SetFilterInvoker(func(_ context.Context, _ *PluginRuntime, inv plugingo.HookInvocation, _ time.Duration) (plugingo.FilterResult, error) {
+		val := json.RawMessage(`{"badges":[{"plugin_id":"urmail-ai","label":"AI Safe","tone":"info"}],"banners":[],"tags":["ai-checked"]}`)
+		return plugingo.FilterResult{Value: val}, nil
+	})
+
+	srv := NewServer(m, ServerConfig{InternalSecret: []byte("secret-123"), Logger: logger})
+
+	// 1. Direct POST /_internal/filters/mail.message.render_meta
+	fReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/_internal/filters/mail.message.render_meta", strings.NewReader(`{"initial_value":{},"context":{"domain":"example.com"}}`))
+	fReq.Header.Set("X-Internal-Secret", "secret-123")
+	fRec := httptest.NewRecorder()
+	srv.ServeHTTP(fRec, fReq)
+	if fRec.Code != http.StatusOK {
+		t.Fatalf("POST /_internal/filters status = %d, body=%s", fRec.Code, fRec.Body.String())
+	}
+	if !strings.Contains(fRec.Body.String(), "AI Safe") {
+		t.Fatalf("expected AI Safe in filter response, got %s", fRec.Body.String())
+	}
+
+	// 2. Fallback via POST /_internal/hooks/mail.message.render_meta@1
+	hReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/_internal/hooks/mail.message.render_meta@1", strings.NewReader(`{"domain":"example.com","metadata":{"uid":"42"}}`))
+	hReq.Header.Set("X-Internal-Secret", "secret-123")
+	hRec := httptest.NewRecorder()
+	srv.ServeHTTP(hRec, hReq)
+	if hRec.Code != http.StatusOK {
+		t.Fatalf("POST /_internal/hooks/mail.message.render_meta@1 status = %d, body=%s", hRec.Code, hRec.Body.String())
+	}
+	if !strings.Contains(hRec.Body.String(), "AI Safe") || !strings.Contains(hRec.Body.String(), "ai-checked") {
+		t.Fatalf("expected merged badges/tags from on_filter, got %s", hRec.Body.String())
+	}
+}
