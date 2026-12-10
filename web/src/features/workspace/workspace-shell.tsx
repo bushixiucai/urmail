@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -107,6 +108,7 @@ import type {
 } from "@/features/workspace/apps/workspace-apps-page";
 import { loadTextdomain } from "@urmail/i18n";
 import {
+  defaultRegionRegistry,
   isWorkspaceRoute,
   loadWorkspaceExtensions,
   resolveTemplate,
@@ -833,7 +835,14 @@ function WorkspaceShellDefault() {
 
     void loadWorkspaceExtensions({
       pathname: location.pathname,
-      contextOptions: { locale, api: extensionApi },
+      contextOptions: {
+        locale,
+        api: extensionApi,
+        router: {
+          navigate: (to: string) => navigate(to),
+          getCurrentPath: () => window.location.pathname,
+        },
+      },
       headers,
     })
       .then((result) => {
@@ -1048,15 +1057,36 @@ function WorkspaceShellDefault() {
     [pinnedApps],
   );
 
+  useSyncExternalStore(
+    defaultRegionRegistry.subscribe,
+    defaultRegionRegistry.getVersion,
+    defaultRegionRegistry.getVersion,
+  );
+  const shellNavItems = defaultRegionRegistry.getItemsForRegion(
+    "workspace.shell.nav",
+  );
+  const esmNavPluginIds = useMemo(
+    () =>
+      new Set(
+        shellNavItems.map((it) => it.namespace.replace(/^plugin:/, "")),
+      ),
+    [shellNavItems],
+  );
+  const legacyPinnedApps = useMemo(
+    () => pinnedApps.filter((app) => !esmNavPluginIds.has(app.plugin_id)),
+    [pinnedApps, esmNavPluginIds],
+  );
+
   const dedupedSidebarSlots = useMemo(() => {
     if (!uiSlots) return [];
     const pinnedSet = new Set(effectivePinnedIds);
     return uiSlots.filter(
       (item) =>
         item.slot === "workspace.sidebar.nav@1" &&
-        !pinnedSet.has(item.plugin_id),
+        !pinnedSet.has(item.plugin_id) &&
+        !esmNavPluginIds.has(item.plugin_id),
     );
-  }, [uiSlots, effectivePinnedIds]);
+  }, [uiSlots, effectivePinnedIds, esmNavPluginIds]);
 
   const activeNav = WORKSPACE_NAV_ITEMS.find((item) =>
     isNavItemActive(item, location.pathname),
@@ -1446,7 +1476,8 @@ function WorkspaceShellDefault() {
                 );
               })}
 
-              {(pinnedApps.length > 0 ||
+              {(shellNavItems.length > 0 ||
+                legacyPinnedApps.length > 0 ||
                 (isExpanded && connectedApps.length > 0) ||
                 dedupedSidebarSlots.length > 0) && (
                 <>
@@ -1590,10 +1621,28 @@ function WorkspaceShellDefault() {
                     />
                   )}
 
+                  {legacyPinnedApps.map((app) => (
+                    <NavLink
+                      key={app.plugin_id}
+                      to={`/workspace/apps/${encodeURIComponent(app.plugin_id)}`}
+                      className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                    >
+                      <PluginIcon
+                        name={getAppIconName(app)}
+                        className="h-4 w-4 shrink-0"
+                      />
+                      {isExpanded && (
+                        <span className="flex-1 truncate">
+                          {getAppLabel(app, t, i18n)}
+                        </span>
+                      )}
+                    </NavLink>
+                  ))}
                   <Region
                     name="workspace.shell.nav"
                     layout="vertical"
                     itemOrder={effectivePinnedIds}
+                    maxItemsPerNamespace={1}
                     context={{
                       sidebarMode,
                       isExpanded,
@@ -2017,7 +2066,8 @@ function WorkspaceShellDefault() {
                       </Link>
                     );
                   })}
-                  {(pinnedApps.length > 0 ||
+                  {(shellNavItems.length > 0 ||
+                    legacyPinnedApps.length > 0 ||
                     dedupedSidebarSlots.length > 0) && (
                     <div
                       data-testid="workspace-mobile-apps-section"
@@ -2028,10 +2078,28 @@ function WorkspaceShellDefault() {
                           defaultValue: "Pinned Apps",
                         })}
                       </div>
+                      {legacyPinnedApps.map((app) => (
+                        <Link
+                          key={app.plugin_id}
+                          to={`/workspace/apps/${encodeURIComponent(app.plugin_id)}`}
+                          role="menuitem"
+                          onClick={() => setMobileMenuOpen(false)}
+                          className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
+                        >
+                          <PluginIcon
+                            name={getAppIconName(app)}
+                            className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                          />
+                          <span className="truncate">
+                            {getAppLabel(app, t, i18n)}
+                          </span>
+                        </Link>
+                      ))}
                       <Region
                         name="workspace.shell.nav"
                         layout="vertical"
                         itemOrder={effectivePinnedIds}
+                        maxItemsPerNamespace={1}
                         context={{
                           sidebarMode: "expanded",
                           isExpanded: true,

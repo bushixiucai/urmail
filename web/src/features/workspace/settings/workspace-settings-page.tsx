@@ -746,6 +746,8 @@ export function WorkspaceSettingsPage() {
                       <Region
                         name="workspace.settings.tabs"
                         layout="vertical"
+                        namespaceFilter={`plugin:${activePluginId}`}
+                        maxItemsPerNamespace={1}
                         context={activePluginSettingsContext}
                       />
                     );

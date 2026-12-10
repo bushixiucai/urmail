@@ -93,12 +93,18 @@ function resolveCandidateComponent<P extends object>(
   theme: ActiveTheme | null,
 ): ComponentType<P> {
   const themeComp = theme?.templates?.[name] as ComponentType<P> | undefined;
-  const baseCandidate = themeComp ?? coreDefault;
+  const filterName = `theme.template:${name}`;
+  const hasTemplateFilter = hooks.hasFilter(filterName);
+  // Guardrail: if a theme both exports a template override and registers a
+  // template filter, prefer the filter wrapping coreDefault so core content
+  // is never accidentally wiped or double-wrapped.
+  const baseCandidate =
+    themeComp && hasTemplateFilter ? coreDefault : (themeComp ?? coreDefault);
 
   let filteredCandidate: ComponentType<P> = baseCandidate;
   try {
     filteredCandidate = hooks.applyFilters<ComponentType<P>>(
-      `theme.template:${name}`,
+      filterName,
       baseCandidate,
       { name, requiredRegions, themeId: theme?.id ?? null },
     );

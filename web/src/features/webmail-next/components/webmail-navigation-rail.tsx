@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+} from "react";
+import { defaultRegionRegistry } from "@urmail/sdk";
 import { useTranslation } from "react-i18next";
 import {
   Inbox,
@@ -241,6 +248,15 @@ export function WebmailNavigationRail({
     unifiedInboxLabelKey?: string;
   }>({ supportsUnifiedInbox: false });
 
+  useSyncExternalStore(
+    defaultRegionRegistry.subscribe,
+    defaultRegionRegistry.getVersion,
+    defaultRegionRegistry.getVersion,
+  );
+  const hasEsmTopNav =
+    defaultRegionRegistry.getItemsForRegion("workspace.mail.top.nav").length >
+    0;
+
   useEffect(() => {
     if (!mailSources || mailSources.length === 0) {
       setMailSourceMeta({ supportsUnifiedInbox: false });
@@ -471,7 +487,8 @@ export function WebmailNavigationRail({
 
         <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-3 w-full">
           <nav className="mt-4 space-y-0.5 w-full">
-            {mailSources &&
+            {!hasEsmTopNav &&
+              mailSources &&
               mailSources.length > 0 &&
               mailSourceMeta.supportsUnifiedInbox && (
                 <div className="group relative flex items-center">
@@ -504,6 +521,7 @@ export function WebmailNavigationRail({
             <Region
               name="workspace.mail.top.nav"
               layout="vertical"
+              maxItemsPerNamespace={1}
               context={{
                 activeFolder,
                 isCollapsed,

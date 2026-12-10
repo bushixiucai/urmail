@@ -15,6 +15,8 @@ export interface RegionProps<TContext = Record<string, unknown>> {
   className?: string;
   regionRegistry?: RegionRegistry;
   itemOrder?: string[];
+  namespaceFilter?: string | string[];
+  maxItemsPerNamespace?: number;
 }
 
 function RegionItemRenderer<TContext>({
@@ -37,6 +39,8 @@ export function Region<
   className,
   regionRegistry = defaultRegionRegistry,
   itemOrder,
+  namespaceFilter,
+  maxItemsPerNamespace,
 }: RegionProps<TContext>) {
   const hookRegistry = useHookRegistry();
 
@@ -62,9 +66,29 @@ export function Region<
     registeredItems,
     context,
   );
+  let guardedItems = filteredItemsRaw;
+  if (namespaceFilter !== undefined) {
+    const allowedNamespaces = new Set(
+      Array.isArray(namespaceFilter) ? namespaceFilter : [namespaceFilter],
+    );
+    guardedItems = guardedItems.filter((it) =>
+      allowedNamespaces.has(it.namespace),
+    );
+  }
+  if (maxItemsPerNamespace && maxItemsPerNamespace > 0) {
+    const counts = new Map<string, number>();
+    guardedItems = guardedItems.filter((it) => {
+      const nextCount = (counts.get(it.namespace) ?? 0) + 1;
+      if (nextCount > maxItemsPerNamespace) {
+        return false;
+      }
+      counts.set(it.namespace, nextCount);
+      return true;
+    });
+  }
   const filteredItems =
-    itemOrder && itemOrder.length > 0 && filteredItemsRaw.length > 1
-      ? [...filteredItemsRaw].sort((a, b) => {
+    itemOrder && itemOrder.length > 0 && guardedItems.length > 1
+      ? [...guardedItems].sort((a, b) => {
           const rank = (it: RegionItem<TContext>) => {
             const slug = it.namespace.replace(/^plugin:/, "");
             const idx = itemOrder.findIndex(
@@ -74,7 +98,7 @@ export function Region<
           };
           return rank(a) - rank(b);
         })
-      : filteredItemsRaw;
+      : guardedItems;
 
   // Level 4: region.override:<name> Filter (full replacement)
   const override = hookRegistry.applyFilters<ReactNode | null>(
