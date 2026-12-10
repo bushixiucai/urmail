@@ -187,6 +187,17 @@ func runPluginPack(args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("collect ui/: %w", err)
 	}
+	rawDistFiles, err := collectSubdirFiles(filepath.Join(srcDir, "dist"), false)
+	if err != nil {
+		return fmt.Errorf("collect dist/: %w", err)
+	}
+	distFiles := make(map[string][]byte, len(rawDistFiles))
+	for k, v := range rawDistFiles {
+		if strings.HasPrefix(k, "stage/") || strings.HasSuffix(k, ".urplug") {
+			continue
+		}
+		distFiles[k] = v
+	}
 	i18nFiles, err := collectSubdirFiles(filepath.Join(srcDir, "i18n"), true)
 	if err != nil {
 		return fmt.Errorf("collect i18n/: %w", err)
@@ -206,6 +217,7 @@ func runPluginPack(args []string, out io.Writer) error {
 		WasmBytes:   wasmBytes,
 		StaticFiles: staticFiles,
 		UIFiles:     uiFiles,
+		DistFiles:   distFiles,
 		I18nFiles:   i18nFiles,
 	}, privKey)
 	if err != nil {

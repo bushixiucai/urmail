@@ -252,18 +252,6 @@ func (s *pgWorkspaceExtensionsStore) ResolveActiveDomainTheme(ctx context.Contex
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
 		}
-		if themeID == "" {
-			err = s.pool.QueryRow(ctx,
-				`SELECT theme_id
-				   FROM integration.theme_assignments
-				  WHERE scope = 'domain' AND domain_id = $1
-				  LIMIT 1`,
-				domainID,
-			).Scan(&themeID)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return nil, err
-			}
-		}
 	}
 
 	if themeID == "" {
@@ -275,17 +263,6 @@ func (s *pgWorkspaceExtensionsStore) ResolveActiveDomainTheme(ctx context.Contex
 		).Scan(&themeID)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
-		}
-		if themeID == "" {
-			err = s.pool.QueryRow(ctx,
-				`SELECT theme_id
-				   FROM integration.theme_assignments
-				  WHERE scope = 'platform'
-				  LIMIT 1`,
-			).Scan(&themeID)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return nil, err
-			}
 		}
 	}
 

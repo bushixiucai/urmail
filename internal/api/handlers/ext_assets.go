@@ -252,6 +252,14 @@ func readPluginExtAssetBytes(pkgBytes []byte, relPath string) ([]byte, error) {
 	}
 	archive, err := plugin.UnpackArchive(pkgBytes)
 	if err == nil {
+		if strings.HasPrefix(relPath, "dist/") {
+			if data, ok := archive.DistFiles[strings.TrimPrefix(relPath, "dist/")]; ok {
+				return data, nil
+			}
+		}
+		if data, ok := archive.DistFiles[relPath]; ok {
+			return data, nil
+		}
 		if data, ok := archive.StaticFiles[relPath]; ok {
 			return data, nil
 		}
@@ -367,9 +375,9 @@ func (s *pgExtAssetStore) GetExtThemeAsset(ctx context.Context, themeID, version
 		        COALESCE(t.esm_authorized, false),
 		        COALESCE(pkg.signature, ''),
 		        pkg.package_bytes,
-		        EXISTS (
-		            SELECT 1 FROM integration.theme_assignments ta WHERE ta.theme_id = t.id
-		        ) AS is_active
+		        (EXISTS (
+		            SELECT 1 FROM integration.appearance_settings a WHERE a.theme_id = t.id
+		        ) OR t.status = 'running') AS is_active
 		   FROM integration.themes t
 		   JOIN integration.theme_packages pkg
 		     ON pkg.theme_id = t.id
