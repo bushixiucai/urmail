@@ -94,7 +94,45 @@ docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml bui
 docker run --rm --user 0:0 -v "$DATA_ROOT:/data" "urmail-local:${IMAGE_TAG}" \
     sh -c 'chown -R 5000:5000 /data && chown -R 70:70 /data/db/pg && chown -R 472:472 /data/grafana && chown -R 65534:65534 /data/prometheus && chown -R 0:0 /data/spool && chmod 0755 /data/config/tls /data/spool && chmod 0777 /data/spool/private && chmod 0644 /data/config/tls/cert.pem /data/config/tls/key.pem'
 
-echo "[smoke] 2/4 Starting compose stack..."
+# First-boot preparation requires empty agent state. Start only PostgreSQL
+# and migrate it before any agent or protocol services can write config.
+docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml up -d --wait pg
+docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml run --rm --no-deps -T urmaild urmailctl migrate up
+
+echo "[smoke] 2/4 Running first-boot config render and checking artifacts..."
+docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml run --rm --no-deps -T \
+    -e URMAIL_RENDERED_CONFIG=1 \
+    -e URMAIL_RENDERED_SOURCE=render \
+    -e URMAIL_RENDERED_CONFIG_DIR=/srv/urmail/config/rendered \
+    -e URMAIL_AGENT_STATE_ROOT=/srv/urmail/data-root/agent-state \
+    -e URMAIL_STORAGE_ROOT=/srv/urmail/data-root/mail \
+    -e URMAIL_MAIL_USER=vmail \
+    -e URMAIL_MAIL_GROUP=vmail \
+    urmaild urmailctl config prepare --first-boot
+
+docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml run --rm --no-deps -T urmaild sh -c '
+    for f in \
+        /srv/urmail/config/rendered/postfix/main.cf \
+        /srv/urmail/config/rendered/postfix/master.cf \
+        /srv/urmail/config/rendered/dovecot/dovecot.conf \
+        /srv/urmail/config/rendered/caddy/Caddyfile \
+        /srv/urmail/data-root/agent-state/manifest.json; do
+        if [ ! -s "$f" ]; then
+            echo "FAIL: expected rendered config artifact missing or empty: $f" >&2
+            exit 1
+        fi
+        echo "  OK: $f ($(wc -c < "$f") bytes)"
+    done
+'
+
+echo "[smoke] 2b/4 Caddy-adapting the rendered Caddyfile (QA pathfix PF-1 gate)..."
+# Adapt the exact rendered syntax before provisioned certificates exist.
+RENDERED_CADDY="$(docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml run --rm --no-deps -T urmaild cat /srv/urmail/config/rendered/caddy/Caddyfile)"
+docker run --rm -i caddy:2 sh -c 'cat > /tmp/Caddyfile && caddy adapt --config /tmp/Caddyfile --adapter caddyfile >/dev/null' <<< "$RENDERED_CADDY"
+echo "  OK: rendered Caddyfile adapts with its TLS configuration intact"
+
+
+echo "[smoke] 3/4 Starting compose stack..."
 docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml up -d
 
 echo "[smoke] Waiting for urmaild healthz (HTTP 200)..."
@@ -133,39 +171,6 @@ if [ "$imap_ready" -ne 1 ]; then
     echo "FAIL: Dovecot did not return an IMAPS greeting" >&2
     exit 1
 fi
-
-echo "[smoke] 3/4 Running first-boot config render and checking artifacts..."
-docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml exec -T \
-    -e URMAIL_RENDERED_CONFIG=1 \
-    -e URMAIL_RENDERED_SOURCE=render \
-    -e URMAIL_RENDERED_CONFIG_DIR=/srv/urmail/config/rendered \
-    -e URMAIL_AGENT_STATE_ROOT=/srv/urmail/data-root/agent-state \
-    -e URMAIL_STORAGE_ROOT=/srv/urmail/data-root/mail \
-    -e URMAIL_MAIL_USER=vmail \
-    -e URMAIL_MAIL_GROUP=vmail \
-    urmaild urmailctl config prepare --first-boot
-
-docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml exec -T urmaild sh -c '
-    for f in \
-        /srv/urmail/config/rendered/postfix/main.cf \
-        /srv/urmail/config/rendered/postfix/master.cf \
-        /srv/urmail/config/rendered/dovecot/dovecot.conf \
-        /srv/urmail/config/rendered/caddy/Caddyfile \
-        /srv/urmail/data-root/agent-state/manifest.json; do
-        if [ ! -s "$f" ]; then
-            echo "FAIL: expected rendered config artifact missing or empty: $f" >&2
-            exit 1
-        fi
-        echo "  OK: $f ($(wc -c < "$f") bytes)"
-    done
-'
-
-echo "[smoke] 3b/4 Caddy-adapting the rendered Caddyfile (QA pathfix PF-1 gate)..."
-# Adapt the exact rendered syntax before provisioned certificates exist.
-RENDERED_CADDY="$(docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml exec -T urmaild cat /srv/urmail/config/rendered/caddy/Caddyfile)"
-docker run --rm -i caddy:2 sh -c 'cat > /tmp/Caddyfile && caddy adapt --config /tmp/Caddyfile --adapter caddyfile >/dev/null' <<< "$RENDERED_CADDY"
-echo "  OK: rendered Caddyfile adapts with its TLS configuration intact"
-
 
 echo "[smoke] 4/4 Verifying container exit-code set..."
 ps_json="$(docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml ps -a --format json)"
