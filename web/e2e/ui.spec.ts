@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { createHmac } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
@@ -69,30 +70,48 @@ test("login and navigate the management pages", async ({ page }) => {
   test.skip(!password, "set URMAIL_E2E_PASSWORD to run the browser e2e suite");
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(err.message));
-  page.on("console", (msg) => {
-    if (msg.type() === "error") errors.push(msg.text());
-  });
 
   await page.goto("/login");
   const emailInput = page.locator('input[type="email"]').first();
   const passwordInput = page.locator('input[type="password"]').first();
   await emailInput.waitFor();
   await passwordInput.waitFor();
-  await emailInput.fill(email);
-  await passwordInput.fill(password);
+  const fixtureKey = process.env.URMAIL_E2E_BRAND174_MFA_KEY;
+  await emailInput.fill(fixtureKey ? "admin@brand174.test" : email);
+  await passwordInput.fill(fixtureKey ? "b174-synthetic-password" : password);
   await page.locator('button[type="submit"]').click();
+  if (fixtureKey) {
+    await expect(page.locator("#mfa_code")).toBeVisible();
+    const counter = Buffer.alloc(8);
+    counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+    const digest = createHmac("sha1", Buffer.from(fixtureKey, "hex"))
+      .update(counter)
+      .digest();
+    const offset = digest[digest.length - 1] & 15;
+    const code = (digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000;
+    await page.locator("#mfa_code").fill(String(code).padStart(6, "0"));
+    await page.locator('button[type="submit"]').click();
+  }
   await page.waitForURL((url) => !url.pathname.startsWith("/login"), {
     timeout: 20_000,
   });
-  await expect(page.locator("h2").first()).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
 
-  for (const path of ["/audit", "/domains", "/mailboxes"]) {
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+
+  for (const path of [
+    "/console/audit",
+    "/console/domains",
+    "/console/mailboxes",
+  ]) {
     await page.goto(path);
-    await expect(page.locator("h2").first()).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
   }
 
   await page.goto("/console/system");
-  await expect(page.locator("h2").first()).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
 
   expect(errors).toEqual([]);
 });

@@ -34,8 +34,8 @@ test("healthz is ok", async ({ request }) => {
   expect(body.status).toBe("ok");
 });
 
-test("unknown admin path is 404", async ({ request }) => {
-  const res = await request.get("/admin/does-not-exist");
+test("unknown system API path is 404", async ({ request }) => {
+  const res = await request.get("/api/v1/system/does-not-exist");
   expect(res.status()).toBe(404);
 });
 
@@ -66,13 +66,13 @@ test("deleted multi-tenant and platform endpoints return 404", async () => {
   }
 });
 
-test("legacy basic-auth status works", async ({ request }) => {
-  const res = await request.get("/admin/system/status", {
+test("system settings require a panel session", async ({ request }) => {
+  const res = await request.get("/api/v1/system/settings", {
     headers: {
       Authorization:
         "Basic " + Buffer.from(email + ":" + password).toString("base64"),
     },
   });
-  expect(res.status()).toBe(200);
+  expect(res.status()).toBe(401);
   expect(res.headers()["content-type"]).toContain("application/json");
 });

@@ -12,24 +12,14 @@ async function mailboxLogin(page: Page, base: string, brand?: string) {
   const url = new URL("/webmail/login", base);
   if (brand) url.searchParams.set("brand", brand);
   await page.goto(url.href);
-  await expect(page.locator("#mailbox-email")).toBeVisible({ timeout: 20000 });
-  await page.locator("#mailbox-email").fill("alice@brand174.test");
-  await page.locator("#mailbox-password").fill("slice1-mailbox-password");
+  await expect(page.locator("#email")).toBeVisible({ timeout: 20000 });
+  await page.locator("#email").fill("alice@brand174.test");
+  await page.locator("#password").fill("slice1-mailbox-password");
   await page.locator('button[type="submit"]').click();
-  await page.waitForURL(/\/webmail\/inbox/, { timeout: 20000 });
-  // token 存储面随 remember 语义可能落 sessionStorage 或 localStorage——双面等待
-  await expect
-    .poll(
-      () =>
-        page.evaluate(() =>
-          Boolean(
-            sessionStorage.getItem("urmail.mailbox-token") ||
-            localStorage.getItem("urmail.mailbox-token"),
-          ),
-        ),
-      { timeout: 10000 },
-    )
-    .toBe(true);
+  await page.waitForURL(/\/workspace(?:[/?#]|$)/, { timeout: 20000 });
+  const session = await page.request.get("/api/v1/mailbox/me");
+  expect(session.status()).toBe(200);
+  expect((await session.json()).address).toBe("alice@brand174.test");
 }
 
 test("W1 post-login webmail consumes platform brand", async ({
@@ -37,41 +27,16 @@ test("W1 post-login webmail consumes platform brand", async ({
   baseURL,
 }) => {
   await mailboxLogin(page, baseURL as string, "mail174");
-  await page.goto(new URL("/webmail?brand=mail174", baseURL as string).href);
-  await page.waitForLoadState("domcontentloaded");
-  // PM b35a7b09：探针与存储转储已移除——诊断枚举不得把会话值写进过程日志；
-  // 断言链（标题/主题/残留）与外层非零失败语义不变。
-  await expect(page.locator("#mailbox-email")).toHaveCount(0);
-  // 等待懒加载 workbench 完成挂载（列表可见）后再断言标题/主题
-  // 品牌响应到达门＋界面真实就绪（两者皆就绪才允许断言）
-  const brandResp = page.waitForResponse(
-    (r) => r.url().includes("/api/v1/branding") && r.status() === 200,
-  );
-  await expect(
-    page.locator('[data-testid="webmail-message-list"]'),
-  ).toBeVisible({ timeout: 20000 });
-  await brandResp;
-  const _tree = await page.evaluate(() => ({
-    nextList: Boolean(
-      document.querySelector('[data-testid="webmail-message-list"]'),
+  const brandedURL = new URL("/webmail?brand=mail174", baseURL as string);
+  await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url().includes("/api/v1/branding?brand=mail174") &&
+        response.status() === 200,
     ),
-    legacyRail: Boolean(
-      document.querySelector(".mailbox-app-rail, [class*='mailbox']"),
-    ),
-    flag: localStorage.getItem("urmail.webmail_version"),
-    search: location.search,
-    path: location.pathname,
-  }));
-  await expect
-    .poll(() => page.title(), { timeout: 10000 })
-    .toContain("Brand174 Mail");
-  const _brandApi = await page.evaluate(async () => {
-    const r = await fetch("/api/v1/branding?brand=mail174");
-    return { status: r.status, body: (await r.text()).slice(0, 120) };
-  });
-  // 验收断言（修复前应失败）——poll 到** settles 终值**：branding 响应到达 ≠
-  // React 状态已写界面（inboxUnseen 查询重触发 effect 的瞬间会以 brand=null 旧值
-  // 瞬态回写标题）；期望值不变、仅改为真实重试，断言强度不降。
+    page.goto(brandedURL.href),
+  ]);
+  await expect(page.getByTestId("webmail-message-list")).toBeVisible();
   await expect
     .poll(() => page.title(), { timeout: 10000 })
     .toContain("Brand174 Mail");

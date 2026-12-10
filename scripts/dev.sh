@@ -41,6 +41,11 @@ export URMAIL_POLICY_ENABLED=false
 export URMAIL_ARCHIVE_ENABLED=false
 if [ ! -f "$URMAIL_MASTER_KEY_PATH" ]; then (umask 077; openssl genrsa -traditional -out "$URMAIL_MASTER_KEY_PATH" 2048 2>/dev/null); fi
 if [ ! -f "$STATE/admin-password" ]; then (umask 077; openssl rand -hex 16 >"$STATE/admin-password"); fi
+if [ -z "${URMAIL_PRINCIPAL_SECRET:-}" ]; then
+  if [ ! -s "$STATE/principal-secret" ]; then (umask 077; openssl rand -hex 32 >"$STATE/principal-secret"); fi
+  URMAIL_PRINCIPAL_SECRET="$(cat "$STATE/principal-secret")"
+  export URMAIL_PRINCIPAL_SECRET
+fi
 go run ./cmd/urmailctl bootstrap --database-url "$URMAIL_DATABASE_URL"
 go run ./cmd/urmailctl migrate up
 URMAIL_SETUP_PASSWORD="$(cat "$STATE/admin-password")" go run ./cmd/urmailctl setup --email admin@example.test
@@ -53,7 +58,8 @@ if [ "${URMAIL_DEV_SEED_BRAND174:-0}" = "1" ]; then
   # devseed reads the target DSN from URMAIL_DATABASE_URL (already exported
   # above) — the DSN never travels through argv or logs, and the tool
   # fail-closed-validates the target itself before connecting.
-  go run ./cmd/devseed -migrations-root "$ROOT"
+  if [ ! -s "$STATE/brand174-mfa-key" ]; then (umask 077; openssl rand -hex 20 >"$STATE/brand174-mfa-key"); fi
+  URMAIL_E2E_BRAND174_MFA_KEY="$(cat "$STATE/brand174-mfa-key")" go run ./cmd/devseed
 fi
 go build -o "$STATE/urmaild" ./cmd/urmaild
 if [ ! -d web/node_modules ]; then (cd web && npm ci); fi

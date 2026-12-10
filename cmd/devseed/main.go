@@ -16,13 +16,6 @@
 //     and no query parameters besides sslmode=disable. Anything that could
 //     redirect the driver's real connection target (hostaddr/host/port/options/
 //     service/... overrides, extra hosts) is refused before dialing.
-//   - sqlite targets must be absolute paths inside a sanctioned isolation root
-//     (os.TempDir() or URMAIL_DEVSEED_SQLITE_ROOTS), resolving to a real path
-//     under that root (symlink escapes refused — resolution happens through
-//     filepath.EvalSymlinks plus an under-root re-check, never through direct
-//     Stat/Lstat on the caller-controlled path). A pre-existing database file
-//     is only accepted when it carries this tool's devseed_marker table — the
-//     marker alone never authorizes a database outside the roots.
 //
 // Idempotent: rows that already exist are left untouched (check-then-insert
 // by primary key), so repeated `make dev` runs are safe.
@@ -31,6 +24,8 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/base32"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -44,6 +39,7 @@ import (
 
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
+	"github.com/bushixiucai/urmail/internal/secrets"
 )
 
 const (
@@ -98,6 +94,37 @@ func runTarget(ctx context.Context, tgt *target) error {
 
 	if err := seedFixtures(ctx, db, true); err != nil {
 		return fmt.Errorf("seed: %w", err)
+	}
+	if key := os.Getenv("URMAIL_E2E_BRAND174_MFA_KEY"); key != "" {
+		raw, err := hex.DecodeString(key)
+		if err != nil || len(raw) != 20 {
+			return errors.New("invalid test administrator TOTP key")
+		}
+		box, err := secrets.Load(os.Getenv("URMAIL_MASTER_KEY_PATH"))
+		if err != nil {
+			return err
+		}
+		secret := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw)
+		var enabled bool
+		var stored sql.NullString
+		err = db.QueryRowContext(ctx, "SELECT mfa_enabled,mfa_secret FROM users WHERE id=200 AND email='admin@brand174.test'").Scan(&enabled, &stored)
+		if err != nil {
+			return fmt.Errorf("identify test administrator: %w", err)
+		}
+		if enabled {
+			value, err := box.DecryptString(stored.String)
+			if err != nil || value != secret {
+				return errors.New("existing test administrator enrollment differs from this fixture")
+			}
+		} else {
+			ciphertext, err := box.EncryptString(secret)
+			if err != nil {
+				return err
+			}
+			if _, err := db.ExecContext(ctx, "UPDATE users SET mfa_enabled=true,mfa_secret=$1 WHERE id=200 AND email='admin@brand174.test' AND NOT mfa_enabled", ciphertext); err != nil {
+				return fmt.Errorf("enroll test administrator: %w", err)
+			}
+		}
 	}
 	fmt.Println("DEVSEED-OK", tgt.endpoint)
 	return nil
@@ -190,12 +217,12 @@ func seedFixtures(ctx context.Context, db *sql.DB, isPG bool) error {
 		{
 			name:   "brand 40 console174",
 			check:  "SELECT count(*) FROM brands WHERE id=40",
-			insert: "INSERT INTO brands(id,slug,name,theme,logo_url,favicon_url,primary_color,status) VALUES(40,'console174','Brand174 Console','{\"primary\":\"#0af\"}','https://cdn.test/console174.png',NULL,'#0af','active')",
+			insert: "INSERT INTO brands(id,slug,name,theme,logo_url,favicon_url,primary_color,status) VALUES(40,'console174','Brand174 Console','{\"primary\":\"#0af\"}',NULL,NULL,'#0af','active')",
 		},
 		{
 			name:   "brand 41 mail174",
 			check:  "SELECT count(*) FROM brands WHERE id=41",
-			insert: "INSERT INTO brands(id,slug,name,theme,logo_url,favicon_url,primary_color,status) VALUES(41,'mail174','Brand174 Mail','{\"primary\":\"#f70\"}','https://cdn.test/mail174.png',NULL,'#f70','active')",
+			insert: "INSERT INTO brands(id,slug,name,theme,logo_url,favicon_url,primary_color,status) VALUES(41,'mail174','Brand174 Mail','{\"primary\":\"#f70\"}',NULL,NULL,'#f70','active')",
 		},
 		{
 			// The product setup path (cmd/urmailctl setup) upserts
@@ -218,6 +245,11 @@ func seedFixtures(ctx context.Context, db *sql.DB, isPG bool) error {
 			name:   "brand default display name",
 			check:  "SELECT count(*) FROM brands WHERE slug='default' AND name='Default174 Brand'",
 			insert: "UPDATE brands SET name='Default174 Brand' WHERE slug='default'",
+		},
+		{
+			name:   "remove retired fixture logo URLs",
+			check:  "SELECT CASE WHEN EXISTS(SELECT 1 FROM brands WHERE (id,slug,logo_url) IN ((40,'console174','https://cdn.test/console174.png'),(41,'mail174','https://cdn.test/mail174.png'))) THEN 0 ELSE 1 END",
+			insert: "UPDATE brands SET logo_url=NULL WHERE (id,slug,logo_url) IN ((40,'console174','https://cdn.test/console174.png'),(41,'mail174','https://cdn.test/mail174.png'))",
 		},
 		{
 			name:   "brand host mail.brand174.test",
@@ -253,6 +285,16 @@ func seedFixtures(ctx context.Context, db *sql.DB, isPG bool) error {
 			name:   "tenant 50",
 			check:  "SELECT count(*) FROM tenants WHERE id=50",
 			insert: "INSERT INTO tenants(id,brand_id,name,slug,status) VALUES(50,40,'Brand174Tenant','brand174-tenant','active')",
+		},
+		{
+			name:   "test administrator access profile",
+			check:  "SELECT count(*) FROM identity.admin_profiles WHERE user_id=200",
+			insert: "INSERT INTO identity.admin_profiles(user_id,role_preset,is_super_admin) SELECT id,'super_admin',true FROM users WHERE id=200 AND email='admin@brand174.test'",
+		},
+		{
+			name:   "test administrator tenant membership",
+			check:  "SELECT count(*) FROM user_tenant_roles WHERE user_id=200 AND tenant_id=50",
+			insert: "INSERT INTO user_tenant_roles(user_id,tenant_id,role) SELECT id,50,'owner' FROM users WHERE id=200 AND email='admin@brand174.test'",
 		},
 		{
 			name:   "domain 45",

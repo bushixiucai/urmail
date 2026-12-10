@@ -509,6 +509,8 @@ jobs:
         run: |
           export URMAIL_ACCEPTANCE_EMAIL=admin@example.test
           export URMAIL_ACCEPTANCE_PASSWORD="$(cat tmp/dev/admin-password)"
+          URMAIL_E2E_BRAND174_MFA_KEY="$(cat tmp/dev/brand174-mfa-key)"
+          export URMAIL_E2E_BRAND174_MFA_KEY
           cd web
           URMAIL_E2E_BASE_URL=http://127.0.0.1:5173 URMAIL_E2E_EMAIL="$URMAIL_ACCEPTANCE_EMAIL" URMAIL_E2E_PASSWORD="$URMAIL_ACCEPTANCE_PASSWORD" npx playwright test
           npm run lint
