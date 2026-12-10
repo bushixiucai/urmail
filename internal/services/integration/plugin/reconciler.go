@@ -324,6 +324,7 @@ func (s *Service) restorePluginWithCore(ctx context.Context, pluginID string, ap
 		ApprovedHosts:             effHosts,
 		ApprovedHostCapabilities:  effHostCaps,
 		ApprovedHooks:             slices.Clone(p.Manifest.Hooks),
+		ApprovedBackendHooks:      slices.Clone(p.Manifest.BackendHooks),
 		UpdateApprovedPermissions: true,
 		SyncSubscriptionsAndHooks: true,
 	})

@@ -17,6 +17,7 @@ export interface RegionProps<TContext = Record<string, unknown>> {
   itemOrder?: string[];
   namespaceFilter?: string | string[];
   maxItemsPerNamespace?: number;
+  allowOverride?: boolean;
 }
 
 function RegionItemRenderer<TContext>({
@@ -41,6 +42,7 @@ export function Region<
   itemOrder,
   namespaceFilter,
   maxItemsPerNamespace,
+  allowOverride = true,
 }: RegionProps<TContext>) {
   const hookRegistry = useHookRegistry();
 
@@ -66,7 +68,18 @@ export function Region<
     registeredItems,
     context,
   );
-  let guardedItems = filteredItemsRaw;
+  let guardedItems: RegionItem<TContext>[] = Array.isArray(filteredItemsRaw)
+    ? filteredItemsRaw.filter(
+        (it): it is RegionItem<TContext> =>
+          Boolean(it) &&
+          typeof it === "object" &&
+          typeof it.id === "string" &&
+          it.id.length > 0 &&
+          typeof it.namespace === "string" &&
+          it.namespace.length > 0 &&
+          typeof it.render === "function",
+      )
+    : registeredItems;
   if (namespaceFilter !== undefined) {
     const allowedNamespaces = new Set(
       Array.isArray(namespaceFilter) ? namespaceFilter : [namespaceFilter],
@@ -101,11 +114,13 @@ export function Region<
       : guardedItems;
 
   // Level 4: region.override:<name> Filter (full replacement)
-  const override = hookRegistry.applyFilters<ReactNode | null>(
-    `region.override:${name}`,
-    null,
-    { context, items: filteredItems, fallback },
-  );
+  const override = allowOverride
+    ? hookRegistry.applyFilters<ReactNode | null>(
+        `region.override:${name}`,
+        null,
+        { context, items: filteredItems, fallback },
+      )
+    : null;
 
   if (override !== null && override !== undefined) {
     return (

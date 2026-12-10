@@ -37,17 +37,23 @@ const (
 	StatusDegraded             = "degraded"
 	StatusStopped              = "stopped"
 	StatusDisabledIncompatible = "disabled_incompatible"
+	StatusDisabledCrashLoop    = "disabled_crashloop"
 
 	defaultMemoryMaxMB  = 64
 	maxMemoryMaxMB      = 256
+	maxVarBytes         = 2 << 20 // 2 MiB
 	defaultCallTimeout  = 5 * time.Second
+	maxCallTimeout      = 60 * time.Second
 	defaultTickTimeout  = 30 * time.Second
 	maxTickTimeout      = 60 * time.Second
 	defaultMaxInstances = 4
 	maxAllowedInstances = 64
+	maxCallOutputBytes  = 8 << 20 // 8 MiB
 
-	defaultDegradeThreshold = 5
-	maxExtractTotalBytes    = 64 << 20 // 64 MiB
+	defaultDegradeThreshold   = 5
+	crashLoopDisableThreshold = 3
+	crashLoopWindow           = 15 * time.Minute
+	maxExtractTotalBytes      = 64 << 20 // 64 MiB
 )
 
 // Sentinel errors returned by the pluginhost runtime.
@@ -339,6 +345,7 @@ type StatusChangeCallback func(pluginID, status, lastError string)
 // ApprovedHookSpec describes an enabled, admin-approved hook binding for a plugin.
 type ApprovedHookSpec struct {
 	Stage            string `json:"stage"`
+	Kind             string `json:"kind,omitempty"`
 	Priority         int    `json:"priority"`
 	TimeoutMS        int    `json:"timeout_ms"`
 	FailPolicy       string `json:"fail_policy"`
@@ -411,6 +418,8 @@ type PluginRuntime struct {
 	status              string
 	lastError           string
 	consecutiveFailures int
+	degradedAt          time.Time
+	degradedFailures    int
 	backoffUntil        time.Time
 	onStatusChange      StatusChangeCallback
 	logger              *slog.Logger
@@ -465,6 +474,9 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 	callTimeout := defaultCallTimeout
 	if contents.Manifest.Wasm.CallTimeoutMS > 0 {
 		callTimeout = time.Duration(contents.Manifest.Wasm.CallTimeoutMS) * time.Millisecond
+		if callTimeout > maxCallTimeout {
+			callTimeout = maxCallTimeout
+		}
 	}
 	tickTimeout := defaultTickTimeout
 	if contents.Manifest.Wasm.TickTimeoutMS > 0 {
@@ -533,7 +545,8 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 			},
 		},
 		Memory: &extism.ManifestMemory{
-			MaxPages: maxPages,
+			MaxPages:    maxPages,
+			MaxVarBytes: maxVarBytes,
 		},
 	}
 
@@ -559,7 +572,9 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 		}
 	}
 	if needOnHook || needOnFilter || needOnHookAction {
-		probeInst, probeErr := compiled.Instance(ctx, extism.PluginInstanceConfig{})
+		probeCtx, probeCancel := context.WithTimeout(ctx, 5*time.Second)
+		probeInst, probeErr := compiled.Instance(probeCtx, extism.PluginInstanceConfig{})
+		probeCancel()
 		if probeErr != nil {
 			_ = compiled.Close(context.Background())
 			return nil, fmt.Errorf("pluginhost: instantiate %s for hook probe: %w", spec.PluginID, probeErr)
@@ -701,23 +716,27 @@ func (r *PluginRuntime) Call(ctx context.Context, fnName string, input []byte, t
 	if timeout <= 0 {
 		timeout = r.callTimeout
 	}
+	if timeout > maxCallTimeout {
+		timeout = maxCallTimeout
+	}
+
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 
 	select {
 	case r.sem <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	case <-callCtx.Done():
+		return nil, callCtx.Err()
 	}
 	defer func() { <-r.sem }()
 
-	inst, err := r.acquireInstance(ctx)
+	inst, err := r.acquireInstance(callCtx)
 	if err != nil {
 		return nil, err
 	}
 
 	// Ensure per-call context timeout drives cancellation via wazero WithCloseOnContextDone.
 	inst.Timeout = 0
-	callCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 
 	// Sentinel errors returned by the pluginhost runtime.
 	var (
@@ -736,6 +755,11 @@ func (r *PluginRuntime) Call(ctx context.Context, fnName string, input []byte, t
 		}
 		_, out, callErr = inst.CallWithContext(callCtx, fnName, input)
 	}()
+
+	if callErr == nil && len(out) > maxCallOutputBytes {
+		callErr = fmt.Errorf("wasm output exceeds max %d bytes", maxCallOutputBytes)
+		out = nil
+	}
 
 	if callErr != nil || callCtx.Err() != nil {
 		// Never return a tainted/timed-out/trapped instance to the pool.
@@ -843,9 +867,22 @@ func (r *PluginRuntime) recordFailure(err error) {
 	backoff := min(time.Second<<shift, 60*time.Second)
 	r.backoffUntil = time.Now().Add(backoff)
 
+	now := time.Now()
 	prevStatus := r.status
-	if r.consecutiveFailures >= defaultDegradeThreshold {
+	if r.status == StatusDegraded {
+		if r.degradedAt.IsZero() || now.Sub(r.degradedAt) > crashLoopWindow {
+			r.degradedAt = now
+			r.degradedFailures = 1
+		} else {
+			r.degradedFailures++
+		}
+		if r.degradedFailures >= crashLoopDisableThreshold {
+			r.status = StatusDisabledCrashLoop
+		}
+	} else if r.consecutiveFailures >= defaultDegradeThreshold && r.status != StatusDisabledCrashLoop {
 		r.status = StatusDegraded
+		r.degradedAt = now
+		r.degradedFailures = 0
 	}
 	newStatus := r.status
 	cb := r.onStatusChange
@@ -870,6 +907,8 @@ func (r *PluginRuntime) recordSuccess() {
 	}
 	prevStatus := r.status
 	r.consecutiveFailures = 0
+	r.degradedAt = time.Time{}
+	r.degradedFailures = 0
 	r.lastError = ""
 	r.backoffUntil = time.Time{}
 	r.status = StatusRunning
@@ -879,6 +918,30 @@ func (r *PluginRuntime) recordSuccess() {
 	if cb != nil && prevStatus != StatusRunning {
 		cb(r.spec.PluginID, StatusRunning, "")
 	}
+}
+
+// IsInBackoff reports whether the runtime is currently in crash-loop backoff or disabled.
+func (r *PluginRuntime) IsInBackoff() bool {
+	if r == nil || r.closed.Load() {
+		return true
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.status == StatusDisabledCrashLoop || r.status == StatusDisabledIncompatible || r.status == StatusStopped {
+		return true
+	}
+	return !r.backoffUntil.IsZero() && time.Now().Before(r.backoffUntil)
+}
+
+// MaxInstances returns the configured maximum concurrent WASM instances for this runtime.
+func (r *PluginRuntime) MaxInstances() int {
+	if r == nil {
+		return defaultMaxInstances
+	}
+	if n := cap(r.sem); n > 0 {
+		return n
+	}
+	return defaultMaxInstances
 }
 
 // HostManager manages all active PluginRuntime instances in urmail-plugin-host.
@@ -1207,7 +1270,7 @@ func (m *HostManager) MatchRoute(reqPath string) (RouteMatch, bool) {
 			if prefix == "" {
 				continue
 			}
-			if matchPathPrefix(reqPath, prefix) && len(prefix) > bestLen {
+			if matchPathPrefix(reqPath, prefix) && (!found || len(prefix) > bestLen || (len(prefix) == bestLen && id < best.PluginID)) {
 				bestLen = len(prefix)
 				best = RouteMatch{
 					PluginID: id,

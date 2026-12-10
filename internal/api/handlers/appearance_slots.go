@@ -110,27 +110,39 @@ func (h *AppearanceSlotsHandler) GetSlots(c *gin.Context) {
 	}
 
 	var supportedSlots []string
+	var declaredRegions []theme.ThemeRegionManifest
 	if tStore := h.themeStore(); tStore != nil {
 		tRec, err := tStore.GetTheme(ctx, activeThemeID)
 		switch {
 		case err == nil:
 			supportedSlots = slices.Clone(tRec.Manifest.SupportedUISlots)
-		case errors.Is(err, theme.ErrThemeNotFound) && activeThemeID == theme.BuiltinVellumID:
+			declaredRegions = slices.Clone(tRec.Manifest.Regions)
+		case errors.Is(err, theme.ErrThemeNotFound) && theme.IsBuiltinThemeID(activeThemeID):
 			supportedSlots = slices.Clone(theme.BuiltinVellumManifest().SupportedUISlots)
 		case !errors.Is(err, theme.ErrThemeNotFound):
 			authError(c, http.StatusInternalServerError, "DB_ERROR")
 			return
 		}
-	} else if activeThemeID == theme.BuiltinVellumID {
+	} else if theme.IsBuiltinThemeID(activeThemeID) {
 		supportedSlots = slices.Clone(theme.BuiltinVellumManifest().SupportedUISlots)
 	}
 	if supportedSlots == nil {
 		supportedSlots = []string{}
 	}
+	if declaredRegions == nil {
+		declaredRegions = []theme.ThemeRegionManifest{}
+	}
 
 	slotsMap := make(map[string][]AppearanceSlotPluginEntry, len(supportedSlots))
 	for _, slot := range supportedSlots {
 		slotsMap[slot] = []AppearanceSlotPluginEntry{}
+	}
+	for _, reg := range declaredRegions {
+		if reg.ID != "" {
+			if _, ok := slotsMap[reg.ID]; !ok {
+				slotsMap[reg.ID] = []AppearanceSlotPluginEntry{}
+			}
+		}
 	}
 
 	if pStore := h.pluginStore(); pStore != nil {
@@ -154,11 +166,12 @@ func (h *AppearanceSlotsHandler) GetSlots(c *gin.Context) {
 				pluginName = rec.ID
 			}
 			for _, uiSlot := range rec.Manifest.UISlots {
-				entries, supported := slotsMap[uiSlot.Slot]
-				if !supported {
-					continue
+				if len(slotsMap) > 0 {
+					if _, supported := slotsMap[uiSlot.Slot]; !supported {
+						continue
+					}
 				}
-				slotsMap[uiSlot.Slot] = append(entries, AppearanceSlotPluginEntry{
+				slotsMap[uiSlot.Slot] = append(slotsMap[uiSlot.Slot], AppearanceSlotPluginEntry{
 					PluginID:   rec.ID,
 					PluginName: pluginName,
 					Version:    rec.Version,
@@ -178,6 +191,7 @@ func (h *AppearanceSlotsHandler) GetSlots(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"theme_id":           activeThemeID,
 		"supported_ui_slots": supportedSlots,
+		"regions":            declaredRegions,
 		"slots":              slotsMap,
 	})
 }

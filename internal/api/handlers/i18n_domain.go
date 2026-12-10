@@ -222,27 +222,44 @@ func (h *I18nDomainHandler) GetThemeI18n(c *gin.Context) {
 	if activeVer == "" {
 		activeVer = strings.TrimSpace(rec.Manifest.Version)
 	}
-	pkg, err := tStore.GetThemePackage(ctx, rec.ID, activeVer)
-	if err != nil {
-		if errors.Is(err, theme.ErrPackageNotFound) || errors.Is(err, theme.ErrThemeNotFound) {
-			authError(c, http.StatusNotFound, "THEME_NOT_FOUND")
+	tSvc := theme.NewService(tStore)
+	var (
+		rawJSON []byte
+		found   bool
+	)
+	for _, candidate := range []string{locale + ".json", strings.ToLower(locale) + ".json"} {
+		if b, ok, lErr := tSvc.LoadThemeI18nFile(ctx, rec.ID, activeVer, candidate); lErr == nil && ok {
+			rawJSON, found = b, true
+			break
+		}
+	}
+	if !found && locale != "en" {
+		if b, ok, lErr := tSvc.LoadThemeI18nFile(ctx, rec.ID, activeVer, "en.json"); lErr == nil && ok {
+			rawJSON, found = b, true
+			c.Header("X-Urmail-I18n-Fallback", "en")
+		}
+	}
+	if !found {
+		pkg, err := tStore.GetThemePackage(ctx, rec.ID, activeVer)
+		if err != nil {
+			if errors.Is(err, theme.ErrPackageNotFound) || errors.Is(err, theme.ErrThemeNotFound) {
+				authError(c, http.StatusNotFound, "THEME_NOT_FOUND")
+				return
+			}
+			authError(c, http.StatusServiceUnavailable, "THEME_STORE_UNAVAILABLE")
 			return
 		}
-		authError(c, http.StatusServiceUnavailable, "THEME_STORE_UNAVAILABLE")
-		return
-	}
-
-	archive, err := theme.UnpackThemeArchive(pkg.PackageBytes)
-	if err != nil {
-		authError(c, http.StatusInternalServerError, "THEME_PACKAGE_INVALID")
-		return
-	}
-
-	rawJSON, found := lookupPluginI18nFile(archive.I18nFiles, locale)
-	if !found {
-		rawJSON, found = lookupPluginI18nFile(archive.I18nFiles, "en")
-		if found {
-			c.Header("X-Urmail-I18n-Fallback", "en")
+		archive, err := theme.UnpackThemeArchive(pkg.PackageBytes)
+		if err != nil {
+			authError(c, http.StatusInternalServerError, "THEME_PACKAGE_INVALID")
+			return
+		}
+		rawJSON, found = lookupPluginI18nFile(archive.I18nFiles, locale)
+		if !found {
+			rawJSON, found = lookupPluginI18nFile(archive.I18nFiles, "en")
+			if found {
+				c.Header("X-Urmail-I18n-Fallback", "en")
+			}
 		}
 	}
 	if !found || len(rawJSON) == 0 {

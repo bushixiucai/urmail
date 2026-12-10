@@ -130,11 +130,27 @@ function readCookieValue(name: string): string | null {
   return null;
 }
 
+function assertSameOriginApiPath(path: string): string {
+  const trimmed = String(path ?? "").trim();
+  if (!trimmed || trimmed.startsWith("//") || trimmed.includes("\\")) {
+    throw new Error(`Disallowed extension API URL: ${path}`);
+  }
+  const resolved = new URL(trimmed, window.location.origin);
+  if (
+    resolved.origin !== window.location.origin ||
+    !resolved.pathname.startsWith("/api/")
+  ) {
+    throw new Error(`Disallowed extension API URL: ${path}`);
+  }
+  return `${resolved.pathname}${resolved.search}`;
+}
+
 function createDefaultApiClient(): ExtensionApiClient {
   const request = async <T = unknown>(
     path: string,
     init?: RequestInit,
   ): Promise<T> => {
+    const safePath = assertSameOriginApiPath(path);
     const method = (init?.method ?? "GET").toUpperCase();
     const headers = new Headers(init?.headers);
     if (
@@ -149,13 +165,13 @@ function createDefaultApiClient(): ExtensionApiClient {
         headers.set("X-CSRF-Token", csrf);
       }
     }
-    const response = await globalThis.fetch(path, {
+    const response = await globalThis.fetch(safePath, {
       credentials: "same-origin",
       ...init,
       headers,
     });
     if (!response.ok) {
-      throw new Error(`Request failed (${response.status}): ${path}`);
+      throw new Error(`Request failed (${response.status}): ${safePath}`);
     }
     return (await response.json()) as T;
   };
@@ -223,7 +239,7 @@ function createScopedRegions(
     register: (regionName, item) =>
       registry.registerRegionItem(regionName, {
         ...item,
-        namespace: item.namespace ?? namespace,
+        namespace,
       } as unknown as RegionItem<Record<string, unknown>>),
     removeAll: () => registry.removeItemsByNamespace(namespace),
   };

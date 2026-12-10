@@ -44,7 +44,7 @@ func NewHTTPPluginHookInvoker(baseURL, secret string) PluginHookInvoker {
 	return &HTTPPluginHookInvoker{
 		PluginHostBaseURL: trimmed,
 		InternalSecret:    strings.TrimSpace(secret),
-		HTTPClient:        &http.Client{Timeout: 2500 * time.Millisecond},
+		HTTPClient:        &http.Client{Timeout: 3500 * time.Millisecond},
 	}
 }
 
@@ -52,7 +52,7 @@ func (c *HTTPPluginHookInvoker) httpClient() *http.Client {
 	if c != nil && c.HTTPClient != nil {
 		return c.HTTPClient
 	}
-	return &http.Client{Timeout: 2500 * time.Millisecond}
+	return &http.Client{Timeout: 3500 * time.Millisecond}
 }
 
 // InvokeHook sends POST <baseURL>/_internal/hooks/{stage} with internal secret headers.
@@ -182,10 +182,15 @@ func applyComposeHookHeaders(out *webmail.Outgoing, addHeaders, setHeaders [][2]
 		if k == "" || strings.ContainsAny(k, ":\x00") {
 			return ""
 		}
-		switch strings.ToLower(k) {
-		case "date", "from", "to", "cc", "bcc", "subject", "message-id",
+		lower := strings.ToLower(k)
+		if strings.HasPrefix(lower, "arc-") || strings.HasPrefix(lower, "x-urmail-") {
+			return ""
+		}
+		switch lower {
+		case "date", "from", "sender", "to", "cc", "bcc", "subject", "message-id",
 			"in-reply-to", "references", "mime-version", "content-type",
-			"content-transfer-encoding", "reply-to":
+			"content-transfer-encoding", "reply-to", "return-path",
+			"dkim-signature", "authentication-results", "received":
 			return ""
 		}
 		return k

@@ -13,7 +13,7 @@ export function SkeletonBlock({
   return (
     <div
       aria-hidden="true"
-      className={`vellum-skeleton-block ${className}`}
+      className={`um-skeleton-block ${className}`}
       style={style}
     />
   );
@@ -49,11 +49,11 @@ export function MailListSkeleton({
   testId?: string;
 }) {
   return (
-    <div data-testid={testId} aria-busy="true" className="vellum-skeleton-fade">
+    <div data-testid={testId} aria-busy="true" className="um-skeleton-fade">
       {Array.from({ length: rows }, (_, index) => (
         <div
           key={index}
-          className="vellum-skeleton-fade"
+          className="um-skeleton-fade"
           style={{ animationDelay: `${index * 20}ms` }}
         >
           <div
@@ -91,7 +91,7 @@ export function ReadingSkeleton({
       data-testid={testId}
       aria-busy="true"
       aria-label={label}
-      className="vellum-skeleton-fade space-y-3"
+      className="um-skeleton-fade space-y-3"
     >
       <SkeletonBlock className="h-4 w-2/3" />
       <SkeletonBlock className="h-3 w-1/3" />

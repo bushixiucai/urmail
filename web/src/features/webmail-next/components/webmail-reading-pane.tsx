@@ -392,7 +392,7 @@ function SanitizedHtmlFrame({
       <div
         data-testid="mail-html-skeleton"
         aria-busy="true"
-        className="vellum-skeleton-fade space-y-3"
+        className="um-skeleton-fade space-y-3"
       >
         <SkeletonBlock className="h-3 w-2/3" />
         <SkeletonBlock className="h-3 w-1/2" />
@@ -1671,7 +1671,7 @@ export function WebmailReadingPane({
                         >
                           <span className="flex items-center gap-2 min-w-0">
                             <span
-                              className={`w-2 h-2 rounded-full shrink-0 vellum-label-dot-${lbl.color_idx % 8}`}
+                              className={`w-2 h-2 rounded-full shrink-0 um-label-dot-${lbl.color_idx % 8}`}
                             />
                             <span className="truncate">{lbl.name}</span>
                           </span>
@@ -1920,7 +1920,7 @@ export function WebmailReadingPane({
                   .map((lbl) => (
                     <span
                       key={lbl.id}
-                      className={`px-2 py-0.5 rounded-full text-xs font-medium vellum-label-chip-${lbl.color_idx % 8}`}
+                      className={`px-2 py-0.5 rounded-full text-xs font-medium um-label-chip-${lbl.color_idx % 8}`}
                     >
                       {lbl.name}
                     </span>

@@ -1,4 +1,4 @@
-import "@/features/webmail-next/theme-vellum.css";
+import "@/features/webmail-next/theme-default.css";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { usePublicBrand } from "@/components/brand/public-brand";
@@ -93,7 +93,7 @@ export function ClientGuidesPage() {
   const mailboxActive = hasMailboxSession();
 
   return (
-    <div className="vellum-shell bg-background text-foreground">
+    <div className="um-shell bg-background text-foreground">
       <Card>
         <CardHeader>
           <CardTitle>{t("page.guides.title")}</CardTitle>

@@ -106,11 +106,8 @@ interface ActionResultState {
 
 interface PluginStatusLinkItem {
   id?: string | number;
-  chat_id?: string | number;
-  telegram_chat_id?: string | number;
-  external_chat_id?: string | number;
+  external_subject?: string;
   username?: string;
-  telegram_username?: string;
   external_username?: string;
   label?: string;
   name?: string;
@@ -1022,29 +1019,15 @@ export function PluginSchemaSettings({
             <CardContent className="space-y-2 pt-0">
               <ul className="divide-y divide-border rounded-md border border-border">
                 {statusLinks.map((link, idx) => {
-                  const rawId =
-                    link.id ??
-                    link.telegram_chat_id ??
-                    link.chat_id ??
-                    link.external_chat_id;
+                  const rawId = link.id ?? link.external_subject;
                   const linkId =
                     rawId !== undefined && rawId !== null ? String(rawId) : "";
-                  const rawUsername =
-                    link.telegram_username ??
-                    link.username ??
-                    link.external_username;
+                  const rawUsername = link.username ?? link.external_username;
                   const username =
                     typeof rawUsername === "string" && rawUsername.trim()
                       ? `@${rawUsername.trim().replace(/^@/, "")}`
                       : "";
-                  const rawChatId =
-                    link.telegram_chat_id ??
-                    link.chat_id ??
-                    link.external_chat_id;
-                  const chatId =
-                    rawChatId !== undefined && rawChatId !== null
-                      ? String(rawChatId)
-                      : "";
+                  const chatId = link.external_subject ?? "";
                   const displayLabel =
                     username ||
                     (typeof link.label === "string" && link.label.trim()) ||

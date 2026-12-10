@@ -69,30 +69,22 @@ func TestBuiltinVellumManifestWorkspaceSlots(t *testing.T) {
 	if m.Compatibility == nil || m.Compatibility.WebmailAPI != "^1.1.0" {
 		t.Fatalf("expected WebmailAPI ^1.1.0, got %+v", m.Compatibility)
 	}
-	for _, slot := range []string{
-		"workspace.app@1",
-		"workspace.sidebar.nav@1",
-		"workspace.mail.message.toolbar@1",
-		"workspace.mail.message.banner@1",
-		"workspace.mail.compose.toolbar@1",
-		"workspace.settings.nav@1",
-		"console.plugin.settings@1",
-		"console.menu@1",
-		"workspace.home.widget@1",
-		"workspace.command.action@1",
-		"workspace.mail.reading.sidebar@1",
-		"workspace.calendar.event.toolbar@1",
-		"workspace.contacts.detail.panel@1",
-		"workspace.tasks.item.action@1",
-		"workspace.notes.editor.toolbar@1",
-		"webmail.sidebar.nav@1",
-		"webmail.message.toolbar@1",
-		"webmail.message.banner@1",
-		"webmail.compose.toolbar@1",
-		"webmail.settings.nav@1",
+	if len(m.SupportedUISlots) != 0 {
+		t.Fatalf("expected SupportedUISlots to be empty, got %v", m.SupportedUISlots)
+	}
+	regionIDs := make([]string, 0, len(m.Regions))
+	for _, r := range m.Regions {
+		regionIDs = append(regionIDs, r.ID)
+	}
+	for _, region := range []string{
+		"workspace.shell.nav",
+		"workspace.home.widgets",
+		"workspace.mail.reading.sidebar",
+		"workspace.mail.message.banner",
+		"workspace.mail.compose.toolbar",
 	} {
-		if !slices.Contains(m.SupportedUISlots, slot) {
-			t.Fatalf("BuiltinVellumManifest missing slot %q", slot)
+		if !slices.Contains(regionIDs, region) {
+			t.Fatalf("BuiltinVellumManifest missing region %q", region)
 		}
 	}
 }
@@ -115,8 +107,8 @@ func TestValidateSkinDistFileSVGSecurity(t *testing.T) {
 	}
 
 	safeSVG := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>`
-	if err := validateSkinDistFile("icon.svg", []byte(safeSVG)); err != nil {
-		t.Fatalf("expected clean SVG to pass, got %v", err)
+	if err := validateSkinDistFile("icon.svg", []byte(safeSVG)); !errors.Is(err, ErrSkinScriptForbidden) {
+		t.Fatalf("expected .svg to be rejected per R-01, got %v", err)
 	}
 }
 

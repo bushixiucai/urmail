@@ -368,12 +368,14 @@ func (s *pgExtAssetStore) GetExtPluginAsset(ctx context.Context, pluginID, versi
 func (s *pgExtAssetStore) GetExtThemeAsset(ctx context.Context, themeID, version string) (ExtThemeAssetInfo, error) {
 	var info ExtThemeAssetInfo
 	var sig string
+	var signatureVerified bool
 	err := s.pool.QueryRow(ctx,
 		`SELECT t.id,
 		        t.active_version,
 		        COALESCE(t.status, ''),
 		        COALESCE(t.esm_authorized, false),
 		        COALESCE(pkg.signature, ''),
+		        COALESCE(pkg.signature_verified, false),
 		        pkg.package_bytes,
 		        (EXISTS (
 		            SELECT 1 FROM integration.appearance_settings a WHERE a.theme_id = t.id
@@ -384,13 +386,13 @@ func (s *pgExtAssetStore) GetExtThemeAsset(ctx context.Context, themeID, version
 		    AND pkg.version = $2
 		  WHERE t.id = $1`,
 		themeID, version,
-	).Scan(&info.ID, &info.Version, &info.Status, &info.ESMAuthorized, &sig, &info.PackageBytes, &info.Active)
+	).Scan(&info.ID, &info.Version, &info.Status, &info.ESMAuthorized, &sig, &signatureVerified, &info.PackageBytes, &info.Active)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ExtThemeAssetInfo{}, theme.ErrThemeNotFound
 	}
 	if err != nil {
 		return ExtThemeAssetInfo{}, err
 	}
-	info.SignatureVerified = strings.TrimSpace(sig) != ""
+	info.SignatureVerified = signatureVerified && strings.TrimSpace(sig) != ""
 	return info, nil
 }

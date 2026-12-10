@@ -153,7 +153,7 @@ func TestLifecycleHooksLoadUnloadAndServerEndpoint(t *testing.T) {
 	srv := NewServer(m, ServerConfig{InternalSecret: []byte("top-secret")})
 
 	// 1. Unauthorized without secret
-	req := httptest.NewRequest(http.MethodPost, "/_internal/lifecycle/lifecycle-plug/on_uninstall", strings.NewReader(`{"purge_data":true}`))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/_internal/lifecycle/lifecycle-plug/on_uninstall", strings.NewReader(`{"purge_data":true}`))
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
@@ -161,7 +161,7 @@ func TestLifecycleHooksLoadUnloadAndServerEndpoint(t *testing.T) {
 	}
 
 	// 2. Unsupported event -> 400
-	req = httptest.NewRequest(http.MethodPost, "/_internal/lifecycle/lifecycle-plug/bogus", nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/_internal/lifecycle/lifecycle-plug/bogus", nil)
 	req.Header.Set("X-Internal-Secret", "top-secret")
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
@@ -170,7 +170,7 @@ func TestLifecycleHooksLoadUnloadAndServerEndpoint(t *testing.T) {
 	}
 
 	// 3. Unknown plugin -> 404
-	req = httptest.NewRequest(http.MethodPost, "/_internal/lifecycle/missing-plug/on_uninstall", nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/_internal/lifecycle/missing-plug/on_uninstall", nil)
 	req.Header.Set("X-Internal-Secret", "top-secret")
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
@@ -179,7 +179,7 @@ func TestLifecycleHooksLoadUnloadAndServerEndpoint(t *testing.T) {
 	}
 
 	// 4. Rejected on_uninstall (purge_data=false) -> 502
-	req = httptest.NewRequest(http.MethodPost, "/_internal/lifecycle/lifecycle-plug/on_uninstall", bytes.NewBufferString(`{"purge_data":false}`))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/_internal/lifecycle/lifecycle-plug/on_uninstall", bytes.NewBufferString(`{"purge_data":false}`))
 	req.Header.Set("X-Internal-Secret", "top-secret")
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
@@ -188,7 +188,7 @@ func TestLifecycleHooksLoadUnloadAndServerEndpoint(t *testing.T) {
 	}
 
 	// 5. Accepted on_uninstall (purge_data=true) -> 200
-	req = httptest.NewRequest(http.MethodPost, "/_internal/lifecycle/lifecycle-plug/uninstall", bytes.NewBufferString(`{"purge_data":true}`))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/_internal/lifecycle/lifecycle-plug/uninstall", bytes.NewBufferString(`{"purge_data":true}`))
 	req.Header.Set("X-Internal-Secret", "top-secret")
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)

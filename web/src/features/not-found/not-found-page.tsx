@@ -1,4 +1,4 @@
-import "@/features/webmail-next/theme-vellum.css";
+import "@/features/webmail-next/theme-default.css";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 
@@ -6,7 +6,7 @@ export function NotFoundPage() {
   const { t } = useTranslation();
 
   return (
-    <main className="vellum-shell flex min-h-screen flex-col items-center justify-center gap-4 bg-background p-6 text-foreground">
+    <main className="um-shell flex min-h-screen flex-col items-center justify-center gap-4 bg-background p-6 text-foreground">
       <div className="flex flex-col items-center gap-2 text-center">
         <span className="text-xs font-mono uppercase tracking-widest text-muted-foreground">
           404

@@ -98,7 +98,7 @@ export interface LoginBgPreset {
 
 export const LOGIN_BG_SOLID_PRESETS: LoginBgPreset[] = [
   {
-    id: "vellum-ground",
+    id: "um-ground",
     labelKey: "appearance.customizer.bg_preset_vellum",
     defaultLabel: "Vellum",
     type: "solid",

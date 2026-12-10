@@ -10,7 +10,10 @@ import (
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 )
 
-const defaultMinTickInterval = 500 * time.Millisecond
+const (
+	defaultMinTickInterval = time.Second
+	maxTicksPerPlugin      = 8
+)
 
 type tickKey struct {
 	pluginID string
@@ -21,6 +24,7 @@ type tickEntry struct {
 	interval time.Duration
 	cancel   context.CancelFunc
 	inFlight atomic.Bool
+	sem      chan struct{}
 }
 
 // Scheduler runs declared on_tick loops for active plugins with a single-flight
@@ -70,12 +74,20 @@ func (s *Scheduler) Sync() {
 	}
 
 	desired := make(map[tickKey]time.Duration)
+	pluginTickSems := make(map[string]chan struct{})
 	for _, id := range s.manager.ListIDs() {
 		rt, ok := s.manager.Get(id)
 		if !ok {
 			continue
 		}
+		tickSlots := max(1, rt.MaxInstances()/2)
+		pluginTickSems[id] = make(chan struct{}, tickSlots)
+		count := 0
 		for _, t := range rt.manifest.Ticks {
+			if count >= maxTicksPerPlugin {
+				s.logger.Warn("plugin exceeded max tick count, truncating", "plugin_id", id, "max_ticks", maxTicksPerPlugin)
+				break
+			}
 			if t.Name == "" || t.Interval == "" {
 				continue
 			}
@@ -88,6 +100,7 @@ func (s *Scheduler) Sync() {
 				d = s.minInterval
 			}
 			desired[tickKey{pluginID: id, tickName: t.Name}] = d
+			count++
 		}
 	}
 
@@ -109,6 +122,7 @@ func (s *Scheduler) Sync() {
 		entry := &tickEntry{
 			interval: interval,
 			cancel:   tickCancel,
+			sem:      pluginTickSems[k.pluginID],
 		}
 		s.entries[k] = entry
 		s.wg.Add(1)
@@ -140,14 +154,28 @@ func (s *Scheduler) runLoop(ctx context.Context, k tickKey, entry *tickEntry) {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
+			if rt, ok := s.manager.Get(k.pluginID); ok && rt.IsInBackoff() {
+				continue
+			}
 			// Single-flight guard: skip if a previous tick for (plugin_id, tick_name) is still running.
 			if !entry.inFlight.CompareAndSwap(false, true) {
 				continue
+			}
+			if entry.sem != nil {
+				select {
+				case entry.sem <- struct{}{}:
+				default:
+					entry.inFlight.Store(false)
+					continue
+				}
 			}
 			s.wg.Add(1)
 			go func(ts int64) {
 				defer s.wg.Done()
 				defer entry.inFlight.Store(false)
+				if entry.sem != nil {
+					defer func() { <-entry.sem }()
+				}
 
 				resp, err := s.manager.CallTick(ctx, k.pluginID, plugingo.TickRequest{
 					TickName: k.tickName,

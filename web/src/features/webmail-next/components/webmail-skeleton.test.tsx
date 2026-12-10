@@ -17,7 +17,7 @@ it("renders 8 two-bar rows with density-driven height and no pulse", () => {
   const root = screen.getByTestId("list-initial-skeleton");
   expect(root).toBeTruthy();
   // 8 行、每行左 32px 圆块 + 主次双条
-  expect(root.querySelectorAll(".vellum-skeleton-block").length).toBe(8 * 3);
+  expect(root.querySelectorAll(".um-skeleton-block").length).toBe(8 * 3);
   expect(container.querySelectorAll(".animate-pulse").length).toBe(0);
   // 行高与真实行一致（comfortable=52px）
   const rows = root.querySelectorAll(":scope > div > div");

@@ -142,6 +142,17 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
 }
 
 function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.getElementById("urmail-theme-tokens")?.remove();
+    document.documentElement.removeAttribute("data-urmail-skin");
+    document
+      .querySelectorAll(
+        'link[data-urmail-ext-css="1"], link[data-urmail-theme-css="1"]',
+      )
+      .forEach((el) => el.remove());
+  }, []);
+
   const location = useLocation();
   const publicStatus = usePublicStatus();
   const publicBrand = usePublicBrand();

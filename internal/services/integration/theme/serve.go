@@ -82,6 +82,17 @@ func (s *Service) LoadThemeAsset(ctx context.Context, themeID, version, assetPat
 		return nil, "", "", ErrInvalidAssetPath
 	}
 
+	switch strings.ToLower(path.Ext(cleaned)) {
+	case ".js", ".mjs", ".cjs", ".wasm", ".html", ".htm", ".svg":
+		return nil, "", "", ErrInvalidAssetPath
+	}
+
+	if rec, rErr := s.store.GetTheme(ctx, themeID); rErr == nil {
+		if rec.Status == StatusDisabledIncompatible {
+			return nil, "", "", ErrThemeNotFound
+		}
+	}
+
 	cached, err := s.loadCachedArchive(ctx, themeID, version)
 	if err != nil {
 		return nil, "", "", err
@@ -91,8 +102,32 @@ func (s *Service) LoadThemeAsset(ctx context.Context, themeID, version, assetPat
 	if targetRel == "" {
 		return nil, "", "", ErrAssetNotFound
 	}
+	if strings.EqualFold(path.Ext(targetRel), ".css") {
+		if cssErr := SanitizeThemeCSS(data); cssErr != nil {
+			return nil, "", "", ErrInvalidAssetPath
+		}
+	}
 
 	return slices.Clone(data), detectThemeAssetContentType(targetRel, data), computeThemeAssetETag(data), nil
+}
+
+// LoadThemeI18nFile loads a single locale JSON file from the theme's i18n/ directory
+// backed by themeArchiveCache.
+func (s *Service) LoadThemeI18nFile(ctx context.Context, themeID, version, filename string) ([]byte, bool, error) {
+	if s == nil || s.store == nil {
+		return nil, false, ErrNilStore
+	}
+	cached, err := s.loadCachedArchive(ctx, themeID, version)
+	if err != nil {
+		return nil, false, err
+	}
+	if cached == nil || len(cached.i18nFiles) == 0 {
+		return nil, false, nil
+	}
+	if raw, ok := cached.i18nFiles[filename]; ok {
+		return slices.Clone(raw), true, nil
+	}
+	return nil, false, nil
 }
 
 // ListThemeStylesheets returns the ordered list of CSS stylesheet asset paths

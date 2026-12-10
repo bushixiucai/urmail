@@ -762,11 +762,17 @@ func (m *memoryStore) CreateApprovalChallenge(_ context.Context, rec ApprovalCha
 	return rec, nil
 }
 
-func (m *memoryStore) RespondApprovalChallenge(_ context.Context, challengeID, tokenHash, decision string) (ApprovalChallengeRecord, error) {
+func (m *memoryStore) RespondApprovalChallenge(_ context.Context, pluginID, externalSubject, challengeID, tokenHash, decision string) (ApprovalChallengeRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rec, ok := m.challenges[challengeID]
 	if !ok || rec.TokenHash != tokenHash || rec.Status != "pending" || !rec.ExpiresAt.After(time.Now().UTC()) {
+		return ApprovalChallengeRecord{}, ErrApprovalChallengeInvalid
+	}
+	if rec.PluginID != "" && pluginID != "" && rec.PluginID != pluginID {
+		return ApprovalChallengeRecord{}, ErrApprovalChallengeInvalid
+	}
+	if rec.ExternalSubject != "" && externalSubject != "" && rec.ExternalSubject != externalSubject {
 		return ApprovalChallengeRecord{}, ErrApprovalChallengeInvalid
 	}
 	now := time.Now().UTC()
@@ -1103,10 +1109,10 @@ func TestV2AccountLinksBindTokensKVAndChallenges(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateApprovalChallenge: %v", err)
 	}
-	if _, err := svc.RespondApprovalChallenge(ctx, "chg-1", "tok-hash", "invalid"); !errors.Is(err, ErrInvalidApprovalDecision) {
+	if _, err := svc.RespondApprovalChallenge(ctx, "telegram-bot", "tg:999001", "chg-1", "tok-hash", "invalid"); !errors.Is(err, ErrInvalidApprovalDecision) {
 		t.Fatalf("expected ErrInvalidApprovalDecision, got %v", err)
 	}
-	respChg, err := svc.RespondApprovalChallenge(ctx, "chg-1", "tok-hash", "approved")
+	respChg, err := svc.RespondApprovalChallenge(ctx, "telegram-bot", "tg:999001", "chg-1", "tok-hash", "approved")
 	if err != nil || respChg.Status != "approved" {
 		t.Fatalf("RespondApprovalChallenge: %+v, err=%v", respChg, err)
 	}

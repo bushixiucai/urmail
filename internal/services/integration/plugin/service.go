@@ -86,6 +86,7 @@ type PluginRecord struct { //nolint:revive // public API type name kept for comp
 	ApprovedHosts              []string                       `json:"approved_hosts,omitempty"`
 	ApprovedHostCapabilities   []string                       `json:"approved_host_capabilities,omitempty"`
 	ApprovedHooks              []HookManifest                 `json:"approved_hooks,omitempty"`
+	ApprovedBackendHooks       []BackendHookManifest          `json:"approved_backend_hooks,omitempty"`
 	OAuthClientID              string                         `json:"oauth_client_id,omitempty"`
 	OAuthClientSecretEncrypted string                         `json:"-"`
 	Status                     string                         `json:"status,omitempty"`
@@ -169,6 +170,7 @@ type CompatStateUpdate struct {
 	ApprovedHosts             []string
 	ApprovedHostCapabilities  []string
 	ApprovedHooks             []HookManifest
+	ApprovedBackendHooks      []BackendHookManifest
 	UpdateApprovedPermissions bool
 	SyncSubscriptionsAndHooks bool
 }
@@ -383,7 +385,7 @@ type V2Store interface {
 	KVList(ctx context.Context, pluginID, prefix string, limit int) ([]KVRecord, error)
 
 	CreateApprovalChallenge(ctx context.Context, rec ApprovalChallengeRecord) (ApprovalChallengeRecord, error)
-	RespondApprovalChallenge(ctx context.Context, challengeID, tokenHash, decision string) (ApprovalChallengeRecord, error)
+	RespondApprovalChallenge(ctx context.Context, pluginID, externalSubject, challengeID, tokenHash, decision string) (ApprovalChallengeRecord, error)
 }
 
 // PluginScopedLinkStore enforces plugin_id ownership on account link and bind token mutations.
@@ -722,7 +724,7 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 	liveUpgradeNeedsReapproval := false
 	if report.Compatible && hasPrev && prev.Enabled {
 		liveUpgradeDiff = contracts.ComputePermissionDiff(prev.Manifest.PermissionSnapshot(), pkg.Manifest.PermissionSnapshot())
-		liveUpgradeNeedsReapproval = liveUpgradeDiff.HasExpansion()
+		liveUpgradeNeedsReapproval = liveUpgradeDiff.HasExpansion() || backendHooksExpanded(prev.Manifest.BackendHooks, pkg.Manifest.BackendHooks)
 	}
 
 	savedPkg, err := vs.SavePackage(ctx, PackageRecord{
@@ -968,6 +970,22 @@ func (s *Service) EnablePluginWithOptions(ctx context.Context, pluginID string, 
 		return aw.SetPluginEnabledWithApprovals(ctx, pluginID, true, scopes, hosts, effHostCaps, effHooks, clientID)
 	}
 	return vs.SetPluginEnabledV2(ctx, pluginID, true, scopes, hosts, clientID)
+}
+
+func backendHooksExpanded(prev, next []BackendHookManifest) bool {
+	if len(next) == 0 {
+		return false
+	}
+	seen := make(map[string]struct{}, len(prev))
+	for _, h := range prev {
+		seen[strings.TrimSpace(h.Type)+":"+strings.TrimSpace(h.Hook)] = struct{}{}
+	}
+	for _, h := range next {
+		if _, ok := seen[strings.TrimSpace(h.Type)+":"+strings.TrimSpace(h.Hook)]; !ok {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) ensureOAuthCredentials(ctx context.Context, p PluginRecord, scopes []string) (string, bool, error) {
@@ -1447,7 +1465,7 @@ func (s *Service) CreateApprovalChallenge(ctx context.Context, rec ApprovalChall
 }
 
 // RespondApprovalChallenge records an approval or denial decision for a challenge.
-func (s *Service) RespondApprovalChallenge(ctx context.Context, challengeID, tokenHash, decision string) (ApprovalChallengeRecord, error) {
+func (s *Service) RespondApprovalChallenge(ctx context.Context, pluginID, externalSubject, challengeID, tokenHash, decision string) (ApprovalChallengeRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
 		return ApprovalChallengeRecord{}, err
@@ -1455,7 +1473,7 @@ func (s *Service) RespondApprovalChallenge(ctx context.Context, challengeID, tok
 	if decision != "approved" && decision != "denied" {
 		return ApprovalChallengeRecord{}, ErrInvalidApprovalDecision
 	}
-	return vs.RespondApprovalChallenge(ctx, challengeID, tokenHash, decision)
+	return vs.RespondApprovalChallenge(ctx, pluginID, externalSubject, challengeID, tokenHash, decision)
 }
 
 func normalizeConfigObject(raw json.RawMessage) (json.RawMessage, error) {

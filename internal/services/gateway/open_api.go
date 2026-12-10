@@ -22,7 +22,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
@@ -39,7 +38,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 	"github.com/bushixiucai/urmail/internal/services/integration/webhook"
 	"github.com/bushixiucai/urmail/internal/services/mailbox/openmail"
-	"github.com/bushixiucai/urmail/internal/services/mailbox/profile"
 	"github.com/bushixiucai/urmail/internal/services/messaging/send"
 	opsopenapi "github.com/bushixiucai/urmail/internal/services/ops/openapi"
 	"github.com/bushixiucai/urmail/internal/services/provisioning/admin"
@@ -65,7 +63,6 @@ type OpenAPIDeps struct {
 	SSO                  *sso.Service
 	Send                 *send.Service
 	OpenMail             *openmail.Service
-	Profiles             *profile.Service
 	Grants               *grants.Service
 	Webhooks             *webhook.Dispatcher
 	Plugins              *plugin.Service
@@ -1437,75 +1434,6 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				return
 			}
 			c.JSON(http.StatusOK, gin.H{"device_id": deviceID, "revoked": revoked})
-		})
-		authed.GET("/profile/linked-accounts", func(c *gin.Context) {
-			p, _ := principal.FromContext(c.Request.Context())
-			profileID := p.AccountProfileID
-			if profileID <= 0 {
-				profileID = p.MailboxID
-			}
-			if p.TenantID <= 0 || profileID <= 0 {
-				writeForbidden(c)
-				return
-			}
-			if deps.Profiles == nil {
-				c.JSON(http.StatusOK, gin.H{"linked_accounts": []any{}})
-				return
-			}
-			items, err := deps.Profiles.ListLinkedAccountsForProfile(c.Request.Context(), p, profileID)
-			if err != nil {
-				writeDomainError(c, err)
-				return
-			}
-			c.JSON(http.StatusOK, gin.H{"linked_accounts": items})
-		})
-		authed.POST("/profile/linked-accounts", func(c *gin.Context) {
-			p, _ := principal.FromContext(c.Request.Context())
-			profileID := p.AccountProfileID
-			if profileID <= 0 {
-				profileID = p.MailboxID
-			}
-			if p.TenantID <= 0 || profileID <= 0 {
-				writeForbidden(c)
-				return
-			}
-			if deps.Profiles == nil {
-				problem.Write(c, problem.New(http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "Service Unavailable", "profile service unavailable"))
-				return
-			}
-			var req profile.LinkExternalAccountInput
-			if err := c.ShouldBindJSON(&req); err != nil {
-				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
-				return
-			}
-			req.AccountProfileID = profileID
-			acc, err := deps.Profiles.LinkExternalAccount(c.Request.Context(), p, req)
-			if err != nil {
-				writeDomainError(c, err)
-				return
-			}
-			c.JSON(http.StatusCreated, gin.H{"linked_account": acc})
-		})
-		authed.GET("/admin/external-oauth-apps", func(c *gin.Context) {
-			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("oauth:read") {
-				writeForbidden(c)
-				return
-			}
-			forwardExternalMailPluginCall(c, deps, p, http.MethodGet, "/v1/external/oauth/apps", nil)
-		})
-		authed.PUT("/admin/external-oauth-apps", func(c *gin.Context) {
-			p, _ := principal.FromContext(c.Request.Context())
-			if !isAdminRole(p) || !p.HasScope("oauth:write") {
-				writeForbidden(c)
-				return
-			}
-			rawBody, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
-			if err != nil {
-				problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
-				return
-			}
-			forwardExternalMailPluginCall(c, deps, p, http.MethodPut, "/v1/external/oauth/apps", rawBody)
 		})
 		authed.GET("/oauth/authorizations", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
@@ -4146,81 +4074,6 @@ func forwardPluginActionToHost(ctx context.Context, deps *OpenAPIDeps, pluginID,
 		return nil, 0, err
 	}
 	return body, resp.StatusCode, nil
-}
-
-func forwardExternalMailPluginCall(c *gin.Context, deps *OpenAPIDeps, p principal.Principal, method, path string, body []byte) {
-	if deps == nil || deps.Plugins == nil {
-		problem.Write(c, problem.New(http.StatusServiceUnavailable, "CAPABILITY_UNAVAILABLE", "Service Unavailable", "mail.source@1 capability is unavailable"))
-		return
-	}
-	providers, err := deps.Plugins.ListCapabilityProviders(c.Request.Context(), "mail.source@1", 0)
-	if err != nil || len(providers) == 0 {
-		problem.Write(c, problem.New(http.StatusServiceUnavailable, "CAPABILITY_UNAVAILABLE", "Service Unavailable", "mail.source@1 capability is unavailable"))
-		return
-	}
-	targetPluginID := providers[0].PluginID
-
-	baseURL := strings.TrimRight(strings.TrimSpace(deps.PluginHostBaseURL), "/")
-	if baseURL == "" {
-		baseURL = defaultPluginHostBaseURL
-	}
-	client := deps.PluginHostHTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
-	}
-	var bodyB64 string
-	if len(body) > 0 {
-		bodyB64 = base64.StdEncoding.EncodeToString(body)
-	}
-	envelope, err := json.Marshal(plugingo.HTTPRequest{
-		Method: method,
-		Path:   path,
-		Headers: map[string]string{
-			"Content-Type": "application/json",
-			"X-Tenant-Id":  strconv.FormatInt(p.TenantID, 10),
-		},
-		BodyB64: bodyB64,
-	})
-	if err != nil {
-		problem.Write(c, problem.New(http.StatusInternalServerError, "INTERNAL_ERROR", "Internal Error", err.Error()))
-		return
-	}
-	reqCtx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, baseURL+"/_internal/call/"+url.PathEscape(targetPluginID), bytes.NewReader(envelope))
-	if err != nil {
-		problem.Write(c, problem.New(http.StatusInternalServerError, "INTERNAL_ERROR", "Internal Error", err.Error()))
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if sec := strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET")); sec != "" {
-		req.Header.Set("X-Internal-Secret", sec)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		problem.Write(c, problem.New(http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE", "Service Unavailable", err.Error()))
-		return
-	}
-	defer func() { _ = resp.Body.Close() }()
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		problem.Write(c, problem.New(http.StatusBadGateway, "PLUGIN_HOST_ERROR", "Bad Gateway", err.Error()))
-		return
-	}
-	var pluginResp plugingo.HTTPResponse
-	if err := json.Unmarshal(respBody, &pluginResp); err == nil && pluginResp.Status > 0 {
-		var decodedBody []byte
-		if pluginResp.BodyB64 != "" {
-			decodedBody, err = base64.StdEncoding.DecodeString(pluginResp.BodyB64)
-			if err != nil {
-				problem.Write(c, problem.New(http.StatusBadGateway, "PLUGIN_HOST_ERROR", "Bad Gateway", err.Error()))
-				return
-			}
-		}
-		c.Data(pluginResp.Status, "application/json", decodedBody)
-		return
-	}
-	c.Data(resp.StatusCode, "application/json", respBody)
 }
 
 func isMailboxSafePATScope(scope string) bool {

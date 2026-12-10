@@ -28,6 +28,7 @@ export {
 export {
   isWorkspaceRoute,
   loadWorkspaceExtensions,
+  unloadAllWorkspaceExtensions,
   type LoadWorkspaceExtensionsOptions,
   type LoadWorkspaceExtensionsResult,
   type LoadedExtensionModule,

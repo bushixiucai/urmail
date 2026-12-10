@@ -109,9 +109,11 @@ import type {
 import { loadTextdomain } from "@urmail/i18n";
 import {
   defaultRegionRegistry,
+  initRuntimeBridge,
   isWorkspaceRoute,
   loadWorkspaceExtensions,
   resolveTemplate,
+  unloadAllWorkspaceExtensions,
   type ExtensionApiClient,
 } from "@urmail/sdk";
 import { Region } from "@urmail/ui";
@@ -794,6 +796,18 @@ function WorkspaceShellDefault() {
 
     const extensionApi: ExtensionApiClient = {
       async request<T = unknown>(path: string, init?: RequestInit): Promise<T> {
+        const trimmed = String(path ?? "").trim();
+        if (!trimmed || trimmed.startsWith("//") || trimmed.includes("\\")) {
+          throw new Error(`Disallowed extension API URL: ${path}`);
+        }
+        const resolved = new URL(trimmed, window.location.origin);
+        if (
+          resolved.origin !== window.location.origin ||
+          !resolved.pathname.startsWith("/api/")
+        ) {
+          throw new Error(`Disallowed extension API URL: ${path}`);
+        }
+        const safePath = `${resolved.pathname}${resolved.search}`;
         const method = (init?.method ?? "GET").toUpperCase();
         const reqHeaders = new Headers(init?.headers);
         const currentToken = getMailboxToken();
@@ -811,13 +825,13 @@ function WorkspaceShellDefault() {
             reqHeaders.set("X-CSRF-Token", csrf);
           }
         }
-        const response = await globalThis.fetch(path, {
+        const response = await globalThis.fetch(safePath, {
           credentials: "same-origin",
           ...init,
           headers: reqHeaders,
         });
         if (!response.ok) {
-          throw new Error(`Request failed (${response.status}): ${path}`);
+          throw new Error(`Request failed (${response.status}): ${safePath}`);
         }
         return (await response.json()) as T;
       },
@@ -832,6 +846,8 @@ function WorkspaceShellDefault() {
         });
       },
     };
+
+    initRuntimeBridge();
 
     void loadWorkspaceExtensions({
       pathname: location.pathname,
@@ -1287,7 +1303,8 @@ function WorkspaceShellDefault() {
         <div
           data-radius={themeOptions?.radius ?? "standard"}
           data-font-stack={themeOptions?.font_stack ?? "system"}
-          className="vellum-shell flex h-dvh w-full flex-col md:flex-row overflow-hidden bg-background text-foreground"
+          data-um-workspace=""
+          className="um-shell flex h-dvh w-full flex-col md:flex-row overflow-hidden bg-background text-foreground"
         >
           <BrandAppearance brand={effectiveBrand} applyTitle={false} />
 
@@ -1624,8 +1641,15 @@ function WorkspaceShellDefault() {
                   {legacyPinnedApps.map((app) => (
                     <NavLink
                       key={app.plugin_id}
+                      data-testid={`workspace-pinned-app-${app.plugin_id}`}
                       to={`/workspace/apps/${encodeURIComponent(app.plugin_id)}`}
-                      className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                      className={({ isActive }) =>
+                        `flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                          isActive
+                            ? "bg-accent text-accent-foreground shadow-sm"
+                            : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                        }`
+                      }
                     >
                       <PluginIcon
                         name={getAppIconName(app)}
@@ -1641,6 +1665,7 @@ function WorkspaceShellDefault() {
                   <Region
                     name="workspace.shell.nav"
                     layout="vertical"
+                    allowOverride={false}
                     itemOrder={effectivePinnedIds}
                     maxItemsPerNamespace={1}
                     context={{
@@ -2081,6 +2106,7 @@ function WorkspaceShellDefault() {
                       {legacyPinnedApps.map((app) => (
                         <Link
                           key={app.plugin_id}
+                          data-testid={`workspace-mobile-pinned-app-${app.plugin_id}`}
                           to={`/workspace/apps/${encodeURIComponent(app.plugin_id)}`}
                           role="menuitem"
                           onClick={() => setMobileMenuOpen(false)}
@@ -2098,6 +2124,7 @@ function WorkspaceShellDefault() {
                       <Region
                         name="workspace.shell.nav"
                         layout="vertical"
+                        allowOverride={false}
                         itemOrder={effectivePinnedIds}
                         maxItemsPerNamespace={1}
                         context={{
@@ -2242,6 +2269,13 @@ function WorkspaceShellDefault() {
 }
 
 export function WorkspaceShell() {
+  useEffect(() => {
+    initRuntimeBridge();
+    return () => {
+      unloadAllWorkspaceExtensions();
+    };
+  }, []);
+
   const ShellTemplate = resolveTemplate(
     "workspace.shell",
     WorkspaceShellDefault,

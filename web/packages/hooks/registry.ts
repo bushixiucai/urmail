@@ -31,6 +31,38 @@ function assertNonEmpty(value: string, label: string): void {
   }
 }
 
+const DEFAULT_ASYNC_HOOK_TIMEOUT_MS = 3000;
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    value !== null &&
+    (typeof value === "object" || typeof value === "function") &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
+}
+
+function withAsyncHookTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Hook timeout (${timeoutMs}ms): ${label}`));
+    }, timeoutMs);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 export class HookRegistry {
   private readonly filters = new Map<
     string,
@@ -168,7 +200,20 @@ export class HookRegistry {
         continue;
       }
       try {
-        current = (entry.callback as FilterCallback<T>)(current, ...args);
+        const next = (entry.callback as FilterCallback<T>)(current, ...args);
+        if (isThenable(next)) {
+          Promise.resolve(next).catch((err) => {
+            console.warn(
+              `[hooks] async return from sync filter "${hookName}" in namespace "${entry.namespace}" rejected:`,
+              err,
+            );
+          });
+          console.warn(
+            `[hooks] sync filter "${hookName}" in namespace "${entry.namespace}" returned a Promise; ignoring`,
+          );
+          continue;
+        }
+        current = next;
       } catch (err) {
         console.warn(
           `[hooks] filter "${hookName}" failed in namespace "${entry.namespace}":`,
@@ -192,9 +237,15 @@ export class HookRegistry {
     let current = initialValue;
     for (const entry of [...list]) {
       try {
-        current = await (entry.callback as unknown as AsyncFilterCallback<T>)(
-          current,
-          ...args,
+        current = await withAsyncHookTimeout(
+          Promise.resolve(
+            (entry.callback as unknown as AsyncFilterCallback<T>)(
+              current,
+              ...args,
+            ),
+          ),
+          DEFAULT_ASYNC_HOOK_TIMEOUT_MS,
+          `${hookName}:${entry.namespace}`,
         );
       } catch (err) {
         console.warn(
@@ -295,7 +346,18 @@ export class HookRegistry {
         continue;
       }
       try {
-        (entry.callback as ActionCallback)(...args);
+        const res = (entry.callback as ActionCallback)(...args);
+        if (isThenable(res)) {
+          Promise.resolve(res).catch((err) => {
+            console.warn(
+              `[hooks] async return from sync action "${hookName}" in namespace "${entry.namespace}" rejected:`,
+              err,
+            );
+          });
+          console.warn(
+            `[hooks] sync action "${hookName}" in namespace "${entry.namespace}" returned a Promise`,
+          );
+        }
       } catch (err) {
         console.warn(
           `[hooks] action "${hookName}" failed in namespace "${entry.namespace}":`,
@@ -313,7 +375,11 @@ export class HookRegistry {
 
     for (const entry of [...list]) {
       try {
-        await entry.callback(...args);
+        await withAsyncHookTimeout(
+          Promise.resolve(entry.callback(...args)),
+          DEFAULT_ASYNC_HOOK_TIMEOUT_MS,
+          `${hookName}:${entry.namespace}`,
+        );
       } catch (err) {
         console.warn(
           `[hooks] async action "${hookName}" failed in namespace "${entry.namespace}":`,

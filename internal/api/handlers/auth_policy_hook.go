@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -73,14 +74,14 @@ func (h *AuthPolicyHookHandler) httpClient() *http.Client {
 	if h != nil && h.HTTPClient != nil {
 		return h.HTTPClient
 	}
-	return &http.Client{Timeout: 2500 * time.Millisecond}
+	return &http.Client{Timeout: 3500 * time.Millisecond}
 }
 
 func (h *AuthPolicyHookHandler) pluginHostBaseURL() string {
 	if h != nil && strings.TrimSpace(h.PluginHostBaseURL) != "" {
 		return strings.TrimRight(strings.TrimSpace(h.PluginHostBaseURL), "/")
 	}
-	return defaultBridgePluginHostURL
+	return ""
 }
 
 // EvaluateBeforeLogin evaluates a login attempt against auth.before_login@1
@@ -98,8 +99,21 @@ func (h *AuthPolicyHookHandler) EvaluateBeforeLogin(ctx context.Context, input A
 	if bypass := h.adminBypassToken(); bypass != "" {
 		gotBypass := strings.TrimSpace(input.BypassToken)
 		if gotBypass != "" && subtle.ConstantTimeCompare([]byte(gotBypass), []byte(bypass)) == 1 {
+			slog.Warn("auth.before_login bypassed via URMAIL_ADMIN_BYPASS_TOKEN",
+				"login", strings.TrimSpace(input.Login),
+				"service", strings.TrimSpace(input.Service),
+				"source_ip", strings.TrimSpace(input.SourceIP),
+			)
 			return AuthBeforeLoginVerdict{Action: "allow"}
 		}
+	}
+
+	baseURL := h.pluginHostBaseURL()
+	if baseURL == "" && h.HTTPClient == nil {
+		return AuthBeforeLoginVerdict{Action: "allow"}
+	}
+	if baseURL == "" {
+		baseURL = defaultBridgePluginHostURL
 	}
 
 	hookReq := plugingo.HookRequest{
@@ -117,7 +131,7 @@ func (h *AuthPolicyHookHandler) EvaluateBeforeLogin(ctx context.Context, input A
 		return AuthBeforeLoginVerdict{Action: "allow"}
 	}
 
-	targetURL := h.pluginHostBaseURL() + "/_internal/hooks/" + authBeforeLoginStage
+	targetURL := baseURL + "/_internal/hooks/" + authBeforeLoginStage
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
 	if err != nil {
 		return AuthBeforeLoginVerdict{Action: "allow"}
@@ -200,6 +214,14 @@ func (h *AuthPolicyHookHandler) Handle(c *gin.Context) {
 
 	switch verdict.Action {
 	case "deny", "require_challenge":
+		slog.Warn("dovecot auth.before_login blocked",
+			"login", req.Login,
+			"service", req.Service,
+			"protocol", req.Protocol,
+			"source_ip", req.SourceIP,
+			"action", verdict.Action,
+			"reason", verdict.Reason,
+		)
 		c.JSON(http.StatusOK, gin.H{"status": -1, "msg": verdict.Reason})
 	default:
 		c.JSON(http.StatusOK, gin.H{"status": 0})

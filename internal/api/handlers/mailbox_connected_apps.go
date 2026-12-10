@@ -48,7 +48,6 @@ type connectedAppLinkVM struct {
 	PluginID          string         `json:"plugin_id"`
 	MailboxID         int64          `json:"mailbox_id"`
 	ExternalSubject   string         `json:"external_subject"`
-	ExternalChatID    *int64         `json:"external_chat_id,omitempty"`
 	ContentPolicy     string         `json:"content_policy,omitempty"`
 	DelegatedScopes   []string       `json:"delegated_scopes"`
 	IsActiveSelection bool           `json:"is_active_selection"`
@@ -167,7 +166,7 @@ func (h *MailboxConnectedAppsHandler) ListConnectedApps(c *gin.Context) {
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	linkRows, err := tx.Query(ctx,
-		`SELECT id, plugin_id, mailbox_id, external_subject, external_chat_id,
+		`SELECT id, plugin_id, mailbox_id, external_subject,
 		        delegated_scopes, is_active_selection, preferences, created_at
 		 FROM integration.plugin_account_links
 		 WHERE tenant_id = $1
@@ -188,7 +187,7 @@ func (h *MailboxConnectedAppsHandler) ListConnectedApps(c *gin.Context) {
 		var prefsRaw []byte
 		if err := linkRows.Scan(
 			&link.ID, &link.PluginID, &link.MailboxID, &link.ExternalSubject,
-			&link.ExternalChatID, &link.DelegatedScopes, &link.IsActiveSelection,
+			&link.DelegatedScopes, &link.IsActiveSelection,
 			&prefsRaw, &link.CreatedAt,
 		); err != nil {
 			authError(c, http.StatusInternalServerError, "DB_ERROR")

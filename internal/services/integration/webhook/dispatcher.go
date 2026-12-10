@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -153,6 +154,10 @@ func NewDispatcher(store Store, cfg Config) (*Dispatcher, error) {
 // DispatchEvent fans out an outbox event to all enabled tenant endpoints subscribed
 // to eventType.
 func (d *Dispatcher) DispatchEvent(ctx context.Context, tenantID, eventID int64, eventType string, payload []byte) error {
+	if eventType == "auth.login_challenge.v1" {
+		// Security-sensitive login challenge tokens must never be sent to external HTTP webhooks.
+		return nil
+	}
 	endpoints, err := d.store.ListEnabledEndpoints(ctx, tenantID, eventType)
 	if err != nil {
 		return fmt.Errorf("webhook: list endpoints: %w", err)
@@ -531,6 +536,11 @@ func (d *Dispatcher) ListEndpoints(ctx context.Context, tenantID int64) ([]Endpo
 
 // CreateEndpoint creates a tenant webhook endpoint after validating its URL against SSRF rules.
 func (d *Dispatcher) CreateEndpoint(ctx context.Context, tenantID int64, targetURL string, eventTypes []string, secret string) (Endpoint, error) {
+	for _, ev := range eventTypes {
+		if strings.TrimSpace(ev) == "auth.login_challenge.v1" {
+			return Endpoint{}, errors.New("webhook: auth.login_challenge.v1 cannot be subscribed by external webhooks")
+		}
+	}
 	mgr, ok := d.store.(endpointManager)
 	if !ok {
 		return Endpoint{}, errors.New("webhook: endpoint creation unsupported by store")

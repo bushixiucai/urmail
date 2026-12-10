@@ -24,7 +24,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 	"go.uber.org/zap"
 
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
@@ -43,7 +42,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 	"github.com/bushixiucai/urmail/internal/services/integration/webhook"
 	"github.com/bushixiucai/urmail/internal/services/mailbox/openmail"
-	"github.com/bushixiucai/urmail/internal/services/mailbox/profile"
 	"github.com/bushixiucai/urmail/internal/services/messaging/send"
 	opsopenapi "github.com/bushixiucai/urmail/internal/services/ops/openapi"
 	"github.com/bushixiucai/urmail/internal/services/provisioning/admin"
@@ -154,11 +152,6 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		Store:      openmail.NewPGStore(pool),
 		Authorizer: grantsSvc,
 	})
-	if err != nil {
-		closePools()
-		return nil, nil, nil, nil, err
-	}
-	profileSvc, err := profile.NewService(profile.NewPGStore(pool), &profile.GovernancePolicy{})
 	if err != nil {
 		closePools()
 		return nil, nil, nil, nil, err
@@ -279,15 +272,9 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 	pluginInternalSecretStr := strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET"))
 	pluginMailProxy := &pgPluginMailProxy{urmaildURL: strings.TrimRight(strings.TrimSpace(opts.UrmaildBaseURL), "/"), internalSecret: pluginInternalSecretStr}
 	pluginHostDeps := &PluginHostDeps{
-		Authenticator: &oauthPluginAuthenticator{oauth: oauthSvc, plugins: pluginSvc, internalSecret: []byte(pluginInternalSecretStr)},
-		Store:         &pgPluginHostStore{plugins: pluginSvc, pool: platformPool, pepper: pepper, cipher: cipher, mailProxy: pluginMailProxy},
-		Mail:          pluginMailProxy,
-		AI: &pluginHostAISummarizer{
-			plugins:           pluginSvc,
-			mail:              pluginMailProxy,
-			pluginHostBaseURL: pluginHostBaseURL,
-			internalSecret:    pluginInternalSecretStr,
-		},
+		Authenticator:        &oauthPluginAuthenticator{oauth: oauthSvc, plugins: pluginSvc, internalSecret: []byte(pluginInternalSecretStr)},
+		Store:                &pgPluginHostStore{plugins: pluginSvc, pool: platformPool, pepper: pepper, cipher: cipher, mailProxy: pluginMailProxy},
+		Mail:                 pluginMailProxy,
 		Approvals:            &pgPluginApprovalResponder{plugins: pluginSvc},
 		Ops:                  &pgPluginOpsReader{ops: opsSvc, pool: platformPool},
 		Capabilities:         pluginSvc,
@@ -306,7 +293,6 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		SSO:               ssoSvc,
 		Send:              sendSvc,
 		OpenMail:          openMailSvc,
-		Profiles:          profileSvc,
 		Grants:            grantsSvc,
 		Webhooks:          webhookDispatcher,
 		Plugins:           pluginSvc,
@@ -753,7 +739,6 @@ func (s *pgPluginHostStore) ListKV(ctx context.Context, pluginID, prefix string)
 	for _, r := range recs {
 		out = append(out, PluginKVEntry{
 			Key:       r.Key,
-			ValueB64:  base64.StdEncoding.EncodeToString(r.Value),
 			ExpiresAt: r.ExpiresAt,
 		})
 	}
@@ -845,13 +830,13 @@ type pgPluginApprovalResponder struct {
 	plugins *plugin.Service
 }
 
-func (r *pgPluginApprovalResponder) RespondChallenge(ctx context.Context, _ string, challengeID string, req PluginApprovalRespondRequest) (PluginApprovalRespondResult, error) {
+func (r *pgPluginApprovalResponder) RespondChallenge(ctx context.Context, pluginID string, challengeID string, req PluginApprovalRespondRequest) (PluginApprovalRespondResult, error) {
 	sum := sha256.Sum256([]byte(req.Token))
 	decision := "denied"
 	if req.Decision == "approve" {
 		decision = "approved"
 	}
-	rec, err := r.plugins.RespondApprovalChallenge(ctx, challengeID, hex.EncodeToString(sum[:]), decision)
+	rec, err := r.plugins.RespondApprovalChallenge(ctx, pluginID, req.ExternalSubject, challengeID, hex.EncodeToString(sum[:]), decision)
 	if err != nil {
 		return PluginApprovalRespondResult{}, ErrPluginChallengeExpired
 	}
@@ -2133,99 +2118,6 @@ func (l *pgLocalSessionLookup) LookupMailboxSession(ctx context.Context, tokenHa
 		return nil, err
 	}
 	return &rec, nil
-}
-
-type pluginHostAISummarizer struct {
-	plugins           *plugin.Service
-	mail              PluginMailProxy
-	pluginHostBaseURL string
-	internalSecret    string
-	client            *http.Client
-}
-
-func (s *pluginHostAISummarizer) SummarizeMessage(ctx context.Context, mailboxID int64, uid int64, req PluginSummarizeRequest) (PluginSummarizeResult, error) {
-	if s == nil || s.plugins == nil || s.mail == nil {
-		return PluginSummarizeResult{}, errors.New("ai summarizer unavailable")
-	}
-	providers, err := s.plugins.ListCapabilityProviders(ctx, "ai.assistant@1", 0)
-	if err != nil || len(providers) == 0 {
-		return PluginSummarizeResult{}, errors.New("ai.assistant@1 capability unavailable")
-	}
-	targetPluginID := providers[0].PluginID
-	msg, err := s.mail.GetMessage(ctx, mailboxID, uid, PluginGetMessageOpts{
-		Folder:   req.Folder,
-		MarkSeen: "0",
-	})
-	if err != nil {
-		return PluginSummarizeResult{}, err
-	}
-	bodyText := strings.TrimSpace(msg.TextBody)
-	if bodyText == "" {
-		bodyText = strings.TrimSpace(msg.Snippet)
-	}
-	if bodyText == "" {
-		bodyText = strings.TrimSpace(msg.HTMLBody)
-	}
-	payload, _ := json.Marshal(map[string]any{
-		"mailbox_id": mailboxID,
-		"subject":    msg.Subject,
-		"from":       msg.From,
-		"body":       bodyText,
-		"language":   req.Language,
-		"max_words":  req.MaxWords,
-	})
-	callReq, _ := json.Marshal(plugingo.HTTPRequest{
-		Method:  http.MethodPost,
-		Path:    "/v1/plugin/summarize",
-		Headers: map[string]string{"Content-Type": "application/json"},
-		BodyB64: base64.StdEncoding.EncodeToString(payload),
-	})
-
-	baseURL := strings.TrimRight(strings.TrimSpace(s.pluginHostBaseURL), "/")
-	if baseURL == "" {
-		baseURL = "http://127.0.0.1:18082"
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/_internal/call/"+url.PathEscape(targetPluginID), bytes.NewReader(callReq))
-	if err != nil {
-		return PluginSummarizeResult{}, err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	if s.internalSecret != "" {
-		httpReq.Header.Set("X-Internal-Secret", s.internalSecret)
-	}
-	client := s.client
-	if client == nil {
-		client = &http.Client{Timeout: 65 * time.Second}
-	}
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return PluginSummarizeResult{}, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return PluginSummarizeResult{}, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return PluginSummarizeResult{}, fmt.Errorf("plugin host returned HTTP %d", resp.StatusCode)
-	}
-	var pluginResp plugingo.HTTPResponse
-	if err := json.Unmarshal(rawResp, &pluginResp); err != nil {
-		return PluginSummarizeResult{}, err
-	}
-	if pluginResp.Status < 200 || pluginResp.Status >= 300 {
-		return PluginSummarizeResult{}, fmt.Errorf("ai capability provider %s returned HTTP %d", targetPluginID, pluginResp.Status)
-	}
-	decoded, err := base64.StdEncoding.DecodeString(pluginResp.BodyB64)
-	if err != nil {
-		return PluginSummarizeResult{}, err
-	}
-	var out PluginSummarizeResult
-	if err := json.Unmarshal(decoded, &out); err != nil {
-		return PluginSummarizeResult{}, err
-	}
-	return out, nil
 }
 
 type netTXTDNSVerifier struct {

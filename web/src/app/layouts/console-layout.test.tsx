@@ -74,13 +74,17 @@ vi.mock("@/app/providers", () => ({
   useI18nLocale: () => ({ locale: "zh-CN", setLocale: vi.fn() }),
 }));
 
-vi.mock("@/app/theme-provider", () => ({
-  useThemeMode: () => ({
-    mode: "light",
+vi.mock("@/app/theme-provider", () => {
+  const modeVal = {
+    mode: "light" as const,
     setMode: vi.fn(),
-    resolvedTheme: "light",
-  }),
-}));
+    resolvedTheme: "light" as const,
+  };
+  return {
+    useThemeMode: () => modeVal,
+    useOptionalThemeMode: () => modeVal,
+  };
+});
 
 vi.mock("@/components/brand/public-brand", () => ({
   BrandAppearance: () => null,

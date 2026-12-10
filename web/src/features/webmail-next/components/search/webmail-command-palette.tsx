@@ -248,7 +248,7 @@ export function WebmailCommandPalette({
                   onApplySearch(`label:${l.keyword}`);
                   onClose();
                 }}
-                className={`h-auto px-2 py-0.5 rounded-full text-xs font-medium vellum-label-chip-${l.color_idx % 8}`}
+                className={`h-auto px-2 py-0.5 rounded-full text-xs font-medium um-label-chip-${l.color_idx % 8}`}
               >
                 {l.name}
               </Button>

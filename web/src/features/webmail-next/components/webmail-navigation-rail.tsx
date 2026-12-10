@@ -456,7 +456,8 @@ export function WebmailNavigationRail({
       <aside
         data-testid="webmail-navigation-rail"
         data-collapsed={isCollapsed ? "true" : "false"}
-        className={`vellum-sidebar border-r border-[var(--um-border)] bg-[var(--um-ground)] flex flex-col justify-between transition-all duration-200 shrink-0 select-none ${
+        data-um-sidebar=""
+        className={`um-sidebar border-r border-[var(--um-border)] bg-[var(--um-ground)] flex flex-col justify-between transition-all duration-200 shrink-0 select-none ${
           isCollapsed ? "w-16 items-center" : "w-56"
         }`}
       >
@@ -808,7 +809,7 @@ export function WebmailNavigationRail({
                             variant="ghost"
                             size="icon"
                             onClick={() => setNewLabelColor(idx)}
-                            className={`w-3.5 h-3.5 p-0 rounded-full vellum-label-dot-${idx} ${
+                            className={`w-3.5 h-3.5 p-0 rounded-full um-label-dot-${idx} ${
                               newLabelColor === idx
                                 ? "ring-2 ring-offset-1 ring-[var(--um-ink)]"
                                 : ""
@@ -864,7 +865,7 @@ export function WebmailNavigationRail({
                               variant="ghost"
                               size="icon"
                               onClick={() => setEditingLabelColor(idx)}
-                              className={`w-3.5 h-3.5 p-0 rounded-full vellum-label-dot-${idx} ${
+                              className={`w-3.5 h-3.5 p-0 rounded-full um-label-dot-${idx} ${
                                 editingLabelColor === idx
                                   ? "ring-2 ring-offset-1 ring-[var(--um-ink)]"
                                   : ""
@@ -905,7 +906,7 @@ export function WebmailNavigationRail({
                     >
                       <span className="flex items-center gap-2 min-w-0">
                         <span
-                          className={`w-2 h-2 rounded-full shrink-0 vellum-label-dot-${label.color_idx % 8}`}
+                          className={`w-2 h-2 rounded-full shrink-0 um-label-dot-${label.color_idx % 8}`}
                         />
                         <span className="truncate">{label.name}</span>
                       </span>

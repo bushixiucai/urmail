@@ -111,19 +111,49 @@ function sanitizePluginEntry(entry: string | undefined): string {
   return trimmed;
 }
 
-function sanitizeRpcPath(rawPath: unknown): string {
-  if (typeof rawPath !== "string") return "";
+function resolveSafeRpcUrl(base: string, rawPath: unknown): string {
+  const normalizedBase = base.replace(/\/+$/, "");
+  if (typeof rawPath !== "string") return normalizedBase;
   const trimmed = rawPath.trim();
-  if (!trimmed) return "";
-  if (trimmed.startsWith("//") || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+  if (!trimmed) return normalizedBase;
+  if (
+    trimmed.startsWith("//") ||
+    trimmed.includes("\\") ||
+    /[\x00-\x1f\x7f]/.test(trimmed) ||
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)
+  ) {
     throw new Error("Invalid plugin RPC path");
   }
   const clean = trimmed.replace(/^\/+/, "");
   const pathOnly = clean.split(/[?#]/, 1)[0] ?? "";
-  if (pathOnly.split("/").some((segment) => segment === "..")) {
+  for (const seg of pathOnly.split("/")) {
+    let decoded = seg;
+    for (let i = 0; i < 3; i++) {
+      if (decoded === ".." || decoded.includes("/") || decoded.includes("\\")) {
+        throw new Error("Invalid plugin RPC path");
+      }
+      try {
+        const next = decodeURIComponent(decoded);
+        if (next === decoded) break;
+        decoded = next;
+      } catch {
+        throw new Error("Invalid plugin RPC path");
+      }
+    }
+    if (decoded === ".." || decoded.includes("/") || decoded.includes("\\")) {
+      throw new Error("Invalid plugin RPC path");
+    }
+  }
+  const target = clean ? `${normalizedBase}/${clean}` : normalizedBase;
+  const resolved = new URL(target, window.location.origin);
+  if (
+    resolved.origin !== window.location.origin ||
+    (resolved.pathname !== normalizedBase &&
+      !resolved.pathname.startsWith(`${normalizedBase}/`))
+  ) {
     throw new Error("Invalid plugin RPC path");
   }
-  return clean;
+  return `${resolved.pathname}${resolved.search}`;
 }
 
 function collectThemeTokens(): Record<string, string> {
@@ -352,7 +382,11 @@ export function PluginIframeHost({
   useEffect(() => {
     const handleMessage = async (event: MessageEvent<unknown>) => {
       const iframeWindow = iframeRef.current?.contentWindow;
-      if (!iframeWindow || event.source !== iframeWindow) {
+      if (
+        !iframeWindow ||
+        event.source !== iframeWindow ||
+        event.origin !== "null"
+      ) {
         return;
       }
 
@@ -387,12 +421,11 @@ export function PluginIframeHost({
         switch (method) {
           case "rpc": {
             const rpcMethod = normalizeRpcMethod(params.method);
-            const cleanPath = sanitizeRpcPath(params.path);
             const base = (
               rpcBasePathRef.current ??
               `/api/v1/mailbox/plugins/${encodeURIComponent(pluginIdRef.current)}/rpc`
             ).replace(/\/+$/, "");
-            const targetUrl = cleanPath ? `${base}/${cleanPath}` : base;
+            const targetUrl = resolveSafeRpcUrl(base, params.path);
             const body = rpcMethod === "GET" ? undefined : params.body;
             const doRequest =
               authModeRef.current === "console"

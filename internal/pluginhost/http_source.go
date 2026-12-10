@@ -11,10 +11,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
@@ -32,8 +34,9 @@ type cachedPluginPackage struct {
 }
 
 type hostControlPluginsPayload struct {
-	Plugins        []hostControlPluginItem `json:"plugins"`
-	SafeModeStages map[string]string       `json:"safe_mode_stages,omitempty"`
+	Plugins            []hostControlPluginItem `json:"plugins"`
+	SafeModeStages     map[string]string       `json:"safe_mode_stages,omitempty"`
+	RecoveryModeActive bool                    `json:"recovery_mode_active"`
 }
 
 type hostControlPluginItem struct {
@@ -46,6 +49,7 @@ type hostControlPluginItem struct {
 	DomainScope              string             `json:"domain_scope"`
 	AllowedDomains           []string           `json:"allowed_domains"`
 	ApprovedHooks            []ApprovedHookSpec `json:"approved_hooks"`
+	ApprovedBackendHooks     []ApprovedHookSpec `json:"approved_backend_hooks,omitempty"`
 	OAuthClientID            string             `json:"oauth_client_id"`
 	OAuthClientSecret        string             `json:"oauth_client_secret,omitempty"`
 	ConfigJSON               json.RawMessage    `json:"config_json,omitempty"`
@@ -69,6 +73,10 @@ type HTTPPluginSource struct {
 
 	safeModeMu     sync.RWMutex
 	safeModeStages map[string]string
+	recoveryMode   atomic.Bool
+
+	transportMu      sync.Mutex
+	gatewayTransport *http.Transport
 }
 
 var (
@@ -76,6 +84,7 @@ var (
 	_ StatusReporter             = (*HTTPPluginSource)(nil)
 	_ IncompatibleStatusReporter = (*HTTPPluginSource)(nil)
 	_ SafeModeChecker            = (*HTTPPluginSource)(nil)
+	_ RecoveryModeChecker        = (*HTTPPluginSource)(nil)
 	_ PluginChangeWatcher        = (*HTTPPluginSource)(nil)
 )
 
@@ -93,6 +102,26 @@ func (s *HTTPPluginSource) baseHTTPURL() (string, error) {
 func (s *HTTPPluginSource) client(timeout time.Duration) *http.Client {
 	if s.HTTPClient != nil {
 		return s.HTTPClient
+	}
+	if strings.HasPrefix(s.GatewayURL, "unix://") {
+		s.transportMu.Lock()
+		tr := s.gatewayTransport
+		if tr == nil {
+			sockPath := strings.TrimPrefix(s.GatewayURL, "unix://")
+			tr = &http.Transport{
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					return (&net.Dialer{}).DialContext(ctx, "unix", sockPath)
+				},
+				MaxIdleConns:    16,
+				IdleConnTimeout: 60 * time.Second,
+			}
+			s.gatewayTransport = tr
+		}
+		s.transportMu.Unlock()
+		return &http.Client{
+			Timeout:   timeout,
+			Transport: tr,
+		}
 	}
 	return newGatewayHTTPClient(s.GatewayURL, timeout)
 }
@@ -147,6 +176,7 @@ func (s *HTTPPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec
 		s.safeModeStages[k] = v
 	}
 	s.safeModeMu.Unlock()
+	s.recoveryMode.Store(payload.RecoveryModeActive)
 
 	activeIDs := make(map[string]struct{}, len(payload.Plugins))
 	specs := make([]PluginSpec, 0, len(payload.Plugins))
@@ -196,6 +226,7 @@ func (s *HTTPPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec
 			DomainScope:              item.DomainScope,
 			AllowedDomains:           item.AllowedDomains,
 			ApprovedHooks:            item.ApprovedHooks,
+			ApprovedBackendHooks:     item.ApprovedBackendHooks,
 			ExplicitAllowedOrigins:   extractExplicitAllowedOrigins(cfgJSON),
 			OAuthClientID:            item.OAuthClientID,
 			OAuthClientSecret:        item.OAuthClientSecret,
@@ -326,6 +357,17 @@ func (s *HTTPPluginSource) IsStageInSafeMode(_ context.Context, stage string) (a
 	}
 	r, ok := s.safeModeStages[stage]
 	return ok, r, nil
+}
+
+// IsRecoveryModeActive reports whether host recovery mode (urmailctl safe-mode) is active.
+func (s *HTTPPluginSource) IsRecoveryModeActive(_ context.Context) (bool, string, error) {
+	if s == nil {
+		return false, "", nil
+	}
+	if s.recoveryMode.Load() {
+		return true, "recovery_mode", nil
+	}
+	return false, "", nil
 }
 
 // WatchChanges subscribes to /api/plugin/v1/_host/events SSE stream and signals notifyCh

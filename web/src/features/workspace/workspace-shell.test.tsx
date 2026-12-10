@@ -385,7 +385,7 @@ describe("WorkspaceShell", () => {
     );
   });
 
-  it("applies vellum-shell class, radius/font-stack attributes, and highlights mobile More button on secondary routes", () => {
+  it("applies um-shell class, radius/font-stack attributes, and highlights mobile More button on secondary routes", () => {
     const { container } = renderWithQuery(
       <MemoryRouter initialEntries={["/workspace/settings"]}>
         <Routes>
@@ -396,7 +396,7 @@ describe("WorkspaceShell", () => {
       </MemoryRouter>,
     );
 
-    const root = container.querySelector(".vellum-shell");
+    const root = container.querySelector(".um-shell");
     expect(root).toBeTruthy();
     expect(root?.getAttribute("data-radius")).toBe("standard");
     expect(root?.getAttribute("data-font-stack")).toBe("system");

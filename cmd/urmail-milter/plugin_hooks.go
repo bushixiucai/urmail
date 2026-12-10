@@ -121,15 +121,44 @@ func buildHookRequest(stage, domain string, req mailspam.VerdictRequest) pluging
 	}
 }
 
+const (
+	maxHeaderMutationCount = 32
+	maxHeaderValueBytes    = 2048
+)
+
 func sanitizeHeaderValue(v string) string {
 	v = strings.ReplaceAll(v, "\r", " ")
 	v = strings.ReplaceAll(v, "\n", " ")
-	return strings.TrimSpace(v)
+	v = strings.TrimSpace(v)
+	if len(v) > maxHeaderValueBytes {
+		v = v[:maxHeaderValueBytes]
+	}
+	return v
+}
+
+func isProtectedMailHeader(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" {
+		return true
+	}
+	if strings.HasPrefix(lower, "arc-") || strings.HasPrefix(lower, "x-urmail-") {
+		return true
+	}
+	switch lower {
+	case "from", "sender", "to", "cc", "bcc", "return-path", "date", "message-id",
+		"dkim-signature", "authentication-results", "received",
+		"mime-version", "content-type", "content-transfer-encoding":
+		return true
+	}
+	return false
 }
 
 func sanitizeHeaderName(name string) string {
 	name = strings.TrimSpace(name)
-	if name == "" || strings.ContainsAny(name, "\r\n:") {
+	if name == "" || strings.ContainsAny(name, "\r\n:\x00") {
+		return ""
+	}
+	if isProtectedMailHeader(name) {
 		return ""
 	}
 	return name
@@ -144,7 +173,10 @@ func applyHeaderMutations(headers []mailspam.Header, addHeaders, setHeaders [][2
 	var deleteHeaders []string
 	seenDelete := make(map[string]struct{})
 
-	for _, kv := range addHeaders {
+	for i, kv := range addHeaders {
+		if i >= maxHeaderMutationCount {
+			break
+		}
 		name := sanitizeHeaderName(kv[0])
 		if name == "" {
 			continue
@@ -154,7 +186,10 @@ func applyHeaderMutations(headers []mailspam.Header, addHeaders, setHeaders [][2
 		insertHeaders = append(insertHeaders, [2]string{name, val})
 	}
 
-	for _, kv := range setHeaders {
+	for i, kv := range setHeaders {
+		if i >= maxHeaderMutationCount {
+			break
+		}
 		name := sanitizeHeaderName(kv[0])
 		if name == "" {
 			continue
@@ -233,6 +268,19 @@ func (h *inboundHandler) Decide(ctx context.Context, req mailspam.VerdictRequest
 
 		updated, ins, dels := applyHeaderMutations(workingReq.Headers, hookResp.AddHeaders, hookResp.SetHeaders)
 		workingReq.Headers = updated
+		if len(dels) > 0 && len(insertHeaders) > 0 {
+			delSet := make(map[string]struct{}, len(dels))
+			for _, d := range dels {
+				delSet[strings.ToLower(d)] = struct{}{}
+			}
+			deduped := insertHeaders[:0]
+			for _, pair := range insertHeaders {
+				if _, removed := delSet[strings.ToLower(pair[0])]; !removed {
+					deduped = append(deduped, pair)
+				}
+			}
+			insertHeaders = deduped
+		}
 		insertHeaders = append(insertHeaders, ins...)
 		for _, d := range dels {
 			key := strings.ToLower(d)
@@ -268,10 +316,24 @@ func (h *inboundHandler) Decide(ctx context.Context, req mailspam.VerdictRequest
 }
 
 func inboundDomain(req mailspam.VerdictRequest) string {
+	var uniqueDomain string
 	for _, rcpt := range req.Recipients {
 		if at := strings.LastIndex(rcpt, "@"); at > 0 && at+1 < len(rcpt) {
-			return strings.ToLower(strings.TrimSpace(rcpt[at+1:]))
+			d := strings.ToLower(strings.TrimSpace(rcpt[at+1:]))
+			if d == "" {
+				continue
+			}
+			if uniqueDomain == "" {
+				uniqueDomain = d
+			} else if uniqueDomain != d {
+				// Multi-domain envelope: do not attribute to a single recipient's domain
+				// so domain-scoped plugins cannot inspect/reject cross-domain recipients.
+				return ""
+			}
 		}
+	}
+	if uniqueDomain != "" {
+		return uniqueDomain
 	}
 	if at := strings.LastIndex(req.EnvelopeFrom, "@"); at > 0 && at+1 < len(req.EnvelopeFrom) {
 		return strings.ToLower(strings.TrimSpace(req.EnvelopeFrom[at+1:]))

@@ -39,7 +39,7 @@ const (
 	defaultOutboundTimeout         = 15 * time.Second
 	defaultGatewayTimeout          = 15 * time.Second
 	secretKVKeyPrefix              = "secret:"
-	secretKVEnvelopePrefix         = "urmail:kvenc:v1:"
+	secretKVEnvelopePrefix         = "urmail:kvenc:v1:" //nolint:gosec // KV envelope format prefix, not a secret
 )
 
 // TokenProvider supplies an OAuth Bearer token for a plugin's host_api_call requests.
@@ -176,6 +176,23 @@ type HostEnv struct {
 	transportMu       sync.Mutex
 	outboundTransport *http.Transport
 	explicitTransport *http.Transport
+	gatewayTransport  *http.Transport
+}
+
+type syncHookContextKey struct{}
+
+// WithSyncHookContext marks ctx as executing inside a synchronous hook/filter/action.
+func WithSyncHookContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, syncHookContextKey{}, true)
+}
+
+// IsSyncHookContext reports whether ctx is executing inside a synchronous hook/filter/action.
+func IsSyncHookContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(syncHookContextKey{}).(bool)
+	return v
 }
 
 // HasHostCapability reports whether the given host capability is approved
@@ -213,6 +230,26 @@ func (e *HostEnv) logger() *slog.Logger {
 func (e *HostEnv) gatewayClient() *http.Client {
 	if e.GatewayClient != nil {
 		return e.GatewayClient
+	}
+	if strings.HasPrefix(e.GatewayURL, "unix://") {
+		e.transportMu.Lock()
+		tr := e.gatewayTransport
+		if tr == nil {
+			sockPath := strings.TrimPrefix(e.GatewayURL, "unix://")
+			tr = &http.Transport{
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					return (&net.Dialer{}).DialContext(ctx, "unix", sockPath)
+				},
+				MaxIdleConns:    16,
+				IdleConnTimeout: 60 * time.Second,
+			}
+			e.gatewayTransport = tr
+		}
+		e.transportMu.Unlock()
+		return &http.Client{
+			Timeout:   defaultGatewayTimeout,
+			Transport: tr,
+		}
 	}
 	return newGatewayHTTPClient(e.GatewayURL, defaultGatewayTimeout)
 }
@@ -397,6 +434,17 @@ func writeJSONResult(p *extism.CurrentPlugin, v any) uint64 {
 	return offs
 }
 
+const maxHostRequestBodyBytes = 8 * 1024 * 1024
+
+func isAllowedHostAPICallHeader(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "content-type", "accept", "idempotency-key", "if-none-match":
+		return true
+	default:
+		return false
+	}
+}
+
 func (e *HostEnv) handleHostAPICall(ctx context.Context, raw []byte) plugingo.HostAPICallResponse {
 	if !e.HasHostCapability("core:api@1") {
 		return plugingo.HostAPICallResponse{Error: e.hostCapabilityDeniedError("core:api@1")}
@@ -405,6 +453,10 @@ func (e *HostEnv) handleHostAPICall(ctx context.Context, raw []byte) plugingo.Ho
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return plugingo.HostAPICallResponse{Error: "invalid request JSON: " + err.Error()}
 	}
+	return e.doGatewayAPICall(ctx, req)
+}
+
+func (e *HostEnv) doGatewayAPICall(ctx context.Context, req plugingo.HostAPICallRequest) plugingo.HostAPICallResponse {
 	if e.GatewayURL == "" {
 		return plugingo.HostAPICallResponse{Error: "gateway URL not configured"}
 	}
@@ -421,11 +473,24 @@ func (e *HostEnv) handleHostAPICall(ctx context.Context, raw []byte) plugingo.Ho
 		method = http.MethodGet
 	}
 
+	if IsSyncHookContext(ctx) && method == http.MethodPost {
+		pathOnly, _, _ := strings.Cut(cleanPath, "?")
+		if strings.HasSuffix(pathOnly, "/send") && strings.Contains(pathOnly, "/mail/") {
+			return plugingo.HostAPICallResponse{Error: "re-entrant mail send is not allowed inside synchronous hooks"}
+		}
+	}
+
 	var bodyBytes []byte
 	if req.BodyB64 != "" {
+		if len(req.BodyB64) > base64.StdEncoding.EncodedLen(maxHostRequestBodyBytes)+4 {
+			return plugingo.HostAPICallResponse{Error: "request body_b64 exceeds maximum allowed size"}
+		}
 		bodyBytes, err = base64.StdEncoding.DecodeString(req.BodyB64)
 		if err != nil {
 			return plugingo.HostAPICallResponse{Error: "invalid body_b64: " + err.Error()}
+		}
+		if len(bodyBytes) > maxHostRequestBodyBytes {
+			return plugingo.HostAPICallResponse{Error: "request body exceeds maximum allowed size"}
 		}
 	}
 
@@ -444,7 +509,7 @@ func (e *HostEnv) handleHostAPICall(ctx context.Context, raw []byte) plugingo.Ho
 		return plugingo.HostAPICallResponse{Error: "build gateway request: " + err.Error()}
 	}
 	for k, v := range req.Headers {
-		if strings.EqualFold(k, "Authorization") || strings.EqualFold(k, "Host") {
+		if !isAllowedHostAPICallHeader(k) {
 			continue
 		}
 		httpReq.Header.Set(k, v)
@@ -488,6 +553,9 @@ func normalizePluginAPIPath(rawPath string) (string, error) {
 	}
 	if !strings.HasPrefix(cleaned, "/api/plugin/v1") {
 		return "", errors.New("host_api_call path must target /api/plugin/v1")
+	}
+	if cleaned == "/api/plugin/v1/_host" || strings.HasPrefix(cleaned, "/api/plugin/v1/_host/") {
+		return "", errors.New("host_api_call path cannot target /api/plugin/v1/_host")
 	}
 	if hasQuery {
 		return cleaned + "?" + queryPart, nil
@@ -577,9 +645,15 @@ func (e *HostEnv) handleOutboundHTTP(ctx context.Context, raw []byte) plugingo.O
 
 	var bodyBytes []byte
 	if req.BodyB64 != "" {
+		if len(req.BodyB64) > base64.StdEncoding.EncodedLen(maxHostRequestBodyBytes)+4 {
+			return plugingo.OutboundHTTPResponse{Error: "request body_b64 exceeds maximum allowed size"}
+		}
 		bodyBytes, err = base64.StdEncoding.DecodeString(req.BodyB64)
 		if err != nil {
 			return plugingo.OutboundHTTPResponse{Error: "invalid body_b64: " + err.Error()}
+		}
+		if len(bodyBytes) > maxHostRequestBodyBytes {
+			return plugingo.OutboundHTTPResponse{Error: "request body exceeds maximum allowed size"}
 		}
 	}
 
@@ -653,7 +727,7 @@ func containsOrigin(origin string, allowed []string) bool {
 }
 
 func isHardDeniedHostOrPort(host, port string) bool {
-	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	h := strings.TrimSuffix(strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]")), ".")
 	switch h {
 	case "metadata.google.internal", "metadata.goog",
 		"pg", "postgres", "dovecot", "postfix",
@@ -685,6 +759,9 @@ func isHardDeniedIP(ip net.IP) bool {
 	}
 	if v4 := ip.To4(); v4 != nil {
 		ip = v4
+	}
+	if ip.Equal(net.ParseIP("100.100.100.200")) || ip.Equal(net.ParseIP("fd00:ec2::254")) {
+		return true
 	}
 	return ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast()
 }
@@ -1051,25 +1128,42 @@ func (e *HostEnv) callKVAPI(ctx context.Context, method, apiPath string, body []
 		req.Headers = map[string]string{"Content-Type": "application/json"}
 		req.BodyB64 = base64.StdEncoding.EncodeToString(body)
 	}
-	rawReq, _ := json.Marshal(req)
-	return e.handleHostAPICall(ctx, rawReq)
+	return e.doGatewayAPICall(ctx, req)
 }
+
+const (
+	maxLogMessageBytes = 4096
+	maxLogFieldCount   = 16
+	maxLogFieldValLen  = 1024
+)
 
 func (e *HostEnv) emitLog(req plugingo.LogRequest) {
 	logger := e.logger().With("plugin_id", e.PluginID)
-	args := make([]any, 0, len(req.Fields)*2)
+	msg := req.Message
+	if len(msg) > maxLogMessageBytes {
+		msg = msg[:maxLogMessageBytes] + "...[truncated]"
+	}
+	args := make([]any, 0, min(len(req.Fields), maxLogFieldCount)*2)
+	count := 0
 	for k, v := range req.Fields {
+		if count >= maxLogFieldCount {
+			break
+		}
+		if s, ok := v.(string); ok && len(s) > maxLogFieldValLen {
+			v = s[:maxLogFieldValLen] + "...[truncated]"
+		}
 		args = append(args, k, v)
+		count++
 	}
 	switch strings.ToLower(req.Level) {
 	case "debug":
-		logger.Debug(req.Message, args...)
+		logger.Debug(msg, args...)
 	case "warn", "warning":
-		logger.Warn(req.Message, args...)
+		logger.Warn(msg, args...)
 	case "error":
-		logger.Error(req.Message, args...)
+		logger.Error(msg, args...)
 	default:
-		logger.Info(req.Message, args...)
+		logger.Info(msg, args...)
 	}
 }
 

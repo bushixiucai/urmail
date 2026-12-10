@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -80,17 +81,22 @@ describe("PluginDetailPage", () => {
   });
 
   it("renders plugin name, 5-tab navigation, and JsonSchemaForm for :pluginId route", async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     const { container } = render(
-      <MemoryRouter
-        initialEntries={["/console/plugins/external-mail?tab=settings"]}
-      >
-        <Routes>
-          <Route
-            path="/console/plugins/:pluginId"
-            element={<PluginDetailPage />}
-          />
-        </Routes>
-      </MemoryRouter>,
+      <QueryClientProvider client={qc}>
+        <MemoryRouter
+          initialEntries={["/console/plugins/external-mail?tab=settings"]}
+        >
+          <Routes>
+            <Route
+              path="/console/plugins/:pluginId"
+              element={<PluginDetailPage />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     await waitFor(() => {

@@ -281,9 +281,12 @@ func (s *pgWorkspaceExtensionsStore) ResolveActiveDomainTheme(ctx context.Contex
 		return nil, nil
 	}
 
-	var rec theme.ThemeRecord
-	var manifestBytes []byte
-	var sig string
+	var (
+		rec               theme.ThemeRecord
+		manifestBytes     []byte
+		sig               string
+		signatureVerified bool
+	)
 	err := s.pool.QueryRow(ctx,
 		`SELECT t.id,
 		        t.active_version,
@@ -291,7 +294,8 @@ func (s *pgWorkspaceExtensionsStore) ResolveActiveDomainTheme(ctx context.Contex
 		        t.manifest,
 		        COALESCE(t.esm_authorized, false),
 		        COALESCE(t.esm_render_mode, 'none'),
-		        COALESCE(pkg.signature, '')
+		        COALESCE(pkg.signature, ''),
+		        COALESCE(pkg.signature_verified, false)
 		   FROM integration.themes t
 		   LEFT JOIN integration.theme_packages pkg
 		     ON pkg.theme_id = t.id
@@ -306,6 +310,7 @@ func (s *pgWorkspaceExtensionsStore) ResolveActiveDomainTheme(ctx context.Contex
 		&rec.ESMAuthorized,
 		&rec.ESMRenderMode,
 		&sig,
+		&signatureVerified,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -320,6 +325,6 @@ func (s *pgWorkspaceExtensionsStore) ResolveActiveDomainTheme(ctx context.Contex
 	}
 	return &WorkspaceExtensionThemeCandidate{
 		Record:            rec,
-		SignatureVerified: strings.TrimSpace(sig) != "",
+		SignatureVerified: signatureVerified && strings.TrimSpace(sig) != "",
 	}, nil
 }

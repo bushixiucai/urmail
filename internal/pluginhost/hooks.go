@@ -102,8 +102,16 @@ type hookCandidate struct {
 func (m *HostManager) ExecuteHookPipeline(ctx context.Context, stage string, req plugingo.HookRequest) plugingo.HookPipelineResponse {
 	m.mu.RLock()
 	checker := m.safeModeChecker
+	recChecker := m.recoveryModeChecker
 	invoker := m.hookInvoker
 	m.mu.RUnlock()
+
+	if recChecker != nil && isAuthOrConsoleHook(stage) {
+		if active, reason, err := recChecker.IsRecoveryModeActive(ctx); err == nil && active {
+			m.logger.Warn("recovery mode active, bypassing auth/console hooks", "stage", stage, "reason", reason)
+			return safeModeResponse(stage)
+		}
+	}
 
 	if checker != nil {
 		active, reason, err := checker.IsStageInSafeMode(ctx, stage)
@@ -142,13 +150,7 @@ func (m *HostManager) ExecuteHookPipeline(ctx context.Context, stage string, req
 			continue
 		}
 
-		callTimeout := MaxSingleHookTimeout
-		if cand.hook.TimeoutMS > 0 {
-			configured := time.Duration(cand.hook.TimeoutMS) * time.Millisecond
-			if configured < callTimeout {
-				callTimeout = configured
-			}
-		}
+		callTimeout := resolveHookTimeout(cand.hook)
 
 		var (
 			hookResp plugingo.HookResponse
@@ -297,14 +299,50 @@ func pluginMatchesDomain(spec PluginSpec, domain string) bool {
 	return false
 }
 
+const maxHookResponseBytes = 256 << 10 // 256 KiB
+
+func isAuthOrConsoleHook(stage string) bool {
+	return strings.HasPrefix(stage, "auth.") || strings.HasPrefix(stage, "console.") || strings.HasPrefix(stage, "login.")
+}
+
+func jsonValueKind(raw json.RawMessage) byte {
+	for _, b := range raw {
+		switch b {
+		case ' ', '\t', '\r', '\n':
+			continue
+		default:
+			return b
+		}
+	}
+	return 0
+}
+
+func isValidFilterReplacement(prev, next json.RawMessage) bool {
+	kNext := jsonValueKind(next)
+	if kNext == 0 || kNext == 'n' { // empty or null
+		return false
+	}
+	kPrev := jsonValueKind(prev)
+	if kPrev == 0 || kPrev == 'n' {
+		return true
+	}
+	if (kPrev == '{' || kPrev == '[') && kNext != kPrev {
+		return false
+	}
+	return true
+}
+
 func invokeWasmHook(ctx context.Context, rt *PluginRuntime, req plugingo.HookRequest, timeout time.Duration) (plugingo.HookResponse, error) {
 	raw, err := json.Marshal(req)
 	if err != nil {
 		return plugingo.HookResponse{}, err
 	}
-	out, err := rt.Call(ctx, "on_hook", raw, timeout)
+	out, err := rt.Call(WithSyncHookContext(ctx), "on_hook", raw, timeout)
 	if err != nil {
 		return plugingo.HookResponse{}, err
+	}
+	if len(out) > maxHookResponseBytes {
+		return plugingo.HookResponse{}, fmt.Errorf("pluginhost: on_hook response exceeds %d bytes", maxHookResponseBytes)
 	}
 	var resp plugingo.HookResponse
 	if err := json.Unmarshal(out, &resp); err != nil {
@@ -406,7 +444,7 @@ func (m *HostManager) ExecuteFilterPipeline(ctx context.Context, hook string, in
 	}
 
 	recoveryActive := m.isRecoveryActive(ctx, recChecker, hook)
-	candidates := m.collectBackendHookCandidates(hook, hctx.Domain, hctx.Metadata, recoveryActive)
+	candidates := m.collectBackendHookCandidates(hook, "filter", hctx.Domain, hctx.Metadata, recoveryActive)
 	if len(candidates) == 0 {
 		return res, nil
 	}
@@ -464,13 +502,13 @@ func (m *HostManager) ExecuteFilterPipeline(ctx context.Context, hook string, in
 			continue
 		}
 
-		if fRes.Cancel {
+		if fRes.Cancel && cand.hook.SecurityCritical {
 			res.Canceled = true
 			res.CanceledBy = cand.pluginID
 			res.Reason = fRes.Reason
 			return res, nil
 		}
-		if len(fRes.Value) > 0 {
+		if len(fRes.Value) > 0 && isValidFilterReplacement(res.Value, fRes.Value) {
 			res.Value = fRes.Value
 		}
 	}
@@ -505,7 +543,7 @@ func (m *HostManager) ExecuteHookAction(ctx context.Context, hook string, args a
 	}
 
 	recoveryActive := m.isRecoveryActive(ctx, recChecker, hook)
-	candidates := m.collectBackendHookCandidates(hook, hctx.Domain, hctx.Metadata, recoveryActive)
+	candidates := m.collectBackendHookCandidates(hook, "action", hctx.Domain, hctx.Metadata, recoveryActive)
 	if len(candidates) == 0 {
 		return res, nil
 	}
@@ -595,7 +633,10 @@ func (m *HostManager) isRecoveryActive(ctx context.Context, checker RecoveryMode
 	return active
 }
 
-func (m *HostManager) collectBackendHookCandidates(hookName, domain string, metadata map[string]any, recoveryActive bool) []hookCandidate {
+func (m *HostManager) collectBackendHookCandidates(hookName, kind, domain string, metadata map[string]any, recoveryActive bool) []hookCandidate {
+	if recoveryActive && isAuthOrConsoleHook(hookName) {
+		return nil
+	}
 	visibleAllowlist, hasVisibleAllowlist := extractVisiblePluginAllowlist(metadata)
 
 	m.mu.RLock()
@@ -615,6 +656,9 @@ func (m *HostManager) collectBackendHookCandidates(hookName, domain string, meta
 		for _, hookList := range [][]ApprovedHookSpec{rt.spec.ApprovedBackendHooks, rt.spec.ApprovedHooks} {
 			for _, h := range hookList {
 				if !h.Enabled || h.Stage != hookName {
+					continue
+				}
+				if h.Kind != "" && h.Kind != kind {
 					continue
 				}
 				if recoveryActive && !h.SecurityCritical {
@@ -681,9 +725,12 @@ func invokeWasmFilter(ctx context.Context, rt *PluginRuntime, inv plugingo.HookI
 	if err != nil {
 		return plugingo.FilterResult{}, err
 	}
-	out, err := rt.Call(ctx, "on_filter", raw, timeout)
+	out, err := rt.Call(WithSyncHookContext(ctx), "on_filter", raw, timeout)
 	if err != nil {
 		return plugingo.FilterResult{}, err
+	}
+	if len(out) > maxHookResponseBytes {
+		return plugingo.FilterResult{}, fmt.Errorf("pluginhost: on_filter response exceeds %d bytes", maxHookResponseBytes)
 	}
 	var resp plugingo.FilterResult
 	if err := json.Unmarshal(out, &resp); err != nil {
@@ -697,9 +744,12 @@ func invokeWasmHookAction(ctx context.Context, rt *PluginRuntime, inv plugingo.H
 	if err != nil {
 		return plugingo.HookActionResult{}, err
 	}
-	out, err := rt.Call(ctx, "on_hook_action", raw, timeout)
+	out, err := rt.Call(WithSyncHookContext(ctx), "on_hook_action", raw, timeout)
 	if err != nil {
 		return plugingo.HookActionResult{}, err
+	}
+	if len(out) > maxHookResponseBytes {
+		return plugingo.HookActionResult{}, fmt.Errorf("pluginhost: on_hook_action response exceeds %d bytes", maxHookResponseBytes)
 	}
 	var resp plugingo.HookActionResult
 	if err := json.Unmarshal(out, &resp); err != nil {

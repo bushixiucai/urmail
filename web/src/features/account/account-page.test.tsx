@@ -60,7 +60,7 @@ describe("AccountPage", () => {
     ).toBeTruthy();
 
     const passwordTab = screen.getByRole("tab", { name: "修改密码" });
-    const mfaTab = screen.getByRole("tab", { name: "MFA 与 Telegram" });
+    const mfaTab = screen.getByRole("tab", { name: "MFA 与安全" });
     const sessionsTab = screen.getByRole("tab", { name: "活跃会话" });
     const tokensTab = screen.getByRole("tab", { name: "个人访问令牌 (PAT)" });
 
@@ -105,7 +105,7 @@ describe("AccountPage", () => {
   it("falls back legacy ?tab=security to the mfa tab", () => {
     renderAccount("/console/account?tab=security");
 
-    const mfaTab = screen.getByRole("tab", { name: "MFA 与 Telegram" });
+    const mfaTab = screen.getByRole("tab", { name: "MFA 与安全" });
     expect(mfaTab.getAttribute("aria-selected")).toBe("true");
     expect(screen.getByTestId("mfa-settings-page").textContent).toBe(
       "MfaSettingsPage:mfa",

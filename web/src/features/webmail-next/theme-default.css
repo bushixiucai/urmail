@@ -1,4 +1,4 @@
-/* web/src/features/webmail-next/theme-vellum.css */
+/* web/src/features/webmail-next/theme-default.css */
 
 /* 语义后缀词表（role × part，UIUX 2026-11-10 复核口径）：
    strong=更艳（同 role 内更强的一档）／deep=更深（暗一档的文本色）／
@@ -86,21 +86,21 @@
   --um-success-text: #166534;
 }
 
-/* T3 vellum-shell 桥（pm-brand-regress-1 裁定 D3，UIUX 2026-11-28）：
+/* T3 um-shell 桥（pm-brand-regress-1 裁定 D3，UIUX 2026-11-28）：
    shadcn 体系页面（auth/console 登录面）的作用域覆写，冷灰→纸面；
    primary/ring 语义维持。dark 不新增（决策①b，v1 light-only）。 */
-.vellum-shell {
-  --background: #faf9f5; /* vellum-ground */
-  --foreground: #18181b; /* vellum-ink */
-  --card: #ffffff; /* vellum-surface */
+.um-shell {
+  --background: #faf9f5; /* um-ground */
+  --foreground: #18181b; /* um-ink */
+  --card: #ffffff; /* um-surface */
   --card-foreground: #18181b;
   --popover: #ffffff;
   --popover-foreground: #18181b;
-  --muted: #f6f4ee; /* vellum-surface-muted */
-  --muted-foreground: #52525b; /* vellum-ink-secondary */
-  --accent: #f3f1ec; /* vellum-border-subtle */
+  --muted: #f6f4ee; /* um-surface-muted */
+  --muted-foreground: #52525b; /* um-ink-secondary */
+  --accent: #f3f1ec; /* um-border-subtle */
   --accent-foreground: #18181b;
-  --border: #ebe8e0; /* vellum-border */
+  --border: #ebe8e0; /* um-border */
   --input: #ebe8e0;
   --primary: #18181b;
   --primary-foreground: #ffffff;
@@ -136,7 +136,7 @@
   --radius: var(--um-radius-md);
 }
 
-.webmail-vellum-root {
+.um-workspace-root {
   --um-font-family:
     -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
@@ -152,24 +152,24 @@
 }
 
 /* Radius presets */
-.vellum-shell[data-radius="sharp"],
-.webmail-vellum-root[data-radius="sharp"] {
+.um-shell[data-radius="sharp"],
+.um-workspace-root[data-radius="sharp"] {
   --um-radius-sm: 2px;
   --um-radius-md: 4px;
   --um-radius-lg: 6px;
   --radius: var(--um-radius-md);
 }
 
-.vellum-shell[data-radius="standard"],
-.webmail-vellum-root[data-radius="standard"] {
+.um-shell[data-radius="standard"],
+.um-workspace-root[data-radius="standard"] {
   --um-radius-sm: 4px;
   --um-radius-md: 6px;
   --um-radius-lg: 8px;
   --radius: var(--um-radius-md);
 }
 
-.vellum-shell[data-radius="rounded"],
-.webmail-vellum-root[data-radius="rounded"] {
+.um-shell[data-radius="rounded"],
+.um-workspace-root[data-radius="rounded"] {
   --um-radius-sm: 8px;
   --um-radius-md: 12px;
   --um-radius-lg: 16px;
@@ -177,8 +177,8 @@
 }
 
 /* Font-stack presets */
-.vellum-shell[data-font-stack="system"],
-.webmail-vellum-root[data-font-stack="system"] {
+.um-shell[data-font-stack="system"],
+.um-workspace-root[data-font-stack="system"] {
   --um-font-family:
     -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
@@ -186,10 +186,10 @@
   font-family: var(--um-font-family);
 }
 
-.vellum-shell[data-font-stack="sans"],
-.vellum-shell[data-font-stack="humanist"],
-.webmail-vellum-root[data-font-stack="sans"],
-.webmail-vellum-root[data-font-stack="humanist"] {
+.um-shell[data-font-stack="sans"],
+.um-shell[data-font-stack="humanist"],
+.um-workspace-root[data-font-stack="sans"],
+.um-workspace-root[data-font-stack="humanist"] {
   --um-font-family:
     ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
     "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
@@ -197,10 +197,10 @@
   font-family: var(--um-font-family);
 }
 
-.vellum-shell[data-font-stack="serif"],
-.vellum-shell[data-font-stack="editorial"],
-.webmail-vellum-root[data-font-stack="serif"],
-.webmail-vellum-root[data-font-stack="editorial"] {
+.um-shell[data-font-stack="serif"],
+.um-shell[data-font-stack="editorial"],
+.um-workspace-root[data-font-stack="serif"],
+.um-workspace-root[data-font-stack="editorial"] {
   --um-font-family:
     "Georgia", "Songti SC", "STSong", "Noto Serif CJK SC", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
@@ -208,8 +208,8 @@
   font-family: var(--um-font-family);
 }
 
-.vellum-shell[data-font-stack="cjk"],
-.webmail-vellum-root[data-font-stack="cjk"] {
+.um-shell[data-font-stack="cjk"],
+.um-workspace-root[data-font-stack="cjk"] {
   --um-font-family:
     "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
     "WenQuanYi Micro Hei", sans-serif;
@@ -217,35 +217,35 @@
 }
 
 /* Axis 1: Sidebar layout */
-.webmail-vellum-root[data-layout-sidebar="full"]
-  .vellum-sidebar:not([data-collapsed="true"]) {
+.um-workspace-root[data-layout-sidebar="full"]
+  .um-sidebar:not([data-collapsed="true"]) {
   width: 14rem;
 }
 
-.webmail-vellum-root .vellum-sidebar[data-collapsed="true"] {
+.um-workspace-root .um-sidebar[data-collapsed="true"] {
   width: 4rem;
   min-width: 4rem;
 }
 
-.webmail-vellum-root[data-layout-sidebar="rail"] .vellum-sidebar {
+.um-workspace-root[data-layout-sidebar="rail"] .um-sidebar {
   width: 4rem;
   min-width: 4rem;
   align-items: center;
 }
 
-.webmail-vellum-root[data-layout-sidebar="rail"]
-  .vellum-sidebar
+.um-workspace-root[data-layout-sidebar="rail"]
+  .um-sidebar
   nav
   button
   span:not([data-badge]),
-.webmail-vellum-root[data-layout-sidebar="rail"]
-  .vellum-sidebar
+.um-workspace-root[data-layout-sidebar="rail"]
+  .um-sidebar
   [data-testid="webmail-compose-button"]
   span {
   display: none;
 }
 
-.webmail-vellum-root[data-layout-sidebar="floating"] .vellum-sidebar {
+.um-workspace-root[data-layout-sidebar="floating"] .um-sidebar {
   background-color: var(--um-surface);
   margin: 8px;
   border: 1px solid var(--um-border);
@@ -255,17 +255,17 @@
 }
 
 /* Axis 2: List row layout */
-.webmail-vellum-root[data-layout-list-row="compact"] .mail-row-item {
+.um-workspace-root[data-layout-list-row="compact"] .mail-row-item {
   min-height: 36px;
   padding-top: 6px;
   padding-bottom: 6px;
 }
 
-.webmail-vellum-root[data-layout-list-row="two_line"] .mail-row-item {
+.um-workspace-root[data-layout-list-row="two_line"] .mail-row-item {
   min-height: 52px;
 }
 
-.webmail-vellum-root[data-layout-list-row="card"] .mail-row-item {
+.um-workspace-root[data-layout-list-row="card"] .mail-row-item {
   margin: 4px 8px;
   border: 1px solid var(--um-border);
   border-radius: var(--um-radius-md);
@@ -273,13 +273,13 @@
 }
 
 /* Axis 3: Reading pane layout */
-.webmail-vellum-root[data-layout-reading-pane="flat"] .vellum-reading-pane {
+.um-workspace-root[data-layout-reading-pane="flat"] .um-reading-pane {
   margin: 0;
   border-radius: 0;
   box-shadow: none;
 }
 
-.webmail-vellum-root[data-layout-reading-pane="card"] .vellum-reading-pane {
+.um-workspace-root[data-layout-reading-pane="card"] .um-reading-pane {
   margin: 8px;
   border: 1px solid var(--um-border);
   border-radius: var(--um-radius-lg);
@@ -290,25 +290,25 @@
 }
 
 /* Axis 4: Topbar layout */
-.webmail-vellum-root[data-layout-topbar="standalone"] .vellum-topbar {
+.um-workspace-root[data-layout-topbar="standalone"] .um-topbar {
   height: 3rem;
 }
 
-.webmail-vellum-root[data-layout-topbar="merged"] .vellum-topbar {
+.um-workspace-root[data-layout-topbar="merged"] .um-topbar {
   height: 2.5rem;
   background-color: var(--um-ground);
   border-bottom-color: var(--um-border-subtle);
 }
 
 /* Axis 5: Compose surface layout */
-.webmail-vellum-root[data-layout-compose="dock"]
-  .vellum-compose-surface:not([data-minimized="true"]) {
+.um-workspace-root[data-layout-compose="dock"]
+  .um-compose-surface:not([data-minimized="true"]) {
   bottom: 0;
   right: 2rem;
 }
 
-.webmail-vellum-root[data-layout-compose="modal"]
-  .vellum-compose-surface:not([data-minimized="true"]) {
+.um-workspace-root[data-layout-compose="modal"]
+  .um-compose-surface:not([data-minimized="true"]) {
   top: 50%;
   left: 50%;
   right: auto;
@@ -318,8 +318,8 @@
   max-height: 85vh;
 }
 
-.webmail-vellum-root[data-layout-compose="fullscreen"]
-  .vellum-compose-surface:not([data-minimized="true"]) {
+.um-workspace-root[data-layout-compose="fullscreen"]
+  .um-compose-surface:not([data-minimized="true"]) {
   inset: 0;
   width: 100vw;
   height: 100vh;
@@ -374,7 +374,7 @@
 
 /* 批次 2 B2-2：骨架块一次性淡入，无 pulse 循环（PHASE3 规格明令无闪光）。
    块本身只有底色与圆角，动效统一由本类承担。 */
-@keyframes vellum-fade-in {
+@keyframes um-fade-in {
   from {
     opacity: 0;
   }
@@ -383,11 +383,11 @@
   }
 }
 
-.vellum-skeleton-fade {
-  animation: vellum-fade-in 200ms ease-out;
+.um-skeleton-fade {
+  animation: um-fade-in 200ms ease-out;
 }
 
-.vellum-skeleton-block {
+.um-skeleton-block {
   border-radius: var(--um-radius-sm);
   background-color: var(--um-surface-muted);
 }
@@ -458,8 +458,8 @@
   --um-success-text-strong: #4ade80;
 }
 
-:root.dark .vellum-shell,
-.dark .vellum-shell {
+:root.dark .um-shell,
+.dark .um-shell {
   --background: #121214;
   --foreground: #f4f4f5;
   --card: #18181b;
@@ -483,12 +483,12 @@
   --console-brand-accent-foreground: #18181b;
 }
 
-/* When an active skin is applied on <html>, let .vellum-shell inherit skin tokens
+/* When an active skin is applied on <html>, let .um-shell inherit skin tokens
    across the entire Workspace shell & all non-Mail apps in both light and dark modes. */
-[data-urmail-skin="active"] .vellum-shell,
-:root.dark[data-urmail-skin="active"] .vellum-shell,
-[data-urmail-skin="active"].dark .vellum-shell,
-[data-urmail-skin="active"] .dark .vellum-shell {
+[data-urmail-skin="active"] .um-shell,
+:root.dark[data-urmail-skin="active"] .um-shell,
+[data-urmail-skin="active"].dark .um-shell,
+[data-urmail-skin="active"] .dark .um-shell {
   --background: var(--um-ground);
   --foreground: var(--um-ink);
   --card: var(--um-surface);
@@ -513,12 +513,12 @@
   --console-brand-accent-foreground: var(--um-cta-foreground);
 }
 
-.webmail-vellum-root ::selection {
+.um-workspace-root ::selection {
   background-color: var(--um-brand-soft);
   color: var(--um-ink);
 }
 
-.webmail-vellum-root * {
+.um-workspace-root * {
   scrollbar-width: thin;
   scrollbar-color: var(--um-border-strong) transparent;
 }
@@ -562,60 +562,60 @@
   --um-label-bg-7: rgba(251, 146, 60, 0.16);
 }
 
-.vellum-label-dot-0 {
+.um-label-dot-0 {
   background-color: var(--um-label-0);
 }
-.vellum-label-dot-1 {
+.um-label-dot-1 {
   background-color: var(--um-label-1);
 }
-.vellum-label-dot-2 {
+.um-label-dot-2 {
   background-color: var(--um-label-2);
 }
-.vellum-label-dot-3 {
+.um-label-dot-3 {
   background-color: var(--um-label-3);
 }
-.vellum-label-dot-4 {
+.um-label-dot-4 {
   background-color: var(--um-label-4);
 }
-.vellum-label-dot-5 {
+.um-label-dot-5 {
   background-color: var(--um-label-5);
 }
-.vellum-label-dot-6 {
+.um-label-dot-6 {
   background-color: var(--um-label-6);
 }
-.vellum-label-dot-7 {
+.um-label-dot-7 {
   background-color: var(--um-label-7);
 }
 
-.vellum-label-chip-0 {
+.um-label-chip-0 {
   color: var(--um-label-0);
   background-color: var(--um-label-bg-0);
 }
-.vellum-label-chip-1 {
+.um-label-chip-1 {
   color: var(--um-label-1);
   background-color: var(--um-label-bg-1);
 }
-.vellum-label-chip-2 {
+.um-label-chip-2 {
   color: var(--um-label-2);
   background-color: var(--um-label-bg-2);
 }
-.vellum-label-chip-3 {
+.um-label-chip-3 {
   color: var(--um-label-3);
   background-color: var(--um-label-bg-3);
 }
-.vellum-label-chip-4 {
+.um-label-chip-4 {
   color: var(--um-label-4);
   background-color: var(--um-label-bg-4);
 }
-.vellum-label-chip-5 {
+.um-label-chip-5 {
   color: var(--um-label-5);
   background-color: var(--um-label-bg-5);
 }
-.vellum-label-chip-6 {
+.um-label-chip-6 {
   color: var(--um-label-6);
   background-color: var(--um-label-bg-6);
 }
-.vellum-label-chip-7 {
+.um-label-chip-7 {
   color: var(--um-label-7);
   background-color: var(--um-label-bg-7);
 }

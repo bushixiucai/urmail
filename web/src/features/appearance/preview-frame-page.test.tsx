@@ -27,7 +27,7 @@ describe("PreviewFramePage", () => {
     render(<PreviewFramePage />);
     const root = screen.getByTestId("preview-frame-root");
     expect(root.getAttribute("data-view")).toBe("webmail");
-    expect(root.className).not.toContain("vellum-shell");
+    expect(root.className).not.toContain("um-shell");
 
     const crossOriginSnapshot: PreviewFrameSnapshot = {
       type: "urmail:appearance-preview",
@@ -97,7 +97,7 @@ describe("PreviewFramePage", () => {
 
     const root = screen.getByTestId("preview-frame-root");
     expect(root.getAttribute("data-view")).toBe("webmail");
-    expect(root.className).not.toContain("vellum-shell");
+    expect(root.className).not.toContain("um-shell");
     expect(root.getAttribute("data-color-mode")).toBe("dark");
     expect(root.getAttribute("data-viewport")).toBe("mobile");
     expect(root.getAttribute("data-layout-sidebar")).toBe("rail");

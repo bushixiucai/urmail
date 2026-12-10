@@ -3,6 +3,7 @@ package webhook
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -141,12 +142,27 @@ func (d *PluginDispatcher) DispatchEvent(ctx context.Context, tenantID, eventID 
 		return fmt.Errorf("webhook: list subscribed plugins: %w", err)
 	}
 
+	var targetPluginID string
+	if eventType == "auth.login_challenge.v1" {
+		var meta struct {
+			TargetPluginID string `json:"target_plugin_id"`
+		}
+		if err := json.Unmarshal(payload, &meta); err != nil || strings.TrimSpace(meta.TargetPluginID) == "" {
+			// Never broadcast login challenges without an explicit target_plugin_id.
+			return nil
+		}
+		targetPluginID = strings.TrimSpace(meta.TargetPluginID)
+	}
+
 	var firstErr error
 	for _, sub := range subs {
 		if !sub.Enabled {
 			continue
 		}
 		if sub.EventType != "" && sub.EventType != eventType {
+			continue
+		}
+		if targetPluginID != "" && sub.PluginID != targetPluginID {
 			continue
 		}
 

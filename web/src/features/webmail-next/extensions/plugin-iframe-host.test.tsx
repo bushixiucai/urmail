@@ -40,6 +40,7 @@ describe("PluginIframeHost", () => {
     // Simulate iframe ready handshake
     window.dispatchEvent(
       new MessageEvent("message", {
+        origin: "null",
         source: iframe.contentWindow as Window,
         data: {
           channel: "urmail:plugin-ui-bridge",
@@ -102,6 +103,7 @@ describe("PluginIframeHost", () => {
 
     window.dispatchEvent(
       new MessageEvent("message", {
+        origin: "null",
         source: iframe.contentWindow as Window,
         data: {
           channel: "urmail:plugin-ui-bridge",

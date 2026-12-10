@@ -389,7 +389,7 @@ func TestGetMailboxBootstrap(t *testing.T) {
 		if body.Theme.ID != "ocean-skin" || body.Theme.Fallback {
 			t.Fatalf("expected ocean-skin non-fallback, got %+v", body.Theme)
 		}
-		if !slices.Equal(body.Theme.Stylesheets, []string{"/api/v1/themes/ocean-skin/assets/theme.css"}) {
+		if !slices.Equal(body.Theme.Stylesheets, []string{"/api/v1/themes/ocean-skin/assets/dist/theme.css"}) {
 			t.Fatalf("unexpected stylesheets: %+v", body.Theme.Stylesheets)
 		}
 		var tokens theme.ThemeTokens
@@ -400,7 +400,7 @@ func TestGetMailboxBootstrap(t *testing.T) {
 		// Verify GET /api/v1/themes/:id/assets/*filepath serves theme.css with ETag & 304 support.
 		assetRouter := gin.New()
 		assetRouter.GET("/api/v1/themes/:id/assets/*filepath", h.GetThemeAsset)
-		assetReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/themes/ocean-skin/assets/theme.css", nil)
+		assetReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/themes/ocean-skin/assets/dist/theme.css", nil)
 		assetRec := httptest.NewRecorder()
 		assetRouter.ServeHTTP(assetRec, assetReq)
 		if assetRec.Code != http.StatusOK {
@@ -413,7 +413,7 @@ func TestGetMailboxBootstrap(t *testing.T) {
 		if etag == "" {
 			t.Fatalf("expected ETag header on theme asset")
 		}
-		req304 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/themes/ocean-skin/assets/theme.css", nil)
+		req304 := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/themes/ocean-skin/assets/dist/theme.css", nil)
 		req304.Header.Set("If-None-Match", etag)
 		rec304 := httptest.NewRecorder()
 		assetRouter.ServeHTTP(rec304, req304)

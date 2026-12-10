@@ -25,8 +25,8 @@ import (
 	"testing"
 	"time"
 
-	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 	extism "github.com/extism/go-sdk"
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
 	"github.com/bushixiucai/urmail/internal/platform/ssrf"
 	"github.com/bushixiucai/urmail/internal/platform/webhooks"
@@ -39,7 +39,6 @@ import (
 	"encoding/json"
 
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
-	extism "github.com/extism/go-sdk"
 )
 
 //go:wasmexport handle_http
@@ -1059,7 +1058,6 @@ func TestPluginRuntimeConcurrentCloseAndRelease(t *testing.T) {
 
 		var wg sync.WaitGroup
 		for _, inst := range insts {
-			inst := inst
 			wg.Add(1)
 			go func() {
 				defer wg.Done()

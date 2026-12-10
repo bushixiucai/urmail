@@ -107,15 +107,30 @@ func sanitizeTokenValue(raw string) (string, bool) {
 	if len(trimmed) < 1 || len(trimmed) > 256 {
 		return "", false
 	}
-	if strings.ContainsAny(trimmed, "{};<>") {
+	if strings.ContainsAny(trimmed, "{};<>\\") {
+		return "", false
+	}
+	if strings.Contains(trimmed, "/*") || strings.Contains(trimmed, "*/") {
 		return "", false
 	}
 	lower := strings.ToLower(trimmed)
-	if strings.Contains(lower, "url(") || strings.Contains(lower, "@import") || strings.Contains(lower, "expression(") {
+	if strings.Contains(lower, "url(") ||
+		strings.Contains(lower, "@import") ||
+		strings.Contains(lower, "expression(") ||
+		strings.Contains(lower, "image-set(") {
 		return "", false
+	}
+	if strings.Contains(lower, "var(") {
+		for _, m := range cssVarRefPattern.FindAllStringSubmatch(trimmed, -1) {
+			if len(m) >= 2 && !tokenNamePattern.MatchString(m[1]) {
+				return "", false
+			}
+		}
 	}
 	return trimmed, true
 }
+
+var cssVarRefPattern = regexp.MustCompile(`(?i)var\(\s*(--[a-z0-9-]+)`)
 
 // MarshalNormalized serializes t as canonical {"light":{...},"dark":{...}} JSON.
 func (t ThemeTokens) MarshalNormalized() ([]byte, error) {
@@ -146,14 +161,27 @@ func NormalizeThemeTokensJSON(raw []byte) json.RawMessage {
 }
 
 // MergeAndResolveTokens merges theme CSS tokens in precedence order:
-// base tokens.json -> active style_variation tokens -> token_bindings derived from options.custom -> identity.primary_color_*.
+// base tokens.json -> plugin layer tokens -> active style_variation tokens -> token_bindings derived from options.custom -> identity.primary_color_*.
 // It returns the canonical {"light":{...},"dark":{...}} JSON and the resolved active style variation ID.
-func MergeAndResolveTokens(baseTokensJSON []byte, manifest ThemeManifest, options ThemeOptionsPayload, identity SiteIdentity) (json.RawMessage, string) {
+func MergeAndResolveTokens(baseTokensJSON []byte, manifest ThemeManifest, options ThemeOptionsPayload, identity SiteIdentity, pluginTokens ...ThemeTokens) (json.RawMessage, string) {
 	merged, err := ParseThemeTokens(baseTokensJSON)
 	if err != nil {
 		merged = ThemeTokens{
 			Light: map[string]string{},
 			Dark:  map[string]string{},
+		}
+	}
+	for _, pt := range pluginTokens {
+		sanitized := SanitizeThemeTokens(pt)
+		for k, val := range sanitized.Light {
+			if strings.HasPrefix(k, "--um-ext-") {
+				merged.Light[k] = val
+			}
+		}
+		for k, val := range sanitized.Dark {
+			if strings.HasPrefix(k, "--um-ext-") {
+				merged.Dark[k] = val
+			}
 		}
 	}
 

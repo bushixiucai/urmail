@@ -215,7 +215,7 @@ func (m *compatMemPluginStore) KVList(_ context.Context, _, _ string, _ int) ([]
 func (m *compatMemPluginStore) CreateApprovalChallenge(_ context.Context, rec plugin.ApprovalChallengeRecord) (plugin.ApprovalChallengeRecord, error) {
 	return rec, nil
 }
-func (m *compatMemPluginStore) RespondApprovalChallenge(_ context.Context, _, _, _ string) (plugin.ApprovalChallengeRecord, error) {
+func (m *compatMemPluginStore) RespondApprovalChallenge(_ context.Context, _, _, _, _, _ string) (plugin.ApprovalChallengeRecord, error) {
 	return plugin.ApprovalChallengeRecord{}, nil
 }
 func (m *compatMemPluginStore) SetPluginCompatState(_ context.Context, pluginID string, state plugin.CompatStateUpdate) (plugin.PluginRecord, error) {

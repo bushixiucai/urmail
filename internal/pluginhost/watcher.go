@@ -100,6 +100,7 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 				FROM integration.plugin_hooks h
 				WHERE h.plugin_id = p.id AND h.enabled = true
 			), '[]'::json)::text,
+			COALESCE(p.approved_backend_hooks, '[]'::jsonb)::text,
 			COALESCE(p.oauth_client_id, ''),
 			COALESCE(p.config_encrypted, '')::bytea
 		FROM integration.plugins p
@@ -117,18 +118,19 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 	var specs []PluginSpec
 	for rows.Next() {
 		var (
-			id               string
-			version          string
-			digest           string
-			pkgBytes         []byte
-			schemaVersion    int
-			approvedHosts    []string
-			approvedHostCaps []string
-			domainScope      string
-			allowedDomains   []string
-			approvedHooksRaw string
-			oauthClientID    string
-			configEnc        []byte
+			id                      string
+			version                 string
+			digest                  string
+			pkgBytes                []byte
+			schemaVersion           int
+			approvedHosts           []string
+			approvedHostCaps        []string
+			domainScope             string
+			allowedDomains          []string
+			approvedHooksRaw        string
+			approvedBackendHooksRaw string
+			oauthClientID           string
+			configEnc               []byte
 		)
 		if err := rows.Scan(
 			&id,
@@ -141,6 +143,7 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 			&domainScope,
 			&allowedDomains,
 			&approvedHooksRaw,
+			&approvedBackendHooksRaw,
 			&oauthClientID,
 			&configEnc,
 		); err != nil {
@@ -157,6 +160,35 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 			if unmErr := json.Unmarshal([]byte(approvedHooksRaw), &approvedHooks); unmErr != nil {
 				if s.Logger != nil {
 					s.Logger.Warn("failed to decode approved plugin hooks", "plugin_id", id, "error", unmErr)
+				}
+			}
+		}
+
+		var approvedBackendHooks []ApprovedHookSpec
+		if approvedBackendHooksRaw != "" && approvedBackendHooksRaw != "[]" {
+			var rawBackend []struct {
+				Hook             string `json:"hook"`
+				Type             string `json:"type"`
+				Priority         int    `json:"priority"`
+				TimeoutMS        int    `json:"timeout_ms"`
+				FailPolicy       string `json:"fail_policy"`
+				SecurityCritical bool   `json:"security_critical"`
+			}
+			if unmErr := json.Unmarshal([]byte(approvedBackendHooksRaw), &rawBackend); unmErr == nil {
+				for _, bh := range rawBackend {
+					kind := strings.TrimSpace(bh.Type)
+					if kind == "" {
+						kind = "filter"
+					}
+					approvedBackendHooks = append(approvedBackendHooks, ApprovedHookSpec{
+						Stage:            bh.Hook,
+						Kind:             kind,
+						Priority:         bh.Priority,
+						TimeoutMS:        bh.TimeoutMS,
+						FailPolicy:       bh.FailPolicy,
+						SecurityCritical: bh.SecurityCritical,
+						Enabled:          true,
+					})
 				}
 			}
 		}
@@ -190,6 +222,7 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 			DomainScope:              domainScope,
 			AllowedDomains:           allowedDomains,
 			ApprovedHooks:            approvedHooks,
+			ApprovedBackendHooks:     approvedBackendHooks,
 			ExplicitAllowedOrigins:   extractExplicitAllowedOrigins(configJSON),
 			OAuthClientID:            oauthClientID,
 			TokenProvider:            tp,
@@ -203,6 +236,19 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 		})
 	}
 	return specs, rows.Err()
+}
+
+// IsRecoveryModeActive reports whether ops.recovery_mode_state is active.
+func (s *PGPluginSource) IsRecoveryModeActive(ctx context.Context) (bool, string, error) {
+	if s == nil || s.Pool == nil {
+		return false, "", nil
+	}
+	var active bool
+	err := s.Pool.QueryRow(ctx, `SELECT COALESCE((SELECT active FROM ops.recovery_mode_state WHERE id = 1), false)`).Scan(&active)
+	if active {
+		return true, "recovery_mode", err
+	}
+	return false, "", err
 }
 
 type hmacPluginTokenProvider struct {
@@ -435,7 +481,10 @@ func (w *Watcher) Reconcile(ctx context.Context) error {
 			continue
 		}
 		desired[spec.PluginID] = struct{}{}
-		if loadErr := w.manager.LoadOrUpdate(ctx, spec); loadErr != nil {
+		loadCtx, loadCancel := context.WithTimeout(ctx, 10*time.Second)
+		loadErr := w.manager.LoadOrUpdate(loadCtx, spec)
+		loadCancel()
+		if loadErr != nil {
 			w.logger.Error("failed to load plugin", "plugin_id", spec.PluginID, "version", spec.Version, "error", loadErr)
 			var incompatErr *IncompatibleLoadError
 			if errors.As(loadErr, &incompatErr) {

@@ -19,7 +19,7 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import "@/features/webmail-next/theme-vellum.css";
+import "@/features/webmail-next/theme-default.css";
 import {
   applySkinTokensToDocument,
   resolveMergedSkinTokens,
@@ -383,7 +383,7 @@ export function PreviewFramePage() {
         data-color-mode={snapshot.colorMode}
         data-radius={radiusPreset}
         data-font-stack={fontStackPreset}
-        className={`webmail-vellum-root min-h-screen flex items-center justify-center p-4 transition-colors ${containerWidthClass}`}
+        className={`um-workspace-root min-h-screen flex items-center justify-center p-4 transition-colors ${containerWidthClass}`}
         style={bgStyle}
       >
         <div
@@ -478,7 +478,7 @@ export function PreviewFramePage() {
       data-layout-topbar={topbarMode}
       data-radius={radiusPreset}
       data-font-stack={fontStackPreset}
-      className={`webmail-vellum-root min-h-screen flex flex-col ${containerWidthClass}`}
+      className={`um-workspace-root min-h-screen flex flex-col ${containerWidthClass}`}
       style={{ fontFamily }}
     >
       {(topbarMode === "standalone" || isMobile) && (

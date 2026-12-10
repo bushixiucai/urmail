@@ -184,6 +184,7 @@ function WebmailMessageRowView({
             }
           : undefined
       }
+      data-um-mail-row=""
       className={`mail-row-item group relative flex items-center border-b border-[var(--um-border)] cursor-pointer select-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:-outline-offset-2 ${
         metrics.row
       } ${
@@ -352,7 +353,7 @@ function WebmailMessageRowView({
                   <span
                     key={lbl.id}
                     title={lbl.name}
-                    className={`w-2 h-2 rounded-full vellum-label-dot-${lbl.color_idx % 8}`}
+                    className={`w-2 h-2 rounded-full um-label-dot-${lbl.color_idx % 8}`}
                   />
                 ))}
             </span>

@@ -290,7 +290,7 @@ describe("WebmailNextWorkbench Layout", () => {
     expect(screen.getByTestId("webmail-message-list")).toBeTruthy();
     expect(screen.getByTestId("webmail-reading-pane")).toBeTruthy();
     // The root must not disable text selection: message bodies are copyable.
-    const root = container.querySelector(".webmail-vellum-root");
+    const root = container.querySelector(".um-workspace-root");
     expect(root?.className).not.toContain("select-none");
   });
 
@@ -3914,7 +3914,7 @@ describe("WebmailNextEntry theme bootstrap options", () => {
       </QueryClientProvider>,
     );
 
-    const root = container.querySelector(".webmail-vellum-root");
+    const root = container.querySelector(".um-workspace-root");
     expect(root).not.toBeNull();
 
     await waitFor(() => {

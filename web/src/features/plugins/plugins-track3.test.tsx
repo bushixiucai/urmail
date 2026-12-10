@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   cleanup,
   fireEvent,
@@ -196,12 +197,17 @@ describe("Track 3: Plugin Install Wizard, Batch Ops & Safe Uninstall", () => {
   });
 
   it("PluginsInstalledPage supports Upgrade All, batch enable/disable, and safe uninstall with purgeData", async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     render(
-      <MemoryRouter initialEntries={["/console/plugins"]}>
-        <Routes>
-          <Route path="/console/plugins" element={<PluginsInstalledPage />} />
-        </Routes>
-      </MemoryRouter>,
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/console/plugins"]}>
+          <Routes>
+            <Route path="/console/plugins" element={<PluginsInstalledPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     await waitFor(() => {
@@ -222,7 +228,10 @@ describe("Track 3: Plugin Install Wizard, Batch Ops & Safe Uninstall", () => {
       );
     });
 
-    // Select Alpha Plugin and Batch Enable
+    // Enter batch mode, select Alpha Plugin and Batch Enable
+    fireEvent.click(
+      screen.getByRole("button", { name: /批量选择|console\.batch\.enter/ }),
+    );
     fireEvent.click(
       screen.getByRole("checkbox", { name: "Select Alpha Plugin" }),
     );

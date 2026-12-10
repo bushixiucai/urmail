@@ -243,6 +243,7 @@ func ServeIndex(c *gin.Context) {
 	// change per build, so a long-term-cached entry would reference stale
 	// asset hashes and break the cached shell.
 	c.Header("Cache-Control", "no-cache")
+	c.Header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'")
 	index, err := distFS.ReadFile("dist/index.html")
 	if err != nil {
 		c.String(http.StatusServiceUnavailable, "frontend is not built")

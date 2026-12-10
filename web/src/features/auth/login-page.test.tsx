@@ -635,7 +635,7 @@ describe("LoginPage Telegram Push MFA", () => {
     expect(await screen.findByText("/workspace")).toBeTruthy();
   });
 
-  it("applies public login-skin tagline and primary color while keeping vellum-shell", async () => {
+  it("applies public login-skin tagline and primary color while keeping um-shell", async () => {
     const fetcher = vi.fn(async (url: string) => {
       if (url === "/api/v1/themes/public/login-skin") {
         return new Response(
@@ -657,7 +657,7 @@ describe("LoginPage Telegram Push MFA", () => {
       </MemoryRouter>,
     );
 
-    expect(container.querySelector(".vellum-shell")).not.toBeNull();
+    expect(container.querySelector(".um-shell")).not.toBeNull();
     expect(await screen.findByText("Welcome to Acme Mail")).toBeTruthy();
   });
 
@@ -695,7 +695,7 @@ describe("LoginPage Telegram Push MFA", () => {
 
     expect(await screen.findByText("欢迎使用团队工作台")).toBeTruthy();
     expect(screen.getByText("Team Mail")).toBeTruthy();
-    const shell = container.querySelector(".vellum-shell") as HTMLElement;
+    const shell = container.querySelector(".um-shell") as HTMLElement;
     expect(shell.style.backgroundImage).toContain(
       "/api/v1/appearance/assets/bg.png",
     );

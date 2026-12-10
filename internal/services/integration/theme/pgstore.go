@@ -173,20 +173,21 @@ func (s *PGStore) SaveThemePackage(ctx context.Context, pkg ThemePackageRecord, 
 	var outManifestBytes []byte
 	err = tx.QueryRow(ctx,
 		`INSERT INTO integration.theme_packages
-		 (theme_id, version, digest, package_bytes, signature, publisher, manifest, installed_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		 (theme_id, version, digest, package_bytes, signature, signature_verified, publisher, manifest, installed_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		 ON CONFLICT (theme_id, version) DO UPDATE SET
 		   digest = EXCLUDED.digest,
 		   package_bytes = EXCLUDED.package_bytes,
 		   signature = EXCLUDED.signature,
+		   signature_verified = EXCLUDED.signature_verified,
 		   publisher = EXCLUDED.publisher,
 		   manifest = EXCLUDED.manifest,
 		   installed_at = EXCLUDED.installed_at
-		 RETURNING id, theme_id, version, digest, package_bytes, signature, publisher, manifest, installed_at`,
-		pkg.ThemeID, pkg.Version, pkg.Digest, pkg.PackageBytes, pkg.Signature, pkg.Publisher, manifestBytes, installedAt,
+		 RETURNING id, theme_id, version, digest, package_bytes, signature, signature_verified, publisher, manifest, installed_at`,
+		pkg.ThemeID, pkg.Version, pkg.Digest, pkg.PackageBytes, pkg.Signature, pkg.SignatureVerified, pkg.Publisher, manifestBytes, installedAt,
 	).Scan(
 		&out.ID, &out.ThemeID, &out.Version, &out.Digest, &out.PackageBytes,
-		&out.Signature, &out.Publisher, &outManifestBytes, &out.InstalledAt,
+		&out.Signature, &out.SignatureVerified, &out.Publisher, &outManifestBytes, &out.InstalledAt,
 	)
 	if err != nil {
 		return ThemePackageRecord{}, err
@@ -301,13 +302,13 @@ func (s *PGStore) GetThemePackage(ctx context.Context, themeID, version string) 
 	var rec ThemePackageRecord
 	var manifestBytes []byte
 	err := s.pool.QueryRow(ctx,
-		`SELECT id, theme_id, version, digest, package_bytes, signature, publisher, manifest, installed_at
+		`SELECT id, theme_id, version, digest, package_bytes, signature, signature_verified, publisher, manifest, installed_at
 		 FROM integration.theme_packages
 		 WHERE theme_id = $1 AND version = $2`,
 		themeID, version,
 	).Scan(
 		&rec.ID, &rec.ThemeID, &rec.Version, &rec.Digest, &rec.PackageBytes,
-		&rec.Signature, &rec.Publisher, &manifestBytes, &rec.InstalledAt,
+		&rec.Signature, &rec.SignatureVerified, &rec.Publisher, &manifestBytes, &rec.InstalledAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ThemePackageRecord{}, ErrPackageNotFound
@@ -525,6 +526,7 @@ func (s *PGStore) RollbackTheme(ctx context.Context, themeID, targetVersion stri
 		return ThemeRecord{}, fmt.Errorf("theme: unmarshal manifest: %w", err)
 	}
 
+	esmRenderMode := computeThemeESMRenderMode(manifest)
 	rec, err := scanThemeRecord(tx.QueryRow(ctx,
 		`UPDATE integration.themes
 		 SET active_version = $2,
@@ -536,10 +538,39 @@ func (s *PGStore) RollbackTheme(ctx context.Context, themeID, targetVersion stri
 		       ELSE status
 		     END,
 		     incompatible_reason = NULL,
+		     esm_authorized = CASE
+		       WHEN esm_authorized = true
+		        AND esm_authorized_publisher = $3
+		        AND NOT (COALESCE(esm_render_mode, 'none') = 'none' AND $6 = 'esm')
+		       THEN true
+		       ELSE false
+		     END,
+		     esm_authorized_publisher = CASE
+		       WHEN esm_authorized = true
+		        AND esm_authorized_publisher = $3
+		        AND NOT (COALESCE(esm_render_mode, 'none') = 'none' AND $6 = 'esm')
+		       THEN esm_authorized_publisher
+		       ELSE ''
+		     END,
+		     esm_authorized_at = CASE
+		       WHEN esm_authorized = true
+		        AND esm_authorized_publisher = $3
+		        AND NOT (COALESCE(esm_render_mode, 'none') = 'none' AND $6 = 'esm')
+		       THEN esm_authorized_at
+		       ELSE NULL
+		     END,
+		     esm_authorized_by = CASE
+		       WHEN esm_authorized = true
+		        AND esm_authorized_publisher = $3
+		        AND NOT (COALESCE(esm_render_mode, 'none') = 'none' AND $6 = 'esm')
+		       THEN esm_authorized_by
+		       ELSE NULL
+		     END,
+		     esm_render_mode = $6,
 		     updated_at = now()
 		 WHERE id = $1
 		 RETURNING `+themeSelectColumns,
-		themeID, targetVersion, publisher, manifestBytes, normalizeStoredThemeType(manifest.ThemeType),
+		themeID, targetVersion, publisher, manifestBytes, normalizeStoredThemeType(manifest.ThemeType), esmRenderMode,
 	))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ThemeRecord{}, ErrThemeNotFound

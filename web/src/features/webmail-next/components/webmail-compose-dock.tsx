@@ -755,7 +755,7 @@ export function WebmailComposeDock({
             void addAttachmentFiles(files);
           }
         }}
-        className={`vellum-compose-surface fixed z-50 transition-all duration-200 bg-[var(--um-surface)] border shadow-2xl flex flex-col ${
+        className={`um-compose-surface fixed z-50 transition-all duration-200 bg-[var(--um-surface)] border shadow-2xl flex flex-col ${
           isDragOverFiles
             ? "border-[var(--brand-primary)] ring-2 ring-[var(--brand-primary)]"
             : "border-[var(--um-border)]"

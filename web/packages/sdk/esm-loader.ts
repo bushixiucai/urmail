@@ -64,7 +64,34 @@ export function isWorkspaceRoute(pathname?: string): boolean {
   return path === "/workspace" || path.startsWith("/workspace/");
 }
 
-function injectExtensionStylesheets(stylesheets?: string[]): void {
+const DEFAULT_EXTENSION_LOAD_TIMEOUT_MS = 5000;
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Extension load timeout (${timeoutMs}ms): ${label}`));
+    }, timeoutMs);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
+function injectExtensionStylesheets(
+  stylesheets: string[] | undefined,
+  namespace: string,
+): void {
   if (typeof document === "undefined" || !Array.isArray(stylesheets)) {
     return;
   }
@@ -85,7 +112,23 @@ function injectExtensionStylesheets(stylesheets?: string[]): void {
     link.rel = "stylesheet";
     link.href = href;
     link.setAttribute("data-urmail-ext-css", "1");
+    link.setAttribute("data-urmail-ext-ns", namespace);
     document.head.appendChild(link);
+  }
+}
+
+const loadedWorkspaceNamespaces = new Set<string>();
+
+export function unloadAllWorkspaceExtensions(): void {
+  activeLoadSeq += 1;
+  for (const ns of Array.from(loadedWorkspaceNamespaces)) {
+    unloadExtension(ns);
+    loadedWorkspaceNamespaces.delete(ns);
+  }
+  if (typeof document !== "undefined") {
+    document
+      .querySelectorAll('link[data-urmail-ext-css="1"]')
+      .forEach((el) => el.remove());
   }
 }
 
@@ -158,21 +201,27 @@ export async function loadWorkspaceExtensions(
   const loaded: string[] = [];
   const failed: Array<{ id: string; error: unknown }> = [];
 
-  for (const ext of descriptors) {
+  const loadOne = async (ext: WorkspaceExtensionDescriptor): Promise<void> => {
     if (mySeq !== activeLoadSeq) {
-      return { skipped: true, reason: "superseded", loaded, failed };
+      return;
     }
     const namespace =
       ext.kind === "theme" ? `theme:${ext.id}` : `plugin:${ext.id}`;
     try {
-      injectExtensionStylesheets(ext.stylesheets);
-      const mod = await importer(ext.entryUrl);
+      injectExtensionStylesheets(ext.stylesheets, namespace);
+      const mod = await withTimeout(
+        importer(ext.entryUrl),
+        DEFAULT_EXTENSION_LOAD_TIMEOUT_MS,
+        `${namespace}:import`,
+      );
       if (mySeq !== activeLoadSeq) {
-        return { skipped: true, reason: "superseded", loaded, failed };
+        unloadExtension(namespace);
+        return;
       }
       // Unload synchronously right before activate() so concurrent reloads
       // cannot both pass unloadExtension() before registering hooks/regions.
       unloadExtension(namespace);
+      injectExtensionStylesheets(ext.stylesheets, namespace);
       const ctx =
         ext.kind === "theme"
           ? createThemeContext(ext.id, options.contextOptions)
@@ -192,7 +241,11 @@ export async function loadWorkspaceExtensions(
         (typeof mod.default === "function" ? mod.default : undefined);
       let cleanup: void | (() => void) = undefined;
       if (typeof activateFn === "function") {
-        cleanup = await activateFn(ctx);
+        cleanup = await withTimeout(
+          Promise.resolve(activateFn(ctx)),
+          DEFAULT_EXTENSION_LOAD_TIMEOUT_MS,
+          `${namespace}:activate`,
+        );
       }
       if (mySeq !== activeLoadSeq) {
         if (typeof cleanup === "function") {
@@ -203,7 +256,7 @@ export async function loadWorkspaceExtensions(
           }
         }
         unloadExtension(namespace);
-        return { skipped: true, reason: "superseded", loaded, failed };
+        return;
       }
 
       if (ext.kind === "theme") {
@@ -225,14 +278,29 @@ export async function loadWorkspaceExtensions(
         registerExtensionDeactivator(namespace, deactivateFn);
       }
 
+      loadedWorkspaceNamespaces.add(namespace);
       loaded.push(namespace);
     } catch (error) {
+      unloadExtension(namespace);
+      loadedWorkspaceNamespaces.delete(namespace);
       console.warn(
         `[sdk/esm-loader] Failed to load extension "${namespace}" from "${ext.entryUrl}":`,
         error,
       );
       failed.push({ id: namespace, error });
     }
+  };
+
+  const plugins = descriptors.filter((d) => d.kind !== "theme");
+  const themes = descriptors.filter((d) => d.kind === "theme");
+
+  await Promise.allSettled(plugins.map((ext) => loadOne(ext)));
+  if (mySeq !== activeLoadSeq) {
+    return { skipped: true, reason: "superseded", loaded, failed };
+  }
+  await Promise.allSettled(themes.map((ext) => loadOne(ext)));
+  if (mySeq !== activeLoadSeq) {
+    return { skipped: true, reason: "superseded", loaded, failed };
   }
 
   return {

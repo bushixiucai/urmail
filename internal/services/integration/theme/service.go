@@ -68,16 +68,17 @@ type ThemeRecord struct { //nolint:revive // public API type name specified by t
 
 // ThemePackageRecord represents a row in integration.theme_packages.
 type ThemePackageRecord struct { //nolint:revive // public API type name specified by theme contract
-	ID            int64         `json:"id"`
-	ThemeID       string        `json:"theme_id"`
-	Version       string        `json:"version"`
-	Digest        string        `json:"digest"`
-	PackageBytes  []byte        `json:"-"`
-	Signature     string        `json:"signature"`
-	Publisher     string        `json:"publisher"`
-	Manifest      ThemeManifest `json:"manifest"`
-	InstalledAt   time.Time     `json:"installed_at"`
-	InstallSource string        `json:"install_source,omitempty"`
+	ID                int64         `json:"id"`
+	ThemeID           string        `json:"theme_id"`
+	Version           string        `json:"version"`
+	Digest            string        `json:"digest"`
+	PackageBytes      []byte        `json:"-"`
+	Signature         string        `json:"signature"`
+	SignatureVerified bool          `json:"signature_verified"`
+	Publisher         string        `json:"publisher"`
+	Manifest          ThemeManifest `json:"manifest"`
+	InstalledAt       time.Time     `json:"installed_at"`
+	InstallSource     string        `json:"install_source,omitempty"`
 }
 
 // InstallPackageOptions controls compatibility and provenance during theme package installation.
@@ -199,44 +200,30 @@ func (s *Service) CoreContracts() contracts.CoreContracts {
 	return contracts.CurrentCoreContracts(contracts.NormalizeCoreVersion(ver))
 }
 
-// BuiltinVellumManifest returns the built-in manifest for builtin-vellum.
+// BuiltinVellumManifest returns the built-in manifest for builtin-default.
 func BuiltinVellumManifest() ThemeManifest {
 	return ThemeManifest{
 		SchemaVersion: 1,
 		Kind:          "theme",
 		ThemeType:     ThemeTypeTheme,
-		ID:            BuiltinVellumID,
-		Name:          "Vellum",
+		ID:            BuiltinDefaultID,
+		Name:          "Default",
 		Version:       "1.0.0",
 		Publisher:     OfficialPublisher,
-		Description:   "Built-in urMail Vellum webmail theme",
+		Description:   "Built-in urMail default webmail theme",
 		License:       "AGPL-3.0",
 		Compatibility: &ThemeCompatibilityManifest{
 			WebmailAPI:    "^1.1.0",
 			ThemeSDK:      "^1.0.0",
 			UrmailVersion: "*",
 		},
-		SupportedUISlots: []string{
-			"workspace.app@1",
-			"workspace.sidebar.nav@1",
-			"workspace.mail.message.toolbar@1",
-			"workspace.mail.message.banner@1",
-			"workspace.mail.compose.toolbar@1",
-			"workspace.settings.nav@1",
-			"console.plugin.settings@1",
-			"console.menu@1",
-			"workspace.home.widget@1",
-			"workspace.command.action@1",
-			"workspace.mail.reading.sidebar@1",
-			"workspace.calendar.event.toolbar@1",
-			"workspace.contacts.detail.panel@1",
-			"workspace.tasks.item.action@1",
-			"workspace.notes.editor.toolbar@1",
-			"webmail.sidebar.nav@1",
-			"webmail.message.toolbar@1",
-			"webmail.message.banner@1",
-			"webmail.compose.toolbar@1",
-			"webmail.settings.nav@1",
+		Regions: []ThemeRegionManifest{
+			{ID: "workspace.shell.nav"},
+			{ID: "workspace.home.widgets"},
+			{ID: "workspace.mail.reading.sidebar"},
+			{ID: "workspace.mail.message.banner"},
+			{ID: "workspace.mail.compose.toolbar"},
+			{ID: "workspace.settings.nav"},
 		},
 		DefaultOptions: map[string]any{
 			"style_variation": "warm-paper",
@@ -480,7 +467,10 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 	}
 
 	publisher := strings.TrimSpace(pkg.Manifest.Publisher)
-	if !opts.AllowUnsigned {
+	sigVerified := false
+	if opts.AllowUnsigned {
+		pkg.Signature = ""
+	} else {
 		if strings.TrimSpace(pkg.Signature) == "" {
 			return ThemePackageRecord{}, ErrPackageUnsigned
 		}
@@ -494,6 +484,7 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 		if err := VerifyThemeSignature(pkg, pubKeyB64); err != nil {
 			return ThemePackageRecord{}, err
 		}
+		sigVerified = true
 	}
 
 	report := evaluateThemeCompat(core, pkg.Manifest)
@@ -519,15 +510,16 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 	}
 
 	return s.store.SaveThemePackage(ctx, ThemePackageRecord{
-		ThemeID:       pkg.Manifest.ID,
-		Version:       pkg.Manifest.Version,
-		Digest:        pkg.Digest,
-		PackageBytes:  archiveBytes,
-		Signature:     pkg.Signature,
-		Publisher:     publisher,
-		Manifest:      pkg.Manifest,
-		InstalledAt:   time.Now().UTC(),
-		InstallSource: opts.InstallSource,
+		ThemeID:           pkg.Manifest.ID,
+		Version:           pkg.Manifest.Version,
+		Digest:            pkg.Digest,
+		PackageBytes:      archiveBytes,
+		Signature:         pkg.Signature,
+		SignatureVerified: sigVerified,
+		Publisher:         publisher,
+		Manifest:          pkg.Manifest,
+		InstalledAt:       time.Now().UTC(),
+		InstallSource:     opts.InstallSource,
 	}, core.UrmailVersion)
 }
 
@@ -549,11 +541,20 @@ func (s *Service) resolvePublisherKey(ctx context.Context, publisher string) (st
 }
 
 // GetTheme returns a single theme by ID.
+func normalizeBuiltinThemeID(id string) string {
+	trimmed := strings.TrimSpace(id)
+	if trimmed == "builtin-vellum" {
+		return BuiltinDefaultID
+	}
+	return trimmed
+}
+
+// GetTheme returns a theme record by ID, normalizing legacy "builtin-vellum" to BuiltinDefaultID.
 func (s *Service) GetTheme(ctx context.Context, themeID string) (ThemeRecord, error) {
 	if s == nil || s.store == nil {
 		return ThemeRecord{}, ErrNilStore
 	}
-	rec, err := s.store.GetTheme(ctx, themeID)
+	rec, err := s.store.GetTheme(ctx, normalizeBuiltinThemeID(themeID))
 	if err != nil {
 		return ThemeRecord{}, err
 	}
@@ -619,6 +620,17 @@ func (s *Service) RollbackTheme(ctx context.Context, themeID, targetVersion stri
 	if IsBuiltinThemeID(themeID) {
 		return ThemeRecord{}, ErrBuiltinThemeImmutable
 	}
+	if pkg, pkgErr := s.store.GetThemePackage(ctx, themeID, targetVersion); pkgErr == nil {
+		report := evaluateThemeCompat(s.CoreContracts(), pkg.Manifest)
+		if !report.Compatible {
+			return ThemeRecord{}, &ThemeCompatibilityError{
+				ThemeID: themeID,
+				Report:  report,
+			}
+		}
+	} else if !errors.Is(pkgErr, ErrPackageNotFound) {
+		return ThemeRecord{}, pkgErr
+	}
 	rs, ok := s.store.(RollbackStore)
 	if !ok {
 		return ThemeRecord{}, fmt.Errorf("theme: rollback is not supported by store")
@@ -670,7 +682,7 @@ func (s *Service) AssignTheme(ctx context.Context, scope string, domainID *int64
 		if err := s.EnsureBuiltinThemes(ctx); err != nil {
 			return err
 		}
-		return s.store.AssignTheme(ctx, scope, domainID, strings.TrimSpace(themeID))
+		return s.store.AssignTheme(ctx, scope, domainID, normalizeBuiltinThemeID(themeID))
 	}
 
 	rec, err := s.store.GetTheme(ctx, themeID)
@@ -711,12 +723,13 @@ func (s *Service) ResolveThemeForDomain(ctx context.Context, domainID int64, for
 		return s.resolveBuiltinFallback(ctx, true)
 	}
 
+	core := s.CoreContracts()
 	if domainID > 0 {
 		assign, err := s.store.GetThemeAssignment(ctx, ScopeDomain, &domainID)
 		if err == nil {
 			rec, themeErr := s.store.GetTheme(ctx, assign.ThemeID)
 			if themeErr == nil {
-				if rec.Status == StatusDisabledIncompatible {
+				if rec.Status == StatusDisabledIncompatible || !evaluateThemeCompat(core, rec.Manifest).Compatible {
 					return s.resolveBuiltinFallback(ctx, true)
 				}
 				return s.buildResolvedTheme(ctx, rec, false), nil
@@ -735,7 +748,7 @@ func (s *Service) ResolveThemeForDomain(ctx context.Context, domainID int64, for
 	if err == nil {
 		rec, themeErr := s.store.GetTheme(ctx, assign.ThemeID)
 		if themeErr == nil {
-			if rec.Status == StatusDisabledIncompatible {
+			if rec.Status == StatusDisabledIncompatible || !evaluateThemeCompat(core, rec.Manifest).Compatible {
 				return s.resolveBuiltinFallback(ctx, true)
 			}
 			return s.buildResolvedTheme(ctx, rec, false), nil

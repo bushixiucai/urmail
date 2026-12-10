@@ -114,31 +114,31 @@ interface PendingCall {
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 const SEMANTIC_FALLBACK_MAP: Array<[string, string]> = [
-  ["--background", "--vellum-ground"],
-  ["--card", "--vellum-surface"],
-  ["--foreground", "--vellum-ink"],
-  ["--primary-foreground", "--vellum-cta-foreground"],
-  ["--border", "--vellum-border"],
-  ["--muted", "--vellum-surface-muted"],
-  ["--surface-muted", "--vellum-surface-muted"],
-  ["--muted-foreground", "--vellum-ink-muted"],
-  ["--accent", "--vellum-surface-muted"],
-  ["--radius", "--vellum-radius-md"],
-  ["--vellum-radius-sm", "--radius"],
-  ["--vellum-radius-md", "--radius"],
-  ["--vellum-radius-lg", "--radius"],
-  ["--vellum-shadow-sm", "--shadow-sm"],
-  ["--vellum-shadow-md", "--shadow-md"],
-  ["--vellum-glass-surface", "--vellum-surface"],
-  ["--vellum-brand-soft", "--vellum-surface-muted"],
-  ["--vellum-brand-border", "--vellum-border"],
+  ["--background", "--um-ground"],
+  ["--card", "--um-surface"],
+  ["--foreground", "--um-ink"],
+  ["--primary-foreground", "--um-cta-foreground"],
+  ["--border", "--um-border"],
+  ["--muted", "--um-surface-muted"],
+  ["--surface-muted", "--um-surface-muted"],
+  ["--muted-foreground", "--um-ink-muted"],
+  ["--accent", "--um-surface-muted"],
+  ["--radius", "--um-radius-md"],
+  ["--um-radius-sm", "--radius"],
+  ["--um-radius-md", "--radius"],
+  ["--um-radius-lg", "--radius"],
+  ["--um-shadow-sm", "--shadow-sm"],
+  ["--um-shadow-md", "--shadow-md"],
+  ["--um-glass-surface", "--um-surface"],
+  ["--um-brand-soft", "--um-surface-muted"],
+  ["--um-brand-border", "--um-border"],
 ];
 
 /**
- * Applies `--vellum-*` and semantic CSS custom property fallbacks
+ * Applies `--um-*` and semantic CSS custom property fallbacks
  * (`--background`, `--card`, `--foreground`, `--primary`, `--radius`, etc.)
  * onto `document.documentElement`, prioritizing `--primary` and `--brand-primary`
- * before `--vellum-cta`.
+ * before `--um-cta`.
  */
 export function applyThemeTokens(
   tokens: Record<string, string> | null | undefined,
@@ -160,7 +160,7 @@ export function applyThemeTokens(
   const resolvedPrimary =
     tokens["--primary"]?.trim() ||
     tokens["--brand-primary"]?.trim() ||
-    tokens["--vellum-cta"]?.trim();
+    tokens["--um-cta"]?.trim();
   if (resolvedPrimary) {
     if (!tokens["--primary"]?.trim()) {
       root.style.setProperty("--primary", resolvedPrimary);

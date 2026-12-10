@@ -11,6 +11,8 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -232,6 +234,8 @@ func (s *Service) Run(ctx context.Context) error {
 	var unixSrv *http.Server
 	if sockPath := strings.TrimSpace(os.Getenv("URMAIL_GATEWAY_PLUGIN_SOCKET")); sockPath != "" {
 		//nolint:gosec // sockPath is operator-configured via URMAIL_GATEWAY_PLUGIN_SOCKET
+		_ = os.MkdirAll(filepath.Dir(sockPath), 0o750)
+		//nolint:gosec // sockPath is operator-configured via URMAIL_GATEWAY_PLUGIN_SOCKET
 		_ = os.Remove(sockPath)
 		ln, lerr := (&net.ListenConfig{}).Listen(ctx, "unix", sockPath)
 		if lerr != nil {
@@ -239,7 +243,7 @@ func (s *Service) Run(ctx context.Context) error {
 		}
 		//nolint:gosec // sockPath is operator-configured via URMAIL_GATEWAY_PLUGIN_SOCKET
 		_ = os.Chmod(sockPath, 0o660)
-		unixSrv = &http.Server{Handler: s.router, ReadHeaderTimeout: 10 * time.Second}
+		unixSrv = &http.Server{Handler: NewPluginSocketHandler(s.router), ReadHeaderTimeout: 10 * time.Second}
 		go func() {
 			s.logger.Info("gateway plugin unix socket listening", zap.String("path", sockPath))
 			if err := unixSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -577,3 +581,16 @@ func (p *proxyResponseWriter) Header() http.Header         { return p.w.Header()
 func (p *proxyResponseWriter) Write(b []byte) (int, error) { return p.w.Write(b) }
 func (p *proxyResponseWriter) WriteHeader(statusCode int)  { p.w.WriteHeader(statusCode) }
 func (p *proxyResponseWriter) Flush()                      { p.w.Flush() }
+
+// NewPluginSocketHandler restricts the plugin-host Unix socket to plugin API
+// and OAuth token endpoints, blocking access to console/admin/mailbox routes.
+func NewPluginSocketHandler(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := path.Clean("/" + strings.TrimPrefix(r.URL.Path, "/"))
+		if p != "/api/open/v1/oauth/token" && !strings.HasPrefix(p, "/api/plugin/v1/") {
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}

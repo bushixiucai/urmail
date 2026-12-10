@@ -219,7 +219,7 @@ func (s *schedulerPluginStore) CreateApprovalChallenge(_ context.Context, r plug
 func (s *schedulerPluginStore) GetApprovalChallenge(_ context.Context, _ int64, _ string) (plugin.ApprovalChallengeRecord, error) {
 	return plugin.ApprovalChallengeRecord{}, nil
 }
-func (s *schedulerPluginStore) RespondApprovalChallenge(_ context.Context, _, _, _ string) (plugin.ApprovalChallengeRecord, error) {
+func (s *schedulerPluginStore) RespondApprovalChallenge(_ context.Context, _, _, _, _, _ string) (plugin.ApprovalChallengeRecord, error) {
 	return plugin.ApprovalChallengeRecord{}, nil
 }
 func (s *schedulerPluginStore) ListPendingApprovalChallenges(_ context.Context, _ int64, _ string, _ int) ([]plugin.ApprovalChallengeRecord, error) {

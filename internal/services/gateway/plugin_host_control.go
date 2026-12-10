@@ -28,6 +28,7 @@ const (
 // HostControlApprovedHook mirrors the hook metadata needed by urmail-plugin-host.
 type HostControlApprovedHook struct {
 	Stage            string `json:"stage"`
+	Kind             string `json:"kind,omitempty"`
 	Priority         int    `json:"priority"`
 	TimeoutMS        int    `json:"timeout_ms"`
 	FailPolicy       string `json:"fail_policy"`
@@ -46,6 +47,7 @@ type HostControlPluginItem struct {
 	DomainScope              string                    `json:"domain_scope"`
 	AllowedDomains           []string                  `json:"allowed_domains"`
 	ApprovedHooks            []HostControlApprovedHook `json:"approved_hooks"`
+	ApprovedBackendHooks     []HostControlApprovedHook `json:"approved_backend_hooks,omitempty"`
 	OAuthClientID            string                    `json:"oauth_client_id"`
 	OAuthClientSecret        string                    `json:"oauth_client_secret,omitempty"`
 	ConfigJSON               json.RawMessage           `json:"config_json,omitempty"`
@@ -54,8 +56,9 @@ type HostControlPluginItem struct {
 
 // HostControlPluginsResponse is returned by GET /api/plugin/v1/_host/plugins.
 type HostControlPluginsResponse struct {
-	Plugins        []HostControlPluginItem `json:"plugins"`
-	SafeModeStages map[string]string       `json:"safe_mode_stages,omitempty"`
+	Plugins            []HostControlPluginItem `json:"plugins"`
+	SafeModeStages     map[string]string       `json:"safe_mode_stages,omitempty"`
+	RecoveryModeActive bool                    `json:"recovery_mode_active"`
 }
 
 // PluginHostControlStore abstracts persistence and event streaming for /api/plugin/v1/_host/*.
@@ -295,6 +298,7 @@ func (s *pgPluginHostControlStore) ListEnabledHostPlugins(ctx context.Context) (
 				FROM integration.plugin_hooks h
 				WHERE h.plugin_id = p.id AND h.enabled = true
 			), '[]'::json)::text,
+			COALESCE(p.approved_backend_hooks, '[]'::jsonb)::text,
 			COALESCE(p.oauth_client_id, ''),
 			COALESCE(p.oauth_client_secret_encrypted, ''),
 			COALESCE(p.config_encrypted, '')
@@ -318,10 +322,11 @@ func (s *pgPluginHostControlStore) ListEnabledHostPlugins(ctx context.Context) (
 
 	for rows.Next() {
 		var (
-			item            HostControlPluginItem
-			approvedHooksJS string
-			oauthSecretEnc  string
-			configEnc       string
+			item                   HostControlPluginItem
+			approvedHooksJS        string
+			approvedBackendHooksJS string
+			oauthSecretEnc         string
+			configEnc              string
 		)
 		if err := rows.Scan(
 			&item.ID,
@@ -333,6 +338,7 @@ func (s *pgPluginHostControlStore) ListEnabledHostPlugins(ctx context.Context) (
 			&item.DomainScope,
 			&item.AllowedDomains,
 			&approvedHooksJS,
+			&approvedBackendHooksJS,
 			&item.OAuthClientID,
 			&oauthSecretEnc,
 			&configEnc,
@@ -346,6 +352,33 @@ func (s *pgPluginHostControlStore) ListEnabledHostPlugins(ctx context.Context) (
 		}
 		if approvedHooksJS != "" && approvedHooksJS != "[]" {
 			_ = json.Unmarshal([]byte(approvedHooksJS), &item.ApprovedHooks)
+		}
+		if approvedBackendHooksJS != "" && approvedBackendHooksJS != "[]" {
+			var rawBackend []struct {
+				Hook             string `json:"hook"`
+				Type             string `json:"type"`
+				Priority         int    `json:"priority"`
+				TimeoutMS        int    `json:"timeout_ms"`
+				FailPolicy       string `json:"fail_policy"`
+				SecurityCritical bool   `json:"security_critical"`
+			}
+			if err := json.Unmarshal([]byte(approvedBackendHooksJS), &rawBackend); err == nil {
+				for _, bh := range rawBackend {
+					kind := strings.TrimSpace(bh.Type)
+					if kind == "" {
+						kind = "filter"
+					}
+					item.ApprovedBackendHooks = append(item.ApprovedBackendHooks, HostControlApprovedHook{
+						Stage:            bh.Hook,
+						Kind:             kind,
+						Priority:         bh.Priority,
+						TimeoutMS:        bh.TimeoutMS,
+						FailPolicy:       bh.FailPolicy,
+						SecurityCritical: bh.SecurityCritical,
+						Enabled:          true,
+					})
+				}
+			}
 		}
 		if oauthSecretEnc != "" && s.pepper != "" {
 			if sec, decErr := plugin.DecryptOAuthClientSecret(s.pepper, oauthSecretEnc); decErr == nil {
@@ -385,6 +418,10 @@ func (s *pgPluginHostControlStore) ListEnabledHostPlugins(ctx context.Context) (
 			}
 		}
 	}
+
+	var recoveryActive bool
+	_ = s.pool.QueryRow(ctx, `SELECT COALESCE((SELECT active FROM ops.recovery_mode_state WHERE id = 1), false)`).Scan(&recoveryActive)
+	out.RecoveryModeActive = recoveryActive
 
 	return out, nil
 }
@@ -442,6 +479,63 @@ func (s *pgPluginHostControlStore) SubscribePluginEvents(ctx context.Context) (<
 func (s *pgPluginHostControlStore) ReportPluginStatus(ctx context.Context, pluginID, status, lastError string) error {
 	if s == nil || s.pool == nil {
 		return errors.New("gateway: nil pgx pool")
+	}
+	if status == "disabled_crashloop" {
+		tx, err := s.pool.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+
+		tag, err := tx.Exec(ctx,
+			`UPDATE integration.plugins
+			 SET enabled = false,
+			     status = 'disabled_crashloop',
+			     last_error = $2,
+			     updated_at = now()
+			 WHERE id = $1`,
+			pluginID, lastError,
+		)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return plugin.ErrPluginNotFound
+		}
+		if _, err := tx.Exec(ctx, `UPDATE integration.plugin_hooks SET enabled = false WHERE plugin_id = $1`, pluginID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE integration.plugin_capabilities SET enabled = false WHERE plugin_id = $1`, pluginID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE integration.plugin_event_subscriptions SET enabled = false WHERE plugin_id = $1`, pluginID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO public.operational_alerts (alert_key, kind, state)
+			 VALUES ($1, 'warning', 'firing')
+			 ON CONFLICT (alert_key) DO UPDATE
+			 SET kind = EXCLUDED.kind,
+			     state = 'firing',
+			     first_seen_at = CASE WHEN public.operational_alerts.state = 'resolved' THEN now() ELSE public.operational_alerts.first_seen_at END,
+			     last_seen_at = now(),
+			     resolved_at = NULL`,
+			"plugin_crashloop:"+pluginID,
+		); err != nil {
+			return err
+		}
+		detailBytes, _ := json.Marshal(map[string]any{"last_error": lastError})
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO compliance.plugin_audit_logs (actor_user_id, tenant_id, action, plugin_id, digest, auth_method, detail)
+			 VALUES (0, 1, 'plugin.runtime_disabled_crashloop', $1, '', 'internal_host', $2)`,
+			pluginID, string(detailBytes),
+		); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT pg_notify($1, $2)`, hostControlNotifyChannel, pluginID); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
 	}
 	tag, err := s.pool.Exec(ctx,
 		`UPDATE integration.plugins SET status = $2, last_error = $3, updated_at = now() WHERE id = $1`,

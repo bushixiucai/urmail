@@ -185,6 +185,20 @@ export function LoginPage() {
   const isSafeMode = params.get("safe_mode") === "1";
 
   useEffect(() => {
+    if (typeof document === "undefined") return;
+    document
+      .querySelectorAll('link[data-urmail-ext-css="1"]')
+      .forEach((el) => el.remove());
+    if (isSafeMode) {
+      document.getElementById("urmail-theme-tokens")?.remove();
+      document.documentElement.removeAttribute("data-urmail-skin");
+      document
+        .querySelectorAll('link[data-urmail-theme-css="1"]')
+        .forEach((el) => el.remove());
+    }
+  }, [isSafeMode]);
+
+  useEffect(() => {
     if (isSafeMode || typeof fetch !== "function") return;
     let cancelled = false;
     void fetch("/api/v1/themes/public/login-skin", {
@@ -552,7 +566,8 @@ export function LoginPage() {
     <div
       style={shellStyle}
       data-safe-mode={isSafeMode ? "1" : undefined}
-      className={`${isSafeMode ? "" : "vellum-shell "}min-h-screen bg-background text-foreground flex items-center justify-center p-4`}
+      data-um-login-shell={isSafeMode ? undefined : ""}
+      className={`${isSafeMode ? "" : "um-shell "}min-h-screen bg-background text-foreground flex items-center justify-center p-4`}
     >
       {!isSafeMode && <BrandAppearance brand={brand} />}
       <Card className="w-full max-w-md shadow-lg border-border">

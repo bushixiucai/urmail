@@ -49,6 +49,7 @@ const (
 )
 
 var stepUpAttempts = newLoginLimiter()
+var stepUpPushAttempts = newLoginLimiter()
 
 func stepUpKey(userID int64) string {
 	return "stepup|" + strconv.FormatInt(userID, 10)
@@ -898,8 +899,8 @@ func (h *AuthHandler) PushMFAStart(c *gin.Context) {
 		authError(c, http.StatusUnauthorized, "SESSION_ORIGIN_MISMATCH")
 		return
 	}
-	hasChannel, err := h.Approval.HasApprovalChannel(c.Request.Context(), pending.UserID)
-	if err != nil || !hasChannel {
+	boundPlugins, err := h.Approval.ListBoundApprovalPlugins(c.Request.Context(), pending.UserID)
+	if err != nil || len(boundPlugins) == 0 {
 		authError(c, http.StatusBadRequest, "APPROVAL_CHANNEL_NOT_BOUND")
 		return
 	}
@@ -919,22 +920,29 @@ func (h *AuthHandler) PushMFAStart(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "MFA_TOKEN_INVALID")
 		return
 	}
-	ch, plainToken, err := h.Approval.CreateChallenge(c.Request.Context(), "login_mfa", pending.UserID, req.MFAToken, middleware.OriginHost(c.Request.Host), c.ClientIP(), c.Request.UserAgent())
+	ch, _, err := h.Approval.CreateChallenge(c.Request.Context(), "login_mfa", pending.UserID, req.MFAToken, middleware.OriginHost(c.Request.Host), c.ClientIP(), c.Request.UserAgent())
 	if err != nil {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
-	_ = h.Approval.EmitOutboxEvent(c.Request.Context(), 0, "auth.login_challenge.v1", map[string]any{
-		"challenge_id":    ch.ID,
-		"challenge_token": plainToken,
-		"purpose":         "login_mfa",
-		"user_id":         pending.UserID,
-		"email":           user.Email,
-		"origin_host":     ch.OriginHost,
-		"request_ip":      ch.RequestIP,
-		"user_agent":      ch.UserAgent,
-		"expires_at":      ch.ExpiresAt.Format(time.RFC3339),
-	})
+	for _, pluginID := range boundPlugins {
+		pluginToken, tokErr := h.Approval.IssuePluginChallengeToken(c.Request.Context(), ch.ID, pluginID)
+		if tokErr != nil {
+			continue
+		}
+		_ = h.Approval.EmitOutboxEvent(c.Request.Context(), 0, "auth.login_challenge.v1", map[string]any{
+			"challenge_id":     ch.ID,
+			"challenge_token":  pluginToken,
+			"target_plugin_id": pluginID,
+			"purpose":          "login_mfa",
+			"user_id":          pending.UserID,
+			"email":            user.Email,
+			"origin_host":      ch.OriginHost,
+			"request_ip":       ch.RequestIP,
+			"user_agent":       ch.UserAgent,
+			"expires_at":       ch.ExpiresAt.Format(time.RFC3339),
+		})
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"challenge_id": ch.ID,
 		"status":       ch.Status,
@@ -1026,32 +1034,53 @@ func (h *AuthHandler) PushStepUpStart(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "APPROVAL_UNAVAILABLE")
 		return
 	}
-	hasChannel, err := h.Approval.HasApprovalChannel(c.Request.Context(), userID)
-	if err != nil || !hasChannel {
+	boundPlugins, err := h.Approval.ListBoundApprovalPlugins(c.Request.Context(), userID)
+	if err != nil || len(boundPlugins) == 0 {
 		authError(c, http.StatusBadRequest, "APPROVAL_CHANNEL_NOT_BOUND")
 		return
 	}
+	attemptKey := stepUpKey(userID)
+	ipKey := "ip|" + c.ClientIP()
+	reservation, rateErr := stepUpPushAttempts.BeginAttempt(attemptKey, ipKey, LimiterBudgets{
+		IdentityMaxFailures: 5,
+		IPMaxFailures:       loginMaxIPFailures,
+		Window:              loginWindow,
+	})
+	if rateErr != nil {
+		c.JSON(http.StatusTooManyRequests, gin.H{
+			"error": gin.H{"code": "AUTH_RATE_LIMITED", "message": "auth.rate_limited"},
+		})
+		return
+	}
+	reservation.RecordFailure()
 	user, err := h.Store.GetUserByID(authScopeContext(c), userID)
 	if err != nil {
 		authError(c, http.StatusNotFound, "USER_NOT_FOUND")
 		return
 	}
-	ch, plainToken, err := h.Approval.CreateChallenge(c.Request.Context(), "step_up", userID, "", middleware.OriginHost(c.Request.Host), c.ClientIP(), c.Request.UserAgent())
+	ch, _, err := h.Approval.CreateChallenge(c.Request.Context(), "step_up", userID, "", middleware.OriginHost(c.Request.Host), c.ClientIP(), c.Request.UserAgent())
 	if err != nil {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
-	_ = h.Approval.EmitOutboxEvent(c.Request.Context(), 0, "auth.login_challenge.v1", map[string]any{
-		"challenge_id":    ch.ID,
-		"challenge_token": plainToken,
-		"purpose":         "step_up",
-		"user_id":         userID,
-		"email":           user.Email,
-		"origin_host":     ch.OriginHost,
-		"request_ip":      ch.RequestIP,
-		"user_agent":      ch.UserAgent,
-		"expires_at":      ch.ExpiresAt.Format(time.RFC3339),
-	})
+	for _, pluginID := range boundPlugins {
+		pluginToken, tokErr := h.Approval.IssuePluginChallengeToken(c.Request.Context(), ch.ID, pluginID)
+		if tokErr != nil {
+			continue
+		}
+		_ = h.Approval.EmitOutboxEvent(c.Request.Context(), 0, "auth.login_challenge.v1", map[string]any{
+			"challenge_id":     ch.ID,
+			"challenge_token":  pluginToken,
+			"target_plugin_id": pluginID,
+			"purpose":          "step_up",
+			"user_id":          userID,
+			"email":            user.Email,
+			"origin_host":      ch.OriginHost,
+			"request_ip":       ch.RequestIP,
+			"user_agent":       ch.UserAgent,
+			"expires_at":       ch.ExpiresAt.Format(time.RFC3339),
+		})
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"challenge_id": ch.ID,
 		"status":       ch.Status,

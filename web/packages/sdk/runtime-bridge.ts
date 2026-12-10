@@ -5,19 +5,14 @@ import * as urmailHooks from "@urmail/hooks";
 import * as urmailI18n from "@urmail/i18n";
 import * as urmailUI from "@urmail/ui";
 import * as urmailSdkApps from "./apps";
-import { createPluginContext, createThemeContext } from "./context";
-import {
-  defaultRegionRegistry,
-  RegionRegistry,
-  registerRegionItem,
-} from "./regions";
+import { defaultRegionRegistry } from "./regions";
 import {
   getActiveTheme,
   resolveTemplate,
   setActiveTheme,
   subscribeActiveTheme,
 } from "./templates";
-import { isWorkspaceRoute, loadWorkspaceExtensions } from "./esm-loader";
+import { isWorkspaceRoute } from "./esm-loader";
 
 export interface UrmailRuntime {
   react: typeof React;
@@ -63,6 +58,16 @@ export function unloadExtension(namespace: string): void {
   urmailHooks.defaultHookRegistry.removeAllByNamespace(namespace);
   defaultRegionRegistry.removeItemsByNamespace(namespace);
 
+  if (typeof document !== "undefined") {
+    document
+      .querySelectorAll('link[data-urmail-ext-css="1"]')
+      .forEach((el) => {
+        if (el.getAttribute("data-urmail-ext-ns") === namespace) {
+          el.remove();
+        }
+      });
+  }
+
   const activeTheme = getActiveTheme();
   if (activeTheme && `theme:${activeTheme.id}` === namespace) {
     setActiveTheme(null);
@@ -72,35 +77,27 @@ export function unloadExtension(namespace: string): void {
 export function initRuntimeBridge(
   sdkExports: Record<string, unknown> = {},
 ): UrmailRuntime {
-  const runtime: UrmailRuntime = {
+  const sdkPublic = Object.freeze({
+    ...urmailSdkApps,
+    resolveTemplate,
+    getActiveTheme,
+    subscribeActiveTheme,
+    isWorkspaceRoute,
+    getUrmailRuntime,
+    ...sdkExports,
+  });
+
+  const runtime: UrmailRuntime = Object.freeze({
     react: React,
     "react-dom": ReactDOM,
     "react/jsx-runtime": ReactJSXRuntime,
     "@urmail/hooks": urmailHooks,
     "@urmail/i18n": urmailI18n,
     "@urmail/ui": urmailUI,
-    "@urmail/sdk": {
-      ...urmailSdkApps,
-      createPluginContext,
-      createThemeContext,
-      RegionRegistry,
-      defaultRegionRegistry,
-      registerRegionItem,
-      resolveTemplate,
-      setActiveTheme,
-      getActiveTheme,
-      subscribeActiveTheme,
-      isWorkspaceRoute,
-      loadWorkspaceExtensions,
-      getUrmailRuntime,
-      initRuntimeBridge,
-      registerExtensionDeactivator,
-      unloadExtension,
-      ...sdkExports,
-    },
+    "@urmail/sdk": sdkPublic,
     "@urmail/sdk/apps": urmailSdkApps,
     unloadExtension,
-  };
+  });
 
   if (typeof window !== "undefined") {
     window.__URMAIL_RUNTIME__ = runtime;

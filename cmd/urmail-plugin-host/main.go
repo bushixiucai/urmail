@@ -118,6 +118,9 @@ func run() int {
 	if safeModeChecker != nil {
 		manager.SetSafeModeChecker(safeModeChecker)
 	}
+	if recChecker, ok := source.(pluginhost.RecoveryModeChecker); ok {
+		manager.SetRecoveryModeChecker(recChecker)
+	}
 
 	scheduler := pluginhost.NewScheduler(manager, logger)
 	scheduler.Start(ctx)

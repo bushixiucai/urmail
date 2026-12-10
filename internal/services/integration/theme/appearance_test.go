@@ -60,10 +60,10 @@ func TestMergeThemeConfig4Layer(t *testing.T) {
 		FontStack:        "system",
 		ColorModeDefault: "system",
 		Custom: map[string]any{
-			"core_key":    "core",
-			"plugin_key":  "from_core",
-			"theme_key":   "from_core",
-			"user_key":    "from_core",
+			"core_key":   "core",
+			"plugin_key": "from_core",
+			"theme_key":  "from_core",
+			"user_key":   "from_core",
 		},
 	}
 	pluginLayer := ThemeOptionsPayload{

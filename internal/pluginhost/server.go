@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	defaultMaxRequestBody int64 = 10 << 20 // 10 MiB
+	defaultMaxRequestBody int64 = 12 << 20 // 12 MiB (accommodates 8 MiB base64 bridge payloads)
 	defaultSigTolerance         = 5 * time.Minute
 )
 
@@ -271,7 +271,7 @@ func (s *Server) handleInternalHook(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	resp := s.manager.ExecuteHookPipeline(r.Context(), stage, req)
-	if stage == "mail.message.render_meta@1" || (resp.Action == "allow" && len(resp.Tags) == 0 && len(resp.AddHeaders) == 0 && len(resp.SetHeaders) == 0 && resp.ShortCircuitedBy == "") {
+	if stage == "mail.message.render_meta@1" {
 		hookName := strings.TrimSuffix(stage, "@1")
 		if hookName != "" {
 			initialVal := map[string]any{

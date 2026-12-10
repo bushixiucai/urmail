@@ -121,7 +121,7 @@ func TestLoadThemeAssetAndPreviewPNG(t *testing.T) {
 	}
 
 	svc := NewService(store)
-	if _, err := svc.InstallPackage(ctx, rawV1, false); err != nil {
+	if _, err := svc.InstallPackage(ctx, rawV1, true); err != nil {
 		t.Fatalf("InstallPackage v1: %v", err)
 	}
 

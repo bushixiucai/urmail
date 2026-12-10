@@ -67,13 +67,13 @@ type LoginTagline struct {
 
 // ThemeOptionsPayload holds standard and theme-specific custom options for a (scope, domain, theme).
 type ThemeOptionsPayload struct { //nolint:revive // public API type name specified by theme contract
-	Radius           string               `json:"radius,omitempty"`             // sharp | standard | rounded
-	FontStack        string               `json:"font_stack,omitempty"`         // system | sans | serif | cjk
-	ColorModeDefault string               `json:"color_mode_default,omitempty"` // light | dark | system
-	ColorModeLocked  *bool                `json:"color_mode_locked,omitempty"`
-	DensityDefault   string               `json:"density_default,omitempty"` // compact | comfortable | list_only
-	StyleVariation   string               `json:"style_variation,omitempty"`
-	LoginBackground  *LoginBackground     `json:"login_background,omitempty"`
+	Radius           string             `json:"radius,omitempty"`             // sharp | standard | rounded
+	FontStack        string             `json:"font_stack,omitempty"`         // system | sans | serif | cjk
+	ColorModeDefault string             `json:"color_mode_default,omitempty"` // light | dark | system
+	ColorModeLocked  *bool              `json:"color_mode_locked,omitempty"`
+	DensityDefault   string             `json:"density_default,omitempty"` // compact | comfortable | list_only
+	StyleVariation   string             `json:"style_variation,omitempty"`
+	LoginBackground  *LoginBackground   `json:"login_background,omitempty"`
 	LoginTagline     *LoginTagline      `json:"login_tagline,omitempty"`
 	Layout           ThemeLayoutOptions `json:"layout,omitempty"`
 	Custom           map[string]any     `json:"custom,omitempty"`
@@ -240,8 +240,10 @@ func ValidateThemeOptions(opts ThemeOptionsPayload) (ThemeOptionsPayload, error)
 		if bg.Type != "" && !slices.Contains([]string{"solid", "gradient", "image"}, bg.Type) {
 			return ThemeOptionsPayload{}, fmt.Errorf("%w: invalid login_background.type %q", ErrInvalidAppearance, bg.Type)
 		}
-		if len(bg.Value) > 256 || strings.ContainsAny(bg.Value, ";{}<>") {
-			return ThemeOptionsPayload{}, fmt.Errorf("%w: invalid login_background.value", ErrInvalidAppearance)
+		if bg.Value != "" {
+			if _, ok := sanitizeTokenValue(bg.Value); !ok {
+				return ThemeOptionsPayload{}, fmt.Errorf("%w: invalid login_background.value", ErrInvalidAppearance)
+			}
 		}
 		if bg.AssetSHA256 != "" && !sha256HexRe.MatchString(bg.AssetSHA256) {
 			return ThemeOptionsPayload{}, fmt.Errorf("%w: invalid login_background.asset_sha256", ErrInvalidAppearance)

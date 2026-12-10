@@ -68,6 +68,57 @@ type UserChoiceThemeItem struct {
 // the plugin layer of the 4-layer theme configuration merge.
 type PluginThemeConfigFilter func(ctx context.Context, base theme.ThemeOptionsPayload, domainID int64, themeID string) (theme.ThemeOptionsPayload, error)
 
+// NewHTTPThemeConfigFilter creates a fail-open PluginThemeConfigFilter backed by
+// urmail-plugin-host's /_internal/filters/theme.config.plugins endpoint.
+func NewHTTPThemeConfigFilter(baseURL, secret string) PluginThemeConfigFilter {
+	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if trimmed == "" {
+		return nil
+	}
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	sec := strings.TrimSpace(secret)
+	return func(ctx context.Context, base theme.ThemeOptionsPayload, domainID int64, themeID string) (theme.ThemeOptionsPayload, error) {
+		payload, err := json.Marshal(map[string]any{
+			"hook":          "theme.config.plugins",
+			"initial_value": base,
+			"context": map[string]any{
+				"domain_id": domainID,
+				"theme_id":  themeID,
+			},
+		})
+		if err != nil {
+			return base, nil
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, trimmed+"/_internal/filters/theme.config.plugins", bytes.NewReader(payload))
+		if err != nil {
+			return base, nil
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if sec != "" {
+			req.Header.Set("X-Urmail-Internal-Secret", sec)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return base, nil
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return base, nil
+		}
+		var out struct {
+			Value json.RawMessage `json:"value"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || len(out.Value) == 0 {
+			return base, nil
+		}
+		var merged theme.ThemeOptionsPayload
+		if err := json.Unmarshal(out.Value, &merged); err != nil {
+			return base, nil
+		}
+		return merged, nil
+	}
+}
+
 // ThemeBootstrapHandler serves pure theme bootstrap metadata, public login skin tokens,
 // and theme package static assets.
 type ThemeBootstrapHandler struct {
@@ -305,7 +356,7 @@ func (h *ThemeBootstrapHandler) GetMailboxBootstrap(c *gin.Context) {
 	mergedTokens, activeVariation := theme.MergeAndResolveTokens(resolved.Tokens, resolvedManifest, options, identity)
 	resolved.Tokens = mergedTokens
 
-	stylesheets := resolveThemeStylesheetURLs(ctx, tStore, resolved.ID, resolved.Version)
+	stylesheets := resolveThemeStylesheetURLsWithService(ctx, tSvc, tStore, resolved.ID, resolved.Version)
 
 	allowedThemes := resolveAllowedUserChoiceThemes(ctx, tSvc, ucThemeIDs)
 	userChoice := gin.H{
@@ -454,7 +505,10 @@ func buildResolvedThemeFromRecord(ctx context.Context, tStore theme.Store, rec t
 	} else {
 		tokens = theme.NormalizeThemeTokensJSON(nil)
 		if tStore != nil && rec.ActiveVersion != "" {
-			if pkg, pkgErr := tStore.GetThemePackage(ctx, rec.ID, rec.ActiveVersion); pkgErr == nil && len(pkg.PackageBytes) > 0 {
+			tSvc := theme.NewService(tStore)
+			if rawTok, tokErr := tSvc.LoadThemeTokensJSON(ctx, rec.ID, rec.ActiveVersion); tokErr == nil && len(bytes.TrimSpace(rawTok)) > 0 {
+				tokens = theme.NormalizeThemeTokensJSON(rawTok)
+			} else if pkg, pkgErr := tStore.GetThemePackage(ctx, rec.ID, rec.ActiveVersion); pkgErr == nil && len(pkg.PackageBytes) > 0 {
 				if unpacked, unpackErr := theme.UnpackThemeArchive(pkg.PackageBytes); unpackErr == nil && len(bytes.TrimSpace(unpacked.TokensJSON)) > 0 {
 					tokens = theme.NormalizeThemeTokensJSON(unpacked.TokensJSON)
 				}
@@ -512,6 +566,20 @@ func resolveAllowedUserChoiceThemes(ctx context.Context, tSvc *theme.Service, uc
 		})
 	}
 	return items
+}
+
+func resolveThemeStylesheetURLsWithService(ctx context.Context, tSvc *theme.Service, tStore theme.Store, themeID, version string) []string {
+	if tSvc != nil && themeID != "" && !theme.IsBuiltinThemeID(themeID) {
+		if cssPaths, err := tSvc.ListThemeStylesheets(ctx, themeID, version); err == nil {
+			escapedID := url.PathEscape(themeID)
+			urls := make([]string, 0, len(cssPaths))
+			for _, rel := range cssPaths {
+				urls = append(urls, "/api/v1/themes/"+escapedID+"/assets/"+strings.TrimPrefix(rel, "/"))
+			}
+			return urls
+		}
+	}
+	return resolveThemeStylesheetURLs(ctx, tStore, themeID, version)
 }
 
 func resolveThemeStylesheetURLs(ctx context.Context, tStore theme.Store, themeID, version string) []string {

@@ -1,4 +1,4 @@
-import "@/features/webmail-next/theme-vellum.css";
+import "@/features/webmail-next/theme-default.css";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, Languages, Layers, Settings2 } from "lucide-react";
@@ -21,7 +21,7 @@ export function HomePage() {
   const consoleHref = isAuthenticated ? "/console" : "/login?next=/console";
 
   return (
-    <div className="vellum-shell home-surface min-h-screen bg-[var(--home-paper)] text-[var(--home-ink)]">
+    <div className="um-shell home-surface min-h-screen bg-[var(--home-paper)] text-[var(--home-ink)]">
       <BrandAppearance brand={brand} />
       <style>{`
         .home-surface {

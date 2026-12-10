@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 // The brand token gates the unread dot, the reading-row indicator bar and the
 // list focus ring; when it is missing every consumer computes to transparent.
 const css = readFileSync(
-  join(process.cwd(), "src/features/webmail-next/theme-vellum.css"),
+  join(process.cwd(), "src/features/webmail-next/theme-default.css"),
   "utf8",
 );
 
@@ -54,7 +54,7 @@ describe("theme-vellum tokens", () => {
   });
 
   // 品牌回归批次 1（pm-brand-batch1-1，裁定 D1/D2/D3）：T1 主操作墨色、
-  // T2 AI 琥珀软底、T3 vellum-shell 作用域桥。缺一个消费处就会解析失败。
+  // T2 AI 琥珀软底、T3 um-shell 作用域桥。缺一个消费处就会解析失败。
   it("registers the T1 cta and T2 ai-soft tokens with the spec values", () => {
     const rootBlock = css.slice(
       css.indexOf(":root"),
@@ -71,8 +71,8 @@ describe("theme-vellum tokens", () => {
     }
   });
 
-  it("bridges shadcn surfaces via the .vellum-shell scope (D3)", () => {
-    const block = css.slice(css.indexOf(".vellum-shell"));
+  it("bridges shadcn surfaces via the .um-shell scope (D3)", () => {
+    const block = css.slice(css.indexOf(".um-shell"));
     const spec = {
       "--background": "--background: #faf9f5;",
       "--card": "--card: #ffffff;",
@@ -81,7 +81,7 @@ describe("theme-vellum tokens", () => {
       "--primary": "--primary: #18181b;",
     };
     for (const [token, needle] of Object.entries(spec)) {
-      expect(block, `vellum-shell missing ${token}`).toContain(needle);
+      expect(block, `um-shell missing ${token}`).toContain(needle);
     }
   });
 
@@ -100,19 +100,19 @@ describe("theme-vellum tokens", () => {
     );
   });
 
-  it("defines radius and font-stack presets scoped under .webmail-vellum-root", () => {
+  it("defines radius and font-stack presets scoped under .um-workspace-root", () => {
     for (const preset of ["sharp", "standard", "rounded"]) {
-      expect(css).toContain(`.webmail-vellum-root[data-radius="${preset}"]`);
+      expect(css).toContain(`.um-workspace-root[data-radius="${preset}"]`);
     }
     expect(css).toMatch(
-      /\.webmail-vellum-root\[data-radius="sharp"\]\s*\{[^}]*--um-radius-sm:\s*2px;[^}]*--um-radius-md:\s*4px;[^}]*--um-radius-lg:\s*6px;/s,
+      /\.um-workspace-root\[data-radius="sharp"\]\s*\{[^}]*--um-radius-sm:\s*2px;[^}]*--um-radius-md:\s*4px;[^}]*--um-radius-lg:\s*6px;/s,
     );
     expect(css).toMatch(
-      /\.webmail-vellum-root\[data-radius="rounded"\]\s*\{[^}]*--um-radius-sm:\s*8px;[^}]*--um-radius-md:\s*12px;[^}]*--um-radius-lg:\s*16px;/s,
+      /\.um-workspace-root\[data-radius="rounded"\]\s*\{[^}]*--um-radius-sm:\s*8px;[^}]*--um-radius-md:\s*12px;[^}]*--um-radius-lg:\s*16px;/s,
     );
 
     for (const stack of ["system", "sans", "serif", "cjk"]) {
-      expect(css).toContain(`.webmail-vellum-root[data-font-stack="${stack}"]`);
+      expect(css).toContain(`.um-workspace-root[data-font-stack="${stack}"]`);
     }
     expect(css).toContain("font-family: var(--um-font-family);");
   });
@@ -120,30 +120,30 @@ describe("theme-vellum tokens", () => {
   it("defines CSS rules for all 5 Vellum layout axes", () => {
     for (const sidebar of ["full", "rail", "floating"]) {
       expect(css).toContain(
-        `.webmail-vellum-root[data-layout-sidebar="${sidebar}"]`,
+        `.um-workspace-root[data-layout-sidebar="${sidebar}"]`,
       );
     }
     for (const row of ["compact", "two_line", "card"]) {
       expect(css).toContain(
-        `.webmail-vellum-root[data-layout-list-row="${row}"]`,
+        `.um-workspace-root[data-layout-list-row="${row}"]`,
       );
     }
     for (const pane of ["flat", "card"]) {
       expect(css).toContain(
-        `.webmail-vellum-root[data-layout-reading-pane="${pane}"]`,
+        `.um-workspace-root[data-layout-reading-pane="${pane}"]`,
       );
     }
-    expect(css).toContain(".vellum-reading-pane");
+    expect(css).toContain(".um-reading-pane");
     for (const topbar of ["standalone", "merged"]) {
       expect(css).toContain(
-        `.webmail-vellum-root[data-layout-topbar="${topbar}"]`,
+        `.um-workspace-root[data-layout-topbar="${topbar}"]`,
       );
     }
     for (const compose of ["dock", "modal", "fullscreen"]) {
       expect(css).toContain(
-        `.webmail-vellum-root[data-layout-compose="${compose}"]`,
+        `.um-workspace-root[data-layout-compose="${compose}"]`,
       );
     }
-    expect(css).toContain(".vellum-compose-surface");
+    expect(css).toContain(".um-compose-surface");
   });
 });

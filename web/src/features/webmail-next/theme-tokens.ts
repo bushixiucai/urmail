@@ -52,8 +52,9 @@ export interface ThemeUserChoice {
 }
 
 const SAFE_SKIN_TOKEN_NAME_RE = /^--(um|brand)-[a-z0-9-]+$/;
-const UNSAFE_CHARS_RE = /[{};<>]/;
-const UNSAFE_CSS_FN_RE = /(?:url\(|@import|expression\()/i;
+const UNSAFE_CHARS_RE = /[{};<>\\]|\/\*|\*\//;
+const UNSAFE_CSS_FN_RE = /(?:url\(|@import|expression\(|image-set\()/i;
+const CSS_VAR_REF_RE = /var\(\s*(--[a-z0-9-]+)/gi;
 const MAX_TOKEN_VALUE_LENGTH = 256;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -68,6 +69,13 @@ function sanitizeTokenValue(raw: unknown): string | null {
   }
   if (UNSAFE_CHARS_RE.test(trimmed)) return null;
   if (UNSAFE_CSS_FN_RE.test(trimmed)) return null;
+  CSS_VAR_REF_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = CSS_VAR_REF_RE.exec(trimmed)) !== null) {
+    if (!SAFE_SKIN_TOKEN_NAME_RE.test(match[1])) {
+      return null;
+    }
+  }
   return trimmed;
 }
 

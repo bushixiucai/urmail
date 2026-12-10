@@ -191,15 +191,19 @@ function createReactiveTemplate<P extends object>(
       ) {
         return;
       }
-      const missing = requiredRegions.filter(
-        (regionName) => !regions.isRegionMounted(regionName),
-      );
-      if (missing.length > 0) {
-        console.warn(
-          `[sdk/templates] Template "${name}" is missing required region(s) [${missing.join(", ")}]; falling back to core default.`,
+      const verifyRequired = () => {
+        const missing = requiredRegions.filter(
+          (regionName) => !regions.isRegionMounted(regionName),
         );
-        setFailedCandidate(() => Candidate);
-      }
+        if (missing.length > 0) {
+          console.warn(
+            `[sdk/templates] Template "${name}" is missing required region(s) [${missing.join(", ")}]; falling back to core default.`,
+          );
+          setFailedCandidate(() => Candidate);
+        }
+      };
+      verifyRequired();
+      return regions.subscribe(verifyRequired);
     }, [Candidate, fellBack]);
 
     if (Candidate === CoreDefault || fellBack) {

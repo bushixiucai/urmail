@@ -38,8 +38,12 @@ func BuiltinThemes() []BuiltinThemeDef {
 }
 
 // GetBuiltinTheme looks up a built-in theme definition by ID.
+// Accepts "builtin-vellum" as a read-side compatibility alias for BuiltinDefaultID.
 func GetBuiltinTheme(id string) (BuiltinThemeDef, bool) {
 	trimmed := strings.TrimSpace(id)
+	if trimmed == "builtin-vellum" {
+		trimmed = BuiltinDefaultID
+	}
 	for _, b := range builtinThemeRegistry {
 		if b.ID == trimmed {
 			return cloneBuiltinThemeDef(b), true

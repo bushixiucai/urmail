@@ -526,14 +526,15 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 	closers = append(closers, gw.Close)
 
 	if sockPath := strings.TrimSpace(os.Getenv("URMAIL_GATEWAY_PLUGIN_SOCKET")); sockPath != "" {
-		_ = os.Remove(sockPath) //nolint:gosec // sockPath comes from URMAIL_GATEWAY_PLUGIN_SOCKET env config
+		_ = os.MkdirAll(filepath.Dir(sockPath), 0o750) //nolint:gosec // sockPath comes from URMAIL_GATEWAY_PLUGIN_SOCKET env config
+		_ = os.Remove(sockPath)                        //nolint:gosec // sockPath comes from URMAIL_GATEWAY_PLUGIN_SOCKET env config
 		ln, lerr := (&net.ListenConfig{}).Listen(ctx, "unix", sockPath)
 		if lerr != nil {
 			return fail(fmt.Errorf("listen gateway plugin unix socket %s: %w", sockPath, lerr))
 		}
 		_ = os.Chmod(sockPath, 0o660) //nolint:gosec // sockPath comes from URMAIL_GATEWAY_PLUGIN_SOCKET env config
 		unixSrv := &http.Server{
-			Handler:           engine,
+			Handler:           gateway.NewPluginSocketHandler(engine),
 			ReadHeaderTimeout: 10 * time.Second,
 			ReadTimeout:       60 * time.Second,
 			WriteTimeout:      120 * time.Second,

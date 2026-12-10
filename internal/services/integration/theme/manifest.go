@@ -17,7 +17,9 @@ import (
 
 // Built-in theme ID, theme types, assignment scopes, and runtime status constants.
 const (
-	BuiltinVellumID = "builtin-vellum"
+	BuiltinDefaultID = "builtin-default"
+	// BuiltinVellumID is kept as an alias for BuiltinDefaultID for callers/tests.
+	BuiltinVellumID = BuiltinDefaultID
 
 	ThemeTypeTheme = "theme"
 	ThemeTypeSkin  = "skin"
@@ -340,6 +342,9 @@ func validateThemeV2Fields(m *ThemeManifest) error {
 			cleaned, err := sanitizeArchiveRelPath(strings.TrimSpace(m.I18nConfig.LocalesDir))
 			if err != nil {
 				return fmt.Errorf("%w: i18n.locales_dir %q: %w", ErrInvalidManifest, m.I18nConfig.LocalesDir, err)
+			}
+			if cleaned != "i18n" {
+				return fmt.Errorf("%w: i18n.locales_dir must be \"i18n\", got %q", ErrInvalidManifest, cleaned)
 			}
 			m.I18nConfig.LocalesDir = cleaned
 		}

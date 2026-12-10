@@ -1294,7 +1294,7 @@ export function WebmailMessageList({
                         }}
                       >
                         <span
-                          className={`w-2 h-2 rounded-full shrink-0 vellum-label-dot-${lbl.color_idx % 8}`}
+                          className={`w-2 h-2 rounded-full shrink-0 um-label-dot-${lbl.color_idx % 8}`}
                         />
                         <span className="truncate">{lbl.name}</span>
                       </Button>
@@ -1742,7 +1742,7 @@ export function WebmailMessageList({
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <span
-                      className={`w-2 h-2 rounded-full shrink-0 vellum-label-dot-${lbl.color_idx % 8}`}
+                      className={`w-2 h-2 rounded-full shrink-0 um-label-dot-${lbl.color_idx % 8}`}
                     />
                     <span className="truncate">{lbl.name}</span>
                   </span>

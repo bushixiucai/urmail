@@ -22,7 +22,6 @@ export interface ConnectedAppLink {
   plugin_name?: string;
   mailbox_id?: number;
   external_subject: string;
-  external_chat_id?: string | number;
   delegated_scopes?: string[];
   content_policy?: string;
   is_active_selection?: boolean;

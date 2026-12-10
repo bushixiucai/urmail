@@ -351,7 +351,7 @@ describe("PluginSchemaSettings", () => {
             {
               id: 1,
               external_username: "tigerton_lee",
-              external_chat_id: 5131924767,
+              external_subject: "5131924767",
             },
           ],
         };
@@ -399,7 +399,7 @@ describe("PluginSchemaSettings", () => {
     );
 
     expect(await screen.findByText("@tigerton_lee")).toBeTruthy();
-    expect(screen.getByText("Chat ID: 5131924767")).toBeTruthy();
+    expect(screen.getByText(/5131924767/)).toBeTruthy();
     expect(screen.getByText("OpenAI / Compatible")).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("plugin-schema-action-allow_cloud_ai"));

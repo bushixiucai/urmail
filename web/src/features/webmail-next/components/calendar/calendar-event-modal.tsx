@@ -552,13 +552,13 @@ export function CalendarEventModal({
                 {t("people.timezone")}
                 <Input
                   value={timezone}
-                  list="vellum-calendar-timezones"
+                  list="um-calendar-timezones"
                   required
                   maxLength={100}
                   onChange={(e) => setTimezone(e.target.value)}
                   className="border-[var(--um-border)] bg-[var(--um-surface)] text-xs"
                 />
-                <datalist id="vellum-calendar-timezones">
+                <datalist id="um-calendar-timezones">
                   {COMMON_TIMEZONES.map((tz) => (
                     <option key={tz} value={tz} />
                   ))}

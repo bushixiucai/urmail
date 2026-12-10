@@ -46,7 +46,10 @@ export function executeWorkspaceFrameAction(
           : typeof payload === "string"
             ? payload
             : "";
-    if (target.startsWith("/")) {
+    if (
+      (target === "/workspace" || target.startsWith("/workspace/")) &&
+      !target.startsWith("//")
+    ) {
       navigate(target);
     }
     return;
@@ -294,22 +297,52 @@ function normalizeRpcMethod(raw: unknown): AllowedRpcMethod {
   throw new Error(`Unsupported RPC method: ${upper}`);
 }
 
-function sanitizeRpcPath(rawPath: unknown): string {
-  if (rawPath === undefined || rawPath === null) return "";
+function resolveSafeRpcUrl(base: string, rawPath: unknown): string {
+  const normalizedBase = base.replace(/\/+$/, "");
+  if (rawPath === undefined || rawPath === null) return normalizedBase;
   if (typeof rawPath !== "string") {
     throw new Error("Invalid plugin RPC path");
   }
   const trimmed = rawPath.trim();
-  if (!trimmed) return "";
-  if (trimmed.startsWith("//") || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+  if (!trimmed) return normalizedBase;
+  if (
+    trimmed.startsWith("//") ||
+    trimmed.includes("\\") ||
+    /[\x00-\x1f\x7f]/.test(trimmed) ||
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)
+  ) {
     throw new Error("Invalid plugin RPC path");
   }
   const clean = trimmed.replace(/^\/+/, "");
   const pathOnly = clean.split(/[?#]/, 1)[0] ?? "";
-  if (pathOnly.split("/").some((segment) => segment === "..")) {
+  for (const seg of pathOnly.split("/")) {
+    let decoded = seg;
+    for (let i = 0; i < 3; i++) {
+      if (decoded === ".." || decoded.includes("/") || decoded.includes("\\")) {
+        throw new Error("Invalid plugin RPC path");
+      }
+      try {
+        const next = decodeURIComponent(decoded);
+        if (next === decoded) break;
+        decoded = next;
+      } catch {
+        throw new Error("Invalid plugin RPC path");
+      }
+    }
+    if (decoded === ".." || decoded.includes("/") || decoded.includes("\\")) {
+      throw new Error("Invalid plugin RPC path");
+    }
+  }
+  const target = clean ? `${normalizedBase}/${clean}` : normalizedBase;
+  const resolved = new URL(target, window.location.origin);
+  if (
+    resolved.origin !== window.location.origin ||
+    (resolved.pathname !== normalizedBase &&
+      !resolved.pathname.startsWith(`${normalizedBase}/`))
+  ) {
     throw new Error("Invalid plugin RPC path");
   }
-  return clean;
+  return `${resolved.pathname}${resolved.search}`;
 }
 
 function collectThemeTokens(): Record<string, string> {
@@ -568,7 +601,11 @@ export function WorkspaceAppFrame({
   useEffect(() => {
     const handleMessage = async (event: MessageEvent<unknown>) => {
       const iframeWindow = iframeRef.current?.contentWindow;
-      if (!iframeWindow || event.source !== iframeWindow) {
+      if (
+        !iframeWindow ||
+        event.source !== iframeWindow ||
+        event.origin !== "null"
+      ) {
         return;
       }
 
@@ -617,9 +654,8 @@ export function WorkspaceAppFrame({
         switch (method) {
           case "rpc": {
             const rpcMethod = normalizeRpcMethod(params.method);
-            const cleanPath = sanitizeRpcPath(params.path);
             const base = `/api/v1/mailbox/plugins/${encodeURIComponent(current.pluginId)}/rpc`;
-            const targetUrl = cleanPath ? `${base}/${cleanPath}` : base;
+            const targetUrl = resolveSafeRpcUrl(base, params.path);
             const body = rpcMethod === "GET" ? undefined : params.body;
             const result = await mailboxRequest<unknown>(targetUrl, {
               method: rpcMethod,
@@ -783,6 +819,7 @@ export function WorkspaceAppFrame({
       <Region
         name={regionName}
         context={regionContext}
+        namespaceFilter={`plugin:${pluginId}`}
         className={cn(
           fillHeight ? "w-full h-full min-h-[600px] flex-1" : "w-full",
           className,

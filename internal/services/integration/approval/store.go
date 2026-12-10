@@ -78,6 +78,68 @@ func (s *Store) HasApprovalChannel(ctx context.Context, userID int64) (bool, err
 	return exists, nil
 }
 
+// ListBoundApprovalPlugins returns the distinct enabled plugin IDs bound to userID
+// with an active, unrevoked link carrying the auth:challenge:respond delegated scope.
+func (s *Store) ListBoundApprovalPlugins(ctx context.Context, userID int64) ([]string, error) {
+	if s == nil || s.PlatformPool == nil || userID <= 0 {
+		return nil, nil
+	}
+	rows, err := s.PlatformPool.Pool.Query(ctx,
+		`SELECT DISTINCT l.plugin_id
+		 FROM integration.plugin_account_links l
+		 JOIN integration.plugins p ON p.id = l.plugin_id
+		 WHERE l.user_id = $1
+		   AND l.revoked_at IS NULL
+		   AND p.enabled = true
+		   AND 'auth:challenge:respond' = ANY(l.delegated_scopes)
+		 ORDER BY l.plugin_id ASC`,
+		userID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if id != "" {
+			out = append(out, id)
+		}
+	}
+	return out, rows.Err()
+}
+
+// IssuePluginChallengeToken creates and stores an independent per-plugin approval token
+// for challengeID, returning the plaintext token to deliver to that plugin only.
+func (s *Store) IssuePluginChallengeToken(ctx context.Context, challengeID, pluginID string) (string, error) {
+	if s == nil || s.PlatformPool == nil {
+		return "", ErrNilStore
+	}
+	tokBytes := make([]byte, 24)
+	if _, err := rand.Read(tokBytes); err != nil {
+		return "", err
+	}
+	plainToken := hex.EncodeToString(tokBytes)
+	sum := sha256.Sum256([]byte(plainToken))
+	tokenHash := hex.EncodeToString(sum[:])
+
+	_, err := s.PlatformPool.Pool.Exec(ctx,
+		`INSERT INTO identity.approval_challenge_tokens (challenge_id, plugin_id, token_hash)
+		 VALUES ($1, $2, $3)
+		 ON CONFLICT (challenge_id, plugin_id) DO UPDATE SET
+		   token_hash = EXCLUDED.token_hash,
+		   created_at = now()`,
+		challengeID, pluginID, tokenHash,
+	)
+	if err != nil {
+		return "", err
+	}
+	return plainToken, nil
+}
+
 // CreateChallenge inserts a new 60s approval challenge into identity.approval_challenges
 // and returns the created challenge along with its one-time plaintext token.
 func (s *Store) CreateChallenge(ctx context.Context, purpose string, userID int64, mfaPendingToken, originHost, requestIP, userAgent string) (*Challenge, string, error) {

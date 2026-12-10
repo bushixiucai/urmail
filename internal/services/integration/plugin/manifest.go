@@ -328,7 +328,8 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		return Manifest{}, err
 	}
 
-	if m.SchemaVersion < 3 {
+	switch {
+	case m.SchemaVersion < 3:
 		// Reserved fields must remain empty in legacy v2 manifests.
 		if len(m.Hooks) > 0 {
 			return Manifest{}, fmt.Errorf("%w: hooks must be empty", ErrReservedFieldNonEmpty)
@@ -342,7 +343,7 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		if m.Frontend != nil {
 			return Manifest{}, fmt.Errorf("%w: frontend must be empty", ErrReservedFieldNonEmpty)
 		}
-	} else if m.SchemaVersion == 3 {
+	case m.SchemaVersion == 3:
 		if len(m.BackendHooks) > 0 {
 			return Manifest{}, fmt.Errorf("%w: backend_hooks must be empty in schema_version 3", ErrReservedFieldNonEmpty)
 		}
@@ -352,7 +353,7 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		if err := validateManifestV3(&m); err != nil {
 			return Manifest{}, err
 		}
-	} else {
+	default:
 		if err := validateManifestV4(&m); err != nil {
 			return Manifest{}, err
 		}
@@ -394,13 +395,16 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		m.AllowedHosts[i] = strings.ToLower(h)
 	}
 
+	if len(m.Ticks) > maxManifestTicks {
+		return Manifest{}, fmt.Errorf("%w: ticks count %d exceeds max %d", ErrInvalidManifest, len(m.Ticks), maxManifestTicks)
+	}
 	for i, tick := range m.Ticks {
 		if !tokenPattern.MatchString(tick.Name) {
 			return Manifest{}, fmt.Errorf("%w: ticks[%d] invalid name %q", ErrInvalidManifest, i, tick.Name)
 		}
 		d, err := time.ParseDuration(tick.Interval)
-		if err != nil || d <= 0 {
-			return Manifest{}, fmt.Errorf("%w: ticks[%d] invalid interval %q", ErrInvalidManifest, i, tick.Interval)
+		if err != nil || d < minManifestTickInterval {
+			return Manifest{}, fmt.Errorf("%w: ticks[%d] invalid interval %q (must be >= 1s)", ErrInvalidManifest, i, tick.Interval)
 		}
 	}
 
@@ -529,6 +533,22 @@ func normalizeAndValidateWasm(w *WasmManifest) error {
 	return nil
 }
 
+const (
+	maxManifestTicks        = 8
+	minManifestTickInterval = time.Second
+)
+
+var reservedRoutePrefixes = []string{
+	"/api",
+	"/console",
+	"/workspace",
+	"/login",
+	"/_internal",
+	"/_plugin-ui",
+	"/_ext",
+	"/healthz",
+}
+
 func normalizeAndValidateRoute(idx int, r *RouteManifest) error {
 	p := strings.TrimSpace(r.PathPrefix)
 	if p == "" || !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.ContainsAny(p, " \t\r\n") || strings.Contains(p, "..") {
@@ -536,6 +556,15 @@ func normalizeAndValidateRoute(idx int, r *RouteManifest) error {
 	}
 	if _, err := url.ParseRequestURI(p); err != nil {
 		return fmt.Errorf("%w: routes[%d] invalid path_prefix %q: %w", ErrInvalidManifest, idx, r.PathPrefix, err)
+	}
+	trimmed := strings.TrimRight(p, "/")
+	if trimmed == "" {
+		return fmt.Errorf("%w: routes[%d] path_prefix %q is reserved", ErrInvalidManifest, idx, r.PathPrefix)
+	}
+	for _, reserved := range reservedRoutePrefixes {
+		if trimmed == reserved || strings.HasPrefix(trimmed, reserved+"/") {
+			return fmt.Errorf("%w: routes[%d] path_prefix %q uses reserved prefix %q", ErrInvalidManifest, idx, r.PathPrefix, reserved)
+		}
 	}
 	r.PathPrefix = p
 

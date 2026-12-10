@@ -187,7 +187,7 @@ func TestParseThemeManifestV2(t *testing.T) {
 		],
 		"i18n": {
 			"textdomain": "v2-aurora",
-			"locales_dir": "locales"
+			"locales_dir": "i18n"
 		}
 	}`)
 
@@ -207,7 +207,7 @@ func TestParseThemeManifestV2(t *testing.T) {
 	if len(m.Regions) != 2 || m.Regions[0].ID != "workspace.sidebar" {
 		t.Fatalf("Regions = %+v", m.Regions)
 	}
-	if m.I18nConfig == nil || m.I18nConfig.Textdomain != "v2-aurora" || m.I18nConfig.LocalesDir != "locales" {
+	if m.I18nConfig == nil || m.I18nConfig.Textdomain != "v2-aurora" || m.I18nConfig.LocalesDir != "i18n" {
 		t.Fatalf("I18nConfig = %+v", m.I18nConfig)
 	}
 }

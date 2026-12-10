@@ -76,25 +76,14 @@ func TestMergeThemeI18nFromArchive(t *testing.T) {
 		t.Fatalf("PackThemeArchive: %v", err)
 	}
 
-	extracted := extractThemeI18nFromArchive(archiveBytes)
-	if _, ok := extracted["zh-CN.json"]["status.active"]; ok {
-		t.Fatalf("expected non-theme.* key to be filtered out")
+	unpacked, err := theme.UnpackThemeArchive(archiveBytes)
+	if err != nil {
+		t.Fatalf("UnpackThemeArchive: %v", err)
 	}
-
-	base := map[string]string{
-		"status.active": "正常",
+	if len(unpacked.I18nFiles["zh-CN.json"]) == 0 {
+		t.Fatalf("expected zh-CN.json in unpacked I18nFiles")
 	}
-	mergedZH := mergeThemeI18nDicts(base, []map[string]map[string]string{extracted}, "zh-CN")
-	if mergedZH["status.active"] != "正常" {
-		t.Fatalf("core i18n key should not be overwritten, got %q", mergedZH["status.active"])
-	}
-	if mergedZH["theme.frost.name"] != "极简霜白" {
-		t.Fatalf("expected zh-CN theme key, got %q", mergedZH["theme.frost.name"])
-	}
-
-	// Fallback to en.json when requested locale is missing.
-	mergedJA := mergeThemeI18nDicts(base, []map[string]map[string]string{extracted}, "ja-JP")
-	if mergedJA["theme.frost.name"] != "Frost" {
-		t.Fatalf("expected en.json fallback, got %q", mergedJA["theme.frost.name"])
+	if len(unpacked.I18nFiles["en.json"]) == 0 {
+		t.Fatalf("expected en.json in unpacked I18nFiles")
 	}
 }

@@ -408,7 +408,7 @@ func RegisterPluginHostRoutes(rg *gin.RouterGroup, deps PluginHostDeps) {
 	rg.POST("/mailboxes/:id/messages/actions", h.batchMessageActions)
 	rg.POST("/mailboxes/:id/messages/:uid/actions", h.messageActions)
 	rg.POST("/mailboxes/:id/messages/:uid/move", h.moveMessage)
-	rg.POST("/mailboxes/:id/messages/:uid/summarize", h.summarizeMessage)
+	// POST /mailboxes/:id/messages/:uid/summarize removed (D-03: AI capability moved to plugin ESM/RPC)
 	rg.GET("/mailboxes/:id/messages/:uid/attachments/:part_id", h.getAttachment)
 	rg.POST("/mailboxes/:id/attachments/links", h.attachmentLinks)
 	rg.GET("/mailboxes/:id/preferences", h.getMailboxPreferences)
@@ -504,9 +504,6 @@ func (h *pluginHostHandler) callCapability(c *gin.Context) {
 
 	requiredScope := "capability:" + capability
 	hasScope := slices.Contains(ident.ApprovedScopes, requiredScope)
-	if !hasScope && capability == "ai.assistant@1" && slices.Contains(ident.ApprovedScopes, "ai:summarize") {
-		hasScope = true
-	}
 	if !hasScope {
 		problem.Write(c, problem.Forbidden("INSUFFICIENT_SCOPE", "Forbidden", "missing required scope "+requiredScope))
 		return
@@ -1189,43 +1186,6 @@ func (h *pluginHostHandler) moveMessage(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-func (h *pluginHostHandler) summarizeMessage(c *gin.Context) {
-	ident, _ := pluginIdentityFromContext(c)
-	mailboxID, err := parsePositiveInt64(c.Param("id"))
-	if err != nil {
-		problem.Write(c, problem.BadRequest("INVALID_MAILBOX_ID", "Bad Request", "invalid mailbox id"))
-		return
-	}
-	uid, err := parsePositiveInt64(c.Param("uid"))
-	if err != nil {
-		problem.Write(c, problem.BadRequest("INVALID_UID", "Bad Request", "invalid message uid"))
-		return
-	}
-	var req PluginSummarizeRequest
-	if c.Request.ContentLength > 0 {
-		if err := c.ShouldBindJSON(&req); err != nil {
-			problem.Write(c, problem.BadRequest("INVALID_REQUEST", "Bad Request", err.Error()))
-			return
-		}
-	}
-	if strings.TrimSpace(req.Folder) == "" {
-		req.Folder = strings.TrimSpace(c.Query("folder"))
-	}
-	if !h.authorizeMailboxOperation(c, ident, mailboxID, "ai:summarize", ContentPolicySummary) {
-		return
-	}
-	if h.deps.AI == nil {
-		problem.Write(c, problem.New(http.StatusServiceUnavailable, "AI_UNAVAILABLE", "Service Unavailable", "ai summarizer unavailable"))
-		return
-	}
-	res, err := h.deps.AI.SummarizeMessage(c.Request.Context(), mailboxID, uid, req)
-	if err != nil {
-		writePluginStoreError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, res)
-}
-
 func (h *pluginHostHandler) getAttachment(c *gin.Context) {
 	ident, _ := pluginIdentityFromContext(c)
 	mailboxID, err := parsePositiveInt64(c.Param("id"))
@@ -1492,6 +1452,7 @@ func (h *pluginHostHandler) putKV(c *gin.Context) {
 		problem.Write(c, problem.BadRequest("INVALID_KEY", "Bad Request", "missing kv key"))
 		return
 	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 512*1024)
 	var req struct {
 		ValueB64   string `json:"value_b64" binding:"required"`
 		TTLSeconds *int64 `json:"ttl_seconds,omitempty"`
@@ -1564,6 +1525,8 @@ func writePluginStoreError(c *gin.Context, err error) {
 		problem.Write(c, problem.BadRequest("INVALID_TOKEN", "Bad Request", err.Error()))
 	case errors.Is(err, ErrPluginConflict):
 		problem.Write(c, problem.Conflict("CONFLICT", "Conflict", err.Error()))
+	case errors.Is(err, plugin.ErrKVQuotaExceeded):
+		problem.Write(c, problem.New(http.StatusRequestEntityTooLarge, "KV_QUOTA_EXCEEDED", "Payload Too Large", err.Error()))
 	default:
 		problem.Write(c, problem.New(http.StatusInternalServerError, "INTERNAL_ERROR", "Internal Server Error", err.Error()))
 	}

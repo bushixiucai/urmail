@@ -61,10 +61,10 @@ it("syncs mailbox theme mode for cookie-only sessions without Authorization head
   });
 
   await waitFor(() => {
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
-  const putInit = (fetchMock.mock.calls[1] as unknown[])[1] as RequestInit;
+  const patchInit = (fetchMock.mock.calls[0] as unknown[])[1] as RequestInit;
   expect(
-    (putInit.headers as Record<string, string>).Authorization,
+    (patchInit.headers as Record<string, string>).Authorization,
   ).toBeUndefined();
 });

@@ -261,7 +261,7 @@ func TestPluginDispatcher_ExponentialBackoffAndDeadLetter(t *testing.T) {
 	}
 
 	// Attempt 0 fails -> pending with 15s backoff.
-	if err := disp.DispatchEvent(context.Background(), 1, 10, "auth.login_challenge.v1", []byte(`{}`)); err == nil {
+	if err := disp.DispatchEvent(context.Background(), 1, 10, "auth.login_challenge.v1", []byte(`{"target_plugin_id":"telegram-bot"}`)); err == nil {
 		t.Fatal("expected delivery error on 502")
 	}
 	del, _ := store.GetPluginDelivery(context.Background(), 1)

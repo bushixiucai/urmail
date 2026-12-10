@@ -136,6 +136,8 @@ interface WebmailSettingsDrawerProps {
   onMailPaperLightChange?: (next: boolean) => void;
 }
 
+const EMPTY_EXTENSIONS: WebmailExtension[] = [];
+
 export function WebmailSettingsDrawer({
   isOpen,
   onClose,
@@ -181,7 +183,7 @@ export function WebmailSettingsDrawer({
       }
     }
   };
-  const activeExtensions = propExtensions ?? [];
+  const activeExtensions = propExtensions ?? EMPTY_EXTENSIONS;
 
   const candidateExtensionTabs = useMemo(
     () => activeExtensions.flatMap((ext) => ext.settingsTabs ?? []),
@@ -194,7 +196,7 @@ export function WebmailSettingsDrawer({
   useEffect(() => {
     let cancelled = false;
     if (!isOpen || candidateExtensionTabs.length === 0) {
-      setVisibleExtTabIds(new Set());
+      setVisibleExtTabIds((prev) => (prev.size === 0 ? prev : new Set()));
       return;
     }
     void Promise.all(
@@ -411,7 +413,7 @@ export function WebmailSettingsDrawer({
                 <div
                   data-testid="settings-tab-skeleton"
                   aria-busy="true"
-                  className="vellum-skeleton-fade space-y-3"
+                  className="um-skeleton-fade space-y-3"
                 >
                   <div className="h-4 w-1/3 rounded bg-[var(--um-border)]" />
                   <div className="h-24 w-full rounded bg-[var(--um-border)]" />

@@ -37,7 +37,7 @@ export function AccountPage() {
     },
     {
       id: "mfa",
-      label: t("page.account.tab_mfa", { defaultValue: "MFA 与 Telegram" }),
+      label: t("page.account.tab_mfa", { defaultValue: "MFA 与安全" }),
       icon: ShieldCheck,
     },
     {

@@ -36,7 +36,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/identity/org"
 	"github.com/bushixiucai/urmail/internal/services/integration/approval"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/web"
 	"github.com/bushixiucai/urmail/internal/webmail"
@@ -232,11 +231,12 @@ func New(opts Options) *gin.Engine {
 	}
 
 	themeBootstrapHandler := &handlers.ThemeBootstrapHandler{
-		PlatformPool: opts.PlatformPool,
-		AppName:      opts.AppName,
-		PrimaryHost:  opts.MyHostname,
-		CoreVersion:  opts.Version,
-		SigningKey:   themePreviewKey,
+		PlatformPool:       opts.PlatformPool,
+		AppName:            opts.AppName,
+		PrimaryHost:        opts.MyHostname,
+		CoreVersion:        opts.Version,
+		SigningKey:         themePreviewKey,
+		PluginConfigFilter: handlers.NewHTTPThemeConfigFilter(os.Getenv("URMAIL_PLUGIN_HOST_URL"), os.Getenv("URMAIL_PLUGIN_INTERNAL_SECRET")),
 	}
 	pluginRuntimeBootstrapHandler := &handlers.PluginRuntimeBootstrapHandler{
 		PlatformPool:      opts.PlatformPool,
@@ -1268,10 +1268,6 @@ func extractPluginI18nFromArchive(pkgBytes []byte) map[string]map[string]string 
 	return out
 }
 
-func extractThemeI18nFromArchive(pkgBytes []byte) map[string]map[string]string {
-	return theme.ExtractThemeI18nFromArchive(pkgBytes)
-}
-
 func mergePrefixedI18nDicts(base map[string]string, localesList []map[string]map[string]string, locale, prefix string) map[string]string {
 	if len(localesList) == 0 {
 		return base
@@ -1305,13 +1301,8 @@ func mergePluginI18nDicts(base map[string]string, pluginLocalesList []map[string
 	return mergePrefixedI18nDicts(base, pluginLocalesList, locale, "plugin.")
 }
 
-func mergeThemeI18nDicts(base map[string]string, themeLocalesList []map[string]map[string]string, locale string) map[string]string {
-	return mergePrefixedI18nDicts(base, themeLocalesList, locale, "theme.")
-}
-
 func i18nCatalog(opts Options) gin.HandlerFunc {
 	pluginCache := newArchiveI18nCache(extractPluginI18nFromArchive)
-	themeCache := newArchiveI18nCache(extractThemeI18nFromArchive)
 	return func(c *gin.Context) {
 		locale := c.Param("locale")
 		if locale == "" {
@@ -1340,29 +1331,6 @@ func i18nCatalog(opts Options) gin.HandlerFunc {
 				}
 				rows.Close()
 				raw = mergePluginI18nDicts(raw, pluginLocalesList, locale)
-			}
-
-			themeRows, themeErr := opts.PlatformPool.Pool.Query(ctx,
-				`SELECT t.id, t.active_version, pkg.digest, pkg.package_bytes
-				 FROM integration.themes t
-				 JOIN integration.theme_packages pkg
-				   ON pkg.theme_id = t.id
-				  AND pkg.version = t.active_version
-				 WHERE NOT t.is_builtin
-				 ORDER BY t.id ASC`,
-			)
-			if themeErr == nil {
-				var themeLocalesList []map[string]map[string]string
-				for themeRows.Next() {
-					var id, ver, digest string
-					var pkgBytes []byte
-					if scanErr := themeRows.Scan(&id, &ver, &digest, &pkgBytes); scanErr == nil {
-						key := id + "|" + ver + "|" + digest
-						themeLocalesList = append(themeLocalesList, themeCache.getOrLoad(key, pkgBytes))
-					}
-				}
-				themeRows.Close()
-				raw = mergeThemeI18nDicts(raw, themeLocalesList, locale)
 			}
 		}
 		// REVIEW-FE-002: the 214KB locale catalog was re-downloaded on

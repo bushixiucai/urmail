@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   cleanup,
   fireEvent,
@@ -221,10 +222,15 @@ describe("AppearancePage & ThemesCatalogTab", () => {
       },
     );
 
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     render(
-      <MemoryRouter>
-        <AppearancePage />
-      </MemoryRouter>,
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <AppearancePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     expect(screen.getByRole("tab", { name: "主题" })).toBeTruthy();
@@ -297,19 +303,24 @@ describe("AppearancePage & ThemesCatalogTab", () => {
       return {};
     });
 
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     render(
-      <MemoryRouter initialEntries={["/console/appearance/themes?tab=catalog"]}>
-        <Routes>
-          <Route
-            path="/console/appearance/themes"
-            element={<AppearancePage />}
-          />
-          <Route
-            path="/console/appearance/catalog"
-            element={<AppearancePage />}
-          />
-        </Routes>
-      </MemoryRouter>,
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/console/appearance/themes?tab=catalog"]}>
+          <Routes>
+            <Route
+              path="/console/appearance/themes"
+              element={<AppearancePage />}
+            />
+            <Route
+              path="/console/appearance/catalog"
+              element={<AppearancePage />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     expect(await screen.findByText("官方与订阅主题目录")).toBeTruthy();

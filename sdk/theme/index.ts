@@ -4,12 +4,6 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-export interface ThemeExtensionLayout {
-  mail_accounts_style?: "tree" | "switcher" | string;
-  ai_panel_position?: "sidebar" | "drawer" | string;
-  banner_style?: "inline" | "card" | string;
-}
-
 export interface DeclarativeUIAction {
   id: string;
   label_key?: string;
@@ -114,13 +108,11 @@ export interface ThemeBootstrapTheme {
 export interface ThemeBootstrapPayload {
   theme: ThemeBootstrapTheme;
   identity?: Record<string, unknown>;
-  options?: Record<string, unknown> & {
-    extension_layout?: ThemeExtensionLayout;
-  };
+  options?: Record<string, unknown>;
   user_choice?: Record<string, unknown>;
   user_preferences?: Record<string, unknown>;
-  ui_slots: DeclarativeUISlot[];
-  capabilities: Record<string, string[]>;
+  regions?: Record<string, unknown>;
+  capabilities?: Record<string, string[]>;
 }
 
 export interface BootstrapThemeOptions {
@@ -130,7 +122,7 @@ export interface BootstrapThemeOptions {
   token?: string;
   /** Additional request headers. */
   headers?: Record<string, string>;
-  /** Force built-in Vellum fallback (`?fallback_theme=1`). */
+  /** Force built-in Default fallback (`?fallback_theme=1`). */
   fallbackTheme?: boolean;
   /** Preview a specific theme ID (`?preview_theme=...`). */
   previewTheme?: string;

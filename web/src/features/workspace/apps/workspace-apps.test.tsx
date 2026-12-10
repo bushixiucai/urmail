@@ -358,6 +358,7 @@ describe("WorkspaceAppFrame", () => {
     // Valid getContext request
     window.dispatchEvent(
       new MessageEvent("message", {
+        origin: "null",
         source: fakeContentWindow,
         data: {
           channel: "urmail:plugin-ui-bridge",
@@ -388,6 +389,7 @@ describe("WorkspaceAppFrame", () => {
     // Valid getThemeTokens request
     window.dispatchEvent(
       new MessageEvent("message", {
+        origin: "null",
         source: fakeContentWindow,
         data: {
           channel: "urmail:plugin-ui-bridge",
@@ -430,6 +432,7 @@ describe("WorkspaceAppFrame", () => {
 
     window.dispatchEvent(
       new MessageEvent("message", {
+        origin: "null",
         source: fakeContentWindow,
         data: {
           channel: "urmail:plugin-ui-bridge",
@@ -560,6 +563,7 @@ describe("WorkspaceAppFrame", () => {
 
     window.dispatchEvent(
       new MessageEvent("message", {
+        origin: "null",
         source: fakeContentWindow,
         data: {
           channel: "urmail:plugin-ui-bridge",
@@ -611,6 +615,7 @@ describe("WorkspaceAppFrame", () => {
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent("message", {
+          origin: "null",
           source: fakeContentWindow,
           data: {
             channel: "urmail:plugin-ui-bridge",

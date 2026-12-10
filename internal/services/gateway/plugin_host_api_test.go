@@ -476,7 +476,7 @@ func TestPluginHostAPI_ThreeLayerIntersectionAndDenialPaths(t *testing.T) {
 		t.Fatalf("expected 403 for unlinked mailbox, got %d", w.Code)
 	}
 
-	// 2. notify_only allows folders & message metadata, but denies full body, summarize, attachments, and send.
+	// 2. notify_only allows folders & message metadata, but denies full body, attachments, and send.
 	if w := doPluginReq(r, http.MethodGet, "/mailboxes/7/folders", "tok", nil); w.Code != http.StatusOK {
 		t.Fatalf("expected 200 for folders under notify_only, got %d: %s", w.Code, w.Body.String())
 	}
@@ -486,18 +486,12 @@ func TestPluginHostAPI_ThreeLayerIntersectionAndDenialPaths(t *testing.T) {
 	if w := doPluginReq(r, http.MethodGet, "/mailboxes/7/messages/42", "tok", nil); w.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for full body under notify_only, got %d", w.Code)
 	}
-	if w := doPluginReq(r, http.MethodPost, "/mailboxes/7/messages/42/summarize", "tok", nil); w.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for summarize under notify_only, got %d", w.Code)
-	}
 	if w := doPluginReq(r, http.MethodPost, "/mailboxes/7/attachments/links", "tok", map[string]any{"uid": 42}); w.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for attachments under notify_only, got %d", w.Code)
 	}
 
-	// 3. Upgrade plugin policy to summary -> summarize allowed, full_body still denied.
+	// 3. Summary policy still denies full body.
 	store.cfg.ContentPolicy = ContentPolicySummary
-	if w := doPluginReq(r, http.MethodPost, "/mailboxes/7/messages/42/summarize", "tok", nil); w.Code != http.StatusOK {
-		t.Fatalf("expected 200 for summarize under summary policy, got %d: %s", w.Code, w.Body.String())
-	}
 	if w := doPluginReq(r, http.MethodGet, "/mailboxes/7/messages/42", "tok", nil); w.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for full body under summary policy, got %d", w.Code)
 	}
@@ -664,7 +658,7 @@ func TestPluginHostGovernanceIntersection(t *testing.T) {
 		visible:         map[int64]bool{7: true, 8: true, 9: false},
 		grants:          make(map[int64]plugin.MailboxPluginGrant),
 		accountLinking:  true,
-		delegatedScopes: []string{"mail:read", "ai:summarize"},
+		delegatedScopes: []string{"mail:read", "mail:send"},
 	}
 
 	r := newTestPluginHostRouter(PluginHostDeps{
@@ -672,7 +666,7 @@ func TestPluginHostGovernanceIntersection(t *testing.T) {
 			tokens: map[string]PluginIdentity{
 				"tok": {
 					PluginID:       "ext-app",
-					ApprovedScopes: []string{"mail:read", "ai:summarize"},
+					ApprovedScopes: []string{"mail:read", "mail:send"},
 				},
 			},
 		},
@@ -702,8 +696,8 @@ func TestPluginHostGovernanceIntersection(t *testing.T) {
 	if w := doPluginReq(r, http.MethodGet, "/mailboxes/7/folders", "tok", nil); w.Code != http.StatusOK {
 		t.Fatalf("expected 200 with active grant for mail:read, got %d body=%s", w.Code, w.Body.String())
 	}
-	if w := doPluginReq(r, http.MethodPost, "/mailboxes/7/messages/42/summarize", "tok", nil); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "DELEGATED_SCOPE_DENIED") {
-		t.Fatalf("expected 403 DELEGATED_SCOPE_DENIED when grant lacks ai:summarize, got %d body=%s", w.Code, w.Body.String())
+	if w := doPluginReq(r, http.MethodPost, "/mailboxes/7/send", "tok", map[string]any{"to": []string{"bob@example.com"}, "subject": "hi"}); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "DELEGATED_SCOPE_DENIED") {
+		t.Fatalf("expected 403 DELEGATED_SCOPE_DENIED when grant lacks mail:send, got %d body=%s", w.Code, w.Body.String())
 	}
 
 	// 4. account_linking=false: no plugin_account_links required, only mailbox_plugin_grants

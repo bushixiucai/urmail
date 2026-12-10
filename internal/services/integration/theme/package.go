@@ -50,7 +50,6 @@ var allowedSkinAssetExts = map[string]struct{}{
 	".gif":   {},
 	".ico":   {},
 	".avif":  {},
-	".svg":   {},
 	".woff":  {},
 	".woff2": {},
 	".ttf":   {},
@@ -293,6 +292,10 @@ func UnpackThemeArchive(raw []byte) (ThemeArchive, error) {
 			}
 			distFiles[rel] = v
 		case strings.HasPrefix(k, "i18n/"):
+			var dict map[string]string
+			if err := json.Unmarshal(v, &dict); err != nil {
+				return ThemeArchive{}, fmt.Errorf("%w: invalid i18n JSON %q: %w", ErrInvalidPackage, k, err)
+			}
 			i18nFiles[strings.TrimPrefix(k, "i18n/")] = v
 		}
 	}
@@ -336,8 +339,6 @@ func validateTokensJSON(raw []byte) error {
 	return err
 }
 
-var forbiddenSVGPattern = regexp.MustCompile(`(?i)(on[a-z]+\s*=|<foreignobject|javascript:|<iframe|<embed|<object|<animate)`)
-
 func validateSkinDistFile(rel string, data []byte) error {
 	return validateThemeAssetFile(rel, data)
 }
@@ -353,17 +354,58 @@ func validateThemeDistFile(schemaVersion int, archivePath string, data []byte) e
 	return validateThemeAssetFile(archivePath, data)
 }
 
+var (
+	cssURLPattern     = regexp.MustCompile(`(?is)url\(\s*([^)]*?)\s*\)`)
+	cssSafeDataPrefix = regexp.MustCompile(`(?i)^data:(?:font/(?:woff|woff2|ttf|otf)|application/(?:font-woff|font-woff2|x-font-ttf|vnd\.ms-fontobject)|image/(?:png|jpe?g|webp|gif|avif|x-icon));`)
+)
+
+// SanitizeThemeCSS rejects @import, expression(), and external or unsafe url(...) in theme stylesheets.
+func SanitizeThemeCSS(data []byte) error {
+	lower := bytes.ToLower(data)
+	if bytes.Contains(lower, []byte("@import")) {
+		return fmt.Errorf("%w: @import is forbidden in theme CSS", ErrSkinScriptForbidden)
+	}
+	if bytes.Contains(lower, []byte("expression(")) {
+		return fmt.Errorf("%w: expression() is forbidden in theme CSS", ErrSkinScriptForbidden)
+	}
+	if bytes.Contains(lower, []byte("image-set(")) && (bytes.Contains(lower, []byte("http://")) || bytes.Contains(lower, []byte("https://")) || bytes.Contains(lower, []byte("//"))) {
+		return fmt.Errorf("%w: external image-set() is forbidden in theme CSS", ErrSkinScriptForbidden)
+	}
+	for _, match := range cssURLPattern.FindAllSubmatch(data, -1) {
+		if len(match) < 2 {
+			continue
+		}
+		target := strings.TrimSpace(strings.Trim(strings.TrimSpace(string(match[1])), "'\""))
+		if target == "" || strings.HasPrefix(target, "#") {
+			continue
+		}
+		lowerTarget := strings.ToLower(target)
+		if strings.HasPrefix(lowerTarget, "http://") ||
+			strings.HasPrefix(lowerTarget, "https://") ||
+			strings.HasPrefix(lowerTarget, "//") ||
+			strings.HasPrefix(lowerTarget, "javascript:") {
+			return fmt.Errorf("%w: external or unsafe url(%q) is forbidden in theme CSS", ErrSkinScriptForbidden, target)
+		}
+		if strings.HasPrefix(lowerTarget, "data:") && !cssSafeDataPrefix.MatchString(target) {
+			return fmt.Errorf("%w: unsafe data url() is forbidden in theme CSS", ErrSkinScriptForbidden)
+		}
+	}
+	return nil
+}
+
 func validateThemeAssetFile(archivePath string, data []byte) error {
 	ext := strings.ToLower(path.Ext(archivePath))
 	switch ext {
-	case ".js", ".mjs", ".cjs", ".wasm":
+	case ".js", ".mjs", ".cjs", ".wasm", ".svg", ".html", ".htm":
 		return fmt.Errorf("%w: %q is not allowed in theme assets", ErrSkinScriptForbidden, archivePath)
 	}
 	if bytes.Contains(bytes.ToLower(data), []byte("<script")) {
 		return fmt.Errorf("%w: <script> tag found in %q", ErrSkinScriptForbidden, archivePath)
 	}
-	if ext == ".svg" && forbiddenSVGPattern.Match(data) {
-		return fmt.Errorf("%w: forbidden active content in SVG %q", ErrSkinScriptForbidden, archivePath)
+	if ext == ".css" {
+		if err := SanitizeThemeCSS(data); err != nil {
+			return err
+		}
 	}
 	if _, ok := allowedSkinAssetExts[ext]; !ok {
 		return fmt.Errorf("%w: theme asset %q has disallowed extension %q (only CSS/image/font assets allowed)", ErrInvalidPackage, archivePath, ext)

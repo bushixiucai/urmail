@@ -170,7 +170,7 @@ import type {
   ThemeBootstrapOptions,
   ThemeUserChoice,
 } from "./theme-tokens";
-import "./theme-vellum.css";
+import "./theme-default.css";
 
 interface WebmailNextWorkbenchProps {
   embeddedInWorkspace?: boolean;
@@ -595,7 +595,7 @@ function WebmailNextWorkbenchDefault({
   const effectiveDensity =
     isMobileViewport && !hasExplicitDensity ? "comfortable" : density;
   // B2-3: keep the <html> density class in sync with the effective density
-  // (global CSS row heights in theme-vellum.css key off this class, and the
+  // (global CSS row heights in theme-default.css key off this class, and the
   // per-row Tailwind heights lose to it on specificity).
   useEffect(() => {
     const root = document.documentElement;
@@ -3466,10 +3466,11 @@ function WebmailNextWorkbenchDefault({
       }}
     >
       <div
+        data-um-workspace=""
         className={
           embeddedInWorkspace
-            ? "webmail-vellum-root h-full w-full min-w-0 flex-1 flex flex-col bg-[var(--um-ground)] text-[var(--um-ink)] overflow-hidden"
-            : "webmail-vellum-root min-h-screen h-screen flex flex-col bg-[var(--um-ground)] text-[var(--um-ink)] overflow-hidden"
+            ? "um-workspace-root h-full w-full min-w-0 flex-1 flex flex-col bg-[var(--um-ground)] text-[var(--um-ink)] overflow-hidden"
+            : "um-workspace-root min-h-screen h-screen flex flex-col bg-[var(--um-ground)] text-[var(--um-ink)] overflow-hidden"
         }
         data-radius={radiusOption}
         data-font-stack={fontStackOption}
@@ -4182,7 +4183,8 @@ function WebmailNextWorkbenchDefault({
                 {/* Pane 3: Reading Pane (Adaptive flex-1; full width on mobile or list mode when selected) */}
                 <div
                   data-testid="webmail-reading-pane-wrapper"
-                  className={`vellum-reading-pane flex-1 min-w-0 h-full bg-[var(--um-ground)] flex flex-col overflow-y-auto ${
+                  data-um-reading-pane=""
+                  className={`um-reading-pane flex-1 min-w-0 h-full bg-[var(--um-ground)] flex flex-col overflow-y-auto ${
                     selectedUid
                       ? "flex"
                       : desktopLayout === "list"
