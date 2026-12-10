@@ -247,7 +247,6 @@ export class HookRegistry {
     list.push(entry);
     list.sort(compareEntries);
     this.actions.set(hookName, list);
-    this.notify();
 
     return () => {
       this.removeActionEntry(hookName, entry);
@@ -266,7 +265,6 @@ export class HookRegistry {
     if (list.length === 0) {
       this.actions.delete(hookName);
     }
-    this.notify();
   }
 
   removeAction(hookName: string, namespace: string): number {
@@ -280,7 +278,6 @@ export class HookRegistry {
     } else {
       this.actions.set(hookName, next);
     }
-    this.notify();
     return removed;
   }
 
@@ -327,13 +324,14 @@ export class HookRegistry {
   }
 
   removeAllByNamespace(namespace: string): number {
-    let removed = 0;
+    let removedFilters = 0;
+    let removedActions = 0;
 
     for (const [hookName, list] of this.filters.entries()) {
       const next = list.filter((entry) => entry.namespace !== namespace);
       const diff = list.length - next.length;
       if (diff > 0) {
-        removed += diff;
+        removedFilters += diff;
         if (next.length === 0) {
           this.filters.delete(hookName);
         } else {
@@ -346,7 +344,7 @@ export class HookRegistry {
       const next = list.filter((entry) => entry.namespace !== namespace);
       const diff = list.length - next.length;
       if (diff > 0) {
-        removed += diff;
+        removedActions += diff;
         if (next.length === 0) {
           this.actions.delete(hookName);
         } else {
@@ -355,10 +353,10 @@ export class HookRegistry {
       }
     }
 
-    if (removed > 0) {
+    if (removedFilters > 0) {
       this.notify();
     }
-    return removed;
+    return removedFilters + removedActions;
   }
 
   hasFilter(hookName: string): boolean {
