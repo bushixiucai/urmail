@@ -771,7 +771,11 @@ function WebmailNextWorkbenchDefault({
   const isScheduledView = activeFolder === SCHEDULED_VIEW;
   const isSnoozedView = activeFolder === SNOOZED_VIEW;
   const composeInsertTextRef = useRef<((text: string) => void) | null>(null);
-  const folderDisplayName = getFolderDisplayName(activeFolder, folders, t);
+  const folderDisplayName = useFilteredValue<string>(
+    "mail.folder.display_name",
+    getFolderDisplayName(activeFolder, folders, t),
+    { activeFolder, folders, externalAccountsNonce },
+  );
 
   const { data: quotaData } = useQuery({
     queryKey: ["webmail", "quota", mailboxScope],
