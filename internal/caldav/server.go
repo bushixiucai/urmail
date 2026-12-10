@@ -302,6 +302,10 @@ func (s *Server) putResource(w http.ResponseWriter, r *http.Request, p appcollab
 	}
 	if exists {
 		updated, err := s.Store.UpdateEvent(r.Context(), p, row.ID, row.Version, event)
+		if appcollab.IsReadOnlySource(err) {
+			http.Error(w, "external calendar is read-only", http.StatusForbidden)
+			return
+		}
 		if errors.Is(err, appcollab.ErrConflict) || errors.Is(err, appcollab.ErrNotFound) {
 			preconditionFailed(w)
 			return
@@ -339,6 +343,10 @@ func (s *Server) deleteResource(w http.ResponseWriter, r *http.Request, p appcol
 		return
 	}
 	if _, err := s.Store.DeleteEvent(r.Context(), p, row.ID, row.Version); err != nil {
+		if appcollab.IsReadOnlySource(err) {
+			http.Error(w, "external calendar is read-only", http.StatusForbidden)
+			return
+		}
 		if errors.Is(err, appcollab.ErrConflict) || errors.Is(err, appcollab.ErrNotFound) {
 			preconditionFailed(w)
 			return

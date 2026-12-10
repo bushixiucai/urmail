@@ -48,7 +48,7 @@ func (b *SyncBackend) applyCalendarCommand(ctx context.Context, req *SyncRequest
 			}
 			return collabAddResult{ServerID: baseEventID(row.ID), Version: row.Version}, nil
 		})
-		if errors.Is(err, errCollabClientIDConflict) {
+		if errors.Is(err, errCollabClientIDConflict) || appcollab.IsReadOnlySource(err) {
 			return "", syncStatusConflict
 		}
 		if err != nil {
@@ -103,7 +103,7 @@ func (b *SyncBackend) applyCalendarCommand(ctx context.Context, req *SyncRequest
 		}
 		_, err = svc.UpdateEvent(ctx, principal, id, expected, next)
 	}
-	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, appcollab.ErrConflict) {
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, appcollab.ErrConflict) || appcollab.IsReadOnlySource(err) {
 		return idText, syncStatusConflict
 	}
 	if err != nil {

@@ -98,7 +98,7 @@ func NewServicePool(ctx context.Context, connString string, svc ServiceName) (*P
 		return nil
 	}
 
-	pool, err := pgxpool.NewWithConfig(ctx, config)
+	pool, err := openConfiguredPool(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("open service database pool (%s): %w", svc, err)
 	}

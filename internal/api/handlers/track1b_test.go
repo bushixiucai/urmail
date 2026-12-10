@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -135,112 +134,6 @@ func TestComposeBeforeSendHook(t *testing.T) {
 	})
 }
 
-type stubRenderMetaResolver struct {
-	plugins []plugin.PluginRecord
-	allowed bool
-}
-
-func (s *stubRenderMetaResolver) ListPlugins(_ context.Context) ([]plugin.PluginRecord, error) {
-	return s.plugins, nil
-}
-func (s *stubRenderMetaResolver) GetPlugin(_ context.Context, _ string) (plugin.PluginRecord, error) {
-	return plugin.PluginRecord{}, plugin.ErrPluginNotFound
-}
-func (s *stubRenderMetaResolver) IsPluginAllowedForDomain(_ context.Context, _ string, _ int64) (bool, error) {
-	return s.allowed, nil
-}
-func (s *stubRenderMetaResolver) ListCapabilityProviders(_ context.Context, _ string, _ int64) ([]plugin.CapabilityProviderRecord, error) {
-	return nil, nil
-}
-func (s *stubRenderMetaResolver) ResolveMailboxDomain(_ context.Context, _ int64, address string) (int64, string, error) {
-	return 1, domainFromEmail(address), nil
-}
-
-func TestHandleRenderMeta(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	t.Run("returns badges and banners from mail.message.render_meta@1", func(t *testing.T) {
-		var seenStage string
-		bridge := &MailboxPluginBridgeHandler{
-			PluginHostBaseURL: "http://plugin-host.invalid",
-			InternalSecret:    "sec",
-			PluginResolver: &stubRenderMetaResolver{
-				plugins: []plugin.PluginRecord{{ID: "crm-sync", Version: "1.0.0", Enabled: true}},
-				allowed: true,
-			},
-			HTTPClient: &http.Client{
-				Transport: proxyRoundTripFunc(func(r *http.Request) (*http.Response, error) {
-					seenStage = r.URL.Path
-					body, _ := json.Marshal(map[string]any{
-						"action":  "allow",
-						"badges":  []RenderMetaBadge{{PluginID: "crm-sync", Label: "VIP", Tone: "primary"}},
-						"banners": []RenderMetaBanner{{PluginID: "crm-sync", Title: "CRM", Message: "Open deal #42"}},
-					})
-					return &http.Response{
-						StatusCode: http.StatusOK,
-						Body:       io.NopCloser(bytes.NewReader(body)),
-						Header:     make(http.Header),
-					}, nil
-				}),
-			},
-		}
-
-		r := gin.New()
-		r.GET("/api/v1/mailbox/plugins/render-meta", func(c *gin.Context) {
-			c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"})
-			bridge.HandleRenderMeta(c)
-		})
-
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/mailbox/plugins/render-meta?message_id=%3Cabc@example.com%3E&from=vip@partner.test", nil)
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, req)
-
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
-		}
-		if seenStage != "/_internal/hooks/mail.message.render_meta@1" {
-			t.Fatalf("unexpected hook path: %s", seenStage)
-		}
-		var out struct {
-			Badges  []RenderMetaBadge  `json:"badges"`
-			Banners []RenderMetaBanner `json:"banners"`
-		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-			t.Fatalf("unmarshal response: %v", err)
-		}
-		if len(out.Badges) != 1 || out.Badges[0].Label != "VIP" {
-			t.Fatalf("unexpected badges: %+v", out.Badges)
-		}
-		if len(out.Banners) != 1 || out.Banners[0].Message != "Open deal #42" {
-			t.Fatalf("unexpected banners: %+v", out.Banners)
-		}
-	})
-
-	t.Run("fails open on host error", func(t *testing.T) {
-		bridge := &MailboxPluginBridgeHandler{
-			PluginHostBaseURL: "http://plugin-host.invalid",
-			HTTPClient: &http.Client{
-				Transport: proxyRoundTripFunc(func(_ *http.Request) (*http.Response, error) {
-					return nil, errors.New("timeout")
-				}),
-			},
-		}
-		r := gin.New()
-		r.GET("/api/v1/mailbox/plugins/render-meta", func(c *gin.Context) {
-			c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"})
-			bridge.HandleRenderMeta(c)
-		})
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/mailbox/plugins/render-meta", nil))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected 200 fail-open, got %d", rec.Code)
-		}
-		if !strings.Contains(rec.Body.String(), `"badges":[]`) || !strings.Contains(rec.Body.String(), `"banners":[]`) {
-			t.Fatalf("expected empty badges and banners, got %s", rec.Body.String())
-		}
-	})
-}
-
 type recordedOutboxEvent struct {
 	TenantID  int64
 	EventType string
@@ -269,6 +162,7 @@ func TestWorkspaceOutboxEventsBestEffort(t *testing.T) {
 	st := newStubWorkspaceStore()
 	pub := &stubWorkspaceEventPublisher{err: errors.New("outbox temporarily unavailable")}
 	h := &WorkspaceAppsHandler{
+		AppAccess:      stubBuiltinAccess(true),
 		Service:        workspace.NewService(st),
 		EventPublisher: pub,
 	}

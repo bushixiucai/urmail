@@ -10,7 +10,7 @@ import (
 // on). Extensions declare the minimum contract they need through
 // compatibility.ui_contract; a declaration greater than this value means the
 // extension was built against a newer core and must not be loaded.
-const CurrentUIContract = 1
+const CurrentUIContract = 2
 
 // DefaultUIContract is the contract version assumed when an extension does not
 // declare compatibility.ui_contract.

@@ -1,13 +1,6 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { defaultHookRegistry } from "@urmail/hooks";
 import { useAddressBooks } from "@urmail/sdk";
 import { WorkspaceContactsPage } from "./workspace-contacts-page";
 
@@ -89,37 +82,5 @@ describe("WorkspaceContactsPage", () => {
 
     expect(await screen.findByTestId("mock-personal-contacts")).toBeTruthy();
     expect(screen.queryByTestId("mock-org-directory")).toBeNull();
-  });
-
-  it("re-derives contacts.sources when a filter is registered after mount", async () => {
-    render(
-      <MemoryRouter initialEntries={["/workspace/contacts"]}>
-        <Routes>
-          <Route
-            path="/workspace/contacts"
-            element={<WorkspaceContactsPage />}
-          />
-        </Routes>
-      </MemoryRouter>,
-    );
-    expect(screen.queryByText("Late Source")).toBeNull();
-
-    let off = () => {};
-    await act(async () => {
-      off = defaultHookRegistry.addFilter(
-        "contacts.sources",
-        "plugin:late-contacts",
-        (sources: Array<{ id: string; name: string }>) => [
-          ...sources,
-          { id: "late", name: "Late Source" },
-        ],
-      );
-    });
-    expect(await screen.findByText("Late Source")).toBeTruthy();
-
-    await act(async () => {
-      off();
-    });
-    expect(screen.queryByText("Late Source")).toBeNull();
   });
 });

@@ -125,9 +125,6 @@ type PluginRecord struct { //nolint:revive // public API type name kept for comp
 	SafeModeAckAt              *time.Time                     `json:"safe_mode_ack_at,omitempty"`
 	WarningUntested            bool                           `json:"warning_untested,omitempty"`
 	PendingPermissionDiff      *contracts.PermissionDiff      `json:"permission_diff,omitempty"`
-	ESMAuthorized              bool                           `json:"esm_authorized"`
-	ESMAuthorizedPublisher     string                         `json:"esm_authorized_publisher,omitempty"`
-	ESMRenderMode              string                         `json:"esm_render_mode,omitempty"`
 	InstalledAt                time.Time                      `json:"installed_at"`
 	UpdatedAt                  time.Time                      `json:"updated_at,omitempty"`
 }
@@ -197,6 +194,8 @@ type CompatStateUpdate struct {
 	ApprovedBackendHooks      []BackendHookManifest
 	UpdateApprovedPermissions bool
 	SyncSubscriptionsAndHooks bool
+	ActivateStagedVersion     string
+	ExpectedActiveVersion     string
 }
 
 // CompatStore is an optional Store extension for v3 compatibility, hook stage safe mode,
@@ -889,7 +888,7 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 
 	var liveUpgradeDiff contracts.PermissionDiff
 	liveUpgradeNeedsReapproval := false
-	if report.Compatible && hasPrev && prev.Enabled {
+	if report.Compatible && hasPrev && (prev.Enabled || prev.WasEnabledBeforeIncompat) {
 		liveUpgradeDiff = contracts.ComputePermissionDiff(prev.Manifest.PermissionSnapshot(), pkg.Manifest.PermissionSnapshot())
 		liveUpgradeNeedsReapproval = liveUpgradeDiff.HasExpansion() || backendHooksExpanded(prev.Manifest.BackendHooks, pkg.Manifest.BackendHooks)
 	}
@@ -934,10 +933,9 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 
 	if liveUpgradeNeedsReapproval {
 		// The new version is staged only (SavePackage left active_version, the stored
-		// manifest and the approved lists untouched). The running version must keep
-		// serving until an operator approves the staged one, so the plugin stays
-		// enabled and only its status flags the pending re-approval; hooks,
-		// subscriptions and capabilities are deliberately not re-synced.
+		// manifest and the approved lists untouched). A running, compatible
+		// version keeps serving while the operator reviews the staged package.
+		// A version disabled by the core upgrade stays disabled.
 		if hasCompatStore {
 			if _, err := cs.SetPluginCompatState(ctx, pkg.Manifest.ID, CompatStateUpdate{
 				Status:                    StatusPendingReapproval,
@@ -996,21 +994,21 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 }
 
 // evaluateManifestCompat evaluates a stored or freshly parsed manifest against core.
-// A manifest whose schema_version is not 4 (a row stored before the v2/v3 contracts
-// were removed) is reported incompatible with a dedicated failed contract, so the
-// boot reconciler disables it with an actionable reason.
+// Report the schema mismatch separately so the boot reconciler can retain
+// the installed archive and show the operator how to restore compatibility.
 func evaluateManifestCompat(core contracts.CoreContracts, m Manifest) contracts.CompatibilityReport {
 	in := m.EffectiveCompatibility()
 	if strings.TrimSpace(in.UrmailVersion) == "" {
 		in.UrmailVersion = "*"
 	}
 	report := contracts.EvaluatePlugin(core, in)
-	if m.SchemaVersion != SupportedSchemaVersion {
+	if !contracts.RequiresAppPlatform(core.UrmailVersion) &&
+		m.SchemaVersion != SupportedSchemaVersion && m.SchemaVersion != contracts.AppPlatformManifestVersion {
 		report.Compatible = false
 		report.FailedContracts = append(report.FailedContracts, contracts.FailedContract{
 			Kind:     "manifest_schema",
 			ID:       "schema_version",
-			Required: fmt.Sprintf("%d", SupportedSchemaVersion),
+			Required: fmt.Sprint(contracts.AppPlatformManifestVersion),
 			Actual:   fmt.Sprintf("%d", m.SchemaVersion),
 		})
 	}

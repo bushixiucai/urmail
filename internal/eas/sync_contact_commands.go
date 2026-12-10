@@ -132,7 +132,7 @@ func contactCommandStatus(err error) string {
 	switch {
 	case err == nil:
 		return syncStatusSuccess
-	case errors.Is(err, collab.ErrConflict), errors.Is(err, errCollabClientIDConflict):
+	case errors.Is(err, collab.ErrConflict), errors.Is(err, errCollabClientIDConflict), appcollab.IsReadOnlySource(err):
 		return syncStatusConflict
 	case errors.Is(err, pgx.ErrNoRows):
 		return syncStatusObjectDeleted

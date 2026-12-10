@@ -89,6 +89,58 @@ describe("WorkspaceHomeWidgets", () => {
     expect(urls.some((url) => url.includes("/plugins/"))).toBe(false);
   });
 
+  it("renders approved provider widgets, retries one failed provider without disturbing the others", async () => {
+    let attempts = 0;
+    mockMailboxRequest.mockImplementation(async (url: string) => {
+      if (url === "/api/v1/workspace/widgets") {
+        return {
+          widgets: [
+            {
+              plugin_id: "mail-stats",
+              id: "unread",
+              name: "Mail",
+              size: "1x1",
+            },
+            {
+              plugin_id: "calendar",
+              id: "upcoming",
+              name: "Calendar",
+              size: "2x1",
+            },
+          ],
+        };
+      }
+      if (url.endsWith("/mail-stats/unread")) {
+        return {
+          title: "Unread mail",
+          count: 0,
+          items: [{ title: "Browse mail", link: "/workspace/mail" }],
+        };
+      }
+      if (url.endsWith("/calendar/upcoming")) {
+        if (++attempts === 1) throw new Error("Provider unavailable");
+        return { title: "Later today", count: 2 };
+      }
+      return { preferences: {} };
+    });
+    renderWithProviders(
+      <WorkspaceHomeWidgets
+        coreWidgets={CORE_WIDGETS}
+        mailboxScope="alice@example.com"
+      />,
+    );
+    expect(
+      (await screen.findByRole("link", { name: "Browse mail" })).getAttribute(
+        "href",
+      ),
+    ).toBe("/workspace/mail");
+    const failed = await screen.findByRole("alert");
+    fireEvent.click(failed.closest("section")!.querySelector("button")!);
+    expect(await screen.findByText("Later today")).toBeTruthy();
+    expect(screen.getByText("Unread mail")).toBeTruthy();
+    expect(attempts).toBe(2);
+  });
+
   it("renders core widgets in KPI strip and masonry, supports config_schema form and reset layout", async () => {
     renderWithProviders(
       <WorkspaceHomeWidgets

@@ -1,6 +1,4 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { useHookRegistry } from "@urmail/hooks";
-import { isSourceList } from "@/lib/hook-validators";
 import {
   ContactsAppDataProvider,
   type AddressBookSourceItem,
@@ -17,6 +15,7 @@ import {
 import { AlertCircle, BookUser, CheckCircle2, Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
+import { useDAVSources } from "@/features/workspace/dav-sources";
 import {
   listCorporateContacts,
   searchCorporateContacts,
@@ -83,6 +82,7 @@ function readDismissedDuplicates(): Set<string> {
 }
 
 export interface WebmailContactsWorkspaceProps {
+  initialContactId?: number;
   onBackToMail: () => void;
   onComposeTo: (address: string) => void;
   onComposeMany?: (addresses: string[]) => void;
@@ -95,14 +95,22 @@ function ContactsWorkspaceInner({
   onComposeTo,
   onComposeMany,
   onViewCorrespondence,
+  initialContactId,
   hideBackToMail = false,
 }: WebmailContactsWorkspaceProps) {
   const { t } = useTranslation();
-  const hooks = useHookRegistry();
-  // Re-derive filter results when a hook is (un)registered after mount.
-  const hookVersion = hooks.getVersion();
   const errorMessage = useApiErrorMessage();
   const queryClient = useQueryClient();
+  const { data: sourceData } = useDAVSources();
+  const readOnlyBooks = useMemo(
+    () =>
+      new Set(
+        sourceData?.sources
+          .filter((source) => source.kind === "contacts")
+          .map((source) => source.collection_id),
+      ),
+    [sourceData],
+  );
 
   const [view, setView] = useState<ContactsViewMode>("all");
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
@@ -112,6 +120,12 @@ function ContactsWorkspaceInner({
   const [selectedContactId, setSelectedContactId] = useState<number | null>(
     null,
   );
+  useEffect(() => {
+    if (initialContactId) {
+      setView("all");
+      setSelectedContactId(initialContactId);
+    }
+  }, [initialContactId]);
   const [selectedCorp, setSelectedCorp] = useState<CorporateContact | null>(
     null,
   );
@@ -214,6 +228,17 @@ function ContactsWorkspaceInner({
     () => contactsQuery.data?.pages.flatMap((p) => p.contacts || []) ?? [],
     [contactsQuery.data],
   );
+  useEffect(() => {
+    if (
+      initialContactId &&
+      !contacts.some((contact) => contact.id === initialContactId) &&
+      contactsQuery.hasNextPage &&
+      !contactsQuery.isFetchingNextPage &&
+      !contactsQuery.isError
+    ) {
+      void contactsQuery.fetchNextPage();
+    }
+  }, [initialContactId, contacts, contactsQuery]);
 
   const sortedContacts = useMemo(
     () => sortContacts(contacts, sortBy),
@@ -342,6 +367,7 @@ function ContactsWorkspaceInner({
   };
 
   const handleStartEdit = (contact: PeopleContact) => {
+    if (readOnlyBooks.has(contact.addressbook_id)) return;
     const nextDraft = contactToDraft(contact);
     setEditing(true);
     setEditingContact(contact);
@@ -431,6 +457,7 @@ function ContactsWorkspaceInner({
   };
 
   const handleDeleteContact = async (contact: PeopleContact) => {
+    if (readOnlyBooks.has(contact.addressbook_id)) return;
     await runMutation(async () => {
       await deletePeopleContact(contact);
       if (selectedContactId === contact.id) {
@@ -462,7 +489,16 @@ function ContactsWorkspaceInner({
     }
   };
 
+  const hasReadOnlySelection = contacts.some(
+    (contact) =>
+      checkedIds.has(contact.id) && readOnlyBooks.has(contact.addressbook_id),
+  );
+
   const handleBulkAddGroup = async (groupId: number) => {
+    if (hasReadOnlySelection) {
+      setError(t("workspace.dav.read_only"));
+      return;
+    }
     const contactIds = Array.from(checkedIds);
     if (contactIds.length === 0) return;
     await runMutation(async () => {
@@ -476,6 +512,10 @@ function ContactsWorkspaceInner({
   };
 
   const handleBulkRemoveGroup = async (groupId: number) => {
+    if (hasReadOnlySelection) {
+      setError(t("workspace.dav.read_only"));
+      return;
+    }
     const contactIds = Array.from(checkedIds);
     if (contactIds.length === 0) return;
     await runMutation(async () => {
@@ -489,6 +529,10 @@ function ContactsWorkspaceInner({
   };
 
   const handleBulkDelete = async () => {
+    if (hasReadOnlySelection) {
+      setError(t("workspace.dav.read_only"));
+      return;
+    }
     const selectedContacts = contacts.filter((c) => checkedIds.has(c.id));
     if (selectedContacts.length === 0) return;
     const versions: Record<string, number> = {};
@@ -591,8 +635,6 @@ function ContactsWorkspaceInner({
           : corpSearchQuery.isLoading;
 
   const addressBooks = useMemo(() => {
-    // `hookVersion` is a cache key: filters may be registered after mount.
-    void hookVersion;
     const base: AddressBookSourceItem[] = [
       { id: "all", name: t("people.all_contacts"), count: liveAllCount },
       ...groups.map((g) => ({
@@ -600,16 +642,8 @@ function ContactsWorkspaceInner({
         name: g.name,
       })),
     ];
-    return hooks.applyFiltersChecked<AddressBookSourceItem[]>(
-      "contacts.sources",
-      base,
-      isSourceList<AddressBookSourceItem>(),
-      {
-        view,
-        corpEnabled,
-      },
-    );
-  }, [hooks, hookVersion, t, liveAllCount, groups, view, corpEnabled]);
+    return base;
+  }, [t, liveAllCount, groups, view, corpEnabled]);
 
   const activeAddressBookId =
     view === "group" && selectedGroupId !== null
@@ -896,6 +930,10 @@ function ContactsWorkspaceInner({
                 });
               }}
               selectedContact={selectedContact}
+              readOnly={Boolean(
+                selectedContact &&
+                readOnlyBooks.has(selectedContact.addressbook_id),
+              )}
               selectedCorp={selectedCorp}
               selectedRecent={selectedRecent}
               recentRecipients={filteredRecent}

@@ -15,9 +15,11 @@ import (
 // disappears, CursorReset marks the replacement first page. Sender-date sort
 // puts missing or invalid Date headers after all dated messages in both directions.
 type ListOpts struct {
-	Limit  int
-	Offset int
-	Query  string
+	// ArrivalsAfterUID selects the earliest unseen UIDs after a durable inbound-processing cursor.
+	ArrivalsAfterUID *uint32
+	Limit            int
+	Offset           int
+	Query            string
 	// SortBy is one of "", "date", "arrival", "subject", "from", "size". Empty means the
 	// historical arrival order (UID descending, newest first).
 	SortBy string

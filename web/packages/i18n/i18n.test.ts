@@ -1,7 +1,5 @@
-import { createElement, type ReactNode } from "react";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HookRegistry, HookRegistryProvider } from "@urmail/hooks";
 import {
   clearTextdomainCache,
   loadTextdomain,
@@ -74,7 +72,7 @@ describe("@urmail/i18n textdomain loader", () => {
     expect(revalidated).toEqual({ hello: "Hello {{name}}" });
   });
 
-  it("isolates textdomains and applies i18n.translate filter in useExtensionTranslation", async () => {
+  it("isolates textdomains in useExtensionTranslation", async () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async (input) => {
@@ -92,17 +90,11 @@ describe("@urmail/i18n textdomain loader", () => {
         return new Response("{}", { status: 404 });
       });
 
-    const registry = new HookRegistry();
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(HookRegistryProvider, { registry, children });
-
-    const { result: alpha } = renderHook(
-      () => useExtensionTranslation("plugin:alpha", "en"),
-      { wrapper },
+    const { result: alpha } = renderHook(() =>
+      useExtensionTranslation("plugin:alpha", "en"),
     );
-    const { result: beta } = renderHook(
-      () => useExtensionTranslation("plugin:beta", "en"),
-      { wrapper },
+    const { result: beta } = renderHook(() =>
+      useExtensionTranslation("plugin:beta", "en"),
     );
 
     await waitFor(() => {
@@ -111,29 +103,6 @@ describe("@urmail/i18n textdomain loader", () => {
     });
 
     expect(alpha.current.t("title", { user: "Alice" })).toBe("Alpha Alice");
-    expect(beta.current.t("title")).toBe("Beta");
-
-    act(() => {
-      registry.addFilter(
-        "i18n.translate",
-        "theme:custom",
-        (
-          translated: string,
-          key: unknown,
-          _params: unknown,
-          domain: unknown,
-        ) => {
-          if (domain === "plugin:alpha" && key === "title") {
-            return `[Custom] ${translated}`;
-          }
-          return translated;
-        },
-      );
-    });
-
-    expect(alpha.current.t("title", { user: "Alice" })).toBe(
-      "[Custom] Alpha Alice",
-    );
     expect(beta.current.t("title")).toBe("Beta");
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });

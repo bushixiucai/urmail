@@ -1,7 +1,10 @@
+import {
+  MailboxAIPanel,
+  plainToHTML,
+} from "@/features/webmail/mailbox-ai-panel";
+import { decodeFolderName } from "../lib/folder-names";
+import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
 import React, { useState, useRef, useEffect, useLayoutEffect } from "react";
-import { useHookRegistry } from "@urmail/hooks";
-import { isDraftObject } from "@/lib/hook-validators";
-import { Region } from "@urmail/ui";
 import { useTranslation } from "react-i18next";
 import {
   Minus,
@@ -39,6 +42,7 @@ import {
   getMailboxSettings,
   MAX_SEND_ATTACHMENT_BYTES,
   MAX_SEND_TOTAL_ATTACHMENT_BYTES,
+  type MailboxAISource,
   type MailboxIdentity,
   type MailboxSettingsView,
   type MailboxSnippet,
@@ -62,6 +66,7 @@ interface WebmailComposeDockProps {
   onMailChanged?: () => void;
   /** Original Message-ID for reply/forward; sent as in_reply_to. */
   inReplyTo?: string;
+  aiSource?: MailboxAISource;
   sendNonce?: number;
   minimizeNonce?: number;
   undoDelaySeconds?: number;
@@ -78,6 +83,7 @@ interface WebmailComposeDockProps {
     uid?: number;
     uidValidity?: number;
     inReplyTo?: string;
+    aiSource?: MailboxAISource;
   }) => void;
   onTrashDraft?: (uid: number, validity: number) => Promise<boolean>;
   composeToolbarSlot?: React.ReactNode;
@@ -100,6 +106,7 @@ export function WebmailComposeDock({
   draftFolderEnc,
   onMailChanged,
   inReplyTo,
+  aiSource,
   sendNonce = 0,
   minimizeNonce = 0,
   undoDelaySeconds = 10,
@@ -110,7 +117,6 @@ export function WebmailComposeDock({
   insertTextRef,
 }: WebmailComposeDockProps) {
   const { t } = useTranslation();
-  const hooks = useHookRegistry();
   const [isMinimized, setIsMinimized] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const [showCc, setShowCc] = useState(initialCc.length > 0);
@@ -221,6 +227,7 @@ export function WebmailComposeDock({
           uid: initialUid,
           uid_validity: initialUidValidity,
           in_reply_to: inReplyTo,
+          reply_source: aiSource,
         }
       : undefined;
 
@@ -486,20 +493,6 @@ export function WebmailComposeDock({
 
     if (submitting.current || undoTimerRef.current) return;
 
-    // The registry already ignores Promise-returning sync filters, and an
-    // invalid (non-draft) result falls back to the unmodified draft.
-    const filteredDraft = hooks.applyFiltersChecked<
-      typeof draft & { cancel?: boolean }
-    >(
-      "mail.compose.before_send",
-      draft,
-      isDraftObject<typeof draft & { cancel?: boolean }>(),
-      { from },
-    );
-    if (filteredDraft.cancel) {
-      return;
-    }
-
     if (
       serverManagedUndo &&
       !direct.attempt.current &&
@@ -761,6 +754,7 @@ export function WebmailComposeDock({
                     uid: draft.uid,
                     uidValidity: draft.uid_validity,
                     inReplyTo: inReplyTo || draft.in_reply_to,
+                    aiSource: draft.reply_source,
                   });
                   return;
                 }
@@ -967,9 +961,36 @@ export function WebmailComposeDock({
                 </div>
               )}
 
+              <MailboxAIPanel
+                draft={draft.text}
+                locked={Boolean(
+                  discarding ||
+                  preparing ||
+                  undoToast.scheduledId ||
+                  scheduling.attempt.current ||
+                  direct.attempt.current,
+                )}
+                message={
+                  draft.reply_source
+                    ? {
+                        folder: decodeFolderName(draft.reply_source.folder_enc),
+                        uid: draft.reply_source.uid,
+                        uid_validity: draft.reply_source.uid_validity,
+                      }
+                    : undefined
+                }
+                onAdopt={(value, subject) =>
+                  updateDraft({
+                    text: value,
+                    html: plainToHTML(value),
+                    ...(subject ? { subject } : {}),
+                  })
+                }
+              />
+
               {/* TipTap Rich Text Editor */}
               <WebmailEditorTiptap
-                content={draft.html || draft.text}
+                content={isPlainText ? draft.text : draft.html || draft.text}
                 isPlainText={isPlainText}
                 onChange={(html, text) => updateDraft({ html, text })}
                 onTogglePlainText={() => setIsPlainText((p) => !p)}
@@ -1145,16 +1166,9 @@ export function WebmailComposeDock({
                     />
                   </label>
 
-                  <Region
-                    name="workspace.mail.compose.toolbar"
-                    layout="horizontal"
-                    context={{
-                      draft,
-                      updateDraft,
-                      appendBody: (text: string) => {
-                        editorApiRef.current?.insertContent(text);
-                      },
-                    }}
+                  <WorkspaceUIActions
+                    point="mail.compose.toolbar"
+                    context={{}}
                   />
 
                   {composeToolbarSlot}

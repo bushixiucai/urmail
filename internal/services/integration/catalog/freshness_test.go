@@ -342,7 +342,7 @@ func TestAvailableUpdatesIgnoresExpiredCachedIndex(t *testing.T) {
 	if _, err := env.sync(); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	core := contracts.CurrentCoreContracts("2.1.0")
+	core := contracts.CurrentCoreContracts("1.3.2")
 	installed := []InstalledSummary{{ID: "demo", Kind: KindPlugin, Version: "1.0.0"}}
 
 	ups, err := env.svc.AvailableUpdates(context.Background(), installed, core, "")
@@ -679,7 +679,7 @@ func TestCachedLegacyIndexIgnoredAfterGraceDeadline(t *testing.T) {
 	if _, err := env.sync(); err != nil {
 		t.Fatalf("legacy sync: %v", err)
 	}
-	core := contracts.CurrentCoreContracts("2.1.0")
+	core := contracts.CurrentCoreContracts("1.3.2")
 	installed := []InstalledSummary{{ID: "demo", Kind: KindPlugin, Version: "1.0.0"}}
 	if ups, err := env.svc.AvailableUpdates(context.Background(), installed, core, ""); err != nil || len(ups) != 1 {
 		t.Fatalf("legacy cache feeds updates inside the grace window: %v err=%v", ups, err)

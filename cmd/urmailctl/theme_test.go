@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -544,53 +545,8 @@ func TestThemeCLI_PackIncludesI18nFiles(t *testing.T) {
 	}
 }
 
-// RevokeThemeESMAuth lets memThemeCLIStore satisfy themeESMRevoker.
-func (m *memThemeCLIStore) RevokeThemeESMAuth(_ context.Context, themeID string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	rec, ok := m.themes[themeID]
-	if !ok {
-		return theme.ErrThemeNotFound
-	}
-	rec.ESMAuthorized = false
-	rec.ESMAuthorizedPublisher = ""
-	m.themes[themeID] = rec
-	m.auditEvents = append(m.auditEvents, "theme.esm_revoked:"+themeID)
-	return nil
-}
-
-func TestThemeCLI_ESMRevoke(t *testing.T) {
-	ctx := context.Background()
-	store := newMemThemeCLIStore()
-	store.themes["frost"] = theme.ThemeRecord{
-		ID: "frost", ESMAuthorized: true, ESMAuthorizedPublisher: "studio", Status: theme.StatusRunning,
-	}
-
-	var out bytes.Buffer
-	if err := runThemeWithStore(ctx, []string{"esm-revoke", "frost"}, &out, store); err != nil {
-		t.Fatalf("esm-revoke: %v", err)
-	}
-	if rec := store.themes["frost"]; rec.ESMAuthorized || rec.ESMAuthorizedPublisher != "" {
-		t.Fatalf("ESM authorization must be cleared, got %+v", rec)
-	}
-	if !strings.Contains(out.String(), "revoked ESM authorization for theme frost") {
-		t.Fatalf("unexpected output: %q", out.String())
-	}
-	if len(store.auditEvents) == 0 || !strings.HasPrefix(store.auditEvents[len(store.auditEvents)-1], "theme.esm_revoked:frost") {
-		t.Fatalf("revocation must be audited, got %v", store.auditEvents)
-	}
-
-	// Unknown themes and bad usage are rejected.
-	if err := runThemeWithStore(ctx, []string{"esm-revoke", "ghost"}, &out, store); !errors.Is(err, theme.ErrThemeNotFound) {
-		t.Fatalf("expected ErrThemeNotFound, got %v", err)
-	}
-	if err := runThemeWithStore(ctx, []string{"esm-revoke"}, &out, store); err == nil {
-		t.Fatal("expected usage error without theme id")
-	}
-	if err := runThemeWithStore(ctx, []string{"esm-revoke", "a", "b"}, &out, store); err == nil {
-		t.Fatal("expected usage error with extra args")
-	}
-	if err := runThemeWithStore(ctx, []string{"esm-revoke", "  "}, &out, store); err == nil {
-		t.Fatal("expected error for blank theme id")
+func TestThemeCLIRetiredExecutionAuthorization(t *testing.T) {
+	if err := runThemeWithStore(t.Context(), []string{"esm-revoke", "frost"}, io.Discard, nil); err == nil || !strings.Contains(err.Error(), "unknown theme subcommand") {
+		t.Fatalf("obsolete command: %v", err)
 	}
 }

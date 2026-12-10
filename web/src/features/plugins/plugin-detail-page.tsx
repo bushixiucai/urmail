@@ -63,7 +63,6 @@ import {
   useStepUpRetry,
 } from "@/features/openplatform/use-step-up-retry";
 import {
-  authorizePluginESM,
   disablePlugin,
   enablePlugin,
   getPluginConfig,
@@ -112,8 +111,7 @@ type StepUpAction =
       approvedHosts: string[];
     }
   | { kind: "enable" }
-  | { kind: "upgrade" }
-  | { kind: "esm_auth"; authorized: boolean };
+  | { kind: "upgrade" };
 
 export function PluginDetailPage() {
   const { pluginId, id } = useParams<{ pluginId?: string; id?: string }>();
@@ -128,7 +126,6 @@ export function PluginDetailPage() {
 
   const auth = useOptionalAuth();
   const canWritePlugins = auth ? auth.hasPermission("plugins:write") : true;
-  const isSuperAdmin = auth ? Boolean(auth.isSuperAdmin) : false;
   // enable / approve / auto-update / domain-scope / rollback / restore are
   // super-admin-only on the backend (403 FORBIDDEN for other admins).
   const canManageLifecycle = usePluginSuperAdmin();
@@ -165,7 +162,6 @@ export function PluginDetailPage() {
   );
   const [upgrading, setUpgrading] = useState(false);
   const [restoring, setRestoring] = useState(false);
-  const [esmAuthSaving, setEsmAuthSaving] = useState(false);
 
   // Approval & Step-Up
   const [approvalOpen, setApprovalOpen] = useState(false);
@@ -395,25 +391,6 @@ export function PluginDetailPage() {
         toast.error(errorMessage(err));
       } finally {
         setUpgrading(false);
-      }
-    } else if (action.kind === "esm_auth") {
-      setEsmAuthSaving(true);
-      try {
-        await authorizePluginESM(pid, action.authorized, stepUpToken);
-        toast.success(
-          action.authorized
-            ? t("page.plugins.esm_auth_granted", {
-                defaultValue: "ESM extension execution authorized",
-              })
-            : t("page.plugins.esm_auth_revoked", {
-                defaultValue: "ESM extension execution revoked",
-              }),
-        );
-        await refreshAfterMutation();
-      } catch (err: unknown) {
-        toast.error(errorMessage(err));
-      } finally {
-        setEsmAuthSaving(false);
       }
     }
   };
@@ -674,17 +651,6 @@ export function PluginDetailPage() {
                   </Badge>
                 ) : null;
               })()}
-              {plugin.esm_authorized && (
-                <Badge
-                  variant="secondary"
-                  className="text-[11px] font-normal"
-                  data-testid="plugin-esm-authorized-badge"
-                >
-                  {t("page.plugins.esm_authorized_badge", {
-                    defaultValue: "ESM Authorized",
-                  })}
-                </Badge>
-              )}
             </div>
           }
         />
@@ -1049,46 +1015,6 @@ export function PluginDetailPage() {
 
         {activeTab === "permissions" && (
           <div className="space-y-4">
-            <section className="rounded-lg border border-border bg-card p-4 flex items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <h4 className="text-xs font-semibold text-foreground">
-                    {t("page.plugins.esm_auth_title", {
-                      defaultValue: "ESM Runtime Authorization",
-                    })}
-                  </h4>
-                  <Badge
-                    variant={plugin.esm_authorized ? "success" : "secondary"}
-                    className="text-[10px]"
-                  >
-                    {plugin.esm_authorized
-                      ? t("page.plugins.esm_auth_enabled", {
-                          defaultValue: "Authorized",
-                        })
-                      : t("page.plugins.esm_auth_disabled", {
-                          defaultValue: "Not Authorized",
-                        })}
-                  </Badge>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {t("page.plugins.esm_auth_desc", {
-                    defaultValue:
-                      "Allow this plugin to serve first-party/signed ESM UI extensions. Requires Super Admin Step-Up verification.",
-                  })}
-                </p>
-              </div>
-              <Switch
-                checked={Boolean(plugin.esm_authorized)}
-                disabled={!isSuperAdmin || esmAuthSaving}
-                onCheckedChange={(next) =>
-                  setStepUpAction({ kind: "esm_auth", authorized: next })
-                }
-                aria-label={t("page.plugins.esm_auth_aria", {
-                  defaultValue: "Toggle ESM authorization",
-                })}
-                data-testid="plugin-esm-auth-switch"
-              />
-            </section>
             <PermissionTagGroup
               title={t("page.plugins.approved_scopes", {
                 defaultValue: "Approved Platform Scopes",
@@ -1187,6 +1113,7 @@ export function PluginDetailPage() {
                   ...(plugin.permission_diff?.added_delegated_scopes ?? []),
                   ...(plugin.permission_diff?.added_host_capabilities ?? []),
                   ...(plugin.permission_diff?.added_allowed_hosts ?? []),
+                  ...(plugin.permission_diff?.added_provider_access ?? []),
                   ...(plugin.permission_diff?.elevated_hooks ?? []),
                 ].join(", ")}
                 action={

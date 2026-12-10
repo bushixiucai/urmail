@@ -67,6 +67,7 @@ func (m *mockAppearanceStore) SaveAppearanceDraft(
 	identityDraft *theme.SiteIdentity,
 	userChoiceEnabled *bool,
 	userChoiceThemeIDs []string,
+	inheritUserChoice bool,
 ) (theme.AppearanceSettingsRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -74,12 +75,13 @@ func (m *mockAppearanceStore) SaveAppearanceDraft(
 	rec, ok := m.settings[k]
 	if !ok {
 		rec = theme.AppearanceSettingsRecord{
-			ID:                 1,
-			Scope:              scope,
-			DomainID:           domainID,
-			ThemeID:            theme.BuiltinDefaultID,
-			UserChoiceThemeIDs: []string{},
-			Revision:           1,
+			ID:                  1,
+			Scope:               scope,
+			DomainID:            domainID,
+			ThemeID:             theme.BuiltinDefaultID,
+			UserChoiceThemeIDs:  []string{},
+			UserChoiceInherited: scope == theme.ScopeDomain,
+			Revision:            1,
 		}
 	}
 	if draftThemeID != nil {
@@ -95,9 +97,18 @@ func (m *mockAppearanceStore) SaveAppearanceDraft(
 	}
 	if userChoiceEnabled != nil {
 		rec.UserChoiceEnabled = *userChoiceEnabled
+		rec.UserChoiceInherited = false
 	}
 	if userChoiceThemeIDs != nil {
 		rec.UserChoiceThemeIDs = slices.Clone(userChoiceThemeIDs)
+		if len(userChoiceThemeIDs) > 0 {
+			rec.UserChoiceInherited = false
+		}
+	}
+	if inheritUserChoice {
+		rec.UserChoiceEnabled = false
+		rec.UserChoiceInherited = true
+		rec.UserChoiceThemeIDs = []string{}
 	}
 	rec.UpdatedAt = time.Now().UTC()
 	m.settings[k] = rec
@@ -619,7 +630,7 @@ func TestAppearanceGetSettingsThemeIDQueryAndTokens(t *testing.T) {
 			},
 		},
 	}
-	_, _ = aStore.SaveAppearanceDraft(context.Background(), theme.ScopePlatform, nil, nil, nil, nil, nil)
+	_, _ = aStore.SaveAppearanceDraft(context.Background(), theme.ScopePlatform, nil, nil, nil, nil, nil, false)
 	_, _ = aStore.SaveThemeOptionsDraft(context.Background(), theme.ScopePlatform, nil, "nordic-skin", theme.ThemeOptionsPayload{
 		FontStack: "sans",
 	})

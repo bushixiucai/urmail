@@ -20,9 +20,12 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/platform/problem"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	"github.com/bushixiucai/urmail/internal/services/workspace"
 )
 
 const pluginIdentityContextKey = "urmail.plugin_identity"
+
+type authenticatedPluginIDKey struct{}
 
 // ContentPolicy levels in ascending order of privilege.
 const (
@@ -259,13 +262,17 @@ type PluginSendResult struct {
 
 // PluginSummarizeRequest requests an AI summary of a message.
 type PluginSummarizeRequest struct {
-	Folder   string `json:"folder,omitempty"`
-	Language string `json:"language,omitempty"`
-	MaxWords int    `json:"max_words,omitempty"`
+	UIDValidity uint32 `json:"uid_validity,omitempty"`
+	ReadOnly    bool   `json:"read_only,omitempty"`
+	Folder      string `json:"folder,omitempty"`
+	Language    string `json:"language,omitempty"`
+	MaxWords    int    `json:"max_words,omitempty"`
 }
 
 // PluginSummarizeResult contains the generated AI summary.
 type PluginSummarizeResult struct {
+	Status      string `json:"status,omitempty"`
+	OperationID string `json:"operation_id,omitempty"`
 	Summary     string `json:"summary"`
 	SummaryText string `json:"summary_text,omitempty"`
 	Language    string `json:"language,omitempty"`
@@ -368,6 +375,7 @@ type PluginWorkspaceGovernanceStore interface {
 
 // PluginHostDeps bundles all dependencies required by /api/plugin/v1.
 type PluginHostDeps struct {
+	Notifications     *workspace.Notifications
 	Authenticator     PluginTokenAuthenticator
 	Store             PluginHostStore
 	Governance        PluginWorkspaceGovernanceStore
@@ -409,13 +417,15 @@ func RegisterPluginHostRoutes(rg *gin.RouterGroup, deps PluginHostDeps) {
 	rg.PATCH("/links/:id", h.patchLink)
 	rg.DELETE("/links/:id", h.deleteLink)
 
+	rg.POST("/mailboxes/:id/notifications", h.createMemberNotification)
+	rg.GET("/mailboxes/:id/source-mail-access", h.sourceMailAccess)
 	rg.GET("/mailboxes/:id/folders", h.listFolders)
 	rg.GET("/mailboxes/:id/messages", h.listMessages)
 	rg.GET("/mailboxes/:id/messages/:uid", h.getMessage)
 	rg.POST("/mailboxes/:id/messages/actions", h.batchMessageActions)
 	rg.POST("/mailboxes/:id/messages/:uid/actions", h.messageActions)
 	rg.POST("/mailboxes/:id/messages/:uid/move", h.moveMessage)
-	// POST /mailboxes/:id/messages/:uid/summarize removed (D-03: AI capability moved to plugin ESM/RPC)
+	rg.POST("/mailboxes/:id/messages/:uid/summarize", h.summarizeMessage)
 	rg.GET("/mailboxes/:id/messages/:uid/attachments/:part_id", h.getAttachment)
 	rg.POST("/mailboxes/:id/attachments/links", h.attachmentLinks)
 	rg.GET("/mailboxes/:id/preferences", h.getMailboxPreferences)
@@ -434,6 +444,19 @@ func RegisterPluginHostRoutes(rg *gin.RouterGroup, deps PluginHostDeps) {
 	rg.DELETE("/kv/:key", h.deleteKV)
 
 	rg.POST("/events/:delivery_id/ack", h.ackEvent)
+}
+
+// sourceMailAccess verifies the current grant for a background external account sync.
+func (h *pluginHostHandler) sourceMailAccess(c *gin.Context) {
+	ident, _ := pluginIdentityFromContext(c)
+	mailboxID, err := parsePositiveInt64(c.Param("id"))
+	if err != nil {
+		problem.Write(c, problem.BadRequest("INVALID_MAILBOX_ID", "Bad Request", "invalid mailbox id"))
+		return
+	}
+	if h.authorizeMailboxOperation(c, ident, mailboxID, "source.mail:read", ContentPolicyNotifyOnly) {
+		c.Status(http.StatusNoContent)
+	}
 }
 
 type pluginHostHandler struct {
@@ -466,6 +489,8 @@ func (h *pluginHostHandler) authMiddleware() gin.HandlerFunc {
 			return
 		}
 		c.Set(pluginIdentityContextKey, ident)
+		ctx := context.WithValue(c.Request.Context(), authenticatedPluginIDKey{}, ident.PluginID)
+		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	}
 }

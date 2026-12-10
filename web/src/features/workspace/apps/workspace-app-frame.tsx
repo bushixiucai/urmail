@@ -1,16 +1,7 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useInRouterContext } from "react-router-dom";
 import { Settings } from "lucide-react";
-import { defaultRegionRegistry } from "@urmail/sdk";
-import { Region } from "@urmail/ui";
 import { useOptionalAuth } from "@/app/auth-context";
 import { Button } from "@/components/ui/button";
 import {
@@ -160,6 +151,7 @@ export interface WorkspaceAppFrameProps {
   title?: string;
   mailboxEmail?: string;
   grantedScopes?: string[];
+  actionContext?: object;
   onAction?: (type: string, payload?: unknown) => void | Promise<void>;
   className?: string;
   initialHeight?: number;
@@ -229,7 +221,9 @@ function resolveSafeRpcUrl(base: string, rawPath: unknown): string {
   if (
     trimmed.startsWith("//") ||
     trimmed.includes("\\") ||
-    /[\x00-\x1f\x7f]/.test(trimmed) ||
+    [...trimmed].some(
+      (character) => character < " " || character === "\u007f",
+    ) ||
     /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)
   ) {
     throw new Error("Invalid plugin RPC path");
@@ -326,6 +320,7 @@ export function WorkspaceAppFrame({
   title,
   mailboxEmail,
   grantedScopes = [],
+  actionContext,
   onAction,
   className,
   initialHeight = DEFAULT_IFRAME_HEIGHT,
@@ -335,20 +330,6 @@ export function WorkspaceAppFrame({
   const { t, i18n } = useTranslation();
   const auth = useOptionalAuth();
   const inRouter = useInRouterContext();
-  useSyncExternalStore(
-    defaultRegionRegistry.subscribe,
-    defaultRegionRegistry.getVersion,
-    defaultRegionRegistry.getVersion,
-  );
-  const regionName = `workspace.app.${pluginId}`;
-  const regionContext = useMemo(
-    () => ({ pluginId, tab: tab ?? "app" }),
-    [pluginId, tab],
-  );
-  const regionItems = defaultRegionRegistry.getItemsForRegion(
-    regionName,
-    regionContext,
-  );
   const hasIframe = hasIframeAppEntry(entry, renderMode);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const loadTimerRef = useRef<number | null>(null);
@@ -356,6 +337,10 @@ export function WorkspaceAppFrame({
     clampHeight(initialHeight),
   );
   const [iframeReady, setIframeReady] = useState(false);
+  const [oauthLink, setOAuthLink] = useState<{
+    pluginId: string;
+    url: URL;
+  } | null>(null);
 
   const resolvedEmail =
     mailboxEmail ?? auth?.user?.email ?? getMailboxAddress() ?? "";
@@ -365,6 +350,8 @@ export function WorkspaceAppFrame({
     pluginId,
     mailboxEmail: resolvedEmail,
     locale: resolvedLocale,
+    actionContext,
+    tab,
     grantedScopes,
     onAction,
     t,
@@ -373,6 +360,8 @@ export function WorkspaceAppFrame({
     pluginId,
     mailboxEmail: resolvedEmail,
     locale: resolvedLocale,
+    actionContext,
+    tab,
     grantedScopes,
     onAction,
     t,
@@ -625,6 +614,10 @@ export function WorkspaceAppFrame({
                 locale: current.locale,
                 theme_mode: getResolvedThemeMode(),
                 granted_scopes: current.grantedScopes,
+                ...(current.tab && { tab: current.tab }),
+                ...(current.actionContext && {
+                  action_context: current.actionContext,
+                }),
                 plugin_id: current.pluginId,
                 slot: BRIDGE_APP_SLOT,
               },
@@ -692,7 +685,18 @@ export function WorkspaceAppFrame({
             if (!actionType) {
               throw new Error("Missing action type");
             }
-            await current.onAction?.(actionType, params.payload);
+            if (actionType === "oauth.authorize") {
+              const url = new URL(
+                String(
+                  (params.payload as { url?: string } | undefined)?.url ?? "",
+                ),
+              );
+              if (url.protocol !== "https:" || url.username || url.password)
+                throw new Error("Invalid authorization URL");
+              setOAuthLink({ pluginId: current.pluginId, url });
+            } else {
+              await current.onAction?.(actionType, params.payload);
+            }
             postBridgeReply(event.source, {
               channel: PLUGIN_UI_BRIDGE_CHANNEL,
               id,
@@ -725,20 +729,6 @@ export function WorkspaceAppFrame({
       window.removeEventListener("message", handleMessage);
     };
   }, [markIframeReady]);
-
-  if (regionItems.length > 0) {
-    return (
-      <Region
-        name={regionName}
-        context={regionContext}
-        namespaceFilter={`plugin:${pluginId}`}
-        className={cn(
-          fillHeight ? "w-full h-full min-h-[600px] flex-1" : "w-full",
-          className,
-        )}
-      />
-    );
-  }
 
   if (!hasIframe) {
     const settingsHref = `/workspace/settings?tab=${encodeURIComponent(`plugin:${pluginId}`)}`;
@@ -793,6 +783,18 @@ export function WorkspaceAppFrame({
       )}
       style={fillHeight ? undefined : { height: `${height}px` }}
     >
+      {oauthLink?.pluginId === pluginId && (
+        <a
+          href={oauthLink.url.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          referrerPolicy="no-referrer"
+          onClick={() => setOAuthLink(null)}
+          className="mb-3 inline-flex rounded border px-3 py-2 text-sm font-medium text-primary"
+        >
+          {t("workspace.apps.continue_oauth", { host: oauthLink.url.host })}
+        </a>
+      )}
       {!iframeReady && (
         <Skeleton
           aria-hidden="true"

@@ -12,7 +12,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/i18n"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -62,28 +61,6 @@ func (f fakeI18nDomainResolver) ResolveDomainByHost(_ context.Context, _ string)
 	return f.domainID, f.domain, nil
 }
 
-type fakeThemeI18nStore struct {
-	theme.Store
-	themes map[string]theme.ThemeRecord
-	pkgs   map[string]theme.ThemePackageRecord
-}
-
-func (f *fakeThemeI18nStore) GetTheme(_ context.Context, themeID string) (theme.ThemeRecord, error) {
-	rec, ok := f.themes[themeID]
-	if !ok {
-		return theme.ThemeRecord{}, theme.ErrThemeNotFound
-	}
-	return rec, nil
-}
-
-func (f *fakeThemeI18nStore) GetThemePackage(_ context.Context, themeID, version string) (theme.ThemePackageRecord, error) {
-	pkg, ok := f.pkgs[themeID+"@"+version]
-	if !ok {
-		return theme.ThemePackageRecord{}, theme.ErrPackageNotFound
-	}
-	return pkg, nil
-}
-
 func TestI18nDomainHandler_CoreETagAnd304(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	store, err := i18n.NewStore()
@@ -95,7 +72,7 @@ func TestI18nDomainHandler_CoreETagAnd304(t *testing.T) {
 	r := gin.New()
 	r.GET("/api/v1/i18n/core/:locale", h.GetCoreI18n)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/i18n/core/en", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/i18n/core/en", nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -114,7 +91,7 @@ func TestI18nDomainHandler_CoreETagAnd304(t *testing.T) {
 	}
 
 	// Second request with If-None-Match should return 304 Not Modified.
-	req304 := httptest.NewRequest(http.MethodGet, "/api/v1/i18n/core/en", nil)
+	req304 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/i18n/core/en", nil)
 	req304.Header.Set("If-None-Match", etag)
 	w304 := httptest.NewRecorder()
 	r.ServeHTTP(w304, req304)
@@ -123,7 +100,7 @@ func TestI18nDomainHandler_CoreETagAnd304(t *testing.T) {
 	}
 
 	// Invalid locale should return 400.
-	reqBad := httptest.NewRequest(http.MethodGet, "/api/v1/i18n/core/bad!locale", nil)
+	reqBad := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/i18n/core/bad!locale", nil)
 	wBad := httptest.NewRecorder()
 	r.ServeHTTP(wBad, reqBad)
 	if wBad.Code != http.StatusBadRequest {
@@ -224,7 +201,7 @@ func TestI18nDomainHandler_PluginAllowlistAndETag(t *testing.T) {
 	})
 
 	// 1. Unauthenticated /login request for public-allowed plugin on allowed domain -> 200 + ETag.
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/i18n/plugins/login-helper/zh-CN", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/i18n/plugins/login-helper/zh-CN", nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -239,7 +216,7 @@ func TestI18nDomainHandler_PluginAllowlistAndETag(t *testing.T) {
 	}
 
 	// 2. Conditional GET -> 304.
-	req304 := httptest.NewRequest(http.MethodGet, "/api/v1/i18n/plugins/login-helper/zh-CN", nil)
+	req304 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/i18n/plugins/login-helper/zh-CN", nil)
 	req304.Header.Set("If-None-Match", etag)
 	w304 := httptest.NewRecorder()
 	r.ServeHTTP(w304, req304)
@@ -248,7 +225,7 @@ func TestI18nDomainHandler_PluginAllowlistAndETag(t *testing.T) {
 	}
 
 	// 3. Fallback to en when locale missing.
-	reqFallback := httptest.NewRequest(http.MethodGet, "/api/v1/i18n/plugins/login-helper/fr", nil)
+	reqFallback := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/i18n/plugins/login-helper/fr", nil)
 	wFallback := httptest.NewRecorder()
 	r.ServeHTTP(wFallback, reqFallback)
 	if wFallback.Code != http.StatusOK || wFallback.Header().Get("X-Urmail-I18n-Fallback") != "en" {
@@ -256,7 +233,7 @@ func TestI18nDomainHandler_PluginAllowlistAndETag(t *testing.T) {
 	}
 
 	// 4. Unauthenticated request for non-public plugin -> 403.
-	reqPriv := httptest.NewRequest(http.MethodGet, "/api/v1/i18n/plugins/private-plug/en", nil)
+	reqPriv := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/i18n/plugins/private-plug/en", nil)
 	wPriv := httptest.NewRecorder()
 	r.ServeHTTP(wPriv, reqPriv)
 	if wPriv.Code != http.StatusForbidden {
@@ -264,7 +241,7 @@ func TestI18nDomainHandler_PluginAllowlistAndETag(t *testing.T) {
 	}
 
 	// 5. Authenticated user can fetch non-public plugin i18n -> 200.
-	reqAuthed := httptest.NewRequest(http.MethodGet, "/authed/i18n/plugins/private-plug/en", nil)
+	reqAuthed := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/authed/i18n/plugins/private-plug/en", nil)
 	wAuthed := httptest.NewRecorder()
 	r.ServeHTTP(wAuthed, reqAuthed)
 	if wAuthed.Code != http.StatusOK || wAuthed.Body.String() != `{"secret":"Private"}` {
@@ -273,7 +250,7 @@ func TestI18nDomainHandler_PluginAllowlistAndETag(t *testing.T) {
 
 	// 6. Disallowed domain -> 403.
 	h.DomainResolver = fakeI18nDomainResolver{domainID: 20, domain: "blocked.test"}
-	reqDom := httptest.NewRequest(http.MethodGet, "/api/v1/i18n/plugins/login-helper/en", nil)
+	reqDom := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/i18n/plugins/login-helper/en", nil)
 	wDom := httptest.NewRecorder()
 	r.ServeHTTP(wDom, reqDom)
 	if wDom.Code != http.StatusForbidden {
@@ -286,111 +263,10 @@ func TestI18nDomainHandler_PluginAllowlistAndETag(t *testing.T) {
 		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 7, Address: "u@blocked.test"})
 		h.GetPluginI18n(c)
 	})
-	reqMB := httptest.NewRequest(http.MethodGet, "/mb/i18n/plugins/login-helper/en", nil)
+	reqMB := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/mb/i18n/plugins/login-helper/en", nil)
 	wMB := httptest.NewRecorder()
 	rMailbox.ServeHTTP(wMB, reqMB)
 	if wMB.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for mailbox on disallowed domain, got %d", wMB.Code)
-	}
-}
-
-func TestI18nDomainHandler_ThemeArchiveAndETag(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	themeBytes, _, _, err := theme.PackThemeArchive(theme.ThemeArchive{
-		ManifestRaw: []byte(`{
-			"schema_version": 2,
-			"kind": "theme",
-			"id": "frost",
-			"name": "Frost",
-			"version": "2.0.0",
-			"compatibility": { "webmail_api": "^1.0.0" }
-		}`),
-		TokensJSON: []byte(`{"light":{"--um-bg-ground":"#ffffff"}}`),
-		I18nFiles: map[string][]byte{
-			"en.json":    []byte(`{"theme.name":"Frost"}`),
-			"zh-CN.json": []byte(`{"theme.name":"极简霜白"}`),
-		},
-	}, nil)
-	if err != nil {
-		t.Fatalf("PackThemeArchive: %v", err)
-	}
-
-	tStore := &fakeThemeI18nStore{
-		themes: map[string]theme.ThemeRecord{
-			"frost": {
-				ID:            "frost",
-				ActiveVersion: "2.0.0",
-				Status:        theme.StatusRunning,
-			},
-		},
-		pkgs: map[string]theme.ThemePackageRecord{
-			"frost@2.0.0": {
-				ThemeID:      "frost",
-				Version:      "2.0.0",
-				PackageBytes: themeBytes,
-			},
-		},
-	}
-
-	h := &I18nDomainHandler{ThemeStore: tStore}
-	r := gin.New()
-	r.GET("/api/v1/i18n/themes/:theme_id/:locale", h.GetThemeI18n)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/i18n/themes/frost/zh-CN", nil)
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
-	}
-	if w.Body.String() != `{"theme.name":"极简霜白"}` {
-		t.Fatalf("unexpected theme i18n body: %s", w.Body.String())
-	}
-	etag := w.Header().Get("ETag")
-	if etag == "" {
-		t.Fatal("expected ETag header")
-	}
-
-	req304 := httptest.NewRequest(http.MethodGet, "/api/v1/i18n/themes/frost/zh-CN", nil)
-	req304.Header.Set("If-None-Match", etag)
-	w304 := httptest.NewRecorder()
-	r.ServeHTTP(w304, req304)
-	if w304.Code != http.StatusNotModified {
-		t.Fatalf("expected 304, got %d", w304.Code)
-	}
-
-	// Missing theme -> 404.
-	req404 := httptest.NewRequest(http.MethodGet, "/api/v1/i18n/themes/nonexistent/en", nil)
-	w404 := httptest.NewRecorder()
-	r.ServeHTTP(w404, req404)
-	if w404.Code != http.StatusNotFound {
-		t.Fatalf("expected 404 for missing theme, got %d", w404.Code)
-	}
-}
-
-func TestThemeBootstrapHandler_PluginConfigFilter4LayerMerge(t *testing.T) {
-	called := false
-	h := &ThemeBootstrapHandler{
-		PluginConfigFilter: func(_ context.Context, _ theme.ThemeOptionsPayload, domainID int64, themeID string) (theme.ThemeOptionsPayload, error) {
-			called = true
-			if domainID != 10 || themeID != theme.BuiltinDefaultID {
-				t.Fatalf("unexpected filter args: domainID=%d themeID=%q", domainID, themeID)
-			}
-			return theme.ThemeOptionsPayload{
-				FontStack: "sans",
-				Custom:    map[string]any{"ai_drawer_width": "380px", "shared": "from_plugin"},
-			}, nil
-		},
-	}
-
-	_, opts, _ := h.resolveAppearance(context.Background(), 10, theme.BuiltinDefaultID)
-	if !called {
-		t.Fatal("expected PluginConfigFilter to be invoked")
-	}
-	if opts.FontStack != "sans" {
-		t.Fatalf("expected plugin layer font_stack=sans, got %q", opts.FontStack)
-	}
-	if opts.Custom["ai_drawer_width"] != "380px" {
-		t.Fatalf("expected plugin custom option preserved, got %+v", opts.Custom)
 	}
 }

@@ -178,23 +178,6 @@ func TestUnapprovedHooksAreNotLoadedOrAllowedToTerminate(t *testing.T) {
 	}
 }
 
-func TestFilterCancelRequiresApprovedSecurityCritical(t *testing.T) {
-	m := NewHostManager(quietLogger(), nil)
-	registerTestRuntime(t, m, PluginSpec{
-		PluginID: "plain",
-		ApprovedBackendHooks: []ApprovedHookSpec{
-			{Approved: true, Stage: "mail.compose.subject", Priority: 1, FailPolicy: "fail-open", Enabled: true},
-		},
-	})
-	m.SetFilterInvoker(func(_ context.Context, _ *PluginRuntime, _ plugingo.HookInvocation, _ time.Duration) (plugingo.FilterResult, error) {
-		return plugingo.FilterResult{Cancel: true, Reason: "no"}, nil
-	})
-	res, err := m.ExecuteFilterPipeline(context.Background(), "mail.compose.subject", "x", nil, plugingo.HookContext{})
-	if err != nil || res.Canceled {
-		t.Fatalf("ordinary filter must not cancel: res=%+v err=%v", res, err)
-	}
-}
-
 // --- reject-rate breaker --------------------------------------------------
 
 func TestRejectRateBreakerBypassesAndRecovers(t *testing.T) {

@@ -41,6 +41,7 @@ type WorkspaceAppItem struct {
 	DelegatedScopes    []string                     `json:"delegated_scopes"`
 	GrantedScopes      []string                     `json:"granted_scopes"`
 	NeedsConsent       bool                         `json:"needs_consent"`
+	SettingsTab        string                       `json:"settings_tab,omitempty"`
 	UserSettingsSchema json.RawMessage              `json:"user_settings_schema,omitempty"`
 	RenderMode         string                       `json:"render_mode,omitempty"`
 	Entry              string                       `json:"entry,omitempty"`
@@ -57,57 +58,6 @@ type WorkspacePluginsHandler struct {
 
 type pgWorkspacePluginCatalogStore struct {
 	pgPluginResolver
-}
-
-func (s *pgWorkspacePluginCatalogStore) ResolveMailboxOrgContext(ctx context.Context, tenantID, mailboxID int64, address string) (int64, []int64, []int64, error) {
-	domainID, _, err := s.ResolveMailboxDomain(ctx, mailboxID, address)
-	if err != nil {
-		return 0, nil, nil, err
-	}
-	if s.pool == nil || s.pool.Pool == nil || mailboxID <= 0 {
-		return domainID, []int64{}, []int64{}, nil
-	}
-
-	pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
-	deptIDs := make([]int64, 0)
-	deptRows, err := s.pool.Query(pctx,
-		`SELECT dm.department_id
-		   FROM identity.department_members dm
-		   JOIN identity.departments d ON d.id = dm.department_id
-		  WHERE d.tenant_id = $1 AND dm.mailbox_id = $2
-		  ORDER BY dm.department_id ASC`,
-		tenantID, mailboxID,
-	)
-	if err == nil {
-		defer deptRows.Close()
-		for deptRows.Next() {
-			var id int64
-			if scanErr := deptRows.Scan(&id); scanErr == nil && id > 0 {
-				deptIDs = append(deptIDs, id)
-			}
-		}
-	}
-
-	groupIDs := make([]int64, 0)
-	groupRows, err := s.pool.Query(pctx,
-		`SELECT gm.group_id
-		   FROM identity.group_members gm
-		   JOIN identity.groups g ON g.id = gm.group_id
-		  WHERE g.tenant_id = $1 AND gm.mailbox_id = $2
-		  ORDER BY gm.group_id ASC`,
-		tenantID, mailboxID,
-	)
-	if err == nil {
-		defer groupRows.Close()
-		for groupRows.Next() {
-			var id int64
-			if scanErr := groupRows.Scan(&id); scanErr == nil && id > 0 {
-				groupIDs = append(groupIDs, id)
-			}
-		}
-	}
-
-	return domainID, deptIDs, groupIDs, nil
 }
 
 func (h *WorkspacePluginsHandler) catalogStore() WorkspacePluginCatalogStore {
@@ -140,6 +90,8 @@ func (h *WorkspacePluginsHandler) RegisterConsoleRoutes(r gin.IRouter) {
 	if r == nil {
 		return
 	}
+	r.GET("/apps/builtin/:builtin_id/visibility", middleware.RequirePermission(rbac.PermPluginsRead, rbac.PermPluginsWrite), h.GetVisibility)
+	r.PUT("/apps/builtin/:builtin_id/visibility", middleware.RequirePermission(rbac.PermPluginsWrite), h.PutVisibility)
 	r.GET("/plugins/:id/visibility", middleware.RequirePermission(rbac.PermPluginsRead, rbac.PermPluginsWrite), h.GetVisibility)
 	r.PUT("/plugins/:id/visibility", middleware.RequirePermission(rbac.PermPluginsWrite), h.PutVisibility)
 }
@@ -150,8 +102,39 @@ func (h *WorkspacePluginsHandler) RegisterMailboxRoutes(r gin.IRouter) {
 		return
 	}
 	r.GET("/workspace/apps", h.ListWorkspaceApps)
+	r.GET("/workspace/builtin-apps", h.ListBuiltinApps)
 	r.POST("/workspace/apps/:plugin_id/grant", h.GrantWorkspaceApp)
 	r.DELETE("/workspace/apps/:plugin_id/grant", h.RevokeWorkspaceApp)
+}
+
+// ListBuiltinApps returns the core applications enabled for this mailbox.
+func (h *WorkspacePluginsHandler) ListBuiltinApps(c *gin.Context) {
+	sess, ok := requireWorkspaceMailboxSession(c)
+	if !ok {
+		return
+	}
+	access := h.appPolicyStore()
+	if access == nil {
+		authError(c, http.StatusServiceUnavailable, "APP_ACCESS_UNAVAILABLE")
+		return
+	}
+	domain, depts, groups, err := access.ResolveMailboxAudience(c.Request.Context(), sess.TenantID, sess.MailboxID)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "APP_ACCESS_UNAVAILABLE")
+		return
+	}
+	var apps []plugin.BuiltinApp
+	for _, app := range plugin.BuiltinApps() {
+		policy, err := access.GetAppPolicy(c.Request.Context(), plugin.AppBuiltin, app.ID)
+		if err != nil {
+			authError(c, http.StatusServiceUnavailable, "APP_ACCESS_UNAVAILABLE")
+			return
+		}
+		if plugin.IsPluginVisibleToMailbox(policy, domain, depts, groups) {
+			apps = append(apps, app)
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"apps": apps})
 }
 
 // GetVisibility handles GET /plugins/:id/visibility.
@@ -159,7 +142,11 @@ func (h *WorkspacePluginsHandler) GetVisibility(c *gin.Context) {
 	if !requireAllDomainsScope(c) {
 		return
 	}
+	builtin := strings.TrimSpace(c.Param("builtin_id"))
 	pluginID := strings.TrimSpace(c.Param("id"))
+	if builtin != "" {
+		pluginID = builtin
+	}
 	if pluginID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "plugin id is required"})
 		return
@@ -172,6 +159,20 @@ func (h *WorkspacePluginsHandler) GetVisibility(c *gin.Context) {
 	}
 
 	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	if builtin != "" {
+		store := h.appPolicyStore()
+		if store == nil {
+			authError(c, http.StatusServiceUnavailable, "APP_ACCESS_UNAVAILABLE")
+			return
+		}
+		p, err := store.GetAppPolicy(ctx, plugin.AppBuiltin, builtin)
+		if err != nil {
+			writePolicyError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, p)
+		return
+	}
 	if _, err := catalog.GetPlugin(ctx, pluginID); err != nil {
 		if errors.Is(err, plugin.ErrPluginNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "plugin not found"})
@@ -194,18 +195,17 @@ func (h *WorkspacePluginsHandler) PutVisibility(c *gin.Context) {
 	if !requireAllDomainsScope(c) {
 		return
 	}
+	builtin := strings.TrimSpace(c.Param("builtin_id"))
 	pluginID := strings.TrimSpace(c.Param("id"))
+	if builtin != "" {
+		pluginID = builtin
+	}
 	if pluginID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "plugin id is required"})
 		return
 	}
 
-	var req struct {
-		VisibilityMode string  `json:"visibility_mode" binding:"required"`
-		DomainIDs      []int64 `json:"domain_ids"`
-		DepartmentIDs  []int64 `json:"department_ids"`
-		GroupIDs       []int64 `json:"group_ids"`
-	}
+	var req plugin.VisibilityPolicy
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
@@ -224,6 +224,22 @@ func (h *WorkspacePluginsHandler) PutVisibility(c *gin.Context) {
 	}
 
 	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	req.PluginID = pluginID
+	req.VisibilityMode = mode
+	if builtin != "" {
+		store := h.appPolicyStore()
+		if store == nil {
+			authError(c, http.StatusServiceUnavailable, "APP_ACCESS_UNAVAILABLE")
+			return
+		}
+		p, err := store.SetAppPolicy(ctx, plugin.AppBuiltin, req)
+		if err != nil {
+			writePolicyError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, p)
+		return
+	}
 	if _, err := catalog.GetPlugin(ctx, pluginID); err != nil {
 		if errors.Is(err, plugin.ErrPluginNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "plugin not found"})
@@ -233,18 +249,30 @@ func (h *WorkspacePluginsHandler) PutVisibility(c *gin.Context) {
 		return
 	}
 
-	saved, err := access.SetVisibilityPolicy(ctx, plugin.VisibilityPolicy{
-		PluginID:       pluginID,
-		VisibilityMode: mode,
-		DomainIDs:      req.DomainIDs,
-		DepartmentIDs:  req.DepartmentIDs,
-		GroupIDs:       req.GroupIDs,
-	})
+	saved, err := access.SetVisibilityPolicy(ctx, req)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save visibility policy"})
 		return
 	}
 	c.JSON(http.StatusOK, saved)
+}
+
+func (h *WorkspacePluginsHandler) appPolicyStore() *plugin.PGWorkspaceAccessStore {
+	if h.PlatformPool == nil || h.PlatformPool.Pool == nil {
+		return nil
+	}
+	return plugin.NewPGWorkspaceAccessStore(h.PlatformPool.Pool)
+}
+
+func writePolicyError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, plugin.ErrImmutableApp):
+		authError(c, http.StatusConflict, "APP_ALWAYS_ENABLED")
+	case errors.Is(err, plugin.ErrPluginNotFound):
+		authError(c, http.StatusNotFound, "NOT_FOUND")
+	default:
+		authError(c, http.StatusInternalServerError, "INTERNAL_ERROR")
+	}
 }
 
 // ListWorkspaceApps handles GET /workspace/apps.
@@ -330,10 +358,20 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 		}
 
 		renderMode := ""
-		if rec.Manifest.Frontend != nil && rec.Manifest.Frontend.RenderMode == "esm" {
-			renderMode = "esm"
+		settingsTab := ""
+		if rec.Manifest.Providers != nil {
+			for _, action := range rec.Manifest.Providers.UIActions {
+				if action.Point == "settings.tabs" {
+					settingsTab = action.ID
+					break
+				}
+			}
 		}
-
+		entry := ""
+		if rec.Manifest.Providers != nil && len(rec.Manifest.Providers.Navigation) > 0 {
+			entry = rec.Manifest.Providers.Navigation[0].Page
+			renderMode = "iframe"
+		}
 		apps = append(apps, WorkspaceAppItem{
 			PluginID:           rec.ID,
 			ID:                 rec.ID,
@@ -347,8 +385,10 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 			DelegatedScopes:    delegated,
 			GrantedScopes:      grantedScopes,
 			NeedsConsent:       needsConsent,
+			SettingsTab:        settingsTab,
 			UserSettingsSchema: rec.Manifest.UserSettingsSchema,
 			RenderMode:         renderMode,
+			Entry:              entry,
 			ConsoleMenus:       slices.Clone(rec.Manifest.ConsoleMenus),
 		})
 	}
@@ -400,23 +440,23 @@ func (h *WorkspacePluginsHandler) GrantWorkspaceApp(c *gin.Context) {
 		return
 	}
 	if !isPluginRunningAndEnabled(rec) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "plugin is not enabled"})
+		authError(c, http.StatusForbidden, "APP_DISABLED")
 		return
 	}
 
 	domainID, deptIDs, groupIDs, err := catalog.ResolveMailboxOrgContext(ctx, sess.TenantID, sess.MailboxID, sess.Address)
 	if err != nil {
-		c.JSON(http.StatusForbidden, gin.H{"error": "plugin is not visible to mailbox"})
+		authError(c, http.StatusForbidden, "APP_DISABLED")
 		return
 	}
 	allowedDomain, domainErr := catalog.IsPluginAllowedForDomain(ctx, rec.ID, domainID)
 	if domainErr != nil || !allowedDomain {
-		c.JSON(http.StatusForbidden, gin.H{"error": "plugin is not allowed for domain"})
+		authError(c, http.StatusForbidden, "APP_DISABLED")
 		return
 	}
 	policy, polErr := access.GetVisibilityPolicy(ctx, rec.ID)
 	if polErr != nil || !plugin.IsPluginVisibleToMailbox(policy, domainID, deptIDs, groupIDs) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "plugin is not visible to mailbox"})
+		authError(c, http.StatusForbidden, "APP_DISABLED")
 		return
 	}
 
@@ -509,5 +549,5 @@ func isPluginRunningAndEnabled(rec plugin.PluginRecord) bool {
 	if rec.Status == "" {
 		return true
 	}
-	return rec.Status == plugin.StatusRunning
+	return rec.Status == plugin.StatusRunning || (rec.Status == plugin.StatusPendingReapproval && rec.ActiveVersion != "" && rec.ApprovedByOperator)
 }

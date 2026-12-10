@@ -6,13 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useHookRegistry } from "@urmail/hooks";
-import { isSourceList } from "@/lib/hook-validators";
-import {
-  CalendarAppDataProvider,
-  resolveTemplate,
-  type CalendarSourceItem,
-} from "@urmail/sdk";
+import { CalendarAppDataProvider, type CalendarSourceItem } from "@urmail/sdk";
 import { UNSAFE_LocationContext } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -92,6 +86,7 @@ import {
   type EventModalInitialTarget,
 } from "./calendar-event-modal";
 import { CalendarEventPreview } from "./calendar-event-preview";
+import { useDAVSources } from "@/features/workspace/dav-sources";
 import { CalendarImportModal } from "./calendar-import-modal";
 import {
   CalendarRecurrencePrompt,
@@ -131,13 +126,20 @@ function WebmailCalendarWorkspaceDefault({
   hideBackToMail = false,
 }: WebmailCalendarWorkspaceProps) {
   const { t, i18n } = useTranslation();
-  const hooks = useHookRegistry();
-  // Re-derive filter results when a hook is (un)registered after mount.
-  const hookVersion = hooks.getVersion();
   const cache = useQueryClient();
   const apiError = useApiErrorMessage();
   const locationCtx = useContext(UNSAFE_LocationContext);
   const mailboxScope = (getMailboxAddress() || "").toLowerCase();
+  const { data: sourceData } = useDAVSources();
+  const readOnlyCalendars = useMemo(
+    () =>
+      new Set(
+        sourceData?.sources
+          .filter((source) => source.kind === "calendar")
+          .map((source) => source.collection_id),
+      ),
+    [sourceData],
+  );
 
   const initialSearchParams = useMemo(() => {
     const search =
@@ -224,10 +226,17 @@ function WebmailCalendarWorkspaceDefault({
     for (const cal of calendars) map.set(cal.id, cal);
     return map;
   }, [calendars]);
+  const writableCalendars = useMemo(
+    () => calendars.filter((calendar) => !readOnlyCalendars.has(calendar.id)),
+    [calendars, readOnlyCalendars],
+  );
 
   const defaultCalendarId = useMemo(
-    () => calendars.find((c) => c.is_default)?.id ?? calendars[0]?.id ?? 0,
-    [calendars],
+    () =>
+      writableCalendars.find((c) => c.is_default)?.id ??
+      writableCalendars[0]?.id ??
+      0,
+    [writableCalendars],
   );
 
   const effectiveView: CalendarViewMode = debouncedSearch ? "agenda" : view;
@@ -307,21 +316,14 @@ function WebmailCalendarWorkspaceDefault({
   const occurrences = nativeOccurrences;
 
   const calendarSources = useMemo(() => {
-    // `hookVersion` is a cache key: filters may be registered after mount.
-    void hookVersion;
     const base: CalendarSourceItem[] = calendars.map((cal) => ({
       id: String(cal.id),
       name: cal.name,
       color: cal.color,
       visible: visibleCalendarIds.has(cal.id),
     }));
-    return hooks.applyFiltersChecked<CalendarSourceItem[]>(
-      "calendar.sources",
-      base,
-      isSourceList<CalendarSourceItem>(),
-      { calendars },
-    );
-  }, [hooks, hookVersion, calendars, visibleCalendarIds]);
+    return base;
+  }, [calendars, visibleCalendarIds]);
 
   const eventDateKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -414,11 +416,13 @@ function WebmailCalendarWorkspaceDefault({
   };
 
   const handleUpdateCalendar = async (id: number, draft: CalendarDraft) => {
+    if (readOnlyCalendars.has(id)) return;
     await updatePeopleCalendar(id, draft);
     await cache.invalidateQueries({ queryKey: ["people-calendars"] });
   };
 
   const handleDeleteCalendar = async (id: number) => {
+    if (readOnlyCalendars.has(id)) return;
     await deletePeopleCalendar(id);
     setVisibleCalendarIds((prev) => {
       const next = new Set(prev);
@@ -556,25 +560,36 @@ function WebmailCalendarWorkspaceDefault({
     setPreviewOccurrence(occ);
   }, []);
 
-  const handleEditOccurrence = useCallback((occ: CalendarOccurrence) => {
-    if (occ.isRecurring) {
-      setPendingRecurrence({ kind: "edit", occ });
-      return;
-    }
-    setModalTarget({
-      mode: "edit",
-      event: occ.event,
-    });
-  }, []);
+  const handleEditOccurrence = useCallback(
+    (occ: CalendarOccurrence) => {
+      if (readOnlyCalendars.has(occ.calendarId)) {
+        setPreviewOccurrence(occ);
+        return;
+      }
+      if (occ.isRecurring) {
+        setPendingRecurrence({ kind: "edit", occ });
+        return;
+      }
+      setModalTarget({
+        mode: "edit",
+        event: occ.event,
+      });
+    },
+    [readOnlyCalendars],
+  );
 
-  const handleDeleteOccurrence = useCallback((occ: CalendarOccurrence) => {
-    if (occ.isRecurring) {
-      setPendingRecurrence({ kind: "delete", occ });
-      return;
-    }
-    setNotifyCancelOnDelete(false);
-    setDeleteConfirmTarget(occ);
-  }, []);
+  const handleDeleteOccurrence = useCallback(
+    (occ: CalendarOccurrence) => {
+      if (readOnlyCalendars.has(occ.calendarId)) return;
+      if (occ.isRecurring) {
+        setPendingRecurrence({ kind: "delete", occ });
+        return;
+      }
+      setNotifyCancelOnDelete(false);
+      setDeleteConfirmTarget(occ);
+    },
+    [readOnlyCalendars],
+  );
 
   const handleConfirmNonRecurringDelete = useCallback(async () => {
     if (!deleteConfirmTarget || busy) return;
@@ -664,6 +679,7 @@ function WebmailCalendarWorkspaceDefault({
 
   const handleRescheduleOccurrence = useCallback(
     (occ: CalendarOccurrence, newStartMs: number, newEndMs: number) => {
+      if (readOnlyCalendars.has(occ.calendarId)) return;
       if (occ.isRecurring) {
         setPendingRecurrence({
           kind: "reschedule",
@@ -675,7 +691,7 @@ function WebmailCalendarWorkspaceDefault({
       }
       void commitReschedule(occ, newStartMs, newEndMs, "series");
     },
-    [commitReschedule],
+    [commitReschedule, readOnlyCalendars],
   );
 
   const handleRecurrenceChoice = async (scope: RecurrenceScope) => {
@@ -1301,6 +1317,10 @@ function WebmailCalendarWorkspaceDefault({
         <CalendarEventPreview
           occurrence={previewOccurrence}
           calendarsById={calendarsById}
+          readOnly={Boolean(
+            previewOccurrence &&
+            readOnlyCalendars.has(previewOccurrence.calendarId),
+          )}
           busy={busy}
           onClose={() => setPreviewOccurrence(null)}
           onEdit={handleEditOccurrence}
@@ -1312,7 +1332,7 @@ function WebmailCalendarWorkspaceDefault({
         <CalendarEventModal
           open={Boolean(modalTarget)}
           target={modalTarget}
-          calendars={calendars}
+          calendars={writableCalendars}
           onClose={() => setModalTarget(null)}
           onSaved={async (msg) => {
             setNotice(msg);
@@ -1325,7 +1345,7 @@ function WebmailCalendarWorkspaceDefault({
           open={importOpen}
           onOpenChange={setImportOpen}
           onImported={refreshEvents}
-          calendars={calendars}
+          calendars={writableCalendars}
           defaultCalendarId={defaultCalendarId}
         />
 
@@ -1408,10 +1428,6 @@ function WebmailCalendarWorkspaceDefault({
 }
 
 export function WebmailCalendarWorkspace(props: WebmailCalendarWorkspaceProps) {
-  const Template = resolveTemplate(
-    "workspace.calendar",
-    WebmailCalendarWorkspaceDefault,
-    ["workspace.calendar.sidebar"],
-  );
+  const Template = WebmailCalendarWorkspaceDefault;
   return <Template {...props} />;
 }

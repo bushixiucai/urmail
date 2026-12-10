@@ -40,9 +40,10 @@ export function useApiErrorMessage(fallbackKey = "error.REQUEST_FAILED") {
       }
       // Also probe every resource store: textdomains may be loaded without
       // being listed in `options.ns` yet.
-      const bundle = (i18n.store?.data as
-        | Record<string, Record<string, Record<string, unknown>>>
-        | undefined)?.[i18n.language];
+      const bundle = (
+        i18n.store?.data as
+          Record<string, Record<string, Record<string, unknown>>> | undefined
+      )?.[i18n.language];
       if (bundle) {
         for (const ns of Object.keys(bundle)) {
           if (

@@ -318,3 +318,21 @@ func TestWatcherReconcile_IncompatiblePlugin(t *testing.T) {
 		}
 	})
 }
+
+func TestV5HostRejectsRetiredBackendHook(t *testing.T) {
+	raw := buildTestURPlug(t, ManifestV2{
+		SchemaVersion: contracts.AppPlatformManifestVersion, ID: "retired-test", Version: "1.0.0",
+		BackendHooks: json.RawMessage(`[{"hook":"mail.message.render_meta","type":"filter"}]`),
+	}, []byte{0}, nil)
+	_, err := NewPluginRuntime(t.Context(), PluginSpec{PluginID: "retired-test", CoreVersion: "2.0.0", PackageBytes: raw}, nil, nil)
+	var failure *IncompatibleLoadError
+	if !errors.As(err, &failure) {
+		t.Fatalf("expected a retired-contract rejection before compilation, got %v", err)
+	}
+	for _, contract := range failure.Report.FailedContracts {
+		if contract.Kind == "manifest" && contract.ID == "backend_hooks" {
+			return
+		}
+	}
+	t.Fatalf("missing retired-contract diagnostic: %+v", failure.Report)
+}

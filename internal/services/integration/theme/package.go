@@ -126,7 +126,7 @@ func PackThemeArchive(pkg ThemeArchive, privKey ed25519.PrivateKey) (archiveByte
 		if err != nil {
 			return nil, "", "", fmt.Errorf("%w: dist path %q: %w", ErrInvalidPackage, rel, err)
 		}
-		if err := validateThemeDistFileFor(themeID, "dist/"+cleanRel, data); err != nil {
+		if err := validateThemeDistFileFor(parsedManifest, "dist/"+cleanRel, data); err != nil {
 			return nil, "", "", err
 		}
 		entries["dist/"+cleanRel] = data
@@ -308,7 +308,7 @@ func UnpackThemeArchive(raw []byte) (ThemeArchive, error) {
 			assetFiles[rel] = v
 		case strings.HasPrefix(k, "dist/"):
 			rel := strings.TrimPrefix(k, "dist/")
-			if err := validateThemeDistFileFor(manifest.ID, k, v); err != nil {
+			if err := validateThemeDistFileFor(manifest, k, v); err != nil {
 				return ThemeArchive{}, err
 			}
 			distFiles[rel] = v
@@ -360,12 +360,12 @@ func validateTokensJSON(raw []byte) error {
 	return err
 }
 
-func validateThemeDistFileFor(themeID, archivePath string, data []byte) error {
+func validateThemeDistFileFor(manifest ThemeManifest, archivePath string, data []byte) error {
 	ext := strings.ToLower(path.Ext(archivePath))
-	if ext == ".mjs" {
+	if ext == ".mjs" && manifest.SchemaVersion != AppPlatformSchemaVersion {
 		return validateModuleSource(archivePath, data)
 	}
-	return validateThemeAssetFileFor(themeID, archivePath, data)
+	return validateThemeAssetFileFor(manifest.ID, archivePath, data)
 }
 
 // validateThemeAssetFile validates an asset without a theme identity (no

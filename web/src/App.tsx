@@ -24,7 +24,6 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { I18nProvider } from "@/app/providers";
-import { ExtensionRuntimeGuard } from "@/app/extension-runtime-guard";
 import { AuthProvider, useAuth } from "@/app/auth-context";
 import {
   AppErrorBoundary,
@@ -210,6 +209,11 @@ const SetupPage = lazyWithRetry(() =>
 const WorkspaceShell = lazyWithRetry(() =>
   loadWorkspaceShell().then((m) => ({
     default: m.WorkspaceShell,
+  })),
+);
+const MemberNotificationsPage = lazyWithRetry(() =>
+  import("@/features/workspace/notifications-page").then((m) => ({
+    default: m.NotificationsPage,
   })),
 );
 const WorkspaceHomePage = lazyWithRetry(() =>
@@ -542,7 +546,6 @@ export function App() {
         <I18nProvider>
           <BrowserRouter>
             <RouteProgressBar />
-            <ExtensionRuntimeGuard />
             <RouteSession>
               <Routes>
                 <Route
@@ -674,6 +677,22 @@ export function App() {
                     element={
                       <LazyPage>
                         <WorkspaceHomePage />
+                      </LazyPage>
+                    }
+                  />
+                  <Route
+                    path="notifications"
+                    element={
+                      <LazyPage>
+                        <MemberNotificationsPage />
+                      </LazyPage>
+                    }
+                  />
+                  <Route
+                    path="notifications/preferences"
+                    element={
+                      <LazyPage>
+                        <MemberNotificationsPage />
                       </LazyPage>
                     }
                   />

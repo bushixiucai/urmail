@@ -1,7 +1,4 @@
-import { useState, type ReactNode } from "react";
-import { useHookRegistry } from "@urmail/hooks";
-import { isNodeList } from "@/lib/hook-validators";
-import { ExtensionNodeList, Region } from "@urmail/ui";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Calendar,
@@ -37,6 +34,7 @@ interface CalendarEventPreviewProps {
   occurrence: CalendarOccurrence | null;
   calendarsById: Map<number, MailboxCalendar>;
   busy?: boolean;
+  readOnly?: boolean;
   onClose: () => void;
   onEdit: (occ: CalendarOccurrence) => void;
   onDelete: (occ: CalendarOccurrence) => void;
@@ -57,13 +55,13 @@ export function CalendarEventPreview({
   occurrence,
   calendarsById,
   busy = false,
+  readOnly = false,
   onClose,
   onEdit,
   onDelete,
   onQuickRsvp,
 }: CalendarEventPreviewProps) {
   const { t, i18n } = useTranslation();
-  const hooks = useHookRegistry();
   const [copiedUrl, setCopiedUrl] = useState(false);
 
   if (!occurrence) return null;
@@ -244,7 +242,7 @@ export function CalendarEventPreview({
                 })}
               </div>
 
-              {onQuickRsvp && (
+              {!readOnly && onQuickRsvp && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--um-border)]">
                   <Button
                     type="button"
@@ -286,52 +284,32 @@ export function CalendarEventPreview({
               )}
             </div>
           )}
-
-          <ExtensionNodeList
-            namespace="filter:calendar.event.fields"
-            resetKey={occurrence.event?.id}
-            nodes={hooks.applyFiltersChecked<ReactNode[]>(
-              "calendar.event.fields",
-              [],
-              isNodeList,
-              {
-                occurrence,
-                event: occurrence.event,
-              },
-            )}
-          />
         </div>
 
         <DialogFooter className="flex flex-wrap items-center justify-between gap-2 pt-2">
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="destructive"
-              data-testid="btn-preview-delete"
-              disabled={busy}
-              onClick={() => {
-                onClose();
-                onDelete(occurrence);
-              }}
-              className="text-xs"
-            >
-              <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-              {t("action.delete")}
-            </Button>
-            <Region
-              name="workspace.calendar.event.actions"
-              layout="horizontal"
-              context={{
-                occurrence,
-                event: occurrence.event,
-                event_id: occurrence.event.id,
-                calendar_id: occurrence.calendarId,
-                summary: occurrence.summary,
-                starts_at: occurrence.startsAt,
-                ends_at: occurrence.endsAt,
-              }}
-            />
+            {readOnly && (
+              <p className="text-xs text-muted-foreground">
+                {t("workspace.dav.read_only")}
+              </p>
+            )}
+            {!readOnly && (
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                data-testid="btn-preview-delete"
+                disabled={busy}
+                onClick={() => {
+                  onClose();
+                  onDelete(occurrence);
+                }}
+                className="text-xs"
+              >
+                <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                {t("action.delete")}
+              </Button>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <Button
@@ -343,19 +321,21 @@ export function CalendarEventPreview({
             >
               {t("action.close")}
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              data-testid="btn-preview-edit"
-              onClick={() => {
-                onClose();
-                onEdit(occurrence);
-              }}
-              className="bg-[var(--um-cta)] text-xs text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
-            >
-              <Pencil className="mr-1.5 h-3.5 w-3.5" />
-              {t("action.edit")}
-            </Button>
+            {!readOnly && (
+              <Button
+                type="button"
+                size="sm"
+                data-testid="btn-preview-edit"
+                onClick={() => {
+                  onClose();
+                  onEdit(occurrence);
+                }}
+                className="bg-[var(--um-cta)] text-xs text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
+              >
+                <Pencil className="mr-1.5 h-3.5 w-3.5" />
+                {t("action.edit")}
+              </Button>
+            )}
           </div>
         </DialogFooter>
       </DialogContent>

@@ -132,7 +132,7 @@ func TestAliasBatchEnableValidatesGraphAndCrossTenantCycles(t *testing.T) {
 		Affected   int     `json:"affected"`
 		SkippedIDs []int64 `json:"skipped_ids"`
 	}
-	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+	if err := json.Unmarshal(raw, &resp); err != nil {
 		t.Fatal(err)
 	}
 	if resp.Affected != 1 {

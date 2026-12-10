@@ -49,12 +49,12 @@ func TestUpgradeCheckHandler_Post(t *testing.T) {
 				Version: "1.0.0",
 				Status:  plugin.StatusRunning,
 				Manifest: plugin.Manifest{
-					SchemaVersion: 4,
+					SchemaVersion: 5,
 					ID:            "compat-plugin",
 					Version:       "1.0.0",
 					Compatibility: &plugin.CompatibilityManifest{
-						CoreSDK:       "^2.0.0",
-						HostABI:       ">=2.0.0 <3.0.0",
+						CoreSDK:       "^3.0.0",
+						HostABI:       ">=3.0.0 <4.0.0",
 						HostAPI:       ">=1.0.0 <2.0.0",
 						UrmailVersion: ">=1.0.0 <3.0.0",
 					},
@@ -83,12 +83,12 @@ func TestUpgradeCheckHandler_Post(t *testing.T) {
 					PluginID: "breaking-plugin",
 					Version:  "2.0.0",
 					Manifest: plugin.Manifest{
-						SchemaVersion: 4,
+						SchemaVersion: 5,
 						ID:            "breaking-plugin",
 						Version:       "2.0.0",
 						Compatibility: &plugin.CompatibilityManifest{
-							CoreSDK:       "^2.0.0",
-							HostABI:       ">=2.0.0 <3.0.0",
+							CoreSDK:       "^3.0.0",
+							HostABI:       ">=3.0.0 <4.0.0",
 							HostAPI:       ">=1.0.0 <2.0.0",
 							UrmailVersion: ">=1.0.0 <3.0.0",
 						},
@@ -132,7 +132,7 @@ func TestUpgradeCheckHandler_Post(t *testing.T) {
 
 	t.Run("supports contracts_override", func(t *testing.T) {
 		override := contracts.CurrentCoreContracts("2.0.0")
-		override.PluginHostABI = "3.0.0"
+		override.PluginHostABI = "4.0.0"
 		payload, _ := json.Marshal(map[string]any{
 			"target_version":     "2.0.0",
 			"contracts_override": override,
@@ -150,7 +150,7 @@ func TestUpgradeCheckHandler_Post(t *testing.T) {
 			t.Fatalf("decode response: %v", err)
 		}
 		if len(rep.WillDisable) != 2 {
-			t.Fatalf("expected both plugins disabled under host_abi 3.0.0, got %d", len(rep.WillDisable))
+			t.Fatalf("expected both plugins disabled under host_abi 4.0.0, got %d", len(rep.WillDisable))
 		}
 	})
 
@@ -256,8 +256,9 @@ func TestUpgradeCheckHandler_ThemesAndCatalog(t *testing.T) {
 				ActiveVersion: "1.0.0",
 				Status:        theme.StatusRunning,
 				Manifest: theme.ThemeManifest{
-					SchemaVersion: 2,
+					SchemaVersion: 3,
 					Kind:          "theme",
+					Class:         "base",
 					ID:            "compat-skin",
 					Version:       "1.0.0",
 					Compatibility: &theme.ThemeCompatibilityManifest{

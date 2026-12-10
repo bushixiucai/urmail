@@ -69,10 +69,10 @@ func TestReconcileBootCompatibilityAndDowngradeAutoRestore(t *testing.T) {
 
 	// Install and enable a v3 plugin with a security_critical + fail-closed hook on smtp.inbound@1,
 	// requiring urmail_version >=1.0.0 <2.0.0.
-	archive := packV3TestArchive(t, `{"schema_version": 4, 
+	archive := packV3TestArchive(t, `{"schema_version": 4,
 		"id": "sec-filter",
 		"version": "1.0.0",
-		"compatibility": {"core_sdk": "^2.0.0", 
+		"compatibility": {"core_sdk": "^2.0.0",
 			"host_abi": "^2.0.0",
 			"host_api": "^1.0.0",
 			"urmail_version": ">=1.0.0 <2.0.0"
@@ -174,10 +174,10 @@ func TestRestorePluginAndPermissionDiffFlow(t *testing.T) {
 	}
 	svc.SetCoreVersion("1.2.0")
 
-	v1Archive := packV3TestArchive(t, `{"schema_version": 4, 
+	v1Archive := packV3TestArchive(t, `{"schema_version": 4,
 		"id": "perm-plugin",
 		"version": "1.0.0",
-		"compatibility": {"core_sdk": "^2.0.0", 
+		"compatibility": {"core_sdk": "^2.0.0",
 			"host_abi": "^2.0.0",
 			"host_api": "^1.0.0",
 			"urmail_version": ">=1.0.0 <2.0.0"
@@ -207,18 +207,18 @@ func TestRestorePluginAndPermissionDiffFlow(t *testing.T) {
 	}
 
 	// Install v2 package compatible with 2.0.0, with expanded scope ("mail:send").
-	v2Archive := packV3TestArchive(t, `{"schema_version": 4, 
+	v2Archive := packV3TestArchive(t, `{"schema_version": 5,
 		"id": "perm-plugin",
 		"version": "2.0.0",
-		"compatibility": {"core_sdk": "^2.0.0", 
-			"host_abi": "^2.0.0",
+		"compatibility": {"core_sdk": "^3.0.0",
+			"host_abi": "^3.0.0",
 			"host_api": "^1.0.0",
 			"urmail_version": ">=2.0.0"
 		},
 		"host_capabilities": ["core:api@1", "net:http@1"],
 		"scopes": ["ops:read", "mail:send"],
 		"allowed_hosts": ["api.example.com"],
-		"events": ["message.received.v1"],
+		"providers": {"event_subscriptions":[{"event":"message.received.v1"}]},
 		"config_schema": {"type": "object"}
 	}`)
 	if _, err := svc.InstallPackage(ctx, v2Archive, true); err != nil {
@@ -227,6 +227,10 @@ func TestRestorePluginAndPermissionDiffFlow(t *testing.T) {
 	p, _ := svc.GetPlugin(ctx, "perm-plugin")
 	if p.Status != StatusPendingReapproval {
 		t.Fatalf("expected pending_reapproval, got %s", p.Status)
+	}
+	if p.ActiveVersion != "1.0.0" || p.Enabled || p.Version != "2.0.0" {
+		t.Fatalf("expanded package must stay staged after core cutover: active=%s enabled=%v available=%s",
+			p.ActiveVersion, p.Enabled, p.Version)
 	}
 
 	// RestorePlugin without approveExpanded=true must fail.
@@ -257,24 +261,24 @@ func TestUpgradePreflightCheck(t *testing.T) {
 	svc.SetCoreVersion("1.2.0")
 
 	// Plugin A: compatible with both 1.2.0 and 2.0.0.
-	pA := packV3TestArchive(t, `{"schema_version": 4, 
+	pA := packV3TestArchive(t, `{"schema_version": 5,
 		"id": "plugin-a",
 		"version": "1.0.0",
-		"compatibility": {"core_sdk": "^2.0.0", "host_abi": "^2.0.0", "host_api": "^1.0.0", "urmail_version": ">=1.0.0"},
+		"compatibility": {"core_sdk": "^3.0.0", "host_abi": "^3.0.0", "host_api": "^1.0.0", "urmail_version": ">=1.0.0"},
 		"scopes": [],
-		"events": [],
+
 		"config_schema": {"type": "object"}
 	}`)
 	// Plugin B: only compatible with 1.x, AND has an older stored 2.0-compat package.
-	pBv2 := packV3TestArchive(t, `{"schema_version": 4, 
+	pBv2 := packV3TestArchive(t, `{"schema_version": 5,
 		"id": "plugin-b",
 		"version": "2.0.0",
-		"compatibility": {"core_sdk": "^2.0.0", "host_abi": "^2.0.0", "host_api": "^1.0.0", "urmail_version": ">=1.0.0"},
+		"compatibility": {"core_sdk": "^3.0.0", "host_abi": "^3.0.0", "host_api": "^1.0.0", "urmail_version": ">=1.0.0"},
 		"scopes": [],
-		"events": [],
+
 		"config_schema": {"type": "object"}
 	}`)
-	pBv1 := packV3TestArchive(t, `{"schema_version": 4, 
+	pBv1 := packV3TestArchive(t, `{"schema_version": 4,
 		"id": "plugin-b",
 		"version": "1.0.0",
 		"compatibility": {"core_sdk": "^2.0.0", "host_abi": "^2.0.0", "host_api": "^1.0.0", "urmail_version": ">=1.0.0 <2.0.0"},
@@ -283,12 +287,14 @@ func TestUpgradePreflightCheck(t *testing.T) {
 		"config_schema": {"type": "object"}
 	}`)
 
+	svc.SetCoreVersion("2.0.0")
 	if _, err := svc.InstallPackage(ctx, pA, true); err != nil {
 		t.Fatalf("InstallPackage pA: %v", err)
 	}
 	if _, err := svc.InstallPackage(ctx, pBv2, true); err != nil {
 		t.Fatalf("InstallPackage pBv2: %v", err)
 	}
+	svc.SetCoreVersion("1.2.0")
 	if _, err := svc.InstallPackage(ctx, pBv1, true); err != nil {
 		t.Fatalf("InstallPackage pBv1: %v", err)
 	}
@@ -341,7 +347,7 @@ func TestReconcileBootAutoUpgrade(t *testing.T) {
 	}
 
 	// 1. auto-plugin: auto_update=true, no permission expansion -> seamless auto-upgrade + restore.
-	v1Auto := packSignedV3TestArchive(t, `{"schema_version": 4, 
+	v1Auto := packSignedV3TestArchive(t, `{"schema_version": 4,
 		"id": "auto-plugin",
 		"version": "1.0.0",
 		"publisher": "partner-pub",
@@ -361,7 +367,7 @@ func TestReconcileBootAutoUpgrade(t *testing.T) {
 	}
 
 	// 2. expand-plugin: auto_update=true, permission expansion -> pending_reapproval (never silently escalates).
-	v1Expand := packSignedV3TestArchive(t, `{"schema_version": 4, 
+	v1Expand := packSignedV3TestArchive(t, `{"schema_version": 4,
 		"id": "expand-plugin",
 		"version": "1.0.0",
 		"publisher": "partner-pub",
@@ -381,7 +387,7 @@ func TestReconcileBootAutoUpgrade(t *testing.T) {
 	}
 
 	// 3. manual-plugin: auto_update=false -> disabled_incompatible without fetching update.
-	v1Manual := packSignedV3TestArchive(t, `{"schema_version": 4, 
+	v1Manual := packSignedV3TestArchive(t, `{"schema_version": 4,
 		"id": "manual-plugin",
 		"version": "1.0.0",
 		"publisher": "partner-pub",
@@ -397,22 +403,22 @@ func TestReconcileBootAutoUpgrade(t *testing.T) {
 		t.Fatalf("EnablePlugin manual-plugin: %v", err)
 	}
 
-	v2Auto := packSignedV3TestArchive(t, `{"schema_version": 4, 
+	v2Auto := packSignedV3TestArchive(t, `{"schema_version": 5,
 		"id": "auto-plugin",
 		"version": "2.0.0",
 		"publisher": "partner-pub",
-		"compatibility": {"core_sdk": "^2.0.0", "host_abi": "^2.0.0", "host_api": "^1.0.0", "urmail_version": ">=2.0.0"},
+		"compatibility": {"core_sdk": "^3.0.0", "host_abi": "^3.0.0", "host_api": "^1.0.0", "urmail_version": ">=2.0.0"},
 		"scopes": ["ops:read"],
-		"events": [],
+
 		"config_schema": {"type": "object"}
 	}`, privKey)
-	v2Expand := packSignedV3TestArchive(t, `{"schema_version": 4, 
+	v2Expand := packSignedV3TestArchive(t, `{"schema_version": 5,
 		"id": "expand-plugin",
 		"version": "2.0.0",
 		"publisher": "partner-pub",
-		"compatibility": {"core_sdk": "^2.0.0", "host_abi": "^2.0.0", "host_api": "^1.0.0", "urmail_version": ">=2.0.0"},
+		"compatibility": {"core_sdk": "^3.0.0", "host_abi": "^3.0.0", "host_api": "^1.0.0", "urmail_version": ">=2.0.0"},
 		"scopes": ["ops:read", "mail:send"],
-		"events": [],
+
 		"config_schema": {"type": "object"}
 	}`, privKey)
 

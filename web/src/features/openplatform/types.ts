@@ -145,6 +145,7 @@ export interface PermissionDiff {
   added_host_capabilities?: string[];
   added_allowed_hosts?: string[];
   added_routes?: string[];
+  added_provider_access?: string[];
   elevated_hooks?: string[];
 }
 

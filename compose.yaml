@@ -85,8 +85,8 @@ services:
       # Plugin-plane secrets (D10 split). Only urmaild and plugin-host hold
       # all three: the legacy/KV secret, the CONTROL secret (plugin-host ->
       # gateway control plane, and core -> plugin-host /_internal/call,
-      # /_internal/actions, /_internal/events, /_internal/lifecycle) and the
-      # HOOK secret (/_internal/hooks, /_internal/filters, /_internal/hook-actions,
+      # /_internal/providers, /_internal/actions, /_internal/events,
+      # /_internal/lifecycle) and the HOOK secret (/_internal/hooks,
       # /_internal/stage-policy), which is the only one shared with the milters.
       # The plugin host refuses each secret on the other's endpoints. The nested
       # defaults keep an .env that predates the split working (both fall back to

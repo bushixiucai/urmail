@@ -62,7 +62,7 @@ func TestPGRecoveryProvider_ErrorBacksOffAndLogs(t *testing.T) {
 	probe.err, probe.value = nil, true
 	now = now.Add(recoveryErrorBackoff)
 	if !p.RecoveryActive(context.Background()) {
-		t.Fatal("recovered database must be honoured")
+		t.Fatal("recovered database must be honored")
 	}
 	calls := probe.calls
 	if !p.RecoveryActive(context.Background()) || probe.calls != calls {

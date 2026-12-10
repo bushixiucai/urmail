@@ -10,7 +10,7 @@
  * adds items within a version; removing or re-purposing an item bumps this
  * constant. It is read-only: nothing at runtime may change it.
  */
-export const CurrentUIContract = 1 as const;
+export const CurrentUIContract = 2 as const;
 
 /** UI contract version assumed when an extension does not declare one. */
 export const DefaultUIContract = 1 as const;

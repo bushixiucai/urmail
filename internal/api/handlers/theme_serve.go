@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -81,17 +80,6 @@ func (h *ThemeServeHandler) safeMode(c *gin.Context) bool {
 	}
 	global, request := extRecoveryActive(c, h.recovery.get(h.Recovery, h.PlatformPool))
 	return global || request
-}
-
-func (h *ThemeServeHandler) domainResolver() ThemeDomainResolver {
-	if h != nil && h.DomainResolver != nil {
-		return h.DomainResolver
-	}
-	var pool *db.Pool
-	if h != nil {
-		pool = h.PlatformPool
-	}
-	return &pgThemeDomainResolver{pool: pool}
 }
 
 func (h *ThemeServeHandler) previewHMACKey() []byte {
@@ -363,26 +351,6 @@ func computePreviewTokenMAC(key []byte, payloadB64 string) []byte {
 	mac := hmac.New(sha256.New, key)
 	_, _ = mac.Write([]byte("urmail-theme-preview-v1:" + payloadB64))
 	return mac.Sum(nil)
-}
-
-func resolveActiveThemeAssignment(ctx context.Context, tStore theme.Store, domainID int64) (theme.ThemeAssignmentRecord, bool, error) {
-	if domainID > 0 {
-		assign, err := tStore.GetThemeAssignment(ctx, theme.ScopeDomain, &domainID)
-		if err == nil {
-			return assign, true, nil
-		}
-		if !errors.Is(err, theme.ErrThemeNotFound) {
-			return theme.ThemeAssignmentRecord{}, false, err
-		}
-	}
-	assign, err := tStore.GetThemeAssignment(ctx, theme.ScopePlatform, nil)
-	if err == nil {
-		return assign, true, nil
-	}
-	if errors.Is(err, theme.ErrThemeNotFound) {
-		return theme.ThemeAssignmentRecord{}, false, nil
-	}
-	return theme.ThemeAssignmentRecord{}, false, err
 }
 
 func themeETagMatches(header, etag string) bool {

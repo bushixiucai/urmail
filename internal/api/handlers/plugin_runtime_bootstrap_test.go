@@ -2,11 +2,9 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 
@@ -19,101 +17,6 @@ import (
 
 type stubThemePluginStore struct {
 	stubMailboxPluginDiscoveryStore
-}
-
-func TestPluginRuntimeBootstrap(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	pStore := &stubThemePluginStore{
-		stubMailboxPluginDiscoveryStore: stubMailboxPluginDiscoveryStore{
-			stubPluginResolver: stubPluginResolver{
-				domainAllowed: map[string]map[int64]bool{
-					"ai-helper":  {10: true},
-					"blocked-ai": {10: false},
-				},
-				capabilities: map[string][]plugin.CapabilityProviderRecord{
-					"": {
-						{PluginID: "ai-helper", Capability: "ai.assistant@1", IsDefault: true, Enabled: true},
-						{PluginID: "blocked-ai", Capability: "mail.source@1", IsDefault: true, Enabled: true},
-					},
-				},
-			},
-			list: []plugin.PluginRecord{
-				{
-					ID:      "ai-helper",
-					Version: "1.0.0",
-					Enabled: true,
-					Status:  plugin.StatusRunning,
-					Manifest: plugin.Manifest{
-						Provides: []string{"ai.assistant@1"},
-					},
-				},
-				{
-					ID:       "blocked-ai",
-					Version:  "1.0.0",
-					Enabled:  true,
-					Status:   plugin.StatusRunning,
-					Manifest: plugin.Manifest{Provides: []string{"mail.source@1"}},
-				},
-				{
-					ID:       "incompat-plugin",
-					Version:  "1.0.0",
-					Enabled:  false,
-					Status:   plugin.StatusDisabledIncompatible,
-					Manifest: plugin.Manifest{Provides: []string{"ai.assistant@1"}},
-				},
-			},
-		},
-	}
-
-	h := &PluginRuntimeBootstrapHandler{
-		PluginStore:    pStore,
-		DomainResolver: &stubThemeDomainResolver{mailboxDomainID: 10, mailboxDomain: "example.com"},
-	}
-
-	t.Run("requires mailbox session", func(t *testing.T) {
-		r := gin.New()
-		r.GET("/api/v1/mailbox/plugins/runtime", h.GetMailboxRuntime)
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/mailbox/plugins/runtime", nil)
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, req)
-		if rec.Code != http.StatusUnauthorized {
-			t.Fatalf("expected 401, got %d", rec.Code)
-		}
-	})
-
-	t.Run("returns domain-scoped capabilities only", func(t *testing.T) {
-		r := gin.New()
-		r.GET("/api/v1/mailbox/plugins/runtime", func(c *gin.Context) {
-			c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 42, Address: "alice@example.com"})
-			h.GetMailboxRuntime(c)
-		})
-
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/mailbox/plugins/runtime", nil)
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
-		}
-
-		var body struct {
-			Capabilities map[string][]string `json:"capabilities"`
-		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-			t.Fatalf("unmarshal: %v", err)
-		}
-		for _, legacy := range []string{"ui_slots", "home_widgets", "command_actions"} {
-			if strings.Contains(rec.Body.String(), legacy) {
-				t.Fatalf("legacy %s must not be emitted: %s", legacy, rec.Body.String())
-			}
-		}
-		if !slices.Equal(body.Capabilities["ai.assistant@1"], []string{"ai-helper"}) {
-			t.Fatalf("expected ai.assistant@1 capability, got %+v", body.Capabilities)
-		}
-		if _, leaked := body.Capabilities["mail.source@1"]; leaked {
-			t.Fatalf("domain-denied capability leaked: %+v", body.Capabilities)
-		}
-	})
 }
 
 func TestProxyPluginUI(t *testing.T) {
@@ -136,6 +39,7 @@ func TestProxyPluginUI(t *testing.T) {
 	upstreamCSP := "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
 	h := &PluginRuntimeBootstrapHandler{
 		PluginStore:       pStore,
+		AccessStore:       &stubProxyAppAccess{newStubWorkspaceAccessStore()},
 		PluginHostBaseURL: "http://plugin-host.invalid",
 		HTTPClient: &http.Client{
 			Transport: proxyRoundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -176,6 +80,10 @@ func TestProxyPluginUI(t *testing.T) {
 	}
 
 	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 10, Address: "user@example.test"})
+		c.Next()
+	})
 	r.GET("/_plugin-ui/:plugin_id", h.ProxyPluginUI)
 	r.GET("/_plugin-ui/:plugin_id/*path", h.ProxyPluginUI)
 
@@ -190,7 +98,7 @@ func TestProxyPluginUI(t *testing.T) {
 		if capturedURL != "http://plugin-host.invalid/_plugin-ui/ui-demo" {
 			t.Fatalf("unexpected upstream url: %q", capturedURL)
 		}
-		wantCSP := "default-src 'none'; script-src https://mail.example.test/_plugin-ui/ui-demo/ https://mail.example.test/_plugin-sdk/ 'unsafe-inline'; style-src https://mail.example.test/_plugin-ui/ui-demo/ https://mail.example.test/_plugin-sdk/ 'unsafe-inline'; img-src https://mail.example.test/_plugin-ui/ui-demo/ data:; font-src https://mail.example.test/_plugin-ui/ui-demo/ data:; connect-src 'none'; frame-src 'self' about: data: blob:; child-src 'self' about: data: blob:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+		wantCSP := "sandbox allow-scripts allow-forms; default-src 'none'; script-src https://mail.example.test/_plugin-ui/ui-demo/ https://mail.example.test/_plugin-sdk/ 'unsafe-inline'; style-src https://mail.example.test/_plugin-ui/ui-demo/ https://mail.example.test/_plugin-sdk/ 'unsafe-inline'; img-src https://mail.example.test/_plugin-ui/ui-demo/ data:; font-src https://mail.example.test/_plugin-ui/ui-demo/ data:; connect-src 'none'; frame-src 'self' about: data: blob:; child-src 'self' about: data: blob:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
 		if got := w.Header().Get("Content-Security-Policy"); got != wantCSP {
 			t.Fatalf("CSP = %q, want %q", got, wantCSP)
 		}
@@ -278,4 +186,10 @@ func TestProxyPluginUI(t *testing.T) {
 			t.Fatalf("expected 400 on traversal, got %d", wTrav.Code)
 		}
 	})
+}
+
+type stubProxyAppAccess struct{ *stubWorkspaceAccessStore }
+
+func (*stubProxyAppAccess) IsEnabled(context.Context, string, string, int64, int64) (bool, error) {
+	return true, nil
 }

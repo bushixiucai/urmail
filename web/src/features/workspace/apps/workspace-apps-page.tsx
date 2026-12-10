@@ -1,3 +1,4 @@
+import { canOpenBuiltin, useBuiltinAccess } from "../builtin-access";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -48,12 +49,10 @@ import {
 } from "@/features/webmail/mailbox-api";
 import { clearApiEtagCache } from "@/lib/api/client";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
-import { defaultRegionRegistry } from "@urmail/sdk";
 import {
   executeWorkspaceFrameAction,
   WorkspaceAppFrame,
 } from "./workspace-app-frame";
-import { useRegionRegistryVersion } from "../use-region-registry-version";
 import { useWorkspaceTheme } from "../workspace-shell";
 
 export interface WorkspaceAppItem {
@@ -73,6 +72,7 @@ export interface WorkspaceAppItem {
   /** Iframe entry (relative to the plugin UI root); absent for ESM plugins. */
   entry?: string;
   render_mode?: string;
+  settings_tab?: string;
   user_settings_schema?: Record<string, unknown>;
 }
 
@@ -90,6 +90,9 @@ export type WorkspaceAppsResponse =
     };
 
 const SCOPE_I18N_KEYS: Record<string, string> = {
+  "source.mail:read": "workspace.apps.scopes.source_mail_read",
+  "source.mail:write": "workspace.apps.scopes.source_mail_write",
+  "source.mail:send": "workspace.apps.scopes.source_mail_send",
   "mail:read": "workspace.apps.scopes.mail_read",
   "mail:write": "workspace.apps.scopes.mail_write",
   "mail:send": "workspace.apps.scopes.mail_send",
@@ -125,20 +128,8 @@ export function hasUserSettingsSchema(
   );
 }
 
-/**
- * True when the plugin offers a settings tab: either a schema-driven form or
- * an ESM item registered in the `workspace.settings.tabs` region.
- */
 export function hasPluginSettingsTab(app: NormalizedWorkspaceAppItem): boolean {
-  if (hasUserSettingsSchema(app)) return true;
-  return (
-    defaultRegionRegistry
-      .getItemsForRegion("workspace.settings.tabs", {
-        activeTab: `plugin:${app.plugin_id}`,
-        pluginId: app.plugin_id,
-      })
-      .filter((item) => item.namespace === `plugin:${app.plugin_id}`).length > 0
-  );
+  return hasUserSettingsSchema(app) || Boolean(app.settings_tab);
 }
 
 export function normalizeWorkspaceApps(
@@ -188,36 +179,18 @@ function isConsentRequired(app: NormalizedWorkspaceAppItem): boolean {
   return !app.connected;
 }
 
-/**
- * A "settings only" app has a settings tab but no standalone workspace view:
- * no iframe entry and no ESM page registered in `workspace.app.<id>`.
- *
- * ESM plugins are judged only once their namespace finished loading
- * (`loadedNamespaces`), so a deep link does not get redirected to settings
- * before the extension had the chance to register its page.
- */
 export function isSettingsOnlyWorkspaceApp(
   app:
-    | (Pick<WorkspaceAppItem, "plugin_id" | "entry" | "render_mode"> &
-        Pick<WorkspaceAppItem, "user_settings_schema">)
+    | Pick<
+        WorkspaceAppItem,
+        "plugin_id" | "entry" | "user_settings_schema" | "settings_tab"
+      >
     | undefined,
-  loadedNamespaces?: readonly string[],
 ): boolean {
-  if (!app?.plugin_id) return false;
-  if (app.entry?.trim()) return false;
-  if (!hasUserSettingsSchema(app)) return false;
-  if (
-    app.render_mode === "esm" &&
-    loadedNamespaces &&
-    !loadedNamespaces.includes(`plugin:${app.plugin_id}`)
-  ) {
-    return false;
-  }
-  return (
-    defaultRegionRegistry.getItemsForRegion(`workspace.app.${app.plugin_id}`, {
-      pluginId: app.plugin_id,
-      tab: "app",
-    }).length === 0
+  return Boolean(
+    app?.plugin_id &&
+    !app.entry?.trim() &&
+    (hasUserSettingsSchema(app) || app.settings_tab),
   );
 }
 
@@ -270,14 +243,13 @@ const BUILTIN_APPS = [
 ] as const;
 
 export function WorkspaceAppsPage() {
+  const builtinAccess = useBuiltinAccess();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const workspaceTheme = useWorkspaceTheme();
   const { pluginId: activePluginId } = useParams<{ pluginId?: string }>();
   const hiddenCoreApps = workspaceTheme?.hiddenCoreApps ?? [];
-  const loadedNamespaces = workspaceTheme?.loadedExtensionNamespaces;
-  useRegionRegistryVersion();
 
   const [consentTarget, setConsentTarget] =
     useState<NormalizedWorkspaceAppItem | null>(null);
@@ -294,12 +266,25 @@ export function WorkspaceAppsPage() {
     },
   });
 
-  const apps = useMemo(() => appsQuery.data ?? [], [appsQuery.data]);
+  const apps = useMemo(
+    () => (workspaceTheme?.safeMode?.active ? [] : (appsQuery.data ?? [])),
+    [appsQuery.data, workspaceTheme?.safeMode?.active],
+  );
 
   const activeApp = useMemo(() => {
     if (!activePluginId) return undefined;
     return apps.find((item) => item.plugin_id === activePluginId);
   }, [apps, activePluginId]);
+
+  async function refreshGrantedApps() {
+    clearApiEtagCache();
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: appsQueryKey }),
+      queryClient.resetQueries({
+        queryKey: workspaceKeys.appContributions(mailboxScope),
+      }),
+    ]);
+  }
 
   const grantMutation = useMutation({
     mutationFn: async (app: NormalizedWorkspaceAppItem) => {
@@ -314,18 +299,14 @@ export function WorkspaceAppsPage() {
       );
     },
     onSuccess: async (_res, app) => {
-      clearApiEtagCache();
-      await queryClient.invalidateQueries({
-        queryKey: appsQueryKey,
-      });
-      await queryClient.refetchQueries({ queryKey: appsQueryKey });
+      await refreshGrantedApps();
       toast.success(
         t("workspace.apps.grant_success", {
           name: getLocalizedAppName(app, t),
         }),
       );
       setConsentTarget(null);
-      const target = isSettingsOnlyWorkspaceApp(app, loadedNamespaces)
+      const target = isSettingsOnlyWorkspaceApp(app)
         ? `/workspace/settings?tab=${encodeURIComponent(`plugin:${app.plugin_id}`)}`
         : `/workspace/apps/${encodeURIComponent(app.plugin_id)}`;
       navigate(target);
@@ -345,11 +326,7 @@ export function WorkspaceAppsPage() {
       );
     },
     onSuccess: async (_res, app) => {
-      clearApiEtagCache();
-      await queryClient.invalidateQueries({
-        queryKey: appsQueryKey,
-      });
-      await queryClient.refetchQueries({ queryKey: appsQueryKey });
+      await refreshGrantedApps();
       toast.success(
         t("workspace.apps.revoke_success", {
           name: getLocalizedAppName(app, t),
@@ -382,7 +359,7 @@ export function WorkspaceAppsPage() {
       activeApp &&
       activeApp.connected &&
       !needsConsent &&
-      isSettingsOnlyWorkspaceApp(activeApp, loadedNamespaces)
+      isSettingsOnlyWorkspaceApp(activeApp)
     ) {
       return (
         <Navigate
@@ -567,7 +544,9 @@ export function WorkspaceAppsPage() {
           data-testid="workspace-builtin-apps-grid"
           className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
         >
-          {BUILTIN_APPS.map((app) => {
+          {BUILTIN_APPS.filter((app) =>
+            canOpenBuiltin(builtinAccess, app.to),
+          ).map((app) => {
             const Icon = app.icon;
             const isPinned = !hiddenCoreApps.includes(app.id);
             return (
@@ -782,7 +761,7 @@ export function WorkspaceAppsPage() {
                         <ShieldCheck className="mr-1.5 h-4 w-4" />
                         {t("workspace.apps.add_open")}
                       </Button>
-                    ) : isSettingsOnlyWorkspaceApp(app, loadedNamespaces) ? (
+                    ) : isSettingsOnlyWorkspaceApp(app) ? (
                       <>
                         <Button
                           type="button"

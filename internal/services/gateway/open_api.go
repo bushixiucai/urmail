@@ -67,6 +67,7 @@ type OpenAPIDeps struct {
 	OpenMail             *openmail.Service
 	Grants               *grants.Service
 	Webhooks             *webhook.Dispatcher
+	pluginEvents         *webhook.PluginDispatcher
 	Plugins              *plugin.Service
 	Themes               *theme.Service
 	ThemeStore           theme.Store
@@ -3654,7 +3655,7 @@ func requirePluginSuperAdmin(c *gin.Context, p principal.Principal) bool {
 
 // pluginNeedsExtraStepUp reports whether a plugin exposes a surface that executes in
 // the browser or serves content under the platform origin: static routes, route
-// script origins, or a frontend (ESM / iframe) entry. Enabling, approving or restoring
+// script origins, or an embedded application page. Enabling, approving or restoring
 // such a plugin always requires Step-Up verification.
 func pluginNeedsExtraStepUp(m plugin.Manifest) bool {
 	for _, r := range m.Routes {
@@ -3662,6 +3663,17 @@ func pluginNeedsExtraStepUp(m plugin.Manifest) bool {
 			return true
 		}
 	}
+	if m.Providers != nil {
+		if len(m.Providers.Navigation) > 0 {
+			return true
+		}
+		for _, action := range m.Providers.UIActions {
+			if action.Page != "" {
+				return true
+			}
+		}
+	}
+	// Older installed manifests retain the original Step-Up requirement on restore.
 	return m.Frontend != nil && strings.TrimSpace(m.Frontend.Entry) != ""
 }
 

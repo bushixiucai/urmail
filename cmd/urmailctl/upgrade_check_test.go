@@ -35,12 +35,12 @@ func TestUpgradeCheckCLI(t *testing.T) {
 				Version: "1.0.0",
 				Status:  plugin.StatusRunning,
 				Manifest: plugin.Manifest{
-					SchemaVersion: 4,
+					SchemaVersion: 5,
 					ID:            "ok-plugin",
 					Version:       "1.0.0",
 					Compatibility: &plugin.CompatibilityManifest{
-						CoreSDK:       "^2.0.0",
-						HostABI:       ">=2.0.0 <3.0.0",
+						CoreSDK:       "^3.0.0",
+						HostABI:       ">=3.0.0 <4.0.0",
 						HostAPI:       ">=1.0.0 <2.0.0",
 						UrmailVersion: ">=1.0.0 <3.0.0",
 					},
@@ -69,12 +69,12 @@ func TestUpgradeCheckCLI(t *testing.T) {
 					PluginID: "old-plugin",
 					Version:  "2.0.0",
 					Manifest: plugin.Manifest{
-						SchemaVersion: 4,
+						SchemaVersion: 5,
 						ID:            "old-plugin",
 						Version:       "2.0.0",
 						Compatibility: &plugin.CompatibilityManifest{
-							CoreSDK:       "^2.0.0",
-							HostABI:       ">=2.0.0 <3.0.0",
+							CoreSDK:       "^3.0.0",
+							HostABI:       ">=3.0.0 <4.0.0",
 							HostAPI:       ">=1.0.0 <2.0.0",
 							UrmailVersion: ">=1.0.0 <3.0.0",
 						},
@@ -104,7 +104,7 @@ func TestUpgradeCheckCLI(t *testing.T) {
 	t.Run("text output and contracts-file", func(t *testing.T) {
 		contractsPath := filepath.Join(t.TempDir(), "contracts.json")
 		c := contracts.CurrentCoreContracts("2.0.0")
-		c.PluginHostABI = "3.0.0"
+		c.PluginHostABI = "4.0.0"
 		raw, _ := json.Marshal(c)
 		if err := os.WriteFile(contractsPath, raw, 0o644); err != nil {
 			t.Fatal(err)

@@ -15,6 +15,8 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/services/integration/outbox"
+	"github.com/bushixiucai/urmail/internal/services/workspace/aitask"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -27,8 +29,7 @@ const (
 // DialMailboxFunc opens an IMAP session for the given mailbox.
 type DialMailboxFunc func(ctx context.Context, tenantID, mailboxID int64, email string) (webmail.Client, error)
 
-// Watcher polls mailboxes that have active plugin account links and emits
-// message.received.v1 outbox events when new UIDs arrive.
+// Watcher receives mailbox arrivals for member notifications and subscribed extensions.
 type Watcher struct {
 	AppPool      *db.Pool
 	PlatformPool *db.Pool
@@ -42,6 +43,7 @@ type Watcher struct {
 }
 
 type watchedMailbox struct {
+	CoreOnly     bool
 	TenantID     int64
 	MailboxID    int64
 	Email        string
@@ -70,8 +72,7 @@ func (w *Watcher) Run(ctx context.Context) {
 	}
 }
 
-// PollOnce checks all active linked mailboxes for new messages and emits
-// message.received.v1 events for newly arrived UIDs.
+// PollOnce checks every available mailbox for new messages.
 func (w *Watcher) PollOnce(ctx context.Context) {
 	if w == nil || w.PlatformPool == nil || w.AppPool == nil {
 		return
@@ -99,18 +100,15 @@ func (w *Watcher) PollOnce(ctx context.Context) {
 }
 
 func (w *Watcher) listWatchedMailboxes(ctx context.Context) ([]watchedMailbox, error) {
-	rows, err := w.PlatformPool.Pool.Query(ctx,
-		`SELECT DISTINCT ON (l.tenant_id, l.mailbox_id)
-		        l.tenant_id, l.mailbox_id, m.address, COALESCE(l.preferences->>'sealed_mail_secret', '')
-		 FROM integration.plugin_account_links l
-		 JOIN integration.plugins p ON p.id = l.plugin_id
-		 JOIN public.mailboxes m ON m.id = l.mailbox_id AND m.tenant_id = l.tenant_id
-		 WHERE l.revoked_at IS NULL
-		   AND l.mailbox_id > 0
-		   AND p.enabled = true
-		   AND m.status = 'active'
-		 ORDER BY l.tenant_id, l.mailbox_id, l.is_active_selection DESC, l.id ASC`,
-	)
+	rows, err := w.PlatformPool.Pool.Query(ctx, `
+	SELECT m.tenant_id,m.id,m.address,COALESCE(link.secret,''),link.id IS NULL
+	FROM public.mailboxes m LEFT JOIN LATERAL (
+		SELECT l.id,l.preferences->>'sealed_mail_secret' AS secret FROM integration.plugin_account_links l
+		JOIN integration.plugins p ON p.id=l.plugin_id AND p.enabled
+		WHERE l.tenant_id=m.tenant_id AND l.mailbox_id=m.id AND l.revoked_at IS NULL
+		ORDER BY l.is_active_selection DESC,l.id LIMIT 1
+	) link ON true
+	WHERE m.status='active' AND ($1 OR link.id IS NOT NULL) ORDER BY m.tenant_id,m.id`, w.DialMailbox != nil || strings.TrimSpace(w.MasterSecret) != "")
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +117,7 @@ func (w *Watcher) listWatchedMailboxes(ctx context.Context) ([]watchedMailbox, e
 	var out []watchedMailbox
 	for rows.Next() {
 		var mb watchedMailbox
-		if err := rows.Scan(&mb.TenantID, &mb.MailboxID, &mb.Email, &mb.SealedSecret); err != nil {
+		if err := rows.Scan(&mb.TenantID, &mb.MailboxID, &mb.Email, &mb.SealedSecret, &mb.CoreOnly); err != nil {
 			return nil, err
 		}
 		out = append(out, mb)
@@ -155,136 +153,148 @@ func (w *Watcher) checkMailbox(ctx context.Context, mb watchedMailbox) error {
 	}
 	defer func() { _ = client.Close() }()
 
-	res, err := client.ListMessages(ctx, defaultFolder, webmail.ListOpts{Limit: 20, SortDesc: true})
-	if err != nil || len(res.Messages) == 0 {
-		return err
-	}
-
-	var maxUID uint32
-	for _, m := range res.Messages {
-		if m.UID > maxUID {
-			maxUID = m.UID
+	if inventory, ok := client.(interface {
+		SourceUIDExists(context.Context, string, uint32, uint32) (bool, error)
+	}); ok {
+		cleanup, cancel := context.WithTimeout(ctx, 4*time.Second)
+		e := aitask.New(w.PlatformPool, nil, nil).VerifyNativeMailbox(cleanup, aitask.Owner{TenantID: mb.TenantID, MailboxID: mb.MailboxID}, inventory.SourceUIDExists)
+		cancel()
+		if e != nil && w.Logger != nil {
+			w.Logger.Warn("AI source retention check deferred", zap.Int64("mailbox_id", mb.MailboxID))
 		}
 	}
-	if maxUID == 0 {
-		return nil
-	}
+	return w.collectArrivals(ctx, mb, client)
+}
 
-	lastUID, exists, err := w.getWatermark(ctx, mb.TenantID, mb.MailboxID, defaultFolder)
+type inboundCursor struct {
+	uid, validity uint32
+}
+
+func (w *Watcher) collectArrivals(ctx context.Context, mb watchedMailbox, client webmail.Client) error {
+	var before inboundCursor
+	err := w.PlatformPool.QueryRow(ctx, `SELECT last_uid,uid_validity FROM mailbox.inbound_watermarks
+		WHERE tenant_id=$1 AND mailbox_id=$2 AND folder=$3`, mb.TenantID, mb.MailboxID, defaultFolder).Scan(&before.uid, &before.validity)
+	exists := !errors.Is(err, pgx.ErrNoRows)
+	if exists && err != nil {
+		return err
+	}
+	opts := webmail.ListOpts{Limit: webmail.MaxPageSize, ArrivalsAfterUID: &before.uid}
+	if before.validity == 0 {
+		opts = webmail.ListOpts{Limit: 1}
+	}
+	res, err := client.ListMessages(ctx, defaultFolder, opts)
 	if err != nil {
 		return err
 	}
-	if !exists {
-		// Seed initial watermark without replaying historical messages.
-		return w.upsertWatermark(ctx, mb.TenantID, mb.MailboxID, defaultFolder, int64(maxUID))
-	}
-	if int64(maxUID) <= lastUID {
-		return nil
-	}
-
-	var fresh []webmail.MessageSummary
-	for _, m := range res.Messages {
-		if int64(m.UID) > lastUID {
-			fresh = append(fresh, m)
-		}
-	}
-	sort.Slice(fresh, func(i, j int) bool {
-		return fresh[i].UID < fresh[j].UID
-	})
-
-	emitted := false
-	for _, m := range fresh {
-		fromStr := ""
-		if len(m.From) > 0 {
-			if strings.TrimSpace(m.From[0].Name) != "" {
-				fromStr = m.From[0].Name + " <" + m.From[0].Email + ">"
-			} else {
-				fromStr = m.From[0].Email
-			}
-		}
-		toStrs := make([]string, 0, len(m.To))
-		for _, a := range m.To {
-			if strings.TrimSpace(a.Email) != "" {
-				toStrs = append(toStrs, a.Email)
-			}
-		}
-		dt := m.Date
-		if dt == nil {
-			dt = m.InternalDate
-		}
-		recAt := time.Now().UTC()
-		if dt != nil {
-			recAt = dt.UTC()
-		}
-		payload, err := json.Marshal(map[string]any{
-			"tenant_id":       mb.TenantID,
-			"mailbox_id":      mb.MailboxID,
-			"mailbox_address": mb.Email,
-			"email":           mb.Email,
-			"folder":          defaultFolder,
-			"uid":             m.UID,
-			"uid_validity":    res.UIDValidity,
-			"message_id":      m.MessageID,
-			"from":            fromStr,
-			"to":              toStrs,
-			"subject":         m.Subject,
-			"received_at":     recAt.Format(time.RFC3339),
-		})
+	if before.validity != 0 && before.validity != res.UIDValidity {
+		res, err = client.ListMessages(ctx, defaultFolder, webmail.ListOpts{Limit: 1})
 		if err != nil {
-			continue
-		}
-		if _, err := w.PlatformPool.Pool.Exec(ctx,
-			`INSERT INTO integration.outbox_events (tenant_id, event_type, payload) VALUES ($1, 'message.received.v1', $2)`,
-			mb.TenantID, payload,
-		); err == nil {
-			emitted = true
+			return err
 		}
 	}
-	if emitted {
-		_, _ = w.PlatformPool.Pool.Exec(ctx, `NOTIFY urmail_outbox_wakeup`)
+	if res.UIDValidity == 0 {
+		return errors.New("watcher: mailbox generation unavailable")
+	}
+	after := inboundCursor{validity: res.UIDValidity}
+	var messages []webmail.MessageSummary
+	if before.validity == 0 || before.validity != res.UIDValidity {
+		// Seed a new generation without replaying historical mail. For a pre-upgrade
+		// cursor within the current UID range, keep its position and tag its generation.
+		if len(res.Messages) > 0 {
+			after.uid = res.Messages[0].UID
+		}
+		if exists && before.validity == 0 && after.uid >= before.uid {
+			after.uid = before.uid
+		}
+	} else {
+		after.uid = before.uid
+		sort.Slice(res.Messages, func(i, j int) bool { return res.Messages[i].UID < res.Messages[j].UID })
+		for _, m := range res.Messages {
+			if m.UID > after.uid {
+				after.uid = m.UID
+				messages = append(messages, m)
+			}
+		}
+	}
+	if exists && after == before {
+		return nil
 	}
 
-	return w.upsertWatermark(ctx, mb.TenantID, mb.MailboxID, defaultFolder, int64(maxUID))
-}
-
-func (w *Watcher) getWatermark(ctx context.Context, tenantID, mailboxID int64, folder string) (int64, bool, error) {
-	tx, err := w.AppPool.TenantTx(ctx, tenantID)
-	if err != nil {
-		return 0, false, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	var lastUID int64
-	err = tx.QueryRow(ctx,
-		`SELECT last_uid FROM mailbox.inbound_watermarks WHERE tenant_id = $1 AND mailbox_id = $2 AND folder = $3`,
-		tenantID, mailboxID, folder,
-	).Scan(&lastUID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, false, err
-	}
-	return lastUID, true, tx.Commit(ctx)
-}
-
-func (w *Watcher) upsertWatermark(ctx context.Context, tenantID, mailboxID int64, folder string, lastUID int64) error {
-	tx, err := w.AppPool.TenantTx(ctx, tenantID)
+	// Commit both the cursor and its events under one compare-and-swap. Any
+	// failed insert rolls back the complete batch. Competing pollers simply retry.
+	tx, err := w.PlatformPool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-
-	_, err = tx.Exec(ctx,
-		`INSERT INTO mailbox.inbound_watermarks (tenant_id, mailbox_id, folder, last_uid, updated_at)
-		 VALUES ($1, $2, $3, $4, now())
-		 ON CONFLICT (tenant_id, mailbox_id, folder) DO UPDATE
-		 SET last_uid = GREATEST(mailbox.inbound_watermarks.last_uid, EXCLUDED.last_uid),
-		     updated_at = now()`,
-		tenantID, mailboxID, folder, lastUID,
-	)
+	if !exists {
+		_, err = tx.Exec(ctx, `INSERT INTO mailbox.inbound_watermarks(tenant_id,mailbox_id,folder,last_uid,uid_validity)
+			VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, mb.TenantID, mb.MailboxID, defaultFolder, after.uid, after.validity)
+		if err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
+	tag, err := tx.Exec(ctx, `UPDATE mailbox.inbound_watermarks SET last_uid=$4,uid_validity=$5,updated_at=now()
+		WHERE tenant_id=$1 AND mailbox_id=$2 AND folder=$3 AND last_uid=$6 AND uid_validity=$7`,
+		mb.TenantID, mb.MailboxID, defaultFolder, after.uid, after.validity, before.uid, before.validity)
 	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil
+	}
+	kind := "message.received.v1"
+	if mb.CoreOnly {
+		kind = "workspace.notification.mail_received"
+	}
+	for _, m := range messages {
+		payload, err := arrivalPayload(mb, m, after.validity)
+		if err != nil {
+			return err
+		}
+		if _, err = outbox.NewPublisher().PublishTx(ctx, tx, mb.TenantID, kind, json.RawMessage(payload)); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
+}
+
+func arrivalPayload(mb watchedMailbox, m webmail.MessageSummary, validity uint32) ([]byte, error) {
+	fromStr := ""
+	if len(m.From) > 0 {
+		if strings.TrimSpace(m.From[0].Name) != "" {
+			fromStr = m.From[0].Name + " <" + m.From[0].Email + ">"
+		} else {
+			fromStr = m.From[0].Email
+		}
+	}
+	toStrs := make([]string, 0, len(m.To))
+	for _, a := range m.To {
+		if strings.TrimSpace(a.Email) != "" {
+			toStrs = append(toStrs, a.Email)
+		}
+	}
+	dt := m.Date
+	if dt == nil {
+		dt = m.InternalDate
+	}
+	recAt := time.Now().UTC()
+	if dt != nil {
+		recAt = dt.UTC()
+	}
+	return json.Marshal(map[string]any{
+		"tenant_id":       mb.TenantID,
+		"mailbox_id":      mb.MailboxID,
+		"mailbox_address": mb.Email,
+		"email":           mb.Email,
+		"folder":          defaultFolder,
+		"uid":             m.UID,
+		"uid_validity":    validity,
+		"message_id":      m.MessageID,
+		"from":            fromStr,
+		"to":              toStrs,
+		"subject":         m.Subject,
+		"received_at":     recAt.Format(time.RFC3339),
+	})
 }

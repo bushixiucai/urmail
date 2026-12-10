@@ -8,7 +8,6 @@ import {
 } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { registerRegionItem } from "@urmail/sdk";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import * as mailboxApi from "@/features/webmail/mailbox-api";
 import * as tasksApi from "@/features/workspace/tasks/api";
@@ -62,9 +61,15 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string) => k }),
 }));
 
-function renderWithQuery(ui: ReactElement) {
+function renderWithQuery(
+  ui: ReactElement,
+  availableBuiltins = ["tasks", "notes"],
+) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
+  });
+  qc.setQueryData(["workspace", "builtin-apps", authState.user.email], {
+    apps: availableBuiltins.map((id) => ({ id })),
   });
   return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
 }
@@ -151,6 +156,23 @@ describe("WorkspaceShell", () => {
       "/workspace/mail?guides=1",
     );
     expect(screen.getByTestId("workspace-sign-out")).toBeTruthy();
+  });
+
+  it("hides disabled builtins and blocks their direct route without fetching task data", () => {
+    renderWithQuery(
+      <MemoryRouter initialEntries={["/workspace/tasks"]}>
+        <Routes>
+          <Route path="/workspace" element={<WorkspaceShell />}>
+            <Route path="tasks" element={<div>Task records</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+      ["notes"],
+    );
+    expect(screen.queryByText("Task records")).toBeNull();
+    expect(screen.queryByTestId("workspace-nav-tasks")).toBeNull();
+    expect(screen.getByTestId("workspace-nav-notes")).toBeTruthy();
+    expect(tasksApi.listTasks).not.toHaveBeenCalled();
   });
 
   it("shows Admin Console link when user is an admin and toggles theme", () => {
@@ -407,7 +429,11 @@ describe("WorkspaceShell", () => {
     );
   });
 
-  it("renders mail unread badge (capped at 99+), open tasks badge, and up to 4 pinned connected apps", async () => {
+  it("renders mail and task counts and explicit pins independent of consent", async () => {
+    window.localStorage.setItem(
+      "urmail.workspace.pinned_apps",
+      JSON.stringify(["app-1", "app-2", "app-3", "app-off"]),
+    );
     vi.mocked(mailboxApi.listFolders).mockResolvedValue({
       folders: [
         {
@@ -483,9 +509,9 @@ describe("WorkspaceShell", () => {
       screen.getByTestId("workspace-pinned-app-app-2").className,
     ).toContain("bg-accent");
     expect(screen.getByTestId("workspace-pinned-app-app-3")).toBeTruthy();
-    expect(screen.getByTestId("workspace-pinned-app-app-4")).toBeTruthy();
+    expect(screen.queryByTestId("workspace-pinned-app-app-4")).toBeNull();
     expect(screen.queryByTestId("workspace-pinned-app-app-5")).toBeNull();
-    expect(screen.queryByTestId("workspace-pinned-app-app-off")).toBeNull();
+    expect(screen.getByTestId("workspace-pinned-app-app-off")).toBeTruthy();
   });
 
   it("opens WorkspaceCommandPalette from desktop trigger and mobile More menu, and tolerates query errors", async () => {
@@ -583,6 +609,10 @@ describe("WorkspaceShell", () => {
   });
 
   it("manages pinned apps in expanded mode and deduplicates sidebar slots", async () => {
+    window.localStorage.setItem(
+      "urmail.workspace.pinned_apps",
+      JSON.stringify(["app-1", "app-2"]),
+    );
     vi.mocked(mailboxApi.mailboxRequest).mockResolvedValue({
       apps: [
         {
@@ -633,62 +663,50 @@ describe("WorkspaceShell", () => {
       });
     vi.stubGlobal("fetch", fetchMock);
 
-    const unregisterNav = registerRegionItem("workspace.shell.nav", {
-      id: "extra-nav",
-      namespace: "plugin:extra-slot",
-      render: () => <span data-testid="region-nav-extra-slot">Extra Slot</span>,
+    renderWithQuery(
+      <MemoryRouter initialEntries={["/workspace"]}>
+        <Routes>
+          <Route path="/workspace" element={<WorkspaceShell />}>
+            <Route index element={<div>Home View</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("workspace-app-rail")
+          .getAttribute("data-sidebar-mode"),
+      ).toBe("expanded");
     });
 
-    try {
-      renderWithQuery(
-        <MemoryRouter initialEntries={["/workspace"]}>
-          <Routes>
-            <Route path="/workspace" element={<WorkspaceShell />}>
-              <Route index element={<div>Home View</div>} />
-            </Route>
-          </Routes>
-        </MemoryRouter>,
+    expect(screen.getByTestId("workspace-pinned-app-app-1")).toBeTruthy();
+
+    // Open Manage Pinned popover and unpin app-1
+    fireEvent.click(screen.getByTestId("workspace-manage-pinned-btn"));
+    expect(screen.getByTestId("workspace-manage-pinned-popover")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("workspace-pin-toggle-app-1"));
+    await waitFor(() => {
+      const patchCall = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          url === "/api/v1/mailbox/preferences/appearance" &&
+          (init as RequestInit | undefined)?.method === "PATCH",
       );
-
-      await waitFor(() => {
-        expect(
-          screen
-            .getByTestId("workspace-app-rail")
-            .getAttribute("data-sidebar-mode"),
-        ).toBe("expanded");
+      expect(patchCall).toBeTruthy();
+      expect(JSON.parse(String((patchCall![1] as RequestInit).body))).toEqual({
+        pinned_apps: ["app-2"],
       });
-
-      // Pinned app-1 renders in pinned apps section; region item renders in workspace.shell.nav
-      expect(screen.getByTestId("workspace-pinned-app-app-1")).toBeTruthy();
-      expect(
-        screen.getAllByTestId("region-nav-extra-slot").length,
-      ).toBeGreaterThan(0);
-
-      // Open Manage Pinned popover and unpin app-1
-      fireEvent.click(screen.getByTestId("workspace-manage-pinned-btn"));
-      expect(
-        screen.getByTestId("workspace-manage-pinned-popover"),
-      ).toBeTruthy();
-
-      fireEvent.click(screen.getByTestId("workspace-pin-toggle-app-1"));
-      await waitFor(() => {
-        const patchCall = fetchMock.mock.calls.find(
-          ([url, init]) =>
-            url === "/api/v1/mailbox/preferences/appearance" &&
-            (init as RequestInit | undefined)?.method === "PATCH",
-        );
-        expect(patchCall).toBeTruthy();
-        expect(JSON.parse(String((patchCall![1] as RequestInit).body))).toEqual(
-          { pinned_apps: ["app-2"] },
-        );
-      });
-    } finally {
-      unregisterNav();
-      vi.unstubAllGlobals();
-    }
+    });
+    vi.unstubAllGlobals();
   });
 
   it("renders mobile bottom nav badges and pinned/slot apps inside mobile More drawer", async () => {
+    window.localStorage.setItem(
+      "urmail.workspace.pinned_apps",
+      JSON.stringify(["app-1"]),
+    );
     vi.mocked(mailboxApi.listFolders).mockResolvedValue({
       folders: [
         {

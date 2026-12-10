@@ -1,3 +1,4 @@
+import { useProviderWidgets } from "./provider-widgets";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -80,6 +81,7 @@ interface AppearancePrefsResponse {
 export interface CoreHomeWidgetDefinition {
   id: string;
   titleKey: string;
+  titleFallback?: string;
   icon?: ReactNode;
   slot?: "kpi" | "overview";
   defaultSize: HomeWidgetSize;
@@ -476,10 +478,11 @@ export function WorkspaceHomeWidgets({
     retry: 1,
   });
 
+  const providerWidgets = useProviderWidgets(mailboxScope);
   const declaredWidgets = useMemo(() => {
     const list: DeclaredWidgetMeta[] = [];
 
-    for (const core of coreWidgets) {
+    for (const core of [...coreWidgets, ...providerWidgets]) {
       list.push({
         core_def: core,
         id: core.id,
@@ -494,7 +497,7 @@ export function WorkspaceHomeWidgets({
     }
 
     return list;
-  }, [coreWidgets]);
+  }, [coreWidgets, providerWidgets]);
 
   const savedPrefs = useMemo(
     () => appearanceQuery.data?.preferences?.home_widgets ?? [],
@@ -706,7 +709,9 @@ export function WorkspaceHomeWidgets({
   );
 
   const renderAddDropdownItem = (w: ResolvedHomeWidget) => {
-    const wTitle = t(w.title_key, { defaultValue: w.id });
+    const wTitle = t(w.title_key, {
+      defaultValue: w.core_def.titleFallback || w.id,
+    });
     return (
       <DropdownMenuItem
         key={w.pref_id}
@@ -943,7 +948,9 @@ export function WorkspaceHomeWidgets({
                       ) : null}
                       <CardTitle className="truncate text-sm font-medium">
                         {t(activeDragWidget.title_key, {
-                          defaultValue: activeDragWidget.id,
+                          defaultValue:
+                            activeDragWidget.core_def.titleFallback ||
+                            activeDragWidget.id,
                         })}
                       </CardTitle>
                     </CardHeader>
@@ -1020,7 +1027,9 @@ export function WorkspaceHomeWidgets({
                   ) : null}
                   <CardTitle className="truncate text-sm font-medium">
                     {t(activeDragWidget.title_key, {
-                      defaultValue: activeDragWidget.id,
+                      defaultValue:
+                        activeDragWidget.core_def.titleFallback ||
+                        activeDragWidget.id,
                     })}
                   </CardTitle>
                 </CardHeader>
@@ -1044,7 +1053,9 @@ export function WorkspaceHomeWidgets({
             <DialogTitle>
               {configuringWidget
                 ? t(configuringWidget.title_key, {
-                    defaultValue: configuringWidget.id,
+                    defaultValue:
+                      configuringWidget.core_def.titleFallback ||
+                      configuringWidget.id,
                   })
                 : ""}
             </DialogTitle>

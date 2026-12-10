@@ -1,3 +1,4 @@
+import { useBuiltinAccess } from "./builtin-access";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -17,7 +18,6 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
 import { mailboxRequest } from "@/features/webmail/mailbox-api";
-import { Region } from "@urmail/ui";
 import { cn } from "@/lib/utils";
 
 export interface DirectoryDepartmentNode {
@@ -115,7 +115,10 @@ function initialsFor(name?: string, email?: string): string {
   return source.slice(0, 2).toUpperCase();
 }
 
-export function OrgDirectoryView() {
+export function OrgDirectoryView({
+  initialMemberId,
+}: { initialMemberId?: number } = {}) {
+  const builtinAccess = useBuiltinAccess();
   const { t } = useTranslation();
   const [selectedDeptId, setSelectedDeptId] = useState<number | null>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
@@ -175,7 +178,9 @@ export function OrgDirectoryView() {
   const groups = useMemo(() => groupsData?.groups ?? [], [groupsData?.groups]);
 
   const filteredMembers = useMemo(() => {
-    const list = membersData?.members ?? [];
+    const list = (membersData?.members ?? []).filter(
+      (member) => !initialMemberId || member.mailbox_id === initialMemberId,
+    );
     const q = searchQuery.trim().toLowerCase();
     return list.filter((member) => {
       if (
@@ -201,7 +206,13 @@ export function OrgDirectoryView() {
         (member.department_name ?? "").toLowerCase().includes(q)
       );
     });
-  }, [membersData?.members, searchQuery, selectedDeptId, selectedGroupId]);
+  }, [
+    membersData?.members,
+    searchQuery,
+    selectedDeptId,
+    selectedGroupId,
+    initialMemberId,
+  ]);
 
   const handleSelectDept = (deptId: number | null) => {
     setSelectedDeptId(deptId);
@@ -441,32 +452,22 @@ export function OrgDirectoryView() {
                             })}
                           </Link>
                         </Button>
-                        <Button
-                          asChild
-                          variant="outline"
-                          size="sm"
-                          className="flex-1"
-                        >
-                          <Link to={taskHref}>
-                            <CheckSquare className="h-3.5 w-3.5 mr-1.5" />
-                            {t("workspace.directory.assign_task", {
-                              defaultValue: "派任务",
-                            })}
-                          </Link>
-                        </Button>
+                        {builtinAccess.tasks && (
+                          <Button
+                            asChild
+                            variant="outline"
+                            size="sm"
+                            className="flex-1"
+                          >
+                            <Link to={taskHref}>
+                              <CheckSquare className="h-3.5 w-3.5 mr-1.5" />
+                              {t("workspace.directory.assign_task", {
+                                defaultValue: "派任务",
+                              })}
+                            </Link>
+                          </Button>
+                        )}
                       </div>
-                      <Region
-                        name="workspace.contacts.detail.sections"
-                        layout="vertical"
-                        className="w-full pt-1"
-                        context={{
-                          source: "org_directory",
-                          mailbox_id: member.mailbox_id,
-                          email,
-                          display_name: displayName,
-                          department_name: member.department_name,
-                        }}
-                      />
                     </CardContent>
                   </Card>
                 );

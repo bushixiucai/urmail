@@ -3,16 +3,22 @@ package contracts
 import (
 	"fmt"
 	"strings"
+
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 )
 
 // Current core platform contract versions.
 const (
-	CurrentPluginHostABI = "2.0.0"
+	CurrentPluginHostABI = "3.0.0"
 	CurrentPluginHostAPI = "1.0.0"
 	CurrentWebmailAPI    = "1.2.0"
 	CurrentThemeSDK      = "1.0.0"
-	CurrentCoreSDK       = "2.0.0"
+	CurrentCoreSDK       = "3.0.0"
 )
+
+// buildVersion is stamped from the source VERSION file. The deployment's
+// build identifier can be a Git SHA and is still retained for health checks.
+var buildVersion = "1.0.0"
 
 // Hook modes describe how a registered hook is dispatched.
 const (
@@ -67,33 +73,42 @@ type CoreContracts struct {
 	Events           map[string]ContractEntry `json:"events"`
 	HostCapabilities map[string]ContractEntry `json:"host_capabilities"`
 	WebmailFeatures  map[string]ContractEntry `json:"webmail_features,omitempty"`
+	Providers        map[string]ContractEntry `json:"providers"`
+	UIActions        map[string]ContractEntry `json:"ui_actions"`
+	AITasks          map[string]ContractEntry `json:"ai_tasks"`
 }
 
 // NormalizeCoreVersion normalizes a core build version string into a valid SemVer string.
-// Empty, "dev", "snapshot", or non-SemVer build tags (such as git SHAs) fall back to "1.0.0".
+// Empty and non-SemVer build identifiers fall back to the source version.
 func NormalizeCoreVersion(v string) string {
 	trimmed := strings.TrimSpace(v)
 	if trimmed == "" || strings.EqualFold(trimmed, "dev") || strings.EqualFold(trimmed, "snapshot") {
-		return "1.0.0"
+		return buildVersion
 	}
 	if !strings.Contains(trimmed, ".") {
-		return "1.0.0"
+		return buildVersion
 	}
 	if _, err := ParseSemVer(trimmed); err != nil {
-		return "1.0.0"
+		return buildVersion
 	}
 	return strings.TrimPrefix(trimmed, "v")
 }
 
 // CurrentCoreContracts returns the built-in contract registry for the given urmailVersion.
 func CurrentCoreContracts(urmailVersion string) CoreContracts {
-	return CoreContracts{
+	hostABI, coreSDK := CurrentPluginHostABI, CurrentCoreSDK
+	if parsed, err := ParseSemVer(urmailVersion); err == nil && parsed.Major < 2 {
+		// Upgrade preflight and package recovery can explicitly evaluate an
+		// installed release from the previous core generation.
+		hostABI, coreSDK = "2.0.0", "2.0.0"
+	}
+	core := CoreContracts{
 		UrmailVersion: urmailVersion,
-		PluginHostABI: CurrentPluginHostABI,
+		PluginHostABI: hostABI,
 		PluginHostAPI: CurrentPluginHostAPI,
 		WebmailAPI:    CurrentWebmailAPI,
 		ThemeSDK:      CurrentThemeSDK,
-		CoreSDK:       CurrentCoreSDK,
+		CoreSDK:       coreSDK,
 		Hooks: map[string]ContractEntry{
 			"smtp.inbound@1":    hookEntry("smtp.inbound@1", HookModeStage, ""),
 			"smtp.submission@1": hookEntry("smtp.submission@1", HookModeStage, ""),
@@ -101,9 +116,6 @@ func CurrentCoreContracts(urmailVersion string) CoreContracts {
 			"message.before_store@1":     hookEntry("message.before_store@1", HookModeStage, "smtp.inbound@1"),
 			"auth.before_login@1":        hookEntry("auth.before_login@1", HookModeStage, ""),
 			"mail.compose.before_send@1": hookEntry("mail.compose.before_send@1", HookModeStage, ""),
-			// mail.message.render_meta is the only core filter hook plugins can bind
-			// through backend_hooks[] (the stage form is dispatched by the same name).
-			"mail.message.render_meta@1": hookEntry("mail.message.render_meta@1", HookModeFilter, ""),
 		},
 		Capabilities: map[string]ContractEntry{
 			"ai.assistant@1":     capabilityEntry("ai.assistant@1", CardinalityMulti),
@@ -137,7 +149,27 @@ func CurrentCoreContracts(urmailVersion string) CoreContracts {
 		WebmailFeatures: contractMap("webmail_feature", "1",
 			"webmail.layout@1",
 		),
+		Providers: contractMap("provider", "1",
+			plugingo.ProviderNavigation, plugingo.ProviderWidget, plugingo.ProviderSettings,
+			plugingo.ProviderSearch, plugingo.ProviderNotificationSource, plugingo.ProviderNotificationChannel,
+			plugingo.ProviderEvent, plugingo.ProviderMailSource, plugingo.ProviderCalendarSource,
+			plugingo.ProviderContactsSource, plugingo.ProviderUIAction, plugingo.ProviderCapability, plugingo.ProviderAITask,
+		),
+		UIActions: contractMap("ui_action", "1",
+			"command.actions", "mail.message.toolbar", "mail.compose.toolbar", "mail.reading.sidebar",
+			"notes.editor.toolbar", "tasks.item.actions", "settings.tabs",
+		),
+		AITasks: contractMap("ai_task", "1",
+			"summary@1", "translate@1", "improve@1", "draft@1", "classify@1", "risk@1",
+		),
 	}
+	if hostABI == "2.0.0" {
+		// The previous contract is needed to evaluate historical packages during rollback.
+		legacy := hookEntry("mail.message.render_meta@1", HookModeFilter, "")
+		legacy.State, legacy.ReplacedBy = StateDeprecated, plugingo.ProviderUIAction
+		core.Hooks[legacy.ID] = legacy
+	}
+	return core
 }
 
 func hookEntry(id, mode, hostedBy string) ContractEntry {
@@ -201,6 +233,9 @@ func ValidateLifecycleTransition(prev, next CoreContracts) error {
 		{"event", prev.Events, next.Events},
 		{"host_capability", prev.HostCapabilities, next.HostCapabilities},
 		{"webmail_feature", prev.WebmailFeatures, next.WebmailFeatures},
+		{"provider", prev.Providers, next.Providers},
+		{"ui_action", prev.UIActions, next.UIActions},
+		{"ai_task", prev.AITasks, next.AITasks},
 	}
 
 	for _, g := range groups {

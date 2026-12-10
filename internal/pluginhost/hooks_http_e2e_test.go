@@ -23,8 +23,8 @@ func loadSpecsViaControlPlane(t *testing.T, m *HostManager, plugins []map[string
 		p["schema_version"] = 4
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/api/plugin/v1/_host/plugins":
+		switch r.URL.Path {
+		case "/api/plugin/v1/_host/plugins":
 			_ = json.NewEncoder(w).Encode(map[string]any{"plugins": plugins})
 		default:
 			_, _ = w.Write(pkg)
@@ -55,7 +55,7 @@ func hookItem(stage string, critical, approved bool) map[string]any {
 func postHook(t *testing.T, srv *Server, secret, stage string) map[string]any {
 	t.Helper()
 	body, _ := json.Marshal(plugingo.HookRequest{Stage: stage, Domain: "example.com"})
-	req := httptest.NewRequest(http.MethodPost, "/_internal/hooks/"+stage, bytes.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_internal/hooks/"+stage, bytes.NewReader(body))
 	req.Header.Set("X-Internal-Secret", secret)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
@@ -71,7 +71,7 @@ func postHook(t *testing.T, srv *Server, secret, stage string) map[string]any {
 
 // TestHTTPSourceApprovalFlagsReachThePipeline checks the production load path
 // end to end: approved / security_critical sent by the gateway control plane
-// are honoured by the host, so an ordinary hook's deny is downgraded while an
+// are honored by the host, so an ordinary hook's deny is downgraded while an
 // approved security_critical hook's decision takes effect.
 func TestHTTPSourceApprovalFlagsReachThePipeline(t *testing.T) {
 	const stage = "auth.before_login@1"

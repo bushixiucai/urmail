@@ -46,8 +46,6 @@ func fx1Do(srv *Server, method, path, secret, body string) *httptest.ResponseRec
 var (
 	fx1HookEndpoints = []struct{ method, path, body string }{
 		{http.MethodPost, "/_internal/hooks/smtp.inbound@1", `{}`},
-		{http.MethodPost, "/_internal/filters/mail.compose.subject", `{}`},
-		{http.MethodPost, "/_internal/hook-actions/mail.after_send", `{}`},
 		{http.MethodGet, "/_internal/stage-policy", ``},
 	}
 	fx1ControlEndpoints = []struct{ method, path, body string }{
@@ -200,5 +198,19 @@ func TestStagePolicyEndpointListsFailClosedStages(t *testing.T) {
 	rec = fx1Do(empty, http.MethodGet, "/_internal/stage-policy", fx1HookSecret, "")
 	if !strings.Contains(rec.Body.String(), `"fail_closed_stages":[]`) {
 		t.Fatalf("empty policy body = %s, want an explicit empty array", rec.Body.String())
+	}
+}
+
+func TestRetiredHookEndpointsUnavailable(t *testing.T) {
+	const secret = "hook-secret"
+	srv := fx1Server(t, ServerConfig{HookSecret: []byte(secret)})
+	for _, path := range []string{
+		"/_internal/filters/mail.message.render_meta",
+		"/_internal/hook-actions/mail.after_send",
+		"/_internal/hooks/mail.message.render_meta@1",
+	} {
+		if rec := fx1Do(srv, http.MethodPost, path, secret, "{}"); rec.Code != http.StatusNotFound {
+			t.Fatalf("POST %s = %d, want 404", path, rec.Code)
+		}
 	}
 }

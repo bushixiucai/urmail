@@ -1,3 +1,4 @@
+import { PluginVisibilityPanel } from "@/features/openplatform/plugin-visibility-panel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
@@ -116,6 +117,9 @@ export function PluginsInstalledPage() {
   const lifecycleErrorMessage = usePluginLifecycleErrorMessage();
   const { withStepUp, stepUpDialog } = useStepUpRetry();
 
+  const [selectedBuiltin, setSelectedBuiltin] = useState<
+    "tasks" | "notes" | null
+  >(null);
   const [plugins, setPlugins] = useState<ExtendedPluginRecord[]>([]);
   const [devMode, setDevMode] = useState(false);
   const [safeModes, setSafeModes] = useState<HookStageSafeMode[]>([]);
@@ -744,6 +748,48 @@ export function PluginsInstalledPage() {
         }
       />
 
+      <section className="space-y-3" aria-label={t("workspace.apps.builtins")}>
+        <h2 className="text-base font-semibold">
+          {t("workspace.apps.builtins")}
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          {t("workspace.apps.always_enabled")} ·{" "}
+          {["mail", "contacts", "calendar"]
+            .map((id) => t(`workspace.nav.${id}`))
+            .join(" / ")}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm text-muted-foreground">
+            {t("workspace.apps.default_enabled")}
+          </span>
+          {(["tasks", "notes"] as const).map((id) => (
+            <Button
+              key={id}
+              size="sm"
+              variant="outline"
+              aria-pressed={selectedBuiltin === id}
+              onClick={() =>
+                setSelectedBuiltin(selectedBuiltin === id ? null : id)
+              }
+            >
+              {t(`workspace.nav.${id}`)}
+            </Button>
+          ))}
+        </div>
+        {selectedBuiltin && (
+          <PluginVisibilityPanel
+            key={selectedBuiltin}
+            builtin
+            pluginId={selectedBuiltin}
+            pluginName={t(`workspace.nav.${selectedBuiltin}`)}
+            canWrite={canWritePlugins}
+          />
+        )}
+      </section>
+
+      <h2 className="text-base font-semibold">
+        {t("workspace.apps.optional")}
+      </h2>
       {unackedSafeModes.length > 0 && (
         <div className="space-y-2">
           {unackedSafeModes.map((sm) => (

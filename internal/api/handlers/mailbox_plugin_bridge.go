@@ -53,46 +53,15 @@ type MailboxPluginBridgeHandler struct {
 	// must be the plugin-host CONTROL secret; the milter-held HOOK secret is
 	// refused there.
 	InternalSecret string
-	// HookSecret authenticates the hook-pipeline calls (render_meta) with the
-	// plugin-host HOOK secret. Empty falls back to InternalSecret, which only
-	// matters for single-secret embedders (both resolve to the same value).
-	HookSecret     string
 	HTTPClient     *http.Client
 	PluginResolver PluginResolver
 	AccessStore    plugin.WorkspaceAccessStore
-	// Guard protects hook-pipeline calls (render_meta) to the plugin host.
-	// A nil Guard lazily builds a default one.
-	Guard *breaker.HostGuard
 	// RPCBreakers holds one circuit breaker per plugin for /_internal/call so a
 	// crashing plugin cannot cut off RPC for the others. Nil builds a default group.
 	RPCBreakers *breaker.Group
 
-	guardOnce sync.Once
-	guard     *breaker.HostGuard
-	rpcOnce   sync.Once
-	rpc       *breaker.Group
-}
-
-// hookSecret returns the secret presented on hook-pipeline calls.
-func (h *MailboxPluginBridgeHandler) hookSecret() string {
-	if v := strings.TrimSpace(h.HookSecret); v != "" {
-		return v
-	}
-	return strings.TrimSpace(h.InternalSecret)
-}
-
-func (h *MailboxPluginBridgeHandler) hostGuard() *breaker.HostGuard {
-	if h == nil {
-		return nil
-	}
-	h.guardOnce.Do(func() {
-		if h.Guard != nil {
-			h.guard = h.Guard
-			return
-		}
-		h.guard = breaker.NewHostGuard(breaker.Config{})
-	})
-	return h.guard
+	rpcOnce sync.Once
+	rpc     *breaker.Group
 }
 
 func (h *MailboxPluginBridgeHandler) rpcBreaker(pluginID string) *breaker.Breaker {
@@ -154,53 +123,11 @@ func (r *pgPluginResolver) ResolveMailboxDomain(ctx context.Context, mailboxID i
 	return domainID, strings.ToLower(strings.TrimSpace(domainName)), nil
 }
 
-func (r *pgPluginResolver) ResolveMailboxOrgContext(ctx context.Context, tenantID, mailboxID int64, address string) (int64, []int64, []int64, error) {
-	domainID, _, err := r.ResolveMailboxDomain(ctx, mailboxID, address)
-	if err != nil {
-		return 0, nil, nil, err
+func (r *pgPluginResolver) ResolveMailboxOrgContext(ctx context.Context, tenantID, mailboxID int64, _ string) (int64, []int64, []int64, error) {
+	if r.pool == nil {
+		return 0, nil, nil, plugin.ErrNilStore
 	}
-	if r.pool == nil || r.pool.Pool == nil || mailboxID <= 0 {
-		return domainID, []int64{}, []int64{}, nil
-	}
-
-	pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
-	deptIDs := make([]int64, 0)
-	if deptRows, qErr := r.pool.Query(pctx,
-		`SELECT dm.department_id
-		   FROM identity.department_members dm
-		   JOIN identity.departments d ON d.id = dm.department_id
-		  WHERE d.tenant_id = $1 AND dm.mailbox_id = $2
-		  ORDER BY dm.department_id ASC`,
-		tenantID, mailboxID,
-	); qErr == nil {
-		defer deptRows.Close()
-		for deptRows.Next() {
-			var id int64
-			if scanErr := deptRows.Scan(&id); scanErr == nil && id > 0 {
-				deptIDs = append(deptIDs, id)
-			}
-		}
-	}
-
-	groupIDs := make([]int64, 0)
-	if groupRows, qErr := r.pool.Query(pctx,
-		`SELECT gm.group_id
-		   FROM identity.group_members gm
-		   JOIN identity.groups g ON g.id = gm.group_id
-		  WHERE g.tenant_id = $1 AND gm.mailbox_id = $2
-		  ORDER BY gm.group_id ASC`,
-		tenantID, mailboxID,
-	); qErr == nil {
-		defer groupRows.Close()
-		for groupRows.Next() {
-			var id int64
-			if scanErr := groupRows.Scan(&id); scanErr == nil && id > 0 {
-				groupIDs = append(groupIDs, id)
-			}
-		}
-	}
-
-	return domainID, deptIDs, groupIDs, nil
+	return plugin.NewPGWorkspaceAccessStore(r.pool.Pool).ResolveMailboxAudience(ctx, tenantID, mailboxID)
 }
 
 func domainFromEmail(addr string) string {
@@ -369,8 +296,8 @@ func (h *MailboxPluginBridgeHandler) authorizePluginAccess(c *gin.Context, res P
 		authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
 		return "", false
 	}
-	if !rec.Enabled || rec.Status == plugin.StatusDisabledIncompatible {
-		authError(c, http.StatusForbidden, "PLUGIN_DISABLED")
+	if !isPluginRunningAndEnabled(rec) {
+		authError(c, http.StatusForbidden, "APP_DISABLED")
 		return "", false
 	}
 
@@ -385,66 +312,74 @@ func (h *MailboxPluginBridgeHandler) authorizePluginAccess(c *gin.Context, res P
 		return "", false
 	}
 	if !allowedDomain {
-		authError(c, http.StatusForbidden, "PLUGIN_NOT_VISIBLE")
+		authError(c, http.StatusForbidden, "APP_DISABLED")
 		return "", false
 	}
 
 	access := h.accessStore()
-	if access != nil {
-		orgDomainID, deptIDs, groupIDs, orgErr := resolveMailboxOrgContextFromResolver(ctx, res, sess.TenantID, sess.MailboxID, sess.Address)
-		if orgErr != nil {
-			authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
-			return "", false
-		}
-		if orgDomainID > 0 {
-			domainID = orgDomainID
-		}
-		policy, polErr := access.GetVisibilityPolicy(ctx, pluginID)
-		if polErr != nil {
-			authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
-			return "", false
-		}
-		if !plugin.IsPluginVisibleToMailbox(policy, domainID, deptIDs, groupIDs) {
-			authError(c, http.StatusForbidden, "PLUGIN_NOT_VISIBLE")
-			return "", false
-		}
+	if access == nil {
+		authError(c, http.StatusServiceUnavailable, "APP_ACCESS_UNAVAILABLE")
+		return "", false
+	}
+	orgDomainID, deptIDs, groupIDs, orgErr := resolveMailboxOrgContextFromResolver(ctx, res, sess.TenantID, sess.MailboxID, sess.Address)
+	if orgErr != nil {
+		authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
+		return "", false
+	}
+	if orgDomainID > 0 {
+		domainID = orgDomainID
+	}
+	policy, polErr := access.GetVisibilityPolicy(ctx, pluginID)
+	if polErr != nil {
+		authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
+		return "", false
+	}
+	if !plugin.IsPluginVisibleToMailbox(policy, domainID, deptIDs, groupIDs) {
+		authError(c, http.StatusForbidden, "APP_DISABLED")
+		return "", false
+	}
 
-		if len(rec.Manifest.DelegatedScopes) > 0 {
-			grants, grantErr := access.ListMailboxGrants(ctx, sess.TenantID, sess.MailboxID)
-			if grantErr != nil {
-				authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
-				return "", false
+	if len(rec.Manifest.DelegatedScopes) > 0 {
+		grants, grantErr := access.ListMailboxGrants(ctx, sess.TenantID, sess.MailboxID)
+		if grantErr != nil {
+			authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
+			return "", false
+		}
+		var matchedGrant *plugin.MailboxPluginGrant
+		for i := range grants {
+			if grants[i].PluginID == pluginID {
+				matchedGrant = &grants[i]
+				break
 			}
-			var matchedGrant *plugin.MailboxPluginGrant
-			for i := range grants {
-				if grants[i].PluginID == pluginID {
-					matchedGrant = &grants[i]
-					break
-				}
+		}
+		if matchedGrant != nil && matchedGrant.RevokedAt != nil {
+			authError(c, http.StatusForbidden, "PLUGIN_CONSENT_REVOKED")
+			return "", false
+		}
+		activeGrant := matchedGrant != nil && matchedGrant.RevokedAt == nil && matchedGrant.AddedToWorkspace
+		// Generic app RPC may expose every operation offered by a source. Its
+		// unrestricted interface therefore needs the full approved grant.
+		if activeGrant && rec.Manifest.Providers != nil && len(rec.Manifest.Providers.Sources) > 0 {
+			activeGrant = hasAllApprovedScopes(matchedGrant.GrantedScopes, rec.Manifest.DelegatedScopes) &&
+				hasAllApprovedScopes(rec.ApprovedScopes, rec.Manifest.DelegatedScopes)
+		}
+		if !activeGrant && !isConsentBootstrapEndpoint(rec.Manifest.UserSettingsSchema, c.Request.Method, subPath) {
+			pluginName := strings.TrimSpace(rec.Manifest.Name)
+			if pluginName == "" {
+				pluginName = rec.ID
 			}
-			if matchedGrant != nil && matchedGrant.RevokedAt != nil {
-				authError(c, http.StatusForbidden, "PLUGIN_CONSENT_REVOKED")
-				return "", false
+			requiredScopes := slices.Clone(rec.Manifest.DelegatedScopes)
+			if requiredScopes == nil {
+				requiredScopes = []string{}
 			}
-			activeGrant := matchedGrant != nil && matchedGrant.RevokedAt == nil && matchedGrant.AddedToWorkspace
-			if !activeGrant && !isConsentBootstrapEndpoint(rec.Manifest.UserSettingsSchema, c.Request.Method, subPath) {
-				pluginName := strings.TrimSpace(rec.Manifest.Name)
-				if pluginName == "" {
-					pluginName = rec.ID
-				}
-				requiredScopes := slices.Clone(rec.Manifest.DelegatedScopes)
-				if requiredScopes == nil {
-					requiredScopes = []string{}
-				}
-				c.JSON(http.StatusForbidden, gin.H{
-					"error":           "plugin consent required",
-					"code":            "PLUGIN_CONSENT_REQUIRED",
-					"plugin_id":       rec.ID,
-					"plugin_name":     pluginName,
-					"required_scopes": requiredScopes,
-				})
-				return "", false
-			}
+			c.JSON(http.StatusForbidden, gin.H{
+				"error":           "plugin consent required",
+				"code":            "PLUGIN_CONSENT_REQUIRED",
+				"plugin_id":       rec.ID,
+				"plugin_name":     pluginName,
+				"required_scopes": requiredScopes,
+			})
+			return "", false
 		}
 	}
 
@@ -695,239 +630,4 @@ func HandleGenericPluginOAuthCallback(c *gin.Context) {
 		q.Set("state", state)
 	}
 	c.Redirect(http.StatusFound, "/workspace/apps/"+url.PathEscape(pluginID)+"?"+q.Encode())
-}
-
-const (
-	renderMetaStage       = "mail.message.render_meta@1"
-	renderMetaBudget      = 800 * time.Millisecond
-	maxRenderMetaRespSize = 1 << 20
-)
-
-// RenderMetaBadge represents a plugin-contributed badge for a message row or header.
-type RenderMetaBadge struct {
-	PluginID string `json:"plugin_id,omitempty"`
-	Label    string `json:"label"`
-	Tone     string `json:"tone,omitempty"`
-	Tooltip  string `json:"tooltip,omitempty"`
-}
-
-// RenderMetaBanner represents a plugin-contributed banner shown above a message body.
-type RenderMetaBanner struct {
-	PluginID string `json:"plugin_id,omitempty"`
-	Title    string `json:"title,omitempty"`
-	Message  string `json:"message"`
-	Tone     string `json:"tone,omitempty"`
-	Action   string `json:"action,omitempty"`
-}
-
-type renderMetaHookResponse struct {
-	plugingo.HookPipelineResponse
-	Badges  []RenderMetaBadge  `json:"badges,omitempty"`
-	Banners []RenderMetaBanner `json:"banners,omitempty"`
-}
-
-type pluginLister interface {
-	ListPlugins(ctx context.Context) ([]plugin.PluginRecord, error)
-}
-
-// HandleRenderMeta serves GET /api/v1/mailbox/plugins/render-meta.
-// It invokes mail.message.render_meta@1 across enabled visible plugins within an 800ms budget
-// and fails open with empty badges/banners on any transport or host error.
-func (h *MailboxPluginBridgeHandler) HandleRenderMeta(c *gin.Context) {
-	sess, ok := middleware.GetMailboxSession(c)
-	if !ok || sess.TenantID <= 0 || sess.MailboxID <= 0 {
-		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
-		return
-	}
-
-	emptyResp := func() {
-		c.JSON(http.StatusOK, gin.H{
-			"badges":  []RenderMetaBadge{},
-			"banners": []RenderMetaBanner{},
-		})
-	}
-
-	ctx, cancel := context.WithTimeout(c.Request.Context(), renderMetaBudget)
-	defer cancel()
-
-	var domainName string
-	var visiblePluginIDs []string
-	if res := h.resolver(); res != nil {
-		pctx := isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
-		domainID, resolvedDomain, err := res.ResolveMailboxDomain(pctx, sess.MailboxID, sess.Address)
-		if err == nil {
-			domainName = resolvedDomain
-		}
-		if lister, hasList := res.(pluginLister); hasList {
-			records, listErr := lister.ListPlugins(pctx)
-			if listErr == nil {
-				_, deptIDs, groupIDs, _ := resolveMailboxOrgContextFromResolver(pctx, res, sess.TenantID, sess.MailboxID, sess.Address)
-				access := h.accessStore()
-				grantByPlugin := make(map[string]plugin.MailboxPluginGrant)
-				if access != nil {
-					if grants, gErr := access.ListMailboxGrants(pctx, sess.TenantID, sess.MailboxID); gErr == nil {
-						for _, g := range grants {
-							grantByPlugin[g.PluginID] = g
-						}
-					}
-				}
-				for _, rec := range records {
-					if !rec.Enabled || rec.Status == plugin.StatusDisabledIncompatible {
-						continue
-					}
-					if allowed, aErr := res.IsPluginAllowedForDomain(pctx, rec.ID, domainID); aErr != nil || !allowed {
-						continue
-					}
-					if access != nil {
-						policy, polErr := access.GetVisibilityPolicy(pctx, rec.ID)
-						if polErr != nil || !plugin.IsPluginVisibleToMailbox(policy, domainID, deptIDs, groupIDs) {
-							continue
-						}
-						if len(rec.Manifest.DelegatedScopes) > 0 {
-							g, hasGrant := grantByPlugin[rec.ID]
-							if !hasGrant || g.RevokedAt != nil || !g.AddedToWorkspace {
-								continue
-							}
-						}
-					}
-					visiblePluginIDs = append(visiblePluginIDs, rec.ID)
-				}
-				if len(visiblePluginIDs) == 0 {
-					emptyResp()
-					return
-				}
-			}
-		}
-	}
-	if domainName == "" {
-		domainName = domainFromEmail(sess.Address)
-	}
-
-	meta := map[string]any{
-		"tenant_id":  sess.TenantID,
-		"mailbox_id": sess.MailboxID,
-	}
-	if v := strings.TrimSpace(c.Query("message_id")); v != "" {
-		meta["message_id"] = v
-	}
-	if v := strings.TrimSpace(c.Query("folder")); v != "" {
-		meta["folder"] = v
-	}
-	if v := strings.TrimSpace(c.Query("uid")); v != "" {
-		meta["uid"] = v
-	}
-	fromAddr := strings.TrimSpace(c.Query("from"))
-	if fromAddr != "" {
-		meta["from"] = fromAddr
-	}
-	subject := strings.TrimSpace(c.Query("subject"))
-	if subject != "" {
-		meta["subject"] = subject
-	}
-	if len(visiblePluginIDs) > 0 {
-		meta["visible_plugin_ids"] = visiblePluginIDs
-	}
-	// render_meta is a filter-mode hook: the plugin host runs the filters
-	// starting from this value and merges the result into its response.
-	meta["filter_initial"] = map[string]any{
-		"badges":  []any{},
-		"banners": []any{},
-		"tags":    []string{},
-	}
-
-	var headers [][2]string
-	if fromAddr != "" {
-		headers = append(headers, [2]string{"From", fromAddr})
-	}
-	if subject != "" {
-		headers = append(headers, [2]string{"Subject", subject})
-	}
-	if msgID := strings.TrimSpace(c.Query("message_id")); msgID != "" {
-		headers = append(headers, [2]string{"Message-ID", msgID})
-	}
-
-	hookReq := plugingo.HookRequest{
-		Stage:        renderMetaStage,
-		Domain:       domainName,
-		EnvelopeFrom: fromAddr,
-		SASLUser:     sess.Address,
-		Headers:      headers,
-		Metadata:     meta,
-	}
-	payload, err := json.Marshal(hookReq)
-	if err != nil {
-		emptyResp()
-		return
-	}
-
-	// render_meta is purely decorative: every failure (including an open
-	// circuit breaker) degrades to empty badges/banners without waiting.
-	guard := h.hostGuard()
-	brk := guard.BreakerFor(renderMetaStage)
-	if !brk.Allow() {
-		emptyResp()
-		return
-	}
-
-	targetURL := h.pluginHostBaseURL() + "/_internal/hooks/" + renderMetaStage
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
-	if err != nil {
-		brk.Forget()
-		emptyResp()
-		return
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	if hookSecret := h.hookSecret(); hookSecret != "" {
-		httpReq.Header.Set("X-Internal-Secret", hookSecret)
-		httpReq.Header.Set("X-Urmail-Internal-Secret", hookSecret)
-	}
-
-	client := h.httpClient()
-	resp, err := client.Do(httpReq) //nolint:gosec // G704: targetURL is operator-configured PluginHostBaseURL.
-	if err != nil {
-		reportHostOutcome(brk, err)
-		emptyResp()
-		return
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		brk.ReportStatus(resp.StatusCode)
-		emptyResp()
-		return
-	}
-	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, maxRenderMetaRespSize))
-	if err != nil {
-		reportHostOutcome(brk, err)
-		emptyResp()
-		return
-	}
-	var hookResp renderMetaHookResponse
-	if err := json.Unmarshal(rawResp, &hookResp); err != nil {
-		brk.Failure()
-		emptyResp()
-		return
-	}
-	brk.Success()
-
-	badges := hookResp.Badges
-	if badges == nil {
-		badges = []RenderMetaBadge{}
-	}
-	if len(badges) == 0 && len(hookResp.Tags) > 0 {
-		for _, tag := range hookResp.Tags {
-			if t := strings.TrimSpace(tag); t != "" {
-				badges = append(badges, RenderMetaBadge{Label: t})
-			}
-		}
-	}
-	banners := hookResp.Banners
-	if banners == nil {
-		banners = []RenderMetaBanner{}
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"badges":  badges,
-		"banners": banners,
-	})
 }

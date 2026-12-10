@@ -798,20 +798,21 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		mboxHash        string
 		mboxMFAEnabled  bool
 	)
-	if validMailboxSession != nil {
+	switch {
+	case validMailboxSession != nil:
 		mailboxID = validMailboxSession.MailboxID
 		mboxTenantID = validMailboxSession.TenantID
 		mboxAddr = validMailboxSession.Address
-	} else if adminAccess != nil && adminAccess.MailboxID > 0 {
+	case adminAccess != nil && adminAccess.MailboxID > 0:
 		mailboxID = adminAccess.MailboxID
-	} else if h.Mailbox != nil && h.Mailbox.Auth != nil {
+	case h.Mailbox != nil && h.Mailbox.Auth != nil:
 		if tID, mID, canonical, hash, lErr := h.Mailbox.Auth.Lookup(ctx, user.Email); lErr == nil && mID > 0 {
 			mailboxID = mID
 			mboxTenantID = tID
 			mboxAddr = canonical
 			mboxHash = hash
 		}
-	} else if h.PlatformPool != nil && h.PlatformPool.Pool != nil {
+	case h.PlatformPool != nil && h.PlatformPool.Pool != nil:
 		_ = h.PlatformPool.QueryRow(ctx,
 			`SELECT id, tenant_id, address, COALESCE(display_name, ''), password_hash, mfa_enabled
 			 FROM public.mailboxes

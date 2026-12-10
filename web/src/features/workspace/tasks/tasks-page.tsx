@@ -1,15 +1,6 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
-import { useHookRegistry } from "@urmail/hooks";
-import { isNodeList } from "@/lib/hook-validators";
-import { resolveTemplate, TasksAppDataProvider } from "@urmail/sdk";
-import { ExtensionNodeList, Region } from "@urmail/ui";
+import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { TasksAppDataProvider } from "@urmail/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -76,7 +67,6 @@ function formatDueDate(iso?: string | null): string | null {
 
 export function TasksPageDefault() {
   const { t } = useTranslation();
-  const hooks = useHookRegistry();
   const { toast } = useToast();
   const formatApiError = useApiErrorMessage();
   const toastRef = useRef(toast);
@@ -624,16 +614,6 @@ export function TasksPageDefault() {
                           <Badge variant="outline" className="text-[11px]">
                             {t(`workspace.tasks.scope.${task.scope_type}`)}
                           </Badge>
-                          <ExtensionNodeList
-                            namespace="filter:tasks.item.badges"
-                            resetKey={task.id}
-                            nodes={hooks.applyFiltersChecked<ReactNode[]>(
-                              "tasks.item.badges",
-                              [],
-                              isNodeList,
-                              { task },
-                            )}
-                          />
 
                           {task.source_subject &&
                             (task.source_folder && task.source_message_uid ? (
@@ -685,10 +665,9 @@ export function TasksPageDefault() {
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      <Region
-                        name="workspace.tasks.item.actions"
-                        layout="horizontal"
-                        context={{ task }}
+                      <WorkspaceUIActions
+                        point="tasks.item.actions"
+                        context={{ task_id: task.id }}
                       />
                       <Select
                         value={task.status}
@@ -781,10 +760,9 @@ export function TasksPageDefault() {
                                   {task.title}
                                 </span>
                                 <div className="flex items-center gap-0.5 shrink-0">
-                                  <Region
-                                    name="workspace.tasks.item.actions"
-                                    layout="horizontal"
-                                    context={{ task }}
+                                  <WorkspaceUIActions
+                                    point="tasks.item.actions"
+                                    context={{ task_id: task.id }}
                                   />
                                   <Button
                                     type="button"
@@ -835,16 +813,7 @@ export function TasksPageDefault() {
                                     `workspace.tasks.scope.${task.scope_type}`,
                                   )}
                                 </Badge>
-                                <ExtensionNodeList
-                                  namespace="filter:tasks.item.badges"
-                                  resetKey={task.id}
-                                  nodes={hooks.applyFiltersChecked<ReactNode[]>(
-                                    "tasks.item.badges",
-                                    [],
-                                    isNodeList,
-                                    { task },
-                                  )}
-                                />
+
                                 {task.source_subject &&
                                   (task.source_folder &&
                                   task.source_message_uid ? (
@@ -950,7 +919,7 @@ export function TasksPageDefault() {
 }
 
 export function TasksPage() {
-  const Template = resolveTemplate("workspace.tasks", TasksPageDefault);
+  const Template = TasksPageDefault;
   return <Template />;
 }
 

@@ -61,25 +61,13 @@ func TestThemeManifestDefaultOptions(t *testing.T) {
 	}
 }
 
-func TestBuiltinDefaultManifestWorkspaceSlots(t *testing.T) {
+func TestBuiltinDefaultManifestProvidesStylesOnly(t *testing.T) {
 	m := BuiltinDefaultManifest()
-	if m.Compatibility == nil || m.Compatibility.CoreSDK != "^2.0.0" {
-		t.Fatalf("expected CoreSDK ^2.0.0, got %+v", m.Compatibility)
+	if m.Compatibility == nil || m.Compatibility.CoreSDK != "^3.0.0" {
+		t.Fatalf("expected current CoreSDK, got %+v", m.Compatibility)
 	}
-	regionIDs := make([]string, 0, len(m.Regions))
-	for _, r := range m.Regions {
-		regionIDs = append(regionIDs, r.ID)
-	}
-	for _, region := range []string{
-		"workspace.shell.nav",
-		"workspace.home.widgets",
-		"workspace.mail.reading.sidebar",
-		"workspace.mail.message.banner",
-		"workspace.mail.compose.toolbar",
-	} {
-		if !slices.Contains(regionIDs, region) {
-			t.Fatalf("BuiltinDefaultManifest missing region %q", region)
-		}
+	if m.Frontend != nil || len(m.Regions) != 0 || m.Class != ThemeClassBase {
+		t.Fatalf("expected a base theme with no executable frontend, got %+v", m)
 	}
 }
 
@@ -144,13 +132,20 @@ func (s *stubThemeCompatHooks) FindAndFetchCompatibleUpdate(_ context.Context, _
 func buildSignedTestSkin(t *testing.T, id, ver, webmailAPI string, _, csp []string, priv ed25519.PrivateKey) []byte {
 	t.Helper()
 	m := ThemeManifest{
-		SchemaVersion: 2,
+		SchemaVersion: AppPlatformSchemaVersion,
+		Class:         ThemeClassBase,
 		Kind:          "theme",
 		ID:            id,
 		Version:       ver,
 		Publisher:     "acme",
 		Compatibility: &ThemeCompatibilityManifest{WebmailAPI: webmailAPI, UrmailVersion: "*"},
 		CSPConnectSrc: csp,
+	}
+	if len(csp) != 0 {
+		// Legacy themes may declare extra origins. Core 2 must decline to
+		// auto-upgrade to such an archive and keep the current data intact.
+		m.SchemaVersion = SupportedSchemaVersion
+		m.Class = ""
 	}
 	raw, _, _, err := PackThemeArchive(ThemeArchive{
 		Manifest:  m,

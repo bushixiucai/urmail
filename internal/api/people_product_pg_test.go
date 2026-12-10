@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -152,7 +153,11 @@ func TestPeopleProductCRUDAndStandardImportPG(t *testing.T) {
 	if len(listed["recurrence_overrides"].([]any)) != 1 || listed["occurrences"].([]any)[1] != "2026-03-08T16:00:00Z" {
 		t.Fatal("single occurrence override not persistent")
 	}
-	calendar := call(a.token, "GET", "/caldav/calendar/"+uid+".ics", nil, "")
+	davRead := httptest.NewRequestWithContext(ctx, http.MethodGet, "/caldav/calendar/"+uid+".ics", nil)
+	davRead.RemoteAddr = "127.0.0.1:21390"
+	davRead.SetBasicAuth(a.address, protocolFixturePassword(t, platform, a.tenant, a.mailbox, "dav"))
+	calendar := httptest.NewRecorder()
+	engine.ServeHTTP(calendar, davRead)
 	if calendar.Code != 200 || strings.Count(calendar.Body.String(), "BEGIN:VEVENT") != 2 || !strings.Contains(calendar.Body.String(), "RECURRENCE-ID:20260308T130000Z") {
 		t.Fatalf("CalDAV override not standard: %d %s", calendar.Code, calendar.Body.String())
 	}

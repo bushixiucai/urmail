@@ -14,14 +14,14 @@ func TestFindBestCompatibleUpdate(t *testing.T) {
 	core := contracts.CurrentCoreContracts("2.1.0")
 
 	compatOK := &CatalogCompatibility{
-		CoreSDK:       "^2.0.0",
-		HostABI:       "^2.0.0",
+		CoreSDK:       "^3.0.0",
+		HostABI:       "^3.0.0",
 		HostAPI:       "^1.0.0",
 		UrmailVersion: ">=2.0.0",
 	}
 	compatBadABI := &CatalogCompatibility{
-		CoreSDK:       "^2.0.0",
-		HostABI:       "^3.0.0",
+		CoreSDK:       "^3.0.0",
+		HostABI:       "^4.0.0",
 		HostAPI:       "^1.0.0",
 		UrmailVersion: ">=2.0.0",
 	}
@@ -33,9 +33,9 @@ func TestFindBestCompatibleUpdate(t *testing.T) {
 				ID:   "telegram-bot",
 				Kind: KindPlugin,
 				Releases: []ReleaseEntry{
-					{Version: "1.0.0", Digest: "sha256:aaa", Compatibility: compatOK},
-					{Version: "1.2.0", Digest: "sha256:bbb", Compatibility: compatOK},
-					{Version: "2.0.0", Digest: "sha256:ccc", Compatibility: compatBadABI},
+					{ManifestSchema: 5, Version: "1.0.0", Digest: "sha256:aaa", Compatibility: compatOK},
+					{ManifestSchema: 5, Version: "1.2.0", Digest: "sha256:bbb", Compatibility: compatOK},
+					{ManifestSchema: 5, Version: "2.0.0", Digest: "sha256:ccc", Compatibility: compatBadABI},
 				},
 			},
 		},
@@ -47,8 +47,8 @@ func TestFindBestCompatibleUpdate(t *testing.T) {
 				ID:   "telegram-bot",
 				Kind: KindPlugin,
 				Releases: []ReleaseEntry{
-					{Version: "1.3.0-rc.1", Digest: "sha256:ddd", Compatibility: compatOK},
-					{Version: "1.3.0", Digest: "sha256:eee", Compatibility: compatOK},
+					{ManifestSchema: 5, Version: "1.3.0-rc.1", Digest: "sha256:ddd", Compatibility: compatOK},
+					{ManifestSchema: 5, Version: "1.3.0", Digest: "sha256:eee", Compatibility: compatOK},
 				},
 			},
 		},
@@ -89,14 +89,14 @@ func TestFindBestCompatibleUpdateTheme(t *testing.T) {
 				Kind: KindTheme,
 				Releases: []ReleaseEntry{
 					{
-						Version: "1.1.0",
+						ManifestSchema: 3, Version: "1.1.0",
 						Compatibility: &CatalogCompatibility{
 							WebmailAPI:    "^1.0.0",
 							UrmailVersion: ">=2.0.0",
 						},
 					},
 					{
-						Version: "2.0.0",
+						ManifestSchema: 3, Version: "2.0.0",
 						Compatibility: &CatalogCompatibility{
 							WebmailAPI:    "^2.0.0",
 							UrmailVersion: ">=2.0.0",

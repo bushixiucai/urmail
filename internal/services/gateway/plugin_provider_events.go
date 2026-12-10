@@ -1,0 +1,103 @@
+package gateway
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	"github.com/bushixiucai/urmail/internal/services/integration/webhook"
+)
+
+// authorizeProviderEvent runs against current state just before delivery,
+// including retries that were originally authorized under an older policy.
+func (s *pgPluginDeliveryStore) authorizeProviderEvent(ctx context.Context, delivery webhook.PluginDelivery) (bool, error) {
+	record, err := plugin.NewPGStore(s.pool).GetPlugin(ctx, delivery.PluginID)
+	if errors.Is(err, plugin.ErrPluginNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !record.Enabled || !record.ApprovedByOperator || !slices.Contains(record.Manifest.DeclaredEvents(), delivery.EventType) {
+		return false, nil
+	}
+	if record.Manifest.SchemaVersion != contracts.AppPlatformManifestVersion {
+		return !delivery.ProviderOnly, nil
+	}
+	var meta struct {
+		MailboxID      int64     `json:"mailbox_id"`
+		UserID         int64     `json:"user_id"`
+		ChallengeID    string    `json:"challenge_id"`
+		ChallengeToken string    `json:"challenge_token"`
+		TargetPluginID string    `json:"target_plugin_id"`
+		ExpiresAt      time.Time `json:"expires_at"`
+	}
+	if err := json.Unmarshal(delivery.Payload, &meta); err != nil {
+		return false, nil
+	}
+	if delivery.EventType == "auth.login_challenge.v1" {
+		if meta.TargetPluginID != delivery.PluginID || !time.Now().Before(meta.ExpiresAt) ||
+			!slices.Contains(record.Manifest.Provides, "approval.channel@1") ||
+			!slices.Contains(record.ApprovedScopes, "auth:challenge:respond") {
+			return false, nil
+		}
+		// Approval bindings are independent of Workspace member grants. A response,
+		// rotated token, expiration or removed link cancels delayed challenges.
+		hash := sha256.Sum256([]byte(meta.ChallengeToken))
+		var active bool
+		err = s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM identity.approval_challenges c
+			JOIN identity.approval_challenge_tokens t ON t.challenge_id=c.id AND t.plugin_id=$3
+			WHERE c.id=$1 AND c.user_id=$2 AND c.status='pending' AND c.expires_at>now() AND t.token_hash=$4
+			AND EXISTS(SELECT 1 FROM integration.plugin_account_links l WHERE l.user_id=c.user_id AND l.plugin_id=t.plugin_id
+				AND l.revoked_at IS NULL AND 'auth:challenge:respond'=ANY(l.delegated_scopes)))`,
+			meta.ChallengeID, meta.UserID, delivery.PluginID, hex.EncodeToString(hash[:])).Scan(&active)
+		return active, err
+	}
+	scope, builtinApp := providerEventMailboxScope(delivery.EventType)
+	if scope == "" {
+		switch delivery.EventType {
+		case "auth.login_failed_anomaly.v1", "domain.dns_error.v1", "quota.warning.v1", "bounce_rate.high.v1", "backup.failed.v1":
+			return record.DomainScope == "all" && slices.Contains(record.ApprovedScopes, "ops:read"), nil
+		default:
+			return false, nil
+		}
+	}
+	if meta.MailboxID <= 0 || !slices.Contains(record.ApprovedScopes, scope) {
+		return false, nil
+	}
+	access := plugin.NewPGWorkspaceAccessStore(s.pool)
+	enabled, err := access.IsEnabled(ctx, plugin.AppPlugin, delivery.PluginID, delivery.TenantID, meta.MailboxID)
+	if err != nil || !enabled {
+		return false, err
+	}
+	if builtinApp != "" {
+		enabled, err := access.IsEnabled(ctx, plugin.AppBuiltin, builtinApp, delivery.TenantID, meta.MailboxID)
+		if err != nil || !enabled {
+			return false, err
+		}
+	}
+	return access.HasDelegatedScopes(ctx, delivery.TenantID, meta.MailboxID, delivery.PluginID, []string{scope})
+}
+
+func providerEventMailboxScope(event string) (scope, builtinApp string) {
+	switch event {
+	case "message.received.v1", "message.sent.v1", "message.bounced.v1":
+		return "mail:read", "mail"
+	case "calendar.event.created.v1", "calendar.event.updated.v1":
+		return "calendar:read", "calendar"
+	case "contact.updated.v1":
+		return "contacts:read", "contacts"
+	case "task.created.v1", "task.completed.v1":
+		return "tasks:read", "tasks"
+	case "note.updated.v1":
+		return "notes:read", "notes"
+	default:
+		return "", ""
+	}
+}

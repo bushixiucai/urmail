@@ -127,7 +127,7 @@ func (h *AppearanceHandler) authorizeScope(c *gin.Context, rawScope string, doma
 
 // adminHasPlatformAppearanceAccess reports whether the admin may change
 // platform-wide appearance. A nil access (no RBAC context, e.g. internal
-// callers and unit tests) keeps the historical behaviour; route-level RBAC
+// callers and unit tests) keeps the historical behavior; route-level RBAC
 // guards real requests.
 func adminHasPlatformAppearanceAccess(access *middleware.AdminAccess) bool {
 	if access == nil || access.IsSuperAdmin {
@@ -253,9 +253,10 @@ func (h *AppearanceHandler) GetSettings(c *gin.Context) {
 		settings, err = aStore.GetAppearanceSettings(ctx, theme.ScopeDomain, domainID)
 		if errors.Is(err, theme.ErrThemeNotFound) {
 			settings = theme.AppearanceSettingsRecord{
-				Scope:              theme.ScopeDomain,
-				DomainID:           domainID,
-				UserChoiceThemeIDs: []string{},
+				Scope:               theme.ScopeDomain,
+				DomainID:            domainID,
+				UserChoiceInherited: true,
+				UserChoiceThemeIDs:  []string{},
 			}
 		} else if err != nil {
 			authError(c, http.StatusInternalServerError, "DB_ERROR")
@@ -372,6 +373,7 @@ func (h *AppearanceHandler) SaveDraft(c *gin.Context) {
 		IdentityDraft      *theme.SiteIdentity        `json:"identity_draft"`
 		OptionsDraft       *theme.ThemeOptionsPayload `json:"options_draft"`
 		UserChoiceEnabled  *bool                      `json:"user_choice_enabled"`
+		InheritUserChoice  bool                       `json:"inherit_user_choice"`
 		UserChoiceThemeIDs []string                   `json:"user_choice_theme_ids"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -381,6 +383,11 @@ func (h *AppearanceHandler) SaveDraft(c *gin.Context) {
 
 	scope, domainID, ok := h.authorizeScope(c, req.Scope, req.DomainID, false)
 	if !ok {
+		return
+	}
+
+	if req.InheritUserChoice && (scope != theme.ScopeDomain || req.UserChoiceEnabled != nil || req.UserChoiceThemeIDs != nil) {
+		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
 
@@ -402,7 +409,7 @@ func (h *AppearanceHandler) SaveDraft(c *gin.Context) {
 				authError(c, http.StatusInternalServerError, "DB_ERROR")
 				return
 			}
-			if !themeSelectableForAppearance(tSvc, rec, false) {
+			if rec.Manifest.Class == theme.ThemeClassSupplement || !themeSelectableForAppearance(tSvc, rec, false) {
 				authError(c, http.StatusConflict, "THEME_INCOMPATIBLE")
 				return
 			}
@@ -416,6 +423,12 @@ func (h *AppearanceHandler) SaveDraft(c *gin.Context) {
 		for _, id := range req.UserChoiceThemeIDs {
 			tid := theme.NormalizeThemeID(strings.TrimSpace(id))
 			if tid == "" {
+				continue
+			}
+			if tid == highContrastSupplementID {
+				if !slices.Contains(cleaned, tid) {
+					cleaned = append(cleaned, tid)
+				}
 				continue
 			}
 			rec, err := h.lookupTheme(ctx, tSvc, tStore, tid)
@@ -446,6 +459,8 @@ func (h *AppearanceHandler) SaveDraft(c *gin.Context) {
 
 	var validatedOpts *theme.ThemeOptionsPayload
 	if req.OptionsDraft != nil {
+		// Retired pre-v3 layout controls never enter a newly saved appearance draft.
+		req.OptionsDraft.Layout = theme.ThemeLayoutOptions{}
 		// Validate against the manifest of the theme the options will belong to
 		// (config_schema type checks, size cap, URL schemes).
 		optsManifestRec := draftThemeRec
@@ -476,7 +491,7 @@ func (h *AppearanceHandler) SaveDraft(c *gin.Context) {
 		validatedOpts = &cleanOpts
 	}
 
-	saved, err := aStore.SaveAppearanceDraft(ctx, scope, domainID, draftThemeID, validatedIdentity, req.UserChoiceEnabled, req.UserChoiceThemeIDs)
+	saved, err := aStore.SaveAppearanceDraft(ctx, scope, domainID, draftThemeID, validatedIdentity, req.UserChoiceEnabled, req.UserChoiceThemeIDs, req.InheritUserChoice)
 	if err != nil {
 		if errors.Is(err, theme.ErrInvalidAppearance) || errors.Is(err, theme.ErrInvalidScope) {
 			authError(c, http.StatusBadRequest, "INVALID_APPEARANCE")
@@ -539,10 +554,8 @@ func (h *AppearanceHandler) Publish(c *gin.Context) {
 		return
 	}
 
-	// Publishing a code-bearing theme (app type, or one shipping a frontend/ESM
-	// entry) makes third-party code run for every user, so it requires a fresh
-	// Step-Up like theme install/assign. Pure skin/token themes do not. Any
-	// Step-Up token that is supplied is always verified, never ignored.
+	// Legacy code-bearing assignments still require Step-Up during recovery.
+	// Any explicitly supplied token is verified for every theme.
 	tSvc, tStore := h.themeServiceAndStore()
 	//
 	// Fail closed: when the theme about to be published cannot be inspected the
@@ -592,9 +605,6 @@ func (h *AppearanceHandler) Publish(c *gin.Context) {
 func themeIsCodeBearing(rec theme.ThemeRecord) bool {
 	if rec.IsBuiltin {
 		return false
-	}
-	if rec.ESMAuthorized {
-		return true
 	}
 	return rec.Manifest.Frontend != nil && strings.TrimSpace(rec.Manifest.Frontend.Entry) != ""
 }

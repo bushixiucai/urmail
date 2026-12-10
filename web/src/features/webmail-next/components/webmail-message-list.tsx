@@ -1,5 +1,4 @@
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
-import { Region } from "@urmail/ui";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -1417,14 +1416,6 @@ export function WebmailMessageList({
           </div>
 
           <div className="ml-auto flex items-center gap-1.5 shrink-0">
-            <Region
-              name="workspace.mail.list.toolbar"
-              layout="horizontal"
-              context={{
-                folder: folderName,
-                selectedCount: selected.size,
-              }}
-            />
             {onOpenFilters && (
               <Button
                 type="button"

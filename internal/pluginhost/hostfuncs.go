@@ -169,7 +169,7 @@ type HostEnv struct {
 	MailDialContext          func(ctx context.Context, network, addr string) (net.Conn, error)
 	MailTLSConfig            *tls.Config
 	// allowPlaintextMailForTest lets in-package tests drive mock IMAP/SMTP
-	// servers over net.Pipe with tls_mode "plain". It is honoured only together
+	// servers over net.Pipe with tls_mode "plain". It is honored only together
 	// with MailDialContext and is unreachable from production configuration.
 	allowPlaintextMailForTest bool
 	KVStore                   KVStore
@@ -457,6 +457,10 @@ func (e *HostEnv) handleHostAPICall(ctx context.Context, raw []byte) plugingo.Ho
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return plugingo.HostAPICallResponse{Error: "invalid request JSON: " + err.Error()}
 	}
+	if _, guarded := aiProviderCallFrom(ctx); guarded &&
+		(req.Method != http.MethodGet || req.Path != "/api/plugin/v1/self/config" || req.BodyB64 != "") {
+		return plugingo.HostAPICallResponse{Error: "host API operation unavailable during an AI task"}
+	}
 	return e.doGatewayAPICall(ctx, req)
 }
 
@@ -597,6 +601,18 @@ func (e *HostEnv) handleOutboundHTTP(ctx context.Context, raw []byte) plugingo.O
 
 	reqOrigin, originValid := normalizeOrigin(req.URL)
 	explicitAllowed := originValid && containsOrigin(reqOrigin, e.ExplicitAllowedOrigins)
+	call, isAI := aiProviderCallFrom(ctx)
+	if isAI && call.phase != "execute" {
+		return plugingo.OutboundHTTPResponse{Error: "network unavailable during AI preflight or reconciliation"}
+	}
+	localAI := isAI && call.locality == "local"
+	if localAI && !explicitAllowed {
+		return plugingo.OutboundHTTPResponse{Error: "local AI requires an approved origin"}
+	}
+	if isAI && !localAI {
+		// Cloud calls follow public egress rules, including DNS validation.
+		explicitAllowed = false
+	}
 
 	if !explicitAllowed {
 		if scheme != "https" && (!e.AllowHTTP || scheme != "http") {
@@ -619,9 +635,13 @@ func (e *HostEnv) handleOutboundHTTP(ctx context.Context, raw []byte) plugingo.O
 		client *http.Client
 		cErr   error
 	)
-	if explicitAllowed {
+	switch {
+	case localAI:
+		client = localAIClient(timeout)
+		defer client.CloseIdleConnections()
+	case explicitAllowed:
 		client, cErr = e.explicitOriginClient(timeout)
-	} else {
+	default:
 		client, cErr = e.outboundClient(timeout)
 	}
 	if cErr != nil {
@@ -695,6 +715,37 @@ func (e *HostEnv) handleOutboundHTTP(ctx context.Context, raw []byte) plugingo.O
 		Status:  resp.StatusCode,
 		Headers: flattenHeaders(resp.Header),
 		BodyB64: base64.StdEncoding.EncodeToString(respBody),
+	}
+}
+
+// Local AI uses direct private-IP connections and declines redirects. The IP
+// checked here is also the one the transport dials.
+func localAIClient(timeout time.Duration) *http.Client {
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil || isHardDeniedHostOrPort(host, port) {
+				return nil, errors.New("local AI target is forbidden")
+			}
+			addresses, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil || len(addresses) == 0 {
+				return nil, errors.New("local AI target cannot be resolved")
+			}
+			for _, addr := range addresses {
+				if isHardDeniedIP(addr.IP) || (!addr.IP.IsPrivate() && !addr.IP.IsLoopback()) {
+					return nil, errors.New("local AI target must resolve to private addresses")
+				}
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(addresses[0].IP.String(), port))
+		},
+	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 }
 

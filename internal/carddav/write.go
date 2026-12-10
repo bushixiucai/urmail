@@ -50,6 +50,14 @@ func etagMatches(header string, version int64) bool {
 	return false
 }
 
+func writeContactFailure(w http.ResponseWriter, err error) {
+	if appcollab.IsReadOnlySource(err) {
+		http.Error(w, "contact is read-only", http.StatusForbidden)
+		return
+	}
+	http.Error(w, "unavailable", http.StatusBadGateway)
+}
+
 // servePut creates or updates one contact resource. The collab optimistic
 // version is the ETag: a stale If-Match becomes 412, never a lost update.
 //
@@ -119,7 +127,7 @@ func (h *Handler) servePut(w http.ResponseWriter, r *http.Request, p principal, 
 			return
 		}
 		if err != nil {
-			http.Error(w, "unavailable", http.StatusBadGateway)
+			writeContactFailure(w, err)
 			return
 		}
 		w.Header().Set("ETag", etag(updated.Version))
@@ -130,7 +138,7 @@ func (h *Handler) servePut(w http.ResponseWriter, r *http.Request, p principal, 
 	// paths land in the same collection.
 	book, err := h.Service.EnsureAddressbook(r.Context(), appPrincipal(p), "Contacts")
 	if err != nil {
-		http.Error(w, "unavailable", http.StatusBadGateway)
+		writeContactFailure(w, err)
 		return
 	}
 	created, err := h.Service.CreateContact(r.Context(), appPrincipal(p), book.ID, contact)
@@ -139,7 +147,7 @@ func (h *Handler) servePut(w http.ResponseWriter, r *http.Request, p principal, 
 		return
 	}
 	if err != nil {
-		http.Error(w, "unavailable", http.StatusBadGateway)
+		writeContactFailure(w, err)
 		return
 	}
 	w.Header().Set("ETag", etag(created.Version))
@@ -169,7 +177,7 @@ func (h *Handler) serveDelete(w http.ResponseWriter, r *http.Request, p principa
 		return
 	}
 	if err != nil {
-		http.Error(w, "unavailable", http.StatusBadGateway)
+		writeContactFailure(w, err)
 		return
 	}
 	if pre.ifMatch != "" && !etagMatches(pre.ifMatch, row.Version) {
@@ -184,7 +192,7 @@ func (h *Handler) serveDelete(w http.ResponseWriter, r *http.Request, p principa
 			http.Error(w, "precondition failed", http.StatusPreconditionFailed)
 			return
 		}
-		http.Error(w, "unavailable", http.StatusBadGateway)
+		writeContactFailure(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

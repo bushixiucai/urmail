@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/mail"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -51,6 +53,26 @@ func (c *imapConn) ListMessages(ctx context.Context, folder string, opts ListOpt
 	}
 	if err := c.selectFolder(ctx, folder); err != nil {
 		return ListResult{}, err
+	}
+
+	if opts.ArrivalsAfterUID != nil {
+		after := *opts.ArrivalsAfterUID
+		result := ListResult{UIDValidity: c.selectedUIDValidity}
+		if after == math.MaxUint32 {
+			return result, nil
+		}
+		uids, err := c.uidSearch(ctx, fmt.Sprintf("UNDELETED UID %d:4294967295", after+1))
+		if err != nil {
+			return result, err
+		}
+		slices.Sort(uids)
+		result.Total = len(uids)
+		if len(uids) == 0 {
+			return result, nil
+		}
+		uids = uids[:min(len(uids), opts.Limit)]
+		result.Messages, err = c.uidFetchSummaries(ctx, uids)
+		return result, err
 	}
 
 	// A client may have flagged a message for deletion without expunging it.
@@ -287,7 +309,7 @@ func (c *imapConn) GetMessage(ctx context.Context, folder string, uid uint32) (*
 		return nil, err
 	}
 	if len(summaries) == 0 {
-		return nil, fmt.Errorf("message not found")
+		return nil, ErrMessageNotFound
 	}
 	rawBody, err := c.uidFetchBody(ctx, uid)
 	if err != nil {
@@ -582,6 +604,30 @@ func (c *imapConn) selectFolder(ctx context.Context, folder string) error {
 		c.selectedUIDValidity = validity
 	}
 	return err
+}
+
+// SourceUIDExists checks a source identity without loading headers or content.
+func (c *imapConn) SourceUIDExists(ctx context.Context, folder string, uid, validity uint32) (bool, error) {
+	actual, err := c.FolderUIDValidity(ctx, folder)
+	if err != nil {
+		if strings.Contains(strings.ToUpper(err.Error()), "[NONEXISTENT]") {
+			return false, nil
+		}
+		return false, err
+	}
+	if actual != validity {
+		return false, nil
+	}
+	matches, err := c.uidSearch(ctx, "UID "+strconv.FormatUint(uint64(uid), 10))
+	if err != nil {
+		return false, err
+	}
+	for _, candidate := range matches {
+		if candidate == uid {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // FolderUIDValidity binds a mailbox generation for subsequent SELECT/FETCH calls.

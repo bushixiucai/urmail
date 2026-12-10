@@ -121,7 +121,7 @@ func newExtPluginRouter(h *ExtAssetsHandler) *gin.Engine {
 }
 
 func extGet(r *gin.Engine, target string, headers ...string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, target, nil)
 	for i := 0; i+1 < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
 	}
@@ -134,12 +134,11 @@ func basePluginInfo(id string) ExtPluginAssetInfo {
 	return ExtPluginAssetInfo{
 		ID: id, Version: "1.2.0", Digest: testExtDigest,
 		Enabled: true, Status: plugin.StatusRunning,
-		SignatureVerified: true, ESMAuthorized: true,
-		ESMAuthorizedPublisher: "studio", Publisher: "studio",
+		SignatureVerified: true,
 	}
 }
 
-func TestExtAssetsHandler_PluginESMAndSecurityChecks(t *testing.T) {
+func TestExtAssetsHandler_StaticPluginChecks(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	plugBytes, _, _, err := plugin.PackArchive(plugin.PackageArchive{
@@ -171,15 +170,12 @@ func TestExtAssetsHandler_PluginESMAndSecurityChecks(t *testing.T) {
 	}
 	st := &fakeExtAssetStore{
 		plugins: map[string]ExtPluginAssetInfo{
-			"my-plugin@1.2.0":          mk("my-plugin", nil),
-			"unauth-plugin@1.2.0":      mk("unauth-plugin", func(i *ExtPluginAssetInfo) { i.ESMAuthorized = false }),
-			"unsigned-plugin@1.2.0":    mk("unsigned-plugin", func(i *ExtPluginAssetInfo) { i.SignatureVerified = false }),
-			"disabled-plugin@1.2.0":    mk("disabled-plugin", func(i *ExtPluginAssetInfo) { i.Enabled = false; i.Status = plugin.StatusStopped }),
-			"revoked-plugin@1.2.0":     mk("revoked-plugin", func(i *ExtPluginAssetInfo) { i.PublisherRevoked = true }),
-			"drifted-plugin@1.2.0":     mk("drifted-plugin", func(i *ExtPluginAssetInfo) { i.Publisher = "other-studio" }),
-			"incompat-plugin@1.2.0":    mk("incompat-plugin", func(i *ExtPluginAssetInfo) { i.Status = plugin.StatusDisabledIncompatible }),
-			"newerver-plugin@1.2.0":    mk("newerver-plugin", func(i *ExtPluginAssetInfo) { i.Version = "1.3.0" }),
-			"nopublisher-plugin@1.2.0": mk("nopublisher-plugin", func(i *ExtPluginAssetInfo) { i.ESMAuthorizedPublisher = "" }),
+			"my-plugin@1.2.0":       mk("my-plugin", nil),
+			"unsigned-plugin@1.2.0": mk("unsigned-plugin", func(i *ExtPluginAssetInfo) { i.SignatureVerified = false }),
+			"disabled-plugin@1.2.0": mk("disabled-plugin", func(i *ExtPluginAssetInfo) { i.Enabled = false; i.Status = plugin.StatusStopped }),
+			"revoked-plugin@1.2.0":  mk("revoked-plugin", func(i *ExtPluginAssetInfo) { i.PublisherRevoked = true }),
+			"incompat-plugin@1.2.0": mk("incompat-plugin", func(i *ExtPluginAssetInfo) { i.Status = plugin.StatusDisabledIncompatible }),
+			"newerver-plugin@1.2.0": mk("newerver-plugin", func(i *ExtPluginAssetInfo) { i.Version = "1.3.0" }),
 		},
 		pkg: plugBytes,
 	}
@@ -188,12 +184,12 @@ func TestExtAssetsHandler_PluginESMAndSecurityChecks(t *testing.T) {
 	r := newExtPluginRouter(h)
 	base := func(id string) string { return "/_ext/plugins/" + id + "/1.2.0/" + testExtDigestTag }
 
-	// 1. Authorized ESM .mjs -> 200 with strict headers; immutable only on digest URLs.
-	w := extGet(r, base("my-plugin")+"/dist/index.mjs")
+	// Digest-addressed CSS is served with strict headers.
+	w := extGet(r, base("my-plugin")+"/dist/style.css")
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
 	}
-	if ct := w.Header().Get("Content-Type"); ct != "application/javascript; charset=utf-8" {
+	if ct := w.Header().Get("Content-Type"); ct != "text/css; charset=utf-8" {
 		t.Fatalf("unexpected Content-Type: %q", ct)
 	}
 	if cc := w.Header().Get("Cache-Control"); cc != "private, max-age=31536000, immutable" {
@@ -203,23 +199,20 @@ func TestExtAssetsHandler_PluginESMAndSecurityChecks(t *testing.T) {
 		t.Fatalf("unexpected X-Content-Type-Options: %q", nosniff)
 	}
 	// Conditional request revalidates to 304 (authorization is still evaluated first).
-	if w304 := extGet(r, base("my-plugin")+"/dist/index.mjs", "If-None-Match", w.Header().Get("ETag")); w304.Code != http.StatusNotModified {
+	if w304 := extGet(r, base("my-plugin")+"/dist/style.css", "If-None-Match", w.Header().Get("ETag")); w304.Code != http.StatusNotModified {
 		t.Fatalf("expected 304 on matching ETag, got %d", w304.Code)
 	}
 
 	denied := map[string]int{
-		"unauth-plugin":      http.StatusForbidden, // ESM not authorized
-		"unsigned-plugin":    http.StatusForbidden,
-		"disabled-plugin":    http.StatusForbidden,
-		"revoked-plugin":     http.StatusForbidden, // publisher revoked at runtime
-		"drifted-plugin":     http.StatusForbidden, // ShouldRevokeESMAuth: publisher changed since authorization
-		"incompat-plugin":    http.StatusForbidden,
-		"nopublisher-plugin": http.StatusForbidden, // authorization without a recorded publisher is not trusted
-		"newerver-plugin":    http.StatusNotFound,  // URL version is not the stored version
-		"ghost-plugin":       http.StatusNotFound,
+		"unsigned-plugin": http.StatusForbidden,
+		"disabled-plugin": http.StatusForbidden,
+		"revoked-plugin":  http.StatusForbidden, // publisher revoked at runtime
+		"incompat-plugin": http.StatusForbidden,
+		"newerver-plugin": http.StatusNotFound, // URL version is not the stored version
+		"ghost-plugin":    http.StatusNotFound,
 	}
 	for id, want := range denied {
-		w := extGet(r, base(id)+"/dist/index.mjs")
+		w := extGet(r, base(id)+"/dist/style.css")
 		if w.Code != want {
 			t.Errorf("%s: expected %d, got %d (%s)", id, want, w.Code, w.Body.String())
 		}
@@ -229,20 +222,19 @@ func TestExtAssetsHandler_PluginESMAndSecurityChecks(t *testing.T) {
 	}
 
 	// Digest handling: wrong digest -> 404, malformed digest -> 400, both no-store.
-	if w := extGet(r, "/_ext/plugins/my-plugin/1.2.0/0000000000000000/dist/index.mjs"); w.Code != http.StatusNotFound || w.Header().Get("Cache-Control") != "no-store" {
+	if w := extGet(r, "/_ext/plugins/my-plugin/1.2.0/0000000000000000/dist/style.css"); w.Code != http.StatusNotFound || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("expected no-store 404 for digest mismatch, got %d %q", w.Code, w.Header().Get("Cache-Control"))
 	}
-	if w := extGet(r, "/_ext/plugins/my-plugin/1.2.0/XYZ/dist/index.mjs"); w.Code != http.StatusBadRequest {
+	if w := extGet(r, "/_ext/plugins/my-plugin/1.2.0/XYZ/dist/style.css"); w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for malformed digest, got %d", w.Code)
 	}
 	// Uppercase digest is normalized.
-	if w := extGet(r, "/_ext/plugins/my-plugin/1.2.0/"+strings.ToUpper(testExtDigestTag)+"/dist/index.mjs"); w.Code != http.StatusOK {
+	if w := extGet(r, "/_ext/plugins/my-plugin/1.2.0/"+strings.ToUpper(testExtDigestTag)+"/dist/style.css"); w.Code != http.StatusOK {
 		t.Fatalf("expected 200 for uppercase digest tag, got %d", w.Code)
 	}
 
-	// CSS is not ESM: served without ESM authorization (but still digest/signature/enabled checked).
-	if w := extGet(r, base("unauth-plugin")+"/dist/style.css"); w.Code != http.StatusOK {
-		t.Fatalf("expected 200 for plugin css without esm authorization, got %d", w.Code)
+	if w := extGet(r, base("my-plugin")+"/dist/index.mjs"); w.Code != http.StatusForbidden {
+		t.Fatalf("executable plugin asset must be denied, got %d", w.Code)
 	}
 
 	// Path traversal -> 400.
@@ -254,20 +246,20 @@ func TestExtAssetsHandler_PluginESMAndSecurityChecks(t *testing.T) {
 		t.Fatalf("expected 403 for .html asset, got %d", w.Code)
 	}
 	// The pre-digest URL shape no longer exists.
-	if w := extGet(r, "/_ext/plugins/my-plugin/1.2.0/dist/index.mjs"); w.Code == http.StatusOK {
+	if w := extGet(r, "/_ext/plugins/my-plugin/1.2.0/dist/style.css"); w.Code == http.StatusOK {
 		t.Fatalf("legacy URL without digest must not be served, got %d", w.Code)
 	}
 }
 
 func TestExtAssetsHandler_RecoveryModeBlocksEverything(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	plugBytes := buildTestTarGz(t, map[string][]byte{"dist/index.mjs": []byte("export default 1;")})
+	plugBytes := buildTestTarGz(t, map[string][]byte{"dist/style.css": []byte(".test { color: red }")})
 	st := &fakeExtAssetStore{plugins: map[string]ExtPluginAssetInfo{"my-plugin@1.2.0": basePluginInfo("my-plugin")}, pkg: plugBytes}
 
 	h := &ExtAssetsHandler{Store: st, Recovery: staticRecoveryProvider(true)}
 	r := newExtPluginRouter(h)
 	for _, target := range []string{
-		"/_ext/plugins/my-plugin/1.2.0/" + testExtDigestTag + "/dist/index.mjs",
+		"/_ext/plugins/my-plugin/1.2.0/" + testExtDigestTag + "/dist/style.css",
 		"/_ext/themes/frost/3.0.0/" + testExtDigestTag + "/assets/theme.css",
 	} {
 		w := extGet(r, target)
@@ -277,7 +269,7 @@ func TestExtAssetsHandler_RecoveryModeBlocksEverything(t *testing.T) {
 	}
 
 	h.Recovery = staticRecoveryProvider(false)
-	if w := extGet(newExtPluginRouter(h), "/_ext/plugins/my-plugin/1.2.0/"+testExtDigestTag+"/dist/index.mjs"); w.Code != http.StatusOK {
+	if w := extGet(newExtPluginRouter(h), "/_ext/plugins/my-plugin/1.2.0/"+testExtDigestTag+"/dist/style.css"); w.Code != http.StatusOK {
 		t.Fatalf("expected 200 once recovery is off, got %d", w.Code)
 	}
 }
@@ -291,7 +283,7 @@ func themeExtManifest(uiContract int) theme.ThemeManifest {
 	}
 }
 
-func TestExtAssetsHandler_ThemeCSSAndESM(t *testing.T) {
+func TestExtAssetsHandler_ThemeStaticChecks(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	themeBytes := buildTestTarGz(t, map[string][]byte{
@@ -314,7 +306,6 @@ func TestExtAssetsHandler_ThemeCSSAndESM(t *testing.T) {
 		info := ExtThemeAssetInfo{
 			ID: "frost", Version: "3.0.0", Digest: testExtDigest,
 			Active: true, Status: theme.StatusRunning, SignatureVerified: true,
-			ESMRenderMode: "esm", Publisher: "studio", ESMAuthorizedPublisher: "studio",
 			Manifest: themeExtManifest(1), ManifestOK: true,
 		}
 		if mut != nil {
@@ -329,7 +320,7 @@ func TestExtAssetsHandler_ThemeCSSAndESM(t *testing.T) {
 	cssURL := "/_ext/themes/frost/3.0.0/" + testExtDigestTag + "/assets/theme.css"
 	esmURL := "/_ext/themes/frost/3.0.0/" + testExtDigestTag + "/dist/theme.mjs"
 
-	// 1. Active theme CSS allowed even when esm_authorized = false.
+	// Active theme CSS is deliverable.
 	wCSS := extGet(r, cssURL)
 	if wCSS.Code != http.StatusOK {
 		t.Fatalf("expected 200 for theme CSS, got %d body=%s", wCSS.Code, wCSS.Body.String())
@@ -338,41 +329,24 @@ func TestExtAssetsHandler_ThemeCSSAndESM(t *testing.T) {
 		t.Fatalf("unexpected CSS Content-Type: %q", ct)
 	}
 
-	// 2. Theme .mjs blocked when esm_authorized = false.
 	if w := extGet(r, esmURL); w.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for theme ESM without esm_authorized, got %d", w.Code)
-	}
-
-	// 3. Theme .mjs allowed once esm_authorized = true.
-	st.themes["frost@3.0.0"] = mk(func(i *ExtThemeAssetInfo) { i.ESMAuthorized = true })
-	wESMOK := extGet(r, esmURL)
-	if wESMOK.Code != http.StatusOK {
-		t.Fatalf("expected 200 for authorized theme ESM, got %d body=%s", wESMOK.Code, wESMOK.Body.String())
-	}
-	if ct := wESMOK.Header().Get("Content-Type"); ct != "application/javascript; charset=utf-8" {
-		t.Fatalf("unexpected JS Content-Type: %q", ct)
+		t.Fatalf("executable theme asset must be denied, got %d", w.Code)
 	}
 
 	cases := map[string]func(*ExtThemeAssetInfo){
-		"unassigned (inactive)": func(i *ExtThemeAssetInfo) { i.ESMAuthorized = true; i.Active = false },
-		"disabled_incompatible": func(i *ExtThemeAssetInfo) { i.ESMAuthorized = true; i.Status = theme.StatusDisabledIncompatible },
-		"disabled_corrupt":      func(i *ExtThemeAssetInfo) { i.ESMAuthorized = true; i.Status = theme.StatusDisabledCorrupt },
+		"unassigned (inactive)": func(i *ExtThemeAssetInfo) { i.Active = false },
+		"disabled_incompatible": func(i *ExtThemeAssetInfo) { i.Status = theme.StatusDisabledIncompatible },
+		"disabled_corrupt":      func(i *ExtThemeAssetInfo) { i.Status = theme.StatusDisabledCorrupt },
 		"newer ui_contract": func(i *ExtThemeAssetInfo) {
-			i.ESMAuthorized = true
 			i.Manifest = themeExtManifest(contracts.CurrentUIContract + 1)
 		},
-		"undecodable manifest": func(i *ExtThemeAssetInfo) { i.ESMAuthorized = true; i.ManifestOK = false },
-		"publisher revoked":    func(i *ExtThemeAssetInfo) { i.ESMAuthorized = true; i.PublisherRevoked = true },
-		"publisher drift":      func(i *ExtThemeAssetInfo) { i.ESMAuthorized = true; i.Publisher = "someone-else" },
-		"unsigned":             func(i *ExtThemeAssetInfo) { i.ESMAuthorized = true; i.SignatureVerified = false },
+		"undecodable manifest": func(i *ExtThemeAssetInfo) { i.ManifestOK = false },
+		"publisher revoked":    func(i *ExtThemeAssetInfo) { i.PublisherRevoked = true },
+		"unsigned":             func(i *ExtThemeAssetInfo) { i.SignatureVerified = false },
 	}
 	for name, mut := range cases {
 		st.themes["frost@3.0.0"] = mk(mut)
 		targets := []string{cssURL, esmURL}
-		if name == "publisher drift" {
-			// Drift only invalidates the ESM authorization; plain CSS stays deliverable.
-			targets = []string{esmURL}
-		}
 		for _, target := range targets {
 			w := extGet(r, target)
 			if w.Code != http.StatusForbidden {
@@ -385,7 +359,7 @@ func TestExtAssetsHandler_ThemeCSSAndESM(t *testing.T) {
 	}
 
 	// Digest mismatch is a 404 even for an otherwise valid request.
-	st.themes["frost@3.0.0"] = mk(func(i *ExtThemeAssetInfo) { i.ESMAuthorized = true })
+	st.themes["frost@3.0.0"] = mk(nil)
 	if w := extGet(r, "/_ext/themes/frost/3.0.0/ffffffffffffffff/assets/theme.css"); w.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for digest mismatch, got %d", w.Code)
 	}
@@ -422,7 +396,5 @@ func TestExtDigestTag(t *testing.T) {
 	if got := extDigestTag("not-a-digest", nil); got != "" {
 		t.Fatalf("no digest and no bytes must yield empty tag, got %q", got)
 	}
-	if !esmAuthStillValid(true, "a", "A", "esm") || esmAuthStillValid(true, "a", "b", "esm") || esmAuthStillValid(false, "a", "a", "esm") || esmAuthStillValid(true, "", "a", "esm") {
-		t.Fatal("esmAuthStillValid mismatch")
-	}
+
 }

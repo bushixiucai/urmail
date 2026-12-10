@@ -270,17 +270,15 @@ func (m *HostManager) criticalFailClosedStages(pluginID string) []string {
 	}
 	seen := make(map[string]struct{})
 	var stages []string
-	for _, list := range [][]ApprovedHookSpec{rt.spec.ApprovedHooks, rt.spec.ApprovedBackendHooks} {
-		for _, h := range list {
-			if h.Stage == "" || !h.Enabled || !h.Approved || !isFailClosed(h) {
-				continue
-			}
-			if _, dup := seen[h.Stage]; dup {
-				continue
-			}
-			seen[h.Stage] = struct{}{}
-			stages = append(stages, h.Stage)
+	for _, h := range rt.spec.ApprovedHooks {
+		if h.Stage == "" || !h.Enabled || !h.Approved || !isFailClosed(h) {
+			continue
 		}
+		if _, dup := seen[h.Stage]; dup {
+			continue
+		}
+		seen[h.Stage] = struct{}{}
+		stages = append(stages, h.Stage)
 	}
 	return stages
 }

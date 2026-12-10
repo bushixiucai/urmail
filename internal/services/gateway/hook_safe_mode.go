@@ -126,7 +126,7 @@ type pgPluginHookSafeModeStore struct {
 
 func (s *pgPluginHookSafeModeStore) CriticalStagesByPublisher(ctx context.Context, publisher string) (map[string][]string, error) {
 	if s == nil || s.pool == nil {
-		return nil, nil
+		return map[string][]string{}, nil
 	}
 	return criticalFailClosedStagesFor(ctx, s.pool, true, publisher)
 }

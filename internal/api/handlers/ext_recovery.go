@@ -168,20 +168,6 @@ func isValidExtDigestTag(s string) bool {
 	return len(s) == 16 && isLowerHex(s)
 }
 
-// esmAuthStillValid applies ShouldRevokeESMAuth at delivery time: an ESM
-// authorization is only honoured while the publisher it was granted to is
-// still the package publisher, so a publisher change can never silently keep
-// executing under the previous approval.
-func esmAuthStillValid(authorized bool, authorizedPublisher, currentPublisher, renderMode string) bool {
-	if !authorized {
-		return false
-	}
-	if strings.TrimSpace(authorizedPublisher) == "" {
-		return false
-	}
-	return !ShouldRevokeESMAuth(authorizedPublisher, currentPublisher, "esm", renderMode)
-}
-
 // extPublisherRevokedSQL returns a boolean SQL expression that is true when
 // the publisher in column col has been revoked, or is neither the official
 // publisher nor an active trusted publisher any more.

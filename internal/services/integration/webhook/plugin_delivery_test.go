@@ -78,12 +78,15 @@ func (s *memPluginDeliveryStore) GetPluginDelivery(_ context.Context, deliveryID
 	return d, nil
 }
 
-func (s *memPluginDeliveryStore) ListDuePluginDeliveries(_ context.Context, now time.Time, limit int) ([]PluginDelivery, error) {
+func (s *memPluginDeliveryStore) ClaimDuePluginDeliveries(_ context.Context, now, leaseUntil time.Time, limit int) ([]PluginDelivery, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []PluginDelivery
 	for _, d := range s.deliveries {
-		if d.Status == PluginDeliveryStatusPending && d.NextRetryAt != nil && !d.NextRetryAt.After(now) {
+		if d.Status == PluginDeliveryStatusPending && d.NextRetryAt != nil && !d.NextRetryAt.After(now) && (d.LeaseUntil == nil || !d.LeaseUntil.After(now)) {
+			d.Attempt++
+			d.LeaseUntil = &leaseUntil
+			s.deliveries[d.ID] = d
 			out = append(out, d)
 			if len(out) >= limit {
 				break
@@ -93,7 +96,7 @@ func (s *memPluginDeliveryStore) ListDuePluginDeliveries(_ context.Context, now 
 	return out, nil
 }
 
-func (s *memPluginDeliveryStore) MarkPluginDeliverySucceeded(_ context.Context, deliveryID int64, _ string, httpStatus int, deliveredAt time.Time) error {
+func (s *memPluginDeliveryStore) MarkPluginDeliverySucceeded(_ context.Context, deliveryID int64, _ string, _, httpStatus int, deliveredAt time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d, ok := s.deliveries[deliveryID]
@@ -119,6 +122,7 @@ func (s *memPluginDeliveryStore) MarkPluginDeliveryFailed(_ context.Context, del
 	d.HTTPStatus = httpStatus
 	d.Error = &errMsg
 	d.FirstFailedAt = &firstFailedAt
+	d.LeaseUntil = nil
 	d.NextRetryAt = nextRetryAt
 	if deadLetter {
 		d.Status = PluginDeliveryStatusDeadLetter

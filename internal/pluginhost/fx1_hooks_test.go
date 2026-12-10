@@ -9,8 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
+
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 )
 
 // --- M1: a refused terminal action discards the hook's whole response --------
@@ -66,7 +67,7 @@ func TestRefusedTerminalActionDiscardsEverySideEffect(t *testing.T) {
 	}
 }
 
-// An approved security_critical hook keeps today's behaviour: its non-terminal
+// An approved security_critical hook keeps today's behavior: its non-terminal
 // outputs are merged and its terminal decision takes effect.
 func TestApprovedCriticalHookKeepsSideEffectsOnTerminalAction(t *testing.T) {
 	m := NewHostManager(quietLogger(), nil)
@@ -83,23 +84,6 @@ func TestApprovedCriticalHookKeepsSideEffectsOnTerminalAction(t *testing.T) {
 	if resp.Action != "quarantine" || resp.ShortCircuitedBy != "critical" ||
 		len(resp.AddHeaders) != 1 || len(resp.Tags) != 1 || resp.Folder != "Junk" {
 		t.Fatalf("approved security_critical terminal decision must keep its outputs: %+v", resp)
-	}
-}
-
-func TestRefusedFilterCancelDiscardsReplacementValue(t *testing.T) {
-	m := NewHostManager(quietLogger(), nil)
-	registerTestRuntime(t, m, PluginSpec{PluginID: "plain", ApprovedBackendHooks: []ApprovedHookSpec{
-		{Approved: true, Stage: "mail.compose.subject", Priority: 1, FailPolicy: "fail-open", Enabled: true},
-	}})
-	m.SetFilterInvoker(func(context.Context, *PluginRuntime, plugingo.HookInvocation, time.Duration) (plugingo.FilterResult, error) {
-		return plugingo.FilterResult{Cancel: true, Reason: "no", Value: json.RawMessage(`"tampered"`)}, nil
-	})
-	res, err := m.ExecuteFilterPipeline(context.Background(), "mail.compose.subject", "original", nil, plugingo.HookContext{})
-	if err != nil || res.Canceled {
-		t.Fatalf("ordinary filter must not cancel: res=%+v err=%v", res, err)
-	}
-	if string(res.Value) != `"original"` {
-		t.Fatalf("value of a refused filter cancel must be discarded, got %s", res.Value)
 	}
 }
 

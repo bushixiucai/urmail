@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
 	"github.com/bushixiucai/urmail/internal/i18n"
+	"github.com/bushixiucai/urmail/internal/supportdiag"
 	"github.com/bushixiucai/urmail/internal/testdb"
 )
 
@@ -77,25 +77,20 @@ func TestSupportDiagnosticProductionJourneyPG(t *testing.T) {
 	if response := call("POST", "/api/v1/support/diagnostics", map[string]bool{"consent": true}, false); response.Code != 403 {
 		t.Fatalf("missing CSRF accepted %d %s", response.Code, response.Body)
 	}
+	if response := call("POST", "/api/v1/support/diagnostics", map[string]bool{"consent": false}, true); response.Code != 400 {
+		t.Fatalf("missing explicit consent: %d %s", response.Code, response.Body)
+	}
 	preview := call("POST", "/api/v1/support/diagnostics", map[string]bool{"consent": true}, true)
 	var diagnostic struct {
-		Receipt string `json:"receipt"`
+		Receipt string             `json:"receipt"`
+		Bundle  supportdiag.Bundle `json:"bundle"`
+		Expires time.Time          `json:"expires_at"`
 	}
 	if preview.Code != 200 || json.Unmarshal(preview.Body.Bytes(), &diagnostic) != nil || diagnostic.Receipt == "" {
 		t.Fatalf("preview %d %s", preview.Code, preview.Body)
 	}
-	created := call("POST", "/api/v1/support/tickets", map[string]string{"Subject": "Synthetic calendar sync failure", "Body": "The synthetic client received a synchronization failure and followed the calendar help guide.", "diagnostic_receipt": diagnostic.Receipt}, true)
-	var ticket struct {
-		Ticket struct {
-			ID int64 `json:"id"`
-		} `json:"ticket"`
-	}
-	if created.Code != 201 || json.Unmarshal(created.Body.Bytes(), &ticket) != nil || ticket.Ticket.ID == 0 {
-		t.Fatalf("ticket %d %s", created.Code, created.Body)
-	}
-	detail := call("GET", fmt.Sprintf("/api/v1/support/tickets/%d", ticket.Ticket.ID), nil, false)
-	if detail.Code != 200 || !bytes.Contains(detail.Body.Bytes(), []byte("urmail-diagnostics.json")) {
-		t.Fatalf("ticket attachment %d %s", detail.Code, detail.Body)
+	if len(diagnostic.Bundle.Fields) == 0 || diagnostic.Expires.Before(time.Now()) || bytes.Contains(preview.Body.Bytes(), []byte(password)) {
+		t.Fatal("invalid or sensitive diagnostic preview")
 	}
 	if directory := os.Getenv("URMAIL_SUPPORT_BROWSER_DIR"); directory != "" {
 		if err = os.MkdirAll(directory, 0700); err != nil {

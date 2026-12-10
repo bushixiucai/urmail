@@ -1,3 +1,9 @@
+import {
+  allSourcesInbox,
+  sourceFolderKey,
+  type SourceAccount,
+} from "../mail-sources";
+import { SourceAccountFolders } from "./mail-source-view";
 import { useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -43,7 +49,6 @@ import {
 } from "./webmail-folder-context-menu";
 import { isHiddenInternalFolder, sameMailbox } from "../lib/folder-names";
 import { MAILBOX_DRAG_TYPE } from "./webmail-message-list";
-import { Region } from "@urmail/ui";
 
 function CollapsedTooltip({
   enabled,
@@ -105,7 +110,7 @@ interface WebmailNavigationRailProps {
     patch: { name?: string; color_idx?: number },
   ) => Promise<void> | void;
   onDeleteLabel?: (id: number) => Promise<void> | void;
-  extMailAccountsStyle?: string;
+  sourceAccounts?: SourceAccount[];
 }
 
 const SYSTEM: Array<{
@@ -192,7 +197,7 @@ export function WebmailNavigationRail({
   onCreateLabel,
   onUpdateLabel,
   onDeleteLabel,
-  extMailAccountsStyle,
+  sourceAccounts = [],
 }: WebmailNavigationRailProps) {
   const { t } = useTranslation();
   const [labelFormOpen, setLabelFormOpen] = useState(false);
@@ -427,16 +432,6 @@ export function WebmailNavigationRail({
 
         <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-3 w-full">
           <nav className="mt-4 space-y-0.5 w-full">
-            <Region
-              name="workspace.mail.top.nav"
-              layout="vertical"
-              maxItemsPerNamespace={1}
-              context={{
-                activeFolder,
-                isCollapsed,
-                onSelectFolder,
-              }}
-            />
             {resolved.map((item) => {
               const folder = item.folder;
               if (!folder) return null;
@@ -863,16 +858,29 @@ export function WebmailNavigationRail({
               </div>
             )}
 
-          <Region
-            name="workspace.mail.accounts.nav"
-            layout="vertical"
-            context={{
-              activeFolder,
-              isCollapsed,
-              layoutStyle: extMailAccountsStyle,
-              onSelectFolder,
-            }}
-          />
+          {sourceAccounts.length > 0 && (
+            <section
+              className="my-2"
+              aria-label={t("workspace.mail_sources.accounts")}
+            >
+              <button
+                className="w-full truncate px-2 py-1 text-left text-sm font-medium"
+                title={t("workspace.mail_sources.unified")}
+                onClick={() => onSelectFolder(allSourcesInbox)}
+              >
+                {t("workspace.mail_sources.unified")}
+              </button>
+              {!isCollapsed &&
+                sourceAccounts.map((account) => (
+                  <SourceAccountFolders
+                    key={sourceFolderKey(account, "")}
+                    account={account}
+                    selected={activeFolder}
+                    onSelect={onSelectFolder}
+                  />
+                ))}
+            </section>
+          )}
         </div>
 
         {showQuota && !isCollapsed && (

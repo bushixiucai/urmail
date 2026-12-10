@@ -26,32 +26,25 @@ import (
 // (GetExtPluginPackage) after the URL digest matched and the request passed every
 // authorization check.
 type ExtPluginAssetInfo struct {
-	ID                     string
-	Version                string
-	Digest                 string // stored package digest ("sha256:<hex>"); derived from the bytes when absent
-	Enabled                bool
-	Status                 string
-	SignatureVerified      bool
-	ESMAuthorized          bool
-	ESMAuthorizedPublisher string
-	Publisher              string
-	PublisherRevoked       bool
+	ID                string
+	Version           string
+	Digest            string // stored package digest ("sha256:<hex>"); derived from the bytes when absent
+	Enabled           bool
+	Status            string
+	SignatureVerified bool
+	PublisherRevoked  bool
 }
 
 // ExtThemeAssetInfo holds the metadata needed to authorize /_ext/themes/* requests
 // (no package bytes, see ExtPluginAssetInfo).
 type ExtThemeAssetInfo struct {
-	ID                     string
-	Version                string
-	Digest                 string // stored package digest ("sha256:<hex>")
-	Active                 bool
-	Status                 string
-	SignatureVerified      bool
-	ESMAuthorized          bool
-	ESMAuthorizedPublisher string
-	ESMRenderMode          string
-	Publisher              string
-	PublisherRevoked       bool
+	ID                string
+	Version           string
+	Digest            string // stored package digest ("sha256:<hex>")
+	Active            bool
+	Status            string
+	SignatureVerified bool
+	PublisherRevoked  bool
 	// Manifest is the stored manifest of the requested package version; it is
 	// used to re-evaluate core compatibility at delivery time. ManifestOK is
 	// false when it could not be decoded (the theme is then not delivered).
@@ -72,9 +65,9 @@ type ExtAssetStore interface {
 	GetExtThemePackage(ctx context.Context, themeID, version, digest string) ([]byte, error)
 }
 
-// ExtAssetsHandler serves ESM/CSS assets under /_ext/plugins/<id>/<version>/<digest>/* and
+// ExtAssetsHandler serves static assets under /_ext/plugins/<id>/<version>/<digest>/* and
 // /_ext/themes/<id>/<version>/<digest>/*. The digest segment is validated against the
-// stored package; every request re-checks enablement, signature, ESM authorization,
+// stored package; every request re-checks enablement, signature,
 // publisher trust and recovery mode, so revocation takes effect immediately even though
 // the (digest-addressed) bytes themselves are immutable.
 type ExtAssetsHandler struct {
@@ -120,7 +113,6 @@ func extError(c *gin.Context, status int, code string) {
 type extRequest struct {
 	id, version, digest, relPath string
 	contentType                  string
-	isESM                        bool
 }
 
 func parseExtRequest(c *gin.Context, idParam string, idPattern interface{ MatchString(string) bool }, invalidIDCode string) (extRequest, bool) {
@@ -147,7 +139,7 @@ func parseExtRequest(c *gin.Context, idParam string, idPattern interface{ MatchS
 	}
 	r.relPath = relPath
 	var mimeOK bool
-	r.contentType, r.isESM, mimeOK = strictExtAssetMIME(relPath)
+	r.contentType, mimeOK = strictExtAssetMIME(relPath)
 	if !mimeOK {
 		extError(c, http.StatusForbidden, "UNSUPPORTED_EXT_ASSET")
 		return r, false
@@ -257,11 +249,6 @@ func (h *ExtAssetsHandler) GetPluginAsset(c *gin.Context) {
 		extError(c, http.StatusForbidden, "EXT_PUBLISHER_REVOKED")
 		return
 	}
-	if req.isESM && !esmAuthStillValid(info.ESMAuthorized, info.ESMAuthorizedPublisher, info.Publisher, "esm") {
-		extError(c, http.StatusForbidden, "EXT_ESM_NOT_AUTHORIZED")
-		return
-	}
-
 	files, ok := h.packageFiles(c, extPkgKey{kind: "plugin", id: req.id, version: req.version, digest: req.digest},
 		func() ([]byte, error) { return st.GetExtPluginPackage(ctx, req.id, req.version, info.Digest) },
 		buildPluginExtFiles)
@@ -327,11 +314,6 @@ func (h *ExtAssetsHandler) GetThemeAsset(c *gin.Context) {
 		extError(c, http.StatusForbidden, "EXT_PUBLISHER_REVOKED")
 		return
 	}
-	if req.isESM && !esmAuthStillValid(info.ESMAuthorized, info.ESMAuthorizedPublisher, info.Publisher, "esm") {
-		extError(c, http.StatusForbidden, "EXT_ESM_NOT_AUTHORIZED")
-		return
-	}
-
 	files, ok := h.packageFiles(c, extPkgKey{kind: "theme", id: req.id, version: req.version, digest: req.digest},
 		func() ([]byte, error) { return st.GetExtThemePackage(ctx, req.id, req.version, info.Digest) },
 		buildThemeExtFiles)
@@ -380,6 +362,7 @@ func serveImmutableExtAsset(c *gin.Context, contentType string, data []byte) {
 	c.Header("ETag", etag)
 	c.Header("Cache-Control", "private, max-age=31536000, immutable")
 	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
 	c.Header("Cross-Origin-Resource-Policy", "same-origin")
 	if match := strings.TrimSpace(c.GetHeader("If-None-Match")); match == etag {
 		c.Status(http.StatusNotModified)
@@ -415,14 +398,22 @@ func sanitizeExtAssetPath(raw string) (string, bool) {
 	return cleaned, true
 }
 
-func strictExtAssetMIME(relPath string) (contentType string, isESM bool, ok bool) {
+func strictExtAssetMIME(relPath string) (string, bool) {
 	switch strings.ToLower(path.Ext(relPath)) {
-	case ".mjs", ".js":
-		return "application/javascript; charset=utf-8", true, true
 	case ".css":
-		return "text/css; charset=utf-8", false, true
+		return "text/css; charset=utf-8", true
+	case ".png":
+		return "image/png", true
+	case ".webp":
+		return "image/webp", true
+	case ".jpg", ".jpeg":
+		return "image/jpeg", true
+	case ".svg":
+		return "image/svg+xml", true
+	case ".woff2":
+		return "font/woff2", true
 	default:
-		return "", false, false
+		return "", false
 	}
 }
 
@@ -452,9 +443,6 @@ func (s *pgExtAssetStore) GetExtPluginAsset(ctx context.Context, pluginID, versi
 		        `+extPackageDigestSQL("pkg")+`,
 		        p.enabled,
 		        COALESCE(p.status, ''),
-		        COALESCE(p.esm_authorized, false),
-		        COALESCE(p.esm_authorized_publisher, ''),
-		        COALESCE(p.publisher, ''),
 		        `+extPublisherRevokedSQL("COALESCE(p.publisher, '')")+` AS publisher_revoked,
 		        COALESCE(pkg.signature, '')
 		   FROM integration.plugins p
@@ -463,8 +451,7 @@ func (s *pgExtAssetStore) GetExtPluginAsset(ctx context.Context, pluginID, versi
 		    AND pkg.version = $2
 		  WHERE p.id = $1`,
 		pluginID, version,
-	).Scan(&info.ID, &info.Version, &info.Digest, &info.Enabled, &info.Status, &info.ESMAuthorized,
-		&info.ESMAuthorizedPublisher, &info.Publisher, &info.PublisherRevoked, &sig)
+	).Scan(&info.ID, &info.Version, &info.Digest, &info.Enabled, &info.Status, &info.PublisherRevoked, &sig)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ExtPluginAssetInfo{}, plugin.ErrPluginNotFound
 	}
@@ -508,10 +495,6 @@ func (s *pgExtAssetStore) GetExtThemeAsset(ctx context.Context, themeID, version
 		        t.active_version,
 		        `+extPackageDigestSQL("pkg")+`,
 		        COALESCE(t.status, ''),
-		        COALESCE(t.esm_authorized, false),
-		        COALESCE(t.esm_authorized_publisher, ''),
-		        COALESCE(t.esm_render_mode, 'none'),
-		        COALESCE(t.publisher, ''),
 		        `+extPublisherRevokedSQL("COALESCE(t.publisher, '')")+` AS publisher_revoked,
 		        COALESCE(pkg.signature, ''),
 		        COALESCE(pkg.signature_verified, false),
@@ -520,6 +503,7 @@ func (s *pgExtAssetStore) GetExtThemeAsset(ctx context.Context, themeID, version
 		            SELECT 1 FROM integration.appearance_settings a
 		             WHERE a.theme_id = t.id
 		                OR (a.user_choice_enabled AND t.id = ANY(a.user_choice_theme_ids))
+			                OR (pkg.manifest->>'class' = 'supplement' AND t.id = ANY(a.user_choice_theme_ids))
 		        ) AS is_active
 		   FROM integration.themes t
 		   JOIN integration.theme_packages pkg
@@ -527,8 +511,7 @@ func (s *pgExtAssetStore) GetExtThemeAsset(ctx context.Context, themeID, version
 		    AND pkg.version = $2
 		  WHERE t.id = $1`,
 		themeID, version,
-	).Scan(&info.ID, &info.Version, &info.Digest, &info.Status, &info.ESMAuthorized, &info.ESMAuthorizedPublisher,
-		&info.ESMRenderMode, &info.Publisher, &info.PublisherRevoked, &sig, &signatureVerified, &manifestBytes,
+	).Scan(&info.ID, &info.Version, &info.Digest, &info.Status, &info.PublisherRevoked, &sig, &signatureVerified, &manifestBytes,
 		&info.Active)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ExtThemeAssetInfo{}, theme.ErrThemeNotFound

@@ -11,6 +11,44 @@ import (
 )
 
 type Querier interface {
+	AIChangeMessage(ctx context.Context, arg AIChangeMessageParams) (WorkspaceAiSummaryMessages, error)
+	AIClaimNativeChecks(ctx context.Context, arg AIClaimNativeChecksParams) ([]AIClaimNativeChecksRow, error)
+	// sqllint:ignore-tenant
+	AIClearDefault(ctx context.Context, taskType string) error
+	AIDailyUsage(ctx context.Context, arg AIDailyUsageParams) ([]WorkspaceAiDailyUsage, error)
+	AIDeleteImportedRisk(ctx context.Context, arg AIDeleteImportedRiskParams) error
+	AIDeleteMessageResults(ctx context.Context, arg AIDeleteMessageResultsParams) error
+	AIDeleteSummary(ctx context.Context, arg AIDeleteSummaryParams) (int64, error)
+	AIDispatch(ctx context.Context, arg AIDispatchParams) (int64, error)
+	AIDueForRecovery(ctx context.Context) ([]AIDueForRecoveryRow, error)
+	AIEffectiveBudget(ctx context.Context, arg AIEffectiveBudgetParams) (AIEffectiveBudgetRow, error)
+	AIEnsureMessage(ctx context.Context, arg AIEnsureMessageParams) error
+	AIEnsureUsage(ctx context.Context, arg AIEnsureUsageParams) error
+	AIFinishOperation(ctx context.Context, arg AIFinishOperationParams) (int64, error)
+	AIGetConsent(ctx context.Context, arg AIGetConsentParams) (bool, error)
+	// sqllint:ignore-tenant
+	// The platform manages the default provider per task type for all mailboxes.
+	AIGetDefault(ctx context.Context, taskType string) (string, error)
+	AIGetMessage(ctx context.Context, arg AIGetMessageParams) (WorkspaceAiSummaryMessages, error)
+	AIGetOperation(ctx context.Context, arg AIGetOperationParams) (WorkspaceAiOperations, error)
+	AIGetResult(ctx context.Context, arg AIGetResultParams) ([]byte, error)
+	AIHoldUsage(ctx context.Context, arg AIHoldUsageParams) (pgtype.Date, error)
+	AIImportLegacyBudget(ctx context.Context, arg AIImportLegacyBudgetParams) error
+	AIImportedRisk(ctx context.Context, arg AIImportedRiskParams) (AIImportedRiskRow, error)
+	AIInsertOperation(ctx context.Context, arg AIInsertOperationParams) (WorkspaceAiOperations, error)
+	AILatestRisk(ctx context.Context, arg AILatestRiskParams) (AILatestRiskRow, error)
+	AIListAudit(ctx context.Context, arg AIListAuditParams) ([]AIListAuditRow, error)
+	AIListSummaries(ctx context.Context, arg AIListSummariesParams) ([]AIListSummariesRow, error)
+	AILockMailbox(ctx context.Context, arg AILockMailboxParams) error
+	// sqllint:ignore-tenant
+	// The platform upgrade imports each pre-existing site's limits once.
+	AIPendingBudgetImports(ctx context.Context) ([]AIPendingBudgetImportsRow, error)
+	AISetBudget(ctx context.Context, arg AISetBudgetParams) error
+	AISetConsent(ctx context.Context, arg AISetConsentParams) error
+	// sqllint:ignore-tenant
+	AISetDefault(ctx context.Context, arg AISetDefaultParams) error
+	AISettleUsage(ctx context.Context, arg AISettleUsageParams) (int64, error)
+	AIStoreResult(ctx context.Context, arg AIStoreResultParams) error
 	AbandonDNSPlan(ctx context.Context, arg AbandonDNSPlanParams) error
 	AddSupportAttachment(ctx context.Context, arg AddSupportAttachmentParams) (AddSupportAttachmentRow, error)
 	AddSupportMessage(ctx context.Context, arg AddSupportMessageParams) (TicketMessages, error)
@@ -751,6 +789,21 @@ type Querier interface {
 	// sqllint:ignore-tenant
 	UpsertTenantSetting(ctx context.Context, arg UpsertTenantSettingParams) (Settings, error)
 	VerifyDomainChallenge(ctx context.Context, arg VerifyDomainChallengeParams) (VerifyDomainChallengeRow, error)
+	WorkspaceCreateNotification(ctx context.Context, arg WorkspaceCreateNotificationParams) (int64, error)
+	WorkspaceListNotifications(ctx context.Context, arg WorkspaceListNotificationsParams) ([]WorkspaceListNotificationsRow, error)
+	WorkspaceMarkNotificationRead(ctx context.Context, arg WorkspaceMarkNotificationReadParams) (int64, error)
+	WorkspaceNotificationPreferences(ctx context.Context, arg WorkspaceNotificationPreferencesParams) ([]WorkspaceNotificationPreferencesRow, error)
+	// sqllint:ignore-tenant
+	// Notification type definitions are platform-wide. Member preference rows are scoped separately.
+	WorkspaceNotificationSourceIDs(ctx context.Context) ([]string, error)
+	// sqllint:ignore-tenant
+	WorkspaceRegisterNotificationType(ctx context.Context, arg WorkspaceRegisterNotificationTypeParams) error
+	WorkspaceSearchCalendar(ctx context.Context, arg WorkspaceSearchCalendarParams) ([]WorkspaceSearchCalendarRow, error)
+	WorkspaceSearchCollaboration(ctx context.Context, arg WorkspaceSearchCollaborationParams) ([]WorkspaceSearchCollaborationRow, error)
+	WorkspaceSearchContacts(ctx context.Context, arg WorkspaceSearchContactsParams) ([]WorkspaceSearchContactsRow, error)
+	// sqllint:ignore-tenant
+	WorkspaceSetNotificationPolicy(ctx context.Context, arg WorkspaceSetNotificationPolicyParams) (int64, error)
+	WorkspaceSetNotificationPreference(ctx context.Context, arg WorkspaceSetNotificationPreferenceParams) (int64, error)
 }
 
 var _ Querier = (*Queries)(nil)

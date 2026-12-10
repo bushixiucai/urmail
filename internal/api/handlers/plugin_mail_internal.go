@@ -24,7 +24,6 @@ import (
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/imageproxy"
 	"github.com/bushixiucai/urmail/internal/store"
-	storepg "github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -1230,10 +1229,10 @@ func (h *PluginMailInternalHandler) CreateAppPassword(c *gin.Context) {
 		return
 	}
 
-	var createdPW storepg.PlatformCreateMailboxAppPasswordRow
+	var createdPW store.PlatformCreateMailboxAppPasswordRow
 	if err := runMailboxPlatformTx(ctx, h.PlatformPool, func(ptx pgx.Tx) error {
 		var txErr error
-		createdPW, txErr = storepg.NewCompat(ptx).PlatformCreateMailboxAppPassword(ctx, storepg.PlatformCreateMailboxAppPasswordParams{
+		createdPW, txErr = store.NewCompat(ptx).PlatformCreateMailboxAppPassword(ctx, store.PlatformCreateMailboxAppPasswordParams{
 			TenantID:     1,
 			MailboxID:    mbID,
 			Name:         "plugin-" + pluginID,

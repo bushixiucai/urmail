@@ -47,9 +47,9 @@ const themeSelectColumns = `id,
 		checked_core_version,
 		was_active_before_incompat,
 		config_encrypted,
-		COALESCE(esm_authorized, false),
-		COALESCE(esm_authorized_publisher, ''),
-		COALESCE(esm_render_mode, 'none'),
+
+
+
 		installed_at,
 		updated_at`
 
@@ -74,9 +74,7 @@ func scanThemeRecord(row rowScanner) (ThemeRecord, error) {
 		&rec.CheckedCoreVersion,
 		&rec.WasActiveBeforeIncompat,
 		&rec.ConfigEncrypted,
-		&rec.ESMAuthorized,
-		&rec.ESMAuthorizedPublisher,
-		&rec.ESMRenderMode,
+
 		&rec.InstalledAt,
 		&rec.UpdatedAt,
 	); err != nil {
@@ -110,13 +108,6 @@ func (s *PGStore) checkPool() error {
 		return ErrNilStore
 	}
 	return nil
-}
-
-func computeThemeESMRenderMode(manifest ThemeManifest) string {
-	if manifest.Frontend != nil && strings.TrimSpace(manifest.Frontend.Entry) != "" {
-		return "esm"
-	}
-	return "none"
 }
 
 // EnsureBuiltinTheme upserts the built-in theme record into integration.themes.
@@ -207,11 +198,11 @@ func (s *PGStore) SaveThemePackage(ctx context.Context, pkg ThemePackageRecord, 
 	if installSource == "" {
 		installSource = "unknown"
 	}
-	esmRenderMode := computeThemeESMRenderMode(pkg.Manifest)
+
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO integration.themes
-		 (id, active_version, publisher, manifest, is_builtin, auto_update, install_source, status, incompatible_reason, checked_core_version, was_active_before_incompat, esm_authorized, esm_authorized_publisher, esm_render_mode, installed_at, updated_at)
-		 VALUES ($1, $2, $3, $4, false, $5, $6, 'stopped', NULL, $7, false, false, '', $8, $9, $9)
+		 (id, active_version, publisher, manifest, is_builtin, auto_update, install_source, status, incompatible_reason, checked_core_version, was_active_before_incompat, installed_at, updated_at)
+		 VALUES ($1, $2, $3, $4, false, $5, $6, 'stopped', NULL, $7, false, $8, $8)
 		 ON CONFLICT (id) DO UPDATE SET
 		   active_version = EXCLUDED.active_version,
 		   publisher = EXCLUDED.publisher,
@@ -223,37 +214,8 @@ func (s *PGStore) SaveThemePackage(ctx context.Context, pkg ThemePackageRecord, 
 		     WHEN integration.themes.status IN ('disabled_incompatible', 'disabled_corrupt') THEN 'stopped'
 		     ELSE integration.themes.status
 		   END,
-		   esm_authorized = CASE
-		     WHEN integration.themes.esm_authorized = true
-		      AND integration.themes.esm_authorized_publisher = EXCLUDED.publisher
-		      AND NOT (COALESCE(integration.themes.esm_render_mode, 'none') = 'none' AND EXCLUDED.esm_render_mode = 'esm')
-		     THEN true
-		     ELSE false
-		   END,
-		   esm_authorized_publisher = CASE
-		     WHEN integration.themes.esm_authorized = true
-		      AND integration.themes.esm_authorized_publisher = EXCLUDED.publisher
-		      AND NOT (COALESCE(integration.themes.esm_render_mode, 'none') = 'none' AND EXCLUDED.esm_render_mode = 'esm')
-		     THEN integration.themes.esm_authorized_publisher
-		     ELSE ''
-		   END,
-		   esm_authorized_at = CASE
-		     WHEN integration.themes.esm_authorized = true
-		      AND integration.themes.esm_authorized_publisher = EXCLUDED.publisher
-		      AND NOT (COALESCE(integration.themes.esm_render_mode, 'none') = 'none' AND EXCLUDED.esm_render_mode = 'esm')
-		     THEN integration.themes.esm_authorized_at
-		     ELSE NULL
-		   END,
-		   esm_authorized_by = CASE
-		     WHEN integration.themes.esm_authorized = true
-		      AND integration.themes.esm_authorized_publisher = EXCLUDED.publisher
-		      AND NOT (COALESCE(integration.themes.esm_render_mode, 'none') = 'none' AND EXCLUDED.esm_render_mode = 'esm')
-		     THEN integration.themes.esm_authorized_by
-		     ELSE NULL
-		   END,
-		   esm_render_mode = EXCLUDED.esm_render_mode,
 		   updated_at = EXCLUDED.updated_at`,
-		pkg.ThemeID, pkg.Version, pkg.Publisher, manifestBytes, autoUpdateDefault, installSource, checkedCoreVersion, esmRenderMode, installedAt,
+		pkg.ThemeID, pkg.Version, pkg.Publisher, manifestBytes, autoUpdateDefault, installSource, checkedCoreVersion, installedAt,
 	); err != nil {
 		return ThemePackageRecord{}, err
 	}
@@ -422,7 +384,6 @@ func (s *PGStore) MarkThemeCorrupt(ctx context.Context, themeID, reason string) 
 		`UPDATE integration.themes
 		 SET status = $2,
 		     incompatible_reason = jsonb_build_object('corrupt', true, 'reason', $3::text),
-		     esm_authorized = false,
 		     updated_at = now()
 		 WHERE id = $1 AND is_builtin = false`,
 		themeID, StatusDisabledCorrupt, reason)
@@ -555,7 +516,6 @@ func (s *PGStore) RollbackTheme(ctx context.Context, themeID, targetVersion stri
 		return ThemeRecord{}, fmt.Errorf("theme: unmarshal manifest: %w", err)
 	}
 
-	esmRenderMode := computeThemeESMRenderMode(manifest)
 	rec, err := scanThemeRecord(tx.QueryRow(ctx,
 		`UPDATE integration.themes
 		 SET active_version = $2,
@@ -566,39 +526,10 @@ func (s *PGStore) RollbackTheme(ctx context.Context, themeID, targetVersion stri
 		       ELSE status
 		     END,
 		     incompatible_reason = NULL,
-		     esm_authorized = CASE
-		       WHEN esm_authorized = true
-		        AND esm_authorized_publisher = $3
-		        AND NOT (COALESCE(esm_render_mode, 'none') = 'none' AND $5 = 'esm')
-		       THEN true
-		       ELSE false
-		     END,
-		     esm_authorized_publisher = CASE
-		       WHEN esm_authorized = true
-		        AND esm_authorized_publisher = $3
-		        AND NOT (COALESCE(esm_render_mode, 'none') = 'none' AND $5 = 'esm')
-		       THEN esm_authorized_publisher
-		       ELSE ''
-		     END,
-		     esm_authorized_at = CASE
-		       WHEN esm_authorized = true
-		        AND esm_authorized_publisher = $3
-		        AND NOT (COALESCE(esm_render_mode, 'none') = 'none' AND $5 = 'esm')
-		       THEN esm_authorized_at
-		       ELSE NULL
-		     END,
-		     esm_authorized_by = CASE
-		       WHEN esm_authorized = true
-		        AND esm_authorized_publisher = $3
-		        AND NOT (COALESCE(esm_render_mode, 'none') = 'none' AND $5 = 'esm')
-		       THEN esm_authorized_by
-		       ELSE NULL
-		     END,
-		     esm_render_mode = $5,
 		     updated_at = now()
 		 WHERE id = $1
 		 RETURNING `+themeSelectColumns,
-		themeID, targetVersion, publisher, manifestBytes, esmRenderMode,
+		themeID, targetVersion, publisher, manifestBytes,
 	))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ThemeRecord{}, ErrThemeNotFound

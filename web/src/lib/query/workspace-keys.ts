@@ -18,5 +18,7 @@ export const workspaceKeys = {
     startISO && endISO
       ? (["workspace", "events", scope, startISO, endISO] as const)
       : (["workspace", "events", scope] as const),
+  appContributions: (scope: string) =>
+    ["workspace", "app-contributions", scope.toLowerCase()] as const,
   apps: (scope: string) => ["workspace", "apps", scope] as const,
 };

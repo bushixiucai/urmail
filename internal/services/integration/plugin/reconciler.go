@@ -437,17 +437,9 @@ func (s *Service) restorePluginWithCore(ctx context.Context, pluginID string, ap
 		return PluginRecord{}, fmt.Errorf("%w: permission expansion requires approveExpanded=true", ErrPluginNotApproved)
 	}
 
-	if hasStagedVersion {
-		promoted, rollErr := vs.RollbackPlugin(ctx, pluginID, stagedVersion)
-		if rollErr != nil {
-			return PluginRecord{}, rollErr
-		}
-		p = promoted
-	}
-
-	allDeclaredScopes := make([]string, 0, len(p.Manifest.Scopes)+len(p.Manifest.DelegatedScopes))
-	allDeclaredScopes = append(allDeclaredScopes, p.Manifest.Scopes...)
-	allDeclaredScopes = append(allDeclaredScopes, p.Manifest.DelegatedScopes...)
+	allDeclaredScopes := make([]string, 0, len(targetManifest.Scopes)+len(targetManifest.DelegatedScopes))
+	allDeclaredScopes = append(allDeclaredScopes, targetManifest.Scopes...)
+	allDeclaredScopes = append(allDeclaredScopes, targetManifest.DelegatedScopes...)
 
 	var effScopes []string
 	switch {
@@ -462,18 +454,18 @@ func (s *Service) restorePluginWithCore(ctx context.Context, pluginID string, ap
 	var effHosts []string
 	switch {
 	case len(approvedHosts) > 0:
-		if containsString(p.Manifest.AllowedHosts, "*") {
+		if containsString(targetManifest.AllowedHosts, "*") {
 			effHosts = filterValidHostPatterns(approvedHosts)
 		} else {
-			effHosts = intersectStringSlice(p.Manifest.AllowedHosts, approvedHosts)
+			effHosts = intersectStringSlice(targetManifest.AllowedHosts, approvedHosts)
 		}
 	case approveExpanded:
-		effHosts = slices.Clone(p.Manifest.AllowedHosts)
+		effHosts = slices.Clone(targetManifest.AllowedHosts)
 	default:
 		effHosts = slices.Clone(p.ApprovedHosts)
 	}
 
-	declaredHostCaps := slices.Clone(p.Manifest.HostCapabilities)
+	declaredHostCaps := slices.Clone(targetManifest.HostCapabilities)
 	var effHostCaps []string
 	if len(approvedHostCaps) > 0 {
 		effHostCaps = intersectStringSlice(declaredHostCaps, approvedHostCaps)
@@ -487,11 +479,11 @@ func (s *Service) restorePluginWithCore(ctx context.Context, pluginID string, ap
 	var effHooks []HookManifest
 	var effBackendHooks []BackendHookManifest
 	if approveExpanded {
-		effHooks = slices.Clone(p.Manifest.Hooks)
-		effBackendHooks = slices.Clone(p.Manifest.BackendHooks)
+		effHooks = slices.Clone(targetManifest.Hooks)
+		effBackendHooks = slices.Clone(targetManifest.BackendHooks)
 	} else {
-		effHooks = effectiveApprovedHooks(p.Manifest.Hooks, p.ApprovedHooks)
-		effBackendHooks = effectiveApprovedBackendHooks(p.Manifest.BackendHooks, p.ApprovedBackendHooks)
+		effHooks = effectiveApprovedHooks(targetManifest.Hooks, p.ApprovedHooks)
+		effBackendHooks = effectiveApprovedBackendHooks(targetManifest.BackendHooks, p.ApprovedBackendHooks)
 	}
 
 	approved := true
@@ -509,6 +501,8 @@ func (s *Service) restorePluginWithCore(ctx context.Context, pluginID string, ap
 		ApprovedBackendHooks:      effBackendHooks,
 		UpdateApprovedPermissions: true,
 		SyncSubscriptionsAndHooks: true,
+		ActivateStagedVersion:     stagedVersion,
+		ExpectedActiveVersion:     p.ActiveVersion,
 	})
 	if err != nil {
 		return PluginRecord{}, err
@@ -598,6 +592,7 @@ func ApprovedPermissionSnapshot(p PluginRecord) contracts.PermissionSnapshot {
 		HostCapabilities: slices.Clone(p.ApprovedHostCapabilities),
 		AllowedHosts:     slices.Clone(p.ApprovedHosts),
 		Routes:           routeSnapshotEntries(p.Manifest.Routes),
+		ProviderAccess:   p.Manifest.Providers.AccessEntries(p.Manifest.DeclaredEvents()),
 		Hooks:            toHookCompatSpecs(p.ApprovedHooks),
 		BackendHooks:     toBackendHookSpecs(p.ApprovedBackendHooks),
 	}

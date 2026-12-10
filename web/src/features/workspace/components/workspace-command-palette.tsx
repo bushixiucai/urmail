@@ -1,4 +1,12 @@
 import {
+  type WorkspaceUIAction,
+  useWorkspaceUIActionList,
+  invokeWorkspaceUIAction,
+  WorkspaceActionPanel,
+} from "../ui-actions";
+import { toast } from "@/components/ui/toast";
+import { canOpenBuiltin, useBuiltinAccess } from "../builtin-access";
+import {
   useCallback,
   useEffect,
   useMemo,
@@ -7,7 +15,10 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { useNavigate } from "react-router-dom";
-import { Region } from "@urmail/ui";
+import {
+  searchWorkspace,
+  type WorkspaceSearchGroup,
+} from "../workspace-search";
 import { useTranslation } from "react-i18next";
 import {
   ArrowRight,
@@ -41,8 +52,6 @@ import {
   type NormalizedWorkspaceAppItem,
 } from "@/features/workspace/apps/workspace-apps-page";
 import { PluginIcon } from "@/features/workspace/components/plugin-icon";
-import { useRegionRegistryVersion } from "@/features/workspace/use-region-registry-version";
-import { useWorkspaceTheme } from "@/features/workspace/workspace-shell";
 import { cn } from "@/lib/utils";
 
 export interface WorkspaceCommandPaletteProps {
@@ -52,7 +61,8 @@ export interface WorkspaceCommandPaletteProps {
   isAdmin?: boolean;
 }
 
-type CommandGroupId = "modules" | "actions" | "apps" | "admin";
+type CommandGroupId =
+  "modules" | "actions" | "apps" | "admin" | `search:${string}`;
 
 interface CommandItem {
   id: string;
@@ -63,6 +73,7 @@ interface CommandItem {
   icon?: ComponentType<{ className?: string }>;
   iconName?: string;
   keywords?: string;
+  action?: WorkspaceUIAction;
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -84,12 +95,53 @@ export function WorkspaceCommandPalette({
   isAdmin = false,
 }: WorkspaceCommandPaletteProps) {
   const { t } = useTranslation();
+  const builtinAccess = useBuiltinAccess();
   const navigate = useNavigate();
-  const workspaceTheme = useWorkspaceTheme();
-  const loadedNamespaces = workspaceTheme?.loadedExtensionNamespaces;
-  const registryVersion = useRegionRegistryVersion();
+  const actions = useWorkspaceUIActionList("command.actions");
+  const [panelKey, setPanelKey] = useState<string>();
+  const panel = actions.find((a) => a.plugin_id + "/" + a.id === panelKey);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+
+  const [search, setSearch] = useState<{
+    term: string;
+    groups: WorkspaceSearchGroup[];
+    pending: boolean;
+    failed: boolean;
+  }>({ term: "", groups: [], pending: false, failed: false });
+  useEffect(() => {
+    const term = query.trim();
+    if (!open || !term) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setSearch({ term, groups: [], pending: true, failed: false });
+      void searchWorkspace(term, controller.signal, (group) => {
+        if (!controller.signal.aborted)
+          setSearch((current) => ({
+            ...current,
+            groups: [...current.groups, group],
+          }));
+      })
+        .then(() => {
+          if (!controller.signal.aborted)
+            setSearch((current) => ({ ...current, pending: false }));
+        })
+        .catch(() => {
+          if (!controller.signal.aborted)
+            setSearch((current) => ({
+              ...current,
+              pending: false,
+              failed: true,
+            }));
+        });
+    }, 180);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [query, open]);
+  const currentSearch =
+    search.term === query.trim() && open ? search : undefined;
 
   useEffect(() => {
     if (!open) {
@@ -248,7 +300,7 @@ export function WorkspaceCommandPalette({
     for (const app of apps) {
       if (!app.connected) continue;
       const appName = getLocalizedAppName(app, t);
-      const settingsOnly = isSettingsOnlyWorkspaceApp(app, loadedNamespaces);
+      const settingsOnly = isSettingsOnlyWorkspaceApp(app);
       list.push({
         id: `app-${app.plugin_id}`,
         label: appName,
@@ -277,23 +329,56 @@ export function WorkspaceCommandPalette({
       });
     }
 
-    return list;
-    // `registryVersion` is not read inside the memo: settings-only detection
-    // consults the region registry, so the list must recompute when it changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apps, isAdmin, t, loadedNamespaces, registryVersion]);
+    list.push(
+      ...actions.map((action) => ({
+        id: "action:" + action.plugin_id + "/" + action.id,
+        group: "actions" as const,
+        groupLabel: actionsGroupLabel,
+        label: action.label,
+        action,
+      })),
+    );
+    return list.filter((item) => canOpenBuiltin(builtinAccess, item.to));
+  }, [apps, isAdmin, t, builtinAccess, actions]);
 
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return items;
-    return items.filter(
+    const matches = items.filter(
       (item) =>
         item.label.toLowerCase().includes(q) ||
         (item.to && item.to.toLowerCase().includes(q)) ||
         item.groupLabel.toLowerCase().includes(q) ||
         (item.keywords && item.keywords.toLowerCase().includes(q)),
     );
-  }, [items, query]);
+    for (const group of currentSearch?.groups ?? []) {
+      const pluginID = group.source.startsWith("plugin:")
+        ? group.source.slice(7).split("/")[0]
+        : null;
+      const app = pluginID
+        ? apps.find((candidate) => candidate.plugin_id === pluginID)
+        : undefined;
+      const groupLabel = pluginID
+        ? app?.name || pluginID
+        : t(`workspace.nav.${group.source}`, { defaultValue: group.source });
+      for (const item of group.items) {
+        if (
+          !item.link.startsWith("/workspace/") ||
+          !canOpenBuiltin(builtinAccess, item.link)
+        )
+          continue;
+        matches.push({
+          id: `result-${group.source}-${item.type}-${item.id}`,
+          group: `search:${group.source}`,
+          groupLabel,
+          label: item.title,
+          to: item.link,
+          icon: Search,
+        });
+      }
+    }
+    return matches;
+  }, [items, query, currentSearch, apps, builtinAccess, t]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -305,7 +390,9 @@ export function WorkspaceCommandPalette({
       : Math.min(activeIndex, filteredItems.length - 1);
 
   const groupedSections = useMemo(() => {
-    const order: CommandGroupId[] = ["modules", "actions", "apps", "admin"];
+    const order: CommandGroupId[] = Array.from(
+      new Set(filteredItems.map((item) => item.group)),
+    );
     const sections: Array<{
       group: CommandGroupId;
       groupLabel: string;
@@ -331,12 +418,22 @@ export function WorkspaceCommandPalette({
 
   const executeItem = useCallback(
     (item: CommandItem) => {
+      if (item.action) {
+        onOpenChange(false);
+        if (item.action.page)
+          setPanelKey(item.action.plugin_id + "/" + item.action.id);
+        else
+          void invokeWorkspaceUIAction(item.action, {}).catch(() =>
+            toast.error(t("error.PLUGIN_REQUEST_FAILED")),
+          );
+        return;
+      }
       if (item.to) {
         onOpenChange(false);
         navigate(item.to);
       }
     },
-    [navigate, onOpenChange],
+    [navigate, onOpenChange, t],
   );
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
@@ -393,7 +490,7 @@ export function WorkspaceCommandPalette({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t("workspace.command.placeholder", {
-                defaultValue: "Search modules, quick actions, or apps...",
+                defaultValue: "Search workspace",
               })}
               className="border-0 shadow-none focus-visible:ring-0 px-0 h-8 text-sm"
               autoFocus
@@ -466,17 +563,35 @@ export function WorkspaceCommandPalette({
                 })}
               </div>
             )}
-            <Region
-              name="workspace.command.actions"
-              layout="vertical"
-              context={{
-                query,
-                close: () => onOpenChange(false),
-              }}
-            />
+            {currentSearch?.pending && (
+              <div role="status" className="px-2 text-xs text-muted-foreground">
+                {t("workspace.search.pending")}
+              </div>
+            )}
+            {(currentSearch?.failed ||
+              currentSearch?.groups.some((group) => group.status !== "ok")) && (
+              <div role="status" className="px-2 text-xs text-muted-foreground">
+                {t("workspace.search.partial")}
+              </div>
+            )}
           </div>
         </DialogContent>
       </Dialog>
+      {panel && (
+        <Dialog
+          open
+          onOpenChange={(v) => {
+            if (!v) setPanelKey(undefined);
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{panel.label}</DialogTitle>
+            </DialogHeader>
+            <WorkspaceActionPanel action={panel} context={{}} />
+          </DialogContent>
+        </Dialog>
+      )}
     </>
   );
 }

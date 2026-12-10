@@ -209,7 +209,7 @@ describe("CustomizerPage", () => {
     cleanup();
   });
 
-  it("loads settings, edits site_name and layout, and saves draft", async () => {
+  it("loads legacy settings and saves a branding draft without layout controls", async () => {
     render(
       <MemoryRouter>
         <CustomizerPage />
@@ -225,9 +225,9 @@ describe("CustomizerPage", () => {
 
     fireEvent.change(siteNameInput, { target: { value: "Updated Mail" } });
 
-    // Open Layout Variants section and verify it renders
-    fireEvent.click(screen.getByRole("button", { name: "Layout Variants" }));
-    expect(screen.getByLabelText("Sidebar")).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Layout Variants" }),
+    ).toBeNull();
 
     // Save draft
     fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
@@ -244,6 +244,43 @@ describe("CustomizerPage", () => {
         }),
       );
     });
+    const saved = vi
+      .mocked(appearanceApi.saveAppearanceDraft)
+      .mock.calls.at(-1)?.[0];
+    expect(saved?.options_draft).not.toHaveProperty("layout");
+  });
+
+  it("edits supplements while preserving the disabled base-choice allowlist", async () => {
+    const current = makeSettingsResponse();
+    current.settings.user_choice_theme_ids = ["frost"];
+    vi.mocked(appearanceApi.getAppearanceSettings).mockResolvedValue(current);
+    render(
+      <MemoryRouter>
+        <CustomizerPage />
+      </MemoryRouter>,
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Site Name") as HTMLInputElement).value,
+      ).toBe("Initial Mail"),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "User Self-Selection" }),
+    );
+    const supplement = screen.getByRole("checkbox", {
+      name: "appearance.high_contrast",
+    });
+    expect(screen.queryByRole("checkbox", { name: "Frost" })).toBeNull();
+    fireEvent.click(supplement);
+    fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+    await waitFor(() =>
+      expect(appearanceApi.saveAppearanceDraft).toHaveBeenCalledWith(
+        expect.objectContaining({
+          user_choice_enabled: false,
+          user_choice_theme_ids: ["frost", "builtin-high-contrast"],
+        }),
+      ),
+    );
   });
 
   it("publishes a skin theme without requiring step-up verification", async () => {

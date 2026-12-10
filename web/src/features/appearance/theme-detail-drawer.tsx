@@ -9,7 +9,6 @@ import {
 } from "lucide-react";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
-import { useOptionalAuth } from "@/app/auth-context";
 import { DetailDrawer } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,12 +20,7 @@ import {
   isStepUpCancelled,
   useStepUpRetry,
 } from "@/features/openplatform/use-step-up-retry";
-import {
-  authorizeThemeESM,
-  listThemePackages,
-  rollbackTheme,
-  setThemeAutoUpdate,
-} from "./api";
+import { listThemePackages, rollbackTheme, setThemeAutoUpdate } from "./api";
 import { isBuiltinDefaultThemeId } from "./builtin-theme";
 import type { AppearanceThemeSummary, ThemePackageVersion } from "./types";
 
@@ -99,14 +93,10 @@ export function ThemeDetailDrawer({
 }: ThemeDetailDrawerProps) {
   const { t } = useTranslation();
   const errorMessage = useApiErrorMessage();
-  const auth = useOptionalAuth();
-  const isSuperAdmin = auth ? Boolean(auth.isSuperAdmin) : false;
 
   const [imageError, setImageError] = useState(false);
   const [togglingAutoUpdate, setTogglingAutoUpdate] = useState(false);
   const { withStepUp, stepUpDialog } = useStepUpRetry();
-  const [esmAuthTarget, setEsmAuthTarget] = useState<boolean | null>(null);
-  const [esmAuthSaving, setEsmAuthSaving] = useState(false);
   const [packages, setPackages] = useState<ThemePackageVersion[]>([]);
   const [packagesLoading, setPackagesLoading] = useState(false);
   const [rollbackTargetVersion, setRollbackTargetVersion] = useState<
@@ -131,7 +121,6 @@ export function ThemeDetailDrawer({
   useEffect(() => {
     setImageError(false);
     setRollbackTargetVersion(null);
-    setEsmAuthTarget(null);
     if (open && theme?.id) {
       void loadPackages(theme.id);
     } else {
@@ -209,30 +198,6 @@ export function ThemeDetailDrawer({
       toast.error(errorMessage(err));
     } finally {
       setRollingBackVersion(null);
-    }
-  };
-
-  const handleESMAuthVerified = async (stepUpToken: string) => {
-    if (!theme || esmAuthTarget === null) return;
-    const nextAuthorized = esmAuthTarget;
-    setEsmAuthTarget(null);
-    setEsmAuthSaving(true);
-    try {
-      await authorizeThemeESM(theme.id, nextAuthorized, stepUpToken);
-      toast.success(
-        nextAuthorized
-          ? t("appearance.detail.esm_auth_granted", {
-              defaultValue: "Theme ESM execution authorized",
-            })
-          : t("appearance.detail.esm_auth_revoked", {
-              defaultValue: "Theme ESM execution revoked",
-            }),
-      );
-      await onAutoUpdateChanged?.();
-    } catch (err: unknown) {
-      toast.error(errorMessage(err));
-    } finally {
-      setEsmAuthSaving(false);
     }
   };
 
@@ -537,7 +502,7 @@ export function ThemeDetailDrawer({
           )}
         </div>
 
-        {/* Auto-update & ESM Auth Switches (non-builtin themes only) */}
+        {/* Auto-update for installed themes */}
         {!isBuiltin && (
           <div className="space-y-3">
             <div className="flex items-center justify-between rounded-lg border p-3.5">
@@ -565,47 +530,6 @@ export function ThemeDetailDrawer({
                 data-testid={`theme-detail-auto-update-${theme.id}`}
               />
             </div>
-
-            <div className="flex items-center justify-between rounded-lg border p-3.5">
-              <div className="space-y-0.5 pr-4">
-                <div className="flex items-center gap-2 text-sm font-medium">
-                  <span>
-                    {t("appearance.detail.esm_auth_title", {
-                      defaultValue: "ESM Runtime Authorization",
-                    })}
-                  </span>
-                  <Badge
-                    variant={theme.esm_authorized ? "success" : "secondary"}
-                    className="text-[10px]"
-                    data-testid={`theme-esm-auth-badge-${theme.id}`}
-                  >
-                    {theme.esm_authorized
-                      ? t("appearance.detail.esm_auth_enabled", {
-                          defaultValue: "Authorized",
-                        })
-                      : t("appearance.detail.esm_auth_disabled", {
-                          defaultValue: "Not Authorized",
-                        })}
-                  </Badge>
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  {t("appearance.detail.esm_auth_desc", {
-                    defaultValue:
-                      "Allow this theme to execute ESM UI modules. Requires Super Admin Step-Up verification.",
-                  })}
-                </div>
-              </div>
-              <Switch
-                checked={Boolean(theme.esm_authorized)}
-                disabled={!isSuperAdmin || esmAuthSaving}
-                onCheckedChange={(next) => setEsmAuthTarget(next)}
-                aria-label={t("appearance.detail.esm_auth_aria", {
-                  defaultValue: "Toggle ESM authorization for {{id}}",
-                  id: theme.id,
-                })}
-                data-testid={`theme-esm-auth-switch-${theme.id}`}
-              />
-            </div>
           </div>
         )}
       </div>
@@ -625,21 +549,6 @@ export function ThemeDetailDrawer({
           version: rollbackTargetVersion ?? "",
         })}
         onVerified={(tok) => void handleRollbackVerified(tok)}
-      />
-      <StepUpDialog
-        open={esmAuthTarget !== null}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen) setEsmAuthTarget(null);
-        }}
-        title={t("appearance.detail.esm_auth_step_up_title", {
-          defaultValue: "Confirm Theme ESM Authorization",
-        })}
-        description={t("appearance.detail.esm_auth_step_up_desc", {
-          defaultValue:
-            "Verify your identity to update ESM runtime authorization for {{name}}.",
-          name: getThemeName(theme, t),
-        })}
-        onVerified={(tok) => void handleESMAuthVerified(tok)}
       />
     </DetailDrawer>
   );

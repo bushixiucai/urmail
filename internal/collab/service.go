@@ -346,6 +346,12 @@ func IsConflict(err error) bool {
 	return errors.Is(err, ErrConflict) || (errors.As(err, &pg) && pg.Code == "23505")
 }
 
+// IsReadOnlySource reports that a write targeted a mirrored collection.
+func IsReadOnlySource(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "42501" && pg.ConstraintName == "dav_sources_readonly"
+}
+
 // Timestamp keeps event bounds explicit at the API edge.
 func Timestamp(t int64) int64 { return t }
 

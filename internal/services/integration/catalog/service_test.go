@@ -122,12 +122,13 @@ func TestServiceSyncAndAvailableUpdates(t *testing.T) {
 				Publisher: "urmail-official",
 				Releases: []ReleaseEntry{
 					{
-						Version:     "1.2.0",
-						Digest:      "sha256:1234",
-						DownloadURL: "https://catalog.example.com/telegram-bot-1.2.0.urplug",
+						ManifestSchema: 5,
+						Version:        "1.2.0",
+						Digest:         "sha256:1234",
+						DownloadURL:    "https://catalog.example.com/telegram-bot-1.2.0.urplug",
 						Compatibility: &CatalogCompatibility{
-							CoreSDK:       "^2.0.0",
-							HostABI:       "^2.0.0",
+							CoreSDK:       "^3.0.0",
+							HostABI:       "^3.0.0",
 							HostAPI:       "^1.0.0",
 							UrmailVersion: ">=2.0.0",
 						},
@@ -207,19 +208,18 @@ func TestServiceSyncAndAvailableUpdates(t *testing.T) {
 	}
 	pkgBytes, pkgDigest, _, err := plugin.PackArchive(plugin.PackageArchive{
 		Manifest: plugin.Manifest{
-			SchemaVersion: plugin.SupportedSchemaVersion,
+			SchemaVersion: contracts.AppPlatformManifestVersion,
 			Kind:          "plugin",
 			ID:            "urmail-ai",
 			Name:          "urMail AI",
 			Version:       "2.0.0",
 			Publisher:     plugin.OfficialPublisher,
-			Compatibility: &plugin.CompatibilityManifest{CoreSDK: "^2.0.0",
-				HostABI:       "^2.0.0",
+			Compatibility: &plugin.CompatibilityManifest{CoreSDK: "^3.0.0",
+				HostABI:       "^3.0.0",
 				HostAPI:       "^1.0.0",
 				UrmailVersion: ">=2.0.0",
 			},
 			Scopes:       []string{"mail:read"},
-			Events:       []string{"message.received.v1"},
 			ConfigSchema: json.RawMessage(`{"type":"object"}`),
 		},
 		WasmBytes: []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00},

@@ -94,8 +94,7 @@ func TestParseManifestValidAndDefaults(t *testing.T) {
 	}
 }
 
-// TestParseManifestRejectsOldSchemaVersions pins D-10: only schema_version 4 is
-// accepted, and every other value gets an actionable upgrade message.
+// Unsupported versions receive an actionable upgrade message.
 func TestParseManifestRejectsOldSchemaVersions(t *testing.T) {
 	cases := map[string]string{
 		"missing (v1/v2)": `{"id":"valid-id","version":"1.0.0","scopes":[],"events":[],"config_schema":{}}`,
@@ -103,7 +102,7 @@ func TestParseManifestRejectsOldSchemaVersions(t *testing.T) {
 		"v2":              `{"schema_version":2,"id":"valid-id","version":"1.0.0","scopes":[],"events":[],"config_schema":{}}`,
 		"v3": `{"schema_version":3,"id":"valid-id","version":"1.0.0","compatibility":{"host_abi":"^2.0.0","host_api":"^1.0.0"},
 			"scopes":[],"events":[],"config_schema":{}}`,
-		"v5": `{"schema_version":5,"id":"valid-id","version":"1.0.0","compatibility":{"core_sdk":"^2.0.0"},"scopes":[],"events":[],"config_schema":{}}`,
+		"v6": `{"schema_version":6,"id":"valid-id","version":"1.0.0","compatibility":{"core_sdk":"^2.0.0"},"scopes":[],"events":[],"config_schema":{}}`,
 	}
 	for name, raw := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -20,6 +20,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/mailauth"
 	"github.com/bushixiucai/urmail/internal/rendercache"
+	"github.com/bushixiucai/urmail/internal/services/workspace/aitask"
 	"github.com/bushixiucai/urmail/internal/store/conversationpg"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
@@ -330,6 +331,12 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 	if expectedValidity != 0 && expectedValidity != msg.UIDValidity {
 		authError(c, 409, "AI_SOURCE_CHANGED")
 		return
+	}
+	if h.Pool != nil && h.Pool.Pool != nil {
+		finding, e := aitask.New(h.Pool, nil, nil).RiskFinding(c.Request.Context(), aitask.Owner{TenantID: session.TenantID, MailboxID: session.MailboxID}, folder, uint32(uid), msg.UIDValidity)
+		if e == nil && finding != nil {
+			msg.Phishing = finding
+		}
 	}
 	if msg.Authentication.Status == "" {
 		msg.Authentication = mailauth.Result{Status: "unknown", Reason: "receive_proof_missing"}
@@ -793,6 +800,16 @@ func (h *MailboxNativeHandler) DeleteMessages(c *gin.Context) {
 	if err != nil {
 		authError(c, http.StatusBadGateway, "IMAP_UNAVAILABLE")
 		return
+	}
+	if req.Expunge && h.Pool != nil && h.Pool.Pool != nil {
+		svc := aitask.New(h.Pool, nil, nil)
+		owner := aitask.Owner{TenantID: session.TenantID, MailboxID: session.MailboxID}
+		for _, uid := range req.UIDs {
+			if err := svc.PurgeMessage(c.Request.Context(), owner, aitask.NativeMessage(folder, uid, req.UIDValidity)); err != nil {
+				authError(c, http.StatusServiceUnavailable, "AI_CLEANUP_PENDING")
+				return
+			}
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"deleted": len(req.UIDs), "expunged": req.Expunge})
 }

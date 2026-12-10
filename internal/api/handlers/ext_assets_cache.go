@@ -134,7 +134,7 @@ func buildThemeExtFiles(pkg []byte) *extPackageFiles {
 // putServable stores data under key only when /_ext could ever serve that path
 // (extension allow-list), so wasm/manifest blobs never occupy cache memory.
 func putServable(files map[string][]byte, key string, data []byte) {
-	if _, _, ok := strictExtAssetMIME(key); !ok {
+	if _, ok := strictExtAssetMIME(key); !ok {
 		return
 	}
 	files[key] = data
@@ -164,7 +164,7 @@ func rawServableEntries(pkg []byte) map[string][]byte {
 			continue
 		}
 		name := strings.TrimPrefix(path.Clean("/"+hdr.Name), "/")
-		if _, _, ok := strictExtAssetMIME(name); !ok || hdr.Size > extRawEntryMaxBytes {
+		if _, ok := strictExtAssetMIME(name); !ok || hdr.Size > extRawEntryMaxBytes {
 			continue
 		}
 		if total += hdr.Size; total > extRawTotalMaxBytes {

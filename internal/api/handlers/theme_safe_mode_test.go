@@ -53,7 +53,7 @@ func TestThemeBootstrap_SafeModeFallsBackToDefault(t *testing.T) {
 			h.GetMailboxBootstrap(c)
 		})
 		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/b"+query, nil))
+		r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/b"+query, nil))
 		if w.Code != http.StatusOK {
 			t.Fatalf("status %d: %s", w.Code, w.Body.String())
 		}
@@ -93,7 +93,7 @@ func TestThemeBootstrap_SafeModeLoginSkinUsesDefaultTokens(t *testing.T) {
 	r := gin.New()
 	r.GET("/login-skin", h.GetPublicLoginSkin)
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/login-skin?domain=example.com", nil))
+	r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/login-skin?domain=example.com", nil))
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d", w.Code)
 	}
@@ -116,7 +116,7 @@ func TestThemeBootstrap_AssetBlockedForRecoveryAndCorruptThemes(t *testing.T) {
 		r := gin.New()
 		r.GET("/api/v1/themes/:id/assets/*filepath", h.GetThemeAsset)
 		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/themes/ocean-skin/assets/dist/theme.css", nil))
+		r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/themes/ocean-skin/assets/dist/theme.css", nil))
 		return w
 	}
 	h := &ThemeBootstrapHandler{Themes: tSvc, ThemeStore: tStore, Recovery: staticRecoveryProvider(false)}
@@ -135,24 +135,6 @@ func TestThemeBootstrap_AssetBlockedForRecoveryAndCorruptThemes(t *testing.T) {
 	}
 	if w := get(h); w.Code != http.StatusNotFound {
 		t.Fatalf("corrupt theme assets must not be served, got %d", w.Code)
-	}
-}
-
-func TestResolveThemeOptions_PluginFilterOutputRevalidated(t *testing.T) {
-	bad := func(_ context.Context, _ theme.ThemeOptionsPayload, _ int64, _ string) (theme.ThemeOptionsPayload, error) {
-		return theme.ThemeOptionsPayload{Radius: "javascript:alert(1)"}, nil
-	}
-	got := resolveThemeOptionsWithPluginFilter(context.Background(), nil, 0, "x", theme.ThemeOptionsPayload{}, bad)
-	if got.Radius == "javascript:alert(1)" {
-		t.Fatalf("invalid plugin filter output must be discarded, got radius %q", got.Radius)
-	}
-
-	good := func(_ context.Context, _ theme.ThemeOptionsPayload, _ int64, _ string) (theme.ThemeOptionsPayload, error) {
-		return theme.ThemeOptionsPayload{Radius: "rounded"}, nil
-	}
-	got = resolveThemeOptionsWithPluginFilter(context.Background(), nil, 0, "x", theme.ThemeOptionsPayload{}, good)
-	if got.Radius != "rounded" {
-		t.Fatalf("valid plugin filter output must still apply, got %q", got.Radius)
 	}
 }
 

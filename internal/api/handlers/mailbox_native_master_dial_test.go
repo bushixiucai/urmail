@@ -105,7 +105,9 @@ func TestMailboxNativeUsesVaultPasswordBeforeMasterDialer(t *testing.T) {
 	sum := sha256.Sum256([]byte(rawToken))
 	tokenHash := hex.EncodeToString(sum[:])
 	vault := webmail.NewMemoryVault()
-	vault.Put(tokenHash, "plain-imap-password")
+	if err := vault.PutSession(sessions.byHash[tokenHash], "plain-imap-password"); err != nil {
+		t.Fatal(err)
+	}
 
 	normalDialer := &fakeDialer{
 		wantAddress: "alice@example.test",

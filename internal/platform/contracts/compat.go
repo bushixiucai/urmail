@@ -7,6 +7,22 @@ import (
 	"time"
 )
 
+// RequiresAppPlatform reports whether an explicitly versioned core requires
+// v5 application packages and v3 themes.
+func RequiresAppPlatform(coreVersion string) bool {
+	current, err := ParseSemVer(coreVersion)
+	return err == nil && current.Major >= 2
+}
+
+func checkAppPlatformSchema(failed *[]FailedContract, core string, actual, required int) {
+	if RequiresAppPlatform(core) && actual != required {
+		*failed = append(*failed, FailedContract{
+			Kind: "manifest_schema", ID: "schema_version",
+			Required: fmt.Sprint(required), Actual: fmt.Sprint(actual),
+		})
+	}
+}
+
 // FailedContract records a single compatibility check failure against core contracts.
 type FailedContract struct {
 	Kind     string `json:"kind"`
@@ -56,11 +72,12 @@ func (b BackendHookSpec) Key() string {
 // PluginCompatInput holds the contract requirements declared by a plugin manifest.
 // A v4 plugin must declare CoreSDK; HostABI and HostAPI are checked when declared.
 type PluginCompatInput struct {
-	HostABI       string `json:"host_abi,omitempty"`
-	HostAPI       string `json:"host_api,omitempty"`
-	CoreSDK       string `json:"core_sdk,omitempty"`
-	UrmailVersion string `json:"urmail_version"`
-	TestedUpTo    string `json:"tested_up_to,omitempty"`
+	ManifestSchema int    `json:"-"`
+	HostABI        string `json:"host_abi,omitempty"`
+	HostAPI        string `json:"host_api,omitempty"`
+	CoreSDK        string `json:"core_sdk,omitempty"`
+	UrmailVersion  string `json:"urmail_version"`
+	TestedUpTo     string `json:"tested_up_to,omitempty"`
 	// UIContract is the minimum core UI contract version the plugin frontend
 	// requires (compatibility.ui_contract). Zero means undeclared (== 1).
 	UIContract       int               `json:"ui_contract,omitempty"`
@@ -73,12 +90,13 @@ type PluginCompatInput struct {
 
 // ThemeCompatInput holds the contract requirements declared by a theme manifest.
 type ThemeCompatInput struct {
-	WebmailAPI    string   `json:"webmail_api,omitempty"`
-	ThemeSDK      string   `json:"theme_sdk,omitempty"`
-	CoreSDK       string   `json:"core_sdk,omitempty"`
-	UrmailVersion string   `json:"urmail_version"`
-	TestedUpTo    string   `json:"tested_up_to,omitempty"`
-	Regions       []string `json:"regions,omitempty"`
+	ManifestSchema int      `json:"-"`
+	WebmailAPI     string   `json:"webmail_api,omitempty"`
+	ThemeSDK       string   `json:"theme_sdk,omitempty"`
+	CoreSDK        string   `json:"core_sdk,omitempty"`
+	UrmailVersion  string   `json:"urmail_version"`
+	TestedUpTo     string   `json:"tested_up_to,omitempty"`
+	Regions        []string `json:"regions,omitempty"`
 	// UIContract is the minimum UI contract version the theme requires
 	// (compatibility.ui_contract). Zero means undeclared and is treated as 1.
 	UIContract int `json:"ui_contract,omitempty"`
@@ -91,6 +109,7 @@ type ThemeCompatInput struct {
 // checked whenever they are declared.
 func EvaluatePlugin(core CoreContracts, in PluginCompatInput) CompatibilityReport {
 	var failed []FailedContract
+	checkAppPlatformSchema(&failed, core.UrmailVersion, in.ManifestSchema, AppPlatformManifestVersion)
 
 	if strings.TrimSpace(in.CoreSDK) == "" {
 		failed = append(failed, FailedContract{
@@ -168,6 +187,7 @@ func checkBackendHookRefs(failed *[]FailedContract, registry map[string]Contract
 // theme_sdk and core_sdk are optional and checked when declared.
 func EvaluateTheme(core CoreContracts, in ThemeCompatInput) CompatibilityReport {
 	var failed []FailedContract
+	checkAppPlatformSchema(&failed, core.UrmailVersion, in.ManifestSchema, AppPlatformThemeManifestVersion)
 
 	hasCoreSDK := strings.TrimSpace(in.CoreSDK) != ""
 	if hasCoreSDK {
@@ -249,6 +269,7 @@ type PermissionSnapshot struct {
 	HostCapabilities []string `json:"host_capabilities,omitempty"`
 	AllowedHosts     []string `json:"allowed_hosts,omitempty"`
 	Routes           []string `json:"routes,omitempty"`
+	ProviderAccess   []string `json:"provider_access,omitempty"`
 	// Hooks are the SMTP/auth/message stage hooks (manifest hooks[]).
 	Hooks []HookCompatSpec `json:"hooks,omitempty"`
 	// BackendHooks are the v4 backend_hooks[] registrations.
@@ -263,6 +284,7 @@ type PermissionDiff struct {
 	AddedHostCapabilities []string `json:"added_host_capabilities,omitempty"`
 	AddedAllowedHosts     []string `json:"added_allowed_hosts,omitempty"`
 	AddedRoutes           []string `json:"added_routes,omitempty"`
+	AddedProviderAccess   []string `json:"added_provider_access,omitempty"`
 	ElevatedHooks         []string `json:"elevated_hooks,omitempty"`
 }
 
@@ -273,6 +295,7 @@ func (d PermissionDiff) HasExpansion() bool {
 		len(d.AddedHostCapabilities) > 0 ||
 		len(d.AddedAllowedHosts) > 0 ||
 		len(d.AddedRoutes) > 0 ||
+		len(d.AddedProviderAccess) > 0 ||
 		len(d.ElevatedHooks) > 0
 }
 
@@ -285,6 +308,7 @@ func ComputePermissionDiff(oldIn, newIn PermissionSnapshot) PermissionDiff {
 		AddedHostCapabilities: diffStrings(oldIn.HostCapabilities, newIn.HostCapabilities),
 		AddedAllowedHosts:     diffStrings(oldIn.AllowedHosts, newIn.AllowedHosts),
 		AddedRoutes:           diffStrings(oldIn.Routes, newIn.Routes),
+		AddedProviderAccess:   diffStrings(oldIn.ProviderAccess, newIn.ProviderAccess),
 		ElevatedHooks:         diffElevatedHooks(oldIn.Hooks, oldIn.BackendHooks, newIn.Hooks, newIn.BackendHooks),
 	}
 }

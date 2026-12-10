@@ -65,8 +65,8 @@ func TestPGExtAssetStore_DigestAndPackageSeparation(t *testing.T) {
 		}
 	}
 	mustExec(`INSERT INTO integration.plugins
-	            (id, version, active_version, image_digest, manifest, publisher, enabled, status, esm_authorized, esm_authorized_publisher, esm_render_mode)
-	          VALUES ('demo-plugin', '1.0.0', '1.0.0', $1, '{}'::jsonb, $2, true, 'running', true, $2, 'esm')`,
+	            (id, version, active_version, image_digest, manifest, publisher, enabled, status)
+	          VALUES ('demo-plugin', '1.0.0', '1.0.0', $1, '{}'::jsonb, $2, true, 'running')`,
 		digest, theme.OfficialPublisher)
 	mustExec(`INSERT INTO integration.plugin_packages
 	            (plugin_id, version, digest, package_bytes, signature, publisher, manifest)
@@ -80,7 +80,7 @@ func TestPGExtAssetStore_DigestAndPackageSeparation(t *testing.T) {
 	if info.Digest != digest {
 		t.Fatalf("digest = %q, want %q", info.Digest, digest)
 	}
-	if !info.Enabled || info.Publisher != theme.OfficialPublisher || !info.SignatureVerified {
+	if !info.Enabled || info.PublisherRevoked || !info.SignatureVerified {
 		t.Fatalf("unexpected info: %+v", info)
 	}
 

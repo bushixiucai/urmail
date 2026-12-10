@@ -36,16 +36,15 @@ type hostProbe struct {
 	method string
 	path   string
 	body   string
-	// control is true for the CONTROL-guarded endpoints (call, actions).
+	// control is true for endpoints guarded by the CONTROL secret.
 	control bool
 }
 
 var hostProbes = []hostProbe{
 	{name: "call", method: http.MethodPost, path: "/_internal/call/no-such-plugin", body: `{}`, control: true},
 	{name: "actions", method: http.MethodPost, path: "/_internal/actions/no-such-plugin/act", body: `{}`, control: true},
+	{name: "providers", method: http.MethodPost, path: "/_internal/providers/no-such-plugin", body: `{}`, control: true},
 	{name: "hooks", method: http.MethodPost, path: "/_internal/hooks/smtp.inbound@1", body: `{}`},
-	{name: "filters", method: http.MethodPost, path: "/_internal/filters/mail.message.render_meta", body: `{}`},
-	{name: "hook-actions", method: http.MethodPost, path: "/_internal/hook-actions/mail.message.render_meta", body: `{}`},
 	{name: "stage-policy", method: http.MethodGet, path: "/_internal/stage-policy"},
 }
 

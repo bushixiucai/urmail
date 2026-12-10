@@ -2,14 +2,37 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/bushixiucai/urmail/internal/db"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/testdb"
 )
+
+func protocolFixturePassword(t *testing.T, pool *db.Pool, tenant, mailbox int64, scope string) string {
+	t.Helper()
+	var secret [21]byte
+	if _, err := rand.Read(secret[:]); err != nil {
+		t.Fatal(err)
+	}
+	prefix := hex.EncodeToString(secret[:5])
+	password := "urma_" + prefix + "_" + hex.EncodeToString(secret[5:])
+	hash, err := domainMail.HashPassword(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(t.Context(), `INSERT INTO mailbox_app_passwords(tenant_id,mailbox_id,name,prefix,password_hash,scopes)
+		VALUES($1,$2,'Device integration test',$3,$4,$5)`, tenant, mailbox, prefix, hash, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return password
+}
 
 func TestStandardProtocolRoutesAuthenticateAndPersistPG(t *testing.T) {
 	platform, app := testdb.OpenMigrated(t)
@@ -29,12 +52,18 @@ func TestStandardProtocolRoutesAuthenticateAndPersistPG(t *testing.T) {
 	if err = platform.QueryRow(ctx, `INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash,quota_bytes)VALUES($1,$2,'client','client@protocol-route.example.test',$3,1048576)RETURNING id`, tenant, domain, hash).Scan(&mailbox); err != nil {
 		t.Fatal(err)
 	}
+	davPassword := protocolFixturePassword(t, platform, tenant, mailbox, "dav")
+	easPassword := protocolFixturePassword(t, platform, tenant, mailbox, "eas")
 	// Standard protocol clients remain independent of the browser UI switch.
 	engine := New(Options{PlatformPool: platform, AppPool: app, WebmailNative: false})
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
 		req.RemoteAddr = "127.0.0.1:24101"
-		req.SetBasicAuth("client@protocol-route.example.test", password)
+		credential := davPassword
+		if path == "/Microsoft-Server-ActiveSync" {
+			credential = easPassword
+		}
+		req.SetBasicAuth("client@protocol-route.example.test", credential)
 		if method == http.MethodPut {
 			req.Header.Set("If-None-Match", "*")
 		}

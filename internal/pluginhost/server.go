@@ -1,7 +1,6 @@
 package pluginhost
 
 import (
-	"context"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -15,7 +14,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -37,8 +35,7 @@ const (
 //
 //   - HookSecret (URMAIL_PLUGIN_HOOK_SECRET) guards the endpoints the milters
 //     and signer may call, which parse untrusted internet mail:
-//     /_internal/hooks, /_internal/filters, /_internal/hook-actions and
-//     /_internal/stage-policy.
+//     /_internal/hooks and /_internal/stage-policy.
 //   - ControlSecret (URMAIL_PLUGIN_HOST_CONTROL_SECRET) guards the endpoints
 //     that drive plugin code directly or manage its lifecycle:
 //     /_internal/call, /_internal/actions, /_internal/lifecycle, and it is the
@@ -106,14 +103,13 @@ func NewServer(manager *HostManager, cfg ServerConfig) *Server {
 	// Prometheus counters (hook downgrades, reject-rate breaker, ...). The host
 	// listens only on the internal compose network and Caddy forwards nothing
 	// but /_plugin/*, so this is intra-network only; requests that carry proxy
-	// headers are refused as defence in depth.
+	// headers are refused as defense in depth.
 	mux.Handle("GET /metrics", internalOnly(promhttp.Handler()))
 	mux.HandleFunc("POST /_internal/events/{plugin_id}", s.handleEvent)
 	mux.HandleFunc("POST /_internal/actions/{plugin_id}/{action_id}", s.handleAction)
 	mux.HandleFunc("POST /_internal/call/{plugin_id}", s.handleInternalCall)
+	mux.Handle("POST /_internal/providers/{plugin_id}", internalOnly(http.HandlerFunc(s.handleProviderCall)))
 	mux.HandleFunc("POST /_internal/hooks/{stage}", s.handleInternalHook)
-	mux.HandleFunc("POST /_internal/filters/{hook}", s.handleInternalFilter)
-	mux.HandleFunc("POST /_internal/hook-actions/{hook}", s.handleInternalHookAction)
 	mux.HandleFunc("GET /_internal/stage-policy", s.handleStagePolicy)
 	mux.HandleFunc("POST /_internal/lifecycle/{plugin_id}/{event}", s.handleInternalLifecycle)
 	mux.HandleFunc("GET /_plugin-ui/{plugin_id}", s.handlePluginUI)
@@ -309,14 +305,16 @@ func (s *Server) handleInternalCall(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+var activeHookStages = contracts.CurrentCoreContracts("").Hooks
+
 func (s *Server) handleInternalHook(w http.ResponseWriter, r *http.Request) {
 	if !s.verifyHookSecret(r) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
 	stage := r.PathValue("stage")
-	if stage == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing stage"})
+	if contract, ok := activeHookStages[stage]; !ok || contract.Mode != contracts.HookModeStage {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown hook stage"})
 		return
 	}
 	body, err := readCapped(r.Body, s.maxBodyBytes)
@@ -336,170 +334,7 @@ func (s *Server) handleInternalHook(w http.ResponseWriter, r *http.Request) {
 	// fail-closed hook so it can fail closed itself if this host is unreachable.
 	failClosed := s.manager.StageFailClosed(stage)
 	resp.FailClosed = failClosed
-	// Filter-mode hook contracts (contracts.HookModeFilter) are dispatched by the
-	// same name through the filter pipeline as well; the filter output is merged
-	// into the stage response. The host knows no concrete hook: the contract
-	// registry says which stages are filter-mode and the caller supplies the
-	// filter's initial value.
-	if merged, ok := s.mergeFilterIntoStageResponse(r.Context(), stage, req, resp, failClosed); ok {
-		writeJSON(w, http.StatusOK, merged)
-		return
-	}
 	writeJSON(w, http.StatusOK, hookResponseWithFailClosed(resp, failClosed))
-}
-
-// metadataFilterInitial is the request metadata key under which the caller of a
-// filter-mode stage supplies the filter's initial value (a JSON value).
-const metadataFilterInitial = "filter_initial"
-
-// stageResponseReservedKeys are decision / pipeline fields a filter output must
-// never overwrite when it is merged into a stage response.
-var stageResponseReservedKeys = map[string]struct{}{
-	"action": {}, "reason": {}, "challenge_id": {}, "short_circuited_by": {},
-	"fail_closed": {}, "degraded_plugins": {}, "add_headers": {}, "set_headers": {}, "folder": {},
-}
-
-var (
-	filterModeStagesOnce sync.Once
-	filterModeStages     map[string]struct{}
-)
-
-// isFilterModeStage reports whether the core contract registry declares stage
-// as a filter-mode hook.
-func isFilterModeStage(stage string) bool {
-	filterModeStagesOnce.Do(func() {
-		filterModeStages = make(map[string]struct{})
-		for id, entry := range contracts.CurrentCoreContracts("").Hooks {
-			if entry.Mode == contracts.HookModeFilter {
-				filterModeStages[id] = struct{}{}
-			}
-		}
-	})
-	_, ok := filterModeStages[stage]
-	return ok
-}
-
-// mergeFilterIntoStageResponse runs the same-named filter pipeline for a
-// filter-mode stage and merges the resulting object into the stage response. It
-// returns ok=false when stage is not filter-mode or the filters produced no
-// usable object, in which case the plain stage response is used.
-func (s *Server) mergeFilterIntoStageResponse(ctx context.Context, stage string, req plugingo.HookRequest, resp plugingo.HookPipelineResponse, failClosed bool) (map[string]any, bool) {
-	if !isFilterModeStage(stage) {
-		return nil, false
-	}
-	hookName, _, _ := strings.Cut(stage, "@")
-	if hookName == "" {
-		return nil, false
-	}
-	var initial any = map[string]any{}
-	if v, ok := req.Metadata[metadataFilterInitial]; ok && v != nil {
-		initial = v
-	}
-	fRes, err := s.manager.ExecuteFilterPipeline(ctx, hookName, initial, req.Metadata, plugingo.HookContext{
-		Domain:      req.Domain,
-		MailboxAddr: req.SASLUser,
-		Metadata:    req.Metadata,
-	})
-	if err != nil || len(fRes.Value) == 0 {
-		return nil, false
-	}
-	var out map[string]any
-	if err := json.Unmarshal(fRes.Value, &out); err != nil || out == nil {
-		return nil, false
-	}
-	if resp.Action == "" {
-		resp.Action = "allow"
-	}
-	merged := hookResponseWithFailClosed(resp, failClosed)
-	for k, v := range out {
-		if _, reserved := stageResponseReservedKeys[k]; reserved {
-			continue
-		}
-		merged[k] = v
-	}
-	return merged, true
-}
-
-type internalFilterRequest struct {
-	Hook         string          `json:"hook,omitempty"`
-	InitialValue json.RawMessage `json:"initial_value,omitempty"`
-	Args         json.RawMessage `json:"args,omitempty"`
-	Context      struct {
-		Domain   string         `json:"domain,omitempty"`
-		TenantID int64          `json:"tenant_id,omitempty"`
-		User     string         `json:"user,omitempty"`
-		Metadata map[string]any `json:"metadata,omitempty"`
-	} `json:"context,omitempty"`
-}
-
-func (s *Server) handleInternalFilter(w http.ResponseWriter, r *http.Request) {
-	if !s.verifyHookSecret(r) {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
-		return
-	}
-	hook := r.PathValue("hook")
-	if hook == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing hook"})
-		return
-	}
-	body, err := readCapped(r.Body, s.maxBodyBytes)
-	if err != nil {
-		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
-		return
-	}
-	var req internalFilterRequest
-	if len(strings.TrimSpace(string(body))) > 0 {
-		if err := json.Unmarshal(body, &req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid filter request JSON"})
-			return
-		}
-	}
-	res, err := s.manager.ExecuteFilterPipeline(r.Context(), hook, req.InitialValue, req.Args, plugingo.HookContext{
-		Domain:      req.Context.Domain,
-		TenantID:    req.Context.TenantID,
-		MailboxAddr: req.Context.User,
-		Metadata:    req.Context.Metadata,
-	})
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
-}
-
-func (s *Server) handleInternalHookAction(w http.ResponseWriter, r *http.Request) {
-	if !s.verifyHookSecret(r) {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
-		return
-	}
-	hook := r.PathValue("hook")
-	if hook == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing hook"})
-		return
-	}
-	body, err := readCapped(r.Body, s.maxBodyBytes)
-	if err != nil {
-		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
-		return
-	}
-	var req internalFilterRequest
-	if len(strings.TrimSpace(string(body))) > 0 {
-		if err := json.Unmarshal(body, &req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid action request JSON"})
-			return
-		}
-	}
-	res, err := s.manager.ExecuteHookAction(r.Context(), hook, req.Args, plugingo.HookContext{
-		Domain:      req.Context.Domain,
-		TenantID:    req.Context.TenantID,
-		MailboxAddr: req.Context.User,
-		Metadata:    req.Context.Metadata,
-	})
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleInternalLifecycle(w http.ResponseWriter, r *http.Request) {
@@ -648,6 +483,8 @@ func (s *Server) handlePluginRoute(w http.ResponseWriter, r *http.Request) {
 	switch match.Route.Kind {
 	case "static":
 		s.serveStatic(w, r, match, rel)
+	case "sandbox":
+		s.serveSandbox(w, r, match, rel)
 	case "http":
 		s.serveHTTP(w, r, match, rel)
 	default:
@@ -709,7 +546,11 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, match Route
 	// them too. Revalidation (ETag + no-cache) replaces the old shared
 	// max-age so a revoked or updated plugin is never served stale.
 	h := w.Header()
-	h.Set("Content-Security-Policy", staticCSP(match.Route.AllowedScriptOrigins))
+	if match.Runtime.manifest.SchemaVersion == contracts.AppPlatformManifestVersion {
+		h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	} else {
+		h.Set("Content-Security-Policy", staticCSP(match.Route.AllowedScriptOrigins))
+	}
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")

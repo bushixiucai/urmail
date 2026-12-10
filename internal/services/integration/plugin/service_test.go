@@ -1200,6 +1200,26 @@ func (m *memoryStore) SetPluginCompatState(_ context.Context, pluginID string, s
 	if !ok {
 		return PluginRecord{}, ErrPluginNotFound
 	}
+	if state.ActivateStagedVersion != "" {
+		if p.ActiveVersion != state.ExpectedActiveVersion || p.stagedVersionOf() != state.ActivateStagedVersion ||
+			p.Status != StatusPendingReapproval {
+			return PluginRecord{}, ErrPluginNotApproved
+		}
+		var selected *PackageRecord
+		for _, pkg := range m.packages[pluginID] {
+			if pkg.Version == state.ActivateStagedVersion {
+				selected = &pkg
+				break
+			}
+		}
+		if selected == nil {
+			return PluginRecord{}, ErrPackageNotFound
+		}
+		p.ActiveVersion = selected.Version
+		p.StagedVersion = ""
+		p.ImageDigest = selected.Digest
+		p.Manifest = selected.Manifest
+	}
 	p.Status = state.Status
 	p.Enabled = state.Enabled
 	if state.ApprovedByOperator != nil {

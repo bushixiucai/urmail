@@ -2,7 +2,7 @@
   "name": "@urmail/ui",
   "version": "0.1.0",
   "private": false,
-  "description": "UI primitives for urMail extensions: Region and extension error boundaries.",
+  "description": "Shared urMail core interface components.",
   "type": "module",
   "sideEffects": false,
   "main": "./index.ts",
@@ -17,7 +17,6 @@
     "!*.test.*"
   ],
   "peerDependencies": {
-    "@urmail/hooks": "^0.1.0",
     "@urmail/sdk": "^0.1.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

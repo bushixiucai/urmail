@@ -1,10 +1,15 @@
+import {
+  useWorkspaceUIActionList,
+  WorkspaceActionPanel,
+  WorkspaceUIActions,
+} from "../ui-actions";
 import { lazy, Suspense, useCallback, useMemo } from "react";
-import { defaultRegionRegistry } from "@urmail/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   Blocks,
+  CalendarDays,
   FileText,
   Filter,
   Forward,
@@ -39,7 +44,6 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
-import { Region } from "@urmail/ui";
 import {
   getMailboxAddress,
   mailboxRequest,
@@ -53,13 +57,12 @@ import { executeWorkspaceFrameAction } from "../apps/workspace-app-frame";
 import {
   getLocalizedAppDescription,
   getLocalizedAppName,
-  hasPluginSettingsTab,
   hasUserSettingsSchema,
   normalizeWorkspaceApps,
   type WorkspaceAppsResponse,
 } from "../apps/workspace-apps-page";
 import { PluginSchemaSettings } from "./plugin-schema-settings";
-import { useRegionRegistryVersion } from "../use-region-registry-version";
+import { DAVSourcesSection } from "./dav-sources-section";
 import { useWorkspaceTheme } from "../workspace-shell";
 import { cn } from "@/lib/utils";
 
@@ -172,6 +175,14 @@ export function WorkspaceSettingsPage() {
     },
     [setSelectedThemeId, workspaceTheme],
   );
+  const saveThemeSupplements = useMutation({
+    mutationFn: (ids: string[]) =>
+      mailboxRequest("/api/v1/mailbox/preferences/appearance", {
+        method: "PATCH",
+        body: { supplement_theme_ids: ids },
+      }),
+    onSuccess: () => workspaceTheme?.reloadThemeBootstrap(),
+  });
 
   const mailboxScope = (getMailboxAddress() || "").toLowerCase();
   const appsQuery = useQuery({
@@ -184,12 +195,12 @@ export function WorkspaceSettingsPage() {
     },
   });
 
-  const registryVersion = useRegionRegistryVersion();
   const pluginSettingsApps = useMemo(
-    () => (appsQuery.data ?? []).filter(hasPluginSettingsTab),
-    // `registryVersion` re-evaluates ESM settings tabs registered later.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [appsQuery.data, registryVersion],
+    () =>
+      workspaceTheme?.safeMode?.active
+        ? []
+        : (appsQuery.data ?? []).filter(hasUserSettingsSchema),
+    [appsQuery.data, workspaceTheme?.safeMode?.active],
   );
 
   const accountGroup: NavItemDef[] = [
@@ -213,6 +224,7 @@ export function WorkspaceSettingsPage() {
       label: t("settings.nav.connected_apps", "Connected Apps"),
       icon: Plug,
     },
+    { id: "dav_sources", label: t("workspace.dav.title"), icon: CalendarDays },
   ];
 
   const mailGroup: NavItemDef[] = [
@@ -253,28 +265,39 @@ export function WorkspaceSettingsPage() {
     },
   ];
 
+  const settingsActions = useWorkspaceUIActionList("settings.tabs");
+  const actionTab = (action: { plugin_id: string; id: string }) => {
+    const app = appsQuery.data?.find(
+      (item) => item.plugin_id === action.plugin_id,
+    );
+    return app && app.settings_tab === action.id && !hasUserSettingsSchema(app)
+      ? "plugin:" + action.plugin_id
+      : "action:" + action.plugin_id + "/" + action.id;
+  };
+  const activeAction = settingsActions.find(
+    (action) => actionTab(action) === activeTab,
+  );
   const pluginGroup: NavItemDef[] = pluginSettingsApps.map((app) => ({
     id: `plugin:${app.plugin_id}`,
     label: getLocalizedAppName(app, t),
     icon: Blocks,
   }));
 
+  pluginGroup.push(
+    ...settingsActions.map((action) => ({
+      id: actionTab(action),
+      label: action.label,
+      icon: Blocks,
+    })),
+  );
+
   const activePluginId = activeTab.startsWith("plugin:")
     ? activeTab.slice("plugin:".length)
     : null;
-  const activePluginSettingsContext = useMemo(
-    () => ({ activeTab, pluginId: activePluginId }),
-    [activeTab, activePluginId],
-  );
-  const activePluginESMItems = useMemo(() => {
-    if (!activePluginId) return [];
-    return defaultRegionRegistry
-      .getItemsForRegion("workspace.settings.tabs", activePluginSettingsContext)
-      .filter((item) => item.namespace === `plugin:${activePluginId}`);
-  }, [activePluginId, activePluginSettingsContext]);
-  const activePluginApp = activePluginId
-    ? (appsQuery.data ?? []).find((a) => a.plugin_id === activePluginId)
-    : undefined;
+  const activePluginApp =
+    activePluginId && !workspaceTheme?.safeMode?.active
+      ? (appsQuery.data ?? []).find((a) => a.plugin_id === activePluginId)
+      : undefined;
 
   const handleFrameAction = useCallback(
     (type: string, payload?: unknown) => {
@@ -325,6 +348,11 @@ export function WorkspaceSettingsPage() {
         return {
           title: t("page.webmail.connected_apps.title"),
           description: t("page.webmail.connected_apps.desc"),
+        };
+      case "dav_sources":
+        return {
+          title: t("workspace.dav.title"),
+          description: t("workspace.dav.description"),
         };
       case "signatures":
         return {
@@ -644,6 +672,45 @@ export function WorkspaceSettingsPage() {
                       );
                     })()}
 
+                  {(userChoice?.allowed_supplements?.length ?? 0) > 0 && (
+                    <fieldset className="space-y-2">
+                      <legend className="mb-1 text-xs font-medium">
+                        {t("appearance.supplemental_themes")}
+                      </legend>
+                      {userChoice?.allowed_supplements?.map((item) => {
+                        const selected =
+                          userChoice.selected_supplement_ids ?? [];
+                        const active = selected.includes(item.id);
+                        return (
+                          <Button
+                            key={item.id}
+                            type="button"
+                            size="sm"
+                            variant={active ? "secondary" : "outline"}
+                            aria-pressed={active}
+                            disabled={saveThemeSupplements.isPending}
+                            onClick={() =>
+                              saveThemeSupplements.mutate(
+                                active
+                                  ? selected.filter((id) => id !== item.id)
+                                  : [...selected, item.id],
+                              )
+                            }
+                          >
+                            {item.id === "builtin-high-contrast"
+                              ? t("appearance.high_contrast")
+                              : item.name || item.id}
+                          </Button>
+                        );
+                      })}
+                      {saveThemeSupplements.isError && (
+                        <p role="alert" className="text-xs text-destructive">
+                          {t("appearance.supplemental_themes_save_failed")}
+                        </p>
+                      )}
+                    </fieldset>
+                  )}
+
                   <div className="grid min-w-0 gap-1.5">
                     <Label className="text-xs text-muted-foreground">
                       {t("webmail_next.mark_read")}
@@ -684,6 +751,7 @@ export function WorkspaceSettingsPage() {
                 <MailboxConnectedAppsSection />
               </section>
             )}
+            {activeTab === "dav_sources" && <DAVSourcesSection />}
 
             {activeTab === "signatures" && <IdentitiesSignaturesSection />}
             {activeTab === "snippets" && <SnippetsSection />}
@@ -695,23 +763,22 @@ export function WorkspaceSettingsPage() {
             {activeTab === "privacy" && <RemoteImagesSection />}
             {activeTab === "import" && <ImportMigrationSection />}
 
-            {activePluginId
+            {activeAction &&
+              (activeAction.page ? (
+                <WorkspaceActionPanel action={activeAction} context={{}} />
+              ) : (
+                <WorkspaceUIActions
+                  point="settings.tabs"
+                  only={activeAction.id}
+                  plugin={activeAction.plugin_id}
+                  context={{}}
+                />
+              ))}
+            {activePluginId && !activeAction
               ? (() => {
                   const hasSchema = hasUserSettingsSchema(
                     activePluginApp ?? {},
                   );
-
-                  if (activePluginESMItems.length > 0) {
-                    return (
-                      <Region
-                        name="workspace.settings.tabs"
-                        layout="vertical"
-                        namespaceFilter={`plugin:${activePluginId}`}
-                        maxItemsPerNamespace={1}
-                        context={activePluginSettingsContext}
-                      />
-                    );
-                  }
 
                   if (hasSchema && activePluginApp) {
                     return (

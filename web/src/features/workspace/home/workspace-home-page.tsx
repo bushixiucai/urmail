@@ -1,6 +1,5 @@
+import { useBuiltinAccess } from "../builtin-access";
 import { useMemo, useState, type FormEvent } from "react";
-import { resolveTemplate } from "@urmail/sdk";
-import { Region } from "@urmail/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
@@ -149,6 +148,7 @@ function ListSkeleton({ rows = 4 }: { rows?: number }) {
 }
 
 function WorkspaceHomePageDefault() {
+  const builtinAccess = useBuiltinAccess();
   const { t, i18n } = useTranslation();
   const auth = useOptionalAuth();
   const queryClient = useQueryClient();
@@ -208,6 +208,7 @@ function WorkspaceHomePageDefault() {
 
   const tasksQuery = useQuery({
     queryKey: workspaceKeys.tasks(mailboxScope),
+    enabled: builtinAccess.tasks,
     queryFn: () => listTasks(),
     staleTime: QUERY_STALE_TIME,
     retry: 1,
@@ -215,6 +216,7 @@ function WorkspaceHomePageDefault() {
 
   const notesQuery = useQuery({
     queryKey: workspaceKeys.recentNotes(mailboxScope, 5),
+    enabled: builtinAccess.notes,
     queryFn: async () => (await listRecentNotes(5)).slice(0, 5),
     staleTime: QUERY_STALE_TIME,
     retry: 1,
@@ -1121,28 +1123,32 @@ function WorkspaceHomePageDefault() {
               {t("workspace.home.quick_compose")}
             </Link>
           </Button>
-          <Button
-            asChild
-            variant="outline"
-            size="sm"
-            data-testid="quick-action-task"
-          >
-            <Link to="/workspace/tasks?new=1">
-              <CheckSquare className="mr-1.5 h-4 w-4" />
-              {t("workspace.home.quick_new_task")}
-            </Link>
-          </Button>
-          <Button
-            asChild
-            variant="outline"
-            size="sm"
-            data-testid="quick-action-note"
-          >
-            <Link to="/workspace/notes?new=1">
-              <FileText className="mr-1.5 h-4 w-4" />
-              {t("workspace.home.quick_new_note")}
-            </Link>
-          </Button>
+          {builtinAccess.tasks && (
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+              data-testid="quick-action-task"
+            >
+              <Link to="/workspace/tasks?new=1">
+                <CheckSquare className="mr-1.5 h-4 w-4" />
+                {t("workspace.home.quick_new_task")}
+              </Link>
+            </Button>
+          )}
+          {builtinAccess.notes && (
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+              data-testid="quick-action-note"
+            >
+              <Link to="/workspace/notes?new=1">
+                <FileText className="mr-1.5 h-4 w-4" />
+                {t("workspace.home.quick_new_note")}
+              </Link>
+            </Button>
+          )}
           <Button
             asChild
             variant="outline"
@@ -1159,23 +1165,20 @@ function WorkspaceHomePageDefault() {
 
       {/* Sortable core home widgets (KPI strip + masonry overview). */}
       <WorkspaceHomeWidgets
-        coreWidgets={coreWidgets}
+        coreWidgets={coreWidgets.filter(
+          (widget) =>
+            (builtinAccess.tasks ||
+              (widget.id !== "core:kpi-open-tasks" &&
+                widget.id !== "core:my-tasks")) &&
+            (builtinAccess.notes || widget.id !== "core:recent-notes"),
+        )}
         mailboxScope={mailboxScope}
-      />
-      <Region
-        name="workspace.home.widgets"
-        layout="vertical"
-        context={{ mailboxScope }}
       />
     </div>
   );
 }
 
 export function WorkspaceHomePage() {
-  const HomeTemplate = resolveTemplate(
-    "workspace.home",
-    WorkspaceHomePageDefault,
-    ["workspace.home.widgets"],
-  );
+  const HomeTemplate = WorkspaceHomePageDefault;
   return <HomeTemplate />;
 }

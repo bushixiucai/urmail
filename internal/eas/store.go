@@ -24,8 +24,7 @@ type Device struct {
 	Provisioned     bool
 }
 
-// Folder is one entry of the exposed hierarchy: an email special folder plus
-// the default addressbook and default calendar from the collab tables.
+// Folder identifies an email folder, address book, or calendar in the device hierarchy.
 type Folder struct {
 	ID          string // opaque collection id, e.g. "e:INBOX", "ab:17", "cal:3"
 	ParentID    string

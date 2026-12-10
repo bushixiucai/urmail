@@ -159,11 +159,9 @@ export interface AppearanceThemeSummary {
   install_source?: string;
   auto_update: boolean;
   status: string;
-  esm_authorized?: boolean;
-  esm_authorized_publisher?: string;
-  esm_authorized_at?: string;
   warning_untested?: boolean;
   manifest?: {
+    class?: "base" | "supplement";
     name?: string;
     description?: string;
     readme?: string;
@@ -196,6 +194,7 @@ export interface AppearanceSettingsRecord {
   identity: SiteIdentity;
   identity_draft?: SiteIdentity | null;
   user_choice_enabled: boolean;
+  user_choice_inherited?: boolean;
   user_choice_theme_ids: string[];
   revision: number;
   published_at?: string | null;

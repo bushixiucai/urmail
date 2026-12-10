@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +18,7 @@ import (
 )
 
 func extGetFrom(r *gin.Engine, remoteIP, target string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, target, nil)
 	req.RemoteAddr = remoteIP + ":4321"
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
@@ -28,8 +29,8 @@ func hardeningPluginStore(t *testing.T) (*fakeExtAssetStore, *ExtAssetsHandler, 
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	pkg := buildTestTarGz(t, map[string][]byte{
-		"dist/index.mjs": []byte("export default 1;"),
-		"dist/style.css": []byte(".x{}"),
+		"dist/secondary.css": []byte(".y{}"),
+		"dist/style.css":     []byte(".x{}"),
 	})
 	st := &fakeExtAssetStore{
 		plugins: map[string]ExtPluginAssetInfo{"my-plugin@1.2.0": basePluginInfo("my-plugin")},
@@ -39,7 +40,7 @@ func hardeningPluginStore(t *testing.T) (*fakeExtAssetStore, *ExtAssetsHandler, 
 	return st, h, newExtPluginRouter(h)
 }
 
-const hardeningPluginURL = "/_ext/plugins/my-plugin/1.2.0/" + testExtDigestTag + "/dist/index.mjs"
+const hardeningPluginURL = "/_ext/plugins/my-plugin/1.2.0/" + testExtDigestTag + "/dist/secondary.css"
 
 // A URL whose digest does not match the stored package must be answered from the
 // metadata query alone: package_bytes is never read, nothing is unpacked.
@@ -50,16 +51,16 @@ func TestExtAssets_DigestMismatchNeverReadsPackage(t *testing.T) {
 
 	for i := 0; i < 50; i++ {
 		digest := fmt.Sprintf("%016x", 0xdead00000000+i)
-		w := extGet(r, "/_ext/plugins/my-plugin/1.2.0/"+digest+"/dist/index.mjs")
+		w := extGet(r, "/_ext/plugins/my-plugin/1.2.0/"+digest+"/dist/secondary.css")
 		if w.Code != http.StatusNotFound {
 			t.Fatalf("random digest %s: expected 404, got %d", digest, w.Code)
 		}
 	}
 	// Unknown plugin and stale version are metadata-only misses as well.
-	if w := extGet(r, "/_ext/plugins/ghost/1.2.0/"+testExtDigestTag+"/dist/index.mjs"); w.Code != http.StatusNotFound {
+	if w := extGet(r, "/_ext/plugins/ghost/1.2.0/"+testExtDigestTag+"/dist/secondary.css"); w.Code != http.StatusNotFound {
 		t.Fatalf("unknown plugin: %d", w.Code)
 	}
-	if w := extGet(r, "/_ext/plugins/my-plugin/9.9.9/"+testExtDigestTag+"/dist/index.mjs"); w.Code != http.StatusNotFound {
+	if w := extGet(r, "/_ext/plugins/my-plugin/9.9.9/"+testExtDigestTag+"/dist/secondary.css"); w.Code != http.StatusNotFound {
 		t.Fatalf("unknown version: %d", w.Code)
 	}
 	if _, pkgReads := st.counts(); pkgReads != 0 {
@@ -108,7 +109,7 @@ func TestExtAssets_PackageCacheHit(t *testing.T) {
 		t.Fatalf("package read must be pinned to the validated digest, got %q", st.lastDigest)
 	}
 	// A missing file in a cached package is a plain 404 and does not reload.
-	if w := extGet(r, "/_ext/plugins/my-plugin/1.2.0/"+testExtDigestTag+"/dist/missing.mjs"); w.Code != http.StatusNotFound {
+	if w := extGet(r, "/_ext/plugins/my-plugin/1.2.0/"+testExtDigestTag+"/dist/missing.css"); w.Code != http.StatusNotFound {
 		t.Fatalf("missing file: %d", w.Code)
 	}
 	if _, pkg := st.counts(); pkg != 1 {
@@ -116,7 +117,7 @@ func TestExtAssets_PackageCacheHit(t *testing.T) {
 	}
 }
 
-// The cache stores package content only. Disabling, de-authorizing, revoking or
+// The cache stores package content only. Disabling, revoking or
 // unassigning takes effect on the very next request even though the bytes are cached,
 // and restoring the state serves from the same cache entry.
 func TestExtAssets_RevocationIsImmediateDespiteCache(t *testing.T) {
@@ -126,9 +127,7 @@ func TestExtAssets_RevocationIsImmediateDespiteCache(t *testing.T) {
 	}
 	revokers := map[string]func(*ExtPluginAssetInfo){
 		"disabled":          func(i *ExtPluginAssetInfo) { i.Enabled = false },
-		"esm deauthorized":  func(i *ExtPluginAssetInfo) { i.ESMAuthorized = false },
 		"publisher revoked": func(i *ExtPluginAssetInfo) { i.PublisherRevoked = true },
-		"publisher changed": func(i *ExtPluginAssetInfo) { i.Publisher = "someone-else" },
 		"signature lost":    func(i *ExtPluginAssetInfo) { i.SignatureVerified = false },
 		"incompatible":      func(i *ExtPluginAssetInfo) { i.Status = plugin.StatusDisabledIncompatible },
 		"version rolled":    func(i *ExtPluginAssetInfo) { i.Version = "1.3.0" },
@@ -221,7 +220,7 @@ func TestExtAssets_MissRateLimit(t *testing.T) {
 	h.misses.now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
 	advance := func(d time.Duration) { mu.Lock(); now = now.Add(d); mu.Unlock() }
 	missURL := func(i int) string {
-		return fmt.Sprintf("/_ext/plugins/my-plugin/1.2.0/%016x/dist/index.mjs", 0xabc000+i)
+		return fmt.Sprintf("/_ext/plugins/my-plugin/1.2.0/%016x/dist/secondary.css", 0xabc000+i)
 	}
 
 	// Matching requests never consume budget, however many there are.
@@ -265,7 +264,7 @@ func TestExtAssets_MissRateLimit(t *testing.T) {
 	}
 	// 400 / 403 shaped requests are not misses.
 	for i := 0; i < 100; i++ {
-		extGetFrom(r, "192.0.2.50", "/_ext/plugins/my-plugin/1.2.0/XYZ/dist/index.mjs")
+		extGetFrom(r, "192.0.2.50", "/_ext/plugins/my-plugin/1.2.0/XYZ/dist/secondary.css")
 	}
 	if w := extGetFrom(r, "192.0.2.50", hardeningPluginURL); w.Code != http.StatusOK {
 		t.Fatalf("malformed URLs must not be charged, got %d", w.Code)
@@ -385,21 +384,21 @@ func TestExtPackageFiles_CSSVerdictMemoized(t *testing.T) {
 // Lookup precedence matches the historical resolution order for plugin and theme packages.
 func TestBuildExtFiles_ResolutionOrder(t *testing.T) {
 	pkg := buildTestTarGz(t, map[string][]byte{
-		"dist/index.mjs":   []byte("dist"),
-		"static/logo.css":  []byte("static"),
-		"ui/panel.css":     []byte("ui"),
-		"other/raw.mjs":    []byte("raw"),
-		"dist/data.wasm":   []byte("wasm-not-servable"),
-		"manifest.json":    []byte(`{}`),
-		"dist/nested/a.js": []byte("nested"),
+		"dist/index.css":      []byte("dist"),
+		"static/logo.css":     []byte("static"),
+		"ui/panel.css":        []byte("ui"),
+		"other/raw.svg":       []byte("raw"),
+		"dist/data.wasm":      []byte("wasm-not-servable"),
+		"manifest.json":       []byte(`{}`),
+		"dist/nested/a.woff2": []byte("nested"),
 	})
 	f := buildPluginExtFiles(pkg)
 	for path, want := range map[string]string{
-		"dist/index.mjs":   "dist",
-		"static/logo.css":  "static",
-		"ui/panel.css":     "ui",
-		"other/raw.mjs":    "raw",
-		"dist/nested/a.js": "nested",
+		"dist/index.css":      "dist",
+		"static/logo.css":     "static",
+		"ui/panel.css":        "ui",
+		"other/raw.svg":       "raw",
+		"dist/nested/a.woff2": "nested",
 	} {
 		if got, ok := f.lookup(path); !ok || string(got) != want {
 			t.Errorf("plugin lookup %q = %q, %v; want %q", path, got, ok, want)
@@ -417,7 +416,7 @@ func TestBuildExtFiles_ResolutionOrder(t *testing.T) {
 		"dist/theme.mjs":   []byte("export default {}"),
 	})
 	tf := buildThemeExtFiles(tpkg)
-	for _, path := range []string{"assets/theme.css", "dist/theme.mjs"} {
+	for _, path := range []string{"assets/theme.css"} {
 		if _, ok := tf.lookup(path); !ok {
 			t.Errorf("theme lookup %q failed", path)
 		}

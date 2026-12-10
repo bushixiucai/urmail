@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ColumnDef } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
 import { Bell, Clock, Settings2 } from "lucide-react";
@@ -30,7 +30,7 @@ type Notice = {
   created_at: string;
 };
 
-type NotifyTab = "logs" | "channels" | "reminders";
+type NotifyTab = "logs" | "channels" | "reminders" | "member";
 
 export function NotificationsPage() {
   const { t } = useTranslation();
@@ -39,9 +39,12 @@ export function NotificationsPage() {
   const auth = useOptionalAuth();
   const canManage = auth ? auth.hasPermission("notifications:manage") : false;
 
+  const canManageMember = Boolean(auth?.hasPermission("plugins:write"));
   const rawTab = searchParams.get("tab") as NotifyTab | null;
   const activeTab: NotifyTab =
-    rawTab && (rawTab === "channels" || rawTab === "reminders") && canManage
+    rawTab &&
+    ((rawTab === "member" && canManageMember) ||
+      ((rawTab === "channels" || rawTab === "reminders") && canManage))
       ? rawTab
       : "logs";
 
@@ -76,6 +79,12 @@ export function NotificationsPage() {
       label: t("notify.tab_reminders", { defaultValue: "提醒策略" }),
       icon: Clock,
       hidden: !canManage,
+    },
+    {
+      id: "member",
+      label: t("workspace.notifications.member_policy"),
+      icon: Bell,
+      hidden: !canManageMember,
     },
   ];
 
@@ -192,8 +201,82 @@ export function NotificationsPage() {
         </div>
       )}
 
+      {activeTab === "member" && <MemberPolicy />}
       {activeTab === "channels" && canManage && <NotificationAdmin />}
       {activeTab === "reminders" && canManage && <ReminderPolicy />}
+    </div>
+  );
+}
+
+interface MemberPolicyRow {
+  source_app: string;
+  type_id: string;
+  default_inapp: boolean;
+  mandatory_inapp: boolean;
+}
+function MemberPolicy() {
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  const key = ["console", "member-notification-policy"];
+  const path = "/api/v1/workspace/notification-policy";
+  const policies = useQuery({
+    queryKey: key,
+    queryFn: () => request<{ policies: MemberPolicyRow[] }>(path),
+  });
+  const save = useMutation({
+    mutationFn: (row: MemberPolicyRow) =>
+      request(path, { method: "PUT", body: row }),
+    onSuccess: () => client.invalidateQueries({ queryKey: key }),
+  });
+  return (
+    <div className="space-y-3">
+      {(policies.error || save.error) && (
+        <p role="alert" className="text-sm text-destructive">
+          {t("workspace.notifications.failed")}
+        </p>
+      )}
+      {policies.data?.policies.map((row) => (
+        <div
+          key={row.source_app + row.type_id}
+          className="flex flex-wrap items-center justify-between gap-3 border-b py-3"
+        >
+          <div>
+            <p className="text-sm font-medium">
+              {t("workspace.notifications." + row.type_id, {
+                defaultValue: row.type_id,
+              })}
+            </p>
+            <p className="text-xs text-muted-foreground">{row.source_app}</p>
+          </div>
+          <div className="flex flex-wrap gap-4 text-sm">
+            <label>
+              <input
+                type="checkbox"
+                checked={row.default_inapp || row.mandatory_inapp}
+                disabled={row.mandatory_inapp || save.isPending}
+                onChange={(e) =>
+                  save.mutate({ ...row, default_inapp: e.target.checked })
+                }
+              />{" "}
+              {t("workspace.notifications.default_inapp")}
+            </label>
+            {row.source_app === "core:security" &&
+              row.type_id === "security.alert" && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={row.mandatory_inapp}
+                    disabled={save.isPending}
+                    onChange={(e) =>
+                      save.mutate({ ...row, mandatory_inapp: e.target.checked })
+                    }
+                  />{" "}
+                  {t("workspace.notifications.mandatory")}
+                </label>
+              )}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }

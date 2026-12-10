@@ -1,14 +1,11 @@
 import {
   ChangeEvent,
-  ReactNode,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { useHookRegistry } from "@urmail/hooks";
-import { isCustomizerSectionList } from "@/lib/hook-validators";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -79,31 +76,16 @@ import {
   AppearanceSettingsResponse,
   AppearanceThemeSummary,
   ColorModeDefault,
-  ComposeLayout,
   DensityDefault,
   FontStackPreset,
-  ListRowLayout,
   LoginBackground,
   PreviewFrameSnapshot,
   PreviewView,
   RadiusPreset,
-  ReadingPaneLayout,
-  SidebarLayout,
   SiteIdentity,
   ThemeOptionsPayload,
   ThemeStyleVariation,
-  TopbarLayout,
 } from "./types";
-
-interface CustomizerFilterSection {
-  id: string;
-  title: string;
-  schema?: Record<string, unknown>;
-  render?: (ctx: {
-    options: ThemeOptionsPayload;
-    onChange: (nextCustom: Record<string, unknown>) => void;
-  }) => ReactNode;
-}
 
 interface DomainSummary {
   id: number;
@@ -156,6 +138,17 @@ function mergeIdentity(
   return result;
 }
 
+// A persisted pre-v3 draft may still contain retired layout properties.
+function currentOptions(value: ThemeOptionsPayload): ThemeOptionsPayload {
+  const copy = { ...value } as ThemeOptionsPayload & {
+    layout?: unknown;
+    extension_layout?: unknown;
+  };
+  delete copy.layout;
+  delete copy.extension_layout;
+  return copy;
+}
+
 function mergeOptions(
   base?: ThemeOptionsPayload | null,
   override?: ThemeOptionsPayload | null,
@@ -165,10 +158,6 @@ function mergeOptions(
   return {
     ...b,
     ...o,
-    layout: {
-      ...(b.layout ?? {}),
-      ...(o.layout ?? {}),
-    },
     login_background: o.login_background ?? b.login_background,
     login_tagline: {
       ...(b.login_tagline ?? {}),
@@ -351,6 +340,7 @@ export function CustomizerPage() {
   const [identityDraft, setIdentityDraft] = useState<SiteIdentity>({});
   const [optionsDraft, setOptionsDraft] = useState<ThemeOptionsPayload>({});
   const [userChoiceEnabled, setUserChoiceEnabled] = useState<boolean>(false);
+  const [inheritUserChoice, setInheritUserChoice] = useState(false);
   const [userChoiceThemeIds, setUserChoiceThemeIds] = useState<string[]>([]);
 
   const [isDirty, setIsDirty] = useState(false);
@@ -364,13 +354,10 @@ export function CustomizerPage() {
     identity: true,
     theme: true,
     typography: false,
-    layout: false,
     login: false,
     custom: false,
     user_choice: false,
   });
-
-  const hookRegistry = useHookRegistry();
 
   // Preview toolbar state
   const [previewViewport, setPreviewViewport] = useState<"desktop" | "mobile">(
@@ -470,8 +457,11 @@ export function CustomizerPage() {
             [activeThemeId]: loadedTokens,
           }));
         }
-        setUserChoiceEnabled(Boolean(res.settings.user_choice_enabled));
-        setUserChoiceThemeIds(res.settings.user_choice_theme_ids ?? []);
+        const inherited = res.settings.user_choice_inherited === true;
+        const choice = inherited ? res.platform_baseline : res.settings;
+        setInheritUserChoice(inherited);
+        setUserChoiceEnabled(Boolean(choice?.user_choice_enabled));
+        setUserChoiceThemeIds(choice?.user_choice_theme_ids ?? []);
         setIsDirty(Boolean(themeQueryParam && activeThemeId !== serverThemeId));
       } catch (err) {
         setLoadError(errorMessageRef.current(err));
@@ -597,7 +587,7 @@ export function CustomizerPage() {
       styleVariations,
       tokenBindings,
       identity: effectiveIdentity,
-      options: effectiveOptions,
+      options: currentOptions(effectiveOptions),
     }),
     [
       activeThemeTokens,
@@ -653,22 +643,6 @@ export function CustomizerPage() {
     value: ThemeOptionsPayload[K],
   ) => {
     setOptionsDraft((prev) => ({ ...prev, [key]: value }));
-    setIsDirty(true);
-  };
-
-  const updateLayoutField = <
-    K extends keyof NonNullable<ThemeOptionsPayload["layout"]>,
-  >(
-    key: K,
-    value: NonNullable<ThemeOptionsPayload["layout"]>[K],
-  ) => {
-    setOptionsDraft((prev) => ({
-      ...prev,
-      layout: {
-        ...(prev.layout ?? {}),
-        [key]: value,
-      },
-    }));
     setIsDirty(true);
   };
 
@@ -733,9 +707,13 @@ export function CustomizerPage() {
         domain_id: scope === "domain" ? selectedDomainId : null,
         theme_id: draftThemeId,
         identity_draft: identityDraft,
-        options_draft: optionsDraft,
-        user_choice_enabled: userChoiceEnabled,
-        user_choice_theme_ids: userChoiceThemeIds,
+        options_draft: currentOptions(optionsDraft),
+        ...(scope === "domain" && inheritUserChoice
+          ? { inherit_user_choice: true }
+          : {
+              user_choice_enabled: userChoiceEnabled,
+              user_choice_theme_ids: userChoiceThemeIds,
+            }),
       });
       const savedSettings =
         savedRes &&
@@ -889,21 +867,6 @@ export function CustomizerPage() {
     setIsDirty(true);
   };
 
-  const handleResetLayoutField = (
-    key: keyof NonNullable<ThemeOptionsPayload["layout"]>,
-  ) => {
-    if (scope !== "domain" || !selectedDomainId) return;
-    setOptionsDraft((prev) => {
-      const nextLayout = { ...(prev.layout ?? {}) };
-      delete nextLayout[key];
-      return {
-        ...prev,
-        layout: nextLayout,
-      };
-    });
-    setIsDirty(true);
-  };
-
   const handleSelectStyleVariation = (variation: ThemeStyleVariation) => {
     setOptionsDraft((prev) => ({
       ...prev,
@@ -954,13 +917,6 @@ export function CustomizerPage() {
       return Object.keys(val).length === 0;
     }
     return false;
-  };
-
-  const isLayoutInherited = (
-    key: keyof NonNullable<ThemeOptionsPayload["layout"]>,
-  ): boolean => {
-    if (scope !== "domain") return false;
-    return optionsDraft.layout?.[key] === undefined;
   };
 
   const inheritedLabel = t("appearance.customizer.inherited_from_platform", {
@@ -1550,13 +1506,15 @@ export function CustomizerPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {themes.map((theme) => (
-                      <SelectItem key={theme.id} value={theme.id}>
-                        {t(`theme.${theme.id}.name`, {
-                          defaultValue: theme.manifest?.name || theme.id,
-                        })}
-                      </SelectItem>
-                    ))}
+                    {themes
+                      .filter((theme) => theme.manifest?.class !== "supplement")
+                      .map((theme) => (
+                        <SelectItem key={theme.id} value={theme.id}>
+                          {t(`theme.${theme.id}.name`, {
+                            defaultValue: theme.manifest?.name || theme.id,
+                          })}
+                        </SelectItem>
+                      ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -1882,236 +1840,6 @@ export function CustomizerPage() {
               </div>
             </AccordionSection>
 
-            {/* 4. Layout Variants */}
-            <AccordionSection
-              id="layout"
-              title={t("appearance.customizer.section.layout", {
-                defaultValue: "Layout Variants",
-              })}
-              isOpen={openSections.layout}
-              onToggle={toggleSection}
-            >
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium">
-                    {t("appearance.customizer.layout_sidebar", {
-                      defaultValue: "Sidebar",
-                    })}
-                  </label>
-                  <InheritanceBadge
-                    show={scope === "domain"}
-                    inherited={isLayoutInherited("sidebar")}
-                    onReset={() => handleResetLayoutField("sidebar")}
-                    inheritedLabel={inheritedLabel}
-                    resetLabel={resetLabel}
-                  />
-                </div>
-                <VisualOptionGroup
-                  ariaLabel={t("appearance.customizer.layout_sidebar", {
-                    defaultValue: "Sidebar",
-                  })}
-                  value={effectiveOptions.layout?.sidebar ?? "full"}
-                  onChange={(val) =>
-                    updateLayoutField("sidebar", val as SidebarLayout)
-                  }
-                  options={[
-                    {
-                      value: "full",
-                      label: t("appearance.customizer.opt_sidebar_full", {
-                        defaultValue: "Full",
-                      }),
-                    },
-                    {
-                      value: "rail",
-                      label: t("appearance.customizer.opt_sidebar_rail", {
-                        defaultValue: "Rail",
-                      }),
-                    },
-                    {
-                      value: "floating",
-                      label: t("appearance.customizer.opt_sidebar_floating", {
-                        defaultValue: "Floating",
-                      }),
-                    },
-                  ]}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium">
-                    {t("appearance.customizer.layout_list_row", {
-                      defaultValue: "List Row",
-                    })}
-                  </label>
-                  <InheritanceBadge
-                    show={scope === "domain"}
-                    inherited={isLayoutInherited("list_row")}
-                    onReset={() => handleResetLayoutField("list_row")}
-                    inheritedLabel={inheritedLabel}
-                    resetLabel={resetLabel}
-                  />
-                </div>
-                <VisualOptionGroup
-                  ariaLabel={t("appearance.customizer.layout_list_row", {
-                    defaultValue: "List Row",
-                  })}
-                  value={effectiveOptions.layout?.list_row ?? "two_line"}
-                  onChange={(val) =>
-                    updateLayoutField("list_row", val as ListRowLayout)
-                  }
-                  options={[
-                    {
-                      value: "compact",
-                      label: t("appearance.customizer.opt_list_compact", {
-                        defaultValue: "Compact",
-                      }),
-                    },
-                    {
-                      value: "two_line",
-                      label: t("appearance.customizer.opt_list_two_line", {
-                        defaultValue: "Two Line",
-                      }),
-                    },
-                    {
-                      value: "card",
-                      label: t("appearance.customizer.opt_list_card", {
-                        defaultValue: "Card",
-                      }),
-                    },
-                  ]}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium">
-                    {t("appearance.customizer.layout_reading_pane", {
-                      defaultValue: "Reading Pane",
-                    })}
-                  </label>
-                  <InheritanceBadge
-                    show={scope === "domain"}
-                    inherited={isLayoutInherited("reading_pane")}
-                    onReset={() => handleResetLayoutField("reading_pane")}
-                    inheritedLabel={inheritedLabel}
-                    resetLabel={resetLabel}
-                  />
-                </div>
-                <VisualOptionGroup
-                  columns={2}
-                  ariaLabel={t("appearance.customizer.layout_reading_pane", {
-                    defaultValue: "Reading Pane",
-                  })}
-                  value={effectiveOptions.layout?.reading_pane ?? "flat"}
-                  onChange={(val) =>
-                    updateLayoutField("reading_pane", val as ReadingPaneLayout)
-                  }
-                  options={[
-                    {
-                      value: "flat",
-                      label: t("appearance.customizer.opt_pane_flat", {
-                        defaultValue: "Flat",
-                      }),
-                    },
-                    {
-                      value: "card",
-                      label: t("appearance.customizer.opt_pane_card", {
-                        defaultValue: "Card",
-                      }),
-                    },
-                  ]}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium">
-                    {t("appearance.customizer.layout_compose", {
-                      defaultValue: "Compose",
-                    })}
-                  </label>
-                  <InheritanceBadge
-                    show={scope === "domain"}
-                    inherited={isLayoutInherited("compose")}
-                    onReset={() => handleResetLayoutField("compose")}
-                    inheritedLabel={inheritedLabel}
-                    resetLabel={resetLabel}
-                  />
-                </div>
-                <VisualOptionGroup
-                  ariaLabel={t("appearance.customizer.layout_compose", {
-                    defaultValue: "Compose",
-                  })}
-                  value={effectiveOptions.layout?.compose ?? "dock"}
-                  onChange={(val) =>
-                    updateLayoutField("compose", val as ComposeLayout)
-                  }
-                  options={[
-                    {
-                      value: "dock",
-                      label: t("appearance.customizer.opt_compose_dock", {
-                        defaultValue: "Dock",
-                      }),
-                    },
-                    {
-                      value: "modal",
-                      label: t("appearance.customizer.opt_compose_modal", {
-                        defaultValue: "Modal",
-                      }),
-                    },
-                    {
-                      value: "fullscreen",
-                      label: t("appearance.customizer.opt_compose_fullscreen", {
-                        defaultValue: "Fullscreen",
-                      }),
-                    },
-                  ]}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium">
-                    {t("appearance.customizer.layout_topbar", {
-                      defaultValue: "Topbar",
-                    })}
-                  </label>
-                  <InheritanceBadge
-                    show={scope === "domain"}
-                    inherited={isLayoutInherited("topbar")}
-                    onReset={() => handleResetLayoutField("topbar")}
-                    inheritedLabel={inheritedLabel}
-                    resetLabel={resetLabel}
-                  />
-                </div>
-                <VisualOptionGroup
-                  columns={2}
-                  ariaLabel={t("appearance.customizer.layout_topbar", {
-                    defaultValue: "Topbar",
-                  })}
-                  value={effectiveOptions.layout?.topbar ?? "standalone"}
-                  onChange={(val) =>
-                    updateLayoutField("topbar", val as TopbarLayout)
-                  }
-                  options={[
-                    {
-                      value: "standalone",
-                      label: t("appearance.customizer.opt_topbar_standalone", {
-                        defaultValue: "Standalone",
-                      }),
-                    },
-                    {
-                      value: "merged",
-                      label: t("appearance.customizer.opt_topbar_merged", {
-                        defaultValue: "Merged",
-                      }),
-                    },
-                  ]}
-                />
-              </div>
-            </AccordionSection>
-
             {/* 5. Login Page */}
             <AccordionSection
               id="login"
@@ -2357,50 +2085,6 @@ export function CustomizerPage() {
               </AccordionSection>
             )}
 
-            {/* 6b. Extension / Theme Customizer Filter Sections */}
-            {hookRegistry
-              .applyFiltersChecked<CustomizerFilterSection[]>(
-                "theme.customizer.sections",
-                [],
-                isCustomizerSectionList<CustomizerFilterSection>(),
-                {
-                  theme: selectedTheme,
-                  scope,
-                  options: effectiveOptions,
-                },
-              )
-              .map((section) => (
-                <AccordionSection
-                  key={section.id}
-                  id={section.id}
-                  title={section.title}
-                  isOpen={Boolean(openSections[section.id])}
-                  onToggle={toggleSection}
-                >
-                  {section.render ? (
-                    section.render({
-                      options: effectiveOptions,
-                      onChange: (nextCustom) =>
-                        updateOptionsField("custom", {
-                          ...(effectiveOptions.custom ?? {}),
-                          ...nextCustom,
-                        }),
-                    })
-                  ) : section.schema ? (
-                    <JsonSchemaForm
-                      schema={section.schema}
-                      value={effectiveOptions.custom ?? {}}
-                      onChange={(next) =>
-                        updateOptionsField("custom", {
-                          ...(effectiveOptions.custom ?? {}),
-                          ...next,
-                        })
-                      }
-                    />
-                  ) : null}
-                </AccordionSection>
-              ))}
-
             {/* 7. User Self-Selection */}
             <AccordionSection
               id="user_choice"
@@ -2419,18 +2103,9 @@ export function CustomizerPage() {
                   </span>
                   <InheritanceBadge
                     show={scope === "domain"}
-                    inherited={
-                      userChoiceEnabled ===
-                        Boolean(
-                          settingsRes?.platform_baseline?.user_choice_enabled,
-                        ) &&
-                      JSON.stringify(userChoiceThemeIds) ===
-                        JSON.stringify(
-                          settingsRes?.platform_baseline
-                            ?.user_choice_theme_ids ?? [],
-                        )
-                    }
+                    inherited={inheritUserChoice}
                     onReset={() => {
+                      setInheritUserChoice(true);
                       setUserChoiceEnabled(
                         Boolean(
                           settingsRes?.platform_baseline?.user_choice_enabled,
@@ -2449,49 +2124,70 @@ export function CustomizerPage() {
                 <Switch
                   checked={userChoiceEnabled}
                   onCheckedChange={(checked) => {
+                    setInheritUserChoice(false);
                     setUserChoiceEnabled(checked);
                     setIsDirty(true);
                   }}
                 />
               </div>
 
-              {userChoiceEnabled && (
-                <div className="space-y-2">
-                  <div className="text-xs font-medium text-muted-foreground">
-                    {t("appearance.customizer.user_choice_allowlist", {
-                      defaultValue: "Allowed Themes",
-                    })}
-                  </div>
-                  {themes.map((themeItem) => {
-                    const checked = userChoiceThemeIds.includes(themeItem.id);
-                    return (
+              {(["base", "supplement"] as const).map((kind) => {
+                const choices = themes.filter(
+                  (item) => (item.manifest?.class ?? "base") === kind,
+                );
+                if (
+                  kind === "supplement" &&
+                  !choices.some((item) => item.id === "builtin-high-contrast")
+                ) {
+                  choices.push({
+                    id: "builtin-high-contrast",
+                    active_version: "",
+                    is_builtin: true,
+                    auto_update: false,
+                    status: "builtin",
+                    manifest: {
+                      class: "supplement",
+                      name: t("appearance.high_contrast"),
+                    },
+                  });
+                }
+                if (kind === "base" && !userChoiceEnabled) return null;
+                return (
+                  <fieldset key={kind} className="space-y-2">
+                    <legend className="text-xs font-medium text-muted-foreground">
+                      {t(
+                        kind === "base"
+                          ? "appearance.customizer.user_choice_allowlist"
+                          : "appearance.supplemental_themes",
+                      )}
+                    </legend>
+                    {choices.map((item) => (
                       <label
-                        key={themeItem.id}
+                        key={item.id}
                         className="flex items-center gap-2 text-xs cursor-pointer"
                       >
                         <Checkbox
-                          checked={checked}
+                          checked={userChoiceThemeIds.includes(item.id)}
                           onCheckedChange={(next) => {
-                            const enabled = Boolean(next);
+                            setInheritUserChoice(false);
                             setUserChoiceThemeIds((prev) =>
-                              enabled
-                                ? Array.from(new Set([...prev, themeItem.id]))
-                                : prev.filter((id) => id !== themeItem.id),
+                              next === true
+                                ? Array.from(new Set([...prev, item.id]))
+                                : prev.filter((id) => id !== item.id),
                             );
                             setIsDirty(true);
                           }}
                         />
                         <span>
-                          {t(`theme.${themeItem.id}.name`, {
-                            defaultValue:
-                              themeItem.manifest?.name || themeItem.id,
+                          {t(`theme.${item.id}.name`, {
+                            defaultValue: item.manifest?.name || item.id,
                           })}
                         </span>
                       </label>
-                    );
-                  })}
-                </div>
-              )}
+                    ))}
+                  </fieldset>
+                );
+              })}
             </AccordionSection>
           </div>
         </div>

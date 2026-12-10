@@ -129,7 +129,10 @@ export function QuickThemeLocaleControls({
               <ThemeIcon className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">{currentModeLabel}</span>
             </button>
-            <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border/70" />
+            <span
+              aria-hidden="true"
+              className="h-4 w-px shrink-0 bg-border/70"
+            />
           </>
         )}
         <button

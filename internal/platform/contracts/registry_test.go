@@ -3,9 +3,9 @@ package contracts
 import "testing"
 
 func TestCurrentCoreContracts(t *testing.T) {
-	c := CurrentCoreContracts("1.0.0")
-	if c.UrmailVersion != "1.0.0" {
-		t.Fatalf("UrmailVersion = %q, want 1.0.0", c.UrmailVersion)
+	c := CurrentCoreContracts("2.0.0")
+	if c.UrmailVersion != "2.0.0" {
+		t.Fatalf("UrmailVersion = %q, want 2.0.0", c.UrmailVersion)
 	}
 	if c.PluginHostABI != CurrentPluginHostABI ||
 		c.PluginHostAPI != CurrentPluginHostAPI ||
@@ -19,8 +19,14 @@ func TestCurrentCoreContracts(t *testing.T) {
 		t.Fatalf("unexpected message.before_store@1 entry: %+v", got)
 	}
 
-	if len(c.Hooks) != 6 {
-		t.Fatalf("len(Hooks) = %d, want 6", len(c.Hooks))
+	if _, exists := c.Hooks["mail.message.render_meta@1"]; exists {
+		t.Fatal("current core advertises the retired render hook")
+	}
+	if historical := CurrentCoreContracts("1.3.0").Hooks["mail.message.render_meta@1"]; historical.Mode != HookModeFilter || historical.State != StateDeprecated || historical.ReplacedBy != "ui.action@1" {
+		t.Fatalf("historical render hook: %+v", historical)
+	}
+	if len(c.Hooks) != 5 {
+		t.Fatalf("len(Hooks) = %d, want 5", len(c.Hooks))
 	}
 	if len(c.Capabilities) != 3 {
 		t.Fatalf("len(Capabilities) = %d, want 3", len(c.Capabilities))
@@ -31,16 +37,10 @@ func TestCurrentCoreContracts(t *testing.T) {
 			t.Fatalf("unexpected capability %s: %+v", id, got)
 		}
 	}
-	for id, want := range map[string]string{
-		"smtp.inbound@1":             HookModeStage,
-		"smtp.submission@1":          HookModeStage,
-		"message.before_store@1":     HookModeStage,
-		"auth.before_login@1":        HookModeStage,
-		"mail.compose.before_send@1": HookModeStage,
-		"mail.message.render_meta@1": HookModeFilter,
-	} {
-		if got := c.Hooks[id].Mode; got != want {
-			t.Fatalf("hook %s mode = %q, want %q", id, got, want)
+	for _, id := range []string{"smtp.inbound@1", "smtp.submission@1", "message.before_store@1", "auth.before_login@1", "mail.compose.before_send@1"} {
+		entry, exists := c.Hooks[id]
+		if !exists || entry.Kind != "hook" || entry.Mode != HookModeStage || entry.State != StateActive {
+			t.Fatalf("unexpected hook %s: %+v", id, entry)
 		}
 	}
 	if len(c.Events) != 16 {
@@ -48,12 +48,6 @@ func TestCurrentCoreContracts(t *testing.T) {
 	}
 	if len(c.HostCapabilities) != 4 {
 		t.Fatalf("len(HostCapabilities) = %d, want 4", len(c.HostCapabilities))
-	}
-	for _, id := range []string{"mail.compose.before_send@1", "mail.message.render_meta@1"} {
-		got, ok := c.Hooks[id]
-		if !ok || got.Kind != "hook" || got.State != StateActive {
-			t.Fatalf("unexpected hook %s: %+v", id, got)
-		}
 	}
 	for _, id := range []string{
 		"calendar.event.created.v1",

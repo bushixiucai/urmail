@@ -48,6 +48,8 @@ export interface ThemeUserChoice {
   theme_ids?: string[];
   allowed_themes?: AllowedSkinTheme[];
   selected_theme_id?: string | null;
+  allowed_supplements?: AllowedSkinTheme[];
+  selected_supplement_ids?: string[];
 }
 
 const SAFE_SKIN_TOKEN_NAME_RE = /^--(um|brand)-[a-z0-9-]+$/;

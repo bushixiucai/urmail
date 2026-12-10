@@ -1,6 +1,6 @@
 {
   "$comment": "Authoritative UI contract manifest. sdk/UI_CONTRACT.md is the prose rendition; web/scripts/check-ui-contract.mjs and web/packages/sdk/ui-contract.test.ts verify both against the code.",
-  "version": 1,
+  "version": 2,
   "scope": {
     "selector": "[data-urmail-skin=\"active\"]",
     "description": "Every selector of a theme stylesheet must start with this scope; the server sanitiser rejects anything else."
@@ -1390,134 +1390,6 @@
       "description": "Extension-owned namespace. Extensions may define and use any --um-ext-* variable; core never reads or defines them."
     }
   ],
-  "regions": [
-    {
-      "name": "workspace.shell.nav",
-      "stability": "stable",
-      "since": 1,
-      "description": "Workspace navigation rail items."
-    },
-    {
-      "name": "workspace.shell.sidebar.footer",
-      "stability": "stable",
-      "since": 1,
-      "description": "Footer of the workspace sidebar."
-    },
-    {
-      "name": "workspace.shell.header.actions",
-      "stability": "stable",
-      "since": 1,
-      "description": "Actions in the workspace header."
-    },
-    {
-      "name": "workspace.home.widgets",
-      "stability": "stable",
-      "since": 1,
-      "description": "Widgets on the workspace home page."
-    },
-    {
-      "name": "workspace.command.actions",
-      "stability": "stable",
-      "since": 1,
-      "description": "Actions in the command palette."
-    },
-    {
-      "name": "workspace.settings.tabs",
-      "stability": "stable",
-      "since": 1,
-      "description": "Plugin tabs of the workspace settings page (context: activeTab, pluginId)."
-    },
-    {
-      "name": "workspace.app.<plugin_id>",
-      "stability": "stable",
-      "since": 1,
-      "description": "Full-page app surface of one plugin; only that plugin's namespace renders here."
-    },
-    {
-      "name": "workspace.mail.top.nav",
-      "stability": "stable",
-      "since": 1,
-      "description": "Top section of the mail navigation rail."
-    },
-    {
-      "name": "workspace.mail.accounts.nav",
-      "stability": "stable",
-      "since": 1,
-      "description": "Accounts section of the mail navigation rail."
-    },
-    {
-      "name": "workspace.mail.list.toolbar",
-      "stability": "stable",
-      "since": 1,
-      "description": "Toolbar above the message list."
-    },
-    {
-      "name": "workspace.mail.reading.sidebar",
-      "stability": "stable",
-      "since": 1,
-      "description": "Side panel next to the reading pane."
-    },
-    {
-      "name": "workspace.mail.message.banner",
-      "stability": "stable",
-      "since": 1,
-      "description": "Banner area above a message body."
-    },
-    {
-      "name": "workspace.mail.message.toolbar",
-      "stability": "stable",
-      "since": 1,
-      "description": "Message action toolbar in the reading pane."
-    },
-    {
-      "name": "workspace.mail.compose.toolbar",
-      "stability": "stable",
-      "since": 1,
-      "description": "Compose window toolbar."
-    },
-    {
-      "name": "workspace.contacts.detail.sections",
-      "stability": "stable",
-      "since": 1,
-      "description": "Extra sections in the contact detail pane."
-    },
-    {
-      "name": "workspace.calendar.sidebar",
-      "stability": "stable",
-      "since": 1,
-      "description": "Calendar sidebar."
-    },
-    {
-      "name": "workspace.calendar.event.actions",
-      "stability": "stable",
-      "since": 1,
-      "description": "Actions of the calendar event preview."
-    },
-    {
-      "name": "workspace.notes.editor.toolbar",
-      "stability": "stable",
-      "since": 1,
-      "description": "Notes editor toolbar."
-    },
-    {
-      "name": "workspace.notes.editor.sidebar",
-      "stability": "stable",
-      "since": 1,
-      "description": "Notes editor side panel."
-    },
-    {
-      "name": "workspace.tasks.item.actions",
-      "stability": "stable",
-      "since": 1,
-      "description": "Actions of a task item."
-    }
-  ],
-  "regionPatterns": [
-    {
-      "pattern": "theme.<theme_id>.<area>",
-      "description": "Theme-owned regions; must be declared in the theme manifest `regions[]`."
-    }
-  ],
   "definitionSources": [
     {
       "path": "web/src/features/webmail-next/theme-default.css",
@@ -1549,11 +1421,20 @@
   "scopes": [
     {
       "name": "workspace",
-      "description": "The main workspace document: core UI, ESM plugins and themes."
+      "description": "The main workspace document: core UI and theme stylesheets."
     },
     {
       "name": "plugin-page",
       "description": "Plugin pages rendered in an iframe that loads the plugin SDK base stylesheet. The main-document variables are NOT inherited; only the ones marked plugin-page exist there."
     }
+  ],
+  "uiActions": [
+    "command.actions",
+    "mail.message.toolbar",
+    "mail.compose.toolbar",
+    "mail.reading.sidebar",
+    "notes.editor.toolbar",
+    "tasks.item.actions",
+    "settings.tabs"
   ]
 }

@@ -54,7 +54,10 @@
     "error",
     function (event) {
       var target = event.target;
-      if (target && (target.tagName === "SCRIPT" || target.tagName === "LINK")) {
+      if (
+        target &&
+        (target.tagName === "SCRIPT" || target.tagName === "LINK")
+      ) {
         show(target.src || target.href || "subresource");
       }
     },

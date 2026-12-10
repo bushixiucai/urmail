@@ -160,7 +160,7 @@ func (h *Handler) servePropfind(w http.ResponseWriter, r *http.Request, p princi
 }
 
 // servePrincipalPropfind answers PROPFIND depth 0 on the principal URL.
-func (h *Handler) servePrincipalPropfind(w http.ResponseWriter, r *http.Request, _ principal) {
+func (h *Handler) servePrincipalPropfind(w http.ResponseWriter, r *http.Request, p principal) {
 	var req propfindReq
 	if r.ContentLength > 0 {
 		raw, err := readBody(w, r)
@@ -172,9 +172,15 @@ func (h *Handler) servePrincipalPropfind(w http.ResponseWriter, r *http.Request,
 			return
 		}
 	}
+	depth, valid := depthOf(r.Header.Get("Depth"))
+	if !valid {
+		http.Error(w, "bad depth", http.StatusBadRequest)
+		return
+	}
 	ok := []string{
 		propResourcetypeRoot,
 		propDisplayName("urmail carddav principal"),
+		"<C:addressbook-home-set>" + propHref(h.principalHref()) + "</C:addressbook-home-set>",
 		currentUserPrincipal(h.principalHref()),
 		"<D:principal-URL>" + propHref(h.principalHref()) + "</D:principal-URL>",
 		propSupportedReportSet(),
@@ -182,6 +188,10 @@ func (h *Handler) servePrincipalPropfind(w http.ResponseWriter, r *http.Request,
 	ok = filterProps(ok, requestedProps(req.Prop.Names), req.Propname != nil)
 	m := newMultistatus()
 	m.addResponse(h.principalHref(), ok, nil, "")
+	if depth == 1 {
+		props := []string{propResourcetypeBook, propDisplayName("Contacts"), currentUserPrincipal(h.principalHref()), propSupportedReportSet()}
+		m.addResponse(h.bookHref(p.MailboxID), filterProps(props, requestedProps(req.Prop.Names), req.Propname != nil), nil, "")
+	}
 	writeMultistatus(w, m)
 }
 

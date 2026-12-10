@@ -197,6 +197,45 @@ describe("WorkspaceSettingsPage", () => {
     ).toBeNull();
   });
 
+  it("keeps the plugin settings deep link when v5 declares its account panel", async () => {
+    mocks.mailboxRequest.mockImplementation(async (url: string) => {
+      if (url === "/api/v1/mailbox/workspace/apps")
+        return {
+          apps: [
+            {
+              plugin_id: "external-mail",
+              name: "External Mail",
+              settings_tab: "accounts-settings",
+              connected: true,
+              entry: "ui/accounts.html",
+              render_mode: "iframe",
+            },
+          ],
+        };
+      if (url === "/api/v1/workspace/ui-actions")
+        return {
+          actions: [
+            {
+              plugin_id: "external-mail",
+              id: "accounts-settings",
+              point: "settings.tabs",
+              page: "ui/accounts.html",
+              label_key: "plugin.external_mail.ui.manage_accounts",
+            },
+          ],
+        };
+      return {};
+    });
+    renderSettings("/workspace/settings?tab=plugin%3Aexternal-mail");
+    const frame = await screen.findByTestId(
+      "workspace-app-iframe-external-mail",
+    );
+    expect(frame.getAttribute("src")).toBe(
+      "/_plugin-ui/external-mail/accounts.html",
+    );
+    expect(frame.getAttribute("sandbox")).not.toContain("allow-same-origin");
+  });
+
   it("does not expose a settings tab for plugins that only declare legacy ui_slots", async () => {
     mocks.mailboxRequest.mockImplementation(async (url: string) => {
       if (url === "/api/v1/mailbox/workspace/apps") {

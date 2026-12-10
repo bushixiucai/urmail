@@ -79,7 +79,7 @@ func Open(ctx context.Context, connString string, scope isolation.Scope) (*Pool,
 	config.ConnConfig.RuntimeParams["role"] = role
 	config.ConnConfig.RuntimeParams["application_name"] = "urmaild"
 
-	pool, err := pgxpool.NewWithConfig(ctx, config)
+	pool, err := openConfiguredPool(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("open database pool: %w", err)
 	}

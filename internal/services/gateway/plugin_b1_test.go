@@ -33,7 +33,6 @@ type fakePluginLookup struct {
 	byClient     map[string]plugin.PluginRecord
 	byID         map[string]plugin.PluginRecord
 	clientLookup int
-	listCalls    int
 }
 
 func (f *fakePluginLookup) GetPlugin(_ context.Context, id string) (plugin.PluginRecord, error) {

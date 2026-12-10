@@ -62,7 +62,7 @@ func TestThemeServeHandler_WrapWebmailPassesThrough(t *testing.T) {
 	r.GET("/workspace/*filepath", wrapped)
 
 	for _, p := range []string{"/workspace", "/workspace/", "/workspace/mail", "/workspace/calendar"} {
-		req := httptest.NewRequest(http.MethodGet, p, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, p, nil)
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
 

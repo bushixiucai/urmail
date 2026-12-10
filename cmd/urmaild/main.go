@@ -46,7 +46,9 @@ import (
 	"github.com/bushixiucai/urmail/internal/secrets"
 	"github.com/bushixiucai/urmail/internal/services/gateway"
 	"github.com/bushixiucai/urmail/internal/services/integration/approval"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/integration/watcher"
+	"github.com/bushixiucai/urmail/internal/services/workspace/davsource"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -242,6 +244,10 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 	startBackgroundWorker(ctx, cfg, func(ctx context.Context) { notificationWorker.Run(ctx, logger) })
 	reminderWorker := appcollab.ReminderWorker{Pool: backgroundPool, Logger: logger}
 	startPeriodicWorker(ctx, cfg, time.Minute, "calendar reminder pass failed", reminderWorker.RunOnce, logger)
+	davSourceWorker := davsource.Service{Pool: backgroundPool, Secrets: secretBox, Provider: plugin.ProviderClient{
+		BaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"), ControlSecret: pluginsecret.HostControl(os.Getenv, nil),
+	}}
+	startPeriodicWorker(ctx, cfg, 30*time.Second, "external DAV refresh failed", davSourceWorker.RefreshDue, logger)
 
 	var sieveGateReady func() bool
 	if !cfg.DevMode && !cfg.Quarantined {
@@ -526,8 +532,8 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		logger.Warn("plugin subsystem is degraded: some plugins or themes were quarantined or could not be reconciled; the core is running normally")
 	}
 	gw.MountRoutes(engine)
-	gw.StartBackground(ctx)
 	if cfg.BackgroundWorkersAllowed() {
+		gw.StartBackground(ctx)
 		gw.StartCatalogScheduler(ctx)
 	}
 	closers = append(closers, gw.Close)

@@ -59,7 +59,24 @@ func FilterRestoreTOC(input string) (string, error) {
 // No user-supplied text is interpolated into this maintenance program.
 const RestoreSQLPrefix = `BEGIN;
 SET LOCAL ROLE urmail_migrate;
-DO $restore$ DECLARE r record; BEGIN
+DO $restore$
+DECLARE
+ r record;
+ managed_names constant text[] := ARRAY['identity','provisioning','mailbox','messaging','ai','compliance',
+   'integration','ops','mailserver','workspace','urmail_app_access_0213_rollback',
+   'urmail_notifications_0214_rollback','urmail_ai_0215_rollback','urmail_plugin_events_0217_rollback'];
+ other_namespaces oid[];
+ other_objects pg_catalog.pg_depend[];
+ other_constraints oid[];
+BEGIN
+ -- An installation can contain local views or constraints that depend on the
+ -- application. Abort the transaction if CASCADE would remove one of them.
+ SELECT ARRAY(SELECT oid FROM pg_namespace WHERE nspname !~ '^pg_'
+   AND nspname NOT IN ('information_schema','public','roundcube','nextcloud')
+   AND nspname <> ALL(managed_names)) INTO other_namespaces;
+ SELECT ARRAY(SELECT d FROM pg_depend d WHERE d.refclassid='pg_namespace'::regclass
+   AND d.refobjid=ANY(other_namespaces)) INTO other_objects;
+ SELECT ARRAY(SELECT oid FROM pg_constraint WHERE connamespace=ANY(other_namespaces)) INTO other_constraints;
  IF EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN('r','p','v','m','S') AND c.relowner NOT IN('urmail_migrate'::regrole,'urmail_platform'::regrole) AND NOT EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_class'::regclass AND d.objid=c.oid AND d.deptype='e')) THEN RAISE EXCEPTION 'RESTORE_TARGET_HAS_UNMANAGED_OBJECTS';END IF;
  FOR r IN SELECT c.relname,c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN('r','p','v','m','S') AND NOT EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_class'::regclass AND d.objid=c.oid AND d.deptype='e') ORDER BY CASE WHEN c.relkind='S' THEN 1 ELSE 0 END LOOP
  EXECUTE format('DROP %s IF EXISTS public.%I CASCADE',CASE r.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END,r.relname);
@@ -70,6 +87,23 @@ DO $restore$ DECLARE r record; BEGIN
  IF NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname=r.proname AND p.proowner IN('urmail_migrate'::regrole,'urmail_platform'::regrole)) THEN RAISE EXCEPTION 'RESTORE_TARGET_HAS_UNMANAGED_ROUTINES';END IF;
  EXECUTE format('DROP %s public.%I(%s) CASCADE',CASE r.prokind WHEN 'p' THEN 'PROCEDURE' WHEN 'a' THEN 'AGGREGATE' ELSE 'FUNCTION' END,r.proname,r.arguments);
  END LOOP;
+ -- Each of these namespaces is created by urMail migrations. Replace its
+ -- objects atomically when restoring onto an initialized target, including
+ -- v5 state temporarily archived on a v4 rollback. Keep other namespaces.
+ FOR r IN SELECT n.oid, n.nspname, o.rolname FROM pg_namespace n
+   JOIN pg_roles o ON o.oid=n.nspowner
+   WHERE n.nspname=ANY(managed_names)
+ LOOP
+   IF r.rolname NOT IN ('urmail_migrate','urmail_platform')
+     OR EXISTS (SELECT 1 FROM pg_class c WHERE c.relnamespace=r.oid
+         AND c.relowner NOT IN ('urmail_migrate'::regrole,'urmail_platform'::regrole))
+     OR EXISTS (SELECT 1 FROM pg_proc p WHERE p.pronamespace=r.oid
+         AND p.proowner NOT IN ('urmail_migrate'::regrole,'urmail_platform'::regrole))
+     OR EXISTS (SELECT 1 FROM pg_extension e WHERE e.extnamespace=r.oid)
+   THEN RAISE EXCEPTION 'RESTORE_TARGET_HAS_UNMANAGED_SCHEMA: %', r.nspname;
+   END IF;
+   EXECUTE format('DROP SCHEMA %I CASCADE',r.nspname);
+ END LOOP;
  IF EXISTS(
   SELECT 1 FROM pg_namespace n
   JOIN pg_roles o ON o.oid=n.nspowner
@@ -78,6 +112,12 @@ DO $restore$ DECLARE r record; BEGIN
  ) THEN RAISE EXCEPTION 'RESTORE_TARGET_HAS_UNMANAGED_SERVICE_SCHEMA';END IF;
  DROP SCHEMA IF EXISTS roundcube CASCADE;
  DROP SCHEMA IF EXISTS nextcloud CASCADE;
+ IF EXISTS (SELECT 1 FROM unnest(other_objects) original WHERE NOT EXISTS (
+   SELECT 1 FROM pg_depend current WHERE current.classid=original.classid AND current.objid=original.objid
+     AND current.refclassid=original.refclassid AND current.refobjid=original.refobjid))
+ OR EXISTS (SELECT 1 FROM unnest(other_constraints) original(oid) WHERE NOT EXISTS (
+   SELECT 1 FROM pg_constraint c WHERE c.oid=original.oid))
+ THEN RAISE EXCEPTION 'RESTORE_TARGET_HAS_UNMANAGED_DEPENDENTS'; END IF;
 END $restore$;
 ALTER DEFAULT PRIVILEGES FOR ROLE urmail_migrate IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC,urmail_app,urmail_dovecot;
 ALTER DEFAULT PRIVILEGES FOR ROLE urmail_migrate IN SCHEMA public REVOKE ALL ON SEQUENCES FROM PUBLIC,urmail_app,urmail_dovecot;

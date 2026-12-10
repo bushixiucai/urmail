@@ -98,7 +98,7 @@ func newHookTestService(t *testing.T) (*Service, *memoryStore) {
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
-	svc.SetCoreVersion("2.0.0")
+	svc.SetCoreVersion("1.3.2")
 	return svc, store
 }
 
@@ -239,7 +239,7 @@ func TestDisableAndUninstallRevokeOAuthClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
-	svc.SetCoreVersion("2.0.0")
+	svc.SetCoreVersion("1.3.2")
 	if _, err := svc.InstallPackage(ctx, v4HookArchive(t, "1.0.0"), true); err != nil {
 		t.Fatalf("InstallPackage: %v", err)
 	}
@@ -285,7 +285,7 @@ func TestDisableReportsRevocationFailure(t *testing.T) {
 	store := newMemoryStore()
 	binder := &revokingBinder{failFor: map[string]error{}}
 	svc, _ := NewService(store, binder)
-	svc.SetCoreVersion("2.0.0")
+	svc.SetCoreVersion("1.3.2")
 	if _, err := svc.InstallPackage(ctx, v4HookArchive(t, "1.0.0"), true); err != nil {
 		t.Fatalf("InstallPackage: %v", err)
 	}

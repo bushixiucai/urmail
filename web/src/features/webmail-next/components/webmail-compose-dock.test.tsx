@@ -10,6 +10,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { WebmailComposeDock } from "./webmail-compose-dock";
 import {
   sendMessage,
+  mailboxRequest,
   saveDraft,
   setMailboxSession,
 } from "@/features/webmail/mailbox-api";
@@ -24,6 +25,7 @@ vi.mock("@/features/webmail/mailbox-api", async () => {
   >("@/features/webmail/mailbox-api");
   return {
     ...actual,
+    mailboxRequest: vi.fn().mockResolvedValue({ tasks: [] }),
     saveDraft: vi
       .fn()
       .mockResolvedValue({ saved: true, uid: 999, uid_validity: 1 }),
@@ -59,6 +61,69 @@ afterEach(() => {
 });
 
 describe("WebmailComposeDock", () => {
+  it("sends the verified reply reference to the AI task and applies the suggestion only on adoption", async () => {
+    const request = vi.mocked(mailboxRequest);
+    request.mockImplementation(async (path) => {
+      if (path.endsWith("/tasks"))
+        return {
+          tasks: [
+            {
+              task: "draft@1",
+              app: "provider",
+              delegated: true,
+              cloud_consent: true,
+            },
+          ],
+        };
+      if (path.endsWith("/tasks/draft@1"))
+        return {
+          status: "completed",
+          result: { subject: "Suggested subject", body: "Hello <member>" },
+        };
+      throw new Error("unexpected path");
+    });
+    try {
+      render(
+        <WebmailComposeDock
+          isOpen
+          onClose={vi.fn()}
+          initialSubject="Original subject"
+          initialText="My notes"
+          aiSource={{ folder_enc: "b64.SU5CT1g", uid: 7, uid_validity: 9 }}
+        />,
+      );
+      const details = (await screen.findByText("workspace.ai.title")).closest(
+        "details",
+      )!;
+      details.open = true;
+      fireEvent(details, new Event("toggle"));
+      fireEvent.click(await screen.findByText("workspace.ai.run"));
+      await screen.findByText("Hello <member>");
+      expect(request).toHaveBeenCalledWith(
+        expect.stringContaining("/tasks/draft@1"),
+        expect.objectContaining({
+          body: expect.objectContaining({
+            draft: "My notes",
+            message: { folder: "INBOX", uid: 7, uid_validity: 9 },
+          }),
+        }),
+      );
+      expect(
+        (screen.getByTestId("compose-subject-input") as HTMLInputElement).value,
+      ).toBe("Original subject");
+      fireEvent.click(screen.getByText("workspace.ai.adopt"));
+      await waitFor(() =>
+        expect(
+          (screen.getByTestId("compose-subject-input") as HTMLInputElement)
+            .value,
+        ).toBe("Suggested subject"),
+      );
+      expect(sendMessage).not.toHaveBeenCalled();
+    } finally {
+      request.mockReset().mockResolvedValue({ tasks: [] });
+    }
+  });
+
   it("converts entered email into recipient chip on Enter", () => {
     render(<WebmailComposeDock isOpen={true} onClose={vi.fn()} />);
 

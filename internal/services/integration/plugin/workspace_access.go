@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// VisibilityMode values for integration.plugin_visibility_policies.
+// Positive scope modes. An empty custom allow-list matches no mailbox.
 const (
 	VisibilityAll         = "all"
 	VisibilityDomains     = "domains"
@@ -24,14 +24,18 @@ const (
 // ErrInvalidVisibilityMode is returned when a visibility policy mode is not supported.
 var ErrInvalidVisibilityMode = errors.New("plugin: visibility_mode must be all, domains, departments, groups, or custom")
 
-// VisibilityPolicy represents a row in integration.plugin_visibility_policies.
+// VisibilityPolicy identifies the allowed and explicitly denied mailbox audiences.
 type VisibilityPolicy struct {
-	PluginID       string    `json:"plugin_id"`
-	VisibilityMode string    `json:"visibility_mode"`
-	DomainIDs      []int64   `json:"domain_ids"`
-	DepartmentIDs  []int64   `json:"department_ids"`
-	GroupIDs       []int64   `json:"group_ids"`
-	UpdatedAt      time.Time `json:"updated_at,omitempty"`
+	PluginID            string    `json:"plugin_id"`
+	VisibilityMode      string    `json:"visibility_mode"`
+	DomainIDs           []int64   `json:"domain_ids"`
+	DepartmentIDs       []int64   `json:"department_ids"`
+	GroupIDs            []int64   `json:"group_ids"`
+	DenyAll             bool      `json:"deny_all,omitempty"`
+	DeniedDomainIDs     []int64   `json:"denied_domain_ids,omitempty"`
+	DeniedDepartmentIDs []int64   `json:"denied_department_ids,omitempty"`
+	DeniedGroupIDs      []int64   `json:"denied_group_ids,omitempty"`
+	UpdatedAt           time.Time `json:"updated_at,omitempty"`
 }
 
 // MailboxPluginGrant represents a row in integration.mailbox_plugin_grants.
@@ -82,6 +86,10 @@ func IsValidVisibilityMode(mode string) bool {
 // IsPluginVisibleToMailbox evaluates whether a plugin with policy is visible to
 // a mailbox belonging to domainID, deptIDs, and groupIDs.
 func IsPluginVisibleToMailbox(policy VisibilityPolicy, domainID int64, deptIDs, groupIDs []int64) bool {
+	if policy.DenyAll || (domainID > 0 && slices.Contains(policy.DeniedDomainIDs, domainID)) ||
+		hasAnyInt64(policy.DeniedDepartmentIDs, deptIDs) || hasAnyInt64(policy.DeniedGroupIDs, groupIDs) {
+		return false
+	}
 	switch strings.TrimSpace(policy.VisibilityMode) {
 	case "", VisibilityAll:
 		return true
@@ -151,81 +159,13 @@ func normalizeScopeSlice(scopes []string) []string {
 	return out
 }
 
-// GetVisibilityPolicy returns the visibility policy for pluginID, defaulting to "all"
-// when no explicit row exists.
+// GetVisibilityPolicy and SetVisibilityPolicy preserve the plugin administration API.
 func (s *PGWorkspaceAccessStore) GetVisibilityPolicy(ctx context.Context, pluginID string) (VisibilityPolicy, error) {
-	if s == nil || s.pool == nil {
-		return VisibilityPolicy{}, ErrNilStore
-	}
-	pluginID = strings.TrimSpace(pluginID)
-	if pluginID == "" {
-		return VisibilityPolicy{}, fmt.Errorf("%w: empty plugin_id", ErrPluginNotFound)
-	}
-
-	var p VisibilityPolicy
-	err := s.pool.QueryRow(ctx,
-		`SELECT plugin_id, visibility_mode, domain_ids, department_ids, group_ids, updated_at
-		   FROM integration.plugin_visibility_policies
-		  WHERE plugin_id = $1`,
-		pluginID,
-	).Scan(&p.PluginID, &p.VisibilityMode, &p.DomainIDs, &p.DepartmentIDs, &p.GroupIDs, &p.UpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return VisibilityPolicy{
-			PluginID:       pluginID,
-			VisibilityMode: VisibilityAll,
-			DomainIDs:      []int64{},
-			DepartmentIDs:  []int64{},
-			GroupIDs:       []int64{},
-		}, nil
-	}
-	if err != nil {
-		return VisibilityPolicy{}, err
-	}
-	p.DomainIDs = normalizeIDSlice(p.DomainIDs)
-	p.DepartmentIDs = normalizeIDSlice(p.DepartmentIDs)
-	p.GroupIDs = normalizeIDSlice(p.GroupIDs)
-	return p, nil
+	return s.GetAppPolicy(ctx, AppPlugin, pluginID)
 }
 
-// SetVisibilityPolicy upserts a plugin's workspace visibility policy.
 func (s *PGWorkspaceAccessStore) SetVisibilityPolicy(ctx context.Context, policy VisibilityPolicy) (VisibilityPolicy, error) {
-	if s == nil || s.pool == nil {
-		return VisibilityPolicy{}, ErrNilStore
-	}
-	policy.PluginID = strings.TrimSpace(policy.PluginID)
-	if policy.PluginID == "" {
-		return VisibilityPolicy{}, fmt.Errorf("%w: empty plugin_id", ErrPluginNotFound)
-	}
-	policy.VisibilityMode = strings.TrimSpace(policy.VisibilityMode)
-	if !IsValidVisibilityMode(policy.VisibilityMode) {
-		return VisibilityPolicy{}, ErrInvalidVisibilityMode
-	}
-
-	domainIDs := normalizeIDSlice(policy.DomainIDs)
-	deptIDs := normalizeIDSlice(policy.DepartmentIDs)
-	groupIDs := normalizeIDSlice(policy.GroupIDs)
-
-	var out VisibilityPolicy
-	err := s.pool.QueryRow(ctx,
-		`INSERT INTO integration.plugin_visibility_policies
-		     (plugin_id, visibility_mode, domain_ids, department_ids, group_ids, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, now())
-		 ON CONFLICT (plugin_id) DO UPDATE
-		 SET visibility_mode = EXCLUDED.visibility_mode,
-		     domain_ids      = EXCLUDED.domain_ids,
-		     department_ids  = EXCLUDED.department_ids,
-		     group_ids       = EXCLUDED.group_ids,
-		     updated_at      = now()
-		 RETURNING plugin_id, visibility_mode, domain_ids, department_ids, group_ids, updated_at`,
-		policy.PluginID, policy.VisibilityMode, domainIDs, deptIDs, groupIDs,
-	).Scan(&out.PluginID, &out.VisibilityMode, &out.DomainIDs, &out.DepartmentIDs, &out.GroupIDs, &out.UpdatedAt)
-	if err != nil {
-		return VisibilityPolicy{}, err
-	}
-	out.DomainIDs = normalizeIDSlice(out.DomainIDs)
-	out.DepartmentIDs = normalizeIDSlice(out.DepartmentIDs)
-	out.GroupIDs = normalizeIDSlice(out.GroupIDs)
-	return out, nil
+	return s.SetAppPolicy(ctx, AppPlugin, policy)
 }
 
 // ListMailboxGrants returns all plugin grants (active or revoked) for a mailbox.

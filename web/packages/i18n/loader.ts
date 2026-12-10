@@ -1,6 +1,5 @@
 import i18n from "i18next";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { useHookRegistry } from "@urmail/hooks";
 import { adaptCatalogue } from "@/app/catalogue";
 
 export type Textdomain = "core" | `plugin:${string}` | `theme:${string}`;
@@ -182,7 +181,6 @@ export function useExtensionTranslation(
   textdomain: Textdomain | string,
   localeOverride?: string,
 ): UseExtensionTranslationResult {
-  const hookRegistry = useHookRegistry();
   useSyncExternalStore(
     subscribeTextdomains,
     getTextdomainVersion,
@@ -225,17 +223,9 @@ export function useExtensionTranslation(
 
       const interpolated = interpolate(raw, params);
 
-      return hookRegistry.applyFiltersChecked<string>(
-        "i18n.translate",
-        interpolated,
-        (v): v is string => typeof v === "string",
-        key,
-        params,
-        textdomain,
-        locale,
-      );
+      return interpolated;
     },
-    [hookRegistry, textdomain, locale],
+    [textdomain, locale],
   );
 
   return {

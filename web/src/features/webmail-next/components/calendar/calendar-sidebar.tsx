@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { Region } from "@urmail/ui";
 import { useTranslation } from "react-i18next";
 import {
   Check,
@@ -593,16 +592,6 @@ export function CalendarSidebar({
             </DialogFooter>
           </DialogContent>
         </Dialog>
-
-        <Region
-          name="workspace.calendar.sidebar"
-          layout="vertical"
-          context={{
-            calendars,
-            visibleCalendarIds: Array.from(visibleCalendarIds),
-            selectedDate,
-          }}
-        />
       </aside>
     </>
   );

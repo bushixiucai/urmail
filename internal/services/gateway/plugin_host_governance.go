@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -33,83 +32,12 @@ func newPGPluginGovernance(plugins *plugin.Service, pool *pgxpool.Pool) *pgPlugi
 	}
 }
 
-// mailboxOrg resolves the domain, department and group membership of a built-in tenant
-// mailbox. found is false when the mailbox does not exist, which callers must treat as
-// "not visible".
-func (g *pgPluginGovernance) mailboxOrg(ctx context.Context, mailboxID int64) (domainID int64, deptIDs, groupIDs []int64, found bool, err error) {
-	if g == nil || g.pool == nil {
-		return 0, nil, nil, false, errors.New("plugin governance pool is not configured")
-	}
-	if mailboxID <= 0 {
-		return 0, nil, nil, false, nil
-	}
-	err = g.pool.QueryRow(ctx,
-		`SELECT COALESCE(domain_id, 0) FROM public.mailboxes WHERE id = $1 AND tenant_id = $2`,
-		mailboxID, plugin.BuiltinTenantID,
-	).Scan(&domainID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, nil, nil, false, nil
-	}
-	if err != nil {
-		return 0, nil, nil, false, err
-	}
-	deptIDs, err = g.collectIDs(ctx,
-		`SELECT dm.department_id
-		   FROM identity.department_members dm
-		   JOIN identity.departments d ON d.id = dm.department_id
-		  WHERE d.tenant_id = $1 AND dm.mailbox_id = $2
-		  ORDER BY dm.department_id ASC`, mailboxID)
-	if err != nil {
-		return 0, nil, nil, false, fmt.Errorf("load mailbox departments: %w", err)
-	}
-	groupIDs, err = g.collectIDs(ctx,
-		`SELECT gm.group_id
-		   FROM identity.group_members gm
-		   JOIN identity.groups g ON g.id = gm.group_id
-		  WHERE g.tenant_id = $1 AND gm.mailbox_id = $2
-		  ORDER BY gm.group_id ASC`, mailboxID)
-	if err != nil {
-		return 0, nil, nil, false, fmt.Errorf("load mailbox groups: %w", err)
-	}
-	return domainID, deptIDs, groupIDs, true, nil
-}
-
-func (g *pgPluginGovernance) collectIDs(ctx context.Context, query string, mailboxID int64) ([]int64, error) {
-	rows, err := g.pool.Query(ctx, query, plugin.BuiltinTenantID, mailboxID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]int64, 0)
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		if id > 0 {
-			out = append(out, id)
-		}
-	}
-	return out, rows.Err()
-}
-
-// IsPluginVisibleToMailbox applies the plugin's workspace visibility policy.
+// IsPluginVisibleToMailbox uses the same effective scope as workspace applications.
 func (g *pgPluginGovernance) IsPluginVisibleToMailbox(ctx context.Context, pluginID string, mailboxID int64) (bool, error) {
 	if g == nil || g.access == nil {
 		return false, errors.New("plugin governance is not configured")
 	}
-	domainID, deptIDs, groupIDs, found, err := g.mailboxOrg(ctx, mailboxID)
-	if err != nil {
-		return false, err
-	}
-	if !found {
-		return false, nil
-	}
-	policy, err := g.access.GetVisibilityPolicy(ctx, pluginID)
-	if err != nil {
-		return false, err
-	}
-	return plugin.IsPluginVisibleToMailbox(policy, domainID, deptIDs, groupIDs), nil
+	return g.access.IsEnabled(ctx, plugin.AppPlugin, pluginID, plugin.BuiltinTenantID, mailboxID)
 }
 
 // IsPluginAllowedForMailbox applies the operator-managed domain_scope of the plugin to

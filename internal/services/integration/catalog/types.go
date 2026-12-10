@@ -133,6 +133,7 @@ func (c *CatalogItem) UnmarshalJSON(data []byte) error {
 // ReleaseEntry describes a single versioned release of a catalog item.
 type ReleaseEntry struct {
 	Version          string                      `json:"version"`
+	ManifestSchema   int                         `json:"manifest_schema,omitempty"`
 	Digest           string                      `json:"digest"`
 	DownloadURL      string                      `json:"download_url,omitempty"`
 	LocalPath        string                      `json:"-"`
@@ -146,6 +147,8 @@ type ReleaseEntry struct {
 	Hooks            []contracts.HookCompatSpec  `json:"hooks,omitempty"`
 	BackendHooks     []contracts.BackendHookSpec `json:"backend_hooks,omitempty"`
 	Routes           []string                    `json:"routes,omitempty"`
+	Events           []string                    `json:"events,omitempty"`
+	Providers        *contracts.Providers        `json:"providers,omitempty"`
 }
 
 // PermissionSnapshot returns the security-sensitive permissions declared by this release
@@ -159,7 +162,19 @@ func (r ReleaseEntry) PermissionSnapshot() contracts.PermissionSnapshot {
 		Routes:           slices.Clone(r.Routes),
 		Hooks:            slices.Clone(r.Hooks),
 		BackendHooks:     slices.Clone(r.BackendHooks),
+		ProviderAccess:   r.Providers.AccessEntries(r.declaredEvents()),
 	}
+}
+
+func (r ReleaseEntry) declaredEvents() []string {
+	if r.ManifestSchema != contracts.AppPlatformManifestVersion || r.Providers == nil {
+		return r.Events
+	}
+	events := make([]string, 0, len(r.Providers.EventSubscriptions))
+	for _, item := range r.Providers.EventSubscriptions {
+		events = append(events, item.Event)
+	}
+	return events
 }
 
 // CatalogCompatibility declares the core platform compatibility requirements for a release.

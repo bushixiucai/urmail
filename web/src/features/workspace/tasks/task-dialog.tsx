@@ -1,7 +1,7 @@
+import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Mail } from "lucide-react";
-import { Region } from "@urmail/ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -329,16 +329,9 @@ export function TaskDialog({
 
           <DialogFooter className="flex flex-wrap items-center justify-between gap-2">
             {isEdit && editingTask ? (
-              <Region
-                name="workspace.tasks.item.actions"
-                layout="horizontal"
-                context={{
-                  task: editingTask,
-                  task_id: editingTask.id,
-                  title: editingTask.title,
-                  status: editingTask.status,
-                  priority: editingTask.priority,
-                }}
+              <WorkspaceUIActions
+                point="tasks.item.actions"
+                context={{ task_id: editingTask.id }}
               />
             ) : (
               <span />

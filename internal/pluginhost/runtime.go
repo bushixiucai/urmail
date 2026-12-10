@@ -24,7 +24,6 @@ import (
 
 	extism "github.com/extism/go-sdk"
 	"github.com/tetratelabs/wazero"
-
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
@@ -112,9 +111,10 @@ type WasmConfig struct {
 // "/_plugin/<plugin_id>" + path. The legacy "path_prefix" key is no longer
 // read; a route without a path is ignored and never matches any request.
 type RouteSpec struct {
-	Path string `json:"path,omitempty"`
-	Kind string `json:"kind"` // "http" | "static"
-	Auth string `json:"auth,omitempty"`
+	Path       string `json:"path,omitempty"`
+	Kind       string `json:"kind"` // "http" | "static"
+	Auth       string `json:"auth,omitempty"`
+	BridgePath string `json:"bridge_path,omitempty"`
 	// AllowedScriptOrigins extends the CSP script-src of static routes.
 	AllowedScriptOrigins []string `json:"allowed_script_origins,omitempty"`
 }
@@ -138,18 +138,7 @@ type ActionSpec struct {
 	Kind     string `json:"kind,omitempty"`
 }
 
-// BackendHookSpec declares a WordPress-style filter or action hook in manifest v4.
-type BackendHookSpec struct {
-	Hook             string `json:"hook"`
-	Type             string `json:"type"` // "filter" | "action"
-	Priority         int    `json:"priority,omitempty"`
-	TimeoutMS        int    `json:"timeout_ms,omitempty"`
-	FailPolicy       string `json:"fail_policy,omitempty"`
-	SecurityCritical bool   `json:"security_critical,omitempty"`
-}
-
-// ManifestV2 is the subset of the plugin manifest (schema_version 4) needed by
-// the WASM host.
+// ManifestV2 is the subset of the plugin manifest needed by the WASM host.
 type ManifestV2 struct {
 	SchemaVersion    int                          `json:"schema_version,omitempty"`
 	Kind             string                       `json:"kind,omitempty"`
@@ -166,8 +155,9 @@ type ManifestV2 struct {
 	HostCapabilities []string                     `json:"host_capabilities,omitempty"`
 	Provides         []string                     `json:"provides,omitempty"`
 	Hooks            []contracts.HookCompatSpec   `json:"hooks,omitempty"`
-	BackendHooks     []BackendHookSpec            `json:"backend_hooks,omitempty"`
+	BackendHooks     json.RawMessage              `json:"backend_hooks,omitempty"`
 	Events           []string                     `json:"events,omitempty"`
+	Providers        *contracts.Providers         `json:"providers,omitempty"`
 	Routes           []RouteSpec                  `json:"routes,omitempty"`
 	AllowedHosts     []string                     `json:"allowed_hosts,omitempty"`
 	Ticks            []TickSpec                   `json:"ticks,omitempty"`
@@ -188,6 +178,7 @@ func (m ManifestV2) EffectiveCompatibility() contracts.PluginCompatInput {
 	if m.Compatibility != nil {
 		in = *m.Compatibility
 	}
+	in.ManifestSchema = m.SchemaVersion
 	if len(in.Hooks) == 0 && len(m.Hooks) > 0 {
 		in.Hooks = append([]contracts.HookCompatSpec(nil), m.Hooks...)
 	}
@@ -196,6 +187,12 @@ func (m ManifestV2) EffectiveCompatibility() contracts.PluginCompatInput {
 	}
 	if len(in.Events) == 0 && len(m.Events) > 0 {
 		in.Events = append([]string(nil), m.Events...)
+	}
+	if m.SchemaVersion == contracts.AppPlatformManifestVersion && m.Providers != nil {
+		in.Events = make([]string, 0, len(m.Providers.EventSubscriptions))
+		for _, event := range m.Providers.EventSubscriptions {
+			in.Events = append(in.Events, event.Event)
+		}
 	}
 	if len(in.HostCapabilities) == 0 {
 		in.HostCapabilities = m.EffectiveHostCapabilities()
@@ -494,6 +491,12 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 
 	coreVer := contracts.NormalizeCoreVersion(spec.CoreVersion)
 	compatReport := contracts.EvaluatePlugin(contracts.CurrentCoreContracts(coreVer), contents.Manifest.EffectiveCompatibility())
+	if contents.Manifest.SchemaVersion == contracts.AppPlatformManifestVersion && len(contents.Manifest.BackendHooks) > 0 {
+		compatReport.Compatible = false
+		compatReport.FailedContracts = append(compatReport.FailedContracts, contracts.FailedContract{
+			Kind: "manifest", ID: "backend_hooks", Required: "absent", Actual: "declared",
+		})
+	}
 	if !compatReport.Compatible {
 		return nil, &IncompatibleLoadError{
 			PluginID: spec.PluginID,
@@ -611,40 +614,34 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 	}
 
 	needOnHook := len(contents.Manifest.Hooks) > 0
-	var needOnFilter, needOnHookAction bool
-	for _, bh := range contents.Manifest.BackendHooks {
-		switch bh.Type {
-		case "action":
-			needOnHookAction = true
-		case "filter", "":
-			needOnFilter = true
-		}
+	var providerContracts []string
+	if contents.Manifest.Providers != nil {
+		providerContracts = contents.Manifest.Providers.CallableContracts()
 	}
-	if needOnHook || needOnFilter || needOnHookAction {
+	if needOnHook || len(providerContracts) > 0 {
 		probeCtx, probeCancel := context.WithTimeout(ctx, 5*time.Second)
 		probeInst, probeErr := compiled.Instance(probeCtx, extism.PluginInstanceConfig{})
 		probeCancel()
 		if probeErr != nil {
 			_ = compiled.Close(context.Background())
-			return nil, fmt.Errorf("pluginhost: instantiate %s for hook probe: %w", spec.PluginID, probeErr)
+			return nil, fmt.Errorf("pluginhost: instantiate %s for export probe: %w", spec.PluginID, probeErr)
 		}
 		var missing []contracts.FailedContract
-		for _, check := range []struct {
-			needed bool
-			export string
-		}{
-			{needOnHook, "on_hook"},
-			{needOnFilter, "on_filter"},
-			{needOnHookAction, "on_hook_action"},
-		} {
-			if check.needed && !probeInst.FunctionExists(check.export) {
+		for _, contract := range providerContracts {
+			export := contracts.ProviderExport(contract)
+			if export == "" || !probeInst.FunctionExists(export) {
 				missing = append(missing, contracts.FailedContract{
-					Kind:     "hook_export",
-					ID:       check.export,
-					Required: "exported",
+					Kind:     "provider_export",
+					ID:       contract,
+					Required: export,
 					Actual:   "missing",
 				})
 			}
+		}
+		if needOnHook && !probeInst.FunctionExists("on_hook") {
+			missing = append(missing, contracts.FailedContract{
+				Kind: "hook_export", ID: "on_hook", Required: "exported", Actual: "missing",
+			})
 		}
 		_ = probeInst.Close(context.Background())
 		if len(missing) > 0 {
@@ -1085,9 +1082,8 @@ type HostManager struct {
 	safeModeChecker     SafeModeChecker
 	recoveryModeChecker RecoveryModeChecker
 	hookInvoker         HookInvoker
-	filterInvoker       FilterInvoker
-	hookActionInvoker   HookActionInvoker
-	safeModeReporter    SafeModeReporter
+
+	safeModeReporter SafeModeReporter
 	// safeModeStatusDriven is true when the control plane itself activates
 	// safe mode while processing a disabled_crashloop status report.
 	safeModeStatusDriven bool

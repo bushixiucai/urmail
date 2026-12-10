@@ -8,8 +8,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { defaultRegionRegistry } from "@urmail/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { workspaceKeys } from "@/lib/query/workspace-keys";
 import { WorkspaceAppFrame } from "./workspace-app-frame";
 import {
   isSettingsOnlyWorkspaceApp,
@@ -47,10 +47,10 @@ vi.mock("@/components/ui/toast", () => ({
   }),
 }));
 
-function renderAppsPage(initialEntry = "/workspace/apps") {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+function renderAppsPage(
+  initialEntry = "/workspace/apps",
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[initialEntry]}>
@@ -188,7 +188,15 @@ describe("WorkspaceAppsPage", () => {
       },
     );
 
-    renderAppsPage();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const detail = [
+      ...workspaceKeys.appContributions("alice@acme.test"),
+      "mail-source-detail",
+    ];
+    client.setQueryData(detail, { subject: "Previously authorized message" });
+    renderAppsPage("/workspace/apps", client);
 
     await waitFor(() => {
       expect(
@@ -199,6 +207,7 @@ describe("WorkspaceAppsPage", () => {
     fireEvent.click(screen.getByTestId("workspace-app-revoke-crm-bridge"));
 
     await waitFor(() => {
+      expect(client.getQueryData(detail)).toBeUndefined();
       expect(mocks.mailboxRequest).toHaveBeenCalledWith(
         "/api/v1/mailbox/workspace/apps/crm-bridge/grant",
         { method: "DELETE" },
@@ -678,39 +687,6 @@ describe("isSettingsOnlyWorkspaceApp & role separation", () => {
         nav_placement: "settings_only",
       } as never),
     ).toBe(false);
-  });
-
-  it("does not judge ESM plugins before their extension finished loading", () => {
-    const app = {
-      plugin_id: "esm-sync",
-      render_mode: "esm",
-      user_settings_schema: SETTINGS_SCHEMA,
-    };
-    expect(isSettingsOnlyWorkspaceApp(app, [])).toBe(false);
-    expect(isSettingsOnlyWorkspaceApp(app, ["plugin:esm-sync"])).toBe(true);
-  });
-
-  it("treats an ESM page registered for the app as a standalone surface", () => {
-    const app = {
-      plugin_id: "esm-page",
-      render_mode: "esm",
-      user_settings_schema: SETTINGS_SCHEMA,
-    };
-    const dispose = defaultRegionRegistry.registerRegionItem(
-      "workspace.app.esm-page",
-      {
-        id: "page",
-        namespace: "plugin:esm-page",
-        priority: 10,
-        render: () => null,
-      },
-    );
-    try {
-      expect(isSettingsOnlyWorkspaceApp(app, ["plugin:esm-page"])).toBe(false);
-    } finally {
-      dispose();
-    }
-    expect(isSettingsOnlyWorkspaceApp(app, ["plugin:esm-page"])).toBe(true);
   });
 
   it("shows single Manage Settings button on card and redirects detail route for settings-only apps", async () => {

@@ -13,7 +13,7 @@ import (
 // per-theme options, safe binary assets, and legacy brand migration reports.
 type AppearanceStore interface {
 	GetAppearanceSettings(ctx context.Context, scope string, domainID *int64) (AppearanceSettingsRecord, error)
-	SaveAppearanceDraft(ctx context.Context, scope string, domainID *int64, draftThemeID *string, identityDraft *SiteIdentity, userChoiceEnabled *bool, userChoiceThemeIDs []string) (AppearanceSettingsRecord, error)
+	SaveAppearanceDraft(ctx context.Context, scope string, domainID *int64, draftThemeID *string, identityDraft *SiteIdentity, userChoiceEnabled *bool, userChoiceThemeIDs []string, inheritUserChoice bool) (AppearanceSettingsRecord, error)
 	PublishAppearance(ctx context.Context, scope string, domainID *int64, expectedRevision int64, actorID int64) (AppearanceSettingsRecord, error)
 	DiscardAppearanceDraft(ctx context.Context, scope string, domainID *int64) (AppearanceSettingsRecord, error)
 	ResetDomainInheritance(ctx context.Context, domainID int64, keys []string) error
@@ -47,6 +47,7 @@ func validateAppearanceScope(scope string, domainID *int64) error {
 func scanAppearanceSettings(row rowScanner) (AppearanceSettingsRecord, error) {
 	var rec AppearanceSettingsRecord
 	var identityBytes, identityDraftBytes []byte
+	var userChoice *bool
 	if err := row.Scan(
 		&rec.ID,
 		&rec.Scope,
@@ -55,7 +56,7 @@ func scanAppearanceSettings(row rowScanner) (AppearanceSettingsRecord, error) {
 		&rec.DraftThemeID,
 		&identityBytes,
 		&identityDraftBytes,
-		&rec.UserChoiceEnabled,
+		&userChoice,
 		&rec.UserChoiceThemeIDs,
 		&rec.Revision,
 		&rec.PublishedAt,
@@ -63,6 +64,10 @@ func scanAppearanceSettings(row rowScanner) (AppearanceSettingsRecord, error) {
 		&rec.UpdatedAt,
 	); err != nil {
 		return AppearanceSettingsRecord{}, err
+	}
+	rec.UserChoiceInherited = rec.Scope == ScopeDomain && userChoice == nil
+	if userChoice != nil {
+		rec.UserChoiceEnabled = *userChoice
 	}
 	if len(identityBytes) > 0 && string(identityBytes) != "null" {
 		if err := json.Unmarshal(identityBytes, &rec.Identity); err != nil {
@@ -122,9 +127,13 @@ func (s *PGStore) SaveAppearanceDraft(
 	identityDraft *SiteIdentity,
 	userChoiceEnabled *bool,
 	userChoiceThemeIDs []string,
+	inheritUserChoice bool,
 ) (AppearanceSettingsRecord, error) {
 	if err := s.checkPool(); err != nil {
 		return AppearanceSettingsRecord{}, err
+	}
+	if inheritUserChoice && (scope != ScopeDomain || userChoiceEnabled != nil || userChoiceThemeIDs != nil) {
+		return AppearanceSettingsRecord{}, ErrInvalidScope
 	}
 	if err := validateAppearanceScope(scope, domainID); err != nil {
 		return AppearanceSettingsRecord{}, err
@@ -158,8 +167,8 @@ func (s *PGStore) SaveAppearanceDraft(
 		}
 	} else {
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO integration.appearance_settings (scope, domain_id, theme_id)
-			 VALUES ('domain', $1, $2)
+			`INSERT INTO integration.appearance_settings (scope, domain_id, theme_id, user_choice_enabled)
+			 VALUES ('domain', $1, $2, NULL)
 			 ON CONFLICT (scope, domain_id) WHERE scope = 'domain' AND domain_id IS NOT NULL DO NOTHING`,
 			*domainID, BuiltinDefaultID); err != nil {
 			return AppearanceSettingsRecord{}, err
@@ -167,9 +176,9 @@ func (s *PGStore) SaveAppearanceDraft(
 	}
 
 	whereClause := "scope = 'platform'"
-	args := []any{draftThemeID, idDraftBytes, userChoiceEnabled, userChoiceThemeIDs}
+	args := []any{draftThemeID, idDraftBytes, userChoiceEnabled, userChoiceThemeIDs, inheritUserChoice}
 	if scope == ScopeDomain {
-		whereClause = "scope = 'domain' AND domain_id = $5"
+		whereClause = "scope = 'domain' AND domain_id = $6"
 		args = append(args, *domainID)
 	}
 
@@ -177,8 +186,9 @@ func (s *PGStore) SaveAppearanceDraft(
 		UPDATE integration.appearance_settings
 		SET draft_theme_id = COALESCE($1, draft_theme_id),
 		    identity_draft = COALESCE($2::jsonb, identity_draft),
-		    user_choice_enabled = COALESCE($3, user_choice_enabled),
-		    user_choice_theme_ids = COALESCE($4, user_choice_theme_ids),
+		    user_choice_enabled = CASE WHEN $5::boolean THEN NULL ELSE
+		        COALESCE($3, user_choice_enabled, CASE WHEN cardinality($4::text[]) > 0 THEN false END) END,
+		    user_choice_theme_ids = CASE WHEN $5 THEN '{}'::text[] ELSE COALESCE($4, user_choice_theme_ids) END,
 		    updated_at = now()
 		WHERE %s
 		RETURNING id, scope, domain_id, theme_id, draft_theme_id, identity, identity_draft,

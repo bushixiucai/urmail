@@ -1,16 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import {
   CurrentUIContract,
-  IncompatibleUIContractError,
   checkUIContract,
   declaredUIContract,
-  loadWorkspaceExtensions,
-  unloadAllWorkspaceExtensions,
-  type LoadedExtensionModule,
 } from "./index";
-import { resetWorkspaceExtensionStateForTests } from "./esm-loader";
 
 const repoRoot = resolve(__dirname, "..", "..", "..");
 const webRoot = resolve(repoRoot, "web");
@@ -30,7 +25,7 @@ interface ContractJSON {
     definedIn: string[];
   }[];
   tokenNamePattern: string;
-  regions: { name: string }[];
+  uiActions: string[];
 }
 
 const contract = JSON.parse(
@@ -38,8 +33,8 @@ const contract = JSON.parse(
 ) as ContractJSON;
 
 describe("CurrentUIContract", () => {
-  it("is version 1 and matches sdk/ui-contract.json", () => {
-    expect(CurrentUIContract).toBe(1);
+  it("matches sdk/ui-contract.json", () => {
+    expect(CurrentUIContract).toBe(2);
     expect(contract.version).toBe(CurrentUIContract);
   });
 });
@@ -58,9 +53,9 @@ describe("declaredUIContract / checkUIContract", () => {
   });
 
   it("rejects versions newer than the core provides", () => {
-    expect(checkUIContract({ compatibility: { ui_contract: 2 } })).toEqual({
+    expect(checkUIContract({ compatibility: { ui_contract: 3 } })).toEqual({
       compatible: false,
-      declared: 2,
+      declared: 3,
       reason: "unsupported_version",
     });
   });
@@ -71,85 +66,6 @@ describe("declaredUIContract / checkUIContract", () => {
       expect(result.compatible).toBe(false);
       if (!result.compatible) expect(result.reason).toBe("invalid_declaration");
     }
-  });
-});
-
-describe("loadWorkspaceExtensions UI contract gate", () => {
-  beforeEach(() => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-  });
-  afterEach(() => {
-    unloadAllWorkspaceExtensions();
-    resetWorkspaceExtensionStateForTests();
-    vi.restoreAllMocks();
-  });
-
-  it("refuses and logs extensions that need a newer contract, without importing them", async () => {
-    const imported: string[] = [];
-    const result = await loadWorkspaceExtensions({
-      pathname: "/workspace",
-      extensions: [
-        {
-          id: "future",
-          kind: "plugin",
-          entryUrl: "/ext/future.js",
-          compatibility: { ui_contract: CurrentUIContract + 1 },
-        },
-        {
-          id: "future-theme",
-          kind: "theme",
-          entryUrl: "/ext/future-theme.js",
-          ui_contract: CurrentUIContract + 1,
-        },
-        {
-          id: "current",
-          kind: "plugin",
-          entryUrl: "/ext/current.js",
-          compatibility: { ui_contract: CurrentUIContract },
-        },
-        { id: "undeclared", kind: "plugin", entryUrl: "/ext/undeclared.js" },
-      ],
-      importer: async (url): Promise<LoadedExtensionModule> => {
-        imported.push(url);
-        return { activate: () => {} };
-      },
-    });
-
-    expect(result.loaded.sort()).toEqual([
-      "plugin:current",
-      "plugin:undeclared",
-    ]);
-    expect(imported.some((url) => url.includes("future"))).toBe(false);
-
-    const refused = result.failed.filter((f) => f.incompatible);
-    expect(refused.map((f) => f.id).sort()).toEqual([
-      "plugin:future",
-      "theme:future-theme",
-    ]);
-    for (const failure of refused) {
-      expect(failure.error).toBeInstanceOf(IncompatibleUIContractError);
-      expect(failure.timedOut).toBeUndefined();
-    }
-    const warnings = vi.mocked(console.warn).mock.calls.flat().join("\n");
-    expect(warnings).toContain("plugin:future requires UI contract 2");
-    expect(warnings).toContain("theme:future-theme requires UI contract 2");
-  });
-
-  it("refuses a malformed ui_contract declaration", async () => {
-    const result = await loadWorkspaceExtensions({
-      pathname: "/workspace",
-      extensions: [
-        {
-          id: "weird",
-          kind: "plugin",
-          entryUrl: "/ext/weird.js",
-          compatibility: { ui_contract: "latest" },
-        },
-      ],
-      importer: async () => ({ activate: () => {} }),
-    });
-    expect(result.loaded).toEqual([]);
-    expect(result.failed[0]?.incompatible).toBe(true);
   });
 });
 
@@ -339,7 +255,9 @@ describe("sdk/ui-contract.json matches the code", () => {
     // The stable sidebar axis matches the `ThemeSidebarLayout` union exactly.
     const sidebar = listedLayout.find((a) => a.name === "data-layout-sidebar");
     expect(sidebar?.stability).toBe("stable");
-    const union = /ThemeSidebarLayout =\s*([^;]+);/.exec(themeTokens ?? "")?.[1];
+    const union = /ThemeSidebarLayout =\s*([^;]+);/.exec(
+      themeTokens ?? "",
+    )?.[1];
     const unionValues = [...(union ?? "").matchAll(/"([a-z_]+)"/g)].map(
       (m) => m[1],
     );
@@ -361,37 +279,5 @@ describe("sdk/ui-contract.json matches the code", () => {
     const listed = new Set(contract.cssVariables.map((v) => v.name));
     const unclassified = [...varsDefinedInCss].filter((v) => !listed.has(v));
     expect(unclassified).toEqual([]);
-  });
-
-  it("lists every Region the core mounts", () => {
-    const mounted = new Set<string>();
-    for (const { text } of source) {
-      for (const m of text.matchAll(
-        /<Region[^>]*?\bname=(?:"([^"]+)"|\{`([^`]+)`\})/g,
-      )) {
-        const name = m[1] ?? m[2] ?? "";
-        mounted.add(name.replace(/\$\{[^}]+\}/g, "<plugin_id>"));
-      }
-    }
-    // The app region is mounted through a variable (`workspace.app.${pluginId}`).
-    mounted.add("workspace.app.<plugin_id>");
-    expect(mounted.size).toBeGreaterThan(10);
-    const listed = new Set(contract.regions.map((r) => r.name));
-    for (const name of mounted) {
-      if (name === "regionName") continue;
-      expect(
-        listed.has(name),
-        `${name} is mounted but not in the contract`,
-      ).toBe(true);
-    }
-    for (const name of listed) {
-      const present =
-        name === "workspace.app.<plugin_id>"
-          ? source.some(({ text }) =>
-              text.includes("workspace.app.${pluginId}"),
-            )
-          : source.some(({ text }) => text.includes(`"${name}"`));
-      expect(present, `${name} is listed but never mounted`).toBe(true);
-    }
   });
 });

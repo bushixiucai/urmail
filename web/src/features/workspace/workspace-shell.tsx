@@ -1,10 +1,14 @@
 import {
+  BuiltinAccessContext,
+  canOpenBuiltin,
+  useBuiltinAccess,
+} from "./builtin-access";
+import {
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -92,12 +96,6 @@ import { PluginIcon } from "@/features/workspace/components/plugin-icon";
 import { WorkspaceCommandPalette } from "@/features/workspace/components/workspace-command-palette";
 import { listTasks } from "@/features/workspace/tasks/api";
 import {
-  defaultRegionRegistry,
-  leaveWorkspace,
-  resolveTemplate,
-} from "@urmail/sdk";
-import { Region } from "@urmail/ui";
-import {
   PINNED_APPS_STORAGE_KEY,
   SIDEBAR_MODE_STORAGE_KEY,
   persistAppearancePreference,
@@ -108,6 +106,7 @@ import {
 } from "./workspace-storage";
 import { WorkspaceRuntimeProvider } from "./workspace-runtime";
 import { useWorkspaceTheme } from "./workspace-theme-context";
+import { NotificationBell } from "./notifications-page";
 
 export {
   useWorkspaceTheme,
@@ -234,6 +233,7 @@ const EMPTY_HIDDEN_CORE_APPS: string[] = [];
 const noopPatchUserPreferences = () => {};
 
 function WorkspaceShellDefault() {
+  const builtinAccess = useBuiltinAccess();
   const { t, i18n } = useTranslation();
   const { locale, setLocale } = useI18nLocale();
   const auth = useOptionalAuth();
@@ -427,7 +427,7 @@ function WorkspaceShellDefault() {
     queryFn: () => listTasks(),
     staleTime: 30_000,
     retry: 1,
-    enabled: queriesEnabled,
+    enabled: queriesEnabled && builtinAccess.tasks,
   });
 
   const appsQuery = useQuery({
@@ -465,41 +465,23 @@ function WorkspaceShellDefault() {
     return { openTasksCount: open, hasOverdueTasks: overdue };
   }, [tasksQuery.data]);
 
-  const connectedApps = useMemo(
-    () => (appsQuery.data ?? []).filter((app) => app.connected),
-    [appsQuery.data],
+  const visibleApps = useMemo(
+    () => (workspace?.safeMode?.active ? [] : (appsQuery.data ?? [])),
+    [appsQuery.data, workspace?.safeMode?.active],
   );
   const pinnedApps = useMemo(() => {
     if (pinnedAppIds === null) {
-      return connectedApps.slice(0, 4);
+      return [];
     }
-    const byId = new Map(connectedApps.map((app) => [app.plugin_id, app]));
+    const byId = new Map(visibleApps.map((app) => [app.plugin_id, app]));
     return pinnedAppIds
       .map((id) => byId.get(id))
       .filter((app): app is NormalizedWorkspaceAppItem => Boolean(app));
-  }, [connectedApps, pinnedAppIds]);
+  }, [visibleApps, pinnedAppIds]);
 
   const effectivePinnedIds = useMemo(
     () => pinnedApps.map((app) => app.plugin_id),
     [pinnedApps],
-  );
-
-  useSyncExternalStore(
-    defaultRegionRegistry.subscribe,
-    defaultRegionRegistry.getVersion,
-    defaultRegionRegistry.getVersion,
-  );
-  const shellNavItems = defaultRegionRegistry.getItemsForRegion(
-    "workspace.shell.nav",
-  );
-  const esmNavPluginIds = useMemo(
-    () =>
-      new Set(shellNavItems.map((it) => it.namespace.replace(/^plugin:/, ""))),
-    [shellNavItems],
-  );
-  const legacyPinnedApps = useMemo(
-    () => pinnedApps.filter((app) => !esmNavPluginIds.has(app.plugin_id)),
-    [pinnedApps, esmNavPluginIds],
   );
 
   const activeNav = WORKSPACE_NAV_ITEMS.find((item) =>
@@ -529,8 +511,7 @@ function WorkspaceShellDefault() {
         return;
       }
       e.preventDefault();
-      // The console must not share a JS realm with workspace extensions.
-      leaveWorkspace("/console", { navigate });
+      navigate("/console");
     },
     [navigate],
   );
@@ -542,8 +523,7 @@ function WorkspaceShellDefault() {
     } finally {
       clearMailboxSession();
       purgeClientSessionCaches();
-      // Full navigation when extension JS may be live in this document.
-      leaveWorkspace("/login", { navigate, replace: true });
+      navigate("/login", { replace: true });
     }
   };
 
@@ -622,11 +602,12 @@ function WorkspaceShellDefault() {
     () =>
       WORKSPACE_NAV_ITEMS.filter(
         (item) =>
-          item.id === "home" ||
-          item.id === "apps" ||
-          !hiddenCoreApps.includes(item.id),
+          canOpenBuiltin(builtinAccess, item.to) &&
+          (item.id === "home" ||
+            item.id === "apps" ||
+            !hiddenCoreApps.includes(item.id)),
       ),
-    [hiddenCoreApps],
+    [builtinAccess, hiddenCoreApps],
   );
 
   const isExpanded = sidebarMode === "expanded";
@@ -833,9 +814,8 @@ function WorkspaceShellDefault() {
                 );
               })}
 
-              {(shellNavItems.length > 0 ||
-                legacyPinnedApps.length > 0 ||
-                (isExpanded && connectedApps.length > 0)) && (
+              {(pinnedApps.length > 0 ||
+                (isExpanded && visibleApps.length > 0)) && (
                 <>
                   {isExpanded ? (
                     <div className="relative mt-2 pt-2 border-t border-border">
@@ -845,7 +825,7 @@ function WorkspaceShellDefault() {
                             defaultValue: "Pinned Apps",
                           })}
                         </span>
-                        {connectedApps.length > 0 && (
+                        {visibleApps.length > 0 && (
                           <button
                             ref={managePinnedBtnRef}
                             type="button"
@@ -886,7 +866,7 @@ function WorkspaceShellDefault() {
                           <div className="max-h-52 space-y-1 overflow-y-auto">
                             {[
                               ...pinnedApps,
-                              ...connectedApps.filter(
+                              ...visibleApps.filter(
                                 (app) =>
                                   !effectivePinnedIds.includes(app.plugin_id),
                               ),
@@ -977,7 +957,7 @@ function WorkspaceShellDefault() {
                     />
                   )}
 
-                  {legacyPinnedApps.map((app) => (
+                  {pinnedApps.map((app) => (
                     <NavLink
                       key={app.plugin_id}
                       data-testid={`workspace-pinned-app-${app.plugin_id}`}
@@ -1001,18 +981,6 @@ function WorkspaceShellDefault() {
                       )}
                     </NavLink>
                   ))}
-                  <Region
-                    name="workspace.shell.nav"
-                    layout="vertical"
-                    allowOverride={false}
-                    itemOrder={effectivePinnedIds}
-                    maxItemsPerNamespace={1}
-                    context={{
-                      sidebarMode,
-                      isExpanded,
-                      pathname: location.pathname,
-                    }}
-                  />
                 </>
               )}
             </div>
@@ -1023,15 +991,6 @@ function WorkspaceShellDefault() {
                 isExpanded ? "items-stretch" : "items-center px-0.5",
               ].join(" ")}
             >
-              <Region
-                name="workspace.shell.sidebar.footer"
-                layout="vertical"
-                context={{
-                  sidebarMode,
-                  isExpanded,
-                  pathname: location.pathname,
-                }}
-              />
               {isExpanded ? (
                 <Link
                   to="/workspace/settings"
@@ -1261,12 +1220,9 @@ function WorkspaceShellDefault() {
             ref={mainRef}
             className="flex min-w-0 min-h-0 flex-1 flex-col overflow-auto animate-in fade-in duration-150"
           >
-            <Region
-              name="workspace.shell.header.actions"
-              layout="horizontal"
-              context={{ pathname: location.pathname }}
-              className="shrink-0 justify-end px-4 py-1.5 border-b border-border/60"
-            />
+            <div className="flex shrink-0 items-center justify-end border-b border-border/60 px-3 py-1">
+              <NotificationBell scope={mailboxScope} enabled={queriesEnabled} />
+            </div>
             {pendingDnsDomain && (
               <div
                 role="status"
@@ -1294,7 +1250,13 @@ function WorkspaceShellDefault() {
                 </Link>
               </div>
             )}
-            <Outlet />
+            {canOpenBuiltin(builtinAccess, location.pathname) ? (
+              <Outlet />
+            ) : (
+              <p role="status" className="p-6 text-sm text-muted-foreground">
+                {t("workspace.apps.access_unavailable")}
+              </p>
+            )}
           </main>
 
           {/* Mobile bottom navigation bar (< md) */}
@@ -1432,8 +1394,7 @@ function WorkspaceShellDefault() {
                       </Link>
                     );
                   })}
-                  {(shellNavItems.length > 0 ||
-                    legacyPinnedApps.length > 0) && (
+                  {pinnedApps.length > 0 && (
                     <div
                       data-testid="workspace-mobile-apps-section"
                       className="my-1 border-t border-border pt-1"
@@ -1443,7 +1404,7 @@ function WorkspaceShellDefault() {
                           defaultValue: "Pinned Apps",
                         })}
                       </div>
-                      {legacyPinnedApps.map((app) => (
+                      {pinnedApps.map((app) => (
                         <Link
                           key={app.plugin_id}
                           data-testid={`workspace-mobile-pinned-app-${app.plugin_id}`}
@@ -1461,19 +1422,6 @@ function WorkspaceShellDefault() {
                           </span>
                         </Link>
                       ))}
-                      <Region
-                        name="workspace.shell.nav"
-                        layout="vertical"
-                        allowOverride={false}
-                        itemOrder={effectivePinnedIds}
-                        maxItemsPerNamespace={1}
-                        context={{
-                          sidebarMode: "expanded",
-                          isExpanded: true,
-                          pathname: location.pathname,
-                          onNavigate: () => setMobileMenuOpen(false),
-                        }}
-                      />
                     </div>
                   )}
                   <Link
@@ -1602,7 +1550,7 @@ function WorkspaceShellDefault() {
         <WorkspaceCommandPalette
           open={commandOpen}
           onOpenChange={setCommandOpen}
-          apps={connectedApps}
+          apps={visibleApps}
           isAdmin={isAdmin}
         />
       </TooltipProvider>
@@ -1610,26 +1558,41 @@ function WorkspaceShellDefault() {
   );
 }
 
-function WorkspaceShellTemplateHost() {
-  // resolveTemplate wraps a themed template in an error boundary that falls
-  // back to WorkspaceShellDefault, so a broken template never blanks the page.
-  const ShellTemplate = resolveTemplate(
-    "workspace.shell",
-    WorkspaceShellDefault,
-    ["workspace.shell.nav"],
+function WorkspaceShellAccess() {
+  const auth = useOptionalAuth();
+  const mailbox = (
+    getMailboxAddress() ||
+    auth?.user?.email ||
+    ""
+  ).toLowerCase();
+  const builtinQuery = useQuery({
+    queryKey: ["workspace", "builtin-apps", mailbox],
+    queryFn: () =>
+      mailboxRequest<{ apps: { id: string }[] }>(
+        "/api/v1/mailbox/workspace/builtin-apps",
+      ),
+    enabled: Boolean(hasMailboxSession() || auth?.isAuthenticated),
+    staleTime: 30_000,
+    retry: 1,
+  });
+  const access = useMemo(() => {
+    const apps = builtinQuery.isError ? [] : (builtinQuery.data?.apps ?? []);
+    return {
+      tasks: apps.some((app) => app.id === "tasks"),
+      notes: apps.some((app) => app.id === "notes"),
+    };
+  }, [builtinQuery.data, builtinQuery.isError]);
+  return (
+    <BuiltinAccessContext.Provider value={access}>
+      <WorkspaceShellDefault />
+    </BuiltinAccessContext.Provider>
   );
-  return <ShellTemplate />;
 }
 
-/**
- * Permanent workspace shell entry. Bootstrap, extension loading, the theme
- * context and cleanup live in WorkspaceRuntimeProvider, outside of anything a
- * theme can replace; only the UI is replaceable.
- */
 export function WorkspaceShell() {
   return (
     <WorkspaceRuntimeProvider>
-      <WorkspaceShellTemplateHost />
+      <WorkspaceShellAccess />
     </WorkspaceRuntimeProvider>
   );
 }

@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,7 +15,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	"github.com/bushixiucai/urmail/internal/testdb"
 )
 
 type memPluginCLIStore struct {
@@ -631,5 +635,36 @@ func TestPluginCLI_TrustRevokeAndSeedCompat(t *testing.T) {
 	var compatErr *plugin.CompatibilityError
 	if !errors.As(err, &compatErr) {
 		t.Fatalf("expected CompatibilityError from seed, got %v", err)
+	}
+}
+
+func TestPluginCLIInstallAfterESMRetirementPG(t *testing.T) {
+	ctx := t.Context()
+	dsn := testdb.New(t)
+	testdb.MigrateTo(t, dsn, 178)
+	testdb.MigrateTo(t, dsn, 219)
+	pool, err := db.OpenPlatform(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	store := newPGPluginCLIStore(pool.Pool)
+	for _, test := range []struct {
+		id     string
+		report *contracts.CompatibilityReport
+	}{{"cli-v5", nil}, {"cli-quarantined", &contracts.CompatibilityReport{CheckedCoreVer: "2.0.0"}}} {
+		manifest := plugin.Manifest{ID: test.id, Version: "1.0.0", SchemaVersion: 5, Publisher: "fixture"}
+		raw, err := json.Marshal(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pkg := &urplugPackage{Manifest: manifest, ManifestRaw: raw, ArchiveBytes: []byte(test.id), Digest: "digest-" + test.id, CompatReport: test.report}
+		if err := store.InstallPackage(ctx, pkg, false); err != nil {
+			t.Fatalf("CLI %s install: %v", test.id, err)
+		}
+		rec, err := store.pgStore.GetPlugin(ctx, test.id)
+		if err != nil || rec.Enabled || (test.report != nil) != (rec.Status == plugin.StatusDisabledIncompatible) {
+			t.Fatalf("CLI %s state: %s %v", test.id, rec.Status, err)
+		}
 	}
 }

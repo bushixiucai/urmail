@@ -1452,6 +1452,7 @@ func (h MailboxCalendarHandler) SendInvitations(c *gin.Context) {
 		authError(c, 409, "MAILBOX_SEND_UNCERTAIN")
 		return
 	}
+
 	c.JSON(http.StatusAccepted, gin.H{"queued": len(event.Attendees), "sequence": sequence, "method": method})
 }
 

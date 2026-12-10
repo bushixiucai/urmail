@@ -1,5 +1,5 @@
-// Package plugin implements the Plugin Manifest v4 parser (the only supported
-// schema), .urplug package archive/signature verification, and plugin lifecycle service.
+// Package plugin implements the plugin manifest parser, .urplug package verification,
+// and plugin lifecycle service.
 package plugin
 
 import (
@@ -17,8 +17,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 )
 
-// SupportedSchemaVersion is the only plugin manifest schema_version accepted by
-// ParseManifest. Schema versions 0, 2 and 3 were removed (decision D-10).
+// SupportedSchemaVersion is the pre-cutover schema kept during v5 integration.
 const SupportedSchemaVersion = 4
 
 // Plugin manifest constants for hook stages, fail policies, WASM limits, and routes.
@@ -42,8 +41,9 @@ const (
 	DefaultWasmMaxInstances  = 4
 	MaxWasmMaxInstances      = 64
 
-	RouteKindHTTP   = "http"
-	RouteKindStatic = "static"
+	RouteKindHTTP    = "http"
+	RouteKindStatic  = "static"
+	RouteKindSandbox = "sandbox"
 
 	// RouteAuthPublic is the only supported route auth mode: plugin routes are
 	// public and a plugin must authenticate its own callers.
@@ -58,7 +58,7 @@ const (
 // Plugin manifest validation sentinel errors and patterns.
 var (
 	ErrInvalidManifest = errors.New("plugin: invalid manifest")
-	// ErrUnsupportedSchemaVersion is returned for any manifest whose schema_version is not 4.
+	// ErrUnsupportedSchemaVersion indicates that a manifest cannot be installed on this core.
 	ErrUnsupportedSchemaVersion = fmt.Errorf("%w: unsupported schema_version", ErrInvalidManifest)
 
 	pluginIDPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,48}$`)
@@ -100,7 +100,7 @@ type BackendHookManifest struct {
 	SecurityCritical bool   `json:"security_critical,omitempty"`
 }
 
-// FrontendManifest declares the ESM entry, stylesheets and render mode of a plugin frontend.
+// FrontendManifest decodes the retired frontend block of archived v4 packages.
 type FrontendManifest struct {
 	Entry       string   `json:"entry,omitempty"`
 	Stylesheets []string `json:"stylesheets,omitempty"`
@@ -128,9 +128,10 @@ type WasmManifest struct {
 // "/_plugin/<plugin_id>" + path. Route authentication is always "public" (the
 // plugin authenticates its own callers), so Auth only accepts "" or "public".
 type RouteManifest struct {
-	Path string `json:"path"`
-	Kind string `json:"kind"`
-	Auth string `json:"auth,omitempty"`
+	Path       string `json:"path"`
+	Kind       string `json:"kind"`
+	Auth       string `json:"auth,omitempty"`
+	BridgePath string `json:"bridge_path,omitempty"`
 	// AllowedScriptOrigins extends the CSP script-src of static routes. Entries
 	// must be https origins without wildcards; they are part of the approved
 	// permission snapshot.
@@ -195,13 +196,14 @@ type Manifest struct {
 	Scopes               []string               `json:"scopes"`
 	AccountLinking       *bool                  `json:"account_linking,omitempty"`
 	DelegatedScopes      []string               `json:"delegated_scopes,omitempty"`
-	Events               []string               `json:"events"`
+	Events               []string               `json:"events,omitempty"`
 	Routes               []RouteManifest        `json:"routes,omitempty"`
 	AllowedHosts         []string               `json:"allowed_hosts,omitempty"`
 	Ticks                []TickManifest         `json:"ticks,omitempty"`
 	Actions              []ActionManifest       `json:"actions,omitempty"`
 	Hooks                []HookManifest         `json:"hooks,omitempty"`
 	BackendHooks         []BackendHookManifest  `json:"backend_hooks,omitempty"`
+	Providers            *contracts.Providers   `json:"providers,omitempty"`
 	Frontend             *FrontendManifest      `json:"frontend,omitempty"`
 	ConsoleMenus         []ConsoleMenuManifest  `json:"console_menus,omitempty"`
 	UserSettingsSchema   json.RawMessage        `json:"user_settings_schema,omitempty"`
@@ -282,9 +284,7 @@ func (m Manifest) MarshalJSON() ([]byte, error) {
 	return json.Marshal(manifestFields(m))
 }
 
-// checkSchemaVersion rejects every manifest whose schema_version is not 4 before
-// the strict decode, so a pre-v4 manifest gets one actionable upgrade message
-// instead of a list of "unknown field" errors.
+// checkSchemaVersion returns upgrade guidance before validating version-specific fields.
 func checkSchemaVersion(raw []byte) error {
 	var probe struct {
 		SchemaVersion *int `json:"schema_version"`
@@ -293,11 +293,11 @@ func checkSchemaVersion(raw []byte) error {
 	_ = json.Unmarshal(raw, &probe)
 	switch {
 	case probe.SchemaVersion == nil:
-		return fmt.Errorf("%w: schema_version is required and must be %d (manifests without schema_version, i.e. v1/v2, are no longer supported); upgrade the plugin to a release built for Plugin Manifest v4 (see sdk/DEVELOPER_GUIDE.md)",
-			ErrUnsupportedSchemaVersion, SupportedSchemaVersion)
-	case *probe.SchemaVersion != SupportedSchemaVersion:
-		return fmt.Errorf("%w: schema_version %d is no longer supported, only %d is accepted; upgrade the plugin to a release built for Plugin Manifest v4 (compatibility.core_sdk, frontend/backend_hooks instead of ui_slots/nav_placement/command_actions/home_widgets; see sdk/DEVELOPER_GUIDE.md)",
-			ErrUnsupportedSchemaVersion, *probe.SchemaVersion, SupportedSchemaVersion)
+		return fmt.Errorf("%w: schema_version is required; upgrade to Plugin Manifest v%d for the current App Platform (see sdk/DEVELOPER_GUIDE.md)",
+			ErrUnsupportedSchemaVersion, contracts.AppPlatformManifestVersion)
+	case *probe.SchemaVersion != SupportedSchemaVersion && *probe.SchemaVersion != contracts.AppPlatformManifestVersion:
+		return fmt.Errorf("%w: schema_version %d is unsupported; upgrade to a release built for schema_version %d or %d",
+			ErrUnsupportedSchemaVersion, *probe.SchemaVersion, SupportedSchemaVersion, contracts.AppPlatformManifestVersion)
 	}
 	return nil
 }
@@ -305,10 +305,10 @@ func checkSchemaVersion(raw []byte) error {
 // removedManifestKeys lists top-level manifest keys of removed contracts and the
 // hint reported when a v4 manifest still declares one.
 var removedManifestKeys = map[string]string{
-	"ui_slots":         "UI slots were removed; register region items from the ESM frontend (frontend.entry) instead",
-	"nav_placement":    "nav_placement was removed; navigation is registered from the ESM frontend",
-	"command_actions":  "command_actions was removed; register entries in the workspace.command.actions region from the ESM frontend",
-	"home_widgets":     "home_widgets was removed; register widgets in the workspace.home.widgets region from the ESM frontend",
+	"ui_slots":         "declare supported extension points in providers.ui_actions",
+	"nav_placement":    "declare navigation in providers.nav",
+	"command_actions":  "declare commands in providers.ui_actions",
+	"home_widgets":     "declare home widgets in providers.dashboard_widgets",
 	"runtime":          "the container runtime block was removed; plugins are WASM packages (wasm)",
 	"min_host_version": "min_host_version was removed; use compatibility.urmail_version",
 }
@@ -331,6 +331,15 @@ func checkRemovedKeys(raw []byte) error {
 			return fmt.Errorf("%w: field %q was removed: %s", ErrInvalidManifest, k, removedManifestKeys[k])
 		}
 	}
+	var version int
+	_ = json.Unmarshal(top["schema_version"], &version)
+	if version == contracts.AppPlatformManifestVersion {
+		for _, key := range []string{"frontend", "backend_hooks", "events"} {
+			if _, exists := top[key]; exists {
+				return fmt.Errorf("%w: %s must use a v5 Provider declaration", ErrInvalidManifest, key)
+			}
+		}
+	}
 	var routes []map[string]json.RawMessage
 	if json.Unmarshal(top["routes"], &routes) == nil {
 		for i, r := range routes {
@@ -343,7 +352,8 @@ func checkRemovedKeys(raw []byte) error {
 }
 
 // ParseManifest decodes and strictly validates a plugin manifest.json payload.
-// Only schema_version 4 is accepted; unknown fields are rejected.
+// During the release preparation, both v4 and v5 packages can be parsed.
+// The production cutover will retire v4 installation and loading.
 func ParseManifest(raw []byte) (Manifest, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return Manifest{}, fmt.Errorf("%w: empty manifest", ErrInvalidManifest)
@@ -390,6 +400,13 @@ func ParseManifest(raw []byte) (Manifest, error) {
 	if err := validateManifestV4(&m); err != nil {
 		return Manifest{}, err
 	}
+	if m.SchemaVersion == contracts.AppPlatformManifestVersion {
+		if err := validateProviderManifest(&m); err != nil {
+			return Manifest{}, err
+		}
+	} else if m.Providers != nil {
+		return Manifest{}, fmt.Errorf("%w: providers requires manifest v5", ErrInvalidManifest)
+	}
 
 	for _, scope := range m.Scopes {
 		if !tokenPattern.MatchString(scope) {
@@ -414,8 +431,25 @@ func ParseManifest(raw []byte) (Manifest, error) {
 	}
 
 	for i := range m.Routes {
+		if m.SchemaVersion == contracts.AppPlatformManifestVersion &&
+			m.Routes[i].Kind == RouteKindStatic && len(m.Routes[i].AllowedScriptOrigins) > 0 {
+			return Manifest{}, fmt.Errorf("%w: static routes cannot declare script origins", ErrInvalidManifest)
+		}
 		if err := normalizeAndValidateRoute(i, &m.Routes[i]); err != nil {
 			return Manifest{}, err
+		}
+	}
+	for _, route := range m.Routes {
+		if route.Kind != RouteKindSandbox {
+			continue
+		}
+		if m.SchemaVersion != contracts.AppPlatformManifestVersion {
+			return Manifest{}, fmt.Errorf("%w: sandbox routes require manifest v5", ErrInvalidManifest)
+		}
+		if route.BridgePath != "" && !slices.ContainsFunc(m.Routes, func(target RouteManifest) bool {
+			return target.Kind == RouteKindHTTP && target.Path == route.BridgePath
+		}) {
+			return Manifest{}, fmt.Errorf("%w: bridge path %q requires a matching HTTP route", ErrInvalidManifest, route.BridgePath)
 		}
 	}
 
@@ -539,9 +573,15 @@ func normalizeAndValidateRoute(idx int, r *RouteManifest) error {
 	r.Path = p
 
 	switch r.Kind {
-	case RouteKindHTTP, RouteKindStatic:
+	case RouteKindHTTP, RouteKindStatic, RouteKindSandbox:
 	default:
-		return fmt.Errorf("%w: routes[%d] kind %q must be http or static", ErrInvalidManifest, idx, r.Kind)
+		return fmt.Errorf("%w: routes[%d] invalid kind %q", ErrInvalidManifest, idx, r.Kind)
+	}
+	if r.Kind == RouteKindSandbox && (p == "/" || strings.HasSuffix(p, "/")) {
+		return fmt.Errorf("%w: sandbox route must have a non-root path without a trailing slash", ErrInvalidManifest)
+	}
+	if r.BridgePath != "" && (r.Kind != RouteKindSandbox || !strings.HasPrefix(r.BridgePath, p+"/")) {
+		return fmt.Errorf("%w: bridge_path must be a route below the sandbox", ErrInvalidManifest)
 	}
 
 	switch r.Auth {
@@ -555,7 +595,7 @@ func normalizeAndValidateRoute(idx int, r *RouteManifest) error {
 	if err != nil {
 		return fmt.Errorf("%w: routes[%d] allowed_script_origins: %w", ErrInvalidManifest, idx, err)
 	}
-	if len(origins) > 0 && r.Kind != RouteKindStatic {
+	if len(origins) > 0 && r.Kind != RouteKindStatic && r.Kind != RouteKindSandbox {
 		return fmt.Errorf("%w: routes[%d] allowed_script_origins is only valid for static routes", ErrInvalidManifest, idx)
 	}
 	r.AllowedScriptOrigins = origins
@@ -707,7 +747,7 @@ func validateManifestV4(m *Manifest) error {
 		return fmt.Errorf("%w: kind %q must be \"plugin\" or empty", ErrInvalidManifest, m.Kind)
 	}
 	if m.Compatibility == nil {
-		return fmt.Errorf("%w: compatibility block is required for schema_version 4", ErrInvalidManifest)
+		return fmt.Errorf("%w: compatibility block is required", ErrInvalidManifest)
 	}
 	if strings.TrimSpace(m.Compatibility.CoreSDK) == "" {
 		return fmt.Errorf("%w: compatibility.core_sdk is required (for example \"^%s\")", ErrInvalidManifest, contracts.CurrentCoreSDK)
@@ -850,10 +890,11 @@ func sanitizePluginRelPath(raw string) (string, error) {
 // which contracts.EvaluatePlugin reports as incompatible.
 func (m Manifest) EffectiveCompatibility() contracts.PluginCompatInput {
 	in := contracts.PluginCompatInput{
+		ManifestSchema:   m.SchemaVersion,
 		Hooks:            toHookCompatSpecs(m.Hooks),
 		BackendHooks:     toBackendHookSpecs(m.BackendHooks),
 		Provides:         slices.Clone(m.Provides),
-		Events:           slices.Clone(m.Events),
+		Events:           m.DeclaredEvents(),
 		HostCapabilities: slices.Clone(m.HostCapabilities),
 	}
 	if m.Compatibility != nil {
@@ -881,6 +922,7 @@ func (m Manifest) PermissionSnapshot() contracts.PermissionSnapshot {
 		HostCapabilities: slices.Clone(m.HostCapabilities),
 		AllowedHosts:     slices.Clone(m.AllowedHosts),
 		Routes:           routeSnapshotEntries(m.Routes),
+		ProviderAccess:   m.Providers.AccessEntries(m.DeclaredEvents()),
 		Hooks:            toHookCompatSpecs(m.Hooks),
 		BackendHooks:     toBackendHookSpecs(m.BackendHooks),
 	}
@@ -892,6 +934,9 @@ func routeSnapshotEntries(routes []RouteManifest) []string {
 	out := make([]string, 0, len(routes))
 	for _, r := range routes {
 		out = append(out, r.Path)
+		if r.BridgePath != "" {
+			out = append(out, r.Path+" bridge "+r.BridgePath)
+		}
 		for _, o := range r.AllowedScriptOrigins {
 			out = append(out, r.Path+" script-src "+o)
 		}

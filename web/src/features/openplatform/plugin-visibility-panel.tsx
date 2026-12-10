@@ -34,10 +34,16 @@ export interface PluginVisibilityPolicy {
   domain_ids?: number[];
   department_ids?: number[];
   group_ids?: number[];
+  deny_all?: boolean;
+  denied_domain_ids?: number[];
+  denied_department_ids?: number[];
+  denied_group_ids?: number[];
 }
 
 export interface PluginVisibilityPanelProps {
+  policyEndpoint?: string;
   pluginId: string;
+  builtin?: boolean;
   pluginName?: string;
   canWrite?: boolean;
   onSaved?: (policy: PluginVisibilityPolicy) => void;
@@ -89,8 +95,10 @@ function toggleId(list: number[], id: number): number[] {
 }
 
 export function PluginVisibilityPanel({
+  policyEndpoint,
   pluginId,
   pluginName,
+  builtin = false,
   canWrite = true,
   onSaved,
   className,
@@ -110,6 +118,14 @@ export function PluginVisibilityPanel({
   const [departmentIds, setDepartmentIds] = useState<number[]>([]);
   const [groupIds, setGroupIds] = useState<number[]>([]);
 
+  const policyPath =
+    policyEndpoint ??
+    `/api/v1/${builtin ? "apps/builtin" : "plugins"}/${encodeURIComponent(pluginId)}/visibility`;
+  const [denyAll, setDenyAll] = useState(false);
+  const [deniedDomains, setDeniedDomains] = useState<number[]>([]);
+  const [deniedDepartments, setDeniedDepartments] = useState<number[]>([]);
+  const [deniedGroups, setDeniedGroups] = useState<number[]>([]);
+
   const [domainOptions, setDomainOptions] = useState<VisibilityOption[]>([]);
   const [departmentOptions, setDepartmentOptions] = useState<
     VisibilityOption[]
@@ -122,10 +138,7 @@ export function PluginVisibilityPanel({
     try {
       const [policyRes, domainsRes, deptsRes, groupsRes] =
         await Promise.allSettled([
-          request<PluginVisibilityPolicy>(
-            `/api/v1/plugins/${encodeURIComponent(pluginId)}/visibility`,
-            { cache: "no-store" },
-          ),
+          request<PluginVisibilityPolicy>(policyPath, { cache: "no-store" }),
           request<{
             domains?: Array<{ id: number; fqdn?: string; name?: string }>;
           }>("/api/v1/domains?page_size=100", { cache: "no-store" }),
@@ -148,6 +161,10 @@ export function PluginVisibilityPanel({
       setDomainIds(normalizeIdArray(res?.domain_ids));
       setDepartmentIds(normalizeIdArray(res?.department_ids));
       setGroupIds(normalizeIdArray(res?.group_ids));
+      setDenyAll(Boolean(res?.deny_all));
+      setDeniedDomains(normalizeIdArray(res?.denied_domain_ids));
+      setDeniedDepartments(normalizeIdArray(res?.denied_department_ids));
+      setDeniedGroups(normalizeIdArray(res?.denied_group_ids));
 
       if (domainsRes.status === "fulfilled") {
         const list = Array.isArray(domainsRes.value?.domains)
@@ -198,7 +215,7 @@ export function PluginVisibilityPanel({
     } finally {
       setLoading(false);
     }
-  }, [pluginId]);
+  }, [policyPath]);
 
   useEffect(() => {
     void loadPolicyAndOptions();
@@ -216,20 +233,27 @@ export function PluginVisibilityPanel({
       const nextGroupIds =
         mode === "groups" || mode === "custom" ? groupIds : [];
 
-      const saved = await request<PluginVisibilityPolicy>(
-        `/api/v1/plugins/${encodeURIComponent(pluginId)}/visibility`,
-        {
-          method: "PUT",
-          body: {
-            visibility_mode: mode,
-            domain_ids: nextDomainIds,
-            department_ids: nextDepartmentIds,
-            group_ids: nextGroupIds,
-          },
+      const denied = {
+        ...(denyAll && { deny_all: true }),
+        ...(deniedDomains.length > 0 && { denied_domain_ids: deniedDomains }),
+        ...(deniedDepartments.length > 0 && {
+          denied_department_ids: deniedDepartments,
+        }),
+        ...(deniedGroups.length > 0 && { denied_group_ids: deniedGroups }),
+      };
+      const saved = await request<PluginVisibilityPolicy>(policyPath, {
+        method: "PUT",
+        body: {
+          visibility_mode: mode,
+          domain_ids: nextDomainIds,
+          department_ids: nextDepartmentIds,
+          group_ids: nextGroupIds,
+          ...denied,
         },
-      );
+      });
 
       const resolvedPolicy: PluginVisibilityPolicy = {
+        ...denied,
         plugin_id: saved?.plugin_id ?? pluginId,
         visibility_mode: normalizeVisibilityMode(
           saved?.visibility_mode ?? mode,
@@ -264,7 +288,13 @@ export function PluginVisibilityPanel({
   };
 
   const renderTargetSection = (
-    kind: "domains" | "departments" | "groups",
+    kind:
+      | "domains"
+      | "departments"
+      | "groups"
+      | "denied_domains"
+      | "denied_departments"
+      | "denied_groups",
     title: string,
     options: VisibilityOption[],
     selectedIds: number[],
@@ -421,6 +451,40 @@ export function PluginVisibilityPanel({
                 groupIds,
                 (id) => setGroupIds((prev) => toggleId(prev, id)),
               )}
+            <details className="space-y-3">
+              <summary className="cursor-pointer text-sm font-medium">
+                {t("workspace.apps.denied_audience")}
+              </summary>
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox
+                  checked={denyAll}
+                  disabled={!canWrite}
+                  onCheckedChange={(value) => setDenyAll(value === true)}
+                />
+                {t("workspace.apps.deny_all")}
+              </label>
+              {renderTargetSection(
+                "denied_domains",
+                t("page.open_platform.plugins.visibility_mode.domains"),
+                domainOptions,
+                deniedDomains,
+                (id) => setDeniedDomains((ids) => toggleId(ids, id)),
+              )}
+              {renderTargetSection(
+                "denied_departments",
+                t("page.open_platform.plugins.visibility_mode.departments"),
+                departmentOptions,
+                deniedDepartments,
+                (id) => setDeniedDepartments((ids) => toggleId(ids, id)),
+              )}
+              {renderTargetSection(
+                "denied_groups",
+                t("page.open_platform.plugins.visibility_mode.groups"),
+                groupOptions,
+                deniedGroups,
+                (id) => setDeniedGroups((ids) => toggleId(ids, id)),
+              )}
+            </details>
           </CardContent>
 
           {canWrite && (

@@ -3,6 +3,7 @@ package pluginhost
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -240,6 +241,9 @@ func mailTimeout(timeoutMS int) time.Duration {
 }
 
 func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMAPOpResponse {
+	if _, guarded := aiProviderCallFrom(ctx); guarded {
+		return plugingo.IMAPOpResponse{Error: "mail operations unavailable during an AI task"}
+	}
 	if !e.HasHostCapability("net:imap_smtp@1") {
 		return plugingo.IMAPOpResponse{Error: e.hostCapabilityDeniedError("net:imap_smtp@1")}
 	}
@@ -303,7 +307,7 @@ func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMA
 		return plugingo.IMAPOpResponse{OK: true, Folders: folders}
 
 	case "fetch_headers":
-		sel, err := ic.selectFolder(folder)
+		sel, err := ic.selectGeneration(folder, req.UIDValidity)
 		if err != nil {
 			return plugingo.IMAPOpResponse{Error: err.Error()}
 		}
@@ -326,21 +330,24 @@ func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMA
 				limit = maxMailFetchLimit
 			}
 			usedSince := false
-			if req.BeforeUnix > 0 {
-				before := time.Unix(req.BeforeUnix, 0).UTC()
-				if beforeUIDs, searchErr := ic.findUIDsBeforeDate(before, limit); searchErr == nil {
-					if len(beforeUIDs) > 0 {
-						fetched, err := ic.uidFetchHeaders(beforeUIDs)
-						if err != nil {
-							return plugingo.IMAPOpResponse{Error: err.Error()}
-						}
-						for _, fm := range fetched {
-							msgs = append(msgs, toHostIMAPMessage(fm, sel.UIDValidity, false))
-						}
-						sortHostIMAPMessagesByDateDesc(msgs)
-					}
-					usedSince = true
+			if req.BeforeUnix > 0 || req.OrderByInternalDate {
+				var before time.Time
+				if req.BeforeUnix > 0 {
+					before = time.Unix(req.BeforeUnix, 0).UTC()
 				}
+				pageUIDs, err := ic.findUIDsBeforeDate(before, req.BeforeUID, limit, sel.Exists)
+				if err != nil {
+					return plugingo.IMAPOpResponse{Error: err.Error()}
+				}
+				fetched, err := ic.uidFetchHeaders(pageUIDs)
+				if err != nil {
+					return plugingo.IMAPOpResponse{Error: err.Error()}
+				}
+				for _, fm := range fetched {
+					msgs = append(msgs, toHostIMAPMessage(fm, sel.UIDValidity, false))
+				}
+				sortHostIMAPMessagesByDateDesc(msgs)
+				usedSince = true
 			} else if req.Offset == 0 {
 				if recentUIDs, searchErr := ic.findRecentUIDsByDate(limit); searchErr == nil && len(recentUIDs) > 0 {
 					fetched, err := ic.uidFetchHeaders(recentUIDs)
@@ -388,7 +395,7 @@ func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMA
 		if req.UID == 0 {
 			return plugingo.IMAPOpResponse{Error: "uid is required for fetch_body"}
 		}
-		sel, err := ic.selectFolder(folder)
+		sel, err := ic.selectGeneration(folder, req.UIDValidity)
 		if err != nil {
 			return plugingo.IMAPOpResponse{Error: err.Error()}
 		}
@@ -408,16 +415,16 @@ func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMA
 		}
 
 	case "mark_read":
-		return setHostIMAPFlag(ic, folder, req.UIDs, `\Seen`, req.Read)
+		return setHostIMAPFlag(ic, folder, req.UIDValidity, req.UIDs, `\Seen`, req.Read)
 
 	case "set_starred":
-		return setHostIMAPFlag(ic, folder, req.UIDs, `\Flagged`, req.Starred)
+		return setHostIMAPFlag(ic, folder, req.UIDValidity, req.UIDs, `\Flagged`, req.Starred)
 
 	case "delete":
 		if len(req.UIDs) == 0 {
 			return plugingo.IMAPOpResponse{OK: true}
 		}
-		if _, err := ic.selectFolder(folder); err != nil {
+		if _, err := ic.selectGeneration(folder, req.UIDValidity); err != nil {
 			return plugingo.IMAPOpResponse{Error: err.Error()}
 		}
 		uidSet := joinHostUIDSet(req.UIDs)
@@ -520,6 +527,9 @@ func (e *HostEnv) handleMailIMAPOp(ctx context.Context, raw []byte) plugingo.IMA
 }
 
 func (e *HostEnv) handleMailSMTPSend(ctx context.Context, raw []byte) plugingo.SMTPSendResponse {
+	if _, guarded := aiProviderCallFrom(ctx); guarded {
+		return plugingo.SMTPSendResponse{Error: "mail operations unavailable during an AI task"}
+	}
 	if !e.HasHostCapability("net:imap_smtp@1") {
 		return plugingo.SMTPSendResponse{Error: e.hostCapabilityDeniedError("net:imap_smtp@1")}
 	}
@@ -991,6 +1001,14 @@ type hostIMAPSelect struct {
 	Exists      int
 }
 
+func (c *hostIMAPConn) selectGeneration(folder string, validity uint32) (hostIMAPSelect, error) {
+	selected, err := c.selectFolder(folder)
+	if err == nil && validity != 0 && validity != selected.UIDValidity {
+		return hostIMAPSelect{}, errors.New("IMAP UIDVALIDITY changed")
+	}
+	return selected, err
+}
+
 func (c *hostIMAPConn) selectFolder(folder string) (hostIMAPSelect, error) {
 	qFolder, err := quoteHostIMAPString(folder)
 	if err != nil {
@@ -1154,11 +1172,18 @@ func (c *hostIMAPConn) findRecentUIDsByDate(limit int) ([]uint32, error) {
 }
 
 func (c *hostIMAPConn) uidSearchBeforeSince(before, since time.Time) ([]uint32, error) {
-	beforeDate := before.UTC().Add(24 * time.Hour).Format("02-Jan-2006")
-	cmd := "UID SEARCH BEFORE " + beforeDate
-	if !since.IsZero() {
-		cmd += " SINCE " + since.UTC().Format("02-Jan-2006")
+	var terms []string
+	if !before.IsZero() {
+		// SEARCH compares calendar dates without taking the message's zone into account.
+		terms = append(terms, "BEFORE", before.UTC().AddDate(0, 0, 2).Format("02-Jan-2006"))
 	}
+	if !since.IsZero() {
+		terms = append(terms, "SINCE", since.UTC().Format("02-Jan-2006"))
+	}
+	if len(terms) == 0 {
+		terms = []string{"ALL"}
+	}
+	cmd := "UID SEARCH " + strings.Join(terms, " ")
 	lines, err := c.cmd(cmd)
 	if err != nil {
 		return nil, err
@@ -1183,64 +1208,52 @@ func (c *hostIMAPConn) uidSearchBeforeSince(before, since time.Time) ([]uint32, 
 	return uids, nil
 }
 
-func (c *hostIMAPConn) findUIDsBeforeDate(before time.Time, limit int) ([]uint32, error) {
-	windows := []int{60, 180, 365, 1095, 0}
-	var uids []uint32
-	var lastErr error
-	for _, days := range windows {
+func (c *hostIMAPConn) findUIDsBeforeDate(before time.Time, beforeUID uint32, limit, total int) ([]uint32, error) {
+	anchor := before
+	if anchor.IsZero() {
+		anchor = time.Now().UTC()
+	}
+	seen := map[uint32]bool{}
+	dates := map[uint32]time.Time{}
+	var candidates []uint32
+	for _, days := range []int{2, 14, 60, 365, 0} {
 		var since time.Time
-		if days > 0 {
-			since = before.UTC().AddDate(0, 0, -days)
+		if days != 0 {
+			since = anchor.UTC().Truncate(24*time.Hour).AddDate(0, 0, -days)
 		}
-		cand, err := c.uidSearchBeforeSince(before, since)
+		uids, err := c.uidSearchBeforeSince(before, since)
 		if err != nil {
-			lastErr = err
-			continue
+			return nil, err
 		}
-		if len(cand) >= len(uids) {
-			uids = cand
-		}
-		if len(uids) >= limit {
-			break
-		}
-	}
-	if len(uids) == 0 {
-		return nil, lastErr
-	}
-	const maxDateProbeUIDs = 1000
-	if len(uids) > maxDateProbeUIDs {
-		uids = uids[len(uids)-maxDateProbeUIDs:]
-	}
-	dates, err := c.uidFetchInternalDates(uids)
-	if err != nil {
-		return nil, err
-	}
-	filtered := uids[:0]
-	for _, u := range uids {
-		if t, ok := dates[u]; ok && t.Before(before) {
-			filtered = append(filtered, u)
-		}
-	}
-	slices.SortFunc(filtered, func(a, b uint32) int {
-		da, db := dates[a], dates[b]
-		if !da.Equal(db) {
-			if da.After(db) {
-				return -1
+		newUIDs := uids[:0]
+		for _, uid := range uids {
+			if !seen[uid] {
+				seen[uid] = true
+				newUIDs = append(newUIDs, uid)
 			}
-			return 1
 		}
-		if a > b {
-			return -1
+		newDates, err := c.uidFetchInternalDates(newUIDs)
+		if err != nil {
+			return nil, err
 		}
-		if a < b {
-			return 1
+		for uid, d := range newDates {
+			if before.IsZero() || d.Before(before) || (d.Equal(before) && uid < beforeUID) {
+				dates[uid] = d
+				candidates = append(candidates, uid)
+			}
 		}
-		return 0
-	})
-	if len(filtered) > limit {
-		filtered = filtered[:limit]
+		slices.SortFunc(candidates, func(a, b uint32) int {
+			if diff := dates[b].Compare(dates[a]); diff != 0 {
+				return diff
+			}
+			return cmp.Compare(b, a)
+		})
+		// One day of overlap covers every zone of INTERNALDATE at the SINCE boundary.
+		if days == 0 || len(seen) >= total || (len(candidates) >= limit && !dates[candidates[limit-1]].Before(since.Add(24*time.Hour))) {
+			return candidates[:min(limit, len(candidates))], nil
+		}
 	}
-	return filtered, nil
+	return nil, nil
 }
 
 func sortHostIMAPMessagesByDateDesc(msgs []plugingo.IMAPMessage) {
@@ -1610,11 +1623,11 @@ func toHostIMAPMessage(fm hostIMAPFetched, uidValidity uint32, includeRaw bool) 
 	return out
 }
 
-func setHostIMAPFlag(ic *hostIMAPConn, folder string, uids []uint32, flag string, add bool) plugingo.IMAPOpResponse {
+func setHostIMAPFlag(ic *hostIMAPConn, folder string, validity uint32, uids []uint32, flag string, add bool) plugingo.IMAPOpResponse {
 	if len(uids) == 0 {
 		return plugingo.IMAPOpResponse{OK: true}
 	}
-	if _, err := ic.selectFolder(folder); err != nil {
+	if _, err := ic.selectGeneration(folder, validity); err != nil {
 		return plugingo.IMAPOpResponse{Error: err.Error()}
 	}
 	op := "+FLAGS.SILENT"

@@ -1,3 +1,4 @@
+import { useBuiltinAccess } from "@/features/workspace/builtin-access";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { UNSAFE_NavigationContext } from "react-router-dom";
@@ -93,6 +94,7 @@ export function WebmailRowContextMenu({
   onClose,
   onBatch,
 }: WebmailRowContextMenuProps) {
+  const builtinAccess = useBuiltinAccess();
   const { t } = useTranslation();
   const navContext = useContext(UNSAFE_NavigationContext);
   const [moveOpen, setMoveOpen] = useState(false);
@@ -256,28 +258,30 @@ export function WebmailRowContextMenu({
             () => handlers.onForward(state.uid, state.folder_enc),
             "ctx-forward",
           )}
-          {item(
-            t("workspace.tasks.action.create_from_mail"),
-            <CheckSquare className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />,
-            () => {
-              if (handlers.onCreateTask) {
-                handlers.onCreateTask(
-                  state.uid,
-                  state.folder_enc,
-                  state.subject,
-                );
-                return;
-              }
-              const params = new URLSearchParams();
-              if (state.subject) params.set("from_subject", state.subject);
-              if (state.folder_enc) params.set("from_folder", state.folder_enc);
-              params.set("from_uid", String(state.uid));
-              const url = `/workspace/tasks?${params.toString()}`;
-              if (navContext?.navigator) navContext.navigator.push(url);
-              else window.location.assign(url);
-            },
-            "ctx-create-task",
-          )}
+          {builtinAccess.tasks &&
+            item(
+              t("workspace.tasks.action.create_from_mail"),
+              <CheckSquare className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />,
+              () => {
+                if (handlers.onCreateTask) {
+                  handlers.onCreateTask(
+                    state.uid,
+                    state.folder_enc,
+                    state.subject,
+                  );
+                  return;
+                }
+                const params = new URLSearchParams();
+                if (state.subject) params.set("from_subject", state.subject);
+                if (state.folder_enc)
+                  params.set("from_folder", state.folder_enc);
+                params.set("from_uid", String(state.uid));
+                const url = `/workspace/tasks?${params.toString()}`;
+                if (navContext?.navigator) navContext.navigator.push(url);
+                else window.location.assign(url);
+              },
+              "ctx-create-task",
+            )}
           {item(
             t("webmail_next.create_event_from_mail"),
             <Calendar className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />,

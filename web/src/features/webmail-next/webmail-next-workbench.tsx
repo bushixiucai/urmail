@@ -1,3 +1,6 @@
+import { useWorkspaceTheme } from "@/features/workspace/workspace-theme-context";
+import { allSourcesInbox, loadSourceAccounts } from "./mail-sources";
+import { MailSourceView } from "./components/mail-source-view";
 import {
   lazy,
   Suspense,
@@ -22,19 +25,7 @@ import {
 import { useTranslation } from "react-i18next";
 import i18n from "i18next";
 import { Palmtree, Pencil } from "lucide-react";
-import { useFilteredValueChecked, useHookRegistry } from "@urmail/hooks";
-import {
-  isFilteredString,
-  isFolderTree,
-  isListResponseOrNull,
-  isMessageDetailOrNull,
-  isQueryObject,
-} from "@/lib/hook-validators";
-import {
-  MailAppDataProvider,
-  resolveTemplate,
-  type MailboxFolderItem,
-} from "@urmail/sdk";
+import { MailAppDataProvider, type MailboxFolderItem } from "@urmail/sdk";
 import { Badge } from "@/components/ui/badge";
 import { WebmailHeader } from "./components/webmail-header";
 import {
@@ -51,11 +42,6 @@ import {
 import { WebmailMessageList } from "./components/webmail-message-list";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import { WebmailReadingPane } from "./components/webmail-reading-pane";
-const WebmailComposeDock = lazy(() =>
-  import("./components/webmail-compose-dock").then((m) => ({
-    default: m.WebmailComposeDock,
-  })),
-);
 import { WebmailShortcutHelp } from "./components/webmail-shortcut-help";
 import { WebmailMoveNotice } from "./components/webmail-move-notice";
 import { useMailboxShortcuts } from "./hooks/use-mailbox-shortcuts";
@@ -86,20 +72,10 @@ import {
 } from "./lib/folder-names";
 import type { ShortcutAction } from "./lib/mailbox-shortcuts";
 import type { SettingsTab } from "./components/settings/webmail-settings-drawer";
-const WebmailSettingsDrawer = lazy(() =>
-  import("./components/settings/webmail-settings-drawer").then((m) => ({
-    default: m.WebmailSettingsDrawer,
-  })),
-);
 import { REMOTE_IMAGES_PREFERENCE_CHANGED_EVENT } from "./components/settings/remote-images-section";
 import type { AdvancedSearchParams } from "./components/search/webmail-advanced-search-popover";
 import { WebmailSearchFilterChips } from "./components/search/webmail-search-filter-chips";
 import { WebmailCalendarWorkspace } from "./components/calendar/webmail-calendar-workspace";
-const WebmailContactsWorkspace = lazy(() =>
-  import("./components/contacts/webmail-contacts-workspace").then((m) => ({
-    default: m.WebmailContactsWorkspace,
-  })),
-);
 import { WebmailErrorBoundary } from "./components/webmail-error-boundary";
 import {
   WebmailAppRail,
@@ -107,11 +83,6 @@ import {
 } from "./components/webmail-app-rail";
 import { WebmailReauthModal } from "./components/webmail-reauth-modal";
 import type { InlineReplyDraftTransfer } from "./components/webmail-inline-reply";
-const WebmailInlineReply = lazy(() =>
-  import("./components/webmail-inline-reply").then((m) => ({
-    default: m.WebmailInlineReply,
-  })),
-);
 import { WebmailCommandPalette } from "./components/search/webmail-command-palette";
 import {
   useWebmailPreferences,
@@ -158,6 +129,7 @@ import {
   getMailboxSettings,
   listMailboxIdentities,
   type AttachmentMeta,
+  type MailboxAISource,
   type MailboxFolder,
   type MailboxSettingsView,
   type MessageDetail,
@@ -178,6 +150,26 @@ import type {
   ThemeUserChoice,
 } from "./theme-tokens";
 import "./theme-default.css";
+const WebmailComposeDock = lazy(() =>
+  import("./components/webmail-compose-dock").then((m) => ({
+    default: m.WebmailComposeDock,
+  })),
+);
+const WebmailSettingsDrawer = lazy(() =>
+  import("./components/settings/webmail-settings-drawer").then((m) => ({
+    default: m.WebmailSettingsDrawer,
+  })),
+);
+const WebmailContactsWorkspace = lazy(() =>
+  import("./components/contacts/webmail-contacts-workspace").then((m) => ({
+    default: m.WebmailContactsWorkspace,
+  })),
+);
+const WebmailInlineReply = lazy(() =>
+  import("./components/webmail-inline-reply").then((m) => ({
+    default: m.WebmailInlineReply,
+  })),
+);
 
 interface WebmailNextWorkbenchProps {
   embeddedInWorkspace?: boolean;
@@ -281,7 +273,6 @@ function WebmailNextWorkbenchDefault({
   reloadThemeBootstrap,
 }: WebmailNextWorkbenchProps) {
   const { t } = useTranslation();
-  const hooks = useHookRegistry();
   const [isRailCollapsed, setIsRailCollapsed] = useState(false);
   const [routeParams, setRouteParams] = useRouterSearchParams();
   const activeFolder = routeParams.get("folder") ?? initialFolder;
@@ -374,6 +365,7 @@ function WebmailNextWorkbenchDefault({
   // Compose dock state
   const [isComposeOpen, setIsComposeOpen] = useState(false);
   const [composeTo, setComposeTo] = useState<string[]>([]);
+  const [composeAISource, setComposeAISource] = useState<MailboxAISource>();
   const [composeSubject, setComposeSubject] = useState("");
   const [composeInReplyTo, setComposeInReplyTo] = useState<string | undefined>(
     undefined,
@@ -456,6 +448,7 @@ function WebmailNextWorkbenchDefault({
       uid?: number;
       uidValidity?: number;
       inReplyTo?: string;
+      aiSource?: MailboxAISource;
     }>
   >([]);
 
@@ -617,6 +610,22 @@ function WebmailNextWorkbenchDefault({
   const [bulkActive, setBulkActive] = useState(false);
 
   const mailboxScope = (getMailboxAddress() || "").toLowerCase();
+  const sourceRecovery = useWorkspaceTheme()?.safeMode?.active === true;
+  const sourceAccountsQuery = useQuery({
+    enabled: !sourceRecovery,
+    queryKey: [
+      ...workspaceKeys.appContributions(mailboxScope),
+      "mail-source-accounts",
+    ],
+    queryFn: ({ signal }) => loadSourceAccounts(signal),
+    retry: false,
+    staleTime: 10_000,
+  });
+  const sourceAccounts =
+    sourceRecovery || sourceAccountsQuery.isError
+      ? []
+      : (sourceAccountsQuery.data ?? []);
+  const sourceComposeRef = useRef<(() => void) | null>(null);
 
   // 1a. Fetch mailbox settings for account preferences (allow_all_remote_images)
   const { data: mailboxSettings, refetch: refetchSettings } = useQuery({
@@ -750,41 +759,22 @@ function WebmailNextWorkbenchDefault({
     refetchInterval: 30_000,
   });
 
-  const [externalAccountsNonce, setExternalAccountsNonce] = useState(0);
-  useEffect(() => {
-    return hooks.addAction(
-      "mail.accounts.changed",
-      "core:webmail-workbench",
-      () => {
-        setExternalAccountsNonce((n) => n + 1);
-      },
-    );
-  }, [hooks]);
-
-  const rawFolders = useMemo(
+  const folders = useMemo(
     () =>
       folderData?.folders || [
         { name: "Inbox", name_enc: "INBOX", delimiter: "/" },
       ],
     [folderData?.folders],
   );
-  const folders = useFilteredValueChecked<typeof rawFolders>(
-    "mail.accounts.tree",
-    rawFolders,
-    isFolderTree<(typeof rawFolders)[number]>(),
-    { activeFolder, externalAccountsNonce },
-  );
+  const sourceView =
+    (activeFolder === allSourcesInbox || activeFolder.startsWith("source:")) &&
+    !folders.some((folder) => folder.name_enc === activeFolder);
   const inboxFolder = resolveSpecialFolder(folders, "\\Inbox", "INBOX");
   const inboxEnc = inboxFolder?.name_enc ?? "INBOX";
   const isScheduledView = activeFolder === SCHEDULED_VIEW;
   const isSnoozedView = activeFolder === SNOOZED_VIEW;
   const composeInsertTextRef = useRef<((text: string) => void) | null>(null);
-  const folderDisplayName = useFilteredValueChecked<string>(
-    "mail.folder.display_name",
-    getFolderDisplayName(activeFolder, folders, t),
-    isFilteredString,
-    { activeFolder, folders, externalAccountsNonce },
-  );
+  const folderDisplayName = getFolderDisplayName(activeFolder, folders, t);
 
   const { data: quotaData } = useQuery({
     queryKey: ["webmail", "quota", mailboxScope],
@@ -1028,7 +1018,11 @@ function WebmailNextWorkbenchDefault({
     retryDelay: (count, error) =>
       conversationCatchupDelay(error) ?? Math.min(1000 * 2 ** count, 30_000),
     initialPageParam: 0 as number | string,
-    enabled: activeModule === "mail" && !isScheduledView && !isSnoozedView,
+    enabled:
+      activeModule === "mail" &&
+      !sourceView &&
+      !isScheduledView &&
+      !isSnoozedView,
     staleTime: 10_000,
     queryFn: async ({ pageParam, signal }): Promise<MailboxListResponse> => {
       if (isCrossFolder) {
@@ -1067,23 +1061,7 @@ function WebmailNextWorkbenchDefault({
         q: activeQuery,
         thread: true,
       };
-      const filteredQuery = hooks.applyFiltersChecked(
-        "mail.messages.query",
-        baseQuery,
-        isQueryObject<typeof baseQuery>(),
-        { activeFolder, activeQuery },
-      );
-      const pluginResp =
-        await hooks.applyFiltersAsyncChecked<MailboxListResponse | null>(
-          "mail.messages.fetcher",
-          null,
-          isListResponseOrNull<MailboxListResponse>(),
-          { activeFolder, activeQuery, pageParam, sortKey, sortOrder, signal },
-        );
-      if (pluginResp) {
-        return pluginResp;
-      }
-      return listMessages(activeFolder, filteredQuery, signal);
+      return listMessages(activeFolder, baseQuery, signal);
     },
     refetchInterval: (query) =>
       !folderAccessLost(query.state.error) &&
@@ -1482,26 +1460,11 @@ function WebmailNextWorkbenchDefault({
       const currentSource = authSource;
       const currentUid = selectedUid;
       const folder = readingFolder;
-      const pluginDetail = await hooks.applyFiltersAsyncChecked<MessageDetail | null>(
-        "mail.message.reader",
-        null,
-        isMessageDetailOrNull<MessageDetail>(),
-        {
-          folder,
-          activeFolder,
-          uid: currentUid,
-          loadImages: shouldRequestImages,
-          uidValidity: opened?.validity,
-          signal,
-        },
-      );
-      const msg =
-        pluginDetail ??
-        (await getMessage(folder, currentUid, {
-          loadImages: shouldRequestImages,
-          uidValidity: opened?.validity,
-          signal,
-        }));
+      const msg = await getMessage(folder, currentUid, {
+        loadImages: shouldRequestImages,
+        uidValidity: opened?.validity,
+        signal,
+      });
       // Drop a late response that missed a newer policy generation or a
       // global grant that has already been revoked.
       if (
@@ -1603,7 +1566,9 @@ function WebmailNextWorkbenchDefault({
     uidValidity?: number,
     from = "",
     bcc: string[] = [],
+    aiSource?: MailboxAISource,
   ) => {
+    setComposeAISource(aiSource);
     pendingComposeSource.current?.abort();
     setComposeFrom(from);
     setComposeBcc(bcc);
@@ -2840,7 +2805,8 @@ function WebmailNextWorkbenchDefault({
     | "text"
     | "html"
     | "message_id"
-  >;
+  > &
+    Partial<Pick<MessageDetail, "uid" | "uid_validity" | "folder_enc">>;
 
   const openReplyDock = (msg: ReplySource, replyAll: boolean) => {
     const signal = beginComposeSource();
@@ -2857,6 +2823,14 @@ function WebmailNextWorkbenchDefault({
         undefined,
         undefined,
         draft.from,
+        [],
+        msg.uid && msg.uid_validity
+          ? {
+              folder_enc: msg.folder_enc || readingFolder,
+              uid: msg.uid,
+              uid_validity: msg.uid_validity,
+            }
+          : undefined,
       );
     });
   };
@@ -3624,6 +3598,7 @@ function WebmailNextWorkbenchDefault({
                   setActiveModule("mail");
                   setComposeTo([addr]);
                   setComposeCc([]);
+                  setComposeAISource(undefined);
                   setComposeSubject("");
                   setComposeInReplyTo(undefined);
                   setComposeHtml("");
@@ -3638,6 +3613,7 @@ function WebmailNextWorkbenchDefault({
                   setActiveModule("mail");
                   setComposeTo(addrs);
                   setComposeCc([]);
+                  setComposeAISource(undefined);
                   setComposeSubject("");
                   setComposeInReplyTo(undefined);
                   setComposeHtml("");
@@ -3693,7 +3669,11 @@ function WebmailNextWorkbenchDefault({
                   folders={folders}
                   inboxUnread={inboxUnseen}
                   quota={quota}
-                  onCompose={() => openCompose([], "")}
+                  onCompose={() =>
+                    sourceView
+                      ? sourceComposeRef.current?.()
+                      : openCompose([], "")
+                  }
                   onDropUids={handleDropUids}
                   onFolderAction={(action, folder) => {
                     setMobileFoldersOpen(false);
@@ -3731,111 +3711,108 @@ function WebmailNextWorkbenchDefault({
                     await deleteMailboxLabel(id);
                     void labelsQuery.refetch();
                   }}
-                  extMailAccountsStyle="tree"
+                  sourceAccounts={sourceAccounts}
                 />
               </div>
 
-              <>
-                {/* Pane 2: Message List (resizable in split mode; full width in list mode or mobile) */}
-                <div
-                  data-testid="webmail-message-list-pane"
-                  style={
-                    !isMobileViewport && desktopLayout === "split"
-                      ? { width: `${listWidth}px` }
-                      : undefined
-                  }
-                  className={`h-full min-w-0 border-r border-[var(--um-border)] bg-[var(--um-surface)] flex flex-col transition-all md:shrink-0 ${
-                    selectedUid
-                      ? desktopLayout === "list"
-                        ? "hidden"
-                        : "hidden md:flex"
-                      : desktopLayout === "list"
-                        ? "flex-1"
-                        : "flex-1 md:flex-none"
-                  }`}
-                >
-                  {/* Active Filter Chips Bar */}
-                  <WebmailSearchFilterChips
-                    folders={folders}
-                    params={searchParams}
-                    onRemoveParam={handleRemoveFilterChip}
-                    onClearAll={handleClearAllFilters}
-                  />
+              {sourceView ? (
+                <MailSourceView
+                  key={activeFolder + mailboxScope}
+                  accounts={sourceAccounts}
+                  activeFolder={activeFolder}
+                  mailbox={mailboxScope}
+                  composeRef={sourceComposeRef}
+                  q={activeQuery}
+                  onOpenFolders={() => setMobileFoldersOpen(true)}
+                />
+              ) : (
+                <>
+                  {/* Pane 2: Message List (resizable in split mode; full width in list mode or mobile) */}
+                  <div
+                    data-testid="webmail-message-list-pane"
+                    style={
+                      !isMobileViewport && desktopLayout === "split"
+                        ? { width: `${listWidth}px` }
+                        : undefined
+                    }
+                    className={`h-full min-w-0 border-r border-[var(--um-border)] bg-[var(--um-surface)] flex flex-col transition-all md:shrink-0 ${
+                      selectedUid
+                        ? desktopLayout === "list"
+                          ? "hidden"
+                          : "hidden md:flex"
+                        : desktopLayout === "list"
+                          ? "flex-1"
+                          : "flex-1 md:flex-none"
+                    }`}
+                  >
+                    {/* Active Filter Chips Bar */}
+                    <WebmailSearchFilterChips
+                      folders={folders}
+                      params={searchParams}
+                      onRemoveParam={handleRemoveFilterChip}
+                      onClearAll={handleClearAllFilters}
+                    />
 
-                  {searchPhase !== "idle" && (
-                    <div
-                      data-testid="webmail-search-status"
-                      role="status"
-                      className="px-3 py-1.5 text-xs border-b border-[var(--um-border)] bg-[var(--um-surface-muted)] text-[var(--um-ink)] flex items-center justify-between"
-                    >
-                      <span>
-                        {searchPhase === "slow"
-                          ? t("webmail_next.still_searching")
-                          : t("webmail_next.searching")}
-                      </span>
-                      {searchPhase === "slow" && (
-                        <button
-                          type="button"
-                          data-testid="webmail-search-cancel"
-                          className="underline"
-                          onClick={cancelSearch}
-                        >
-                          {t("webmail_next.cancel_search")}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  {searchCapped && (
-                    <div
-                      data-testid="webmail-search-capped"
-                      role="status"
-                      className="px-3 py-1 text-xs text-[var(--um-ink-secondary)]"
-                    >
-                      {t("webmail_next.search_capped", {
-                        count: messages.length,
-                      })}
-                    </div>
-                  )}
-
-                  <WebmailErrorBoundary onReset={() => refetchMessages()}>
-                    {isSnoozedView ? (
+                    {searchPhase !== "idle" && (
                       <div
-                        data-testid="webmail-snoozed-list"
-                        className="p-4 space-y-2 text-xs text-[var(--um-ink-secondary)] overflow-y-auto"
+                        data-testid="webmail-search-status"
+                        role="status"
+                        className="px-3 py-1.5 text-xs border-b border-[var(--um-border)] bg-[var(--um-surface-muted)] text-[var(--um-ink)] flex items-center justify-between"
                       >
-                        {snoozesQuery.isPending && (
-                          <span role="status">{t("state.loading")}</span>
+                        <span>
+                          {searchPhase === "slow"
+                            ? t("webmail_next.still_searching")
+                            : t("webmail_next.searching")}
+                        </span>
+                        {searchPhase === "slow" && (
+                          <button
+                            type="button"
+                            data-testid="webmail-search-cancel"
+                            className="underline"
+                            onClick={cancelSearch}
+                          >
+                            {t("webmail_next.cancel_search")}
+                          </button>
                         )}
-                        {snoozesQuery.isSuccess &&
-                          (snoozesQuery.data.snoozes?.length ?? 0) === 0 && (
-                            <div>
-                              {t(
-                                "webmail_next.snoozed_empty",
-                                "No snoozed messages",
-                              )}
-                            </div>
+                      </div>
+                    )}
+                    {searchCapped && (
+                      <div
+                        data-testid="webmail-search-capped"
+                        role="status"
+                        className="px-3 py-1 text-xs text-[var(--um-ink-secondary)]"
+                      >
+                        {t("webmail_next.search_capped", {
+                          count: messages.length,
+                        })}
+                      </div>
+                    )}
+
+                    <WebmailErrorBoundary onReset={() => refetchMessages()}>
+                      {isSnoozedView ? (
+                        <div
+                          data-testid="webmail-snoozed-list"
+                          className="p-4 space-y-2 text-xs text-[var(--um-ink-secondary)] overflow-y-auto"
+                        >
+                          {snoozesQuery.isPending && (
+                            <span role="status">{t("state.loading")}</span>
                           )}
-                        {(snoozesQuery.data?.snoozes ?? []).map((item) => (
-                          <div
-                            key={item.id}
-                            data-testid={`snoozed-row-${item.id}`}
-                            role="button"
-                            tabIndex={0}
-                            onClick={() => {
-                              const targetFolder =
-                                item.folder_enc || item.folder || "INBOX";
-                              setActiveFolder(targetFolder);
-                              openMessage(
-                                item.uid,
-                                targetFolder,
-                                false,
-                                false,
-                                true,
-                              );
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") {
-                                e.preventDefault();
+                          {snoozesQuery.isSuccess &&
+                            (snoozesQuery.data.snoozes?.length ?? 0) === 0 && (
+                              <div>
+                                {t(
+                                  "webmail_next.snoozed_empty",
+                                  "No snoozed messages",
+                                )}
+                              </div>
+                            )}
+                          {(snoozesQuery.data?.snoozes ?? []).map((item) => (
+                            <div
+                              key={item.id}
+                              data-testid={`snoozed-row-${item.id}`}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => {
                                 const targetFolder =
                                   item.folder_enc || item.folder || "INBOX";
                                 setActiveFolder(targetFolder);
@@ -3846,89 +3823,24 @@ function WebmailNextWorkbenchDefault({
                                   false,
                                   true,
                                 );
-                              }
-                            }}
-                            className="p-3 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] cursor-pointer flex items-center justify-between gap-2 transition-colors"
-                          >
-                            <div className="min-w-0 space-y-0.5">
-                              <div className="flex items-center gap-2">
-                                <span className="font-medium text-[var(--um-ink)] truncate">
-                                  {item.subject ||
-                                    t(
-                                      "webmail_next.no_subject",
-                                      "(No subject)",
-                                    )}
-                                </span>
-                                <Badge
-                                  variant="secondary"
-                                  className="text-[10px] shrink-0"
-                                >
-                                  {t(
-                                    `webmail_next.snooze_status_${item.status}`,
-                                    item.status,
-                                  )}
-                                </Badge>
-                              </div>
-                              {(item.from_name || item.from_email) && (
-                                <div className="text-[var(--um-ink-secondary)] truncate">
-                                  {item.from_name || item.from_email}
-                                </div>
-                              )}
-                              <div className="text-[var(--um-ink-secondary)] tabular-nums truncate">
-                                {formatFullDate(
-                                  item.snooze_until,
-                                  i18n.language,
-                                )}{" "}
-                                · {item.folder} #{item.uid}
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void cancelMailboxSnooze(item.id).then(() => {
-                                  void snoozesQuery.refetch();
-                                  invalidateMailAfterMutation();
-                                });
                               }}
-                              className="px-2.5 py-1 rounded border border-[var(--um-border-strong)] text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] shrink-0"
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  const targetFolder =
+                                    item.folder_enc || item.folder || "INBOX";
+                                  setActiveFolder(targetFolder);
+                                  openMessage(
+                                    item.uid,
+                                    targetFolder,
+                                    false,
+                                    false,
+                                    true,
+                                  );
+                                }
+                              }}
+                              className="p-3 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] cursor-pointer flex items-center justify-between gap-2 transition-colors"
                             >
-                              {t("webmail_next.snooze_wake_now", "Wake now")}
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    ) : isScheduledView ? (
-                      <div
-                        data-testid="webmail-scheduled-list"
-                        className="p-4 space-y-2 text-xs text-[var(--um-ink-secondary)] overflow-y-auto"
-                      >
-                        {scheduledQuery.isError && (
-                          <div role="alert" className="flex items-center gap-2">
-                            {t("page.webmail.scheduled_list_failed")}
-                            <button
-                              type="button"
-                              className="underline"
-                              disabled={scheduledQuery.isFetching}
-                              onClick={() => void scheduledQuery.refetch()}
-                            >
-                              {t("action.retry")}
-                            </button>
-                          </div>
-                        )}
-                        {scheduledQuery.isPending && (
-                          <span role="status">{t("state.loading")}</span>
-                        )}
-                        {scheduledQuery.isSuccess &&
-                          scheduledQuery.data.items.length === 0 &&
-                          t("webmail_next.scheduled_empty")}
-                        {scheduledQuery.data?.items.map((item) => (
-                          <div
-                            key={item.id}
-                            data-testid={`scheduled-row-${item.id}`}
-                            className="p-3 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] space-y-2"
-                          >
-                            <div className="flex items-center justify-between gap-2">
                               <div className="min-w-0 space-y-0.5">
                                 <div className="flex items-center gap-2">
                                   <span className="font-medium text-[var(--um-ink)] truncate">
@@ -3943,490 +3855,601 @@ function WebmailNextWorkbenchDefault({
                                     className="text-[10px] shrink-0"
                                   >
                                     {t(
-                                      `webmail_next.scheduled_status_${item.status}`,
+                                      `webmail_next.snooze_status_${item.status}`,
                                       item.status,
                                     )}
                                   </Badge>
                                 </div>
-                                {item.to_addrs && item.to_addrs.length > 0 && (
+                                {(item.from_name || item.from_email) && (
                                   <div className="text-[var(--um-ink-secondary)] truncate">
-                                    {t("webmail_next.to_recipients", {
-                                      recipients: item.to_addrs.join(", "),
-                                    })}
+                                    {item.from_name || item.from_email}
                                   </div>
                                 )}
-                                <div className="text-[var(--um-ink-secondary)] tabular-nums">
-                                  {formatFullDate(item.send_at, i18n.language)}
-                                  <span className="sr-only">
-                                    {item.send_at}
-                                  </span>
+                                <div className="text-[var(--um-ink-secondary)] tabular-nums truncate">
+                                  {formatFullDate(
+                                    item.snooze_until,
+                                    i18n.language,
+                                  )}{" "}
+                                  · {item.folder} #{item.uid}
                                 </div>
                               </div>
-                              {item.status === "pending" && (
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <button
-                                    type="button"
-                                    data-testid={`scheduled-reschedule-${item.id}`}
-                                    onClick={() => {
-                                      if (reschedulingId === item.id) {
-                                        setReschedulingId(null);
-                                      } else {
-                                        setReschedulingId(item.id);
-                                        const dt = new Date(item.send_at);
-                                        if (Number.isNaN(dt.getTime())) {
-                                          setRescheduleValue(
-                                            item.send_at.slice(0, 16),
-                                          );
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void cancelMailboxSnooze(item.id).then(() => {
+                                    void snoozesQuery.refetch();
+                                    invalidateMailAfterMutation();
+                                  });
+                                }}
+                                className="px-2.5 py-1 rounded border border-[var(--um-border-strong)] text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] shrink-0"
+                              >
+                                {t("webmail_next.snooze_wake_now", "Wake now")}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      ) : isScheduledView ? (
+                        <div
+                          data-testid="webmail-scheduled-list"
+                          className="p-4 space-y-2 text-xs text-[var(--um-ink-secondary)] overflow-y-auto"
+                        >
+                          {scheduledQuery.isError && (
+                            <div
+                              role="alert"
+                              className="flex items-center gap-2"
+                            >
+                              {t("page.webmail.scheduled_list_failed")}
+                              <button
+                                type="button"
+                                className="underline"
+                                disabled={scheduledQuery.isFetching}
+                                onClick={() => void scheduledQuery.refetch()}
+                              >
+                                {t("action.retry")}
+                              </button>
+                            </div>
+                          )}
+                          {scheduledQuery.isPending && (
+                            <span role="status">{t("state.loading")}</span>
+                          )}
+                          {scheduledQuery.isSuccess &&
+                            scheduledQuery.data.items.length === 0 &&
+                            t("webmail_next.scheduled_empty")}
+                          {scheduledQuery.data?.items.map((item) => (
+                            <div
+                              key={item.id}
+                              data-testid={`scheduled-row-${item.id}`}
+                              className="p-3 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] space-y-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-medium text-[var(--um-ink)] truncate">
+                                      {item.subject ||
+                                        t(
+                                          "webmail_next.no_subject",
+                                          "(No subject)",
+                                        )}
+                                    </span>
+                                    <Badge
+                                      variant="secondary"
+                                      className="text-[10px] shrink-0"
+                                    >
+                                      {t(
+                                        `webmail_next.scheduled_status_${item.status}`,
+                                        item.status,
+                                      )}
+                                    </Badge>
+                                  </div>
+                                  {item.to_addrs &&
+                                    item.to_addrs.length > 0 && (
+                                      <div className="text-[var(--um-ink-secondary)] truncate">
+                                        {t("webmail_next.to_recipients", {
+                                          recipients: item.to_addrs.join(", "),
+                                        })}
+                                      </div>
+                                    )}
+                                  <div className="text-[var(--um-ink-secondary)] tabular-nums">
+                                    {formatFullDate(
+                                      item.send_at,
+                                      i18n.language,
+                                    )}
+                                    <span className="sr-only">
+                                      {item.send_at}
+                                    </span>
+                                  </div>
+                                </div>
+                                {item.status === "pending" && (
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      data-testid={`scheduled-reschedule-${item.id}`}
+                                      onClick={() => {
+                                        if (reschedulingId === item.id) {
+                                          setReschedulingId(null);
                                         } else {
-                                          const pad = (n: number) =>
-                                            String(n).padStart(2, "0");
-                                          setRescheduleValue(
-                                            `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`,
-                                          );
+                                          setReschedulingId(item.id);
+                                          const dt = new Date(item.send_at);
+                                          if (Number.isNaN(dt.getTime())) {
+                                            setRescheduleValue(
+                                              item.send_at.slice(0, 16),
+                                            );
+                                          } else {
+                                            const pad = (n: number) =>
+                                              String(n).padStart(2, "0");
+                                            setRescheduleValue(
+                                              `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`,
+                                            );
+                                          }
                                         }
-                                      }
-                                    }}
-                                    className="px-2.5 py-1 rounded border border-[var(--um-border-strong)] text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
-                                  >
-                                    {t("webmail_next.reschedule", "Reschedule")}
-                                  </button>
+                                      }}
+                                      className="px-2.5 py-1 rounded border border-[var(--um-border-strong)] text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+                                    >
+                                      {t(
+                                        "webmail_next.reschedule",
+                                        "Reschedule",
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        void cancelScheduledSend(item.id).then(
+                                          () => {
+                                            void scheduledQuery.refetch();
+                                          },
+                                        );
+                                      }}
+                                      className="px-2.5 py-1 rounded border border-[var(--um-border-strong)] text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+                                    >
+                                      {t("common.cancel", "Cancel")}
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                              {reschedulingId === item.id && (
+                                <div className="flex items-center gap-2 pt-2 border-t border-[var(--um-border)]">
+                                  <input
+                                    type="datetime-local"
+                                    data-testid={`scheduled-reschedule-input-${item.id}`}
+                                    min={(() => {
+                                      const minDt = new Date(
+                                        Date.now() + 60_000,
+                                      );
+                                      const pad = (n: number) =>
+                                        String(n).padStart(2, "0");
+                                      return `${minDt.getFullYear()}-${pad(minDt.getMonth() + 1)}-${pad(minDt.getDate())}T${pad(minDt.getHours())}:${pad(minDt.getMinutes())}`;
+                                    })()}
+                                    value={rescheduleValue}
+                                    onChange={(e) =>
+                                      setRescheduleValue(e.target.value)
+                                    }
+                                    className="h-7 px-2 rounded border border-[var(--um-border)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)]"
+                                  />
                                   <button
                                     type="button"
+                                    data-testid={`scheduled-reschedule-save-${item.id}`}
+                                    disabled={!rescheduleValue}
                                     onClick={() => {
-                                      void cancelScheduledSend(item.id).then(
-                                        () => {
-                                          void scheduledQuery.refetch();
-                                        },
-                                      );
+                                      const parsed = new Date(rescheduleValue);
+                                      if (Number.isNaN(parsed.getTime()))
+                                        return;
+                                      void rescheduleScheduledSend(
+                                        item.id,
+                                        parsed.toISOString(),
+                                      ).then(() => {
+                                        setReschedulingId(null);
+                                        void scheduledQuery.refetch();
+                                      });
                                     }}
-                                    className="px-2.5 py-1 rounded border border-[var(--um-border-strong)] text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+                                    className="px-2.5 h-7 rounded bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-xs font-medium disabled:opacity-50"
                                   >
-                                    {t("common.cancel", "Cancel")}
+                                    {t("action.save", "Save")}
                                   </button>
                                 </div>
                               )}
                             </div>
-                            {reschedulingId === item.id && (
-                              <div className="flex items-center gap-2 pt-2 border-t border-[var(--um-border)]">
-                                <input
-                                  type="datetime-local"
-                                  data-testid={`scheduled-reschedule-input-${item.id}`}
-                                  min={(() => {
-                                    const minDt = new Date(Date.now() + 60_000);
-                                    const pad = (n: number) =>
-                                      String(n).padStart(2, "0");
-                                    return `${minDt.getFullYear()}-${pad(minDt.getMonth() + 1)}-${pad(minDt.getDate())}T${pad(minDt.getHours())}:${pad(minDt.getMinutes())}`;
-                                  })()}
-                                  value={rescheduleValue}
-                                  onChange={(e) =>
-                                    setRescheduleValue(e.target.value)
-                                  }
-                                  className="h-7 px-2 rounded border border-[var(--um-border)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)]"
-                                />
-                                <button
-                                  type="button"
-                                  data-testid={`scheduled-reschedule-save-${item.id}`}
-                                  disabled={!rescheduleValue}
-                                  onClick={() => {
-                                    const parsed = new Date(rescheduleValue);
-                                    if (Number.isNaN(parsed.getTime())) return;
-                                    void rescheduleScheduledSend(
-                                      item.id,
-                                      parsed.toISOString(),
-                                    ).then(() => {
-                                      setReschedulingId(null);
-                                      void scheduledQuery.refetch();
-                                    });
-                                  }}
-                                  className="px-2.5 h-7 rounded bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-xs font-medium disabled:opacity-50"
-                                >
-                                  {t("action.save", "Save")}
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <WebmailMessageList
-                        key={JSON.stringify([
-                          activeFolder,
-                          activeQuery,
-                          isCrossFolder,
-                          sortKey,
-                          sortOrder,
-                          listValidity,
-                          messageListData?.conversation_mode,
-                        ])}
-                        uidValidity={listValidity}
-                        bulkBusy={bulk.busy}
-                        scopeLabel={
-                          activeQuery
-                            ? t("webmail_next.search_scope", {
-                                query: activeQuery,
-                                folder: isCrossFolder
-                                  ? t("webmail_next.all_folders")
-                                  : folderDisplayName,
-                              })
-                            : folderDisplayName
-                        }
-                        onSelectMatching={() =>
-                          bulk.selectMatching({
-                            folder: isCrossFolder ? undefined : activeFolder,
-                            q: activeQuery || undefined,
-                            include_subfolders: isCrossFolder || undefined,
-                          })
-                        }
-                        onBatch={bulk.execute}
-                        onDragTarget={(target) => {
-                          dragTarget.current = target;
-                        }}
-                        draftsEnc={draftsEnc}
-                        trashEnc={
-                          resolveSpecialFolder(folders, "\\Trash", "Trash")
-                            ?.name_enc
-                        }
-                        labels={labels}
-                        folderName={
-                          isCrossFolder
-                            ? t("webmail_next.all_folders")
-                            : folderDisplayName
-                        }
-                        activeFolderEnc={activeFolder}
-                        readingFolderEnc={readingFolder}
-                        isCrossFolder={isCrossFolder}
-                        messages={messages}
-                        activeUid={selectedUid}
-                        isSearchView={Boolean(activeQuery)}
-                        onClearSearch={exitSearch}
-                        onOpenFilters={() => setIsAdvancedSearchOpen(true)}
-                        onCompose={() => openCompose([], "")}
-                        cursorUid={cursorUid}
-                        cursorFolderEnc={cursorFolderEnc}
-                        onSelectMessage={(uid, folderEnc, unknownProvenance) =>
-                          openMessage(
+                          ))}
+                        </div>
+                      ) : (
+                        <WebmailMessageList
+                          key={JSON.stringify([
+                            activeFolder,
+                            activeQuery,
+                            isCrossFolder,
+                            sortKey,
+                            sortOrder,
+                            listValidity,
+                            messageListData?.conversation_mode,
+                          ])}
+                          uidValidity={listValidity}
+                          bulkBusy={bulk.busy}
+                          scopeLabel={
+                            activeQuery
+                              ? t("webmail_next.search_scope", {
+                                  query: activeQuery,
+                                  folder: isCrossFolder
+                                    ? t("webmail_next.all_folders")
+                                    : folderDisplayName,
+                                })
+                              : folderDisplayName
+                          }
+                          onSelectMatching={() =>
+                            bulk.selectMatching({
+                              folder: isCrossFolder ? undefined : activeFolder,
+                              q: activeQuery || undefined,
+                              include_subfolders: isCrossFolder || undefined,
+                            })
+                          }
+                          onBatch={bulk.execute}
+                          onDragTarget={(target) => {
+                            dragTarget.current = target;
+                          }}
+                          draftsEnc={draftsEnc}
+                          trashEnc={
+                            resolveSpecialFolder(folders, "\\Trash", "Trash")
+                              ?.name_enc
+                          }
+                          labels={labels}
+                          folderName={
+                            isCrossFolder
+                              ? t("webmail_next.all_folders")
+                              : folderDisplayName
+                          }
+                          activeFolderEnc={activeFolder}
+                          readingFolderEnc={readingFolder}
+                          isCrossFolder={isCrossFolder}
+                          messages={messages}
+                          activeUid={selectedUid}
+                          isSearchView={Boolean(activeQuery)}
+                          onClearSearch={exitSearch}
+                          onOpenFilters={() => setIsAdvancedSearchOpen(true)}
+                          onCompose={() =>
+                            sourceView
+                              ? sourceComposeRef.current?.()
+                              : openCompose([], "")
+                          }
+                          cursorUid={cursorUid}
+                          cursorFolderEnc={cursorFolderEnc}
+                          onSelectMessage={(
                             uid,
                             folderEnc,
-                            false,
                             unknownProvenance,
+                          ) =>
+                            openMessage(
+                              uid,
+                              folderEnc,
+                              false,
+                              unknownProvenance,
+                              true,
+                            )
+                          }
+                          partialSearch={searchCapped}
+                          totalCount={messageTotal}
+                          conversationRevision={
+                            messageListData?.conversation_revision
+                          }
+                          totalMessages={messageListData?.total_messages}
+                          conversationMode={messageListData?.conversation_mode}
+                          query={activeQuery || undefined}
+                          hasMore={hasNextPage}
+                          nextPageFailed={isFetchNextPageError}
+                          folderUnavailable={folderUnavailable}
+                          catchupFailed={
+                            conversationCatchupDelay(listError) != null
+                          }
+                          cursorReset={messageListData?.cursor_reset}
+                          isLoadingMore={isFetchingNextPage}
+                          isInitialLoading={isListLoading}
+                          loadError={
+                            listError instanceof Error ? listError : null
+                          }
+                          onNearEnd={loadMore}
+                          onLoadedUids={rememberLoadedUids}
+                          density={effectiveDensity}
+                          onSelectionCountChange={(count) =>
+                            setBulkActive(count > 0)
+                          }
+                          sort={sortKey}
+                          order={sortOrder}
+                          onSortChange={(key, ord) => {
+                            setSortKey(key);
+                            setSortOrder(ord);
+                          }}
+                          onRefresh={() => refetchMessages()}
+                          isRefreshing={
+                            (isRefetching && !isFetchingNextPage) ||
+                            isListLoading
+                          }
+                          onToggleStar={handleToggleStar}
+                          onDeleteMessage={handleDeleteMessage}
+                          onToggleRead={handleToggleRead}
+                          onBulkLabel={handleBulkLabel}
+                          onBulkSnooze={handleBulkSnooze}
+                          onSnoozeRow={(uid, untilIso, fEnc) =>
+                            void handleSnoozeMessage(uid, untilIso, fEnc)
+                          }
+                          onToggleRowLabel={(uid, keyword, active, fEnc) =>
+                            void handleToggleLabel(uid, keyword, active, fEnc)
+                          }
+                          moveFolders={menuFolders}
+                          onBindSelection={(api) => {
+                            selectionRef.current = api;
+                          }}
+                          contextFolders={menuFolders}
+                          contextHandlers={contextHandlers}
+                        />
+                      )}
+                    </WebmailErrorBoundary>
+                  </div>
+
+                  {/* Pane 2/3 Resize Handle (split mode on desktop) */}
+                  {!isMobileViewport && desktopLayout === "split" && (
+                    <div
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label={t(
+                        "webmail_next.resize_list_pane",
+                        "Resize list pane",
+                      )}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        const startX = e.clientX;
+                        const startWidth = listWidth;
+                        const onMove = (ev: MouseEvent) => {
+                          setListWidth(startWidth + (ev.clientX - startX));
+                        };
+                        const onUp = () => {
+                          window.removeEventListener("mousemove", onMove);
+                          window.removeEventListener("mouseup", onUp);
+                        };
+                        window.addEventListener("mousemove", onMove);
+                        window.addEventListener("mouseup", onUp);
+                      }}
+                      className="hidden md:block w-1 h-full cursor-col-resize hover:bg-[var(--um-border-strong)] transition-colors shrink-0"
+                    />
+                  )}
+
+                  {/* Pane 3: Reading Pane (Adaptive flex-1; full width on mobile or list mode when selected) */}
+                  <div
+                    data-testid="webmail-reading-pane-wrapper"
+                    data-um-reading-pane=""
+                    className={`um-reading-pane flex-1 min-w-0 h-full bg-[var(--um-ground)] flex flex-col overflow-y-auto ${
+                      selectedUid
+                        ? "flex"
+                        : desktopLayout === "list"
+                          ? "hidden"
+                          : "hidden md:flex"
+                    }`}
+                  >
+                    <WebmailErrorBoundary
+                      key={JSON.stringify([
+                        readingFolder,
+                        selectedUid,
+                        opened?.validity,
+                      ])}
+                      onReset={() => {
+                        if (selectedUid != null) void refetchDetail();
+                      }}
+                    >
+                      <WebmailReadingPane
+                        message={messageDetail || null}
+                        folderEnc={readingFolder}
+                        readMarkDelay={
+                          isSettingsOpen ||
+                          isHelpOpen ||
+                          isComposeOpen ||
+                          isReauthOpen ||
+                          isCommandPaletteOpen ||
+                          isAdvancedSearchOpen
+                            ? "manual"
+                            : readMarkDelay
+                        }
+                        onVisibleRead={async (msg) => {
+                          const validity = msg.uid_validity ?? opened?.validity;
+                          if (!validity) return;
+                          applyOptimisticSeenState(
+                            readingFolder,
+                            [msg.uid],
                             true,
-                          )
-                        }
-                        partialSearch={searchCapped}
-                        totalCount={messageTotal}
-                        conversationRevision={
-                          messageListData?.conversation_revision
-                        }
-                        totalMessages={messageListData?.total_messages}
-                        conversationMode={messageListData?.conversation_mode}
-                        query={activeQuery || undefined}
-                        hasMore={hasNextPage}
-                        nextPageFailed={isFetchNextPageError}
-                        folderUnavailable={folderUnavailable}
-                        catchupFailed={
-                          conversationCatchupDelay(listError) != null
-                        }
-                        cursorReset={messageListData?.cursor_reset}
-                        isLoadingMore={isFetchingNextPage}
-                        isInitialLoading={isListLoading}
-                        loadError={
-                          listError instanceof Error ? listError : null
-                        }
-                        onNearEnd={loadMore}
-                        onLoadedUids={rememberLoadedUids}
-                        density={effectiveDensity}
-                        onSelectionCountChange={(count) =>
-                          setBulkActive(count > 0)
-                        }
-                        sort={sortKey}
-                        order={sortOrder}
-                        onSortChange={(key, ord) => {
-                          setSortKey(key);
-                          setSortOrder(ord);
+                            msg.conversation_id,
+                          );
+                          try {
+                            await flagMessages(readingFolder, {
+                              uids: [msg.uid],
+                              uid_validity: validity,
+                              add: ["\\Seen"],
+                              remove: [],
+                            });
+                          } catch {
+                            setMoveNotice(t("error.INTERNAL"));
+                          } finally {
+                            invalidateReadState(readingFolder);
+                          }
                         }}
-                        onRefresh={() => refetchMessages()}
-                        isRefreshing={
-                          (isRefetching && !isFetchingNextPage) || isListLoading
+                        isLoading={selectedUid !== null && isDetailLoading}
+                        isError={selectedUid !== null && isDetailError}
+                        loadError={
+                          selectedUid !== null && detailError instanceof Error
+                            ? detailError
+                            : null
                         }
-                        onToggleStar={handleToggleStar}
-                        onDeleteMessage={handleDeleteMessage}
-                        onToggleRead={handleToggleRead}
-                        onBulkLabel={handleBulkLabel}
-                        onBulkSnooze={handleBulkSnooze}
-                        onSnoozeRow={(uid, untilIso, fEnc) =>
-                          void handleSnoozeMessage(uid, untilIso, fEnc)
+                        onRetry={() => refetchDetail()}
+                        isGlobalRemoteImagesAllowed={isGlobalImagesAllowed}
+                        isManualRemoteImagesAllowed={isCurrentManualGranted}
+                        mailPaperLight={mailPaperLight}
+                        onToggleMailPaperLight={() =>
+                          setMailPaperLight(!mailPaperLight)
                         }
-                        onToggleRowLabel={(uid, keyword, active, fEnc) =>
+                        threadMembers={stackMembers}
+                        threadTotal={
+                          useApiMembers ? threadApi.total : undefined
+                        }
+                        threadUnreadCount={threadUnreadCount}
+                        threadExpandedKey={threadExpandedKey}
+                        threadSentFolderName={sentFolderName}
+                        threadFolderLabel={(f) =>
+                          getFolderDisplayName(f, folders, t)
+                        }
+                        threadServerOrdered={useApiMembers}
+                        threadBounded={
+                          threadApi.bounded && Boolean(conversation)
+                        }
+                        threadEarlierCount={
+                          useApiMembers ? threadApi.earlierCount : 0
+                        }
+                        threadNewerCount={
+                          useApiMembers ? threadApi.newerCount : 0
+                        }
+                        threadSummaryState={
+                          threadApi.isError
+                            ? "error"
+                            : useApiMembers
+                              ? threadSummaryState
+                              : undefined
+                        }
+                        onLoadThreadEarlier={threadApi.loadEarlier}
+                        onLoadThreadNewer={threadApi.loadNewer}
+                        onRetryThreadSummary={threadApi.refetch}
+                        onBack={() => clearReading()}
+                        onReply={openInlineReply}
+                        onReplyAll={openInlineReplyAll}
+                        onForward={handleForward}
+                        labels={labels}
+                        onToggleLabel={(uid, keyword, active, fEnc) =>
                           void handleToggleLabel(uid, keyword, active, fEnc)
                         }
-                        moveFolders={menuFolders}
-                        onBindSelection={(api) => {
-                          selectionRef.current = api;
-                        }}
-                        contextFolders={menuFolders}
-                        contextHandlers={contextHandlers}
-                      />
-                    )}
-                  </WebmailErrorBoundary>
-                </div>
-
-                {/* Pane 2/3 Resize Handle (split mode on desktop) */}
-                {!isMobileViewport && desktopLayout === "split" && (
-                  <div
-                    role="separator"
-                    aria-orientation="vertical"
-                    aria-label={t(
-                      "webmail_next.resize_list_pane",
-                      "Resize list pane",
-                    )}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      const startX = e.clientX;
-                      const startWidth = listWidth;
-                      const onMove = (ev: MouseEvent) => {
-                        setListWidth(startWidth + (ev.clientX - startX));
-                      };
-                      const onUp = () => {
-                        window.removeEventListener("mousemove", onMove);
-                        window.removeEventListener("mouseup", onUp);
-                      };
-                      window.addEventListener("mousemove", onMove);
-                      window.addEventListener("mouseup", onUp);
-                    }}
-                    className="hidden md:block w-1 h-full cursor-col-resize hover:bg-[var(--um-border-strong)] transition-colors shrink-0"
-                  />
-                )}
-
-                {/* Pane 3: Reading Pane (Adaptive flex-1; full width on mobile or list mode when selected) */}
-                <div
-                  data-testid="webmail-reading-pane-wrapper"
-                  data-um-reading-pane=""
-                  className={`um-reading-pane flex-1 min-w-0 h-full bg-[var(--um-ground)] flex flex-col overflow-y-auto ${
-                    selectedUid
-                      ? "flex"
-                      : desktopLayout === "list"
-                        ? "hidden"
-                        : "hidden md:flex"
-                  }`}
-                >
-                  <WebmailErrorBoundary
-                    key={JSON.stringify([
-                      readingFolder,
-                      selectedUid,
-                      opened?.validity,
-                    ])}
-                    onReset={() => {
-                      if (selectedUid != null) void refetchDetail();
-                    }}
-                  >
-                    <WebmailReadingPane
-                      message={messageDetail || null}
-                      folderEnc={readingFolder}
-                      readMarkDelay={
-                        isSettingsOpen ||
-                        isHelpOpen ||
-                        isComposeOpen ||
-                        isReauthOpen ||
-                        isCommandPaletteOpen ||
-                        isAdvancedSearchOpen
-                          ? "manual"
-                          : readMarkDelay
-                      }
-                      onVisibleRead={async (msg) => {
-                        const validity = msg.uid_validity ?? opened?.validity;
-                        if (!validity) return;
-                        applyOptimisticSeenState(
-                          readingFolder,
-                          [msg.uid],
-                          true,
-                          msg.conversation_id,
-                        );
-                        try {
-                          await flagMessages(readingFolder, {
-                            uids: [msg.uid],
-                            uid_validity: validity,
-                            add: ["\\Seen"],
-                            remove: [],
-                          });
-                        } catch {
-                          setMoveNotice(t("error.INTERNAL"));
-                        } finally {
-                          invalidateReadState(readingFolder);
+                        onSnooze={(uid, untilIso, fEnc) =>
+                          void handleSnoozeMessage(uid, untilIso, fEnc)
                         }
-                      }}
-                      isLoading={selectedUid !== null && isDetailLoading}
-                      isError={selectedUid !== null && isDetailError}
-                      loadError={
-                        selectedUid !== null && detailError instanceof Error
-                          ? detailError
-                          : null
-                      }
-                      onRetry={() => refetchDetail()}
-                      isGlobalRemoteImagesAllowed={isGlobalImagesAllowed}
-                      isManualRemoteImagesAllowed={isCurrentManualGranted}
-                      mailPaperLight={mailPaperLight}
-                      onToggleMailPaperLight={() =>
-                        setMailPaperLight(!mailPaperLight)
-                      }
-                      threadMembers={stackMembers}
-                      threadTotal={useApiMembers ? threadApi.total : undefined}
-                      threadUnreadCount={threadUnreadCount}
-                      threadExpandedKey={threadExpandedKey}
-                      threadSentFolderName={sentFolderName}
-                      threadFolderLabel={(f) =>
-                        getFolderDisplayName(f, folders, t)
-                      }
-                      threadServerOrdered={useApiMembers}
-                      threadBounded={threadApi.bounded && Boolean(conversation)}
-                      threadEarlierCount={
-                        useApiMembers ? threadApi.earlierCount : 0
-                      }
-                      threadNewerCount={
-                        useApiMembers ? threadApi.newerCount : 0
-                      }
-                      threadSummaryState={
-                        threadApi.isError
-                          ? "error"
-                          : useApiMembers
-                            ? threadSummaryState
-                            : undefined
-                      }
-                      onLoadThreadEarlier={threadApi.loadEarlier}
-                      onLoadThreadNewer={threadApi.loadNewer}
-                      onRetryThreadSummary={threadApi.refetch}
-                      onBack={() => clearReading()}
-                      onReply={openInlineReply}
-                      onReplyAll={openInlineReplyAll}
-                      onForward={handleForward}
-                      labels={labels}
-                      onToggleLabel={(uid, keyword, active, fEnc) =>
-                        void handleToggleLabel(uid, keyword, active, fEnc)
-                      }
-                      onSnooze={(uid, untilIso, fEnc) =>
-                        void handleSnoozeMessage(uid, untilIso, fEnc)
-                      }
-                      onArchive={(uid) =>
-                        void handleMoveSpecial(
-                          "\\Archive",
-                          "Archive",
-                          "webmail_next.folder_archive",
-                          [uid],
-                        )
-                      }
-                      onMoveToFolder={(uid, targetFolderEnc) => {
-                        const dest = folders.find(
-                          (f) => f.name_enc === targetFolderEnc,
-                        );
-                        if (dest) void handleMoveToFolder(dest, [uid]);
-                      }}
-                      folders={folders}
-                      onMarkUnread={(uid) => {
-                        void flagMessages(readingFolder, {
-                          uids: [uid],
-                          uid_validity:
-                            messageDetail?.uid_validity ?? opened?.validity,
-                          add: [],
-                          remove: ["\\Seen"],
-                        }).then(() => {
-                          invalidateReadState(readingFolder);
-                          clearReading();
-                        });
-                      }}
-                      onReportSpam={(uid) => {
-                        const junk = resolveSpecialFolder(
-                          folders,
-                          "\\Junk",
-                          "Junk",
-                        );
-                        if (junk) void handleMoveToFolder(junk, [uid]);
-                      }}
-                      onCreateRuleFromMessage={(msg) => {
-                        const sender = msg.from?.[0]?.email || "";
-                        openSettingsTab("rules", {
-                          from: sender || undefined,
-                        });
-                      }}
-                      inlineReplySlot={
-                        inlineReply ? (
-                          <Suspense fallback={null}>
-                            <WebmailInlineReply
-                              key={inlineReply.inReplyTo ?? inlineReply.subject}
-                              initialFrom={inlineReply.from}
-                              initialTo={inlineReply.to}
-                              initialCc={inlineReply.cc}
-                              initialSubject={inlineReply.subject}
-                              initialHtml={inlineReply.html}
-                              initialText={inlineReply.text}
-                              inReplyTo={inlineReply.inReplyTo}
-                              undoDelaySeconds={undoSendDelay}
-                              onSent={() => {
-                                setInlineReply(null);
-                                invalidateMailAfterMutation();
-                              }}
-                              onTrashSaved={(source) =>
-                                transfer(
-                                  source.folder_enc,
-                                  [source.uid],
-                                  source.uid_validity,
-                                  "trash",
-                                )
-                              }
-                              onDiscard={() => setInlineReply(null)}
-                              onPopOutDock={(transferred) => {
-                                setInlineReply(null);
-                                openCompose(
-                                  transferred.to,
-                                  transferred.subject,
-                                  transferred.cc,
-                                  transferred.html,
-                                  transferred.text,
-                                  transferred.inReplyTo,
-                                  [],
-                                  transferred.draftSource?.uid,
-                                  transferred.draftSource?.uid_validity,
-                                  transferred.from,
-                                  transferred.bcc,
-                                );
-                              }}
-                            />
-                          </Suspense>
-                        ) : null
-                      }
-                      onDelete={handleDeleteMessage}
-                      onToggleStar={handleToggleStar}
-                      onLoadRemoteImages={(uid) =>
-                        setManualAuthorizedKey(`${readingFolder}:${uid}`)
-                      }
-                      onExpandThreadUid={(uid, folderEnc) =>
-                        openMessage(uid, folderEnc, true)
-                      }
-                      onMarkThreadRead={() => runThreadAction("read")}
-                      onArchiveThread={() => runThreadAction("archive")}
-                      onDeleteThread={() => runThreadAction("trash")}
-                    />
-                  </WebmailErrorBoundary>
-                </div>
-              </>
+                        onArchive={(uid) =>
+                          void handleMoveSpecial(
+                            "\\Archive",
+                            "Archive",
+                            "webmail_next.folder_archive",
+                            [uid],
+                          )
+                        }
+                        onMoveToFolder={(uid, targetFolderEnc) => {
+                          const dest = folders.find(
+                            (f) => f.name_enc === targetFolderEnc,
+                          );
+                          if (dest) void handleMoveToFolder(dest, [uid]);
+                        }}
+                        folders={folders}
+                        onMarkUnread={(uid) => {
+                          void flagMessages(readingFolder, {
+                            uids: [uid],
+                            uid_validity:
+                              messageDetail?.uid_validity ?? opened?.validity,
+                            add: [],
+                            remove: ["\\Seen"],
+                          }).then(() => {
+                            invalidateReadState(readingFolder);
+                            clearReading();
+                          });
+                        }}
+                        onReportSpam={(uid) => {
+                          const junk = resolveSpecialFolder(
+                            folders,
+                            "\\Junk",
+                            "Junk",
+                          );
+                          if (junk) void handleMoveToFolder(junk, [uid]);
+                        }}
+                        onCreateRuleFromMessage={(msg) => {
+                          const sender = msg.from?.[0]?.email || "";
+                          openSettingsTab("rules", {
+                            from: sender || undefined,
+                          });
+                        }}
+                        inlineReplySlot={
+                          inlineReply ? (
+                            <Suspense fallback={null}>
+                              <WebmailInlineReply
+                                key={
+                                  inlineReply.inReplyTo ?? inlineReply.subject
+                                }
+                                initialFrom={inlineReply.from}
+                                initialTo={inlineReply.to}
+                                initialCc={inlineReply.cc}
+                                initialSubject={inlineReply.subject}
+                                initialHtml={inlineReply.html}
+                                initialText={inlineReply.text}
+                                inReplyTo={inlineReply.inReplyTo}
+                                undoDelaySeconds={undoSendDelay}
+                                onSent={() => {
+                                  setInlineReply(null);
+                                  invalidateMailAfterMutation();
+                                }}
+                                onTrashSaved={(source) =>
+                                  transfer(
+                                    source.folder_enc,
+                                    [source.uid],
+                                    source.uid_validity,
+                                    "trash",
+                                  )
+                                }
+                                onDiscard={() => setInlineReply(null)}
+                                onPopOutDock={(transferred) => {
+                                  setInlineReply(null);
+                                  openCompose(
+                                    transferred.to,
+                                    transferred.subject,
+                                    transferred.cc,
+                                    transferred.html,
+                                    transferred.text,
+                                    transferred.inReplyTo,
+                                    [],
+                                    transferred.draftSource?.uid,
+                                    transferred.draftSource?.uid_validity,
+                                    transferred.from,
+                                    transferred.bcc,
+                                  );
+                                }}
+                              />
+                            </Suspense>
+                          ) : null
+                        }
+                        onDelete={handleDeleteMessage}
+                        onToggleStar={handleToggleStar}
+                        onLoadRemoteImages={(uid) =>
+                          setManualAuthorizedKey(`${readingFolder}:${uid}`)
+                        }
+                        onExpandThreadUid={(uid, folderEnc) =>
+                          openMessage(uid, folderEnc, true)
+                        }
+                        onMarkThreadRead={() => runThreadAction("read")}
+                        onArchiveThread={() => runThreadAction("archive")}
+                        onDeleteThread={() => runThreadAction("trash")}
+                      />
+                    </WebmailErrorBoundary>
+                  </div>
+                </>
+              )}
             </>
           )}
         </div>
 
         {/* B2-3: mobile compose FAB (hidden when dock open or non-mail module; yields up when bulk bar active) */}
-        {isMobileViewport && !isComposeOpen && activeModule === "mail" && (
-          <button
-            type="button"
-            data-testid="mobile-compose-fab"
-            aria-label={t("webmail_next.compose")}
-            onClick={() => openCompose([], "")}
-            className="fixed bottom-16 right-4 z-40 w-14 h-14 rounded-full flex items-center justify-center bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:opacity-90 transition-opacity md:hidden"
-            style={{
-              bottom: `calc(${bulkActive ? 112 : 64}px + env(safe-area-inset-bottom))`,
-              boxShadow: "var(--elev-toast)",
-            }}
-          >
-            <Pencil className="w-6 h-6" />
-          </button>
-        )}
+        {isMobileViewport &&
+          !isComposeOpen &&
+          activeModule === "mail" &&
+          !sourceView && (
+            <button
+              type="button"
+              data-testid="mobile-compose-fab"
+              aria-label={t("webmail_next.compose")}
+              onClick={() => openCompose([], "")}
+              className="fixed bottom-16 right-4 z-40 w-14 h-14 rounded-full flex items-center justify-center bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:opacity-90 transition-opacity md:hidden"
+              style={{
+                bottom: `calc(${bulkActive ? 112 : 64}px + env(safe-area-inset-bottom))`,
+                boxShadow: "var(--elev-toast)",
+              }}
+            >
+              <Pencil className="w-6 h-6" />
+            </button>
+          )}
 
         {/* Minimized Multi-Draft Tray */}
         {minimizedDrafts.length > 0 && (
@@ -4451,6 +4474,7 @@ function WebmailNextWorkbenchDefault({
                     md.uidValidity,
                     md.from,
                     md.bcc,
+                    md.aiSource,
                   );
                 }}
                 className="h-9 px-3 rounded-t-lg bg-[var(--um-ink)] text-[var(--um-cta-foreground)] text-xs font-medium shadow-lg max-w-[180px] truncate"
@@ -4474,6 +4498,7 @@ function WebmailNextWorkbenchDefault({
               initialTo={composeTo}
               initialCc={composeCc}
               initialBcc={composeBcc}
+              aiSource={composeAISource}
               initialSubject={composeSubject}
               initialHtml={composeHtml}
               initialText={composeText}
@@ -4519,7 +4544,9 @@ function WebmailNextWorkbenchDefault({
             setDebouncedText(q);
             setSearchPhase("pending");
           }}
-          onCompose={() => openCompose([], "")}
+          onCompose={() =>
+            sourceView ? sourceComposeRef.current?.() : openCompose([], "")
+          }
           onNavigateFolder={(f) => {
             exitSearch();
             setActiveFolder(f);
@@ -4640,10 +4667,6 @@ function WebmailNextWorkbenchDefault({
 }
 
 export function WebmailNextWorkbench(props: WebmailNextWorkbenchProps) {
-  const Template = resolveTemplate(
-    "workspace.mail",
-    WebmailNextWorkbenchDefault,
-    ["workspace.mail.accounts.nav", "workspace.mail.list.toolbar"],
-  );
+  const Template = WebmailNextWorkbenchDefault;
   return <Template {...props} />;
 }

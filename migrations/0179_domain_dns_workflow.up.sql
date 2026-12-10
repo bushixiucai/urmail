@@ -16,11 +16,19 @@ CREATE TABLE platform_dns_credentials (
 );
 
 ALTER TABLE platform_dns_credentials OWNER TO urmail_platform;
-REVOKE ALL ON platform_dns_credentials FROM PUBLIC, urmail_app, urmail_dovecot, urmail_roundcube;
+REVOKE ALL ON platform_dns_credentials FROM PUBLIC, urmail_app, urmail_dovecot;
 ALTER TABLE platform_dns_credentials ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON platform_dns_credentials
     USING (tenant_id = nullif(current_setting('urmail.tenant_id', true), '')::bigint);
-REVOKE ALL ON SEQUENCE platform_dns_credentials_id_seq FROM PUBLIC, urmail_app, urmail_dovecot, urmail_roundcube;
+REVOKE ALL ON SEQUENCE platform_dns_credentials_id_seq FROM PUBLIC, urmail_app, urmail_dovecot;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'urmail_roundcube') THEN
+        REVOKE ALL ON platform_dns_credentials FROM urmail_roundcube;
+        REVOKE ALL ON SEQUENCE platform_dns_credentials_id_seq FROM urmail_roundcube;
+    END IF;
+END
+$$;
 GRANT SELECT (id, tenant_id, name, provider, enabled, verified_at, created_at, updated_at)
     ON platform_dns_credentials TO urmail_app;
 

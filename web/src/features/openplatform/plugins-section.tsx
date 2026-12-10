@@ -1,3 +1,4 @@
+import { WorkspaceAIAdminPanel } from "./workspace-ai-admin-panel";
 import {
   FormEvent,
   useCallback,
@@ -1194,6 +1195,7 @@ export function PluginsSection() {
 
   return (
     <div className="space-y-6">
+      <WorkspaceAIAdminPanel canWrite={canWritePlugins} />
       {devMode && (
         <div
           role="alert"
@@ -2507,6 +2509,10 @@ export function PluginsSection() {
                   [
                     "diff_added_routes",
                     reapprovalPlugin.permission_diff?.added_routes,
+                  ],
+                  [
+                    "diff_added_provider_access",
+                    reapprovalPlugin.permission_diff?.added_provider_access,
                   ],
                   [
                     "diff_elevated_hooks",

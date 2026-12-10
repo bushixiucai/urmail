@@ -16,10 +16,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
-	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/platform/breaker"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/webmail"
@@ -319,6 +317,7 @@ func TestBridgeRPCBreakerIsPerPlugin(t *testing.T) {
 
 	h := &MailboxPluginBridgeHandler{
 		PluginHostBaseURL: "http://plugin-host.invalid",
+		AccessStore:       newStubWorkspaceAccessStore(),
 		PluginResolver: &stubPluginResolver{
 			plugins: map[string]plugin.PluginRecord{
 				"bad":  {ID: "bad", Enabled: true, Status: plugin.StatusRunning},
@@ -370,55 +369,5 @@ func TestBridgeRPCBreakerIsPerPlugin(t *testing.T) {
 	}
 	if goodCalls.Load() != 1 {
 		t.Fatalf("unexpected healthy plugin calls: %d", goodCalls.Load())
-	}
-}
-
-func TestRenderMetaBreakerReturnsEmptyWithoutCallingHost(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	clk := newHostGuardClock()
-	var calls atomic.Int32
-	var down atomic.Bool
-	down.Store(true)
-	bridge := &MailboxPluginBridgeHandler{
-		PluginHostBaseURL: "http://plugin-host.invalid",
-		Guard:             clk.guard(),
-		HTTPClient: &http.Client{Transport: proxyRoundTripFunc(func(_ *http.Request) (*http.Response, error) {
-			calls.Add(1)
-			if down.Load() {
-				return &http.Response{StatusCode: http.StatusInternalServerError, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
-			}
-			return jsonHTTPResponse(http.StatusOK, map[string]any{
-				"action": "allow",
-				"badges": []RenderMetaBadge{{PluginID: "crm", Label: "VIP"}},
-			}), nil
-		})},
-	}
-	r := gin.New()
-	r.GET("/render-meta", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"})
-		bridge.HandleRenderMeta(c)
-	})
-	get := func() string {
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/render-meta", nil))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("render_meta must always answer 200, got %d", rec.Code)
-		}
-		return rec.Body.String()
-	}
-
-	for i := 0; i < 8; i++ {
-		if body := get(); !strings.Contains(body, `"badges":[]`) || !strings.Contains(body, `"banners":[]`) {
-			t.Fatalf("expected empty decoration, got %s", body)
-		}
-	}
-	if got := calls.Load(); got != 5 {
-		t.Fatalf("breaker must stop host calls after 5 failures, calls=%d", got)
-	}
-
-	down.Store(false)
-	clk.Advance(31 * time.Second)
-	if body := get(); !strings.Contains(body, "VIP") {
-		t.Fatalf("recovered host must serve badges again, got %s", body)
 	}
 }

@@ -93,9 +93,9 @@ func TestBrandSettingsHTTPInheritanceAndIsolation(t *testing.T) {
 		t.Helper()
 		call(http.MethodPatch, path, "settings-admin", map[string]any{"settings": settings}, 200)
 	}
-	brandA := fmt.Sprintf("/platform/brands/%d/settings", a)
-	brandB := fmt.Sprintf("/platform/brands/%d/settings", b)
-	patch("/platform/settings", map[string]any{"locale": "en", "mailbox_default_quota_bytes": int64(1024)})
+	brandA := fmt.Sprintf("/system/brands/%d/settings", a)
+	brandB := fmt.Sprintf("/system/brands/%d/settings", b)
+	patch("/system/settings", map[string]any{"locale": "en", "mailbox_default_quota_bytes": int64(1024)})
 	patch(brandA, map[string]any{"locale": "zh-CN", "mailbox_default_quota_bytes": int64(2048)})
 	own := call(http.MethodGet, brandA, "settings-admin", nil, 200)["settings"].(map[string]any)
 	if own["locale"] != "zh-CN" {
@@ -135,14 +135,14 @@ func TestBrandSettingsHTTPInheritanceAndIsolation(t *testing.T) {
 			call(method, path, "settings-low", map[string]any{"settings": map[string]any{"locale": "zh-CN"}}, 403)
 		}
 	}
-	call(http.MethodGet, "/platform/brands/9223372036854775807/settings", "settings-admin", nil, 404)
-	call(http.MethodPatch, "/platform/brands/9223372036854775807/settings", "settings-admin", map[string]any{"settings": map[string]any{"locale": "en"}}, 404)
+	call(http.MethodGet, "/system/brands/9223372036854775807/settings", "settings-admin", nil, 404)
+	call(http.MethodPatch, "/system/brands/9223372036854775807/settings", "settings-admin", map[string]any{"settings": map[string]any{"locale": "en"}}, 404)
 	if n := scalar("SELECT count(*) FROM settings WHERE scope='brand' AND scope_id=$1", b); n != 0 {
 		t.Fatal("cross-brand settings mutation")
 	}
 	// Public branding resolves only platform/brand theme; authenticated views
 	// additionally resolve tenant overrides through the same domain helper.
-	patch("/platform/settings", map[string]any{"theme": map[string]any{"primary": "#112233"}})
+	patch("/system/settings", map[string]any{"theme": map[string]any{"primary": "#112233"}})
 	patch(brandA, map[string]any{"theme": map[string]any{"primary": "#445566"}})
 	publicTheme := func() map[string]any {
 		t.Helper()
@@ -178,7 +178,7 @@ func TestBrandSettingsHTTPInheritanceAndIsolation(t *testing.T) {
 	assertPrimary(tenantTheme(), "#112233")
 
 	// Saving row-level branding must beat the configured platform primary.
-	call(http.MethodPost, "/platform/brands", "settings-admin", map[string]any{"slug": "brand-settings-a", "name": "A saved", "primary_color": "#654321", "theme": map[string]string{"primary": "#abcdef"}, "status": "active"}, 200)
+	call(http.MethodPost, "/system/brands", "settings-admin", map[string]any{"slug": "brand-settings-a", "name": "A saved", "primary_color": "#654321", "theme": map[string]string{"primary": "#abcdef"}, "status": "active"}, 200)
 	assertPrimary(publicTheme(), "#abcdef")
 	assertPrimary(tenantTheme(), "#abcdef")
 	patch(brandA, map[string]any{"theme": map[string]any{"primary": "#102030"}})
@@ -191,10 +191,10 @@ func TestBrandSettingsHTTPInheritanceAndIsolation(t *testing.T) {
 	assertPrimary(tenantTheme(), "#334455")
 	patch("/tenants/current", map[string]any{"theme": nil})
 	assertPrimary(tenantTheme(), "#abcdef")
-	call(http.MethodPost, "/platform/brands", "settings-admin", map[string]any{"slug": "brand-settings-a", "name": "A saved", "primary_color": "#998877", "theme": map[string]string{}, "status": "active"}, 200)
+	call(http.MethodPost, "/system/brands", "settings-admin", map[string]any{"slug": "brand-settings-a", "name": "A saved", "primary_color": "#998877", "theme": map[string]string{}, "status": "active"}, 200)
 	assertPrimary(publicTheme(), "#998877")
 	assertPrimary(tenantTheme(), "#998877")
-	call(http.MethodPost, fmt.Sprintf("/platform/brands/%d/reset-theme", a), "settings-admin", map[string]any{}, 200)
+	call(http.MethodPost, fmt.Sprintf("/system/brands/%d/reset-theme", a), "settings-admin", map[string]any{}, 200)
 	assertPrimary(publicTheme(), "#112233")
 	assertPrimary(tenantTheme(), "#112233")
 

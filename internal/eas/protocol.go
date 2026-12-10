@@ -235,4 +235,6 @@ const (
 	folderTypeOutbox           = 6
 	folderTypeCalendarDefault  = 8
 	folderTypeContactsDefault  = 9
+	folderTypeUserCalendar     = 13
+	folderTypeUserContacts     = 14
 )

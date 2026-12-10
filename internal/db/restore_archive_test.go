@@ -110,3 +110,34 @@ func TestNativeLegacySnapshotReplacesInitializedNewSchema(t *testing.T) {
 	}
 	assertRestoredRefundHeld(t, target)
 }
+
+// TestRestoreManagedNamespacesPG exercises the production prefix in transactions
+// against independently owned data and a cross-schema dependent view.
+func TestRestoreManagedNamespacesPG(t *testing.T) {
+	ctx := t.Context()
+	dsn := testdb.New(t)
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := conn.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("CREATE SCHEMA site_local; CREATE TABLE site_local.keep(value text); INSERT INTO site_local.keep VALUES('retained')")
+	exec("SET ROLE urmail_migrate; CREATE SCHEMA workspace; CREATE TABLE workspace.scope_probe(id int); RESET ROLE")
+	exec("CREATE VIEW site_local.dependent AS SELECT id FROM workspace.scope_probe")
+	if _, err := conn.Exec(ctx, db.RestoreSQLPrefix); err == nil || !strings.Contains(err.Error(), "RESTORE_TARGET_HAS_UNMANAGED_DEPENDENTS") {
+		t.Fatalf("restore with a local dependent: %v", err)
+	}
+	exec("ROLLBACK")
+	exec("SELECT * FROM site_local.dependent; DROP VIEW site_local.dependent")
+	exec(db.RestoreSQLPrefix + "\nCOMMIT")
+	var retained bool
+	if err := conn.QueryRow(ctx, "SELECT to_regnamespace('workspace') IS NULL AND EXISTS(SELECT 1 FROM site_local.keep WHERE value='retained')").Scan(&retained); err != nil || !retained {
+		t.Fatalf("managed schema or unrelated data: retained=%v, err=%v", retained, err)
+	}
+}

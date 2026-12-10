@@ -25,9 +25,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	extism "github.com/extism/go-sdk"
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
+
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 
 	"github.com/bushixiucai/urmail/internal/platform/ssrf"
 	"github.com/bushixiucai/urmail/internal/platform/webhooks"
@@ -226,7 +227,9 @@ func buildTestWasm(t *testing.T, source string) []byte {
 // (compatibility.core_sdk) plus the three baseline host capabilities the test
 // plugins rely on, so individual tests only spell out what they exercise.
 func withV4Defaults(manifest ManifestV2) ManifestV2 {
-	manifest.SchemaVersion = 4
+	if manifest.SchemaVersion == 0 {
+		manifest.SchemaVersion = 4
+	}
 	if manifest.Compatibility == nil {
 		manifest.Compatibility = &contracts.PluginCompatInput{UrmailVersion: ">=1.0.0"}
 	} else {
@@ -234,7 +237,7 @@ func withV4Defaults(manifest ManifestV2) ManifestV2 {
 		manifest.Compatibility = &c
 	}
 	if manifest.Compatibility.CoreSDK == "" {
-		manifest.Compatibility.CoreSDK = "^" + contracts.CurrentCoreSDK
+		manifest.Compatibility.CoreSDK = "^2.0.0"
 	}
 	if len(manifest.HostCapabilities) == 0 {
 		manifest.HostCapabilities = []string{"core:api@1", "core:kv@1", "net:http@1"}

@@ -55,12 +55,12 @@ func TestHeartbeatStallLatchedUntilReset(t *testing.T) {
 	dir := t.TempDir()
 	writer := NewHeartbeatWriter(dir)
 	reader := NewHeartbeatReader(dir)
-	wd := NewStallWatchdog(reader, 10*time.Millisecond)
+	wd := NewStallWatchdog(reader, time.Minute)
 
 	if err := writer.Write(); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(50 * time.Millisecond)
+	wd.now = func() time.Time { return time.Now().Add(2 * time.Minute) }
 	if !wd.Stalled() {
 		t.Fatal("expected stalled after stale heartbeat")
 	}
@@ -68,6 +68,7 @@ func TestHeartbeatStallLatchedUntilReset(t *testing.T) {
 	if err := writer.Write(); err != nil {
 		t.Fatal(err)
 	}
+	wd.now = time.Now
 	if !wd.Stalled() {
 		t.Fatal("latched stall must stay stalled until Reset")
 	}
@@ -81,7 +82,7 @@ func TestControlEntryReadOnlyViaWatchdog(t *testing.T) {
 	dir := t.TempDir()
 	writer := NewHeartbeatWriter(dir)
 	reader := NewHeartbeatReader(dir)
-	wd := NewStallWatchdog(reader, 10*time.Millisecond)
+	wd := NewStallWatchdog(reader, time.Minute)
 	runner := &fakeRunner{state: map[string]string{"urmaild": "stopped"}}
 
 	// 心跳写入 → 只读解除

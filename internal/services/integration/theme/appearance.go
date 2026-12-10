@@ -81,19 +81,20 @@ type ThemeOptionsPayload struct { //nolint:revive // public API type name specif
 
 // AppearanceSettingsRecord mirrors integration.appearance_settings.
 type AppearanceSettingsRecord struct {
-	ID                 int64         `json:"id"`
-	Scope              string        `json:"scope"`
-	DomainID           *int64        `json:"domain_id,omitempty"`
-	ThemeID            string        `json:"theme_id"`
-	DraftThemeID       *string       `json:"draft_theme_id,omitempty"`
-	Identity           SiteIdentity  `json:"identity"`
-	IdentityDraft      *SiteIdentity `json:"identity_draft,omitempty"`
-	UserChoiceEnabled  bool          `json:"user_choice_enabled"`
-	UserChoiceThemeIDs []string      `json:"user_choice_theme_ids"`
-	Revision           int64         `json:"revision"`
-	PublishedAt        *time.Time    `json:"published_at,omitempty"`
-	PublishedBy        *int64        `json:"published_by,omitempty"`
-	UpdatedAt          time.Time     `json:"updated_at"`
+	ID                  int64         `json:"id"`
+	Scope               string        `json:"scope"`
+	DomainID            *int64        `json:"domain_id,omitempty"`
+	ThemeID             string        `json:"theme_id"`
+	DraftThemeID        *string       `json:"draft_theme_id,omitempty"`
+	Identity            SiteIdentity  `json:"identity"`
+	IdentityDraft       *SiteIdentity `json:"identity_draft,omitempty"`
+	UserChoiceEnabled   bool          `json:"user_choice_enabled"`
+	UserChoiceInherited bool          `json:"user_choice_inherited,omitempty"`
+	UserChoiceThemeIDs  []string      `json:"user_choice_theme_ids"`
+	Revision            int64         `json:"revision"`
+	PublishedAt         *time.Time    `json:"published_at,omitempty"`
+	PublishedBy         *int64        `json:"published_by,omitempty"`
+	UpdatedAt           time.Time     `json:"updated_at"`
 }
 
 // ThemeOptionsRecord mirrors integration.theme_options.
@@ -131,11 +132,12 @@ type AppearanceMigrationReport struct {
 
 // UserAppearancePrefs represents the non-structural appearance preferences stored per mailbox.
 type UserAppearancePrefs struct {
-	ThemeID        string `json:"theme_id,omitempty"`
-	ThemeMode      string `json:"theme_mode,omitempty"`
-	Density        string `json:"density,omitempty"`
-	SplitMode      string `json:"split_mode,omitempty"`
-	MailPaperLight *bool  `json:"mail_paper_light,omitempty"`
+	ThemeID            string   `json:"theme_id,omitempty"`
+	SupplementThemeIDs []string `json:"supplement_theme_ids,omitempty"`
+	ThemeMode          string   `json:"theme_mode,omitempty"`
+	Density            string   `json:"density,omitempty"`
+	SplitMode          string   `json:"split_mode,omitempty"`
+	MailPaperLight     *bool    `json:"mail_paper_light,omitempty"`
 }
 
 // ResolvedAppearance is the effective merged appearance configuration for a domain (and optional user).
@@ -491,12 +493,6 @@ func MergeSiteIdentity(platform, domain SiteIdentity) SiteIdentity {
 		out.PrimaryColorDark = domain.PrimaryColorDark
 	}
 	return out
-}
-
-// MergeThemeConfig4Layer performs deterministic 4-layer theme configuration merging:
-// Core Default -> Plugins -> Theme -> User Custom.
-func MergeThemeConfig4Layer(coreDefaults, pluginLayer, themeLayer, userLayer ThemeOptionsPayload) ThemeOptionsPayload {
-	return MergeThemeOptions(coreDefaults, pluginLayer, themeLayer, userLayer)
 }
 
 // MergeThemeOptionLayers merges multiple ThemeOptionsPayload layers in order without

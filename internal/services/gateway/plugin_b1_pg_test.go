@@ -13,7 +13,7 @@ import (
 )
 
 const b1HookManifest = `{
-	"schema_version": 4,
+	"schema_version": 5,
 	"kind": "plugin",
 	"id": %q,
 	"version": "1.0.0",
@@ -132,10 +132,10 @@ func TestPGPluginGovernance(t *testing.T) {
 
 	gov := newPGPluginGovernance(svc, platform.Pool)
 
-	// Default policy (all) + domain_scope all: both mailboxes are visible and allowed.
+	// Fresh optional apps remain hidden until an audience is explicitly enabled.
 	for _, mb := range []int64{mailboxA, mailboxB} {
-		if ok, err := gov.IsPluginVisibleToMailbox(ctx, "gov-plugin", mb); err != nil || !ok {
-			t.Fatalf("mailbox %d should be visible by default: ok=%v err=%v", mb, ok, err)
+		if ok, err := gov.IsPluginVisibleToMailbox(ctx, "gov-plugin", mb); err != nil || ok {
+			t.Fatalf("mailbox %d should be hidden by default: ok=%v err=%v", mb, ok, err)
 		}
 		if ok, err := gov.IsPluginAllowedForMailbox(ctx, "gov-plugin", mb); err != nil || !ok {
 			t.Fatalf("mailbox %d should be allowed by default: ok=%v err=%v", mb, ok, err)
@@ -168,8 +168,14 @@ func TestPGPluginGovernance(t *testing.T) {
 	if ok, _ := gov.IsPluginVisibleToMailbox(ctx, "gov-plugin", mailboxA); ok {
 		t.Fatal("domain A mailbox must be hidden by the domains policy")
 	}
-	if ok, _ := gov.IsPluginVisibleToMailbox(ctx, "gov-plugin", mailboxB); !ok {
-		t.Fatal("domain B mailbox must be visible by the domains policy")
+	if ok, _ := gov.IsPluginVisibleToMailbox(ctx, "gov-plugin", mailboxB); ok {
+		t.Fatal("domain B mailbox must stay outside the install scope")
+	}
+	if _, err := svc.SetPluginDomainScope(ctx, "gov-plugin", "all", nil); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := gov.IsPluginVisibleToMailbox(ctx, "gov-plugin", mailboxB); err != nil || !ok {
+		t.Fatalf("domain B mailbox should now be enabled: %v", err)
 	}
 
 	// Account linking policy comes from the manifest; consent from mailbox_plugin_grants.
@@ -205,7 +211,7 @@ func TestPGHostControlDropsHooksOutsideApprovalEnvelope(t *testing.T) {
 	// A non-critical submission hook: elevating it past the recorded approval must drop it.
 	archive, _, _, err := plugin.PackArchive(plugin.PackageArchive{
 		ManifestRaw: []byte(`{
-			"schema_version": 4, "kind": "plugin", "id": "elev-hooks", "version": "1.0.0",
+			"schema_version": 5, "kind": "plugin", "id": "elev-hooks", "version": "1.0.0",
 			"publisher": "partner-pub",
 			"compatibility": {"core_sdk": "^2.0.0", "host_abi": "^2.0.0", "host_api": "^1.0.0", "urmail_version": ">=1.0.0 <2.0.0"},
 			"scopes": ["mail:read"],

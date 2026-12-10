@@ -2,10 +2,7 @@ package eas
 
 import (
 	"context"
-	"errors"
 	"strconv"
-
-	"github.com/jackc/pgx/v5"
 )
 
 // handleFolderSync implements the FolderSync command: full hierarchy on sync
@@ -143,18 +140,12 @@ func (s *Server) deletedCollections(ctx context.Context, sess Session) (map[stri
 	return out, rows.Err()
 }
 
-// errNoDefaultFolder marks a mailbox without a live default addressbook or
-// calendar of the requested kind.
-var errNoDefaultFolder = errors.New("eas: no default collab folder")
-
 // tokenHashKey carries the bearer token hash through the request context so
 // EmailFolders can resolve the IMAP secret from the vault.
 type tokenHashKey struct{}
 
-// CurrentFolders builds the exposed hierarchy: the email special folders from
-// EmailFolders (when wired) plus the default addressbook and default calendar
-// owned by the session mailbox. Collab reads go through MailboxTx, so a
-// foreign mailbox's rows are invisible (RLS fail-closed).
+// CurrentFolders includes the mailbox's native and mirrored collaboration
+// collections, with a single default native collection per class.
 func (s *Server) CurrentFolders(ctx context.Context, sess Session) ([]Folder, error) {
 	var out []Folder
 	if s.EmailFolders != nil {
@@ -168,50 +159,50 @@ func (s *Server) CurrentFolders(ctx context.Context, sess Session) ([]Folder, er
 		}
 		out = append(out, email...)
 	}
-	for _, kind := range []string{"addressbook", "calendar"} {
-		f, err := s.defaultCollabFolder(ctx, sess, kind)
-		if errors.Is(err, errNoDefaultFolder) {
-			continue // no default folder of this kind yet
-		}
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, *f)
-	}
-	return out, nil
-}
-
-// defaultCollabFolder picks the lowest-id live addressbook or calendar owned
-// by the mailbox; nil when none exists yet.
-func (s *Server) defaultCollabFolder(ctx context.Context, sess Session, kind string) (*Folder, error) {
 	tx, err := s.Pool.MailboxTx(ctx, sess.TenantID, sess.MailboxID)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	table := "mailbox_addressbooks"
-	folderType := folderTypeContactsDefault
-	class := "Contacts"
-	prefix := "ab"
-	if kind == "calendar" {
-		table = "mailbox_calendars"
-		folderType = folderTypeCalendarDefault
-		class = "Calendar"
-		prefix = "cal"
-	}
-	row := tx.QueryRow(ctx,
-		`SELECT id, name FROM `+table+`
-			  WHERE tenant_id = $1 AND mailbox_id = $2 AND deleted_at IS NULL
-			  ORDER BY id LIMIT 1`, sess.TenantID, sess.MailboxID)
-	var id int64
-	var name string
-	if err = row.Scan(&id, &name); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, errNoDefaultFolder
-		}
+	rows, err := tx.Query(ctx, `
+		WITH collections AS (
+			SELECT 'contacts' AS kind, id, name FROM public.mailbox_addressbooks
+			WHERE tenant_id=$1 AND mailbox_id=$2 AND deleted_at IS NULL
+			UNION ALL
+			SELECT 'calendar', id, name FROM public.mailbox_calendars
+			WHERE tenant_id=$1 AND mailbox_id=$2 AND deleted_at IS NULL
+		)
+		SELECT c.kind, c.id, c.name, source.id IS NOT NULL
+		FROM collections c
+		LEFT JOIN workspace.dav_sources source ON source.tenant_id=$1 AND source.mailbox_id=$2
+			AND source.kind=c.kind AND source.collection_id=c.id
+		WHERE source.revoked_at IS NULL
+		ORDER BY c.kind DESC, c.id`, sess.TenantID, sess.MailboxID)
+	if err != nil {
 		return nil, err
 	}
-	return &Folder{ID: prefix + ":" + itoa(id), DisplayName: name, Type: folderType, Class: class}, nil
+	defer rows.Close()
+	hasDefault := make(map[string]bool, 2)
+	for rows.Next() {
+		var kind, name string
+		var id int64
+		var mirrored bool
+		if err := rows.Scan(&kind, &id, &name, &mirrored); err != nil {
+			return nil, err
+		}
+		folder := Folder{ID: "ab:" + itoa(id), DisplayName: name, Class: "Contacts", Type: folderTypeUserContacts}
+		defaultType := folderTypeContactsDefault
+		if kind == "calendar" {
+			folder.ID, folder.Class, folder.Type = "cal:"+itoa(id), "Calendar", folderTypeUserCalendar
+			defaultType = folderTypeCalendarDefault
+		}
+		if !mirrored && !hasDefault[kind] {
+			folder.Type = defaultType
+			hasDefault[kind] = true
+		}
+		out = append(out, folder)
+	}
+	return out, rows.Err()
 }
 
 func folderParentID(id string) string {

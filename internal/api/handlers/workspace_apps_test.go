@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/textproto"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,6 +21,12 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/workspace"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
+
+type stubBuiltinAccess bool
+
+func (allowed stubBuiltinAccess) IsEnabled(context.Context, string, string, int64, int64) (bool, error) {
+	return bool(allowed), nil
+}
 
 type stubWorkspaceStore struct {
 	mu           sync.Mutex
@@ -413,7 +420,7 @@ func newWorkspaceTestRouter(h *WorkspaceAppsHandler, mailboxID int64) *gin.Engin
 
 func TestWorkspaceAppsHandlerTasksFlow(t *testing.T) {
 	st := newStubWorkspaceStore()
-	h := &WorkspaceAppsHandler{Service: workspace.NewService(st)}
+	h := &WorkspaceAppsHandler{AppAccess: stubBuiltinAccess(true), Service: workspace.NewService(st)}
 	r := newWorkspaceTestRouter(h, 10)
 
 	// Unauthenticated check
@@ -481,7 +488,7 @@ func TestWorkspaceAppsHandlerTasksFlow(t *testing.T) {
 
 func TestWorkspaceAppsHandlerNotesAndAttachmentsFlow(t *testing.T) {
 	st := newStubWorkspaceStore()
-	h := &WorkspaceAppsHandler{Service: workspace.NewService(st)}
+	h := &WorkspaceAppsHandler{AppAccess: stubBuiltinAccess(true), Service: workspace.NewService(st)}
 	r := newWorkspaceTestRouter(h, 10)
 
 	// Create note space
@@ -592,7 +599,7 @@ func TestWorkspaceAppsHandlerNotesAndAttachmentsFlow(t *testing.T) {
 
 func TestWorkspaceAppsHandlerRecentNotes(t *testing.T) {
 	st := newStubWorkspaceStore()
-	h := &WorkspaceAppsHandler{Service: workspace.NewService(st)}
+	h := &WorkspaceAppsHandler{AppAccess: stubBuiltinAccess(true), Service: workspace.NewService(st)}
 	r10 := newWorkspaceTestRouter(h, 10)
 	r20 := newWorkspaceTestRouter(h, 20)
 
@@ -710,7 +717,7 @@ func TestWorkspaceAppsHandlerRecentNotes(t *testing.T) {
 
 func TestWorkspaceAppsNoteSpaceOwnershipAndNoteConflictHTTP(t *testing.T) {
 	st := newStubWorkspaceStore()
-	h := &WorkspaceAppsHandler{Service: workspace.NewService(st)}
+	h := &WorkspaceAppsHandler{AppAccess: stubBuiltinAccess(true), Service: workspace.NewService(st)}
 
 	newRouter := func(mailboxID int64, admin bool) *gin.Engine {
 		gin.SetMode(gin.TestMode)
@@ -781,5 +788,20 @@ func TestWorkspaceAppsNoteSpaceOwnershipAndNoteConflictHTTP(t *testing.T) {
 	writeWorkspaceError(c, workspace.ErrConflict)
 	if w.Code != http.StatusConflict {
 		t.Fatalf("writeWorkspaceError(ErrConflict) status=%d; want 409", w.Code)
+	}
+}
+
+func TestWorkspaceAppsDisabledRoutes(t *testing.T) {
+	r := newWorkspaceTestRouter(&WorkspaceAppsHandler{AppAccess: stubBuiltinAccess(false)}, 10)
+	for _, route := range r.Routes() {
+		path := route.Path
+		for _, param := range []string{":id", ":revId", ":commentId", ":attId"} {
+			path = strings.ReplaceAll(path, param, "1")
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), route.Method, path, nil))
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "APP_DISABLED") {
+			t.Errorf("%s %s: %d %s", route.Method, path, w.Code, w.Body.String())
+		}
 	}
 }

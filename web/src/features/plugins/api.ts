@@ -94,33 +94,6 @@ export async function ackSafeMode(
   );
 }
 
-export interface ESMAuthRecord {
-  esm_authorized: boolean;
-  esm_authorized_publisher?: string;
-  esm_authorized_at?: string;
-  esm_authorized_by?: number;
-}
-
-export async function authorizePluginESM(
-  pluginId: string,
-  authorized: boolean,
-  stepUpToken: string,
-  reason?: string,
-): Promise<ESMAuthRecord> {
-  return request<ESMAuthRecord>(
-    `/api/v1/console/plugins/${encodeURIComponent(pluginId)}/esm-auth`,
-    {
-      method: "POST",
-      headers: { "X-UrMail-Step-Up": stepUpToken },
-      body: {
-        authorized,
-        step_up_token: stepUpToken,
-        ...(reason ? { reason } : {}),
-      },
-    },
-  );
-}
-
 export interface CatalogSyncAllResult {
   synced: number;
   failed: number;

@@ -57,8 +57,6 @@ func (e *CorruptThemeError) AsRecord() ThemeRecord {
 	rec := e.Record
 	rec.ID = e.ThemeID
 	rec.Status = StatusDisabledCorrupt
-	rec.ESMAuthorized = false
-	rec.ESMRenderMode = "none"
 	if e.Err != nil {
 		rec.CorruptReason = e.Err.Error()
 	}
@@ -106,9 +104,6 @@ type ThemeRecord struct { //nolint:revive // public API type name specified by t
 	ConfigEncrypted         string                         `json:"-"`
 	DefaultOptions          json.RawMessage                `json:"default_options,omitempty"`
 	WarningUntested         bool                           `json:"warning_untested,omitempty"`
-	ESMAuthorized           bool                           `json:"esm_authorized"`
-	ESMAuthorizedPublisher  string                         `json:"esm_authorized_publisher,omitempty"`
-	ESMRenderMode           string                         `json:"esm_render_mode,omitempty"`
 	InstalledAt             time.Time                      `json:"installed_at"`
 	UpdatedAt               time.Time                      `json:"updated_at"`
 }
@@ -253,8 +248,9 @@ func (s *Service) CoreContracts() contracts.CoreContracts {
 // BuiltinDefaultManifest returns the built-in manifest for builtin-default.
 func BuiltinDefaultManifest() ThemeManifest {
 	return ThemeManifest{
-		SchemaVersion: SupportedSchemaVersion,
+		SchemaVersion: AppPlatformSchemaVersion,
 		Kind:          "theme",
+		Class:         ThemeClassBase,
 		ID:            BuiltinDefaultID,
 		Name:          "Default",
 		Version:       "1.0.0",
@@ -262,16 +258,8 @@ func BuiltinDefaultManifest() ThemeManifest {
 		Description:   "Built-in urMail default webmail theme",
 		License:       "AGPL-3.0",
 		Compatibility: &ThemeCompatibilityManifest{
-			CoreSDK:       "^2.0.0",
+			CoreSDK:       "^3.0.0",
 			UrmailVersion: "*",
-		},
-		Regions: []ThemeRegionManifest{
-			{ID: "workspace.shell.nav"},
-			{ID: "workspace.home.widgets"},
-			{ID: "workspace.mail.reading.sidebar"},
-			{ID: "workspace.mail.message.banner"},
-			{ID: "workspace.mail.compose.toolbar"},
-			{ID: "workspace.settings.nav"},
 		},
 		DefaultOptions: map[string]any{
 			"style_variation": "warm-paper",
@@ -740,6 +728,9 @@ func (s *Service) AssignTheme(ctx context.Context, scope string, domainID *int64
 	if err != nil {
 		return err
 	}
+	if rec.Manifest.Class == ThemeClassSupplement {
+		return fmt.Errorf("%w: supplement %q cannot be assigned as a base theme", ErrInvalidManifest, themeID)
+	}
 	core := s.CoreContracts()
 	if rec.Status == StatusDisabledCorrupt {
 		return fmt.Errorf("%w: theme %q", ErrThemeCorrupt, themeID)
@@ -1183,21 +1174,20 @@ func (s *Service) annotateWarningUntested(rec *ThemeRecord) {
 }
 
 // evaluateThemeCompat evaluates a stored or freshly parsed manifest against core.
-// A manifest whose schema_version is not 2 (a row stored before Theme Manifest v1
-// was removed) is reported incompatible with a dedicated failed contract, so the
-// boot reconciler disables it with an actionable reason.
+// Report schema incompatibility separately so appearance can fall back to the
+// built-in theme while retaining the installed archive.
 func evaluateThemeCompat(core contracts.CoreContracts, m ThemeManifest) contracts.CompatibilityReport {
 	in := m.EffectiveCompatibility()
 	if strings.TrimSpace(in.UrmailVersion) == "" {
 		in.UrmailVersion = "*"
 	}
 	report := contracts.EvaluateTheme(core, in)
-	if m.SchemaVersion != SupportedSchemaVersion {
+	if !contracts.RequiresAppPlatform(core.UrmailVersion) && !supportsThemeSchema(m.SchemaVersion) {
 		report.Compatible = false
 		report.FailedContracts = append(report.FailedContracts, contracts.FailedContract{
 			Kind:     "manifest_schema",
 			ID:       "schema_version",
-			Required: fmt.Sprintf("%d", SupportedSchemaVersion),
+			Required: fmt.Sprintf("%d", AppPlatformSchemaVersion),
 			Actual:   fmt.Sprintf("%d", m.SchemaVersion),
 		})
 	}

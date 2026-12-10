@@ -56,7 +56,7 @@ func (h *MailboxNativeHandler) linkConfirmError(c *gin.Context, status int) {
 	c.Data(status, "text/html; charset=utf-8", []byte(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Link unavailable</title><main style="font-family:system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem"><h1>Link unavailable</h1><p>This confirmation link is missing, expired or was not issued by this server.</p></main></html>`))
 }
 
-func (h *MailboxNativeHandler) linkConfirmPage(c *gin.Context, payload linkconfirm.Payload, target *url.URL, token string) {
+func (h *MailboxNativeHandler) linkConfirmPage(c *gin.Context, payload linkconfirm.Payload, target *url.URL, _ string) {
 	host := target.Hostname()
 	var hostHTML strings.Builder
 	for _, ch := range linkconfirm.HostLabels(host) {

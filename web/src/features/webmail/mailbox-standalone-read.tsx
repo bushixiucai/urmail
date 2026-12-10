@@ -150,6 +150,10 @@ export function MailboxStandaloneRead() {
     searchParams.get("folder") || windowParams?.get("folder") || "INBOX";
   const uidStr = searchParams.get("uid") || windowParams?.get("uid");
   const uid = uidStr ? parseInt(uidStr, 10) : 0;
+  const uidValidity =
+    Number(
+      searchParams.get("uid_validity") || windowParams?.get("uid_validity"),
+    ) || undefined;
 
   useEffect(() => {
     if (!sessionReady) return;
@@ -165,7 +169,7 @@ export function MailboxStandaloneRead() {
     setLoading(true);
     setError(null);
 
-    getMessage(folderEnc, uid, { loadImages })
+    getMessage(folderEnc, uid, { loadImages, uidValidity })
       .then((msg) => {
         if (!active) return;
         setMessage(msg);
@@ -184,7 +188,7 @@ export function MailboxStandaloneRead() {
     return () => {
       active = false;
     };
-  }, [sessionReady, folderEnc, uid, loadImages, t]);
+  }, [sessionReady, folderEnc, uid, uidValidity, loadImages, t]);
 
   const handlePrint = () => {
     window.print();

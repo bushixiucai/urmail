@@ -35,6 +35,7 @@ var (
 	ErrNilPluginDeliveryStore = errors.New("webhook: nil plugin delivery store")
 	// ErrPluginDeliveryNotFound is returned when a plugin delivery record does not exist.
 	ErrPluginDeliveryNotFound = errors.New("webhook: plugin delivery not found")
+	errPluginResultNotStored  = errors.New("webhook: plugin delivery result not recorded")
 )
 
 // PluginSubscription represents an enabled plugin's subscription to a core event type
@@ -56,12 +57,14 @@ type PluginDelivery struct {
 	PluginID       string
 	EventID        int64
 	EventType      string
+	ProviderOnly   bool
 	Payload        []byte
 	Attempt        int
 	Status         string
 	HTTPStatus     *int
 	Error          *string
 	NextRetryAt    *time.Time
+	LeaseUntil     *time.Time
 	FirstFailedAt  *time.Time
 	CreatedAt      time.Time
 	DeliveredAt    *time.Time
@@ -75,8 +78,8 @@ type PluginDeliveryStore interface {
 	GetPluginSubscription(ctx context.Context, pluginID, eventType string) (PluginSubscription, error)
 	CreatePluginDelivery(ctx context.Context, d PluginDelivery) (int64, error)
 	GetPluginDelivery(ctx context.Context, deliveryID int64) (PluginDelivery, error)
-	ListDuePluginDeliveries(ctx context.Context, now time.Time, limit int) ([]PluginDelivery, error)
-	MarkPluginDeliverySucceeded(ctx context.Context, deliveryID int64, pluginID string, httpStatus int, deliveredAt time.Time) error
+	ClaimDuePluginDeliveries(ctx context.Context, now, leaseUntil time.Time, limit int) ([]PluginDelivery, error)
+	MarkPluginDeliverySucceeded(ctx context.Context, deliveryID int64, pluginID string, attempt, httpStatus int, deliveredAt time.Time) error
 	MarkPluginDeliveryFailed(ctx context.Context, deliveryID int64, pluginID string, attempt int, httpStatus *int, errMsg string, nextRetryAt *time.Time, firstFailedAt time.Time, deadLetter bool, deadLetterReason string) error
 	MarkPluginDeliveryAcked(ctx context.Context, deliveryID int64, pluginID string, ackedAt time.Time) error
 }
@@ -88,6 +91,7 @@ type PluginDeliveryConfig struct {
 	RequestTimeout    time.Duration
 	MaxAttempts       int
 	Now               func() time.Time
+	Authorize         func(context.Context, PluginDelivery) (bool, error)
 }
 
 // PluginDispatcher delivers core outbox events to subscribed WASM plugins via urmail-plugin-host
@@ -97,7 +101,9 @@ type PluginDispatcher struct {
 	baseURL     string
 	client      *http.Client
 	maxAttempts int
+	timeout     time.Duration
 	now         func() time.Time
+	authorize   func(context.Context, PluginDelivery) (bool, error)
 }
 
 // NewPluginDispatcher constructs a PluginDispatcher.
@@ -131,12 +137,31 @@ func NewPluginDispatcher(store PluginDeliveryStore, cfg PluginDeliveryConfig) (*
 		baseURL:     baseURL,
 		client:      client,
 		maxAttempts: maxAttempts,
+		timeout:     timeout,
 		now:         nowFn,
+		authorize:   cfg.Authorize,
 	}, nil
 }
 
 // DispatchEvent fans out an outbox event to all enabled plugins subscribed to eventType.
 func (d *PluginDispatcher) DispatchEvent(ctx context.Context, tenantID, eventID int64, eventType string, payload []byte) error {
+	return d.dispatch(ctx, tenantID, eventID, eventType, payload, true, false)
+}
+
+// EnqueueEvent durably records the fan-out without waiting for any plugin host.
+func (d *PluginDispatcher) EnqueueEvent(ctx context.Context, tenantID, eventID int64, eventType string, payload []byte) error {
+	return d.dispatch(ctx, tenantID, eventID, eventType, payload, false, false)
+}
+
+// EnqueueProviderEvent restricts a private member event to currently consented v5 subscriptions.
+func (d *PluginDispatcher) EnqueueProviderEvent(ctx context.Context, tenantID, eventID int64, eventType string, payload []byte) error {
+	if d.authorize == nil {
+		return errors.New("webhook: provider event authorizer unavailable")
+	}
+	return d.dispatch(ctx, tenantID, eventID, eventType, payload, false, true)
+}
+
+func (d *PluginDispatcher) dispatch(ctx context.Context, tenantID, eventID int64, eventType string, payload []byte, immediate, providerOnly bool) error {
 	subs, err := d.store.ListSubscribedPlugins(ctx, tenantID, eventType)
 	if err != nil {
 		return fmt.Errorf("webhook: list subscribed plugins: %w", err)
@@ -167,20 +192,42 @@ func (d *PluginDispatcher) DispatchEvent(ctx context.Context, tenantID, eventID 
 		}
 
 		del := PluginDelivery{
-			TenantID:  tenantID,
-			PluginID:  sub.PluginID,
-			EventID:   eventID,
-			EventType: eventType,
-			Payload:   payload,
-			Attempt:   0,
-			Status:    PluginDeliveryStatusPending,
-			CreatedAt: d.now().UTC(),
+			TenantID:     tenantID,
+			PluginID:     sub.PluginID,
+			EventID:      eventID,
+			EventType:    eventType,
+			Payload:      payload,
+			ProviderOnly: providerOnly,
+			Attempt:      -1,
+			Status:       PluginDeliveryStatusPending,
+			CreatedAt:    d.now().UTC(),
+		}
+		if d.authorize != nil {
+			allowed, err := d.authorize(ctx, del)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = fmt.Errorf("webhook: check plugin subscription: %w", err)
+				}
+				continue
+			}
+			if !allowed {
+				continue
+			}
+		}
+		del.NextRetryAt = &del.CreatedAt
+		if immediate {
+			del.Attempt = 0
+			until := del.CreatedAt.Add(d.timeout + 30*time.Second)
+			del.LeaseUntil = &until
 		}
 		id, err := d.store.CreatePluginDelivery(ctx, del)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = fmt.Errorf("webhook: create plugin delivery: %w", err)
 			}
+			continue
+		}
+		if id == 0 || !immediate {
 			continue
 		}
 		del.ID = id
@@ -197,26 +244,37 @@ func (d *PluginDispatcher) ProcessDueRetries(ctx context.Context, limit int) (in
 	if limit <= 0 {
 		limit = 50
 	}
-	now := d.now().UTC()
-	due, err := d.store.ListDuePluginDeliveries(ctx, now, limit)
-	if err != nil {
-		return 0, fmt.Errorf("webhook: list due plugin deliveries: %w", err)
-	}
-
 	processed := 0
-	for _, del := range due {
-		sub, err := d.store.GetPluginSubscription(ctx, del.PluginID, del.EventType)
+	for processed < limit && ctx.Err() == nil {
+		now := d.now().UTC()
+		// Claim only work we can start immediately, so a slow host cannot let
+		// the remainder of a preclaimed batch expire behind it.
+		due, err := d.store.ClaimDuePluginDeliveries(ctx, now, now.Add(d.timeout+30*time.Second), 1)
 		if err != nil {
-			continue
+			return processed, fmt.Errorf("webhook: claim due plugin deliveries: %w", err)
 		}
-		if !sub.Enabled {
-			continue
+		if len(due) == 0 {
+			break
 		}
-		del.Attempt++
-		_ = d.DeliverAttempt(ctx, sub, del)
+		del := due[0]
+		sub, err := d.store.GetPluginSubscription(ctx, del.PluginID, del.EventType)
+		switch {
+		case errors.Is(err, ErrPluginDeliveryNotFound), err == nil && !sub.Enabled:
+			err = d.store.MarkPluginDeliveryFailed(ctx, del.ID, del.PluginID, del.Attempt, nil, "subscription revoked", nil, now, true, "subscription revoked")
+			if err != nil {
+				return processed, err
+			}
+		case err != nil:
+			err = d.recordFailure(ctx, PluginSubscription{PluginID: del.PluginID}, del, now, nil, fmt.Errorf("subscription lookup failed: %w", err))
+		default:
+			err = d.DeliverAttempt(ctx, sub, del)
+		}
+		if errors.Is(err, errPluginResultNotStored) {
+			return processed, err
+		}
 		processed++
 	}
-	return processed, nil
+	return processed, ctx.Err()
 }
 
 // AckDelivery records an explicit acknowledgement from a plugin for a delivered event.
@@ -231,6 +289,22 @@ func (d *PluginDispatcher) AckDelivery(ctx context.Context, deliveryID int64, pl
 // urmail-plugin-host /_internal/events/:plugin_id, recording success, retry backoff, or dead-letter.
 func (d *PluginDispatcher) DeliverAttempt(ctx context.Context, sub PluginSubscription, del PluginDelivery) error {
 	now := d.now().UTC()
+	requestCtx, cancel := context.WithTimeout(ctx, d.timeout)
+	defer cancel()
+	if d.authorize != nil {
+		allowed, err := d.authorize(requestCtx, del)
+		if err != nil {
+			return d.recordFailure(ctx, sub, del, now, nil, fmt.Errorf("event authorization unavailable: %w", err))
+		}
+		if !allowed {
+			err = d.store.MarkPluginDeliveryFailed(ctx, del.ID, sub.PluginID, del.Attempt, nil,
+				"event authorization denied", nil, now, true, "event authorization denied")
+			if err != nil {
+				return errors.Join(errPluginResultNotStored, err)
+			}
+			return nil
+		}
+	}
 
 	targetURL := strings.TrimSpace(sub.TargetURL)
 	if targetURL == "" {
@@ -243,7 +317,7 @@ func (d *PluginDispatcher) DeliverAttempt(ctx context.Context, sub PluginSubscri
 		return d.recordFailure(ctx, sub, del, now, nil, err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(del.Payload))
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, targetURL, bytes.NewReader(del.Payload))
 	if err != nil {
 		return d.recordFailure(ctx, sub, del, now, nil, err)
 	}
@@ -264,8 +338,8 @@ func (d *PluginDispatcher) DeliverAttempt(ctx context.Context, sub PluginSubscri
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		if err := d.store.MarkPluginDeliverySucceeded(ctx, del.ID, sub.PluginID, resp.StatusCode, now); err != nil {
-			return fmt.Errorf("webhook: mark plugin delivery succeeded: %w", err)
+		if err := d.store.MarkPluginDeliverySucceeded(ctx, del.ID, sub.PluginID, del.Attempt, resp.StatusCode, now); err != nil {
+			return fmt.Errorf("%w: %w", errPluginResultNotStored, err)
 		}
 		return nil
 	}
@@ -308,7 +382,7 @@ func (d *PluginDispatcher) recordFailure(ctx context.Context, sub PluginSubscrip
 		deadLetter,
 		deadLetterReason,
 	); err != nil {
-		return fmt.Errorf("webhook: mark plugin delivery failed (%w): %w", cause, err)
+		return fmt.Errorf("%w: %w", errPluginResultNotStored, err)
 	}
 
 	return cause

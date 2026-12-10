@@ -5,6 +5,7 @@ import {
   getExpiredMailboxSession,
   getMailboxAddress,
   saveDraft,
+  type MailboxAISource,
   type OutgoingAttachment,
 } from "@/features/webmail/mailbox-api";
 
@@ -23,6 +24,7 @@ interface DraftPayload {
    * fresh and forward drafts never set it (v0.6.22 semantics).
    */
   in_reply_to?: string;
+  reply_source?: MailboxAISource;
   folder_enc?: string;
   uid?: number;
   uid_validity?: number;
@@ -123,6 +125,7 @@ export function useDebouncedDraft(
         html: initialDraft.html || "",
         attachments: initialDraft.attachments || [],
         in_reply_to: initialDraft.in_reply_to,
+        reply_source: initialDraft.reply_source,
         folder_enc: initialDraft.folder_enc,
         uid: initialDraft.uid,
         uid_validity: initialDraft.uid_validity,
@@ -181,6 +184,7 @@ export function useDebouncedDraft(
           html: currentDraft.html,
           attachments: currentDraft.attachments,
           in_reply_to: currentDraft.in_reply_to,
+          reply_source: currentDraft.reply_source,
           uid: currentDraft.uid,
           uid_validity: currentDraft.uid_validity,
         });

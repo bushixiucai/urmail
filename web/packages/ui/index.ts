@@ -19,8 +19,3 @@ export {
   ExtensionErrorBoundary,
   type ExtensionErrorBoundaryProps,
 } from "./error-boundary";
-export {
-  ExtensionNodeList,
-  type ExtensionNodeListProps,
-} from "./extension-nodes";
-export { Region, type RegionProps } from "./region";

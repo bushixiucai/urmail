@@ -99,3 +99,29 @@ workspace.tasks.status.*     # tasks-page.tsx
 # internal/i18n/i18n_test.go (TestLookupInterpolatesParameters) interpolates this
 # live message. Drop the entry when that test uses a fixture catalog instead.
 mailbox.quota_exceeded
+
+# Notification title keys derived from the persisted core type ID.
+workspace.notifications.mail.received
+workspace.notifications.note.comment
+workspace.notifications.security.alert
+workspace.notifications.task.assigned
+workspace.notifications.task.due
+
+# Task identifiers, provider locality, payer, receipt state and budget dimensions
+# come from the ai.task@1 contract and the closed company budget schema.
+workspace.ai.calls
+workspace.ai.classify
+workspace.ai.cloud
+workspace.ai.company
+workspace.ai.completed
+workspace.ai.cost_micros
+workspace.ai.draft
+workspace.ai.improve
+workspace.ai.local
+workspace.ai.personal
+workspace.ai.reserved
+workspace.ai.risk
+workspace.ai.summary
+workspace.ai.tokens
+workspace.ai.translate
+workspace.ai.uncertain

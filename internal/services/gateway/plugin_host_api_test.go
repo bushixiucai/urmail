@@ -349,6 +349,33 @@ func doPluginReq(r *gin.Engine, method, path, token string, body any) *httptest.
 	return w
 }
 
+func TestPluginMailProxyForwardsAuthenticatedApp(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if id := req.Header.Get("X-Plugin-ID"); id != "authorized-app" {
+			t.Errorf("internal mail request selected app %q", id)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, "{}")
+	}))
+	defer upstream.Close()
+	ident := PluginIdentity{PluginID: "authorized-app", ApprovedScopes: []string{"mail:read"}}
+	store := newStubPluginHostStore(PluginSelfConfig{PluginID: ident.PluginID, ApprovedScopes: ident.ApprovedScopes, ContentPolicy: ContentPolicyFullBody})
+	store.links[1] = PluginAccountLink{ID: 1, MailboxID: 7, PluginID: ident.PluginID, DelegatedScopes: ident.ApprovedScopes, ContentPolicy: ContentPolicyFullBody}
+	r := newTestPluginHostRouter(PluginHostDeps{
+		Authenticator: &stubPluginAuth{tokens: map[string]PluginIdentity{"token": ident}},
+		Store:         store,
+		Mail:          &pgPluginMailProxy{urmaildURL: upstream.URL, client: upstream.Client()},
+	})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/plugin/v1/mailboxes/7/messages/1", nil)
+	req.Header.Set("Authorization", "Bearer token")
+	req.Header.Set("X-Plugin-ID", "unrelated-app")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("mail proxy status %d: %s", w.Code, w.Body.String())
+	}
+}
+
 func TestPluginHostAPI_AuthAndLifecycle(t *testing.T) {
 	store := newStubPluginHostStore(PluginSelfConfig{
 		PluginID:       "telegram-bot",
@@ -504,8 +531,14 @@ func TestPluginHostAPI_ThreeLayerIntersectionAndDenialPaths(t *testing.T) {
 		t.Fatalf("expected 403 for attachments under notify_only, got %d", w.Code)
 	}
 
-	// 3. Summary policy still denies full body.
+	if w := doPluginReq(r, http.MethodPost, "/mailboxes/7/messages/42/summarize", "tok", map[string]any{"folder": "INBOX"}); w.Code != http.StatusForbidden {
+		t.Fatalf("summary under notify_only: %d", w.Code)
+	}
+	// 3. Summary policy can read the default summary and still denies full body.
 	store.cfg.ContentPolicy = ContentPolicySummary
+	if w := doPluginReq(r, http.MethodPost, "/mailboxes/7/messages/42/summarize", "tok", map[string]any{"folder": "INBOX"}); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Short summary") {
+		t.Fatalf("authorized summary: %d %s", w.Code, w.Body)
+	}
 	if w := doPluginReq(r, http.MethodGet, "/mailboxes/7/messages/42", "tok", nil); w.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for full body under summary policy, got %d", w.Code)
 	}

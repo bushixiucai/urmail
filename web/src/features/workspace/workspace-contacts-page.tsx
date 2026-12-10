@@ -2,20 +2,17 @@ import { lazy, Suspense, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Building2, Users } from "lucide-react";
-import { useHookRegistry } from "@urmail/hooks";
-import { isSourceList } from "@/lib/hook-validators";
 import {
   ContactsAppDataProvider,
-  resolveTemplate,
   type AddressBookSourceItem,
 } from "@urmail/sdk";
 import { OrgDirectoryView } from "./org-directory-view";
+import { cn } from "@/lib/utils";
 const WebmailContactsWorkspace = lazy(() =>
   import("@/features/webmail-next/components/contacts/webmail-contacts-workspace").then(
     (m) => ({ default: m.WebmailContactsWorkspace }),
   ),
 );
-import { cn } from "@/lib/utils";
 
 export type ContactsPageTab = "org" | "personal";
 
@@ -27,9 +24,7 @@ function WorkspaceContactsPageDefault({
   defaultTab = "org",
 }: WorkspaceContactsPageProps) {
   const { t } = useTranslation();
-  const hooks = useHookRegistry();
   // Re-derive filter results when a hook is (un)registered after mount.
-  const hookVersion = hooks.getVersion();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -42,21 +37,12 @@ function WorkspaceContactsPageDefault({
   }, [searchParams, defaultTab]);
 
   const sources = useMemo(() => {
-    // `hookVersion` is a cache key: filters may be registered after mount.
-    void hookVersion;
     const base: AddressBookSourceItem[] = [
       { id: "org", name: t("workspace.contacts.tab_org") },
       { id: "personal", name: t("workspace.contacts.tab_personal") },
     ];
-    return hooks.applyFiltersChecked<AddressBookSourceItem[]>(
-      "contacts.sources",
-      base,
-      isSourceList<AddressBookSourceItem>(),
-      {
-        activeTab,
-      },
-    );
-  }, [hooks, hookVersion, t, activeTab]);
+    return base;
+  }, [t, activeTab]);
 
   const setTab = (tab: ContactsPageTab) => {
     setSearchParams(
@@ -128,10 +114,15 @@ function WorkspaceContactsPageDefault({
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {activeTab === "org" ? (
-            <OrgDirectoryView />
+            <OrgDirectoryView
+              initialMemberId={Number(searchParams.get("member")) || undefined}
+            />
           ) : (
             <Suspense fallback={null}>
               <WebmailContactsWorkspace
+                initialContactId={
+                  Number(searchParams.get("contact")) || undefined
+                }
                 hideBackToMail
                 onBackToMail={() => navigate("/workspace/mail")}
                 onComposeTo={(address) =>
@@ -157,9 +148,6 @@ function WorkspaceContactsPageDefault({
 }
 
 export function WorkspaceContactsPage(props: WorkspaceContactsPageProps) {
-  const Template = resolveTemplate(
-    "workspace.contacts",
-    WorkspaceContactsPageDefault,
-  );
+  const Template = WorkspaceContactsPageDefault;
   return <Template {...props} />;
 }

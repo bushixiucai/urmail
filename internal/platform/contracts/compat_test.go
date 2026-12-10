@@ -77,9 +77,10 @@ func TestEvaluatePlugin(t *testing.T) {
 		remCore.Events["backup.failed.v1"] = ev
 
 		rep := EvaluatePlugin(remCore, PluginCompatInput{
+			ManifestSchema:   AppPlatformManifestVersion,
 			HostABI:          "^1.0.0",
 			HostAPI:          "^2.0.0",
-			CoreSDK:          "^2.0.0",
+			CoreSDK:          "^3.0.0",
 			UrmailVersion:    "^1.0.0",
 			Hooks:            []HookCompatSpec{{Stage: "missing.hook@1"}},
 			Events:           []string{"backup.failed.v1"},
@@ -218,7 +219,7 @@ func TestEvaluateTheme(t *testing.T) {
 			t.Fatalf("expected core.WebmailAPI = 1.2.0, got %q", core.WebmailAPI)
 		}
 		if core.CoreSDK != "2.0.0" {
-			t.Fatalf("expected core.CoreSDK = 2.0.0, got %q", core.CoreSDK)
+			t.Fatalf("unexpected core.CoreSDK, got %q", core.CoreSDK)
 		}
 		repVellum := EvaluateTheme(core, ThemeCompatInput{
 			WebmailAPI:    "^1.0.0",

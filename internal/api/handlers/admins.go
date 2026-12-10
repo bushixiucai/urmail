@@ -786,7 +786,8 @@ func (s *pgAdminStore) CreateAdmin(ctx context.Context, in AdminCreateInput) (Ad
 		}
 		var existingID int64
 		uErr := tx.QueryRow(ctx, `SELECT id FROM public.users WHERE lower(email) = lower($1)`, mboxAddr).Scan(&existingID)
-		if uErr == nil {
+		switch {
+		case uErr == nil:
 			var hasProfile bool
 			if pErr := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM identity.admin_profiles WHERE user_id = $1)`, existingID).Scan(&hasProfile); pErr != nil {
 				return AdminRecord{}, pErr
@@ -806,7 +807,7 @@ func (s *pgAdminStore) CreateAdmin(ctx context.Context, in AdminCreateInput) (Ad
 			).Scan(&rec.ID, &rec.Email, &rec.DisplayName, &rec.Status, &rec.MFAEnabled, &rec.CreatedAt); err != nil {
 				return AdminRecord{}, err
 			}
-		} else if errors.Is(uErr, pgx.ErrNoRows) {
+		case errors.Is(uErr, pgx.ErrNoRows):
 			if err := tx.QueryRow(ctx,
 				`INSERT INTO public.users (email, password_hash, display_name, status, mfa_enabled, mfa_secret)
 				 VALUES ($1, $2, NULLIF($3, ''), 'active', $4, $5)
@@ -815,7 +816,7 @@ func (s *pgAdminStore) CreateAdmin(ctx context.Context, in AdminCreateInput) (Ad
 			).Scan(&rec.ID, &rec.Email, &rec.DisplayName, &rec.Status, &rec.MFAEnabled, &rec.CreatedAt); err != nil {
 				return AdminRecord{}, err
 			}
-		} else {
+		default:
 			return AdminRecord{}, uErr
 		}
 

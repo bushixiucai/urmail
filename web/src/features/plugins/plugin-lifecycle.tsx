@@ -97,6 +97,7 @@ const DIFF_SECTIONS = [
   ["diff_added_host_capabilities", "added_host_capabilities"],
   ["diff_added_allowed_hosts", "added_allowed_hosts"],
   ["diff_added_routes", "added_routes"],
+  ["diff_added_provider_access", "added_provider_access"],
   ["diff_elevated_hooks", "elevated_hooks"],
 ] as const;
 

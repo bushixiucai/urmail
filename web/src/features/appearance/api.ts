@@ -49,6 +49,7 @@ export async function saveAppearanceDraft(payload: {
   identity_draft?: SiteIdentity;
   options_draft?: ThemeOptionsPayload;
   user_choice_enabled?: boolean;
+  inherit_user_choice?: boolean;
   user_choice_theme_ids?: string[];
 }): Promise<SaveAppearanceDraftResponse> {
   const res = await request<
@@ -262,31 +263,4 @@ export async function deleteTheme(
     method: "DELETE",
     headers: { "X-UrMail-Step-Up": stepUpToken },
   });
-}
-
-export interface ThemeESMAuthRecord {
-  esm_authorized: boolean;
-  esm_authorized_publisher?: string;
-  esm_authorized_at?: string;
-  esm_authorized_by?: number;
-}
-
-export async function authorizeThemeESM(
-  themeId: string,
-  authorized: boolean,
-  stepUpToken: string,
-  reason?: string,
-): Promise<ThemeESMAuthRecord> {
-  return request<ThemeESMAuthRecord>(
-    `/api/v1/console/themes/${encodeURIComponent(themeId)}/esm-auth`,
-    {
-      method: "POST",
-      headers: { "X-UrMail-Step-Up": stepUpToken },
-      body: {
-        authorized,
-        step_up_token: stepUpToken,
-        ...(reason ? { reason } : {}),
-      },
-    },
-  );
 }

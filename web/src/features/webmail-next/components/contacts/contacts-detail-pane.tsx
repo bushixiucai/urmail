@@ -40,7 +40,6 @@ import {
   resizeImageToAvatarDataUrl,
   type ContactsViewMode,
 } from "./contact-utils";
-import { Region } from "@urmail/ui";
 
 interface ContactsDetailPaneProps {
   view: ContactsViewMode;
@@ -51,6 +50,7 @@ interface ContactsDetailPaneProps {
   onSubmitDraft: (e: React.FormEvent) => Promise<void>;
   onCancelEdit: () => void;
   selectedContact: PeopleContact | null;
+  readOnly?: boolean;
   selectedCorp: CorporateContact | null;
   selectedRecent: RecentRecipient | null;
   recentRecipients: RecentRecipient[];
@@ -85,6 +85,7 @@ export function ContactsDetailPane({
   onSubmitDraft,
   onCancelEdit,
   selectedContact,
+  readOnly = false,
   selectedCorp,
   selectedRecent,
   recentRecipients,
@@ -1453,6 +1454,11 @@ export function ContactsDetailPane({
                 <h2 className="text-lg font-semibold text-[var(--um-ink)] truncate">
                   {title}
                 </h2>
+                {readOnly && (
+                  <p className="text-xs text-muted-foreground">
+                    {t("workspace.dav.read_only")}
+                  </p>
+                )}
                 {orgLine && (
                   <p className="text-xs text-[var(--um-ink-secondary)] flex items-center gap-1.5 truncate">
                     <Building2 className="w-3.5 h-3.5 shrink-0" />
@@ -1522,6 +1528,7 @@ export function ContactsDetailPane({
                 size="sm"
                 variant="outline"
                 data-testid="btn-detail-edit"
+                hidden={readOnly}
                 onClick={() => onStartEdit(selectedContact)}
                 className="h-8 px-2.5 border-[var(--um-border-strong)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] text-xs font-normal text-[var(--um-ink)] gap-1"
               >
@@ -1533,6 +1540,7 @@ export function ContactsDetailPane({
                 size="sm"
                 variant="outline"
                 data-testid="btn-detail-delete"
+                hidden={readOnly}
                 onClick={() => setConfirmDelete(true)}
                 className="h-8 px-2.5 border-[var(--um-danger-border)] text-xs font-normal text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-text)] gap-1"
               >
@@ -1542,7 +1550,7 @@ export function ContactsDetailPane({
             </div>
           </div>
 
-          {confirmDelete && (
+          {!readOnly && confirmDelete && (
             <div
               data-testid="confirm-delete-contact-box"
               className="p-3 rounded-lg border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] space-y-2"
@@ -1727,19 +1735,6 @@ export function ContactsDetailPane({
               </p>
             </div>
           )}
-
-          <Region
-            name="workspace.contacts.detail.sections"
-            layout="vertical"
-            className="w-full"
-            context={{
-              source: "personal_contacts",
-              contact: selectedContact,
-              contact_id: selectedContact.id,
-              email: selectedContact.emails?.[0]?.address,
-              display_name: selectedContact.display_name,
-            }}
-          />
         </div>
       </section>
     );

@@ -241,15 +241,16 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 				// falling back to users.mfa_secret if only users has it.
 				var secret string
 				var secOK bool
-				if mailboxMFARequired && mfaState.MfaSecret.Valid && mfaState.MfaSecret.String != "" {
+				switch {
+				case mailboxMFARequired && mfaState.MfaSecret.Valid && mfaState.MfaSecret.String != "":
 					secret, secOK = h.decryptMFASecret(c, mfaState.MfaSecret, h.Mailbox.Secrets)
-				} else if adminMFARequired && adminUser.MfaSecret.Valid && adminUser.MfaSecret.String != "" {
+				case adminMFARequired && adminUser.MfaSecret.Valid && adminUser.MfaSecret.String != "":
 					var authSecrets SecretsBox
 					if h.Auth != nil {
 						authSecrets = h.Auth.Secrets
 					}
 					secret, secOK = h.decryptMFASecret(c, adminUser.MfaSecret, authSecrets)
-				} else {
+				default:
 					secOK = true
 				}
 				if !secOK {

@@ -273,6 +273,34 @@ func (s *Service) Run(ctx context.Context) error {
 
 // StartBackground starts gateway background workers (such as the outbox relay).
 func (s *Service) StartBackground(ctx context.Context) {
+	if s.openAPI != nil && s.openAPI.pluginEvents != nil {
+		for range 2 {
+			go s.runPluginEventDeliveries(ctx)
+		}
+	}
+	if s.openAPI != nil && s.openAPI.PluginHost != nil {
+		if ai, ok := s.openAPI.PluginHost.AI.(*mailSummaryService); ok {
+			go func() {
+				tick := time.NewTicker(time.Minute)
+				defer tick.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-tick.C:
+						if e := ai.tasks.RecoverDue(ctx); e != nil && ctx.Err() == nil {
+							s.logger.Warn("AI receipt recovery incomplete")
+						}
+					}
+				}
+			}()
+		}
+	}
+	if s.openAPI != nil && s.openAPI.PluginHost != nil && s.openAPI.PluginHost.Notifications != nil {
+		for range 4 {
+			go s.runNotificationDeliveries(ctx, s.openAPI.PluginHost)
+		}
+	}
 	if s.relay != nil {
 		go func() {
 			if err := s.relay.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {

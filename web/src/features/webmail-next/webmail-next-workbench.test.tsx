@@ -16,7 +16,10 @@ import * as mailboxApi from "@/features/webmail/mailbox-api";
 import { REMOTE_IMAGES_PREFERENCE_CHANGED_EVENT } from "./components/settings/remote-images-section";
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (k: string) => k }),
+  useTranslation: () => ({
+    t: (k: string) => k,
+    i18n: { language: "en", resolvedLanguage: "en" },
+  }),
 }));
 
 vi.mock("@/app/theme-provider", () => ({

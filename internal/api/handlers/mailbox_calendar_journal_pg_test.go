@@ -99,6 +99,12 @@ func TestCalendarInvitationDurableSMTPAndCancelCASPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
+	var notifications int
+	if err := tx.QueryRow(t.Context(), `SELECT count(*) FROM integration.outbox_events WHERE tenant_id=$1
+		AND event_type='workspace.notification.calendar_invitation' AND payload->>'calendar_uid'=$2
+		AND payload->>'organizer'=$3 AND payload->'attendees' ? 'attendee@example.test'`, p.TenantID, row.Uid, f.principal.Address).Scan(&notifications); err != nil || notifications != 1 {
+		t.Fatalf("confirmed invitation must enqueue exactly once: %d, %v", notifications, err)
+	}
 	var states []string
 	rows, err := tx.Query(t.Context(), "SELECT status FROM mailbox_jobs WHERE tenant_id=$1 AND mailbox_id=$2 AND kind='calendar_invitation' ORDER BY id", p.TenantID, p.MailboxID)
 	if err != nil {

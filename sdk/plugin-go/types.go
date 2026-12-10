@@ -192,26 +192,28 @@ type IMAPMessage struct {
 
 // IMAPOpRequest is passed as JSON to the mail_imap_op host function.
 type IMAPOpRequest struct {
-	Host             string   `json:"host"`
-	Port             int      `json:"port,omitempty"`
-	TLSMode          string   `json:"tls_mode,omitempty"`
-	Username         string   `json:"username"`
-	Password         string   `json:"password,omitempty"`
-	AccessToken      string   `json:"access_token,omitempty"`
-	AuthMethod       string   `json:"auth_method,omitempty"`
-	Op               string   `json:"op"`
-	Folder           string   `json:"folder,omitempty"`
-	UID              uint32   `json:"uid,omitempty"`
-	UIDs             []uint32 `json:"uids,omitempty"`
-	SinceUID         uint32   `json:"since_uid,omitempty"`
-	BeforeUnix       int64    `json:"before_unix,omitempty"`
-	UIDValidity      uint32   `json:"uid_validity,omitempty"`
-	Limit            int      `json:"limit,omitempty"`
-	Offset           int      `json:"offset,omitempty"`
-	Read             bool     `json:"read,omitempty"`
-	Starred          bool     `json:"starred,omitempty"`
-	AttachmentPartID string   `json:"attachment_part_id,omitempty"`
-	TimeoutMS        int      `json:"timeout_ms,omitempty"`
+	OrderByInternalDate bool     `json:"order_by_internal_date,omitempty"`
+	Host                string   `json:"host"`
+	Port                int      `json:"port,omitempty"`
+	TLSMode             string   `json:"tls_mode,omitempty"`
+	Username            string   `json:"username"`
+	Password            string   `json:"password,omitempty"`
+	AccessToken         string   `json:"access_token,omitempty"`
+	AuthMethod          string   `json:"auth_method,omitempty"`
+	Op                  string   `json:"op"`
+	Folder              string   `json:"folder,omitempty"`
+	UID                 uint32   `json:"uid,omitempty"`
+	UIDs                []uint32 `json:"uids,omitempty"`
+	SinceUID            uint32   `json:"since_uid,omitempty"`
+	BeforeUnix          int64    `json:"before_unix,omitempty"`
+	BeforeUID           uint32   `json:"before_uid,omitempty"`
+	UIDValidity         uint32   `json:"uid_validity,omitempty"`
+	Limit               int      `json:"limit,omitempty"`
+	Offset              int      `json:"offset,omitempty"`
+	Read                bool     `json:"read,omitempty"`
+	Starred             bool     `json:"starred,omitempty"`
+	AttachmentPartID    string   `json:"attachment_part_id,omitempty"`
+	TimeoutMS           int      `json:"timeout_ms,omitempty"`
 }
 
 // IMAPOpResponse is returned as JSON from the mail_imap_op host function.

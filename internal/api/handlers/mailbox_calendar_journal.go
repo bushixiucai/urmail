@@ -112,6 +112,15 @@ func (h MailboxCalendarHandler) claimCalendarInvitation(ctx context.Context, p a
 		if n != 1 {
 			return errInvitationUncertain
 		}
+		if method == "REQUEST" {
+			_, err := tx.Exec(ctx, `INSERT INTO integration.outbox_events(tenant_id,event_type,payload)
+				SELECT tenant_id,'workspace.notification.calendar_invitation',
+					jsonb_build_object('attendees',$3::jsonb,'calendar_uid',$4::text,'organizer',address)
+				FROM public.mailboxes WHERE tenant_id=$1 AND id=$2`, p.TenantID, p.MailboxID, row.Attendees, row.Uid)
+			if err != nil {
+				return err
+			}
+		}
 		return tx.Commit(ctx)
 	}, nil
 }

@@ -37,6 +37,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/identity/org"
 	"github.com/bushixiucai/urmail/internal/services/integration/approval"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	"github.com/bushixiucai/urmail/internal/services/workspace/davsource"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/web"
 	"github.com/bushixiucai/urmail/internal/webmail"
@@ -273,20 +274,17 @@ func New(opts Options) *gin.Engine {
 	}
 
 	themeBootstrapHandler := &handlers.ThemeBootstrapHandler{
-		PlatformPool:       opts.PlatformPool,
-		AppName:            opts.AppName,
-		PrimaryHost:        opts.MyHostname,
-		CoreVersion:        opts.Version,
-		SigningKey:         themePreviewKey,
-		PluginConfigFilter: handlers.NewHTTPThemeConfigFilter(os.Getenv("URMAIL_PLUGIN_HOST_URL"), pluginHostSecret(opts)),
+		PlatformPool: opts.PlatformPool,
+		AppName:      opts.AppName,
+		PrimaryHost:  opts.MyHostname,
+		CoreVersion:  opts.Version,
+		SigningKey:   themePreviewKey,
 	}
 	pluginRuntimeBootstrapHandler := &handlers.PluginRuntimeBootstrapHandler{
 		PlatformPool:      opts.PlatformPool,
 		AccessStore:       workspaceAccess,
 		PluginHostBaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"),
 	}
-	engine.GET("/_plugin-ui/:plugin_id", pluginRuntimeBootstrapHandler.ProxyPluginUI)
-	engine.GET("/_plugin-ui/:plugin_id/*path", pluginRuntimeBootstrapHandler.ProxyPluginUI)
 	engine.GET("/_plugin-sdk/ui-base.css", handlers.GetPluginSDKUIBaseCSS)
 	engine.GET("/_plugin-sdk/plugin-ui-sdk.js", handlers.GetPluginSDKUIJS)
 
@@ -411,6 +409,9 @@ func New(opts Options) *gin.Engine {
 	// sqliteMode/sqliteStore values are established at the top of New for
 	// the brand boundary and reused here.
 	mailboxSessionLookup := middleware.MailboxSessionLookup(nativeStore)
+	pluginUI := engine.Group("/_plugin-ui", middleware.RequireMailboxAuth(mailboxSessionLookup, webmailVault))
+	pluginUI.GET("/:plugin_id", pluginRuntimeBootstrapHandler.ProxyPluginUI)
+	pluginUI.GET("/:plugin_id/*path", pluginRuntimeBootstrapHandler.ProxyPluginUI)
 	mailboxAuthStore := handlers.MailboxNativeAuth(nativeStore)
 	mailboxSessionsStore := handlers.MailboxNativeSessions(nativeStore)
 	mailboxSelfSettings := handlers.MailboxSelfSettingsStore(handlers.StoreMailboxSelfSettings{Pool: opts.PlatformPool})
@@ -480,12 +481,16 @@ func New(opts Options) *gin.Engine {
 	// DAV-001 CardDAV adapter. It authenticates mailbox Bearer sessions
 	// itself (same lookup as RequireMailboxAuth) and needs the WebDAV methods
 	// PROPFIND/REPORT, which gin's Any() does not cover.
+	davSources := davsource.Service{Pool: opts.PlatformPool, Secrets: opts.Secrets, Provider: plugin.ProviderClient{
+		BaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"), ControlSecret: pluginHostControlSecret(opts),
+	}}
+	reconcileDAV := handlers.ReconcileDAVGrants(davSources)
 	protocolAuth := mailboxNative.ProtocolAuth()
 	if platformQueries != nil && protocolEnabled(opts.CardDAVEnabled) {
 		carddavServer := &carddav.Handler{Service: appcollab.Service{Q: platformQueries}, Sessions: nativeStore, Prefix: "/api/v1/carddav"}
 		engine.Any("/.well-known/carddav", gin.WrapH(carddavServer))
 		v1Any := func(method, path string) {
-			engine.Handle(method, path, protocolAuth, gin.WrapH(carddavServer))
+			engine.Handle(method, path, protocolAuth, reconcileDAV, gin.WrapH(carddavServer))
 		}
 		for _, m := range []string{"GET", "HEAD", "PUT", "DELETE", "OPTIONS", "PROPFIND", "REPORT"} {
 			v1Any(m, "/api/v1/carddav/*path")
@@ -519,15 +524,15 @@ func New(opts Options) *gin.Engine {
 			calendarServer.ServeHTTP(c.Writer, request)
 		}
 		for _, method := range []string{"GET", "HEAD", "PUT", "DELETE", "OPTIONS", "PROPFIND", "REPORT"} {
-			engine.Handle(method, "/caldav/*path", protocolAuth, serveCalendar)
-			engine.Handle(method, "/api/v1/caldav/*path", protocolAuth, serveCalendar)
+			engine.Handle(method, "/caldav/*path", protocolAuth, reconcileDAV, serveCalendar)
+			engine.Handle(method, "/api/v1/caldav/*path", protocolAuth, reconcileDAV, serveCalendar)
 		}
 	}
 	easProtocolAuth := mailboxNative.EASProtocolAuth()
 	engine.OPTIONS("/Microsoft-Server-ActiveSync", easProtocolAuth, mailboxNative.EASOptions)
-	engine.POST("/Microsoft-Server-ActiveSync", easProtocolAuth, mailboxNative.EASCommand)
+	engine.POST("/Microsoft-Server-ActiveSync", easProtocolAuth, reconcileDAV, mailboxNative.EASCommand)
 	engine.OPTIONS("/api/v1/eas", easProtocolAuth, mailboxNative.EASOptions)
-	engine.POST("/api/v1/eas", easProtocolAuth, mailboxNative.EASCommand)
+	engine.POST("/api/v1/eas", easProtocolAuth, reconcileDAV, mailboxNative.EASCommand)
 	v1 := engine.Group("/api/v1")
 	{
 		v1.GET("/healthz", healthz(opts))
@@ -563,7 +568,19 @@ func New(opts Options) *gin.Engine {
 			return c.ClientIP(), true
 		}), mailboxNative.CreateSession)
 		mailboxAuthed := v1.Group("/mailbox")
-		mailboxAuthed.Use(middleware.RequireMailboxAuth(mailboxSessionLookup, webmailVault), middleware.RequireCSRF())
+		mailboxAuthed.Use(middleware.RequireMailboxAuth(mailboxSessionLookup, webmailVault), middleware.RequireCSRF(), reconcileDAV)
+		workspacePlatformHandler := &handlers.WorkspacePlatformHandler{
+			PlatformPool: opts.PlatformPool,
+			Native:       mailboxNative,
+			Provider:     davSources.Provider,
+		}
+		workspaceMember := v1.Group("")
+		workspaceMember.Use(middleware.RequireMailboxAuth(mailboxSessionLookup, webmailVault), middleware.RequireCSRF(), reconcileDAV)
+		workspacePlatformHandler.RegisterMemberRoutes(workspaceMember)
+		workspacePlatformHandler.RegisterMailSourceRoutes(mailboxAuthed)
+		workspacePlatformHandler.RegisterDAVSourceRoutes(workspaceMember, davSources)
+		workspaceAIHandler := &handlers.WorkspaceAIHandler{Platform: workspacePlatformHandler}
+		workspaceAIHandler.RegisterMemberRoutes(workspaceMember)
 		{
 			mailboxAuthed.GET("/me", mailboxNative.Me)
 			mailboxAuthed.GET("/folders", mailboxNative.ListFolders)
@@ -651,15 +668,13 @@ func New(opts Options) *gin.Engine {
 			}
 			orgDirectoryHandler := &handlers.OrgDirectoryHandler{Service: orgSvc}
 			orgDirectoryHandler.RegisterMailboxRoutes(mailboxAuthed)
+			workspacePlatformHandler.Directory = orgSvc
 
 			workspaceAppsHandler := &handlers.WorkspaceAppsHandler{PlatformPool: opts.PlatformPool}
 			workspaceAppsHandler.RegisterMailboxRoutes(mailboxAuthed)
 
 			workspacePluginsHandler := &handlers.WorkspacePluginsHandler{PlatformPool: opts.PlatformPool}
 			workspacePluginsHandler.RegisterMailboxRoutes(mailboxAuthed)
-			workspaceExtensionsHandler := &handlers.WorkspaceExtensionsHandler{PlatformPool: opts.PlatformPool, CoreVersion: opts.Version}
-			workspaceExtensionsHandler.RegisterMailboxRoutes(mailboxAuthed)
-			v1.GET("/workspace/extensions", middleware.RequireMailboxAuth(mailboxSessionLookup, webmailVault), middleware.RequireCSRF(), workspaceExtensionsHandler.GetWorkspaceExtensions)
 			mailboxAuthed.PUT("/rules", mailboxNative.PutRules)
 			mailboxAuthed.POST("/rules/takeover", mailboxNative.TakeoverRules)
 			mailboxAuthed.POST("/rules/apply-existing", mailboxNative.ApplyExistingRules)
@@ -717,7 +732,6 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/plugins/active", mailboxPluginsHandler.ListActive)
 			mailboxAuthed.GET("/plugins/:plugin_id/i18n/:locale", mailboxPluginsHandler.GetPluginI18n)
 			mailboxAuthed.GET("/theme/bootstrap", themeBootstrapHandler.GetMailboxBootstrap)
-			mailboxAuthed.GET("/plugins/runtime", pluginRuntimeBootstrapHandler.GetMailboxRuntime)
 			mailboxAppearancePrefsHandler := &handlers.MailboxAppearancePrefsHandler{
 				PlatformPool: opts.PlatformPool,
 				CoreVersion:  opts.Version,
@@ -725,16 +739,13 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/preferences/appearance", mailboxAppearancePrefsHandler.Get)
 			mailboxAuthed.PUT("/preferences/appearance", mailboxAppearancePrefsHandler.Put)
 			mailboxAuthed.PATCH("/preferences/appearance", mailboxAppearancePrefsHandler.Patch)
-			// The bridge proxies plugin RPC through /_internal/call (CONTROL
-			// secret) and runs render_meta through /_internal/hooks (HOOK secret).
+			// The bridge retains authorized application RPC, including OAuth callbacks.
 			mailboxPluginBridge := &handlers.MailboxPluginBridgeHandler{
 				PlatformPool:      opts.PlatformPool,
 				AccessStore:       workspaceAccess,
 				PluginHostBaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"),
 				InternalSecret:    pluginHostControlSecret(opts),
-				HookSecret:        pluginHostSecret(opts),
 			}
-			mailboxAuthed.GET("/plugins/render-meta", mailboxPluginBridge.HandleRenderMeta)
 			mailboxAuthed.Any("/plugins/:plugin_id/rpc/*path", mailboxPluginBridge.HandlePluginRPC)
 			mailboxAuthed.Any("/capabilities/:capability/*path", mailboxPluginBridge.HandleCapabilityRPC)
 			handlers.RegisterCalendarReminderRoutes(mailboxAuthed, calendarHandler)
@@ -869,6 +880,11 @@ func New(opts Options) *gin.Engine {
 			orgConsoleHandler.RegisterConsoleRoutes(orgConsoleGroup)
 			workspacePluginsConsoleHandler := &handlers.WorkspacePluginsHandler{PlatformPool: opts.PlatformPool}
 			workspacePluginsConsoleHandler.RegisterConsoleRoutes(orgConsoleGroup)
+			orgConsoleGroup.GET("/workspace/notification-policy",
+				middleware.RequirePermission(rbac.PermPluginsRead), workspacePlatformHandler.ListNotificationPolicies)
+			orgConsoleGroup.PUT("/workspace/notification-policy",
+				middleware.RequirePermission(rbac.PermPluginsWrite), workspacePlatformHandler.SetNotificationPolicy)
+			workspaceAIHandler.RegisterAdminRoutes(orgConsoleGroup)
 
 			// Platform-level routes removed; console endpoints live under protected /api/v1/*
 		}
@@ -1014,12 +1030,6 @@ func New(opts Options) *gin.Engine {
 		platformOps.DELETE("/console/appearance/migration-reports/:id", middleware.RequirePermission(rbac.PermAppearanceWrite), appearanceHandler.DismissMigrationReport)
 		consolePluginsHandler := &handlers.MailboxPluginsHandler{PlatformPool: opts.PlatformPool}
 		platformOps.GET("/console/plugins/:plugin_id/i18n/:locale", middleware.RequirePermission(rbac.PermPluginsRead), consolePluginsHandler.GetPluginI18n)
-		esmAuthHandler := &handlers.ESMAuthHandler{
-			PlatformPool:   opts.PlatformPool,
-			StepUpVerifier: handlers.NewLocalStepUpVerifier(),
-		}
-		platformOps.POST("/console/plugins/:plugin_id/esm-auth", middleware.RequireSuperAdmin(), esmAuthHandler.AuthorizePluginESM)
-		platformOps.POST("/console/themes/:id/esm-auth", middleware.RequireSuperAdmin(), esmAuthHandler.AuthorizeThemeESM)
 
 		protected := v1.Group("")
 		if opts.Audit != nil {

@@ -164,12 +164,12 @@ func TestBrandHostProductionHTTPOwnershipAndRevocationPG(t *testing.T) {
 		return out
 	}
 	invoke := func(action string, want int) map[string]any {
-		return call("POST", "/platform/brand-hosts/brand.example.test/lifecycle", "box.example.test", "brand-proof-token", "proof-csrf", map[string]any{"action": action, "confirm": true}, want)
+		return call("POST", "/system/brand-hosts/brand.example.test/lifecycle", "box.example.test", "brand-proof-token", "proof-csrf", map[string]any{"action": action, "confirm": true}, want)
 	}
 	bind := map[string]any{"hostname": "brand.example.test", "brand_id": brand}
-	call("POST", "/platform/brand-hosts", "box.example.test", "brand-proof-token", "proof-csrf", bind, 200)
-	call("POST", "/platform/brand-hosts", "box.example.test", "brand-proof-token", "proof-csrf", map[string]any{"hostname": "brand.example.test", "brand_id": other}, 409)
-	call("POST", "/platform/brand-hosts/brand.example.test/lifecycle", "box.example.test", "brand-proof-token", "", map[string]any{"action": "challenge", "confirm": true}, 403)
+	call("POST", "/system/brand-hosts", "box.example.test", "brand-proof-token", "proof-csrf", bind, 200)
+	call("POST", "/system/brand-hosts", "box.example.test", "brand-proof-token", "proof-csrf", map[string]any{"hostname": "brand.example.test", "brand_id": other}, 409)
+	call("POST", "/system/brand-hosts/brand.example.test/lifecycle", "box.example.test", "brand-proof-token", "", map[string]any{"action": "challenge", "confirm": true}, 403)
 	invoke("activate", 409)
 	proof := invoke("challenge", 200)
 	invoke("verify", 409)
@@ -189,13 +189,13 @@ func TestBrandHostProductionHTTPOwnershipAndRevocationPG(t *testing.T) {
 	// The absent privileged capability must not create a false active state.
 	invoke("activate", 503)
 	call("GET", "/public/branding", "brand.example.test", "", "", nil, 421)
-	call("DELETE", "/platform/brand-hosts/brand.example.test", "box.example.test", "brand-proof-token", "proof-csrf", nil, 200)
+	call("DELETE", "/system/brand-hosts/brand.example.test", "box.example.test", "brand-proof-token", "proof-csrf", nil, 200)
 	state, err = q.PlatformGetBrandHostLifecycle(ctx, "brand.example.test")
 	if err != nil || state.FailureReason.String != "revoked" || state.VerifiedAt != 0 {
 		t.Fatal("revocation did not erase live proof", state, err)
 	}
 	call("GET", "/public/branding", "brand.example.test", "", "", nil, 421)
-	call("POST", "/platform/brand-hosts", "box.example.test", "brand-proof-token", "proof-csrf", bind, 200)
+	call("POST", "/system/brand-hosts", "box.example.test", "brand-proof-token", "proof-csrf", bind, 200)
 	// Rebinding must require a new challenge: consumed earlier proof cannot verify.
 	invoke("verify", 409)
 	_ = agentd.OpBrandHostActivate

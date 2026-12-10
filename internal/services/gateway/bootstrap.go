@@ -27,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 
+	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/pluginsecret"
@@ -47,6 +48,9 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/messaging/send"
 	opsopenapi "github.com/bushixiucai/urmail/internal/services/ops/openapi"
 	"github.com/bushixiucai/urmail/internal/services/provisioning/admin"
+	"github.com/bushixiucai/urmail/internal/services/workspace"
+	"github.com/bushixiucai/urmail/internal/services/workspace/aitask"
+	"github.com/bushixiucai/urmail/internal/store"
 )
 
 func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.Signer, logger *zap.Logger) (*OpenAPIDeps, *pgxpool.Pool, *pgxpool.Pool, *outbox.Relay, error) {
@@ -54,7 +58,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		return opts.OpenAPI, nil, nil, nil, nil
 	}
 
-	pool, err := pgxpool.New(ctx, opts.DatabaseURL)
+	pool, err := db.OpenPGXPool(ctx, opts.DatabaseURL)
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("gateway: connect postgres: %w", err)
 	}
@@ -65,7 +69,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 
 	platformPool := pool
 	if platURL := strings.TrimSpace(opts.PlatformDatabaseURL); platURL != "" {
-		pp, err := pgxpool.New(ctx, platURL)
+		pp, err := db.OpenPGXPool(ctx, platURL)
 		if err != nil {
 			pool.Close()
 			return nil, nil, nil, nil, fmt.Errorf("gateway: connect platform postgres: %w", err)
@@ -215,30 +219,39 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 
 	pluginHostBaseURL := strings.TrimSpace(os.Getenv("URMAIL_PLUGIN_HOST_URL"))
 	pluginInternalSecret := []byte(pluginsecret.Internal(os.Getenv))
-	pluginDispatcher, err := webhook.NewPluginDispatcher(&pgPluginDeliveryStore{
+	pluginDeliveryStore := &pgPluginDeliveryStore{
 		pool:           platformPool,
 		baseURL:        pluginHostBaseURL,
 		internalSecret: pluginInternalSecret,
-	}, webhook.PluginDeliveryConfig{
+	}
+	pluginDispatcher, err := webhook.NewPluginDispatcher(pluginDeliveryStore, webhook.PluginDeliveryConfig{
 		PluginHostBaseURL: pluginHostBaseURL,
+		Authorize:         pluginDeliveryStore.authorizeProviderEvent,
 	})
 	if err != nil {
 		logger.Warn("plugin dispatcher init skipped", zap.Error(err))
 		pluginDispatcher = nil
 	}
 
+	memberNotifications := &workspace.Notifications{Pool: &db.Pool{Pool: platformPool}, Access: plugin.NewPGWorkspaceAccessStore(platformPool)}
 	relay, err := outbox.NewRelay(
 		outboxStore,
 		func(ctx context.Context, ev outbox.Event) error {
-			if err := webhookDispatcher.DispatchEvent(ctx, ev.TenantID, ev.ID, ev.EventType, ev.Payload); err != nil {
+			if err := memberNotifications.ConsumeEvent(ctx, ev); err != nil {
 				return err
 			}
+			if strings.HasPrefix(ev.EventType, "workspace.notification.") {
+				if ev.EventType == "workspace.notification.mail_received" && pluginDispatcher != nil {
+					return pluginDispatcher.EnqueueProviderEvent(ctx, ev.TenantID, ev.ID, "message.received.v1", ev.Payload)
+				}
+				return nil
+			}
 			if pluginDispatcher != nil {
-				if err := pluginDispatcher.DispatchEvent(ctx, ev.TenantID, ev.ID, ev.EventType, ev.Payload); err != nil {
-					logger.Warn("plugin event dispatch failed", zap.Error(err), zap.Int64("event_id", ev.ID))
+				if err := pluginDispatcher.EnqueueEvent(ctx, ev.TenantID, ev.ID, ev.EventType, ev.Payload); err != nil {
+					return err
 				}
 			}
-			return nil
+			return webhookDispatcher.DispatchEvent(ctx, ev.TenantID, ev.ID, ev.EventType, ev.Payload)
 		},
 		outbox.RelayConfig{
 			PollInterval: 5 * time.Second,
@@ -275,11 +288,18 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 
 	pluginInternalSecretStr := pluginsecret.Internal(os.Getenv)
 	pluginMailProxy := &pgPluginMailProxy{urmaildURL: strings.TrimRight(strings.TrimSpace(opts.UrmaildBaseURL), "/"), internalSecret: pluginInternalSecretStr}
+	aiService := aitask.NewMailboxService(&db.Pool{Pool: platformPool}, aitask.HostProvider{Client: plugin.ProviderClient{BaseURL: pluginHostBaseURL, ControlSecret: pluginsecret.HostControl(os.Getenv, nil)}}, plugin.NewPGWorkspaceAccessStore(platformPool))
+	hostStore := &pgPluginHostStore{plugins: pluginSvc, pool: platformPool, pepper: pepper, cipher: cipher, mailProxy: pluginMailProxy}
+	if err := importAIBudgets(ctx, store.New(platformPool), hostStore); err != nil {
+		logger.Warn("previous AI budget remains locked until imported or explicitly configured", zap.Error(err))
+	}
 	pluginHostDeps := &PluginHostDeps{
+		Notifications:           memberNotifications,
 		Authenticator:           &oauthPluginAuthenticator{oauth: oauthSvc, plugins: pluginSvc, internalSecret: []byte(pluginInternalSecretStr)},
-		Store:                   &pgPluginHostStore{plugins: pluginSvc, pool: platformPool, pepper: pepper, cipher: cipher, mailProxy: pluginMailProxy},
+		Store:                   hostStore,
 		Governance:              newPGPluginGovernance(pluginSvc, platformPool),
 		Mail:                    pluginMailProxy,
+		AI:                      &mailSummaryService{mail: pluginMailProxy, tasks: aiService},
 		Approvals:               &pgPluginApprovalResponder{plugins: pluginSvc},
 		Ops:                     &pgPluginOpsReader{ops: opsSvc, pool: platformPool},
 		Capabilities:            pluginSvc,
@@ -301,6 +321,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		OpenMail:          openMailSvc,
 		Grants:            grantsSvc,
 		Webhooks:          webhookDispatcher,
+		pluginEvents:      pluginDispatcher,
 		Plugins:           pluginSvc,
 		Themes:            themeSvc,
 		ThemeStore:        themeStore,
@@ -532,7 +553,9 @@ func (s *pgPluginHostStore) GetPluginConfig(ctx context.Context, pluginID string
 	}
 	cfgMap := map[string]any{}
 	if len(plain) > 0 {
-		_ = json.Unmarshal(plain, &cfgMap)
+		if err := json.Unmarshal(plain, &cfgMap); err != nil || cfgMap == nil {
+			return PluginSelfConfig{}, errors.New("invalid stored plugin configuration")
+		}
 	}
 	policy, _ := cfgMap["content_policy"].(string)
 	if policy == "" {
@@ -1017,6 +1040,9 @@ func (p *pgPluginMailProxy) doInternal(ctx context.Context, method, path string,
 	if err != nil {
 		return err
 	}
+	if pluginID, ok := ctx.Value(authenticatedPluginIDKey{}).(string); ok {
+		req.Header.Set("X-Plugin-ID", pluginID)
+	}
 	if reqBody != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -1211,7 +1237,7 @@ func (s *pgPluginDeliveryStore) ListSubscribedPlugins(ctx context.Context, _ int
 		return nil, nil
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT sub.plugin_id, sub.event_type, sub.enabled, p.oauth_client_id
+		`SELECT sub.plugin_id, sub.event_type, (sub.enabled AND p.enabled), COALESCE(p.oauth_client_id,'')
 		 FROM integration.plugin_event_subscriptions sub
 		 JOIN integration.plugins p ON p.id = sub.plugin_id
 		 WHERE sub.event_type = $1
@@ -1249,14 +1275,17 @@ func (s *pgPluginDeliveryStore) GetPluginSubscription(ctx context.Context, plugi
 	var sub webhook.PluginSubscription
 	var oauthClientID string
 	err := s.pool.QueryRow(ctx,
-		`SELECT sub.plugin_id, sub.event_type, sub.enabled, p.oauth_client_id
+		`SELECT sub.plugin_id, sub.event_type, (sub.enabled AND p.enabled), COALESCE(p.oauth_client_id,'')
 		 FROM integration.plugin_event_subscriptions sub
 		 JOIN integration.plugins p ON p.id = sub.plugin_id
 		 WHERE sub.plugin_id = $1 AND sub.event_type = $2`,
 		pluginID, eventType,
 	).Scan(&sub.PluginID, &sub.EventType, &sub.Enabled, &oauthClientID)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return webhook.PluginSubscription{}, webhook.ErrPluginDeliveryNotFound
+	}
+	if err != nil {
+		return webhook.PluginSubscription{}, err
 	}
 	if len(s.internalSecret) > 0 {
 		sub.SigningSecret = append([]byte(nil), s.internalSecret...)
@@ -1265,30 +1294,6 @@ func (s *pgPluginDeliveryStore) GetPluginSubscription(ctx context.Context, plugi
 		sub.SigningSecret = sum[:]
 	}
 	return sub, nil
-}
-
-func (s *pgPluginDeliveryStore) CreatePluginDelivery(_ context.Context, _ webhook.PluginDelivery) (int64, error) {
-	return time.Now().UTC().UnixNano(), nil
-}
-
-func (s *pgPluginDeliveryStore) GetPluginDelivery(_ context.Context, _ int64) (webhook.PluginDelivery, error) {
-	return webhook.PluginDelivery{}, webhook.ErrPluginDeliveryNotFound
-}
-
-func (s *pgPluginDeliveryStore) ListDuePluginDeliveries(_ context.Context, _ time.Time, _ int) ([]webhook.PluginDelivery, error) {
-	return nil, nil
-}
-
-func (s *pgPluginDeliveryStore) MarkPluginDeliverySucceeded(_ context.Context, _ int64, _ string, _ int, _ time.Time) error {
-	return nil
-}
-
-func (s *pgPluginDeliveryStore) MarkPluginDeliveryFailed(_ context.Context, _ int64, _ string, _ int, _ *int, _ string, _ *time.Time, _ time.Time, _ bool, _ string) error {
-	return nil
-}
-
-func (s *pgPluginDeliveryStore) MarkPluginDeliveryAcked(_ context.Context, _ int64, _ string, _ time.Time) error {
-	return nil
 }
 
 type pgSSOProvisioner struct {

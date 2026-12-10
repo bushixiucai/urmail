@@ -107,7 +107,7 @@ func OpenBudgeted(ctx context.Context, url string, scope isolation.Scope, name s
 	timeout := strconv.FormatInt(b.OperationTimeout.Milliseconds(), 10)
 	cfg.ConnConfig.RuntimeParams["statement_timeout"] = timeout
 	cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = timeout
-	raw, err := pgxpool.NewWithConfig(ctx, cfg)
+	raw, err := openConfiguredPool(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}

@@ -13,10 +13,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
-
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
-	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/platform/breaker"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/testdb"
@@ -212,6 +210,7 @@ func TestBridgeRPCFourxxDoesNotOpenTheBreaker(t *testing.T) {
 	var calls atomic.Int32
 	h := &MailboxPluginBridgeHandler{
 		PluginHostBaseURL: "http://plugin-host.invalid",
+		AccessStore:       newStubWorkspaceAccessStore(),
 		PluginResolver: &stubPluginResolver{
 			plugins:         map[string]plugin.PluginRecord{"p": {ID: "p", Enabled: true, Status: plugin.StatusRunning}},
 			domainAllowed:   map[string]map[int64]bool{"p": {10: true}},
@@ -234,64 +233,19 @@ func TestBridgeRPCFourxxDoesNotOpenTheBreaker(t *testing.T) {
 	}
 }
 
-func TestRenderMetaFourxxDoesNotOpenTheBreaker(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	clk := newHostGuardClock()
-	var calls atomic.Int32
-	bridge := &MailboxPluginBridgeHandler{
-		PluginHostBaseURL: "http://plugin-host.invalid",
-		Guard:             clk.guard(),
-		HTTPClient: &http.Client{Transport: proxyRoundTripFunc(func(_ *http.Request) (*http.Response, error) {
-			calls.Add(1)
-			return &http.Response{StatusCode: http.StatusUnauthorized, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
-		})},
-	}
-	r := gin.New()
-	r.GET("/render-meta", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"})
-		bridge.HandleRenderMeta(c)
-	})
-	for i := 0; i < 12; i++ {
-		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/render-meta", nil))
-	}
-	if got := calls.Load(); got != 12 {
-		t.Fatalf("4xx responses must never open the render_meta breaker, host calls=%d/12", got)
-	}
-}
-
 // --- H1: callers present the right secret --------------------------------------
 
-func TestBridgeHookSecretAndControlSecretAreSeparate(t *testing.T) {
-	h := &MailboxPluginBridgeHandler{InternalSecret: "control", HookSecret: "hook"}
-	if got := h.hookSecret(); got != "hook" {
-		t.Fatalf("render_meta must present the HOOK secret, got %q", got)
-	}
-	if h.InternalSecret != "control" {
-		t.Fatal("RPC calls present InternalSecret (the CONTROL secret)")
-	}
-
-	// A bridge wired the legacy way (InternalSecret only) keeps working.
-	legacy := &MailboxPluginBridgeHandler{InternalSecret: "only"}
-	if got := legacy.hookSecret(); got != "only" {
-		t.Fatalf("legacy single-secret bridge must fall back to InternalSecret, got %q", got)
-	}
-}
-
-func TestBridgeRPCAndRenderMetaSendDifferentSecrets(t *testing.T) {
+func TestBridgeRPCUsesControlSecret(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	var rpcSecret, hookSecret atomic.Value
+	var rpcSecret atomic.Value
 	transport := proxyRoundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if strings.Contains(r.URL.Path, "/_internal/call/") {
-			rpcSecret.Store(r.Header.Get("X-Internal-Secret"))
-			return jsonHTTPResponse(http.StatusOK, plugingo.HTTPResponse{Status: http.StatusOK}), nil
-		}
-		hookSecret.Store(r.Header.Get("X-Internal-Secret"))
-		return jsonHTTPResponse(http.StatusOK, map[string]any{"action": "allow"}), nil
+		rpcSecret.Store(r.Header.Get("X-Internal-Secret"))
+		return jsonHTTPResponse(http.StatusOK, plugingo.HTTPResponse{Status: http.StatusOK}), nil
 	})
 	h := &MailboxPluginBridgeHandler{
 		PluginHostBaseURL: "http://plugin-host.invalid",
 		InternalSecret:    "control-secret",
-		HookSecret:        "hook-secret",
+		AccessStore:       newStubWorkspaceAccessStore(),
 		PluginResolver: &stubPluginResolver{
 			plugins:         map[string]plugin.PluginRecord{"p": {ID: "p", Enabled: true, Status: plugin.StatusRunning}},
 			domainAllowed:   map[string]map[int64]bool{"p": {10: true}},
@@ -306,15 +260,6 @@ func TestBridgeRPCAndRenderMetaSendDifferentSecrets(t *testing.T) {
 		t.Fatalf("plugin RPC must present the CONTROL secret, got %q", got)
 	}
 
-	rm := gin.New()
-	rm.GET("/render-meta", func(c *gin.Context) {
-		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 10, Address: "alice@example.com"})
-		h.HandleRenderMeta(c)
-	})
-	rm.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/render-meta", nil))
-	if got, _ := hookSecret.Load().(string); got != "hook-secret" {
-		t.Fatalf("render_meta must present the HOOK secret, got %q", got)
-	}
 }
 
 // --- B2: PGStagePolicySource reads the shared approval SQL ---------------------

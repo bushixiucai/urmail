@@ -109,10 +109,11 @@ func ScanLocalBundledDir(dir string) (*Index, error) {
 			}
 			eff := tpkg.Manifest.EffectiveCompatibility()
 			rel := ReleaseEntry{
-				Version:   tpkg.Manifest.Version,
-				Digest:    tpkg.Digest,
-				LocalPath: fullPath,
-				Signature: tpkg.Signature,
+				Version:        tpkg.Manifest.Version,
+				ManifestSchema: tpkg.Manifest.SchemaVersion,
+				Digest:         tpkg.Digest,
+				LocalPath:      fullPath,
+				Signature:      tpkg.Signature,
 				Compatibility: &CatalogCompatibility{
 					CoreSDK:       eff.CoreSDK,
 					WebmailAPI:    eff.WebmailAPI,
@@ -156,10 +157,11 @@ func ScanLocalBundledDir(dir string) (*Index, error) {
 		eff := pkg.Manifest.EffectiveCompatibility()
 		perms := pkg.Manifest.PermissionSnapshot()
 		rel := ReleaseEntry{
-			Version:   pkg.Manifest.Version,
-			Digest:    pkg.Digest,
-			LocalPath: fullPath,
-			Signature: pkg.Signature,
+			Version:        pkg.Manifest.Version,
+			ManifestSchema: pkg.Manifest.SchemaVersion,
+			Digest:         pkg.Digest,
+			LocalPath:      fullPath,
+			Signature:      pkg.Signature,
 			Compatibility: &CatalogCompatibility{
 				HostABI:       eff.HostABI,
 				HostAPI:       eff.HostAPI,
@@ -175,6 +177,8 @@ func ScanLocalBundledDir(dir string) (*Index, error) {
 			Hooks:            perms.Hooks,
 			BackendHooks:     perms.BackendHooks,
 			Routes:           perms.Routes,
+			Events:           pkg.Manifest.DeclaredEvents(),
+			Providers:        pkg.Manifest.Providers,
 		}
 
 		itemI18n := ExtractLocalizedMeta(KindPlugin, pkg.Manifest.ID, pkg.I18nFiles)

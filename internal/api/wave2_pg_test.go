@@ -20,7 +20,7 @@ import (
 )
 
 func TestMailboxSnoozeScheduleAndLabelsEnrichmentPG(t *testing.T) {
-	_, platformPool := testdb.OpenMigrated(t)
+	platformPool, _ := testdb.OpenMigrated(t)
 	ctx := context.Background()
 	sfx := fmt.Sprintf("%d", time.Now().UnixNano())
 

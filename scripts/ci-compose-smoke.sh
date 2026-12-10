@@ -17,6 +17,14 @@ export URMAIL_PG_APP_PASSWORD="$PG_APP_PASSWORD"
 export URMAIL_PG_PLATFORM_PASSWORD="$PG_PLATFORM_PASSWORD"
 export URMAIL_PG_MIGRATE_PASSWORD="$PG_MIGRATE_PASSWORD"
 export URMAIL_PG_DOVECOT_PASSWORD="$PG_DOVECOT_PASSWORD"
+URMAIL_PRINCIPAL_SECRET="$(openssl rand -hex 32)"
+URMAIL_PLUGIN_INTERNAL_SECRET="$(openssl rand -hex 32)"
+URMAIL_PLUGIN_HOST_CONTROL_SECRET="$(openssl rand -hex 32)"
+URMAIL_PLUGIN_HOOK_SECRET="$(openssl rand -hex 32)"
+export URMAIL_PRINCIPAL_SECRET URMAIL_PLUGIN_INTERNAL_SECRET
+export URMAIL_PLUGIN_HOST_CONTROL_SECRET URMAIL_PLUGIN_HOOK_SECRET
+export URMAIL_MAIL_USER=vmail
+export URMAIL_MAIL_GROUP=vmail
 
 cleanup() {
     local rc=$?
@@ -72,7 +80,7 @@ export URMAIL_DATA_ROOT="$DATA_ROOT"
 export URMAIL_IMAGE_VERSION="$IMAGE_TAG"
 export URMAIL_PRIMARY_DOMAIN="local.test"
 export URMAIL_MYHOSTNAME="mail.local.test"
-export COMPOSE_PROFILES="observability"
+export COMPOSE_PROFILES="observability,plugins"
 
 # Ensure bind-mounted repo configs are readable by non-root container UIDs (e.g. postgres/nobody).
 find compose internal/db/bootstrap.sql -type d -exec chmod a+rx {} +
@@ -105,6 +113,11 @@ if [ "$health_ok" -ne 1 ]; then
 fi
 docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml exec -T urmaild \
     curl -fsS -w "\nHTTP %{http_code}\n" http://127.0.0.1:8080/api/v1/healthz
+docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml exec -T urmaild \
+    curl -fsS --retry 10 --retry-connrefused --max-time 5 \
+    -w "\nHTTP %{http_code}\n" http://urmail-plugin-host:18082/healthz
+docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml exec -T dovecot \
+    doveadm -c /srv/urmail/config/dovecot/dovecot.conf process status
 
 echo "[smoke] 3/4 Running first-boot config render and checking artifacts..."
 docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml exec -T \
@@ -133,12 +146,10 @@ docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml exe
 '
 
 echo "[smoke] 3b/4 Caddy-adapting the rendered Caddyfile (QA pathfix PF-1 gate)..."
-# A rendered Caddyfile that Caddy itself cannot parse must never pass CI:
-# the pathfix review caught exactly that class (an unparsable
-# handle_path line inside an all-green run).
+# Adapt the exact rendered syntax before provisioned certificates exist.
 RENDERED_CADDY="$(docker compose -p "$PROJECT_NAME" -f compose.yaml -f compose.test.local.yaml exec -T urmaild cat /srv/urmail/config/rendered/caddy/Caddyfile)"
-docker run --rm -i caddy:2 sh -c 'cat > /tmp/Caddyfile && sed -i "/^  tls /d" /tmp/Caddyfile && caddy validate --config /tmp/Caddyfile' <<< "$RENDERED_CADDY"
-echo "  OK: rendered Caddyfile passes caddy validate (tls lines stripped for the sandbox)"
+docker run --rm -i caddy:2 sh -c 'cat > /tmp/Caddyfile && caddy adapt --config /tmp/Caddyfile --adapter caddyfile >/dev/null' <<< "$RENDERED_CADDY"
+echo "  OK: rendered Caddyfile adapts with its TLS configuration intact"
 
 
 echo "[smoke] 4/4 Verifying container exit-code set..."
@@ -155,7 +166,7 @@ if raw.startswith("["):
 else:
     items = [json.loads(line) for line in raw.splitlines() if line.strip()]
 
-expected = {"pg", "urmaild", "postfix", "dovecot", "caddy", "urmail-signer-test", "litestream", "prometheus", "alertmanager"}
+expected = {"pg", "urmaild", "postfix", "dovecot", "caddy", "urmail-plugin-host", "urmail-signer-test", "prometheus", "alertmanager"}
 seen = {}
 bad = []
 for item in items:

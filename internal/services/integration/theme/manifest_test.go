@@ -74,10 +74,11 @@ func TestParseThemeManifestValid(t *testing.T) {
 		}
 		compat := m.EffectiveCompatibility()
 		want := contracts.ThemeCompatInput{
-			CoreSDK:       "^2.0.0",
-			UrmailVersion: ">=1.0.0 <2.0.0",
-			TestedUpTo:    "1.1.0",
-			UIContract:    1,
+			ManifestSchema: SupportedSchemaVersion,
+			CoreSDK:        "^2.0.0",
+			UrmailVersion:  ">=1.0.0 <2.0.0",
+			TestedUpTo:     "1.1.0",
+			UIContract:     1,
 		}
 		if !reflect.DeepEqual(compat, want) {
 			t.Fatalf("EffectiveCompatibility = %+v, want %+v", compat, want)
@@ -96,14 +97,13 @@ func TestParseThemeManifestValid(t *testing.T) {
 	})
 }
 
-// TestParseThemeManifestRejectsOldSchemas pins D-10: Theme Manifest v1 (and any
-// value other than 2) is rejected with an upgrade message.
+// Unsupported schemas receive an actionable upgrade message.
 func TestParseThemeManifestRejectsOldSchemas(t *testing.T) {
 	cases := map[string]string{
 		"missing schema_version": `{"kind":"theme","id":"a-theme","version":"1.0.0","compatibility":{"core_sdk":"^2.0.0"}}`,
 		"v1":                     `{"schema_version":1,"kind":"theme","id":"a-theme","version":"1.0.0","compatibility":{"webmail_api":"^1.0.0"}}`,
 		"v0":                     `{"schema_version":0,"kind":"theme","id":"a-theme","version":"1.0.0","compatibility":{"core_sdk":"^2.0.0"}}`,
-		"v3":                     `{"schema_version":3,"kind":"theme","id":"a-theme","version":"1.0.0","compatibility":{"core_sdk":"^2.0.0"}}`,
+		"v4":                     `{"schema_version":4,"kind":"theme","id":"a-theme","version":"1.0.0","compatibility":{"core_sdk":"^3.0.0"}}`,
 	}
 	for name, raw := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -111,7 +111,7 @@ func TestParseThemeManifestRejectsOldSchemas(t *testing.T) {
 			if !errors.Is(err, ErrInvalidManifest) {
 				t.Fatalf("expected ErrInvalidManifest, got %v", err)
 			}
-			if !strings.Contains(err.Error(), "schema_version") || !strings.Contains(err.Error(), "Theme Manifest v2") {
+			if !strings.Contains(err.Error(), "schema_version") || !strings.Contains(err.Error(), "upgrade") {
 				t.Fatalf("expected an upgrade-guidance error, got %v", err)
 			}
 		})
@@ -306,19 +306,19 @@ func TestEvaluateThemeCompatFlagsLegacySchemaRows(t *testing.T) {
 	}
 }
 
-func TestBuiltinDefaultManifestIsThemeManifestV2(t *testing.T) {
+func TestBuiltinDefaultManifestIsThemeManifestV3(t *testing.T) {
 	m := BuiltinDefaultManifest()
-	if m.SchemaVersion != SupportedSchemaVersion || m.Compatibility == nil || m.Compatibility.CoreSDK == "" {
-		t.Fatalf("the built-in manifest must be a v2 manifest declaring core_sdk: %+v", m)
+	if m.SchemaVersion != AppPlatformSchemaVersion || m.Compatibility == nil || m.Compatibility.CoreSDK == "" {
+		t.Fatalf("the built-in manifest must be a v3 manifest declaring core_sdk: %+v", m)
 	}
 	raw, err := json.Marshal(m)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ParseThemeManifest(raw); err != nil {
-		t.Fatalf("the built-in manifest must pass strict v2 parsing: %v", err)
+		t.Fatalf("the built-in manifest must pass strict v3 parsing: %v", err)
 	}
-	if rep := evaluateThemeCompat(contracts.CurrentCoreContracts("1.0.0"), m); !rep.Compatible {
+	if rep := evaluateThemeCompat(contracts.CurrentCoreContracts("2.0.0"), m); !rep.Compatible {
 		t.Fatalf("the built-in theme must be compatible with core, got %+v", rep.FailedContracts)
 	}
 }

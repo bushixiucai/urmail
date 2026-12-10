@@ -14,6 +14,7 @@ export type UndoSendDelay = 0 | 5 | 10 | 30;
 
 export interface UserAppearanceSyncPayload {
   theme_id?: string | null;
+  supplement_theme_ids?: string[];
   theme_mode?: ThemeMode;
   density?: DensityMode;
   split_mode?: SplitViewMode;

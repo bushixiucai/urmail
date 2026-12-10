@@ -7,34 +7,31 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 )
 
-const defaultPluginUICSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+const defaultPluginUICSP = "sandbox allow-scripts allow-forms; default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
 
-// ThemePluginStore abstracts plugin and capability queries needed by PluginRuntimeBootstrapHandler.
+// ThemePluginStore supplies installed packages to the authenticated UI proxy.
 type ThemePluginStore interface {
-	ListPlugins(ctx context.Context) ([]plugin.PluginRecord, error)
 	GetPlugin(ctx context.Context, pluginID string) (plugin.PluginRecord, error)
-	IsPluginAllowedForDomain(ctx context.Context, pluginID string, domainID int64) (bool, error)
-	ListCapabilityProviders(ctx context.Context, capability string, domainID int64) ([]plugin.CapabilityProviderRecord, error)
 }
 
-// PluginRuntimeBootstrapHandler serves mailbox plugin runtime metadata
-// (capability providers) and the /_plugin-ui/ reverse proxy.
+// PluginRuntimeBootstrapHandler serves authenticated assets for isolated plugin pages.
 type PluginRuntimeBootstrapHandler struct {
-	PlatformPool      *db.Pool
-	PluginStore       ThemePluginStore
-	AccessStore       plugin.WorkspaceAccessStore
-	DomainResolver    ThemeDomainResolver
+	recovery     recoveryHolder
+	PlatformPool *db.Pool
+	PluginStore  ThemePluginStore
+	AccessStore  plugin.WorkspaceAccessStore
+
 	PluginHostBaseURL string
 	HTTPClient        *http.Client
 }
@@ -68,17 +65,6 @@ func (h *PluginRuntimeBootstrapHandler) pluginStore() ThemePluginStore {
 	return nil
 }
 
-func (h *PluginRuntimeBootstrapHandler) domainResolver() ThemeDomainResolver {
-	if h != nil && h.DomainResolver != nil {
-		return h.DomainResolver
-	}
-	var pool *db.Pool
-	if h != nil {
-		pool = h.PlatformPool
-	}
-	return &pgThemeDomainResolver{pool: pool}
-}
-
 func (h *PluginRuntimeBootstrapHandler) pluginHostBaseURL() string {
 	if h != nil && strings.TrimSpace(h.PluginHostBaseURL) != "" {
 		return strings.TrimRight(strings.TrimSpace(h.PluginHostBaseURL), "/")
@@ -93,63 +79,15 @@ func (h *PluginRuntimeBootstrapHandler) httpClient() *http.Client {
 	return &http.Client{Timeout: 30 * time.Second}
 }
 
-// GetMailboxRuntime handles GET /api/v1/mailbox/plugins/runtime.
-// It returns the capability providers of enabled, compatible, domain-scoped and
-// org-visible plugins for the active mailbox. Plugin UI is not described here:
-// plugins ship their own frontend and the core only exposes capabilities.
-func (h *PluginRuntimeBootstrapHandler) GetMailboxRuntime(c *gin.Context) {
-	sess, ok := middleware.GetMailboxSession(c)
-	if !ok || sess.TenantID <= 0 || sess.MailboxID <= 0 {
-		authError(c, http.StatusUnauthorized, "MAILBOX_AUTHORIZATION_DENIED")
-		return
-	}
-
-	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
-	domainID, deptIDs, groupIDs, _ := resolveMailboxOrgContextFromResolver(ctx, h.domainResolver(), sess.TenantID, sess.MailboxID, sess.Address)
-
-	capabilities := make(map[string][]string)
-
-	if pStore := h.pluginStore(); pStore != nil {
-		if records, err := pStore.ListPlugins(ctx); err == nil {
-			access := h.accessStore()
-			allowedIDs := make(map[string]bool, len(records))
-			for _, rec := range records {
-				if !rec.Enabled || rec.Status == plugin.StatusDisabledIncompatible {
-					continue
-				}
-				allowed, allowErr := pStore.IsPluginAllowedForDomain(ctx, rec.ID, domainID)
-				if allowErr != nil || !allowed {
-					continue
-				}
-				if access != nil {
-					policy, polErr := access.GetVisibilityPolicy(ctx, rec.ID)
-					if polErr != nil || !plugin.IsPluginVisibleToMailbox(policy, domainID, deptIDs, groupIDs) {
-						continue
-					}
-				}
-				allowedIDs[rec.ID] = true
-			}
-
-			if providers, provErr := pStore.ListCapabilityProviders(ctx, "", domainID); provErr == nil {
-				for _, prov := range providers {
-					if !prov.Enabled || !allowedIDs[prov.PluginID] {
-						continue
-					}
-					capabilities[prov.Capability] = append(capabilities[prov.Capability], prov.PluginID)
-				}
-			}
-		}
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"capabilities": capabilities,
-	})
-}
-
 // ProxyPluginUI handles GET /_plugin-ui/:plugin_id and GET /_plugin-ui/:plugin_id/*path.
 // It checks that the target plugin is enabled and not disabled_incompatible before proxying
 // to <PluginHostBaseURL>/_plugin-ui/:plugin_id/*path and preserving strict UI security headers.
 func (h *PluginRuntimeBootstrapHandler) ProxyPluginUI(c *gin.Context) {
+	global, request := extRecoveryActive(c, h.recovery.get(nil, h.PlatformPool))
+	if global || request {
+		authError(c, http.StatusForbidden, "APP_DISABLED")
+		return
+	}
 	pluginID := strings.TrimSpace(c.Param("plugin_id"))
 	if !pluginSlugPattern.MatchString(pluginID) {
 		authError(c, http.StatusBadRequest, "INVALID_PLUGIN_ID")
@@ -178,8 +116,43 @@ func (h *PluginRuntimeBootstrapHandler) ProxyPluginUI(c *gin.Context) {
 		authError(c, http.StatusServiceUnavailable, "PLUGIN_HOST_UNAVAILABLE")
 		return
 	}
-	if !rec.Enabled || rec.Status == plugin.StatusDisabledIncompatible {
+	if !isPluginRunningAndEnabled(rec) {
 		authError(c, http.StatusForbidden, "PLUGIN_DISABLED")
+		return
+	}
+
+	sess, ok := requireWorkspaceMailboxSession(c)
+	if !ok {
+		return
+	}
+	access := h.accessStore()
+	if access == nil {
+		authError(c, http.StatusServiceUnavailable, "APP_ACCESS_UNAVAILABLE")
+		return
+	}
+	checker, ok := access.(interface {
+		IsEnabled(context.Context, string, string, int64, int64) (bool, error)
+	})
+	if !ok {
+		authError(c, http.StatusServiceUnavailable, "APP_ACCESS_UNAVAILABLE")
+		return
+	}
+	enabled, err := checker.IsEnabled(ctx, plugin.AppPlugin, pluginID, sess.TenantID, sess.MailboxID)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "APP_ACCESS_UNAVAILABLE")
+		return
+	}
+	if !enabled {
+		authError(c, http.StatusForbidden, "APP_DISABLED")
+		return
+	}
+	granted, err := access.HasDelegatedScopes(ctx, sess.TenantID, sess.MailboxID, pluginID, rec.Manifest.DelegatedScopes)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "APP_ACCESS_UNAVAILABLE")
+		return
+	}
+	if !granted || !hasAllApprovedScopes(rec.ApprovedScopes, rec.Manifest.DelegatedScopes) {
+		authError(c, http.StatusForbidden, "PLUGIN_CONSENT_REQUIRED")
 		return
 	}
 
@@ -227,6 +200,7 @@ func (h *PluginRuntimeBootstrapHandler) ProxyPluginUI(c *gin.Context) {
 		}
 	}
 
+	c.Header("Cache-Control", "private, no-store")
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNotModified {
 		c.Header("Content-Security-Policy", buildPluginUICSP(c, pluginID))
 		if isPluginUIStaticSubresource(resp.Header.Get("Content-Type"), subPath) {
@@ -260,6 +234,15 @@ func (h *PluginRuntimeBootstrapHandler) ProxyPluginUI(c *gin.Context) {
 	c.Data(resp.StatusCode, contentType, body)
 }
 
+func hasAllApprovedScopes(approved, required []string) bool {
+	for _, scope := range required {
+		if !slices.Contains(approved, scope) {
+			return false
+		}
+	}
+	return true
+}
+
 func buildPluginUICSP(c *gin.Context, pluginID string) string {
 	if c == nil || c.Request == nil {
 		return defaultPluginUICSP
@@ -278,7 +261,7 @@ func buildPluginUICSP(c *gin.Context, pluginID string) string {
 	}
 	origin := scheme + "://" + host
 	escapedID := url.PathEscape(pluginID)
-	return "default-src 'none'; script-src " + origin + "/_plugin-ui/" + escapedID + "/ " + origin + "/_plugin-sdk/ 'unsafe-inline'; style-src " + origin + "/_plugin-ui/" + escapedID + "/ " + origin + "/_plugin-sdk/ 'unsafe-inline'; img-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; font-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; connect-src 'none'; frame-src 'self' about: data: blob:; child-src 'self' about: data: blob:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+	return "sandbox allow-scripts allow-forms; default-src 'none'; script-src " + origin + "/_plugin-ui/" + escapedID + "/ " + origin + "/_plugin-sdk/ 'unsafe-inline'; style-src " + origin + "/_plugin-ui/" + escapedID + "/ " + origin + "/_plugin-sdk/ 'unsafe-inline'; img-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; font-src " + origin + "/_plugin-ui/" + escapedID + "/ data:; connect-src 'none'; frame-src 'self' about: data: blob:; child-src 'self' about: data: blob:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
 }
 
 func isPluginUIStaticSubresource(respContentType, subPath string) bool {

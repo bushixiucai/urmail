@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/workspace"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
@@ -24,6 +26,9 @@ type WorkspaceAppsHandler struct {
 	PlatformPool   *db.Pool
 	Service        *workspace.Service
 	EventPublisher WorkspaceEventPublisher
+	AppAccess      interface {
+		IsEnabled(context.Context, string, string, int64, int64) (bool, error)
+	}
 }
 
 func (h *WorkspaceAppsHandler) service() *workspace.Service {
@@ -45,34 +50,67 @@ func (h *WorkspaceAppsHandler) RegisterMailboxRoutes(r gin.IRouter) {
 		return
 	}
 
-	// Tasks
-	r.GET("/workspace/tasks", h.ListTasks)
-	r.POST("/workspace/tasks", h.CreateTask)
-	r.PATCH("/workspace/tasks/:id", h.UpdateTask)
-	r.DELETE("/workspace/tasks/:id", h.DeleteTask)
-	r.POST("/workspace/tasks/from-email", h.CreateTaskFromEmail)
+	// Check the same audience for every mutation, read and attachment route.
+	tasks := r.Group("", h.requireBuiltinApp("tasks"))
+	notes := r.Group("", h.requireBuiltinApp("notes"))
+	tasks.GET("/workspace/tasks", h.ListTasks)
+	tasks.POST("/workspace/tasks", h.CreateTask)
+	tasks.PATCH("/workspace/tasks/:id", h.UpdateTask)
+	tasks.DELETE("/workspace/tasks/:id", h.DeleteTask)
+	tasks.POST("/workspace/tasks/from-email", h.CreateTaskFromEmail)
 
 	// Note Spaces
-	r.GET("/workspace/note-spaces", h.ListNoteSpaces)
-	r.POST("/workspace/note-spaces", h.CreateNoteSpace)
-	r.PATCH("/workspace/note-spaces/:id", h.UpdateNoteSpace)
-	r.DELETE("/workspace/note-spaces/:id", h.DeleteNoteSpace)
+	notes.GET("/workspace/note-spaces", h.ListNoteSpaces)
+	notes.POST("/workspace/note-spaces", h.CreateNoteSpace)
+	notes.PATCH("/workspace/note-spaces/:id", h.UpdateNoteSpace)
+	notes.DELETE("/workspace/note-spaces/:id", h.DeleteNoteSpace)
 
 	// Notes
-	r.GET("/workspace/notes", h.ListNotes)
-	r.POST("/workspace/notes", h.CreateNote)
-	r.GET("/workspace/notes/:id", h.GetNote)
-	r.PATCH("/workspace/notes/:id", h.UpdateNote)
-	r.DELETE("/workspace/notes/:id", h.DeleteNote)
+	notes.GET("/workspace/notes", h.ListNotes)
+	notes.POST("/workspace/notes", h.CreateNote)
+	notes.GET("/workspace/notes/:id", h.GetNote)
+	notes.PATCH("/workspace/notes/:id", h.UpdateNote)
+	notes.DELETE("/workspace/notes/:id", h.DeleteNote)
 
 	// Revisions, Comments & Attachments
-	r.GET("/workspace/notes/:id/revisions", h.ListRevisions)
-	r.POST("/workspace/notes/:id/revisions/:revId/restore", h.RestoreRevision)
-	r.GET("/workspace/notes/:id/comments", h.ListComments)
-	r.POST("/workspace/notes/:id/comments", h.AddComment)
-	r.DELETE("/workspace/notes/:id/comments/:commentId", h.DeleteComment)
-	r.POST("/workspace/notes/:id/attachments", h.UploadAttachment)
-	r.GET("/workspace/notes/attachments/:attId", h.GetAttachment)
+	notes.GET("/workspace/notes/:id/revisions", h.ListRevisions)
+	notes.POST("/workspace/notes/:id/revisions/:revId/restore", h.RestoreRevision)
+	notes.GET("/workspace/notes/:id/comments", h.ListComments)
+	notes.POST("/workspace/notes/:id/comments", h.AddComment)
+	notes.DELETE("/workspace/notes/:id/comments/:commentId", h.DeleteComment)
+	notes.POST("/workspace/notes/:id/attachments", h.UploadAttachment)
+	notes.GET("/workspace/notes/attachments/:attId", h.GetAttachment)
+}
+
+func (h *WorkspaceAppsHandler) requireBuiltinApp(id string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		sess, ok := requireWorkspaceMailboxSession(c)
+		if !ok {
+			c.Abort()
+			return
+		}
+		access := h.AppAccess
+		if access == nil && h.PlatformPool != nil {
+			access = plugin.NewPGWorkspaceAccessStore(h.PlatformPool.Pool)
+		}
+		if access == nil {
+			authError(c, http.StatusServiceUnavailable, "APP_ACCESS_UNAVAILABLE")
+			c.Abort()
+			return
+		}
+		allowed, err := access.IsEnabled(c.Request.Context(), plugin.AppBuiltin, id, sess.TenantID, sess.MailboxID)
+		if err != nil {
+			authError(c, http.StatusServiceUnavailable, "APP_ACCESS_UNAVAILABLE")
+			c.Abort()
+			return
+		}
+		if !allowed {
+			authError(c, http.StatusForbidden, "APP_DISABLED")
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
 }
 
 func requireWorkspaceMailboxSession(c *gin.Context) (webmail.Session, bool) {

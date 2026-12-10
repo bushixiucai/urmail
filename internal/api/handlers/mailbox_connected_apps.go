@@ -149,7 +149,6 @@ func (h *MailboxConnectedAppsHandler) ListConnectedApps(c *gin.Context) {
 		cfgMap := extractPluginConfigMap(h.ConfigPepper, configEnc)
 		policy := resolvePluginContentPolicy(manifest, cfgMap)
 		policyByID[id] = policy
-		byID[id] = len(apps)
 		apps = append(apps, connectedAppSummary{
 			PluginID:        id,
 			Name:            manifest.Name,
@@ -164,6 +163,21 @@ func (h *MailboxConnectedAppsHandler) ListConnectedApps(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
+
+	access := plugin.NewPGWorkspaceAccessStore(h.PlatformPool.Pool)
+	visible := make([]connectedAppSummary, 0, len(apps))
+	for _, app := range apps {
+		ok, err := access.IsEnabled(ctx, plugin.AppPlugin, app.PluginID, session.TenantID, session.MailboxID)
+		if err != nil {
+			authError(c, http.StatusServiceUnavailable, "APP_ACCESS_UNAVAILABLE")
+			return
+		}
+		if ok {
+			byID[app.PluginID] = len(visible)
+			visible = append(visible, app)
+		}
+	}
+	apps = visible
 
 	tx, err := h.AppPool.TenantTx(ctx, session.TenantID)
 	if err != nil {
@@ -249,12 +263,12 @@ func (h *MailboxConnectedAppsHandler) CreateBindToken(c *gin.Context) {
 	_ = c.ShouldBindJSON(&req)
 
 	ctx := c.Request.Context()
-	var enabled bool
+	var approved []string
 	var manifestRaw []byte
 	err := h.PlatformPool.Pool.QueryRow(ctx,
-		`SELECT enabled, manifest FROM integration.plugins WHERE id = $1`,
+		`SELECT approved_scopes, manifest FROM integration.plugins WHERE id = $1`,
 		pluginID,
-	).Scan(&enabled, &manifestRaw)
+	).Scan(&approved, &manifestRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		authError(c, http.StatusNotFound, "PLUGIN_NOT_FOUND")
 		return
@@ -263,8 +277,14 @@ func (h *MailboxConnectedAppsHandler) CreateBindToken(c *gin.Context) {
 		authError(c, http.StatusInternalServerError, "DB_ERROR")
 		return
 	}
+	access := plugin.NewPGWorkspaceAccessStore(h.PlatformPool.Pool)
+	enabled, err := access.IsEnabled(ctx, plugin.AppPlugin, pluginID, session.TenantID, session.MailboxID)
+	if err != nil {
+		authError(c, http.StatusServiceUnavailable, "APP_ACCESS_UNAVAILABLE")
+		return
+	}
 	if !enabled {
-		authError(c, http.StatusConflict, "PLUGIN_DISABLED")
+		authError(c, http.StatusForbidden, "APP_DISABLED")
 		return
 	}
 
@@ -280,11 +300,17 @@ func (h *MailboxConnectedAppsHandler) CreateBindToken(c *gin.Context) {
 
 	allowed := make(map[string]struct{}, len(manifest.DelegatedScopes))
 	for _, s := range manifest.DelegatedScopes {
-		allowed[s] = struct{}{}
+		if slices.Contains(approved, s) {
+			allowed[s] = struct{}{}
+		}
 	}
 	granted := make([]string, 0, len(manifest.DelegatedScopes))
 	if len(req.DelegatedScopes) == 0 {
-		granted = append(granted, manifest.DelegatedScopes...)
+		for _, scope := range manifest.DelegatedScopes {
+			if _, ok := allowed[scope]; ok {
+				granted = append(granted, scope)
+			}
+		}
 	} else {
 		seen := make(map[string]struct{}, len(req.DelegatedScopes))
 		for _, s := range req.DelegatedScopes {

@@ -13,7 +13,7 @@
 //   - a name passed through `--allow`   -> fine (explicit, reviewed exception)
 //
 // Scopes: variables are either available in the `workspace` document (core UI,
-// ESM plugins, themes) or in `plugin-page` documents (iframe pages that load the
+// theme stylesheets) or in `plugin-page` documents (iframe pages that load the
 // plugin SDK base stylesheet), or both. Files under `plugins/<id>/ui/` are
 // treated as plugin pages, everything else as the workspace; `--context` forces
 // one for all scanned paths.
@@ -32,7 +32,7 @@
 //   -h, --help         show this help
 //
 // Default scan dirs (relative to the repository root, i.e. the parent of web/):
-//   ../plugins/*/ui  ../plugins/*/frontend  ../plugins/*/web/src
+//   ../plugins/*/ui
 //   ../themes/*/assets
 //
 // Exit codes: 0 = clean, 1 = violations found, 2 = usage / IO error.
@@ -281,7 +281,7 @@ export function defaultTargets(repoRoot = REPO_ROOT) {
     }
   };
   for (const plugin of children(pluginsDir)) {
-    for (const rel of ["ui", "frontend", path.join("web", "src")]) {
+    for (const rel of ["ui"]) {
       const dir = path.join(plugin, rel);
       if (fs.existsSync(dir)) targets.push(dir);
     }

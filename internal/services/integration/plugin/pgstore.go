@@ -75,9 +75,9 @@ const pluginSelectColumns = `id,
 		        COALESCE(auto_update, false),
 		        COALESCE(NULLIF(install_source, ''), 'unknown'),
 		        safe_mode_ack_at,
-		        COALESCE(esm_authorized, false),
-		        COALESCE(esm_authorized_publisher, ''),
-		        COALESCE(esm_render_mode, 'iframe'),
+
+
+
 		        installed_at,
 		        COALESCE(updated_at, installed_at),
 		        CASE WHEN COALESCE(active_version, '') <> '' AND COALESCE(version, '') <> active_version
@@ -135,9 +135,7 @@ func scanPluginRecord(row rowScanner) (PluginRecord, error) {
 		&rec.AutoUpdate,
 		&rec.InstallSource,
 		&rec.SafeModeAckAt,
-		&rec.ESMAuthorized,
-		&rec.ESMAuthorizedPublisher,
-		&rec.ESMRenderMode,
+
 		&rec.InstalledAt,
 		&rec.UpdatedAt,
 		&rec.StagedVersion,
@@ -292,13 +290,6 @@ func parseContractVersion(id string) int {
 		}
 	}
 	return 1
-}
-
-func computePluginESMRenderMode(manifest Manifest) string {
-	if manifest.Frontend != nil && strings.TrimSpace(manifest.Frontend.Entry) != "" && manifest.Frontend.RenderMode != "sandboxed_iframe" {
-		return "esm"
-	}
-	return "iframe"
 }
 
 // UpsertPlugin inserts or updates a plugin record and replaces its declared hooks and UI slots.
@@ -838,7 +829,7 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 	if installSource == "" {
 		installSource = "unknown"
 	}
-	esmRenderMode := computePluginESMRenderMode(pkg.Manifest)
+
 	if pkg.StagedOnly {
 		if _, err := tx.Exec(ctx,
 			`UPDATE integration.plugins
@@ -865,8 +856,8 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 		}
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO integration.plugins
-			 (id, version, active_version, image_digest, manifest, publisher, approved_by_operator, enabled, status, auto_update, install_source, esm_authorized, esm_authorized_publisher, esm_render_mode, installed_at, updated_at)
-			 VALUES ($1, $2, $2, $3, $4, $5, false, false, 'stopped', $6, $7, false, '', $8, $9, $9)
+			 (id, version, active_version, image_digest, manifest, publisher, approved_by_operator, enabled, status, auto_update, install_source, installed_at, updated_at)
+			 VALUES ($1, $2, $2, $3, $4, $5, false, false, 'stopped', $6, $7, $8, $8)
 			 ON CONFLICT (id) DO UPDATE SET
 			   version = EXCLUDED.version,
 			   active_version = EXCLUDED.active_version,
@@ -874,37 +865,8 @@ func (s *PGStore) SavePackage(ctx context.Context, pkg PackageRecord) (PackageRe
 			   manifest = EXCLUDED.manifest,
 			   publisher = EXCLUDED.publisher,
 			   install_source = EXCLUDED.install_source,
-			   esm_authorized = CASE
-			     WHEN integration.plugins.esm_authorized = true
-			      AND integration.plugins.esm_authorized_publisher = EXCLUDED.publisher
-			      AND NOT (COALESCE(integration.plugins.esm_render_mode, 'iframe') = 'iframe' AND EXCLUDED.esm_render_mode = 'esm')
-			     THEN true
-			     ELSE false
-			   END,
-			   esm_authorized_publisher = CASE
-			     WHEN integration.plugins.esm_authorized = true
-			      AND integration.plugins.esm_authorized_publisher = EXCLUDED.publisher
-			      AND NOT (COALESCE(integration.plugins.esm_render_mode, 'iframe') = 'iframe' AND EXCLUDED.esm_render_mode = 'esm')
-			     THEN integration.plugins.esm_authorized_publisher
-			     ELSE ''
-			   END,
-			   esm_authorized_at = CASE
-			     WHEN integration.plugins.esm_authorized = true
-			      AND integration.plugins.esm_authorized_publisher = EXCLUDED.publisher
-			      AND NOT (COALESCE(integration.plugins.esm_render_mode, 'iframe') = 'iframe' AND EXCLUDED.esm_render_mode = 'esm')
-			     THEN integration.plugins.esm_authorized_at
-			     ELSE NULL
-			   END,
-			   esm_authorized_by = CASE
-			     WHEN integration.plugins.esm_authorized = true
-			      AND integration.plugins.esm_authorized_publisher = EXCLUDED.publisher
-			      AND NOT (COALESCE(integration.plugins.esm_render_mode, 'iframe') = 'iframe' AND EXCLUDED.esm_render_mode = 'esm')
-			     THEN integration.plugins.esm_authorized_by
-			     ELSE NULL
-			   END,
-			   esm_render_mode = EXCLUDED.esm_render_mode,
 			   updated_at = EXCLUDED.updated_at`,
-			pkg.PluginID, pkg.Version, pkg.Digest, manifestBytes, pkg.Publisher, autoUpdateDefault, installSource, esmRenderMode, installedAt,
+			pkg.PluginID, pkg.Version, pkg.Digest, manifestBytes, pkg.Publisher, autoUpdateDefault, installSource, installedAt,
 		); err != nil {
 			return PackageRecord{}, err
 		}
@@ -1115,7 +1077,7 @@ func (s *PGStore) RollbackPlugin(ctx context.Context, pluginID, targetVersion st
 	}
 	rec.Manifest = manifest
 
-	if err := syncEventSubscriptionsTx(ctx, tx, pluginID, manifest.Events, rec.Enabled); err != nil {
+	if err := syncEventSubscriptionsTx(ctx, tx, pluginID, manifest.DeclaredEvents(), rec.Enabled); err != nil {
 		return PluginRecord{}, err
 	}
 	if err := syncPluginHooksTx(ctx, tx, pluginID, effectiveApprovedHooks(manifest.Hooks, rec.ApprovedHooks), rec.Enabled); err != nil {
@@ -1248,7 +1210,7 @@ func (s *PGStore) SetPluginEnabledWithApprovals(ctx context.Context, pluginID st
 		}
 	}
 
-	if err := syncEventSubscriptionsTx(ctx, tx, pluginID, rec.Manifest.Events, enabled); err != nil {
+	if err := syncEventSubscriptionsTx(ctx, tx, pluginID, rec.Manifest.DeclaredEvents(), enabled); err != nil {
 		return PluginRecord{}, err
 	}
 	if err := syncPluginHooksTx(ctx, tx, pluginID, effectiveApprovedHooks(rec.Manifest.Hooks, rec.ApprovedHooks), enabled); err != nil {
@@ -2101,6 +2063,25 @@ func (s *PGStore) SetPluginCompatState(ctx context.Context, pluginID string, sta
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	if state.ActivateStagedVersion != "" {
+		tag, err := tx.Exec(ctx, `UPDATE integration.plugins p
+			SET active_version = pkg.version, image_digest = pkg.digest, manifest = pkg.manifest
+			FROM integration.plugin_packages pkg
+			WHERE p.id = $1 AND p.version = $2 AND p.active_version = $3
+			      AND p.status = 'pending_reapproval'
+			      AND pkg.plugin_id = p.id AND pkg.version = p.version
+			      AND pkg.publisher = p.publisher
+			      AND NOT EXISTS (SELECT 1 FROM integration.plugin_trusted_publishers trust
+			                     WHERE trust.publisher = p.publisher AND trust.revoked_at IS NOT NULL)`,
+			pluginID, state.ActivateStagedVersion, state.ExpectedActiveVersion)
+		if err != nil {
+			return PluginRecord{}, err
+		}
+		if tag.RowsAffected() != 1 {
+			return PluginRecord{}, fmt.Errorf("%w: the staged package changed", ErrPluginNotApproved)
+		}
+	}
+
 	var rec PluginRecord
 	if state.UpdateApprovedPermissions {
 		scopes := state.ApprovedScopes
@@ -2176,7 +2157,7 @@ func (s *PGStore) SetPluginCompatState(ctx context.Context, pluginID string, sta
 	}
 
 	if state.SyncSubscriptionsAndHooks {
-		if err := syncEventSubscriptionsTx(ctx, tx, pluginID, rec.Manifest.Events, state.Enabled); err != nil {
+		if err := syncEventSubscriptionsTx(ctx, tx, pluginID, rec.Manifest.DeclaredEvents(), state.Enabled); err != nil {
 			return PluginRecord{}, err
 		}
 		if err := syncPluginHooksTx(ctx, tx, pluginID, effectiveApprovedHooks(rec.Manifest.Hooks, rec.ApprovedHooks), state.Enabled); err != nil {
@@ -2224,7 +2205,7 @@ func (s *PGStore) SyncPluginHooksAndCapabilities(ctx context.Context, pluginID s
 		}
 	}
 
-	if err := syncEventSubscriptionsTx(ctx, tx, pluginID, manifest.Events, enabled); err != nil {
+	if err := syncEventSubscriptionsTx(ctx, tx, pluginID, manifest.DeclaredEvents(), enabled); err != nil {
 		return err
 	}
 	if err := syncPluginHooksTx(ctx, tx, pluginID, effectiveApprovedHooks(manifest.Hooks, approvedHooks), enabled); err != nil {

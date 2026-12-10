@@ -46,15 +46,16 @@ var structuralAppearanceKeys = map[string]bool{
 }
 
 var allowedAppearancePrefKeys = map[string]bool{
-	"theme_id":         true,
-	"theme_mode":       true,
-	"density":          true,
-	"split_mode":       true,
-	"mail_paper_light": true,
-	"sidebar_mode":     true,
-	"pinned_apps":      true,
-	"hidden_core_apps": true,
-	"home_widgets":     true,
+	"theme_id":             true,
+	"supplement_theme_ids": true,
+	"theme_mode":           true,
+	"density":              true,
+	"split_mode":           true,
+	"mail_paper_light":     true,
+	"sidebar_mode":         true,
+	"pinned_apps":          true,
+	"hidden_core_apps":     true,
+	"home_widgets":         true,
 }
 
 // WorkspaceHomeWidgetPref configures a single workspace home widget for a mailbox.
@@ -228,19 +229,37 @@ func (h *MailboxAppearancePrefsHandler) savePreferences(c *gin.Context, mergeExi
 
 	_, ucEnabled, ucThemeIDs := resolveAppearanceConfig(ctx, aStore, domainID)
 
+	_, updatingBase := rawBody["theme_id"]
+	usePreferredBase := false
 	if prefs.ThemeID != "" {
 		if !ucEnabled || !slices.Contains(normalizeThemeIDList(ucThemeIDs), prefs.ThemeID) {
-			authError(c, http.StatusForbidden, "APPEARANCE_USER_CHOICE_FORBIDDEN")
-			return
+			if updatingBase {
+				authError(c, http.StatusForbidden, "APPEARANCE_USER_CHOICE_FORBIDDEN")
+				return
+			}
+		} else {
+			rec, valid := resolveCompatibleThemeRecord(ctx, tSvc, prefs.ThemeID)
+			usePreferredBase = valid && rec.Manifest.Class != theme.ThemeClassSupplement
 		}
-		_, valid := resolveCompatibleThemeRecord(ctx, tSvc, prefs.ThemeID)
-		if !valid {
+		if updatingBase && !usePreferredBase {
 			authError(c, http.StatusForbidden, "APPEARANCE_USER_CHOICE_FORBIDDEN")
 			return
 		}
 	}
+	if _, updating := rawBody["supplement_theme_ids"]; updating {
+		allowed := resolveAllowedThemeSupplements(ctx, tSvc, ucThemeIDs)
+		for _, id := range prefs.SupplementThemeIDs {
+			if !slices.ContainsFunc(allowed, func(item UserChoiceThemeItem) bool { return item.ID == id }) {
+				authError(c, http.StatusForbidden, "APPEARANCE_USER_CHOICE_FORBIDDEN")
+				return
+			}
+		}
+	}
 
-	effectiveThemeID := prefs.ThemeID
+	effectiveThemeID := ""
+	if usePreferredBase {
+		effectiveThemeID = prefs.ThemeID
+	}
 	if effectiveThemeID == "" {
 		if tSvc != nil {
 			if resolved, err := tSvc.ResolveThemeForDomain(ctx, domainID, false); err == nil && resolved.ID != "" {
@@ -310,6 +329,22 @@ func (h *MailboxAppearancePrefsHandler) saveAppearancePrefs(
 
 func parseMailboxAppearancePrefs(rawBody map[string]json.RawMessage, base MailboxAppearancePrefs, clearOnNull bool) (MailboxAppearancePrefs, bool) {
 	prefs := base
+	if raw, exists := rawBody["supplement_theme_ids"]; exists {
+		var ids []string
+		if json.Unmarshal(raw, &ids) != nil || len(ids) > 16 {
+			return MailboxAppearancePrefs{}, false
+		}
+		prefs.SupplementThemeIDs = make([]string, 0, len(ids))
+		for _, id := range ids {
+			id = theme.NormalizeThemeID(id)
+			if id == "" || len(id) > 64 {
+				return MailboxAppearancePrefs{}, false
+			}
+			if !slices.Contains(prefs.SupplementThemeIDs, id) {
+				prefs.SupplementThemeIDs = append(prefs.SupplementThemeIDs, id)
+			}
+		}
+	}
 	if raw, ok := rawBody["theme_id"]; ok {
 		if isNullJSON(raw) {
 			if clearOnNull {
@@ -504,26 +539,6 @@ func parseMailboxAppearancePrefs(rawBody map[string]json.RawMessage, base Mailbo
 func isNullJSON(raw json.RawMessage) bool {
 	trimmed := bytes.TrimSpace(raw)
 	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
-}
-
-func extractAppearancePrefs(raw json.RawMessage) theme.UserAppearancePrefs {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		return theme.UserAppearancePrefs{}
-	}
-	var obj map[string]json.RawMessage
-	if json.Unmarshal(trimmed, &obj) != nil || obj == nil {
-		return theme.UserAppearancePrefs{}
-	}
-	appRaw, ok := obj[mailboxAppearancePrefsKey]
-	if !ok || isNullJSON(appRaw) {
-		return theme.UserAppearancePrefs{}
-	}
-	var prefs theme.UserAppearancePrefs
-	if json.Unmarshal(appRaw, &prefs) != nil {
-		return theme.UserAppearancePrefs{}
-	}
-	return prefs
 }
 
 func extractMailboxAppearancePrefs(raw json.RawMessage) MailboxAppearancePrefs {

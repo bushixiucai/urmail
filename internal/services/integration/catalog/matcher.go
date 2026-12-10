@@ -100,17 +100,19 @@ func IsReleaseCompatible(kind string, rel ReleaseEntry, core contracts.CoreContr
 
 	if kind == KindTheme {
 		in := contracts.ThemeCompatInput{
-			CoreSDK:       compat.CoreSDK,
-			WebmailAPI:    compat.WebmailAPI,
-			ThemeSDK:      compat.ThemeSDK,
-			UrmailVersion: compat.UrmailVersion,
-			TestedUpTo:    compat.TestedUpTo,
-			UIContract:    compat.UIContract,
+			ManifestSchema: rel.ManifestSchema,
+			CoreSDK:        compat.CoreSDK,
+			WebmailAPI:     compat.WebmailAPI,
+			ThemeSDK:       compat.ThemeSDK,
+			UrmailVersion:  compat.UrmailVersion,
+			TestedUpTo:     compat.TestedUpTo,
+			UIContract:     compat.UIContract,
 		}
 		return contracts.EvaluateTheme(core, in).Compatible
 	}
 
 	in := contracts.PluginCompatInput{
+		ManifestSchema:   rel.ManifestSchema,
 		HostABI:          compat.HostABI,
 		HostAPI:          compat.HostAPI,
 		CoreSDK:          compat.CoreSDK,
@@ -119,6 +121,7 @@ func IsReleaseCompatible(kind string, rel ReleaseEntry, core contracts.CoreContr
 		UIContract:       compat.UIContract,
 		Hooks:            slices.Clone(rel.Hooks),
 		BackendHooks:     slices.Clone(rel.BackendHooks),
+		Events:           rel.declaredEvents(),
 		HostCapabilities: slices.Clone(rel.HostCapabilities),
 	}
 	return contracts.EvaluatePlugin(core, in).Compatible

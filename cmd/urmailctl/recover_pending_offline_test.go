@@ -12,7 +12,7 @@ func TestRecoverPendingCommandIsRoutedAndRejectsUnexpectedArgs(t *testing.T) {
 		t.Fatal("recover-pending accepted unexpected arguments")
 	}
 	message := err.Error()
-	if !strings.Contains(message, "recover-pending requires root") && !strings.Contains(message, "usage: recover-pending") {
+	if !strings.Contains(message, "recover-pending requires root") && !strings.Contains(message, "usage: urmailctl recover-pending") {
 		t.Fatalf("command was not routed to recover-pending handler: %v", err)
 	}
 }

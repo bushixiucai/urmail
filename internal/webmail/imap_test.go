@@ -323,3 +323,31 @@ func TestMemoryVault(t *testing.T) {
 		t.Fatal("expected delete")
 	}
 }
+
+func TestInboundArrivalCursorSelectsOldestNewUIDs(t *testing.T) {
+	for _, uids := range [][]uint32{{25, 21, 27, 23}, {}} {
+		addr, cmds := startPreviewServer(t, uids, nil, 0)
+		dialer := NetDialer{Addr: addr, Timeout: time.Second}
+		client, err := dialer.Dial(t.Context(), "member@example.test", "password")
+		if err != nil {
+			t.Fatal(err)
+		}
+		last := uint32(20)
+		res, err := client.ListMessages(t.Context(), "INBOX", ListOpts{Limit: 2, ArrivalsAfterUID: &last})
+		_ = client.Close()
+		if err != nil || res.UIDValidity != 7 {
+			t.Fatalf("arrival listing: %#v %v", res, err)
+		}
+		wire := strings.Join(drainCommands(cmds, 100*time.Millisecond), "\n")
+		if !strings.Contains(wire, "UID SEARCH UNDELETED UID 21:4294967295") {
+			t.Fatalf("IMAP range: %s", wire)
+		}
+		if len(uids) == 0 {
+			if strings.Contains(wire, "UID FETCH") {
+				t.Fatalf("empty search fetched UIDs: %s", wire)
+			}
+		} else if len(res.Messages) != 2 || res.Messages[0].UID != 21 || res.Messages[1].UID != 23 {
+			t.Fatalf("arrival UIDs: %#v", res.Messages)
+		}
+	}
+}

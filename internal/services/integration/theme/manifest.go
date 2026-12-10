@@ -1,5 +1,5 @@
-// Package theme implements the urMail Theme Manifest v2 parser (the only supported schema),
-// .urtheme package verification, compatibility evaluation, and theme lifecycle service.
+// Package theme implements urMail theme parsing, package verification,
+// compatibility evaluation, and lifecycle management.
 package theme
 
 import (
@@ -16,9 +16,19 @@ import (
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 )
 
-// SupportedSchemaVersion is the only theme manifest schema_version accepted by
-// ParseThemeManifest. Schema version 1 was removed (decision D-10).
+// SupportedSchemaVersion is the legacy schema read for upgrade and rollback.
 const SupportedSchemaVersion = 2
+
+// App platform theme schema and package classes.
+const (
+	AppPlatformSchemaVersion = contracts.AppPlatformThemeManifestVersion
+	ThemeClassBase           = "base"
+	ThemeClassSupplement     = "supplement"
+)
+
+func supportsThemeSchema(version int) bool {
+	return version == SupportedSchemaVersion || version == AppPlatformSchemaVersion
+}
 
 // Built-in theme ID, assignment scopes, and runtime status constants.
 const (
@@ -93,9 +103,10 @@ type ThemeTokenBinding struct { //nolint:revive // public API type name specifie
 	Unit   string `json:"unit,omitempty"`
 }
 
-// ThemeManifest describes a urMail Theme Manifest v2 payload.
+// ThemeManifest describes a signed urMail theme.
 type ThemeManifest struct { //nolint:revive // public API type name specified by theme contract
 	SchemaVersion   int                          `json:"schema_version"`
+	Class           string                       `json:"class,omitempty"`
 	Kind            string                       `json:"kind"`
 	ID              string                       `json:"id"`
 	Name            string                       `json:"name,omitempty"`
@@ -190,15 +201,14 @@ func checkSchemaVersion(raw []byte) error {
 	case probe.SchemaVersion == nil:
 		return fmt.Errorf("%w: schema_version is required and must be %d (Theme Manifest v1 is no longer supported); upgrade the theme to Theme Manifest v2 (compatibility.core_sdk, regions, frontend.entry; see sdk/DEVELOPER_GUIDE.md)",
 			ErrInvalidManifest, SupportedSchemaVersion)
-	case *probe.SchemaVersion != SupportedSchemaVersion:
-		return fmt.Errorf("%w: schema_version %d is no longer supported, only %d is accepted; upgrade the theme to Theme Manifest v2 (compatibility.core_sdk, regions, frontend.entry; see sdk/DEVELOPER_GUIDE.md)",
-			ErrInvalidManifest, *probe.SchemaVersion, SupportedSchemaVersion)
+	case !supportsThemeSchema(*probe.SchemaVersion):
+		return fmt.Errorf("%w: schema_version %d is unsupported; upgrade the theme to schema_version %d or %d",
+			ErrInvalidManifest, *probe.SchemaVersion, SupportedSchemaVersion, AppPlatformSchemaVersion)
 	}
 	return nil
 }
 
-// ParseThemeManifest decodes and strictly validates a Theme Manifest v2 manifest.json
-// payload. Only schema_version 2 is accepted; unknown fields are rejected.
+// ParseThemeManifest decodes and strictly validates a theme manifest.json payload.
 func ParseThemeManifest(raw []byte) (ThemeManifest, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return ThemeManifest{}, fmt.Errorf("%w: empty manifest", ErrInvalidManifest)
@@ -225,6 +235,20 @@ func ParseThemeManifest(raw []byte) (ThemeManifest, error) {
 		return ThemeManifest{}, fmt.Errorf("%w: trailing JSON data", ErrInvalidManifest)
 	}
 	m := ThemeManifest(rawDec.themeManifestFields)
+	if m.SchemaVersion == AppPlatformSchemaVersion {
+		if err := checkRemovedKeys(raw, map[string]string{
+			"frontend":        "v3 themes use tokens and scoped CSS",
+			"regions":         "workspace layout is rendered by the core",
+			"csp_connect_src": "v3 themes use package assets",
+		}, "theme manifest v3"); err != nil {
+			return ThemeManifest{}, err
+		}
+		if m.Class != ThemeClassBase && m.Class != ThemeClassSupplement {
+			return ThemeManifest{}, fmt.Errorf("%w: v3 class must be base or supplement", ErrInvalidManifest)
+		}
+	} else if m.Class != "" {
+		return ThemeManifest{}, fmt.Errorf("%w: class requires schema_version 3", ErrInvalidManifest)
+	}
 
 	cfg, err := decodeThemeI18n(rawDec.RawI18n)
 	if err != nil {
@@ -442,12 +466,13 @@ func (m ThemeManifest) EffectiveCompatibility() contracts.ThemeCompatInput {
 		urmailVer = "*"
 	}
 	return contracts.ThemeCompatInput{
-		WebmailAPI:    webmailAPI,
-		ThemeSDK:      themeSDK,
-		CoreSDK:       coreSDK,
-		UrmailVersion: urmailVer,
-		TestedUpTo:    testedUpTo,
-		UIContract:    uiContract,
+		ManifestSchema: m.SchemaVersion,
+		WebmailAPI:     webmailAPI,
+		ThemeSDK:       themeSDK,
+		CoreSDK:        coreSDK,
+		UrmailVersion:  urmailVer,
+		TestedUpTo:     testedUpTo,
+		UIContract:     uiContract,
 	}
 }
 

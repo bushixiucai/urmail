@@ -1,15 +1,7 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
-import { useHookRegistry } from "@urmail/hooks";
-import { isNodeList } from "@/lib/hook-validators";
-import { NotesAppDataProvider, resolveTemplate } from "@urmail/sdk";
-import { ExtensionNodeList, Region } from "@urmail/ui";
+import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
+import { useBuiltinAccess } from "../builtin-access";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { NotesAppDataProvider } from "@urmail/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -89,8 +81,8 @@ type EditorMode = "split" | "edit" | "preview";
 type SidePanel = "none" | "revisions" | "comments";
 
 function NotesPageDefault() {
+  const builtinAccess = useBuiltinAccess();
   const { t } = useTranslation();
-  const hooks = useHookRegistry();
   const { toast } = useToast();
   const formatApiError = useApiErrorMessage();
   const toastRef = useRef(toast);
@@ -224,7 +216,7 @@ function NotesPageDefault() {
   const tasksQuery = useQuery({
     queryKey: workspaceKeys.tasks(mailboxScope),
     queryFn: () => listTasks(),
-    enabled: showLinkTaskInput,
+    enabled: builtinAccess.tasks && showLinkTaskInput,
   });
 
   const filteredAvailableTasks = useMemo(() => {
@@ -1017,15 +1009,9 @@ function NotesPageDefault() {
                     {t("workspace.notes.action.upload_image")}
                   </Button>
 
-                  <Region
-                    name="workspace.notes.editor.toolbar"
-                    layout="horizontal"
-                    context={{
-                      note: selectedNote,
-                      note_id: selectedNote.id,
-                      space_id: selectedNote.space_id,
-                      title: selectedNote.title,
-                    }}
+                  <WorkspaceUIActions
+                    point="notes.editor.toolbar"
+                    context={{ note_id: selectedNote.id }}
                   />
 
                   <Button
@@ -1093,36 +1079,37 @@ function NotesPageDefault() {
                 data-testid="note-links-bar"
                 className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/20 px-4 py-2 text-xs"
               >
-                {draftTaskIds.map((taskId) => (
-                  <Badge
-                    key={`task-${taskId}`}
-                    variant="secondary"
-                    data-testid={`note-linked-task-${taskId}`}
-                    className="gap-1"
-                  >
-                    <Link
-                      to={`/workspace/tasks?task=${taskId}`}
-                      className="inline-flex items-center gap-1 hover:underline"
+                {builtinAccess.tasks &&
+                  draftTaskIds.map((taskId) => (
+                    <Badge
+                      key={`task-${taskId}`}
+                      variant="secondary"
+                      data-testid={`note-linked-task-${taskId}`}
+                      className="gap-1"
                     >
-                      <CheckSquare className="h-3 w-3" />
-                      <span>
-                        {t("workspace.notes.linked_task_prefix")}#{taskId}
-                      </span>
-                    </Link>
-                    <button
-                      type="button"
-                      aria-label={t("action.remove")}
-                      onClick={() =>
-                        setDraftTaskIds((prev) =>
-                          prev.filter((id) => id !== taskId),
-                        )
-                      }
-                      className="ml-0.5 hover:text-destructive"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </Badge>
-                ))}
+                      <Link
+                        to={`/workspace/tasks?task=${taskId}`}
+                        className="inline-flex items-center gap-1 hover:underline"
+                      >
+                        <CheckSquare className="h-3 w-3" />
+                        <span>
+                          {t("workspace.notes.linked_task_prefix")}#{taskId}
+                        </span>
+                      </Link>
+                      <button
+                        type="button"
+                        aria-label={t("action.remove")}
+                        onClick={() =>
+                          setDraftTaskIds((prev) =>
+                            prev.filter((id) => id !== taskId),
+                          )
+                        }
+                        className="ml-0.5 hover:text-destructive"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </Badge>
+                  ))}
 
                 {draftMessageRefs.map((ref, idx) => (
                   <Badge
@@ -1160,77 +1147,78 @@ function NotesPageDefault() {
                   </Badge>
                 ))}
 
-                {showLinkTaskInput ? (
-                  <div className="relative inline-flex items-center gap-1">
-                    <Input
-                      data-testid="note-link-task-input"
-                      value={linkTaskInput}
-                      onChange={(e) => setLinkTaskInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          handleAddLinkedTask();
-                        } else if (e.key === "Escape") {
-                          setShowLinkTaskInput(false);
-                        }
-                      }}
-                      placeholder={t("workspace.notes.link_task_placeholder")}
-                      className="h-6 w-40 text-xs"
-                    />
+                {builtinAccess.tasks &&
+                  (showLinkTaskInput ? (
+                    <div className="relative inline-flex items-center gap-1">
+                      <Input
+                        data-testid="note-link-task-input"
+                        value={linkTaskInput}
+                        onChange={(e) => setLinkTaskInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            handleAddLinkedTask();
+                          } else if (e.key === "Escape") {
+                            setShowLinkTaskInput(false);
+                          }
+                        }}
+                        placeholder={t("workspace.notes.link_task_placeholder")}
+                        className="h-6 w-40 text-xs"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => handleAddLinkedTask()}
+                        className="h-6 px-2 text-[11px]"
+                      >
+                        {t("action.add")}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        aria-label={t("action.cancel")}
+                        onClick={() => setShowLinkTaskInput(false)}
+                        className="h-6 w-6"
+                      >
+                        <X className="h-3 w-3" />
+                      </Button>
+                      {filteredAvailableTasks.length > 0 && (
+                        <div
+                          data-testid="note-link-task-dropdown"
+                          className="absolute left-0 top-7 z-30 max-h-48 w-64 overflow-auto rounded-md border border-border bg-popover p-1 shadow-md"
+                        >
+                          {filteredAvailableTasks.map((task) => (
+                            <button
+                              key={task.id}
+                              type="button"
+                              data-testid={`note-link-task-option-${task.id}`}
+                              onClick={() => handleAddLinkedTask(task.id)}
+                              className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-accent"
+                            >
+                              <span className="shrink-0 font-mono text-muted-foreground">
+                                #{task.id}
+                              </span>
+                              <span className="truncate">{task.title}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
                     <Button
                       type="button"
                       size="sm"
-                      variant="secondary"
-                      onClick={() => handleAddLinkedTask()}
-                      className="h-6 px-2 text-[11px]"
-                    >
-                      {t("action.add")}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="icon"
                       variant="ghost"
-                      aria-label={t("action.cancel")}
-                      onClick={() => setShowLinkTaskInput(false)}
-                      className="h-6 w-6"
+                      data-testid="note-add-task-link-btn"
+                      onClick={() => setShowLinkTaskInput(true)}
+                      className="h-6 gap-1 px-2 text-[11px] text-muted-foreground"
                     >
-                      <X className="h-3 w-3" />
+                      <CheckSquare className="h-3 w-3" />
+                      {t("workspace.notes.action.link_task")}
                     </Button>
-                    {filteredAvailableTasks.length > 0 && (
-                      <div
-                        data-testid="note-link-task-dropdown"
-                        className="absolute left-0 top-7 z-30 max-h-48 w-64 overflow-auto rounded-md border border-border bg-popover p-1 shadow-md"
-                      >
-                        {filteredAvailableTasks.map((task) => (
-                          <button
-                            key={task.id}
-                            type="button"
-                            data-testid={`note-link-task-option-${task.id}`}
-                            onClick={() => handleAddLinkedTask(task.id)}
-                            className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-accent"
-                          >
-                            <span className="shrink-0 font-mono text-muted-foreground">
-                              #{task.id}
-                            </span>
-                            <span className="truncate">{task.title}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    data-testid="note-add-task-link-btn"
-                    onClick={() => setShowLinkTaskInput(true)}
-                    className="h-6 gap-1 px-2 text-[11px] text-muted-foreground"
-                  >
-                    <CheckSquare className="h-3 w-3" />
-                    {t("workspace.notes.action.link_task")}
-                  </Button>
-                )}
+                  ))}
 
                 {showLinkEmailInput ? (
                   <div className="inline-flex items-center gap-1">
@@ -1295,30 +1283,6 @@ function NotesPageDefault() {
                     />
                   </div>
                 )}
-                <ExtensionNodeList
-                  namespace="filter:notes.editor.extensions"
-                  resetKey={selectedNote.id}
-                  nodes={hooks.applyFiltersChecked<ReactNode[]>(
-                    "notes.editor.extensions",
-                    [],
-                    isNodeList,
-                    {
-                      note: selectedNote,
-                      title: draftTitle,
-                      content: draftContent,
-                    },
-                  )}
-                />
-                <Region
-                  name="workspace.notes.editor.sidebar"
-                  layout="vertical"
-                  context={{
-                    note: selectedNote,
-                    note_id: selectedNote.id,
-                    space_id: selectedNote.space_id,
-                    sidePanel,
-                  }}
-                />
               </div>
             </>
           )}
@@ -1663,7 +1627,7 @@ function NotesPageDefault() {
 }
 
 export function NotesPage() {
-  const Template = resolveTemplate("workspace.notes", NotesPageDefault);
+  const Template = NotesPageDefault;
   return <Template />;
 }
 

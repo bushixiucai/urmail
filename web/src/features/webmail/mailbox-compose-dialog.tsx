@@ -1,3 +1,5 @@
+import { MailboxAIPanel, plainToHTML } from "./mailbox-ai-panel";
+import { decodeFolderName } from "@/features/webmail-next/lib/folder-names";
 import { formatH23DateTime } from "@/lib/format-h23";
 import {
   FormEvent,
@@ -184,6 +186,14 @@ export function draftFromMessage(
       quoteText: quoted,
       html: quotedHtml,
       inReplyTo: msg.message_id,
+      aiSource:
+        msg.folder_enc && msg.uid && msg.uid_validity
+          ? {
+              folder_enc: msg.folder_enc,
+              uid: msg.uid,
+              uid_validity: msg.uid_validity,
+            }
+          : undefined,
       replyRecipients: [
         ...(msg.to ?? []),
         ...(msg.cc ?? []),
@@ -255,14 +265,6 @@ export function chooseMailboxIdentity(
     if (match) return match.toLowerCase();
   }
   return fallback;
-}
-
-function plainToHTML(value: string) {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/\n/g, "<br>");
 }
 
 /** Remove known quoted/signature text while retaining surrounding formatting. */
@@ -1861,6 +1863,28 @@ function MailboxComposeEditor({
                 }}
               />
 
+              <MailboxAIPanel
+                draft={text}
+                locked={fieldsLocked}
+                message={
+                  draft.aiSource
+                    ? {
+                        folder: decodeFolderName(draft.aiSource.folder_enc),
+                        uid: draft.aiSource.uid,
+                        uid_validity: draft.aiSource.uid_validity,
+                      }
+                    : undefined
+                }
+                onAdopt={(value, proposedSubject) => {
+                  bodyRevision.current++;
+                  setText(value);
+                  setHtml(plainToHTML(value));
+                  editorInstanceRef.current?.commands.setContent(
+                    plainToHTML(value),
+                  );
+                  if (proposedSubject) setSubject(proposedSubject);
+                }}
+              />
               {/* Accessible compose-html for tests & assistive tech */}
               <label htmlFor="compose-html" className="sr-only">
                 {t("page.webmail.compose_html")}

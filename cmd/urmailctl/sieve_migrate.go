@@ -88,7 +88,7 @@ func runSieveMigrateLegacy(ctx context.Context, args []string) error {
 		var warnings []string
 
 		if path, ok := legacySieveFilePath(cfg.StorageRoot, m.address); ok {
-			raw, readErr := os.ReadFile(path)
+			raw, readErr := os.ReadFile(path) // #nosec G304 -- The storage root is operator configured and the mailbox path is validated above.
 			if readErr == nil {
 				hasFile = true
 				parsed := sieve.ParseLegacyRoundcube(string(raw))

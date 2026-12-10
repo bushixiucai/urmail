@@ -1,4 +1,11 @@
 import {
+  useWorkspaceUIActionList,
+  WorkspaceUIActions,
+} from "@/features/workspace/ui-actions";
+import { decodeFolderName } from "../lib/folder-names";
+import { MailboxAIPanel } from "@/features/webmail/mailbox-ai-panel";
+import { useBuiltinAccess } from "@/features/workspace/builtin-access";
+import {
   useState,
   useEffect,
   useMemo,
@@ -59,11 +66,8 @@ import {
   sanitizeHtmlMailAsync,
   sanitizeWorkerAvailable,
 } from "@/features/webmail/sanitize-html-mail-async";
-
-const EMPTY_INLINE_IMAGES: Record<string, string> = {};
 import {
   fetchAttachmentBlob,
-  mailboxRequest,
   unsubscribeMessage,
   type MailboxLabel,
   type MailboxFolder,
@@ -83,68 +87,8 @@ import {
 } from "./webmail-thread-summary-bar";
 import { WebmailThreadNewerBar } from "./webmail-thread-newer-bar";
 import { THREAD_LOAD_STEP } from "../lib/thread-members-api";
-import { Badge } from "@/components/ui/badge";
-import { useRegionItemCount } from "@/features/workspace/use-region-registry-version";
-import { useHookRegistry } from "@urmail/hooks";
-import { isNodeList } from "@/lib/hook-validators";
-import { ExtensionNodeList, Region } from "@urmail/ui";
-import { useWorkspaceTheme } from "@/features/workspace/workspace-shell";
 
-interface RenderMetaBadge {
-  plugin_id?: string;
-  label: string;
-  tone?: string;
-  tooltip?: string;
-}
-
-interface RenderMetaBanner {
-  plugin_id?: string;
-  title?: string;
-  message: string;
-  tone?: string;
-  action?: string;
-}
-
-interface RenderMetaResponse {
-  badges?: RenderMetaBadge[];
-  banners?: RenderMetaBanner[];
-}
-
-function mapRenderMetaToneToBadgeVariant(
-  tone?: string,
-): "default" | "secondary" | "destructive" | "outline" | "success" | "warning" {
-  switch ((tone ?? "").toLowerCase()) {
-    case "danger":
-    case "error":
-    case "destructive":
-      return "destructive";
-    case "warning":
-    case "warn":
-      return "warning";
-    case "success":
-    case "ok":
-      return "success";
-    default:
-      return "secondary";
-  }
-}
-
-function getRenderMetaBannerClasses(tone?: string): string {
-  switch ((tone ?? "").toLowerCase()) {
-    case "danger":
-    case "error":
-    case "destructive":
-      return "bg-[var(--um-danger-fill)] border-[var(--um-danger-border)] text-[var(--um-danger-text)]";
-    case "warning":
-    case "warn":
-      return "bg-[var(--um-warning-fill)] border-[var(--um-warning-border)] text-[var(--um-warning-text)]";
-    case "success":
-    case "ok":
-      return "bg-[var(--um-success-fill)] border-[var(--um-success-border)] text-[var(--um-success-text)]";
-    default:
-      return "bg-[var(--um-surface)] border-[var(--um-border)] text-[var(--um-ink)]";
-  }
-}
+const EMPTY_INLINE_IMAGES: Record<string, string> = {};
 
 interface WebmailReadingPaneProps {
   message: MessageDetail | null;
@@ -494,25 +438,15 @@ export function WebmailReadingPane({
   messageToolbarSlot,
   messageBannerSlot,
 }: WebmailReadingPaneProps) {
+  const builtinAccess = useBuiltinAccess();
   const { t } = useTranslation();
-  const hooks = useHookRegistry();
-  const workspaceTheme = useWorkspaceTheme();
   const contactApiError = useApiErrorMessage("contacts.err_create");
   const queryClient = useContext(QueryClientContext) ?? null;
   const navContext = useContext(UNSAFE_NavigationContext);
   const [bodyReady, setBodyReady] = useState(false);
   const [pluginSidebarOpen, setPluginSidebarOpen] = useState(true);
-  const [renderMeta, setRenderMeta] = useState<RenderMetaResponse | null>(null);
   const hasReadingSidebar =
-    useRegionItemCount("workspace.mail.reading.sidebar", {
-      folder: folderEnc,
-      message,
-      uid: message?.uid,
-      message_id: message?.message_id,
-    }) > 0;
-  const hasRenderMetaPlugin =
-    (workspaceTheme?.capabilities?.["mail.message.render_meta@1"]?.length ??
-      0) > 0;
+    useWorkspaceUIActionList("mail.reading.sidebar").length > 0;
   const onFrameReady = useCallback(() => setBodyReady(true), []);
   const onTextMounted = useCallback(
     (node: HTMLPreElement | null) => setBodyReady(Boolean(node)),
@@ -521,44 +455,6 @@ export function WebmailReadingPane({
   const readHandled = useRef(false);
   const seen = message?.flags?.includes("\\Seen");
 
-  useEffect(() => {
-    if (!hasRenderMetaPlugin || !message || message.uid <= 0) {
-      setRenderMeta(null);
-      return;
-    }
-    const controller = new AbortController();
-    const qs = new URLSearchParams();
-    if (folderEnc) qs.set("folder", folderEnc);
-    qs.set("uid", String(message.uid));
-    if (message.message_id) qs.set("message_id", message.message_id);
-    const fromAddr = message.from?.[0]?.email;
-    if (fromAddr) qs.set("from", fromAddr);
-    if (message.subject) qs.set("subject", message.subject);
-
-    void mailboxRequest<RenderMetaResponse>(
-      `/api/v1/mailbox/plugins/render-meta?${qs.toString()}`,
-      { signal: controller.signal },
-    )
-      .then((res) => {
-        if (!controller.signal.aborted) {
-          setRenderMeta(res ?? null);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setRenderMeta(null);
-        }
-      });
-
-    return () => controller.abort();
-  }, [
-    hasRenderMetaPlugin,
-    folderEnc,
-    message?.uid,
-    message?.message_id,
-    message?.from,
-    message?.subject,
-  ]);
   const markVisible = useEffectEvent(() => {
     if (message && !readHandled.current && !document.hidden) {
       readHandled.current = true;
@@ -1088,59 +984,13 @@ export function WebmailReadingPane({
       </div>
     ) : null;
 
-  const renderMetaSlot =
-    renderMeta &&
-    ((renderMeta.badges?.length ?? 0) > 0 ||
-      (renderMeta.banners?.length ?? 0) > 0) ? (
-      <div className="mb-3 space-y-2" data-testid="plugin-render-meta">
-        {renderMeta.badges && renderMeta.badges.length > 0 && (
-          <div
-            data-testid="plugin-render-meta-badges"
-            className="flex flex-wrap items-center gap-1.5"
-          >
-            {renderMeta.badges.map((badge, idx) => (
-              <Badge
-                key={`${badge.plugin_id ?? "plugin"}-${idx}`}
-                variant={mapRenderMetaToneToBadgeVariant(badge.tone)}
-                title={badge.tooltip}
-              >
-                {badge.label}
-              </Badge>
-            ))}
-          </div>
-        )}
-        {renderMeta.banners && renderMeta.banners.length > 0 && (
-          <div data-testid="plugin-render-meta-banners" className="space-y-1.5">
-            {renderMeta.banners.map((banner, idx) => (
-              <div
-                key={`${banner.plugin_id ?? "plugin"}-${idx}`}
-                className={`rounded-lg border px-3 py-2 text-xs ${getRenderMetaBannerClasses(banner.tone)}`}
-              >
-                {banner.title && (
-                  <p className="font-semibold mb-0.5">{banner.title}</p>
-                )}
-                <p className="leading-relaxed">{banner.message}</p>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    ) : null;
-
   const readingPluginSidebar = pluginSidebarOpen ? (
-    <Region
-      name="workspace.mail.reading.sidebar"
-      layout="vertical"
-      className="hidden lg:flex w-72 shrink-0 flex-col border-l border-[var(--um-border)] bg-[var(--um-surface)] overflow-y-auto p-3 gap-3"
+    <WorkspaceUIActions
+      point="mail.reading.sidebar"
       context={{
         folder: folderEnc,
-        message,
         uid: message.uid,
         uid_validity: message.uid_validity,
-        message_id: message.message_id,
-        from: message.from?.[0]?.email,
-        subject: message.subject,
-        body: message.text || message.html || "",
       }}
     />
   ) : null;
@@ -1148,24 +998,23 @@ export function WebmailReadingPane({
   const bodySlot = (
     <>
       {invitationSlot}
+      {message.uid_validity && (
+        <MailboxAIPanel
+          key={folderEnc + ":" + message.uid_validity + ":" + message.uid}
+          message={{
+            folder: decodeFolderName(folderEnc),
+            uid: message.uid,
+            uid_validity: message.uid_validity,
+          }}
+        />
+      )}
       <details className="mb-2 text-xs text-[var(--um-ink-secondary)]">
         <summary className="cursor-pointer py-1">
           {t("page.webmail.message_actions")}
         </summary>
         <MailboxMessageTools folder={folderEnc} message={message} />
       </details>
-      {renderMetaSlot}
-      <Region
-        name="workspace.mail.message.banner"
-        layout="vertical"
-        context={{
-          folder: folderEnc,
-          message,
-          uid: message.uid,
-          subject: message.subject,
-          from: message.from?.[0]?.email,
-        }}
-      />
+
       {messageBannerSlot}
       {hasBlockedImages && (
         <div
@@ -1459,36 +1308,38 @@ export function WebmailReadingPane({
                 </span>
               </Button>
             )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              data-testid="reading-create-task-button"
-              onClick={() => {
-                const params = new URLSearchParams();
-                params.set(
-                  "from_subject",
-                  message.subject ||
-                    t("page.webmail.no_subject", "(No Subject)"),
-                );
-                params.set("from_folder", folderEnc);
-                params.set("from_uid", String(message.uid));
-                const url = `/workspace/tasks?${params.toString()}`;
-                if (navContext?.navigator) {
-                  navContext.navigator.push(url);
-                } else {
-                  window.location.assign(url);
-                }
-              }}
-              aria-label={t("workspace.tasks.action.create_from_mail")}
-              title={t("workspace.tasks.action.create_from_mail")}
-              className="h-auto flex items-center gap-1.5 px-2 @[980px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors shrink-0"
-            >
-              <CheckSquare className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden @[980px]:inline whitespace-nowrap">
-                {t("workspace.tasks.action.create_from_mail")}
-              </span>
-            </Button>
+            {builtinAccess.tasks && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="reading-create-task-button"
+                onClick={() => {
+                  const params = new URLSearchParams();
+                  params.set(
+                    "from_subject",
+                    message.subject ||
+                      t("page.webmail.no_subject", "(No Subject)"),
+                  );
+                  params.set("from_folder", folderEnc);
+                  params.set("from_uid", String(message.uid));
+                  const url = `/workspace/tasks?${params.toString()}`;
+                  if (navContext?.navigator) {
+                    navContext.navigator.push(url);
+                  } else {
+                    window.location.assign(url);
+                  }
+                }}
+                aria-label={t("workspace.tasks.action.create_from_mail")}
+                title={t("workspace.tasks.action.create_from_mail")}
+                className="h-auto flex items-center gap-1.5 px-2 @[980px]:px-2.5 py-1.5 rounded-md text-xs font-medium text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors shrink-0"
+              >
+                <CheckSquare className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden @[980px]:inline whitespace-nowrap">
+                  {t("workspace.tasks.action.create_from_mail")}
+                </span>
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"
@@ -1516,20 +1367,13 @@ export function WebmailReadingPane({
               </span>
             </Button>
             <div className="flex items-center gap-1 flex-wrap max-w-full overflow-x-auto">
-              <ExtensionNodeList
-                namespace="filter:mail.message.actions"
-                resetKey={`${folderEnc}:${message.uid}`}
-                nodes={hooks.applyFiltersChecked<React.ReactNode[]>(
-                  "mail.message.actions",
-                  [],
-                  isNodeList,
-                  { folder: folderEnc, message },
-                )}
-              />
-              <Region
-                name="workspace.mail.message.toolbar"
-                layout="horizontal"
-                context={{ folder: folderEnc, message, uid: message.uid }}
+              <WorkspaceUIActions
+                point="mail.message.toolbar"
+                context={{
+                  folder: folderEnc,
+                  uid: message.uid,
+                  uid_validity: message.uid_validity,
+                }}
               />
               {messageToolbarSlot}
             </div>

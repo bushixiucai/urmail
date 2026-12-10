@@ -43,7 +43,7 @@ function run(argv: string[]) {
 describe("loadContract", () => {
   it("loads the real contract manifest", () => {
     const contract = loadContract();
-    expect(contract.version).toBe(1);
+    expect(contract.version).toBe(2);
     expect(contract.stable.has("data-um-sidebar")).toBe(true);
     expect(contract.stable.has("--um-ink")).toBe(true);
     expect(contract.internal.has("data-um-extension-error")).toBe(true);
@@ -272,7 +272,7 @@ describe("scanPaths / main", () => {
       contractVersion: number;
       violations: { name: string }[];
     };
-    expect(report.contractVersion).toBe(1);
+    expect(report.contractVersion).toBe(2);
     expect(report.violations.map((v) => v.name)).toEqual(["--um-made-up"]);
   });
 
@@ -294,12 +294,7 @@ describe("defaults", () => {
     write("plugins/c/dist/z.js", "");
     write("themes/t/assets/theme.css", "");
     const targets = defaultTargets(root).map((t) => path.relative(tmp, t));
-    expect(targets.sort()).toEqual([
-      "plugins/a/frontend",
-      "plugins/a/ui",
-      "plugins/b/web/src",
-      "themes/t/assets",
-    ]);
+    expect(targets.sort()).toEqual(["plugins/a/ui", "themes/t/assets"]);
   });
 
   it("parses --allow lists and positional paths", () => {

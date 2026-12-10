@@ -113,6 +113,7 @@ func TestMailboxPluginBridgeRPCDomainDenialAndForwarding(t *testing.T) {
 		PluginHostBaseURL: "http://plugin-host.invalid",
 		InternalSecret:    "bridge-secret-1",
 		PluginResolver:    resolver,
+		AccessStore:       newStubWorkspaceAccessStore(),
 		HTTPClient: &http.Client{
 			Transport: proxyRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 				capturedURL = r.URL.String()
@@ -213,6 +214,7 @@ func TestMailboxPluginBridgeCapabilityResolution(t *testing.T) {
 		PluginHostBaseURL: "http://plugin-host.invalid",
 		InternalSecret:    "sec",
 		PluginResolver:    resolver,
+		AccessStore:       newStubWorkspaceAccessStore(),
 		HTTPClient: &http.Client{
 			Transport: proxyRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 				calledPlugins = append(calledPlugins, r.URL.Path)
@@ -351,12 +353,12 @@ func TestMailboxPluginBridgeGovernanceEnforcement(t *testing.T) {
 	}
 	r := setupBridgeRouter(h)
 
-	// 1. Visibility policy denial -> 403 PLUGIN_NOT_VISIBLE
+	// 1. Visibility policy denial -> 403 APP_DISABLED
 	reqHidden := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/mailbox/plugins/hidden-ext/rpc/items", nil)
 	recHidden := httptest.NewRecorder()
 	r.ServeHTTP(recHidden, reqHidden)
-	if recHidden.Code != http.StatusForbidden || !strings.Contains(recHidden.Body.String(), "PLUGIN_NOT_VISIBLE") {
-		t.Fatalf("expected 403 PLUGIN_NOT_VISIBLE, got %d body=%s", recHidden.Code, recHidden.Body.String())
+	if recHidden.Code != http.StatusForbidden || !strings.Contains(recHidden.Body.String(), "APP_DISABLED") {
+		t.Fatalf("expected 403 APP_DISABLED, got %d body=%s", recHidden.Code, recHidden.Body.String())
 	}
 
 	// 2. Action endpoint without consent -> 403 PLUGIN_CONSENT_REQUIRED with structured metadata

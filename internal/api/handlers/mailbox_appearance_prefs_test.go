@@ -220,7 +220,7 @@ func TestMailboxAppearancePrefs_GetAndPutPreservesExistingKeys(t *testing.T) {
 
 	dom10 := int64(10)
 	enabled := true
-	if _, err := aStore.SaveAppearanceDraft(context.Background(), theme.ScopeDomain, &dom10, nil, nil, &enabled, []string{"ocean-skin", "sunset-skin"}); err != nil {
+	if _, err := aStore.SaveAppearanceDraft(context.Background(), theme.ScopeDomain, &dom10, nil, nil, &enabled, []string{"ocean-skin", "sunset-skin"}, false); err != nil {
 		t.Fatalf("SaveAppearanceDraft: %v", err)
 	}
 	if _, err := aStore.PublishAppearance(context.Background(), theme.ScopeDomain, &dom10, 1, 1); err != nil {
@@ -331,7 +331,7 @@ func TestMailboxAppearancePrefs_UserChoiceValidation(t *testing.T) {
 
 	// Enable user choice with ocean-skin, custom-app (app type), and broken-skin (incompatible).
 	enabled := true
-	if _, err := aStore.SaveAppearanceDraft(context.Background(), theme.ScopeDomain, &dom10, nil, nil, &enabled, []string{"ocean-skin", "custom-app", "broken-skin"}); err != nil {
+	if _, err := aStore.SaveAppearanceDraft(context.Background(), theme.ScopeDomain, &dom10, nil, nil, &enabled, []string{"ocean-skin", "custom-app", "broken-skin"}, false); err != nil {
 		t.Fatalf("SaveAppearanceDraft: %v", err)
 	}
 	if _, err := aStore.PublishAppearance(context.Background(), theme.ScopeDomain, &dom10, 1, 1); err != nil {
@@ -364,7 +364,7 @@ func TestMailboxAppearancePrefs_ColorModeLocked(t *testing.T) {
 	dom10 := int64(10)
 
 	locked := true
-	if _, err := aStore.SaveAppearanceDraft(context.Background(), theme.ScopeDomain, &dom10, nil, nil, nil, nil); err != nil {
+	if _, err := aStore.SaveAppearanceDraft(context.Background(), theme.ScopeDomain, &dom10, nil, nil, nil, nil, false); err != nil {
 		t.Fatalf("SaveAppearanceDraft: %v", err)
 	}
 	if _, err := aStore.SaveThemeOptionsDraft(context.Background(), theme.ScopeDomain, &dom10, "ocean-skin", theme.ThemeOptionsPayload{
@@ -402,7 +402,7 @@ func TestGetMailboxBootstrap_AppliesUserSelectedSkin(t *testing.T) {
 	dom10 := int64(10)
 
 	enabled := true
-	if _, err := aStore.SaveAppearanceDraft(context.Background(), theme.ScopeDomain, &dom10, nil, nil, &enabled, []string{"ocean-skin", "sunset-skin", "custom-app"}); err != nil {
+	if _, err := aStore.SaveAppearanceDraft(context.Background(), theme.ScopeDomain, &dom10, nil, nil, &enabled, []string{"ocean-skin", "sunset-skin", "custom-app"}, false); err != nil {
 		t.Fatalf("SaveAppearanceDraft: %v", err)
 	}
 	if _, err := aStore.PublishAppearance(context.Background(), theme.ScopeDomain, &dom10, 1, 1); err != nil {
@@ -527,4 +527,74 @@ func TestAppearancePrefs_HomeWidgetsSizeAndConfig(t *testing.T) {
 	if badCfgRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for oversized config, got %d", badCfgRec.Code)
 	}
+}
+
+func TestForcedBaseWithAllowedSupplement(t *testing.T) {
+	prefs, bootstrap, _, settings, _, _ := setupAppearancePrefsTestEnv(t)
+	r := newMailboxAppearanceRouter(prefs, bootstrap)
+	ctx := context.Background()
+	domain := int64(10)
+	forced := false
+	base := "ocean-skin"
+	if _, err := settings.SaveAppearanceDraft(ctx, theme.ScopeDomain, &domain, &base, nil, &forced, []string{highContrastSupplementID, "sunset-skin"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := settings.PublishAppearance(ctx, theme.ScopeDomain, &domain, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	do := func(method, path, body string, status int) []byte {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != status {
+			t.Fatalf("%s %s %d %s", method, path, w.Code, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+	const prefPath = "/api/v1/mailbox/preferences/appearance"
+	do("PUT", prefPath, `{"theme_id":"sunset-skin"}`, 403)
+	do("PUT", prefPath, `{"supplement_theme_ids":["sunset-skin"]}`, 403)
+	do("PUT", prefPath, `{"supplement_theme_ids":["builtin-high-contrast"]}`, 200)
+	read := func() (string, string, []string) {
+		raw := do("GET", "/api/v1/mailbox/theme/bootstrap", "", 200)
+		var b struct {
+			Theme struct {
+				ID     string `json:"id"`
+				Tokens struct {
+					Light map[string]string `json:"light"`
+				} `json:"tokens"`
+			} `json:"theme"`
+			Choice struct {
+				Enabled  bool     `json:"enabled"`
+				Selected []string `json:"selected_supplement_ids"`
+			} `json:"user_choice"`
+		}
+		if err := json.Unmarshal(raw, &b); err != nil || b.Choice.Enabled {
+			t.Fatalf("forced base response %s: %v", raw, err)
+		}
+		return b.Theme.ID, b.Theme.Tokens.Light["--um-ink"], b.Choice.Selected
+	}
+	id, ink, selected := read()
+	if id != base || ink != "#000000" || len(selected) != 1 || selected[0] != highContrastSupplementID {
+		t.Fatalf("combined base=%s ink=%s selected=%v", id, ink, selected)
+	}
+	do("PUT", prefPath, `{"supplement_theme_ids":[]}`, 200)
+	id, _, selected = read()
+	if id != base || len(selected) != 0 {
+		t.Fatalf("cleared supplement base=%s selected=%v", id, selected)
+	}
+	do("PUT", prefPath, `{"supplement_theme_ids":["builtin-high-contrast"]}`, 200)
+	if _, err := settings.SaveAppearanceDraft(ctx, theme.ScopeDomain, &domain, nil, nil, nil, []string{"sunset-skin"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := settings.PublishAppearance(ctx, theme.ScopeDomain, &domain, 2, 1); err != nil {
+		t.Fatal(err)
+	}
+	id, ink, selected = read()
+	if id != base || ink == "#000000" || len(selected) != 0 {
+		t.Fatalf("revoked supplement base=%s ink=%s selected=%v", id, ink, selected)
+	}
+	do("PUT", prefPath, `{"supplement_theme_ids":["builtin-high-contrast"]}`, 403)
 }

@@ -10,9 +10,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, X } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
-import { useI18nLocale } from "@/app/providers";
 import { useOptionalThemeMode } from "@/app/theme-provider";
-import { getCSRFToken } from "@/lib/api/client";
 import { toast } from "@/components/ui/toast";
 import {
   getMailboxToken,
@@ -26,20 +24,6 @@ import {
   type ThemeUserChoice,
 } from "@/features/webmail-next/theme-tokens";
 import type { UserAppearanceSyncPayload } from "@/features/webmail-next/use-webmail-preferences";
-import { loadTextdomain } from "@urmail/i18n";
-import {
-  completeExtensionBoot,
-  createExtensionApiClient,
-  exitSafeModeAndReload,
-  initRuntimeBridge,
-  isWorkspaceRoute,
-  leaveWorkspace,
-  loadWorkspaceExtensions,
-  noteServerSafeMode,
-  resolveExtensionBoot,
-  unloadAllWorkspaceExtensions,
-  type SafeModeReason,
-} from "@urmail/sdk";
 import {
   HIDDEN_CORE_APPS_STORAGE_KEY,
   persistAppearancePreference,
@@ -48,7 +32,6 @@ import {
 } from "./workspace-storage";
 import {
   WorkspaceThemeContext,
-  type PluginRuntimeResponse,
   type ThemeBootstrapPreview,
   type ThemeBootstrapResponse,
   type WorkspaceSafeModeState,
@@ -64,24 +47,24 @@ function removeThemeArtifacts(): void {
     .forEach((el) => el.remove());
 }
 
-function pathOf(to: string): string {
-  return to.split(/[?#]/)[0] ?? to;
+function exitSafeModeAndReload(): void {
+  const url = new URL(window.location.href);
+  url.searchParams.delete("safe_mode");
+  window.location.replace(url);
 }
 
 function SafeModeBanner({
   reason,
   onDismiss,
 }: {
-  reason?: SafeModeReason;
+  reason?: WorkspaceSafeModeState["reason"];
   onDismiss: () => void;
 }) {
   const { t } = useTranslation();
   const messageKey =
     reason === "server"
       ? "workspace.safe_mode.banner_server"
-      : reason === "watchdog"
-        ? "workspace.safe_mode.banner_watchdog"
-        : "workspace.safe_mode.banner_query";
+      : "workspace.safe_mode.banner_query";
   return (
     <div
       role="status"
@@ -118,7 +101,7 @@ function SafeModeBanner({
 /**
  * Completes a plugin OAuth round trip (`?plugin_oauth_id=&code=&state=`).
  *
- * It lives in the permanent runtime (not in the replaceable shell template),
+ * The permanent runtime handles the callback during shell navigation,
  * so the callback is handled even when a theme swaps `workspace.shell`. The
  * (id, code, state) triple is handled once per mount, then the URL is replaced
  * with the plugin's app page, which drops the one-time parameters.
@@ -185,26 +168,14 @@ function PluginOAuthCallbackHandler() {
   return null;
 }
 
-/**
- * Permanent workspace runtime host.
- *
- * It owns everything that must keep working even when a theme replaces the
- * `workspace.shell` template (or the template crashes): the theme / plugin
- * bootstrap, extension loading with the boot watchdog and safe mode, textdomain
- * loading, `WorkspaceThemeContext`, and the cleanup that unloads extensions when
- * the workspace unmounts. The shell (default or themed) only renders UI and
- * reads its data from the context.
- */
+/** Loads core workspace preferences, scoped theme assets and application metadata. */
 export function WorkspaceRuntimeProvider({
   children,
 }: {
   children: ReactNode;
 }) {
-  const { locale } = useI18nLocale();
   const auth = useOptionalAuth();
   const themeCtx = useOptionalThemeMode();
-  const location = useLocation();
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
   const [themeOptions, setThemeOptions] = useState<
@@ -223,26 +194,21 @@ export function WorkspaceRuntimeProvider({
   const [userPreferences, setUserPreferences] = useState<
     UserAppearanceSyncPayload | undefined
   >(undefined);
-  const [capabilities, setCapabilities] = useState<
-    Record<string, string[]> | undefined
-  >(undefined);
   const [hiddenCoreApps, setHiddenCoreApps] = useState<string[]>(() =>
     readStoredHiddenCoreApps(),
   );
   const [bootstrapReloadNonce, setBootstrapReloadNonce] = useState(0);
   const [bootstrapVersion, setBootstrapVersion] = useState(0);
-  const [loadedExtensionNamespaces, setLoadedExtensionNamespaces] = useState<
-    string[]
-  >([]);
   const [bannerDismissed, setBannerDismissed] = useState(false);
-
-  // The watchdog decision is made once per document, before anything loads.
-  const [safeMode, setSafeMode] = useState<WorkspaceSafeModeState>(() => {
-    const decision = resolveExtensionBoot({ search: location.search });
-    return { active: decision.safeMode, reason: decision.reason };
-  });
-  const safeModeRef = useRef(safeMode.active);
-  safeModeRef.current = safeMode.active;
+  const [serverSafeMode, setServerSafeMode] = useState(false);
+  const querySafeMode = searchParams.get("safe_mode") === "1";
+  const safeMode = useMemo<WorkspaceSafeModeState>(
+    () => ({
+      active: serverSafeMode || querySafeMode,
+      reason: querySafeMode ? "query" : serverSafeMode ? "server" : undefined,
+    }),
+    [serverSafeMode, querySafeMode],
+  );
 
   const userEditedHiddenCoreRef = useRef(false);
   const hiddenCoreAppsRef = useRef(hiddenCoreApps);
@@ -266,27 +232,21 @@ export function WorkspaceRuntimeProvider({
     const query = new URLSearchParams();
     // Safe mode: the server forces the built-in theme for `safe_mode=1` by
     // itself (and reports `safe_mode: true`), so no `fallback_theme` is added.
-    if (safeMode.active) {
+    if (querySafeMode) {
       query.set("safe_mode", "1");
     } else if (fallbackThemeParam === "1") {
       query.set("fallback_theme", "1");
     }
-    if (previewThemeParam && !safeMode.active) {
+    if (previewThemeParam && !querySafeMode) {
       query.set("preview_theme", previewThemeParam);
     }
     const qs = query.toString();
     return qs
       ? `/api/v1/mailbox/theme/bootstrap?${qs}`
       : "/api/v1/mailbox/theme/bootstrap";
-  }, [fallbackThemeParam, previewThemeParam, safeMode.active]);
+  }, [fallbackThemeParam, previewThemeParam, querySafeMode]);
 
-  // Full teardown when the workspace unmounts: theme artifacts + extensions.
-  useEffect(() => {
-    return () => {
-      removeThemeArtifacts();
-      unloadAllWorkspaceExtensions();
-    };
-  }, []);
+  useEffect(() => removeThemeArtifacts, []);
 
   // Safe mode: only the built-in theme tokens may stay applied.
   useEffect(() => {
@@ -365,7 +325,8 @@ export function WorkspaceRuntimeProvider({
           (url): url is string =>
             typeof url === "string" && url.trim().length > 0,
         );
-        const inSafeMode = safeModeRef.current;
+        const inSafeMode = data.safe_mode === true || querySafeMode;
+        setServerSafeMode(!querySafeMode && data.safe_mode === true);
         // Safe mode never mounts third-party theme CSS or tokens.
         setThemeStylesheets(inSafeMode ? [] : nextStylesheets);
         setThemeOptions(
@@ -421,146 +382,7 @@ export function WorkspaceRuntimeProvider({
       cancelled = true;
       controller?.abort();
     };
-  }, [themeBootstrapUrl, bootstrapReloadNonce]);
-
-  useEffect(() => {
-    if (typeof fetch !== "function" || typeof document === "undefined") {
-      return;
-    }
-    let cancelled = false;
-    const controller =
-      typeof AbortController === "function" ? new AbortController() : null;
-
-    const headers: Record<string, string> = {
-      Accept: "application/json",
-    };
-    const token = getMailboxToken();
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
-
-    void fetch("/api/v1/mailbox/plugins/runtime", {
-      method: "GET",
-      credentials: "include",
-      headers,
-      signal: controller?.signal,
-    })
-      .then(async (res) => {
-        if (!res || !res.ok || cancelled) return;
-        const data = (await res.json()) as PluginRuntimeResponse | null;
-        if (cancelled || !data || typeof data !== "object") return;
-        setCapabilities(
-          data.capabilities && typeof data.capabilities === "object"
-            ? data.capabilities
-            : undefined,
-        );
-      })
-      .catch(() => {
-        // Ignore network/abort errors gracefully so tests & fallback stay intact.
-      });
-
-    return () => {
-      cancelled = true;
-      controller?.abort();
-    };
-  }, [bootstrapReloadNonce]);
-
-  const inWorkspace = isWorkspaceRoute(location.pathname);
-  const locationSearch = location.search;
-
-  useEffect(() => {
-    if (!inWorkspace) return;
-    initRuntimeBridge();
-
-    if (safeMode.active) {
-      // Safe mode: no extension manifest, no plugin ESM, no theme ESM.
-      unloadAllWorkspaceExtensions();
-      setLoadedExtensionNamespaces([]);
-      return;
-    }
-
-    let cancelled = false;
-    // Re-arms the boot marker (the failure count is only advanced on the first
-    // evaluation per document).
-    resolveExtensionBoot({ search: locationSearch });
-
-    const token = getMailboxToken();
-    const headers: Record<string, string> = {};
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
-    const extensionApi = createExtensionApiClient({
-      getAuthToken: () => getMailboxToken(),
-      getCSRFToken: () => getCSRFToken(),
-    });
-
-    void loadWorkspaceExtensions({
-      pathname: location.pathname,
-      contextOptions: {
-        locale,
-        api: extensionApi,
-        router: {
-          navigate: (to: string) => {
-            if (isWorkspaceRoute(pathOf(to))) {
-              navigate(to);
-            } else {
-              leaveWorkspace(to, { navigate });
-            }
-          },
-          getCurrentPath: () => window.location.pathname,
-        },
-      },
-      headers,
-    })
-      .then((result) => {
-        if (cancelled || result.skipped) return;
-        if (result.safeMode) {
-          // The server asked for recovery mode: nothing was loaded.
-          noteServerSafeMode();
-          setSafeMode({ active: true, reason: "server" });
-          setLoadedExtensionNamespaces([]);
-          return;
-        }
-        setLoadedExtensionNamespaces(result.loaded);
-        completeExtensionBoot({
-          timedOut: result.failed.some((f) => f.timedOut === true),
-        });
-      })
-      .catch(() => {
-        // Extension loader failures are isolated per-extension.
-      });
-
-    return () => {
-      cancelled = true;
-    };
-    // `location.pathname` is intentionally read at load time only: the loader
-    // re-runs on locale, safe-mode and bootstrap reload, not on every route change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inWorkspace, locale, bootstrapReloadNonce, safeMode.active]);
-
-  useEffect(() => {
-    const textdomains = new Set<string>();
-    for (const ns of loadedExtensionNamespaces) {
-      if (ns) textdomains.add(ns);
-    }
-    if (capabilities) {
-      for (const list of Object.values(capabilities)) {
-        if (Array.isArray(list)) {
-          for (const id of list) {
-            if (typeof id === "string" && id.trim()) {
-              textdomains.add(`plugin:${id.trim()}`);
-            }
-          }
-        }
-      }
-    }
-    if (textdomains.size === 0) return;
-    for (const domain of textdomains) {
-      void loadTextdomain(domain, locale).catch(() => {
-        // Non-fatal: extensions without locale bundles fall back to defaults.
-      });
-    }
-  }, [capabilities, locale, loadedExtensionNamespaces]);
+  }, [themeBootstrapUrl, bootstrapReloadNonce, querySafeMode]);
 
   useEffect(() => {
     if (!themeCtx) return;
@@ -605,13 +427,11 @@ export function WorkspaceRuntimeProvider({
       themePreview,
       userChoice,
       userPreferences,
-      capabilities,
       hiddenCoreApps,
       toggleCoreAppPin,
       reloadThemeBootstrap,
       bootstrapVersion,
       patchUserPreferences,
-      loadedExtensionNamespaces,
       safeMode,
     }),
     [
@@ -621,13 +441,11 @@ export function WorkspaceRuntimeProvider({
       themePreview,
       userChoice,
       userPreferences,
-      capabilities,
       hiddenCoreApps,
       toggleCoreAppPin,
       reloadThemeBootstrap,
       bootstrapVersion,
       patchUserPreferences,
-      loadedExtensionNamespaces,
       safeMode,
     ],
   );

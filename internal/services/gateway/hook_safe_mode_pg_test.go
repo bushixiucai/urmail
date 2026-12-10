@@ -96,7 +96,7 @@ type fakeSafeModeStore struct {
 }
 
 func (f *fakeSafeModeStore) CriticalStagesByPublisher(context.Context, string) (map[string][]string, error) {
-	return nil, nil
+	return map[string][]string{}, nil
 }
 
 func (f *fakeSafeModeStore) ActivateStageSafeMode(_ context.Context, stage string, _ json.RawMessage) error {

@@ -686,6 +686,15 @@ func TestMailIMAPFetchHeadersBeforeUnix(t *testing.T) {
 						_, _ = fmt.Fprintf(conn, "* 3 FETCH (UID 300 INTERNALDATE \"04-Nov-2026 08:00:00 +0000\")\r\n")
 						_, _ = fmt.Fprintf(conn, "* 4 FETCH (UID 400 INTERNALDATE \"01-Nov-2026 07:00:00 +0000\")\r\n")
 						_, _ = fmt.Fprintf(conn, "%s OK FETCH\r\n", tag)
+					case strings.HasPrefix(upper, "UID FETCH 100,200 "):
+						for i, item := range []struct {
+							uid  int
+							date string
+						}{{100, "06-Nov-2026 10:11:56 +0000"}, {200, "05-Nov-2026 09:00:00 +0000"}} {
+							hdr := fmt.Sprintf("Subject: Message %d\r\n\r\n", item.uid)
+							_, _ = fmt.Fprintf(conn, "* %d FETCH (UID %d FLAGS () INTERNALDATE %q RFC822.SIZE %d BODY[HEADER] {%d}\r\n%s)\r\n", i+1, item.uid, item.date, len(hdr), len(hdr), hdr)
+						}
+						_, _ = fmt.Fprintf(conn, "%s OK FETCH\r\n", tag)
 					case strings.HasPrefix(upper, "UID FETCH 200,300 "):
 						for i, item := range []struct {
 							uid int
@@ -735,6 +744,23 @@ func TestMailIMAPFetchHeadersBeforeUnix(t *testing.T) {
 	if resp.Total != 10789 {
 		t.Fatalf("expected Total=10789, got %d", resp.Total)
 	}
+	var afterSameSecond plugingo.IMAPOpRequest
+	if err := json.Unmarshal(raw, &afterSameSecond); err != nil {
+		t.Fatal(err)
+	}
+	afterSameSecond.BeforeUID = 101
+	raw, _ = json.Marshal(afterSameSecond)
+	tie := env.handleMailIMAPOp(ctx, raw)
+	if !tie.OK || len(tie.Messages) != 2 || tie.Messages[0].UID != 100 || tie.Messages[1].UID != 200 {
+		t.Fatalf("expected same-second UID 100 before older UID 200: %+v", tie)
+	}
+
+	afterSameSecond.UIDValidity = 201
+	raw, _ = json.Marshal(afterSameSecond)
+	if stale := env.handleMailIMAPOp(ctx, raw); stale.OK || stale.Error != "IMAP UIDVALIDITY changed" {
+		t.Fatalf("stale mailbox generation: %+v", stale)
+	}
+
 }
 
 func TestQuoteHostIMAPStringRejectsControlChars(t *testing.T) {
@@ -940,15 +966,17 @@ func TestMailTLSModeWhitelist(t *testing.T) {
 		t.Fatal("an invalid tls_mode must be rejected before any connection is made")
 	}
 
-	// "plain" is not honoured without the in-package test hook either.
+	// "plain" is not honored without the in-package test hook either.
 	if _, err := (&HostEnv{MailDialContext: env.MailDialContext}).resolveMailTLSMode("plain", 143, 993); err == nil {
 		t.Fatal("plain must be rejected without the test-only hook")
 	}
 
-	for raw, want := range map[string]string{"": "starttls", "TLS": "tls", " starttls ": "starttls"} {
-		got, err := env.resolveMailTLSMode(raw, 143, 993)
-		if err != nil || got != want {
-			t.Fatalf("resolveMailTLSMode(%q) = %q, %v; want %q", raw, got, err, want)
+	for _, tc := range []struct{ input, want string }{
+		{"", "starttls"}, {"TLS", "tls"}, {" starttls ", "starttls"},
+	} {
+		got, err := env.resolveMailTLSMode(tc.input, 143, 993)
+		if err != nil || got != tc.want {
+			t.Fatalf("resolveMailTLSMode(%q) = %q, %v; want %q", tc.input, got, err, tc.want)
 		}
 	}
 	if got, _ := env.resolveMailTLSMode("", 993, 993); got != "tls" {
