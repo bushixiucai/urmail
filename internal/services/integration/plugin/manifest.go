@@ -255,6 +255,36 @@ type Manifest struct {
 	ConfigSchema         json.RawMessage          `json:"config_schema"`
 }
 
+type manifestFields Manifest
+
+// UnmarshalJSON decodes Manifest while supporting both legacy localized-meta maps
+// and v4 I18nManifest objects under the "i18n" key.
+func (m *Manifest) UnmarshalJSON(data []byte) error {
+	var rawDec struct {
+		manifestFields
+		RawI18n json.RawMessage `json:"i18n,omitempty"`
+	}
+	if err := json.Unmarshal(data, &rawDec); err != nil {
+		return err
+	}
+	*m = Manifest(rawDec.manifestFields)
+	return decodePluginI18n(m, rawDec.RawI18n)
+}
+
+// MarshalJSON encodes Manifest while preserving v4 I18nConfig under the "i18n" key.
+func (m Manifest) MarshalJSON() ([]byte, error) {
+	if m.I18nConfig != nil {
+		return json.Marshal(struct {
+			manifestFields
+			I18n *I18nManifest `json:"i18n,omitempty"`
+		}{
+			manifestFields: manifestFields(m),
+			I18n:           m.I18nConfig,
+		})
+	}
+	return json.Marshal(manifestFields(m))
+}
+
 // ParseManifest decodes and strictly validates a plugin manifest.json payload.
 func ParseManifest(raw []byte) (Manifest, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
@@ -262,7 +292,7 @@ func ParseManifest(raw []byte) (Manifest, error) {
 	}
 
 	type manifestDecode struct {
-		Manifest
+		manifestFields
 		RawI18n json.RawMessage `json:"i18n,omitempty"`
 	}
 
@@ -275,7 +305,7 @@ func ParseManifest(raw []byte) (Manifest, error) {
 	if dec.More() {
 		return Manifest{}, fmt.Errorf("%w: trailing JSON data", ErrInvalidManifest)
 	}
-	m := rawDec.Manifest
+	m := Manifest(rawDec.manifestFields)
 
 	if !pluginIDPattern.MatchString(m.ID) {
 		return Manifest{}, fmt.Errorf("%w: id %q must be a lowercase slug (2-49 chars, [a-z0-9-])", ErrInvalidManifest, m.ID)

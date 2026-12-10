@@ -535,3 +535,54 @@ func TestParseManifestV4RejectsInvalidFields(t *testing.T) {
 		})
 	}
 }
+
+func TestManifestJSONRoundTripV4AndLegacyI18n(t *testing.T) {
+	v4Raw := []byte(`{
+		"schema_version": 4,
+		"kind": "plugin",
+		"id": "external-mail",
+		"name": "External Mail",
+		"version": "3.0.1",
+		"i18n": {"textdomain": "external-mail", "locales_dir": "i18n"},
+		"compatibility": {"core_sdk": "^2.0.0"},
+		"scopes": [],
+		"events": [],
+		"config_schema": {}
+	}`)
+	var v4 Manifest
+	if err := json.Unmarshal(v4Raw, &v4); err != nil {
+		t.Fatalf("json.Unmarshal v4 failed: %v", err)
+	}
+	if v4.I18nConfig == nil || v4.I18nConfig.Textdomain != "external-mail" || v4.I18nConfig.LocalesDir != "i18n" {
+		t.Fatalf("unexpected v4 I18nConfig: %+v", v4.I18nConfig)
+	}
+	encoded, err := json.Marshal(v4)
+	if err != nil {
+		t.Fatalf("json.Marshal v4 failed: %v", err)
+	}
+	var roundTripped Manifest
+	if err := json.Unmarshal(encoded, &roundTripped); err != nil {
+		t.Fatalf("json.Unmarshal round-trip v4 failed: %v", err)
+	}
+	if roundTripped.I18nConfig == nil || roundTripped.I18nConfig.Textdomain != "external-mail" {
+		t.Fatalf("round-trip lost I18nConfig: %+v", roundTripped.I18nConfig)
+	}
+
+	legacyRaw := []byte(`{
+		"schema_version": 3,
+		"id": "legacy-plugin",
+		"version": "1.0.0",
+		"i18n": {"zh-CN": {"name": "旧插件", "description": "描述"}},
+		"compatibility": {"host_abi": "^2.0.0", "host_api": "^1.0.0"},
+		"scopes": [],
+		"events": [],
+		"config_schema": {}
+	}`)
+	var legacy Manifest
+	if err := json.Unmarshal(legacyRaw, &legacy); err != nil {
+		t.Fatalf("json.Unmarshal legacy failed: %v", err)
+	}
+	if legacy.I18n["zh-CN"].Name != "旧插件" {
+		t.Fatalf("unexpected legacy I18n: %+v", legacy.I18n)
+	}
+}

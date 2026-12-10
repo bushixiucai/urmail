@@ -120,6 +120,36 @@ type ThemeManifest struct { //nolint:revive // public API type name specified by
 	TokenBindings         map[string]ThemeTokenBinding `json:"token_bindings,omitempty"`
 }
 
+type themeManifestFields ThemeManifest
+
+// UnmarshalJSON decodes ThemeManifest while supporting both legacy localized-meta maps
+// and v2 ThemeI18nManifest objects under the "i18n" key.
+func (m *ThemeManifest) UnmarshalJSON(data []byte) error {
+	var rawDec struct {
+		themeManifestFields
+		RawI18n json.RawMessage `json:"i18n,omitempty"`
+	}
+	if err := json.Unmarshal(data, &rawDec); err != nil {
+		return err
+	}
+	*m = ThemeManifest(rawDec.themeManifestFields)
+	return decodeThemeI18n(m, rawDec.RawI18n)
+}
+
+// MarshalJSON encodes ThemeManifest while preserving v2 I18nConfig under the "i18n" key.
+func (m ThemeManifest) MarshalJSON() ([]byte, error) {
+	if m.I18nConfig != nil {
+		return json.Marshal(struct {
+			themeManifestFields
+			I18n *ThemeI18nManifest `json:"i18n,omitempty"`
+		}{
+			themeManifestFields: themeManifestFields(m),
+			I18n:                m.I18nConfig,
+		})
+	}
+	return json.Marshal(themeManifestFields(m))
+}
+
 // ParseThemeManifest decodes and strictly validates a Theme Manifest v1 manifest.json payload.
 func ParseThemeManifest(raw []byte) (ThemeManifest, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
@@ -127,7 +157,7 @@ func ParseThemeManifest(raw []byte) (ThemeManifest, error) {
 	}
 
 	type themeManifestDecode struct {
-		ThemeManifest
+		themeManifestFields
 		RawI18n json.RawMessage `json:"i18n,omitempty"`
 	}
 
@@ -140,7 +170,7 @@ func ParseThemeManifest(raw []byte) (ThemeManifest, error) {
 	if dec.More() {
 		return ThemeManifest{}, fmt.Errorf("%w: trailing JSON data", ErrInvalidManifest)
 	}
-	m := rawDec.ThemeManifest
+	m := ThemeManifest(rawDec.themeManifestFields)
 
 	if m.SchemaVersion != 1 && m.SchemaVersion != 2 {
 		return ThemeManifest{}, fmt.Errorf("%w: schema_version must be 1 or 2, got %d", ErrInvalidManifest, m.SchemaVersion)

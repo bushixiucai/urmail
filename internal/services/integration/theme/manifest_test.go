@@ -1,6 +1,7 @@
 package theme
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -260,5 +261,54 @@ func TestParseThemeManifestV2RejectsInvalidFields(t *testing.T) {
 				t.Fatalf("expected error for %s, got nil", tc.name)
 			}
 		})
+	}
+}
+
+func TestThemeManifestJSONRoundTripV2AndLegacyI18n(t *testing.T) {
+	v2Raw := []byte(`{
+		"schema_version": 2,
+		"kind": "theme",
+		"theme_type": "theme",
+		"id": "frost",
+		"name": "Frost",
+		"version": "3.0.1",
+		"i18n": {"textdomain": "frost", "locales_dir": "i18n"},
+		"compatibility": {"core_sdk": "^2.0.0"},
+		"frontend": {"entry": "dist/theme.mjs"}
+	}`)
+	var v2 ThemeManifest
+	if err := json.Unmarshal(v2Raw, &v2); err != nil {
+		t.Fatalf("json.Unmarshal v2 failed: %v", err)
+	}
+	if v2.I18nConfig == nil || v2.I18nConfig.Textdomain != "frost" || v2.I18nConfig.LocalesDir != "i18n" {
+		t.Fatalf("unexpected v2 I18nConfig: %+v", v2.I18nConfig)
+	}
+	encoded, err := json.Marshal(v2)
+	if err != nil {
+		t.Fatalf("json.Marshal v2 failed: %v", err)
+	}
+	var roundTripped ThemeManifest
+	if err := json.Unmarshal(encoded, &roundTripped); err != nil {
+		t.Fatalf("json.Unmarshal round-trip v2 failed: %v", err)
+	}
+	if roundTripped.I18nConfig == nil || roundTripped.I18nConfig.Textdomain != "frost" {
+		t.Fatalf("round-trip lost I18nConfig: %+v", roundTripped.I18nConfig)
+	}
+
+	legacyRaw := []byte(`{
+		"schema_version": 1,
+		"kind": "theme",
+		"theme_type": "theme",
+		"id": "warm-paper",
+		"version": "1.0.0",
+		"i18n": {"zh-CN": {"name": "暖纸"}},
+		"compatibility": {"webmail_api": "^1.0.0"}
+	}`)
+	var legacy ThemeManifest
+	if err := json.Unmarshal(legacyRaw, &legacy); err != nil {
+		t.Fatalf("json.Unmarshal legacy failed: %v", err)
+	}
+	if legacy.I18n["zh-CN"].Name != "暖纸" {
+		t.Fatalf("unexpected legacy I18n: %+v", legacy.I18n)
 	}
 }
