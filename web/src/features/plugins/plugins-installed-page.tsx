@@ -625,8 +625,15 @@ export function PluginsInstalledPage() {
       const pid = getPluginId(action.plugin);
       setUpgradingPluginId(pid);
       try {
-        await upgradePluginFromCatalog(pid, stepUpToken);
-        toast.success(t("page.open_platform.plugins.upgrade_succeeded"));
+        const { pendingReapproval } = await upgradePluginFromCatalog(
+          pid,
+          stepUpToken,
+        );
+        if (pendingReapproval) {
+          toast.warning(t("page.open_platform.plugins.upgrade_staged"));
+        } else {
+          toast.success(t("page.open_platform.plugins.upgrade_succeeded"));
+        }
         await refreshAfterMutation();
       } catch (err: unknown) {
         toast.error(errorMessage(err));
@@ -1115,6 +1122,33 @@ export function PluginsInstalledPage() {
                               )}
                           </div>
                         )}
+
+                        {canWritePlugins &&
+                          plugin.status === "pending_reapproval" && (
+                            // A staged upgrade keeps the old version running until a
+                            // super admin approves the enlarged permissions here.
+                            <div className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--um-warning-border)] bg-[var(--um-warning-bg,transparent)] px-2.5 py-1.5 text-xs text-[var(--um-warning-text)]">
+                              <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                              <span className="flex-1 min-w-0">
+                                {t("page.plugins.permission_diff_title", {
+                                  defaultValue:
+                                    "Expanded permissions require re-approval",
+                                })}
+                              </span>
+                              <SuperAdminHint allowed={isSuperAdmin}>
+                                <button
+                                  type="button"
+                                  disabled={isRestoring || !isSuperAdmin}
+                                  onClick={() => void handleRestore(plugin)}
+                                  className="inline-flex items-center gap-1 font-medium underline cursor-pointer disabled:opacity-50"
+                                >
+                                  {t("page.plugins.reapprove_restore", {
+                                    defaultValue: "Approve & Restore",
+                                  })}
+                                </button>
+                              </SuperAdminHint>
+                            </div>
+                          )}
 
                         {canWritePlugins && (
                           <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-muted-foreground">

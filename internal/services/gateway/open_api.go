@@ -1513,6 +1513,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 					"plugin_id":                   pl.ID,
 					"version":                     pl.Version,
 					"active_version":              pl.ActiveVersion,
+					"staged_version":              pl.StagedVersion,
 					"publisher":                   pl.Publisher,
 					"image_digest":                pl.ImageDigest,
 					"manifest":                    pl.Manifest,
@@ -1734,16 +1735,23 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				problem.Write(c, problem.BadRequest("REAPPROVAL_REQUIRED", "Bad Request", "approve_expanded=true is required to restore plugin with expanded permissions"))
 				return
 			}
+			// A staged upgrade is approved against the staged manifest: the stored one
+			// still describes the running version and would silently drop every
+			// permission the new version adds.
+			restoreManifest := pl.Manifest
+			if sm, ok := deps.Plugins.StagedManifest(c.Request.Context(), pl); ok {
+				restoreManifest = sm
+			}
 			approvedScopes := req.ApprovedScopes
 			if len(approvedScopes) == 0 {
-				seen := make(map[string]struct{}, len(pl.Manifest.Scopes)+len(pl.Manifest.DelegatedScopes))
-				for _, sc := range pl.Manifest.Scopes {
+				seen := make(map[string]struct{}, len(restoreManifest.Scopes)+len(restoreManifest.DelegatedScopes))
+				for _, sc := range restoreManifest.Scopes {
 					if _, exists := seen[sc]; !exists {
 						seen[sc] = struct{}{}
 						approvedScopes = append(approvedScopes, sc)
 					}
 				}
-				for _, sc := range pl.Manifest.DelegatedScopes {
+				for _, sc := range restoreManifest.DelegatedScopes {
 					if _, exists := seen[sc]; !exists {
 						seen[sc] = struct{}{}
 						approvedScopes = append(approvedScopes, sc)
@@ -1752,11 +1760,11 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			}
 			approvedHosts := req.ApprovedHosts
 			if len(approvedHosts) == 0 {
-				approvedHosts = pl.Manifest.AllowedHosts
+				approvedHosts = restoreManifest.AllowedHosts
 			}
 			approvedHostCaps := req.ApprovedHostCapabilities
 			if len(approvedHostCaps) == 0 {
-				approvedHostCaps = pl.Manifest.HostCapabilities
+				approvedHostCaps = restoreManifest.HostCapabilities
 			}
 			rec, err := deps.Plugins.RestorePlugin(c.Request.Context(), pluginID, req.ApproveExpanded, approvedScopes, approvedHosts, approvedHostCaps)
 			if err != nil {

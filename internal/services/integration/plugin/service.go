@@ -597,7 +597,45 @@ func (s *Service) UninstallPluginWithOptions(ctx context.Context, pluginID strin
 
 // GetPlugin returns a single installed plugin.
 func (s *Service) GetPlugin(ctx context.Context, pluginID string) (PluginRecord, error) {
-	return s.store.GetPlugin(ctx, pluginID)
+	p, err := s.store.GetPlugin(ctx, pluginID)
+	if err != nil {
+		return p, err
+	}
+	s.attachStagedPermissionDiff(ctx, &p)
+	return p, nil
+}
+
+// StagedManifest returns the manifest of the version staged for approval, when the
+// plugin has one and the store can read it. The stored manifest of a plugin with a
+// staged upgrade still describes the running (active) version.
+func (s *Service) StagedManifest(ctx context.Context, p PluginRecord) (Manifest, bool) {
+	staged := p.stagedVersionOf()
+	if staged == "" {
+		return Manifest{}, false
+	}
+	vs, err := s.v2()
+	if err != nil {
+		return Manifest{}, false
+	}
+	pkg, err := vs.GetPackage(ctx, p.ID, staged)
+	if err != nil {
+		return Manifest{}, false
+	}
+	return pkg.Manifest, true
+}
+
+// attachStagedPermissionDiff fills PendingPermissionDiff for a plugin whose staged
+// upgrade enlarges the approved permission envelope, so the console can show what
+// the operator is being asked to approve.
+func (s *Service) attachStagedPermissionDiff(ctx context.Context, p *PluginRecord) {
+	m, ok := s.StagedManifest(ctx, *p)
+	if !ok {
+		return
+	}
+	diff := contracts.ComputePermissionDiff(ApprovedPermissionSnapshot(*p), m.PermissionSnapshot())
+	if diff.HasExpansion() {
+		p.PendingPermissionDiff = &diff
+	}
 }
 
 // ListPlugins returns all installed plugins.

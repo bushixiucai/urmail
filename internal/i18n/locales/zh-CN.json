@@ -2052,6 +2052,7 @@
   "page.open_platform.plugins.upgrade_preflight_title": "核心升级兼容性预检",
   "page.open_platform.plugins.upgrade_preflight_will_disable": "将被自动禁用",
   "page.open_platform.plugins.upgrade_succeeded": "插件已从目录升级",
+  "page.open_platform.plugins.upgrade_staged": "新版本已暂存：需要超级管理员批准扩大后的权限后才会生效，当前仍运行旧版本",
   "page.open_platform.plugins.upgrading": "升级中…",
   "page.open_platform.plugins.upload_desc": "上传已签名的 .urplug 插件包进行安装或升级。",
   "page.open_platform.plugins.upload_file_label": "选择 .urplug 文件",

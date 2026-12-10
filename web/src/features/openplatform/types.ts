@@ -207,6 +207,7 @@ export interface PluginRecord {
   plugin_id?: string;
   version?: string;
   active_version?: string;
+  staged_version?: string;
   image_digest?: string;
   publisher?: string;
   manifest?: PluginManifest;

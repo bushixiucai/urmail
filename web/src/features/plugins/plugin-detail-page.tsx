@@ -381,8 +381,15 @@ export function PluginDetailPage() {
     } else if (action.kind === "upgrade") {
       setUpgrading(true);
       try {
-        await upgradePluginFromCatalog(pid, stepUpToken);
-        toast.success(t("page.open_platform.plugins.upgrade_succeeded"));
+        const { pendingReapproval } = await upgradePluginFromCatalog(
+          pid,
+          stepUpToken,
+        );
+        if (pendingReapproval) {
+          toast.warning(t("page.open_platform.plugins.upgrade_staged"));
+        } else {
+          toast.success(t("page.open_platform.plugins.upgrade_succeeded"));
+        }
         await refreshAfterMutation(true);
       } catch (err: unknown) {
         toast.error(errorMessage(err));
@@ -1168,18 +1175,19 @@ export function PluginDetailPage() {
               />
             )}
 
-            {plugin.permission_diff && (
+            {(plugin.permission_diff ||
+              plugin.status === "pending_reapproval") && (
               <InlineAlert
                 variant="warning"
                 title={t("page.plugins.permission_diff_title", {
                   defaultValue: "Expanded permissions require re-approval",
                 })}
                 message={[
-                  ...(plugin.permission_diff.added_scopes ?? []),
-                  ...(plugin.permission_diff.added_delegated_scopes ?? []),
-                  ...(plugin.permission_diff.added_host_capabilities ?? []),
-                  ...(plugin.permission_diff.added_allowed_hosts ?? []),
-                  ...(plugin.permission_diff.elevated_hooks ?? []),
+                  ...(plugin.permission_diff?.added_scopes ?? []),
+                  ...(plugin.permission_diff?.added_delegated_scopes ?? []),
+                  ...(plugin.permission_diff?.added_host_capabilities ?? []),
+                  ...(plugin.permission_diff?.added_allowed_hosts ?? []),
+                  ...(plugin.permission_diff?.elevated_hooks ?? []),
                 ].join(", ")}
                 action={
                   canWritePlugins ? (

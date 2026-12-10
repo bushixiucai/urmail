@@ -2084,6 +2084,18 @@ func TestLiveUpgradeWithExpansionMovesToPendingReapprovalAndPreservesActive(t *t
 		t.Fatalf("expected active_version/manifest preserved at 1.0.0, got active=%s manifest=%s", rec.ActiveVersion, rec.Manifest.Version)
 	}
 
+	// The console needs to show what is being approved: the staged upgrade's added
+	// permissions are exposed as a pending diff and its manifest is readable.
+	if rec.PendingPermissionDiff == nil || !rec.PendingPermissionDiff.HasExpansion() {
+		t.Fatalf("expected a pending permission diff for the staged upgrade, got %+v", rec.PendingPermissionDiff)
+	}
+	if got := rec.PendingPermissionDiff.AddedHostCapabilities; len(got) != 1 || got[0] != "net:http@1" {
+		t.Fatalf("expected net:http@1 as the added host capability, got %v", got)
+	}
+	if sm, ok := svc.StagedManifest(ctx, rec); !ok || sm.Version != "2.0.0" {
+		t.Fatalf("expected staged manifest 2.0.0, got ok=%v version=%s", ok, sm.Version)
+	}
+
 	// Operator approves expanded permissions via RestorePlugin.
 	restored, err := svc.RestorePlugin(ctx, "live-up", true, []string{"mail:read", "mail:send"}, nil, []string{"core:kv@1", "net:http@1"})
 	if err != nil {

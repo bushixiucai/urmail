@@ -189,8 +189,8 @@ export async function installFromCatalog(payload: {
 export async function upgradePluginFromCatalog(
   pid: string,
   stepUpToken?: string,
-): Promise<void> {
-  await request(
+): Promise<{ pendingReapproval: boolean }> {
+  const res = await request<{ plugin?: { status?: string } }>(
     `/api/open/v1/plugins/${encodeURIComponent(pid)}/upgrade-from-catalog`,
     {
       method: "POST",
@@ -198,6 +198,9 @@ export async function upgradePluginFromCatalog(
       body: {},
     },
   );
+  // An upgrade that enlarges permissions is only staged: the old version keeps
+  // running until a super admin approves it.
+  return { pendingReapproval: res?.plugin?.status === "pending_reapproval" };
 }
 
 export async function inspectPluginPackage(

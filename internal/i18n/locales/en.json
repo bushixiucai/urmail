@@ -2052,6 +2052,7 @@
   "page.open_platform.plugins.upgrade_preflight_title": "Core Upgrade Compatibility Pre-flight",
   "page.open_platform.plugins.upgrade_preflight_will_disable": "Will Be Disabled",
   "page.open_platform.plugins.upgrade_succeeded": "Plugin upgraded from catalog",
+  "page.open_platform.plugins.upgrade_staged": "New version staged: a super admin must approve its expanded permissions before it takes effect. The previous version keeps running.",
   "page.open_platform.plugins.upgrading": "Upgrading…",
   "page.open_platform.plugins.upload_desc": "Upload a signed .urplug package to install or upgrade.",
   "page.open_platform.plugins.upload_file_label": "Select .urplug file",

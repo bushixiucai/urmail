@@ -131,7 +131,9 @@ describe("Track 3: Plugin Install Wizard, Batch Ops & Safe Uninstall", () => {
     vi.mocked(pluginsApi.uninstallPlugin).mockResolvedValue();
     vi.mocked(pluginsApi.enablePlugin).mockResolvedValue();
     vi.mocked(pluginsApi.disablePlugin).mockResolvedValue();
-    vi.mocked(pluginsApi.upgradePluginFromCatalog).mockResolvedValue();
+    vi.mocked(pluginsApi.upgradePluginFromCatalog).mockResolvedValue({
+      pendingReapproval: false,
+    });
   });
 
   afterEach(() => {
@@ -272,6 +274,52 @@ describe("Track 3: Plugin Install Wizard, Batch Ops & Safe Uninstall", () => {
         true,
       );
     });
+  });
+
+  it("PluginsInstalledPage offers a re-approval entry for a staged upgrade (pending_reapproval)", async () => {
+    vi.mocked(pluginsApi.listCatalogUpdates).mockResolvedValue([]);
+    vi.mocked(pluginsApi.listPlugins).mockResolvedValue({
+      devMode: false,
+      plugins: [
+        {
+          id: "staged-plugin",
+          plugin_id: "staged-plugin",
+          name: "Staged Plugin",
+          version: "2.0.0",
+          active_version: "1.0.0",
+          staged_version: "2.0.0",
+          enabled: true,
+          status: "pending_reapproval",
+          approved_by_operator: true,
+          permission_diff: { added_host_capabilities: ["net:http@1"] },
+          manifest: {
+            id: "staged-plugin",
+            name: "Staged Plugin",
+            version: "1.0.0",
+            scopes: [],
+          },
+        },
+      ],
+    } as never);
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/console/plugins"]}>
+          <Routes>
+            <Route path="/console/plugins" element={<PluginsInstalledPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Staged Plugin")).toBeTruthy();
+    });
+    expect(
+      screen.getByRole("button", { name: "Approve & Restore" }),
+    ).toBeTruthy();
   });
 
   it("PluginsGovernanceTabs renders shared 2-tab navigation with active state", () => {

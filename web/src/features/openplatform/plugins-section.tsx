@@ -830,8 +830,8 @@ export function PluginsSection() {
     const pid = getPluginId(plugin);
     setUpgradingPluginId(pid);
     try {
-      await withStepUp((stepUpToken) =>
-        request(
+      const res = await withStepUp((stepUpToken) =>
+        request<{ plugin?: { status?: string } }>(
           `/api/open/v1/plugins/${encodeURIComponent(pid)}/upgrade-from-catalog`,
           {
             method: "POST",
@@ -840,7 +840,11 @@ export function PluginsSection() {
           },
         ),
       );
-      toast.success(t("page.open_platform.plugins.upgrade_succeeded"));
+      if (res?.plugin?.status === "pending_reapproval") {
+        toast.warning(t("page.open_platform.plugins.upgrade_staged"));
+      } else {
+        toast.success(t("page.open_platform.plugins.upgrade_succeeded"));
+      }
       await Promise.all([loadPlugins(), loadCatalogUpdates()]);
     } catch (err: unknown) {
       if (!isStepUpCancelled(err)) toast.error(lifecycleErrorMessage(err));
