@@ -564,7 +564,7 @@ func BuildThemeCSP(m ThemeManifest) string {
 		connectSrc = append(connectSrc, norm)
 	}
 	return fmt.Sprintf(
-		"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src %s; frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+		"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src %s; frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
 		strings.Join(connectSrc, " "),
 	)
 }

@@ -421,7 +421,7 @@ func writeFE001StaticApp(b *strings.Builder, indent, appRoot, matcherSuffix stri
 	fmt.Fprintf(b, "%shandle {\n", indent)
 	fmt.Fprintf(b, "%s\ttry_files {path} /index.html\n", indent)
 	fmt.Fprintf(b, "%s\theader Cache-Control \"no-cache\"\n", indent)
-	fmt.Fprintf(b, "%s\theader Content-Security-Policy \"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'\"\n", indent)
+	fmt.Fprintf(b, "%s\theader Content-Security-Policy \"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'\"\n", indent)
 	fmt.Fprintf(b, "%s\tfile_server\n", indent)
 	fmt.Fprintf(b, "%s}\n", indent)
 }

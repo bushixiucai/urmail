@@ -60,7 +60,7 @@ func TestBuildAppThemeCSP(t *testing.T) {
 		"default-src 'self'",
 		"script-src 'self'",
 		"style-src 'self' 'unsafe-inline'",
-		"img-src 'self' data: blob:",
+		"img-src 'self' data: blob: https:",
 		"font-src 'self' data:",
 		"connect-src 'self' https://api.example.test;",
 		"frame-src 'self'",

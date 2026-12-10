@@ -1383,8 +1383,8 @@ export function WebmailReadingPane({
     >
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-y-auto">
         {/* 1. Header Toolbar */}
-        <div className="@container h-12 px-3 sm:px-4 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between gap-2 min-w-0 shrink-0">
-          <div className="flex items-center gap-1 min-w-0">
+        <div className="@container min-h-12 py-1.5 px-3 sm:px-4 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between gap-2 min-w-0 flex-wrap shrink-0">
+          <div className="flex items-center gap-1 min-w-0 flex-wrap">
             {onBack && (
               <Button
                 data-testid="reading-back-button"
@@ -1515,7 +1515,7 @@ export function WebmailReadingPane({
                 {t("webmail_next.create_event_from_mail")}
               </span>
             </Button>
-            <div className="shrink-0 flex items-center gap-1">
+            <div className="flex items-center gap-1 flex-wrap">
               {hooks.applyFilters<React.ReactNode[]>(
                 "mail.message.actions",
                 [],
