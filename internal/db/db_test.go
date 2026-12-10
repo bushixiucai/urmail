@@ -30,27 +30,6 @@ func applyMigrations(t *testing.T, url string) {
 	}
 }
 
-// truncate wipes the seeded data so that the assertions below can count rows
-// without having to reason about leftovers from an earlier run.
-func truncate(t *testing.T, pool *db.Pool) {
-	t.Helper()
-
-	ctx := context.Background()
-	tx, err := pool.PlatformTx(ctx)
-	if err != nil {
-		t.Fatalf("begin transaction: %v", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		TRUNCATE mailbox_storage_reservations,mailboxes, mailbox_aliases, mailbox_usage, domains,
-		         tenants, brands, users, settings CASCADE`); err != nil {
-		_ = tx.Rollback(ctx)
-		t.Fatalf("truncate: %v", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatalf("commit truncate: %v", err)
-	}
-}
-
 // TestMigrationIsReversible proves that the schema can be torn down again.
 // A migration without a working `down` would leave a box that cannot be
 // rolled back.
@@ -95,8 +74,6 @@ func TestTenantIsolation(t *testing.T) {
 		t.Fatalf("open app pool: %v", err)
 	}
 	defer app.Close()
-
-	truncate(t, platform)
 
 	// Seed two tenants, each with one domain and one mailbox.
 	tx, err := platform.PlatformTx(ctx)
@@ -323,8 +300,6 @@ func TestSettingsAndBrandsRLSSecurity(t *testing.T) {
 	}
 	defer app.Close()
 
-	truncate(t, platform)
-
 	// Seed one brand and one tenant via platform role
 	tx, err := platform.PlatformTx(ctx)
 	if err != nil {
@@ -429,8 +404,6 @@ func TestDovecotRolePermissions(t *testing.T) {
 	}
 	defer platform.Close()
 
-	truncate(t, platform)
-
 	// Seed brand, tenant, domain, mailbox via platform role
 	tx, err := platform.PlatformTx(ctx)
 	if err != nil {
@@ -521,7 +494,16 @@ func TestTightenedRLSGrants(t *testing.T) {
 	}
 	defer app.Close()
 
-	truncate(t, platform)
+	for _, pool := range []*db.Pool{platform, app} {
+		var role string
+		var canTruncate bool
+		if err := pool.QueryRow(ctx, `SELECT current_user, has_table_privilege(current_user, 'compliance.read_audit_log', 'TRUNCATE')`).Scan(&role, &canTruncate); err != nil {
+			t.Fatal(err)
+		}
+		if canTruncate {
+			t.Fatalf("runtime role %s can truncate read-audit history", role)
+		}
+	}
 
 	// Seed two tenants and one audit log per tenant via the platform role.
 	tx, err := platform.PlatformTx(ctx)

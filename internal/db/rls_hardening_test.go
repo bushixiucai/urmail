@@ -33,11 +33,6 @@ func TestRLSHardening(t *testing.T) {
 		t.Fatalf("platform tx: %v", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `TRUNCATE ticket_messages, tickets, audit_logs, channels, announcements,
-		sessions, user_tenant_roles, platform_admins, users, mailboxes, domains, tenants, brands, settings CASCADE`); err != nil {
-		t.Fatalf("truncate: %v", err)
-	}
-
 	var brandID, tenantA, tenantB, userA, userB int64
 	if err := tx.QueryRow(ctx, "INSERT INTO brands (slug, name) VALUES ('rls8', 'RLS8') RETURNING id").Scan(&brandID); err != nil {
 		t.Fatalf("brand: %v", err)

@@ -190,7 +190,7 @@ func TestAlertmanagerTelegramTemplateRendering(t *testing.T) {
 			},
 			wantSubstrings: []string{
 				"🟢 <b>[已恢复] 最近一次自动备份失败</b>",
-				"<b>恢复：</b>2026-12-06 14:42:38",
+				"<b>恢复：</b>" + now.Local().Format("2006-01-02 15:04:05"),
 				"https://mail.example.com/dashboard/d/urmail-backup",
 				"<code>UrmailBackupFailed</code>",
 			},

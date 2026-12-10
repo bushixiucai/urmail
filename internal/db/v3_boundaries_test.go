@@ -29,7 +29,6 @@ func v3Seed(t *testing.T) (*db.Pool, *db.Pool, int64, int64) {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
-	truncate(t, platform)
 	var brand, tenant, domain int64
 	if err = platform.QueryRow(ctx, "INSERT INTO brands(slug,name) VALUES('v3','V3') RETURNING id").Scan(&brand); err != nil {
 		t.Fatal(err)
