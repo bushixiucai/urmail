@@ -55,9 +55,6 @@ func TestRequireTenantTxScopesQueries(t *testing.T) {
 	}
 	// No-op after a successful commit; ensures the pool can close on failure.
 	defer func() { _ = ptx.Rollback(ctx) }()
-	if _, err := ptx.Exec(ctx, "TRUNCATE users, domains, tenants, brands CASCADE"); err != nil {
-		t.Fatalf("truncate: %v", err)
-	}
 	if _, err := ptx.Exec(ctx, "INSERT INTO brands (slug, name) VALUES ('acme-brand', 'Acme Brand')"); err != nil {
 		t.Fatalf("seed brand: %v", err)
 	}

@@ -278,9 +278,12 @@ func TestComplianceGrantManagementAPIAndMetadataExport(t *testing.T) {
 	response = httptest.NewRecorder()
 	engine.ServeHTTP(response, httptest.NewRequestWithContext(ctx, http.MethodPost, "/grants", strings.NewReader(body)))
 	var grant struct {
-		Grant store.ComplianceGrants `json:"grant"`
+		Grant struct {
+			ID               int64     `json:"id"`
+			OwnerConfirmedAt time.Time `json:"owner_confirmed_at"`
+		} `json:"grant"`
 	}
-	if response.Code != 201 || json.Unmarshal(response.Body.Bytes(), &grant) != nil || grant.Grant.OwnerConfirmedAt == 0 {
+	if response.Code != 201 || json.Unmarshal(response.Body.Bytes(), &grant) != nil || grant.Grant.ID <= 0 || grant.Grant.OwnerConfirmedAt.IsZero() {
 		t.Fatalf("owner grant=%d %s", response.Code, response.Body)
 	}
 	for range 2 {

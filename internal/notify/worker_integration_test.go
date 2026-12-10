@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	pgtype "github.com/jackc/pgx/v5/pgtype"
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -460,12 +461,15 @@ func TestPostClaimPreparationFailureMarksFailed(t *testing.T) {
 	if err = p.QueryRow(ctx, "INSERT INTO tenants(brand_id,name,slug,status) VALUES($1,'PrepFail','prepfail','active') RETURNING id", brand).Scan(&tenant); err != nil {
 		t.Fatal(err)
 	}
-	// Insert a contact_verification row with missing secret_payload and an
-	// unverified non-verification row, plus a missing template row.
+	// PostgreSQL rejects unverified recipients before the worker can claim them.
+	var pgErr *pgconn.PgError
+	if _, err = p.Exec(ctx, "INSERT INTO notification_outbox(tenant_id,kind,message_key,dedupe_key,channel,state,recipient,recipient_verified) VALUES($1,'dns_requires_review','notification.dns_requires_review','prep-unverified','email','pending','u2@example.test',false)", tenant); !errors.As(err, &pgErr) || pgErr.Code != "23514" || pgErr.ConstraintName != "notification_outbox_check" {
+		t.Fatalf("expected unverified recipient constraint, got %v", err)
+	}
 	if _, err = p.Exec(ctx, "INSERT INTO notification_outbox(tenant_id,kind,message_key,dedupe_key,channel,state,recipient,recipient_verified) VALUES($1,'contact_verification','notification.dns_requires_review','prep-missing-secret','email','pending','u@example.test',false)", tenant); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = p.Exec(ctx, "INSERT INTO notification_outbox(tenant_id,kind,message_key,dedupe_key,channel,state,recipient,recipient_verified) VALUES($1,'dns_requires_review','notification.dns_requires_review','prep-unverified','email','pending','u2@example.test',false)", tenant); err != nil {
+	if _, err = p.Exec(ctx, "INSERT INTO notification_outbox(tenant_id,kind,message_key,dedupe_key,channel,state,recipient,recipient_verified,secret_payload) VALUES($1,'contact_verification','notification.dns_requires_review','prep-bad-secret','email','pending','u2@example.test',false,'enc:v1:AA')", tenant); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = p.Exec(ctx, "INSERT INTO notification_outbox(tenant_id,kind,message_key,dedupe_key,channel,state,recipient,recipient_verified) VALUES($1,'dns_requires_review','notification.nonexistent_template_key','prep-bad-tpl','email','pending','u3@example.test',true)", tenant); err != nil {
@@ -493,7 +497,7 @@ func TestPostClaimPreparationFailureMarksFailed(t *testing.T) {
 		want   string
 	}{
 		{"prep-missing-secret", "verification credential missing"},
-		{"prep-unverified", "notification contact is unverified"},
+		{"prep-bad-secret", "verification credential unavailable"},
 		{"prep-bad-tpl", "notification template unavailable"},
 	} {
 		var state string
