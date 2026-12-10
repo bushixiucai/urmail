@@ -70,9 +70,10 @@ RUN groupadd -g 5000 vmail && groupadd -o -g 5000 mailinabox \
     && test "$(id -u mailinabox)" = "5000" && getent passwd mailinabox >/dev/null \
     && test "$(getent group mailinabox | cut -d: -f3)" = "5000" \
     && test "$(getent group urmail-mail | cut -d: -f3)" = "5001" \
-    && mkdir -p /srv/urmail/config /srv/urmail/data /srv/urmail/data/mail /srv/urmail/data/sieve /var/lib/urmail /var/lib/urmail-agent /run/urmail \
+    && mkdir -p /srv/urmail/config /srv/urmail/data /srv/urmail/data/mail /srv/urmail/data/sieve /var/lib/urmail /var/lib/urmail-agent /run/urmail /run/urmail-plugin-gw \
     && mkdir -p /run/urmail-policy /var/log/urmail \
-    && chown 5000:5000 /run/urmail /var/lib/urmail \
+    && chown 5000:5000 /run/urmail /run/urmail-plugin-gw /var/lib/urmail \
+    && chmod 0750 /run/urmail-plugin-gw \
     && chown 5000:5001 /run/urmail-policy && chmod 0750 /run/urmail-policy \
     && chown 0:5001 /var/log/urmail && chmod 0750 /var/log/urmail \
     && install -d -o 0 -g 0 -m 0700 /etc/urmail \

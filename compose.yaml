@@ -152,8 +152,8 @@ services:
       - ${URMAIL_DATA_ROOT:-./data}/archive:/var/lib/urmail
       # privileged agent 的 unix socket 目录
       - ${URMAIL_DATA_ROOT:-./data}/agent-run:/run/urmail
-      # plugin-host 专用网关 socket 目录（禁止 plugin-host 访问 agent.sock）
-      - ${URMAIL_DATA_ROOT:-./data}/plugin-gw:/run/urmail-plugin-gw
+      # plugin-host 专用网关 socket 命名卷（由镜像 /run/urmail-plugin-gw 5000:5000 初始化，禁止访问 agent.sock）
+      - plugin-gw:/run/urmail-plugin-gw
       - ${URMAIL_AGENT_STATE_HOST_DIR:-${URMAIL_DATA_ROOT:-./data}/agent-state}:/var/lib/urmail-agent:ro
       # P3-DW-01: the whole data root (rw) so the writer lease lives at
       # <DATA_ROOT>/.urmail-writer.lease.  Only urmaild gets this mount; the
@@ -197,7 +197,7 @@ services:
       URMAIL_OUTBOUND_PROXY_URL: ${URMAIL_OUTBOUND_PROXY_URL:-}
       URMAIL_PLUGIN_RECONCILE_INTERVAL: ${URMAIL_PLUGIN_RECONCILE_INTERVAL:-30s}
     volumes:
-      - ${URMAIL_DATA_ROOT:-./data}/plugin-gw:/run/urmail-plugin-gw
+      - plugin-gw:/run/urmail-plugin-gw
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:18082/healthz"]
       interval: 15s
@@ -647,3 +647,6 @@ networks:
     internal: true
   urmail-plugins:
     name: urmail-plugins
+
+volumes:
+  plugin-gw:
