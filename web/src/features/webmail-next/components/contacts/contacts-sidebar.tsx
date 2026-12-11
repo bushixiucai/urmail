@@ -46,6 +46,7 @@ interface ContactsSidebarProps {
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
   hideBackToMail?: boolean;
+  embedded?: boolean;
 }
 
 export function ContactsSidebar({
@@ -71,6 +72,7 @@ export function ContactsSidebar({
   mobileOpen = false,
   onCloseMobile,
   hideBackToMail = false,
+  embedded = false,
 }: ContactsSidebarProps) {
   const { t } = useTranslation();
   const [creatingGroup, setCreatingGroup] = useState(false);
@@ -236,7 +238,7 @@ export function ContactsSidebar({
           )}
         </Button>
 
-        {corpEnabled && (
+        {corpEnabled && !embedded && (
           <Button
             type="button"
             variant="ghost"

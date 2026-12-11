@@ -5,12 +5,12 @@ import { useTranslation } from "react-i18next";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
+  ArrowRight,
   Blocks,
   BookUser,
   Calendar,
   CheckCircle2,
   CheckSquare,
-  ExternalLink,
   FileText,
   Mail,
   Pin,
@@ -40,8 +40,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
+import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
+import { PluginIcon } from "@/features/workspace/components/plugin-icon";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
 import {
   getMailboxAddress,
@@ -253,6 +255,8 @@ export function WorkspaceAppsPage() {
 
   const [consentTarget, setConsentTarget] =
     useState<NormalizedWorkspaceAppItem | null>(null);
+  const [revokeTarget, setRevokeTarget] =
+    useState<NormalizedWorkspaceAppItem | null>(null);
 
   const mailboxScope = (getMailboxAddress() || "").toLowerCase();
   const appsQueryKey = workspaceKeys.apps(mailboxScope);
@@ -354,6 +358,29 @@ export function WorkspaceAppsPage() {
     executeWorkspaceFrameAction(type, payload, navigate);
   };
 
+  const revokeConfirmDialog = (
+    <ConfirmDialog
+      open={Boolean(revokeTarget)}
+      onOpenChange={(open) => {
+        if (!open && !revokeMutation.isPending) {
+          setRevokeTarget(null);
+        }
+      }}
+      title={t("workspace.apps.revoke_access")}
+      description={
+        revokeTarget ? getLocalizedAppName(revokeTarget, t) : undefined
+      }
+      confirmLabel={t("workspace.apps.revoke_access")}
+      destructive
+      onConfirm={async () => {
+        if (!revokeTarget) return;
+        const target = revokeTarget;
+        setRevokeTarget(null);
+        await revokeMutation.mutateAsync(target).catch(() => {});
+      }}
+    />
+  );
+
   if (activePluginId) {
     const needsConsent = activeApp ? isConsentRequired(activeApp) : false;
     if (
@@ -427,7 +454,7 @@ export function WorkspaceAppsPage() {
                 variant="outline"
                 size="sm"
                 disabled={revokeMutation.isPending}
-                onClick={() => revokeMutation.mutate(activeApp)}
+                onClick={() => setRevokeTarget(activeApp)}
                 data-testid={`workspace-app-revoke-${activeApp.plugin_id}`}
               >
                 <Unlink className="mr-1.5 h-4 w-4" />
@@ -440,7 +467,7 @@ export function WorkspaceAppsPage() {
         {appsQuery.isLoading ? (
           <div
             data-testid="workspace-app-detail-loading"
-            className="flex flex-1 flex-col gap-4 py-4"
+            className="flex flex-1 flex-col gap-4 px-6 py-4"
           >
             <Skeleton className="h-8 w-64" />
             <Skeleton className="min-h-[400px] flex-1" />
@@ -498,6 +525,7 @@ export function WorkspaceAppsPage() {
           onClose={() => setConsentTarget(null)}
           onConfirm={(app) => grantMutation.mutate(app)}
         />
+        {revokeConfirmDialog}
       </div>
     );
   }
@@ -607,7 +635,7 @@ export function WorkspaceAppsPage() {
                     data-testid={`workspace-builtin-open-${app.id}`}
                   >
                     <Link to={app.to}>
-                      <ExternalLink className="mr-1.5 h-4 w-4" />
+                      <ArrowRight className="mr-1.5 h-4 w-4" />
                       {t("workspace.apps.open")}
                     </Link>
                   </Button>
@@ -631,7 +659,19 @@ export function WorkspaceAppsPage() {
           </h2>
         </div>
 
-        {appsQuery.isLoading ? (
+        {workspaceTheme?.safeMode?.active ? (
+          <EmptyState
+            icon={<ShieldAlert className="h-6 w-6" />}
+            title={t("workspace.apps.plugins_section_title", {
+              defaultValue: "Extension Plugins",
+            })}
+            description={
+              workspaceTheme.safeMode.reason === "server"
+                ? t("workspace.safe_mode.banner_server")
+                : t("workspace.safe_mode.banner_query")
+            }
+          />
+        ) : appsQuery.isLoading ? (
           <div
             data-testid="workspace-apps-loading"
             className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
@@ -695,18 +735,23 @@ export function WorkspaceAppsPage() {
                 >
                   <CardHeader className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 space-y-1">
-                        <CardTitle className="truncate text-base">
-                          {displayName}
-                        </CardTitle>
-                        {(app.publisher || app.version) && (
-                          <p className="truncate text-xs tabular-nums text-muted-foreground">
-                            {app.publisher
-                              ? `${app.publisher}${app.version ? " · " : ""}`
-                              : ""}
-                            {app.version ? `v${app.version}` : ""}
-                          </p>
-                        )}
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                          <PluginIcon name={app.icon} className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0 space-y-1">
+                          <CardTitle className="truncate text-base">
+                            {displayName}
+                          </CardTitle>
+                          {(app.publisher || app.version) && (
+                            <p className="truncate text-xs tabular-nums text-muted-foreground">
+                              {app.publisher
+                                ? `${app.publisher}${app.version ? " · " : ""}`
+                                : ""}
+                              {app.version ? `v${app.version}` : ""}
+                            </p>
+                          )}
+                        </div>
                       </div>
                       <Badge
                         variant={needsConsent ? "secondary" : "default"}
@@ -769,7 +814,7 @@ export function WorkspaceAppsPage() {
                           variant="outline"
                           size="sm"
                           disabled={revokeMutation.isPending}
-                          onClick={() => revokeMutation.mutate(app)}
+                          onClick={() => setRevokeTarget(app)}
                           data-testid={`workspace-app-revoke-${app.plugin_id}`}
                         >
                           <Unlink className="mr-1.5 h-4 w-4" />
@@ -812,7 +857,7 @@ export function WorkspaceAppsPage() {
                           variant="outline"
                           size="sm"
                           disabled={revokeMutation.isPending}
-                          onClick={() => revokeMutation.mutate(app)}
+                          onClick={() => setRevokeTarget(app)}
                           data-testid={`workspace-app-revoke-${app.plugin_id}`}
                         >
                           <Unlink className="mr-1.5 h-4 w-4" />
@@ -824,7 +869,7 @@ export function WorkspaceAppsPage() {
                           onClick={() => handleOpenOrAdd(app)}
                           data-testid={`workspace-app-open-${app.plugin_id}`}
                         >
-                          <ExternalLink className="mr-1.5 h-4 w-4" />
+                          <ArrowRight className="mr-1.5 h-4 w-4" />
                           {t("workspace.apps.open")}
                         </Button>
                       </>
@@ -844,6 +889,7 @@ export function WorkspaceAppsPage() {
         onClose={() => setConsentTarget(null)}
         onConfirm={(app) => grantMutation.mutate(app)}
       />
+      {revokeConfirmDialog}
     </div>
   );
 }

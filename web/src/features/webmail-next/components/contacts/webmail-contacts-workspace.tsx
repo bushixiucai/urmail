@@ -88,6 +88,7 @@ export interface WebmailContactsWorkspaceProps {
   onComposeMany?: (addresses: string[]) => void;
   onViewCorrespondence?: (email: string) => void;
   hideBackToMail?: boolean;
+  embedded?: boolean;
 }
 
 function ContactsWorkspaceInner({
@@ -97,6 +98,7 @@ function ContactsWorkspaceInner({
   onViewCorrespondence,
   initialContactId,
   hideBackToMail = false,
+  embedded = false,
 }: WebmailContactsWorkspaceProps) {
   const { t } = useTranslation();
   const errorMessage = useApiErrorMessage();
@@ -176,10 +178,11 @@ function ContactsWorkspaceInner({
   const corpInitQuery = useQuery({
     queryKey: ["corporate-directory"],
     queryFn: ({ signal }) => listCorporateContacts(signal),
+    enabled: !embedded,
     retry: false,
     staleTime: 60_000,
   });
-  const corpEnabled = Boolean(corpInitQuery.data?.enabled);
+  const corpEnabled = !embedded && Boolean(corpInitQuery.data?.enabled);
 
   const corpSearchQuery = useQuery({
     queryKey: ["corporate-directory-search", debouncedSearch],
@@ -693,31 +696,33 @@ function ContactsWorkspaceInner({
         className="flex-1 h-full flex flex-col overflow-hidden bg-[var(--um-ground)]"
       >
         {/* Mobile & Tablet Header Bar (< lg) */}
-        <header className="lg:hidden h-11 px-3 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between gap-2 shrink-0">
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            data-testid="btn-mobile-contacts-sidebar"
-            onClick={() => setMobileSidebarOpen(true)}
-            aria-label={t("webmail_next.toggle_navigation")}
-            className="h-8 w-8 p-1.5 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)]"
-          >
-            <Menu className="w-4 h-4" />
-          </Button>
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--um-ink)]">
-            <BookUser className="w-4 h-4 text-[var(--um-ink-secondary)]" />
-            <span>{t("contacts.title")}</span>
-          </div>
-          <Button
-            type="button"
-            size="sm"
-            onClick={handleNewContact}
-            className="h-7 px-2.5 py-1 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
-          >
-            {t("webmail_next.contacts_add")}
-          </Button>
-        </header>
+        {!embedded && (
+          <header className="lg:hidden h-11 px-3 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between gap-2 shrink-0">
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              data-testid="btn-mobile-contacts-sidebar"
+              onClick={() => setMobileSidebarOpen(true)}
+              aria-label={t("webmail_next.toggle_navigation")}
+              className="h-8 w-8 p-1.5 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)]"
+            >
+              <Menu className="w-4 h-4" />
+            </Button>
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--um-ink)]">
+              <BookUser className="w-4 h-4 text-[var(--um-ink-secondary)]" />
+              <span>{t("contacts.title")}</span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleNewContact}
+              className="h-7 px-2.5 py-1 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
+            >
+              {t("webmail_next.contacts_add")}
+            </Button>
+          </header>
+        )}
 
         {/* Status Notice / Error Strip */}
         {(error || notice) && (
@@ -818,6 +823,7 @@ function ContactsWorkspaceInner({
             mobileOpen={mobileSidebarOpen}
             onCloseMobile={() => setMobileSidebarOpen(false)}
             hideBackToMail={hideBackToMail}
+            embedded={embedded}
           />
 
           <div

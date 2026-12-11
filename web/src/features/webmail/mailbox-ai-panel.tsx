@@ -54,6 +54,12 @@ export function MailboxAIPanel({ message, draft, locked, onAdopt }: Props) {
   const [open, setOpen] = useState(false);
   const [tasks, setTasks] = useState<Grant[]>([]);
   const [saved, setSaved] = useState<Saved[]>([]);
+  const [tasksLoading, setTasksLoading] = useState(true);
+  const [summariesLoading, setSummariesLoading] = useState(
+    Boolean(
+      !onAdopt && message?.folder && message?.uid && message?.uid_validity,
+    ),
+  );
   const [task, setTask] = useState<Task>(onAdopt ? "improve" : "summary");
   const [instruction, setInstruction] = useState("");
   const [language, setLanguage] = useState(i18n?.resolvedLanguage || "en");
@@ -81,18 +87,28 @@ export function MailboxAIPanel({ message, draft, locked, onAdopt }: Props) {
   useEffect(() => {
     if (safeMode) {
       setTasks([]);
+      setTasksLoading(false);
       return;
     }
+    setTasksLoading(true);
     const ac = new AbortController();
     mailboxRequest<{ tasks: Grant[] }>(root + "/tasks", { signal: ac.signal })
       .then((v) => {
         if (!ac.signal.aborted) setTasks(v?.tasks || []);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!ac.signal.aborted) setTasksLoading(false);
+      });
     return () => ac.abort();
   }, [refresh, safeMode]);
   useEffect(() => {
-    if (!open || onAdopt || !folder || !uid || !validity) return;
+    if (onAdopt || !folder || !uid || !validity) {
+      setSaved([]);
+      setSummariesLoading(false);
+      return;
+    }
+    setSummariesLoading(true);
     const ac = new AbortController();
     mailboxRequest<{ summaries: Saved[] }>(root + "/summaries", {
       method: "POST",
@@ -100,13 +116,16 @@ export function MailboxAIPanel({ message, draft, locked, onAdopt }: Props) {
       signal: ac.signal,
     })
       .then((v) => {
-        if (!ac.signal.aborted) setSaved(v.summaries);
+        if (!ac.signal.aborted) setSaved(v?.summaries || []);
       })
       .catch((e) => {
         if (!ac.signal.aborted) setError(explainRef.current(e));
+      })
+      .finally(() => {
+        if (!ac.signal.aborted) setSummariesLoading(false);
       });
     return () => ac.abort();
-  }, [open, onAdopt, folder, uid, validity, refresh]);
+  }, [onAdopt, folder, uid, validity, refresh]);
   useEffect(() => {
     if (choices.length && !selected)
       setTask(choices[0].task.split("@")[0] as Task);
@@ -196,7 +215,9 @@ export function MailboxAIPanel({ message, draft, locked, onAdopt }: Props) {
       setBusy(false);
     }
   }
+  const loading = tasksLoading || summariesLoading;
   if (!choices.length && onAdopt) return null;
+  if (!onAdopt && !loading && !choices.length && !saved.length) return null;
   const main = result?.revised_text || result?.body || result?.translated_text;
   const shown = result && !(task === "summary" && saved.length > 0);
   return (

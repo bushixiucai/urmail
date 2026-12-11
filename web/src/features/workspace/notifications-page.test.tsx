@@ -206,3 +206,62 @@ it("humanizes external channel names when channel_label is absent", async () => 
   expect(within(table).getByText("Direct Alerts")).toBeTruthy();
   expect(within(table).queryByText("plugin:ops-bot/direct-alerts")).toBeNull();
 });
+
+it("marks all unread notifications as read and hides button when none are unread", async () => {
+  vi.mocked(mailboxRequest).mockImplementation(async (_path, opts) => {
+    if (opts?.method === "PATCH") return;
+    return {
+      items: [
+        {
+          id: 11,
+          type_id: "note.comment",
+          source_app: "core:notes",
+          title_key: "first",
+          params: {},
+          link: "/workspace/notes?note=1",
+          created_unix: 350000,
+        },
+        {
+          id: 12,
+          type_id: "task.assigned",
+          source_app: "core:tasks",
+          title_key: "second",
+          params: {},
+          created_unix: 350010,
+        },
+        {
+          id: 13,
+          type_id: "task.due",
+          source_app: "core:tasks",
+          title_key: "already_read",
+          params: {},
+          created_unix: 350020,
+          read_unix: 350030,
+        },
+      ],
+    };
+  });
+
+  open("/workspace/notifications");
+
+  const markAllBtn = await screen.findByTestId("notifications-mark-all-read");
+  const link = screen.getByText("first").closest("a");
+  expect(link?.className).toContain("hover:underline");
+
+  fireEvent.click(markAllBtn);
+
+  await waitFor(() => {
+    expect(mailboxRequest).toHaveBeenCalledWith(
+      "/api/v1/workspace/notifications/11/read",
+      { method: "PATCH" },
+    );
+    expect(mailboxRequest).toHaveBeenCalledWith(
+      "/api/v1/workspace/notifications/12/read",
+      { method: "PATCH" },
+    );
+  });
+  expect(mailboxRequest).not.toHaveBeenCalledWith(
+    "/api/v1/workspace/notifications/13/read",
+    { method: "PATCH" },
+  );
+});

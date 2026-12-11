@@ -147,7 +147,7 @@ describe("WorkspaceShell", () => {
     expect(screen.getByText("Mail App View")).toBeTruthy();
     expect(document.title).toBe("workspace.nav.mail · Acme Workspace");
 
-    // Open user popover to verify concise header, client guides link, and sign out
+    // Open concise upward user menu: no duplicate name/email header, client guides link, and sign out
     expect(screen.queryByTestId("workspace-user-menu")).toBeNull();
     fireEvent.keyDown(screen.getByTestId("workspace-user-menu-btn"), {
       key: "Enter",
@@ -155,12 +155,8 @@ describe("WorkspaceShell", () => {
     await waitFor(() => {
       expect(screen.getByTestId("workspace-user-menu")).toBeTruthy();
     });
-    expect(screen.getByTestId("workspace-user-name").textContent).toBe(
-      "Member",
-    );
-    expect(screen.getByTestId("workspace-user-email").textContent).toBe(
-      "member@acme.test",
-    );
+    expect(screen.queryByTestId("workspace-user-name")).toBeNull();
+    expect(screen.queryByTestId("workspace-user-email")).toBeNull();
     expect(screen.queryByTestId("workspace-user-theme-selector")).toBeNull();
     expect(screen.queryByTestId("workspace-user-locale-selector")).toBeNull();
     expect(screen.getByTestId("workspace-user-help").getAttribute("href")).toBe(
@@ -993,7 +989,7 @@ describe("WorkspaceShell", () => {
     ).toBe("app-window");
   });
 
-  it("orders expanded sidebar footer rows (console -> settings -> theme/locale -> user) and keeps user menu concise", async () => {
+  it("orders expanded sidebar footer rows (console -> settings -> Direction 02 theme/locale -> user) and keeps upward user menu concise", async () => {
     window.localStorage.setItem("urmail.workspace.sidebar_mode", "expanded");
     authState.isAdmin = true;
     themeState.mode = "dark";
@@ -1034,18 +1030,28 @@ describe("WorkspaceShell", () => {
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
-    // Direct settings link
+    // Direct settings link & console subtle ArrowUpRight icon
     expect(settingsLink.getAttribute("href")).toBe("/workspace/settings");
+    expect(consoleLink.querySelectorAll("svg").length).toBe(2);
 
-    // Theme toggle uses Moon icon in dark mode and cycles dark -> system
-    const themeToggle = screen.getByTestId("workspace-theme-toggle");
-    expect(themeToggle.querySelector("svg")?.getAttribute("data-icon")).toBe(
-      "moon",
-    );
-    fireEvent.click(themeToggle);
+    // Direction 02 3-state direct-select theme segmented radiogroup
+    const themeGroup = screen.getByTestId("workspace-theme-segmented");
+    expect(themeGroup.getAttribute("role")).toBe("radiogroup");
+    const lightBtn = screen.getByTestId("workspace-theme-light");
+    const darkBtn = screen.getByTestId("workspace-theme-dark");
+    const systemBtn = screen.getByTestId("workspace-theme-system");
+
+    expect(darkBtn.getAttribute("aria-checked")).toBe("true");
+    expect(darkBtn.className).toContain("bg-background");
+    expect(lightBtn.getAttribute("aria-checked")).toBe("false");
+    expect(systemBtn.getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click(systemBtn);
     expect(themeState.setMode).toHaveBeenCalledWith("system");
+    fireEvent.click(lightBtn);
+    expect(themeState.setMode).toHaveBeenCalledWith("light");
 
-    // Locale toggle switches en -> zh-CN
+    // Locale pill toggles en -> zh-CN
     const localeToggle = screen.getByTestId("workspace-locale-toggle");
     expect(localeToggle.textContent).toContain("EN");
     fireEvent.click(localeToggle);
@@ -1057,24 +1063,35 @@ describe("WorkspaceShell", () => {
       "member@acme.test",
     );
 
-    // Open concise account menu: header, Client Guides (/guides/clients), Sign Out
+    // Open concise upward account menu without duplicate name/email header
     fireEvent.keyDown(accountBtn, { key: "Enter" });
     await waitFor(() => {
       expect(screen.getByTestId("workspace-user-menu")).toBeTruthy();
     });
+    const userMenu = screen.getByTestId("workspace-user-menu");
+    expect(userMenu.className).toContain("w-[220px]");
+    expect(screen.queryByTestId("workspace-user-name")).toBeNull();
+    expect(screen.queryByTestId("workspace-user-email")).toBeNull();
     expect(screen.getByTestId("workspace-user-help").getAttribute("href")).toBe(
       "/guides/clients",
     );
     expect(screen.getByTestId("workspace-sign-out")).toBeTruthy();
   });
 
-  it("fixes collapsed rail pinned centering, deduplicates mobile theme/locale controls, and anchors mobile header menu", async () => {
+  it("renders mobile bottom sheet with Direction 02 controls, backdrop dismiss, comfortable touch targets, and safe-area bar padding", async () => {
     window.localStorage.setItem(
       "urmail.workspace.pinned_apps",
       JSON.stringify(["app-1"]),
     );
     vi.mocked(mailboxApi.mailboxRequest).mockResolvedValue({
-      apps: [{ plugin_id: "app-1", name: "App One", connected: true }],
+      apps: [
+        {
+          plugin_id: "app-1",
+          name: "App One",
+          connected: true,
+          icon: "sparkles",
+        },
+      ],
     });
 
     renderWithQuery(
@@ -1094,30 +1111,58 @@ describe("WorkspaceShell", () => {
       screen.getByTestId("workspace-pinned-app-app-1").className,
     ).toContain("justify-center");
 
-    // Clicking mobile header hamburger anchors menu to header
-    fireEvent.click(screen.getByTestId("workspace-mobile-header-menu-btn"));
-    const headerMenu = screen.getByTestId("workspace-mobile-menu");
-    expect(headerMenu.getAttribute("data-anchor")).toBe("header");
-    expect(headerMenu.className).toContain("fixed");
-
-    // Only one theme/locale control set inside mobile menu (no duplicate menuitemradio)
-    expect(
-      headerMenu.querySelectorAll('[data-testid="quick-theme-locale-controls"]')
-        .length,
-    ).toBe(1);
-    expect(headerMenu.querySelectorAll('[role="menuitemradio"]').length).toBe(
-      0,
+    // Mobile header button has 40x40 touch target and bottom bar has safe-area padding
+    const headerMenuBtn = screen.getByTestId(
+      "workspace-mobile-header-menu-btn",
     );
+    expect(headerMenuBtn.className).toContain("h-10");
+    expect(headerMenuBtn.className).toContain("w-10");
+    const mobileBar = screen.getByTestId("workspace-mobile-bar");
+    expect(mobileBar.className).toContain("pb-[env(safe-area-inset-bottom)]");
+
+    // Clicking mobile header hamburger opens bottom sheet with backdrop
+    fireEvent.click(headerMenuBtn);
+    const sheet = screen.getByTestId("workspace-mobile-menu");
+    expect(sheet.getAttribute("role")).toBe("dialog");
+    expect(sheet.className).toContain("fixed");
+    expect(sheet.className).toContain("inset-x-0");
+    expect(sheet.className).toContain("bottom-0");
+    expect(sheet.className).toContain("rounded-t-2xl");
+    expect(screen.getByTestId("workspace-mobile-sheet-backdrop")).toBeTruthy();
+
+    // Direction 02 3-state theme selector + language pill (no duplicate switchers)
+    const mobileThemeGroup = screen.getByTestId(
+      "workspace-mobile-theme-segmented",
+    );
+    expect(mobileThemeGroup.getAttribute("role")).toBe("radiogroup");
+    expect(sheet.querySelectorAll('[role="radiogroup"]').length).toBe(1);
+    expect(sheet.querySelectorAll('[role="menuitemradio"]').length).toBe(0);
+
+    fireEvent.click(screen.getByTestId("workspace-mobile-theme-dark"));
+    expect(themeState.setMode).toHaveBeenCalledWith("dark");
+
+    fireEvent.click(screen.getByTestId("workspace-mobile-locale-toggle"));
+    expect(localeState.setLocale).toHaveBeenCalledWith("zh-CN");
+
+    // Semantic pinned app icon inside mobile bottom sheet
+    expect(
+      screen
+        .getByTestId("workspace-mobile-pinned-app-app-1")
+        .querySelector("svg")
+        ?.getAttribute("data-icon"),
+    ).toBe("sparkles");
 
     // Mobile help link points directly to /guides/clients
     expect(
       screen.getByTestId("workspace-mobile-help").getAttribute("href"),
     ).toBe("/guides/clients");
 
-    // Clicking mobile bottom More button anchors menu to more
+    // Clicking backdrop closes the bottom sheet
+    fireEvent.click(screen.getByTestId("workspace-mobile-sheet-backdrop"));
+    expect(screen.queryByTestId("workspace-mobile-menu")).toBeNull();
+
+    // Clicking mobile bottom More button also opens the bottom sheet
     fireEvent.click(screen.getByTestId("workspace-mobile-more-btn"));
-    const moreMenu = screen.getByTestId("workspace-mobile-menu");
-    expect(moreMenu.getAttribute("data-anchor")).toBe("more");
-    expect(moreMenu.className).toContain("bottom-full");
+    expect(screen.getByTestId("workspace-mobile-menu")).toBeTruthy();
   });
 });

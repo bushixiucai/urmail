@@ -251,7 +251,9 @@ export function CalendarSidebar({
                           : "font-normal text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)]"
                   }`}
                 >
-                  <span className="leading-none">{day.getDate()}</span>
+                  <span className="leading-none tabular-nums">
+                    {day.getDate()}
+                  </span>
                   {hasEvents && (
                     <span
                       aria-hidden="true"
@@ -354,18 +356,6 @@ export function CalendarSidebar({
               );
             })}
           </ul>
-
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={openCreateModal}
-            disabled={busy}
-            className="h-auto w-full justify-start gap-1.5 rounded-lg border-dashed border-[var(--um-border-strong)] bg-transparent px-2.5 py-1.5 text-xs font-medium text-[var(--um-ink-secondary)] transition-colors hover:border-[var(--um-ai-accent-strong)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
-          >
-            <Plus className="h-3.5 w-3.5 text-[var(--um-ai-accent-strong)]" />
-            <span>{t("webmail_next.calendar_create")}</span>
-          </Button>
         </div>
 
         {/* Week Start Preference */}

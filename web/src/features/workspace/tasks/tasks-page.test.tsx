@@ -346,4 +346,42 @@ describe("TasksPage", () => {
       (screen.getByTestId("task-title-input") as HTMLInputElement).value,
     ).toBe("Prepare Q4 budget");
   });
+
+  it("opens edit dialog when clicking list or board task titles and shows clear-filters empty state in board view", async () => {
+    vi.mocked(mailboxApi.mailboxRequest).mockResolvedValueOnce({
+      tasks: SAMPLE_TASKS,
+    });
+
+    renderTasks(["/workspace/tasks"]);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("task-title-1")).toBeTruthy();
+    });
+
+    // Click task title in list view -> opens edit dialog
+    fireEvent.click(screen.getByTestId("task-title-1"));
+    expect(screen.getByTestId("task-dialog")).toBeTruthy();
+    expect(
+      (screen.getByTestId("task-title-input") as HTMLInputElement).value,
+    ).toBe("Prepare Q4 budget");
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    // Switch to board view and click card title -> opens edit dialog
+    fireEvent.click(screen.getByTestId("tasks-view-board-btn"));
+    fireEvent.click(screen.getByTestId("task-card-title-2"));
+    expect(screen.getByTestId("task-dialog")).toBeTruthy();
+    expect(
+      (screen.getByTestId("task-title-input") as HTMLInputElement).value,
+    ).toBe("Rotate DKIM keys");
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    // Filter to 0 tasks in board view -> shows EmptyState with Clear filters button
+    fireEvent.change(screen.getByTestId("tasks-search-input"), {
+      target: { value: "nonexistent-query-xyz" },
+    });
+    expect(screen.queryByTestId("tasks-board-view")).toBeNull();
+    const clearBtn = screen.getByTestId("tasks-clear-filters-btn");
+    fireEvent.click(clearBtn);
+    expect(screen.getByTestId("tasks-board-view")).toBeTruthy();
+  });
 });

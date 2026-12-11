@@ -16,6 +16,7 @@ import {
   Search,
   Trash2,
   User,
+  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -362,6 +363,25 @@ export function TasksPageDefault() {
     return map;
   }, [filteredTasks]);
 
+  const hasActiveFilters = Boolean(
+    searchQuery.trim() ||
+    scopeFilter !== "all" ||
+    assigneeFilter.trim() ||
+    (viewMode === "list" && statusFilter !== "all"),
+  );
+
+  const clearFilters = () => {
+    setSearchQuery("");
+    setStatusFilter("all");
+    setScopeFilter("all");
+    setAssigneeFilter("");
+    if (searchParams.has("assignee")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("assignee");
+      setSearchParams(next, { replace: true });
+    }
+  };
+
   return (
     <TasksAppDataProvider
       taskLists={{
@@ -533,9 +553,9 @@ export function TasksPageDefault() {
                     }
                   }}
                   aria-label={t("action.clear")}
-                  className="ml-1 rounded-sm hover:text-foreground"
+                  className="ml-1 inline-flex items-center rounded-sm hover:text-foreground"
                 >
-                  ×
+                  <X className="h-3 w-3" />
                 </button>
               </Badge>
             )}
@@ -548,15 +568,28 @@ export function TasksPageDefault() {
             >
               {t("workspace.tasks.loading")}
             </div>
-          ) : filteredTasks.length === 0 && viewMode === "list" ? (
+          ) : filteredTasks.length === 0 ? (
             <EmptyState
               title={t("workspace.tasks.empty_title")}
               description={t("workspace.tasks.empty_desc")}
               action={
-                <Button type="button" size="sm" onClick={openCreateDialog}>
-                  <Plus className="mr-1.5 h-4 w-4" />
-                  {t("workspace.tasks.action.create")}
-                </Button>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {hasActiveFilters && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      data-testid="tasks-clear-filters-btn"
+                      onClick={clearFilters}
+                    >
+                      {t("search.clear_all")}
+                    </Button>
+                  )}
+                  <Button type="button" size="sm" onClick={openCreateDialog}>
+                    <Plus className="mr-1.5 h-4 w-4" />
+                    {t("workspace.tasks.action.create")}
+                  </Button>
+                </div>
               }
             />
           ) : viewMode === "list" ? (
@@ -595,15 +628,18 @@ export function TasksPageDefault() {
 
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            className={`text-sm font-medium ${
+                          <button
+                            type="button"
+                            data-testid={`task-title-${task.id}`}
+                            onClick={() => openEditDialog(task)}
+                            className={`text-left text-sm font-medium hover:underline focus-visible:outline-none focus-visible:underline ${
                               isDone
                                 ? "line-through text-muted-foreground"
                                 : "text-foreground"
                             }`}
                           >
                             {task.title}
-                          </span>
+                          </button>
 
                           <Badge
                             variant={PRIORITY_BADGE_VARIANTS[task.priority]}
@@ -743,7 +779,7 @@ export function TasksPageDefault() {
                     </CardHeader>
                     <CardContent className="flex flex-1 flex-col gap-2.5 overflow-auto p-3">
                       {colTasks.length === 0 ? (
-                        <div className="flex flex-1 items-center justify-center rounded-md border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                        <div className="flex flex-1 items-center justify-center p-4 text-center text-xs text-muted-foreground">
                           {t("workspace.tasks.board.empty_column")}
                         </div>
                       ) : (
@@ -756,9 +792,14 @@ export function TasksPageDefault() {
                               className="rounded-md border border-border bg-card p-3 shadow-sm space-y-2"
                             >
                               <div className="flex items-start justify-between gap-2">
-                                <span className="text-sm font-medium text-foreground leading-snug">
+                                <button
+                                  type="button"
+                                  data-testid={`task-card-title-${task.id}`}
+                                  onClick={() => openEditDialog(task)}
+                                  className="text-left text-sm font-medium text-foreground leading-snug hover:underline focus-visible:outline-none focus-visible:underline"
+                                >
                                   {task.title}
-                                </span>
+                                </button>
                                 <div className="flex items-center gap-0.5 shrink-0">
                                   <WorkspaceUIActions
                                     point="tasks.item.actions"

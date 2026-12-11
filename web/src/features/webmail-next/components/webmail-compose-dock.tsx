@@ -50,6 +50,11 @@ import {
   type OutgoingAttachment,
 } from "@/features/webmail/mailbox-api";
 
+function formatLocalDateTimeInput(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 interface WebmailComposeDockProps {
   isOpen: boolean;
   onClose: () => void;
@@ -376,13 +381,24 @@ export function WebmailComposeDock({
       ?.focus();
   }, [isOpen]);
 
+  const popoverOpenRef = useRef(false);
+  popoverOpenRef.current = scheduleOpen || snippetsOpen;
+
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") handleClose.current();
+      if (event.key !== "Escape") return;
+      if (popoverOpenRef.current) {
+        event.preventDefault();
+        return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      event.stopPropagation();
+      handleClose.current();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [isOpen, onClose]);
 
   useEffect(() => {
@@ -789,7 +805,7 @@ export function WebmailComposeDock({
             ? "inset-4 rounded-xl"
             : isMinimized
               ? "bottom-0 right-8 w-72 h-10 rounded-t-lg overflow-hidden"
-              : "bottom-0 right-8 w-[580px] h-[640px] rounded-t-xl"
+              : "inset-x-2 bottom-2 h-[calc(100dvh-1rem)] w-auto sm:inset-x-auto sm:right-6 sm:bottom-0 sm:h-[640px] sm:w-[580px] max-w-full rounded-t-xl"
         }`}
       >
         {/* Dock Header */}
@@ -1156,9 +1172,9 @@ export function WebmailComposeDock({
                         <div className="pt-1 border-t border-[var(--um-border)] flex items-center gap-1">
                           <Input
                             type="datetime-local"
-                            min={new Date(Date.now() + 60_000)
-                              .toISOString()
-                              .slice(0, 16)}
+                            min={formatLocalDateTimeInput(
+                              new Date(Date.now() + 60_000),
+                            )}
                             value={customScheduleAt}
                             onChange={(e) =>
                               setCustomScheduleAt(e.target.value)

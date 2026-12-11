@@ -157,3 +157,15 @@ it("skips task fetches and hides generation buttons in safe mode while keeping s
   );
   expect(deleted).toBe(true);
 });
+
+it("renders nothing in reading mode when no AI tasks or saved summaries exist", async () => {
+  state.request.mockImplementation(async (path: string) => {
+    if (path.endsWith("/tasks")) return { tasks: [] };
+    if (path.endsWith("/summaries")) return { summaries: [] };
+    throw new Error("unexpected request " + path);
+  });
+  const { container } = render(
+    <MailboxAIPanel message={{ folder: "INBOX", uid: 12, uid_validity: 5 }} />,
+  );
+  await waitFor(() => expect(container.firstChild).toBeNull());
+});

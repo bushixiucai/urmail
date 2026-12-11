@@ -10,6 +10,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ComponentType,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -23,6 +24,7 @@ import { useWorkspaceTheme } from "../workspace-theme-context";
 import { useTranslation } from "react-i18next";
 import {
   ArrowRight,
+  Bell,
   Blocks,
   BookUser,
   Building2,
@@ -104,6 +106,9 @@ export function WorkspaceCommandPalette({
   const panel = actions.find((a) => a.plugin_id + "/" + a.id === panelKey);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const listboxRef = useRef<HTMLDivElement | null>(null);
+  const shouldScrollActiveRef = useRef(false);
 
   const [search, setSearch] = useState<{
     term: string;
@@ -166,7 +171,11 @@ export function WorkspaceCommandPalette({
         return;
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        if (isEditableElement(event.target)) {
+        const isPaletteInput =
+          open &&
+          searchInputRef.current !== null &&
+          event.target === searchInputRef.current;
+        if (!isPaletteInput && isEditableElement(event.target)) {
           return;
         }
         event.preventDefault();
@@ -254,6 +263,17 @@ export function WorkspaceCommandPalette({
         groupLabel: modulesGroupLabel,
         icon: Blocks,
         keywords: "apps plugins integrations",
+      },
+      {
+        id: "mod-notifications",
+        label: t("workspace.notifications.title", {
+          defaultValue: "Notifications",
+        }),
+        to: "/workspace/notifications",
+        group: "modules",
+        groupLabel: modulesGroupLabel,
+        icon: Bell,
+        keywords: "notifications alerts inbox updates",
       },
       {
         id: "mod-settings",
@@ -366,7 +386,7 @@ export function WorkspaceCommandPalette({
         ? apps.find((candidate) => candidate.plugin_id === pluginID)
         : undefined;
       const groupLabel = pluginID
-        ? app?.name || pluginID
+        ? getLocalizedAppName(app ?? { plugin_id: pluginID }, t)
         : t(`workspace.nav.${group.source}`, { defaultValue: group.source });
       for (const item of group.items) {
         if (
@@ -395,6 +415,16 @@ export function WorkspaceCommandPalette({
     filteredItems.length === 0
       ? -1
       : Math.min(activeIndex, filteredItems.length - 1);
+
+  useEffect(() => {
+    if (!open || safeActiveIndex < 0 || !shouldScrollActiveRef.current) {
+      return;
+    }
+    shouldScrollActiveRef.current = false;
+    listboxRef.current
+      ?.querySelector<HTMLElement>('[data-active="true"]')
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [open, safeActiveIndex]);
 
   const groupedSections = useMemo(() => {
     const order: CommandGroupId[] = Array.from(
@@ -447,12 +477,14 @@ export function WorkspaceCommandPalette({
     if (event.key === "ArrowDown") {
       event.preventDefault();
       if (filteredItems.length === 0) return;
+      shouldScrollActiveRef.current = true;
       setActiveIndex((prev) => (prev + 1) % filteredItems.length);
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
       if (filteredItems.length === 0) return;
+      shouldScrollActiveRef.current = true;
       setActiveIndex(
         (prev) => (prev - 1 + filteredItems.length) % filteredItems.length,
       );
@@ -493,6 +525,7 @@ export function WorkspaceCommandPalette({
           <div className="flex items-center border-b border-border pl-3.5 pr-10 py-2.5 gap-2">
             <Search className="h-4 w-4 text-muted-foreground shrink-0" />
             <Input
+              ref={searchInputRef}
               data-testid="workspace-command-input"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -508,6 +541,7 @@ export function WorkspaceCommandPalette({
           </div>
 
           <div
+            ref={listboxRef}
             role="listbox"
             aria-label={t("workspace.command.results", {
               defaultValue: "Command results",
@@ -532,7 +566,10 @@ export function WorkspaceCommandPalette({
                         aria-selected={isActive}
                         data-testid={`workspace-command-item-${item.id}`}
                         data-active={isActive ? "true" : undefined}
-                        onMouseEnter={() => setActiveIndex(flatIndex)}
+                        onMouseEnter={() => {
+                          shouldScrollActiveRef.current = false;
+                          setActiveIndex(flatIndex);
+                        }}
                         onClick={() => executeItem(item)}
                         className={cn(
                           "w-full justify-between gap-2 h-auto px-2.5 py-2 text-sm font-normal",

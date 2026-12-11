@@ -762,6 +762,45 @@ describe("§11-6 mail body bucket (DEF-3)", () => {
       "plain body",
     );
   });
+
+  it("normalizes Move, Labels, and Snooze icon buttons to h-7 w-7 and uses local time for snooze min", () => {
+    render(
+      <WebmailReadingPane
+        message={mockMessage}
+        folderEnc="INBOX"
+        folders={[
+          { name: "INBOX", name_enc: "INBOX", delimiter: "/" },
+          { name: "Archive", name_enc: "Archive", delimiter: "/" },
+        ]}
+        onMoveToFolder={vi.fn()}
+        labels={[
+          { id: 1, name: "Work", keyword: "$work", color_idx: 0, sort: 0 },
+        ]}
+        onToggleLabel={vi.fn()}
+        onSnooze={vi.fn()}
+      />,
+    );
+
+    for (const id of [
+      "reading-move-button",
+      "reading-labels-button",
+      "reading-snooze-button",
+    ]) {
+      const btn = screen.getByTestId(id);
+      expect(btn.className).toContain("h-7");
+      expect(btn.className).toContain("w-7");
+      expect(btn.className).toContain("inline-flex");
+    }
+
+    fireEvent.click(screen.getByTestId("reading-snooze-button"));
+    const input = screen.getByTestId(
+      "reading-snooze-custom-input",
+    ) as HTMLInputElement;
+    const expected = new Date(Date.now() + 60_000);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const localMin = `${expected.getFullYear()}-${pad(expected.getMonth() + 1)}-${pad(expected.getDate())}T${pad(expected.getHours())}:${pad(expected.getMinutes())}`;
+    expect(input.min.slice(0, 13)).toBe(localMin.slice(0, 13));
+  });
 });
 
 describe("stack callback wiring (same-uid cross-box, #122)", () => {

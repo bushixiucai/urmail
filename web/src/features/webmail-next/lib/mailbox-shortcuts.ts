@@ -90,6 +90,8 @@ export function resolveMailboxShortcut(input: ShortcutInput): ShortcutDecision {
   if (!input.shift && letter === "g") return none(true);
 
   const armed = false;
+  if (letter === "#") return decide("trash", armed);
+  if (letter === "?") return decide("help", armed);
   if (input.shift && letter === "i") return decide("mark-read", armed);
   if (input.shift && letter === "u") return decide("mark-unread", armed);
   if (input.shift) return none();
@@ -106,8 +108,6 @@ export function resolveMailboxShortcut(input: ShortcutInput): ShortcutDecision {
       return decide("toggle-check");
     case "e":
       return decide("archive");
-    case "#":
-      return decide("trash");
     case "r":
       return decide("reply");
     case "a":
@@ -120,8 +120,6 @@ export function resolveMailboxShortcut(input: ShortcutInput): ShortcutDecision {
       return decide("toggle-star");
     case "/":
       return decide("focus-search");
-    case "?":
-      return decide("help");
     case "Escape":
       return decide("close-reading");
     default:

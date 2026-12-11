@@ -90,6 +90,11 @@ import { THREAD_LOAD_STEP } from "../lib/thread-members-api";
 
 const EMPTY_INLINE_IMAGES: Record<string, string> = {};
 
+function formatLocalDateTimeInput(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 interface WebmailReadingPaneProps {
   message: MessageDetail | null;
   folderEnc: string;
@@ -1405,7 +1410,7 @@ export function WebmailReadingPane({
                     setLabelMenuOpen(false);
                     setSnoozeMenuOpen(false);
                   }}
-                  className="p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                  className="inline-flex items-center justify-center h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
                   aria-label={t("webmail_next.move_to", "Move to")}
                   title={t("webmail_next.move_to", "Move to")}
                 >
@@ -1487,7 +1492,7 @@ export function WebmailReadingPane({
                     setSnoozeMenuOpen(false);
                     setMoveMenuOpen(false);
                   }}
-                  className="p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                  className="inline-flex items-center justify-center h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
                   aria-label={t("webmail_next.labels_title", "Labels")}
                   title={t("webmail_next.labels_title", "Labels")}
                 >
@@ -1543,7 +1548,7 @@ export function WebmailReadingPane({
                     setLabelMenuOpen(false);
                     setMoveMenuOpen(false);
                   }}
-                  className="p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                  className="inline-flex items-center justify-center h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
                   aria-label={t("webmail_next.snooze", "Snooze")}
                   title={t("webmail_next.snooze", "Snooze")}
                 >
@@ -1615,9 +1620,9 @@ export function WebmailReadingPane({
                       <Input
                         type="datetime-local"
                         data-testid="reading-snooze-custom-input"
-                        min={new Date(Date.now() + 60_000)
-                          .toISOString()
-                          .slice(0, 16)}
+                        min={formatLocalDateTimeInput(
+                          new Date(Date.now() + 60_000),
+                        )}
                         value={customSnoozeAt}
                         onChange={(e) => setCustomSnoozeAt(e.target.value)}
                         className="w-full h-auto px-2 py-1 text-xs rounded border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink)] shadow-none"

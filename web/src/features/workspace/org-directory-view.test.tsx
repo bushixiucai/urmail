@@ -188,4 +188,35 @@ describe("OrgDirectoryView", () => {
       expect(screen.queryByText("Bob Li")).toBeNull();
     });
   });
+
+  it("hides header when hideHeader is true and lets users clear deep-linked member filter", async () => {
+    const onClear = vi.fn();
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <OrgDirectoryView
+            initialMemberId={101}
+            hideHeader
+            onClearMemberFilter={onClear}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("colleague-card-101")).toBeTruthy();
+    });
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(screen.queryByTestId("colleague-card-102")).toBeNull();
+    expect(screen.getByTestId("directory-member-filter-chip")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("directory-member-filter-clear"));
+    expect(onClear).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(screen.getByTestId("colleague-card-102")).toBeTruthy();
+    });
+  });
 });

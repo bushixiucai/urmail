@@ -96,9 +96,17 @@ describe("WorkspaceCommandPalette", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     expect(screen.getByTestId("workspace-command-palette")).toBeTruthy();
 
-    // Closes on Escape even when focus is inside the palette input
+    // Toggles closed on Cmd+K even when focus is inside the palette input
     const paletteInput = screen.getByTestId("workspace-command-input");
-    fireEvent.keyDown(paletteInput, { key: "Escape" });
+    fireEvent.keyDown(paletteInput, { key: "k", metaKey: true });
+    expect(screen.queryByTestId("workspace-command-palette")).toBeNull();
+
+    // Re-open and close on Escape
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(screen.getByTestId("workspace-command-palette")).toBeTruthy();
+    fireEvent.keyDown(screen.getByTestId("workspace-command-input"), {
+      key: "Escape",
+    });
     expect(screen.queryByTestId("workspace-command-palette")).toBeNull();
   });
 
@@ -120,6 +128,9 @@ describe("WorkspaceCommandPalette", () => {
     expect(screen.getByTestId("workspace-command-item-mod-tasks")).toBeTruthy();
     expect(screen.getByTestId("workspace-command-item-mod-notes")).toBeTruthy();
     expect(screen.getByTestId("workspace-command-item-mod-apps")).toBeTruthy();
+    expect(
+      screen.getByTestId("workspace-command-item-mod-notifications"),
+    ).toBeTruthy();
     expect(
       screen.getByTestId("workspace-command-item-mod-settings"),
     ).toBeTruthy();
@@ -183,9 +194,12 @@ describe("WorkspaceCommandPalette", () => {
     ).toBeTruthy();
 
     // First item ("New task") is active initially; ArrowDown twice moves to "New event", ArrowUp once moves to "New note"
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
     fireEvent.keyDown(input, { key: "ArrowDown" });
     fireEvent.keyDown(input, { key: "ArrowDown" });
     fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" });
     expect(
       screen
         .getByTestId("workspace-command-item-act-new-note")

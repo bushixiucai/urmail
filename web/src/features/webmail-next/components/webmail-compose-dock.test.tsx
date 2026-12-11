@@ -682,4 +682,48 @@ describe("draft saved-at clock shape (REVIEW-UIUX-014 QA pr164)", () => {
     expect(sendMessage).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("uses responsive mobile classes and stops Escape propagation to parent window listeners", async () => {
+    const onClose = vi.fn();
+    const parentKeyDown = vi.fn();
+    window.addEventListener("keydown", parentKeyDown);
+    try {
+      render(
+        <WebmailComposeDock
+          isOpen={true}
+          onClose={onClose}
+          initialTo={["dest@example.test"]}
+        />,
+      );
+
+      const dock = screen.getByTestId("webmail-compose-dock");
+      expect(dock.className).toContain("inset-x-2");
+      expect(dock.className).toContain("sm:w-[580px]");
+      expect(dock.className).toContain("max-w-full");
+
+      fireEvent.click(screen.getByTestId("compose-schedule-toggle"));
+      const dateInput = document.querySelector<HTMLInputElement>(
+        'input[type="datetime-local"]',
+      );
+      expect(dateInput).not.toBeNull();
+      const expected = new Date(Date.now() + 60_000);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const localMin = `${expected.getFullYear()}-${pad(expected.getMonth() + 1)}-${pad(expected.getDate())}T${pad(expected.getHours())}:${pad(expected.getMinutes())}`;
+      expect(dateInput?.min.slice(0, 13)).toBe(localMin.slice(0, 13));
+
+      // First Escape dismisses schedule menu without closing dock (and marks defaultPrevented for workbench shortcuts)
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(onClose).not.toHaveBeenCalled();
+      expect(parentKeyDown).toHaveBeenCalledTimes(1);
+      expect(parentKeyDown.mock.calls[0][0].defaultPrevented).toBe(true);
+      parentKeyDown.mockClear();
+
+      // Second Escape closes dock and stops propagation to parent listener
+      fireEvent.keyDown(window, { key: "Escape" });
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(parentKeyDown).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", parentKeyDown);
+    }
+  });
 });

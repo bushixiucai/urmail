@@ -25,6 +25,7 @@ import {
   Plus,
   Search,
   Upload,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -191,6 +192,14 @@ function WebmailCalendarWorkspaceDefault({
     }, 220);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => {
+      setNotice("");
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   const calendarsQuery = useQuery({
     queryKey: ["people-calendars"],
@@ -637,7 +646,7 @@ function WebmailCalendarWorkspaceDefault({
               }
             : prev,
         );
-        setNotice(t("webmail_next.calendar_rescheduled"));
+        setNotice(t("invitation.applied"));
       } catch (err) {
         setError(apiError(err));
       } finally {
@@ -1031,9 +1040,11 @@ function WebmailCalendarWorkspaceDefault({
               type="button"
               size="icon"
               variant="outline"
+              data-testid="btn-calendar-toggle-sidebar"
               aria-label={t("webmail_next.calendar_my_calendars")}
+              aria-expanded={sidebarOpen}
               onClick={() => setSidebarOpen((o) => !o)}
-              className="h-8 w-8 border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] md:hidden"
+              className="h-8 w-8 border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)]"
             >
               <PanelLeft className="h-4 w-4" />
             </Button>
@@ -1081,7 +1092,7 @@ function WebmailCalendarWorkspaceDefault({
 
             <h2
               data-testid="calendar-heading"
-              className="px-1 text-sm font-semibold text-[var(--um-ink)]"
+              className="px-1 text-sm font-semibold tabular-nums text-[var(--um-ink)]"
             >
               {formattedHeading}
             </h2>
@@ -1223,19 +1234,40 @@ function WebmailCalendarWorkspaceDefault({
         </header>
 
         {(error || eventsQuery.error || calendarsQuery.error || notice) && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--um-border)] bg-[var(--um-ground)] px-4 py-1.5 text-xs">
-            {(error || eventsQuery.error || calendarsQuery.error) && (
-              <span role="alert" className="text-[var(--um-danger-text)]">
-                {error || apiError(eventsQuery.error || calendarsQuery.error)}
-              </span>
-            )}
-            {notice && !error && (
-              <span
-                role="status"
-                className="font-medium text-[var(--um-success-text)]"
+          <div
+            data-testid="calendar-status-banner"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--um-border)] bg-[var(--um-ground)] px-4 py-1.5 text-xs"
+          >
+            <div className="min-w-0 flex-1">
+              {(error || eventsQuery.error || calendarsQuery.error) && (
+                <span role="alert" className="text-[var(--um-danger-text)]">
+                  {error || apiError(eventsQuery.error || calendarsQuery.error)}
+                </span>
+              )}
+              {notice && !error && (
+                <span
+                  role="status"
+                  className="font-medium text-[var(--um-success-text)]"
+                >
+                  {notice}
+                </span>
+              )}
+            </div>
+            {(notice || error) && (
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                data-testid="btn-calendar-dismiss-notice"
+                aria-label={t("action.close")}
+                onClick={() => {
+                  setNotice("");
+                  setError("");
+                }}
+                className="h-5 w-5 shrink-0 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
               >
-                {notice}
-              </span>
+                <X className="h-3.5 w-3.5" />
+              </Button>
             )}
           </div>
         )}

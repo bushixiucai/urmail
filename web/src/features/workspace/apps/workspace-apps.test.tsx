@@ -206,6 +206,18 @@ describe("WorkspaceAppsPage", () => {
 
     fireEvent.click(screen.getByTestId("workspace-app-revoke-crm-bridge"));
 
+    // Must require confirmation before sending DELETE
+    expect(mocks.mailboxRequest).not.toHaveBeenCalledWith(
+      "/api/v1/workspace/apps/crm-bridge/grant",
+      { method: "DELETE" },
+    );
+    const dialog = await screen.findByRole("dialog");
+    const confirmBtn = Array.from(dialog.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.includes("workspace.apps.revoke_access"),
+    );
+    expect(confirmBtn).toBeTruthy();
+    fireEvent.click(confirmBtn!);
+
     await waitFor(() => {
       expect(client.getQueryData(detail)).toBeUndefined();
       expect(mocks.mailboxRequest).toHaveBeenCalledWith(

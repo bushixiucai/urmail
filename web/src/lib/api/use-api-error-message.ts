@@ -20,7 +20,7 @@ export function useApiErrorMessage(fallbackKey = "error.REQUEST_FAILED") {
   return useCallback(
     (err: unknown): string => {
       const { key, params } = getApiErrorKey(err, fallbackKey);
-      if (i18n.exists(key)) {
+      if (typeof i18n?.exists === "function" && i18n.exists(key)) {
         return t(key, params);
       }
       const namespaces = i18n.options?.ns;

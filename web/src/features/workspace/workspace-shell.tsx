@@ -25,6 +25,7 @@ import {
   AppWindow,
   ArrowDown,
   ArrowUp,
+  ArrowUpRight,
   Bell,
   Blocks,
   BookUser,
@@ -68,14 +69,12 @@ import { useOptionalAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { prefetchConsoleShell } from "@/app/surface-prefetch";
 import { SidebarBrandHeader } from "@/components/sidebar-brand-header";
-import { QuickThemeLocaleControls } from "@/components/quick-theme-locale-controls";
 import { useI18nLocale } from "@/app/providers";
 import { useOptionalThemeMode, type ThemeMode } from "@/app/theme-provider";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -399,6 +398,21 @@ function userInitials(email: string, displayName?: string): string {
 
 const EMPTY_HIDDEN_CORE_APPS: string[] = [];
 const THEME_CYCLE: readonly ThemeMode[] = ["light", "dark", "system"];
+const THEME_OPTIONS: ReadonlyArray<{
+  mode: ThemeMode;
+  iconName: "sun" | "moon" | "monitor";
+  Icon: LucideIcon;
+  defaultLabel: string;
+}> = [
+  { mode: "light", iconName: "sun", Icon: Sun, defaultLabel: "Light" },
+  { mode: "dark", iconName: "moon", Icon: Moon, defaultLabel: "Dark" },
+  {
+    mode: "system",
+    iconName: "monitor",
+    Icon: Monitor,
+    defaultLabel: "System",
+  },
+];
 const noopPatchUserPreferences = () => {};
 
 function WorkspaceShellDefault() {
@@ -1258,12 +1272,16 @@ function WorkspaceShellDefault() {
                     aria-label={t("workspace.nav.console")}
                     onMouseEnter={prefetchConsoleShell}
                     onFocus={prefetchConsoleShell}
-                    className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                    className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
                   >
-                    <Building2 className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">
+                    <Building2 className="h-4 w-4 shrink-0" />
+                    <span className="flex-1 truncate">
                       {t("workspace.nav.console")}
                     </span>
+                    <ArrowUpRight
+                      className="h-3.5 w-3.5 shrink-0 opacity-45"
+                      aria-hidden="true"
+                    />
                   </Link>
                 ) : (
                   <Tooltip>
@@ -1293,15 +1311,15 @@ function WorkspaceShellDefault() {
                   aria-label={t("workspace.nav.settings")}
                   className={() =>
                     [
-                      "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium transition-colors",
+                      "flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors",
                       isSettingsActive
                         ? "bg-accent text-accent-foreground shadow-sm"
                         : "text-muted-foreground hover:bg-muted hover:text-foreground",
                     ].join(" ")
                   }
                 >
-                  <Settings className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">
+                  <Settings className="h-4 w-4 shrink-0" />
+                  <span className="flex-1 truncate">
                     {t("workspace.nav.settings")}
                   </span>
                 </NavLink>
@@ -1330,27 +1348,62 @@ function WorkspaceShellDefault() {
                 </Tooltip>
               )}
 
+              <div
+                className={
+                  isExpanded
+                    ? "h-px bg-border/70 my-1.5"
+                    : "h-px w-8 bg-border/70 my-1"
+                }
+                aria-hidden="true"
+              />
+
               {isExpanded ? (
                 <div
                   data-testid="workspace-footer-quick-controls"
-                  className="flex w-full items-center gap-1"
+                  className="flex w-full items-center justify-between gap-1.5"
                 >
                   {!colorModeLocked && (
-                    <button
-                      type="button"
-                      data-testid="workspace-theme-toggle"
-                      onClick={() => applyAndPersistThemeMode(nextThemeMode)}
-                      aria-label={themeToggleAriaLabel}
-                      title={themeToggleAriaLabel}
-                      className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors whitespace-nowrap"
+                    <div
+                      role="radiogroup"
+                      aria-label={t("appearance.theme", {
+                        defaultValue: "Appearance",
+                      })}
+                      data-testid="workspace-theme-segmented"
+                      className="inline-flex items-center rounded-lg bg-muted/70 p-0.5 gap-0.5"
                     >
-                      <ThemeModeIcon
-                        className="h-3.5 w-3.5 shrink-0"
-                        data-icon={themeIconName}
-                        aria-hidden="true"
-                      />
-                      <span>{currentThemeShortLabel}</span>
-                    </button>
+                      {THEME_OPTIONS.map((opt) => {
+                        const ModeIcon = opt.Icon;
+                        const active = themeMode === opt.mode;
+                        const modeLabel = t(
+                          `appearance.customizer.color_mode_${opt.mode}`,
+                          { defaultValue: opt.defaultLabel },
+                        );
+                        return (
+                          <button
+                            key={opt.mode}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            data-testid={`workspace-theme-${opt.mode}`}
+                            onClick={() => applyAndPersistThemeMode(opt.mode)}
+                            aria-label={modeLabel}
+                            title={modeLabel}
+                            className={[
+                              "inline-flex h-7 w-8 items-center justify-center rounded-md transition-colors",
+                              active
+                                ? "bg-background text-foreground shadow-sm"
+                                : "text-muted-foreground hover:text-foreground",
+                            ].join(" ")}
+                          >
+                            <ModeIcon
+                              className="h-3.5 w-3.5 shrink-0"
+                              data-icon={opt.iconName}
+                              aria-hidden="true"
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
                   <button
                     type="button"
@@ -1358,7 +1411,10 @@ function WorkspaceShellDefault() {
                     onClick={() => setLocale(nextLocale)}
                     aria-label={localeToggleAriaLabel}
                     title={localeToggleAriaLabel}
-                    className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors whitespace-nowrap"
+                    className={[
+                      "h-8 rounded-lg bg-muted/70 hover:bg-background px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 transition-colors whitespace-nowrap",
+                      colorModeLocked ? "ml-auto" : "",
+                    ].join(" ")}
                   >
                     <Globe
                       className="h-3.5 w-3.5 shrink-0"
@@ -1482,35 +1538,12 @@ function WorkspaceShellDefault() {
                     </Tooltip>
                   )}
                   <DropdownMenuContent
-                    side="right"
-                    align="end"
-                    sideOffset={8}
+                    side="top"
+                    align="start"
+                    sideOffset={6}
                     data-testid="workspace-user-menu"
-                    className="w-56"
+                    className="w-[220px]"
                   >
-                    {(userDisplayName || userEmail) && (
-                      <>
-                        <DropdownMenuLabel className="font-normal">
-                          {userDisplayName && (
-                            <div
-                              data-testid="workspace-user-name"
-                              className="text-xs font-semibold text-foreground truncate"
-                            >
-                              {userDisplayName}
-                            </div>
-                          )}
-                          {userEmail && (
-                            <div
-                              data-testid="workspace-user-email"
-                              className="text-[11px] text-muted-foreground truncate"
-                            >
-                              {userEmail}
-                            </div>
-                          )}
-                        </DropdownMenuLabel>
-                        <DropdownMenuSeparator />
-                      </>
-                    )}
                     <DropdownMenuItem asChild>
                       <Link
                         to="/guides/clients"
@@ -1521,6 +1554,7 @@ function WorkspaceShellDefault() {
                         <span>{t("workspace.nav.help")}</span>
                       </Link>
                     </DropdownMenuItem>
+                    <DropdownMenuSeparator />
                     <DropdownMenuItem
                       data-testid="workspace-sign-out"
                       onSelect={() => void handleSignOut()}
@@ -1537,9 +1571,9 @@ function WorkspaceShellDefault() {
 
           <header
             data-testid="workspace-mobile-header"
-            className="md:hidden flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/30 px-3 select-none z-40"
+            className="md:hidden flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/30 px-2 select-none z-40"
           >
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
               <button
                 ref={mobileHeaderMenuBtnRef}
                 type="button"
@@ -1549,12 +1583,12 @@ function WorkspaceShellDefault() {
                     prev === "header" ? null : "header",
                   )
                 }
-                aria-haspopup="menu"
-                aria-expanded={mobileMenuAnchor === "header"}
+                aria-haspopup="dialog"
+                aria-expanded={mobileMenuOpen}
                 aria-label={t("workspace.nav.account_menu")}
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
               >
-                <Menu className="h-4 w-4" aria-hidden="true" />
+                <Menu className="h-5 w-5" aria-hidden="true" />
               </button>
               <div className="flex min-w-0 items-center gap-2">
                 {logoUrl ? (
@@ -1578,7 +1612,7 @@ function WorkspaceShellDefault() {
             </div>
             <div
               data-testid="workspace-mobile-notifications"
-              className="shrink-0"
+              className="flex min-h-10 min-w-10 shrink-0 items-center justify-center"
             >
               <NotificationBell scope={mailboxScope} enabled={queriesEnabled} />
             </div>
@@ -1628,7 +1662,7 @@ function WorkspaceShellDefault() {
           <nav
             data-testid="workspace-mobile-bar"
             aria-label={t("workspace.nav.mobile_nav", "Workspace navigation")}
-            className="md:hidden relative shrink-0 border-t border-border bg-muted/30 flex items-center justify-around px-1 h-14 select-none z-40"
+            className="md:hidden relative shrink-0 border-t border-border bg-muted/30 flex items-center justify-around px-1 pt-1 min-h-14 pb-[env(safe-area-inset-bottom)] select-none z-40"
           >
             {visibleNavItems.slice(0, 5).map((item) => {
               const Icon = item.icon;
@@ -1644,7 +1678,7 @@ function WorkspaceShellDefault() {
                   aria-label={label}
                   className={() =>
                     [
-                      "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1 text-[10px] leading-tight font-medium transition-colors",
+                      "relative flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1 text-[10px] leading-tight font-medium transition-colors",
                       isItemActive
                         ? "text-primary font-semibold"
                         : "text-muted-foreground hover:text-foreground",
@@ -1678,7 +1712,7 @@ function WorkspaceShellDefault() {
               );
             })}
 
-            <div className="relative flex flex-1 justify-center">
+            <div className="flex flex-1 justify-center">
               <button
                 ref={mobileMenuBtnRef}
                 type="button"
@@ -1688,11 +1722,11 @@ function WorkspaceShellDefault() {
                     prev === "more" ? null : "more",
                   )
                 }
-                aria-haspopup="menu"
-                aria-expanded={mobileMenuAnchor === "more"}
+                aria-haspopup="dialog"
+                aria-expanded={mobileMenuOpen}
                 aria-label={t("workspace.nav.account_menu")}
                 className={[
-                  "flex flex-col items-center justify-center gap-0.5 rounded-md px-2 py-1 text-[10px] leading-tight font-medium transition-colors",
+                  "flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-md px-2 py-1 text-[10px] leading-tight font-medium transition-colors",
                   isMobileMoreActive
                     ? "text-primary font-semibold"
                     : "text-muted-foreground hover:text-foreground",
@@ -1703,153 +1737,286 @@ function WorkspaceShellDefault() {
                   {t("workspace.nav.more", "More")}
                 </span>
               </button>
+            </div>
+          </nav>
 
-              {mobileMenuOpen && (
+          {mobileMenuOpen && (
+            <>
+              <div
+                data-testid="workspace-mobile-sheet-backdrop"
+                aria-hidden="true"
+                onClick={() => setMobileMenuAnchor(null)}
+                className="md:hidden fixed inset-0 z-40 bg-black/40 backdrop-blur-[1px]"
+              />
+              <div
+                ref={mobileMenuRef}
+                role="dialog"
+                aria-modal="true"
+                aria-label={t("workspace.nav.account_menu")}
+                data-testid="workspace-mobile-menu"
+                data-anchor={mobileMenuAnchor}
+                className="md:hidden fixed inset-x-0 bottom-0 z-50 rounded-t-2xl border-t border-border bg-card shadow-2xl max-h-[82dvh] overflow-y-auto pb-[max(1rem,env(safe-area-inset-bottom))]"
+              >
                 <div
-                  ref={mobileMenuRef}
-                  role="menu"
-                  data-testid="workspace-mobile-menu"
-                  data-anchor={mobileMenuAnchor}
-                  className={[
-                    mobileMenuAnchor === "header"
-                      ? "fixed left-2 top-14"
-                      : "absolute bottom-full right-1 mb-2",
-                    "z-50 w-60 max-h-[70dvh] overflow-y-auto rounded-lg border border-border bg-popover text-popover-foreground shadow-lg py-1.5",
-                  ].join(" ")}
-                >
-                  {userEmail && (
-                    <div className="px-3 py-2 border-b border-border">
-                      <div className="text-xs font-medium text-foreground truncate">
-                        {userEmail}
+                  className="mx-auto my-2 h-1 w-10 rounded-full bg-muted-foreground/30"
+                  aria-hidden="true"
+                />
+
+                <div className="space-y-3 px-4 pt-1 pb-2">
+                  {/* Compact user profile summary row */}
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/40 px-3 py-2.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary text-xs font-semibold">
+                        {userInitials(userEmail, userDisplayName)}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium leading-tight text-foreground">
+                          {userDisplayName ||
+                            userEmail ||
+                            t("workspace.nav.account_menu")}
+                        </div>
+                        {userDisplayName &&
+                          userEmail &&
+                          userDisplayName !== userEmail && (
+                            <div className="truncate text-xs leading-tight text-muted-foreground">
+                              {userEmail}
+                            </div>
+                          )}
                       </div>
                     </div>
-                  )}
-                  <div className="px-3 py-1.5 border-b border-border">
-                    <QuickThemeLocaleControls
-                      layout="vertical"
-                      colorModeLocked={colorModeLocked}
-                      onThemeModeChange={applyAndPersistThemeMode}
-                      onAction={() => setMobileMenuAnchor(null)}
-                    />
+                    <button
+                      type="button"
+                      data-testid="workspace-mobile-sign-out"
+                      onClick={() => {
+                        setMobileMenuAnchor(null);
+                        void handleSignOut();
+                      }}
+                      className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-destructive hover:bg-destructive/10 transition-colors"
+                    >
+                      <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{t("workspace.nav.sign_out")}</span>
+                    </button>
                   </div>
+
+                  {/* Quick search trigger */}
                   <button
                     type="button"
-                    role="menuitem"
                     data-testid="workspace-mobile-command-trigger"
                     onClick={() => {
                       setMobileMenuAnchor(null);
                       setCommandOpen(true);
                     }}
-                    className="flex w-full items-center justify-between gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
+                    className="flex h-10 w-full items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/40 px-3 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
                   >
                     <span className="flex items-center gap-2">
-                      <Search className="h-3.5 w-3.5 text-muted-foreground" />
+                      <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
                       <span>
                         {t("workspace.command.open", {
                           defaultValue: "Quick search",
                         })}
                       </span>
                     </span>
-                    <kbd className="rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-mono text-muted-foreground">
+                    <kbd className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
                       ⌘K
                     </kbd>
                   </button>
-                  {visibleNavItems.slice(5).map((item) => {
-                    const Icon = item.icon;
-                    return (
+
+                  {/* Quick nav grid */}
+                  <div
+                    data-testid="workspace-mobile-nav-grid"
+                    className="grid grid-cols-2 gap-2"
+                  >
+                    {visibleNavItems.slice(5).map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <Link
+                          key={item.id}
+                          to={item.to}
+                          onClick={() => setMobileMenuAnchor(null)}
+                          className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted transition-colors"
+                        >
+                          <Icon
+                            className="h-4 w-4 shrink-0 text-muted-foreground"
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{t(item.labelKey)}</span>
+                        </Link>
+                      );
+                    })}
+                    {visibleNavItems.some((item) => item.id === "apps") &&
+                      !visibleNavItems
+                        .slice(5)
+                        .some((item) => item.id === "apps") && (
+                        <Link
+                          to="/workspace/apps"
+                          onClick={() => setMobileMenuAnchor(null)}
+                          className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted transition-colors"
+                        >
+                          <Blocks
+                            className="h-4 w-4 shrink-0 text-muted-foreground"
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">
+                            {t("workspace.nav.apps")}
+                          </span>
+                        </Link>
+                      )}
+                    <Link
+                      to="/workspace/settings"
+                      onClick={() => setMobileMenuAnchor(null)}
+                      className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted transition-colors"
+                    >
+                      <Settings
+                        className="h-4 w-4 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">
+                        {t("workspace.nav.settings")}
+                      </span>
+                    </Link>
+                    {isAdmin && (
                       <Link
-                        key={item.id}
-                        to={item.to}
-                        role="menuitem"
-                        onClick={() => setMobileMenuAnchor(null)}
-                        className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
+                        to="/console"
+                        onClick={(e) => {
+                          setMobileMenuAnchor(null);
+                          handleConsoleLinkClick(e);
+                        }}
+                        onMouseEnter={prefetchConsoleShell}
+                        onFocus={prefetchConsoleShell}
+                        className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted transition-colors"
                       >
-                        <Icon className="h-3.5 w-3.5 text-muted-foreground" />
-                        <span>{t(item.labelKey)}</span>
+                        <Building2
+                          className="h-4 w-4 shrink-0 text-muted-foreground"
+                          aria-hidden="true"
+                        />
+                        <span className="flex-1 truncate">
+                          {t("workspace.nav.console")}
+                        </span>
+                        <ArrowUpRight
+                          className="h-3.5 w-3.5 shrink-0 opacity-45"
+                          aria-hidden="true"
+                        />
                       </Link>
-                    );
-                  })}
+                    )}
+                    <Link
+                      to="/guides/clients"
+                      data-testid="workspace-mobile-help"
+                      onClick={() => setMobileMenuAnchor(null)}
+                      className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted transition-colors"
+                    >
+                      <HelpCircle
+                        className="h-4 w-4 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">
+                        {t("workspace.nav.help")}
+                      </span>
+                    </Link>
+                  </div>
+
+                  {/* Pinned Apps */}
                   {pinnedApps.length > 0 && (
                     <div
                       data-testid="workspace-mobile-apps-section"
-                      className="my-1 border-t border-border pt-1"
+                      className="space-y-2 pt-1 border-t border-border/70"
                     >
-                      <div className="px-3 py-1 text-[11px] font-medium text-muted-foreground">
+                      <div className="px-0.5 text-[11px] font-medium text-muted-foreground">
                         {t("workspace.nav.pinned_apps", {
                           defaultValue: "Pinned Apps",
                         })}
                       </div>
-                      {pinnedApps.map((app) => (
-                        <Link
-                          key={app.plugin_id}
-                          data-testid={`workspace-mobile-pinned-app-${app.plugin_id}`}
-                          to={`/workspace/apps/${encodeURIComponent(app.plugin_id)}`}
-                          role="menuitem"
-                          onClick={() => setMobileMenuAnchor(null)}
-                          className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
-                        >
-                          <PinnedAppIcon
-                            app={app}
-                            className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-                          />
-                          <span className="truncate">
-                            {getAppLabel(app, t, i18n)}
-                          </span>
-                        </Link>
-                      ))}
+                      <div className="grid grid-cols-2 gap-2">
+                        {pinnedApps.map((app) => (
+                          <Link
+                            key={app.plugin_id}
+                            data-testid={`workspace-mobile-pinned-app-${app.plugin_id}`}
+                            to={`/workspace/apps/${encodeURIComponent(app.plugin_id)}`}
+                            onClick={() => setMobileMenuAnchor(null)}
+                            className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted transition-colors"
+                          >
+                            <PinnedAppIcon
+                              app={app}
+                              className="h-4 w-4 shrink-0 text-muted-foreground"
+                            />
+                            <span className="truncate">
+                              {getAppLabel(app, t, i18n)}
+                            </span>
+                          </Link>
+                        ))}
+                      </div>
                     </div>
                   )}
-                  <Link
-                    to="/workspace/settings"
-                    role="menuitem"
-                    onClick={() => setMobileMenuAnchor(null)}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
+
+                  {/* Direction 02 Theme 3-state selector + Language pill on one horizontal row */}
+                  <div
+                    data-testid="workspace-mobile-quick-controls"
+                    className="flex items-center justify-between gap-2 pt-2 border-t border-border/70"
                   >
-                    <Settings className="h-3.5 w-3.5 text-muted-foreground" />
-                    <span>{t("workspace.nav.settings")}</span>
-                  </Link>
-                  {isAdmin && (
-                    <Link
-                      to="/console"
-                      role="menuitem"
-                      onClick={(e) => {
-                        setMobileMenuAnchor(null);
-                        handleConsoleLinkClick(e);
-                      }}
-                      onMouseEnter={prefetchConsoleShell}
-                      onFocus={prefetchConsoleShell}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
+                    {!colorModeLocked && (
+                      <div
+                        role="radiogroup"
+                        aria-label={t("appearance.theme", {
+                          defaultValue: "Appearance",
+                        })}
+                        data-testid="workspace-mobile-theme-segmented"
+                        className="inline-flex items-center rounded-lg bg-muted/70 p-0.5 gap-0.5"
+                      >
+                        {THEME_OPTIONS.map((opt) => {
+                          const ModeIcon = opt.Icon;
+                          const active = themeMode === opt.mode;
+                          const modeLabel = t(
+                            `appearance.customizer.color_mode_${opt.mode}`,
+                            { defaultValue: opt.defaultLabel },
+                          );
+                          return (
+                            <button
+                              key={opt.mode}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              data-testid={`workspace-mobile-theme-${opt.mode}`}
+                              onClick={() => applyAndPersistThemeMode(opt.mode)}
+                              aria-label={modeLabel}
+                              title={modeLabel}
+                              className={[
+                                "inline-flex h-8 w-9 items-center justify-center rounded-md transition-colors",
+                                active
+                                  ? "bg-background text-foreground shadow-sm"
+                                  : "text-muted-foreground hover:text-foreground",
+                              ].join(" ")}
+                            >
+                              <ModeIcon
+                                className="h-4 w-4 shrink-0"
+                                data-icon={opt.iconName}
+                                aria-hidden="true"
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="workspace-mobile-locale-toggle"
+                      onClick={() => setLocale(nextLocale)}
+                      aria-label={localeToggleAriaLabel}
+                      title={localeToggleAriaLabel}
+                      className={[
+                        "h-9 rounded-lg bg-muted/70 hover:bg-background px-3 text-xs font-medium text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 transition-colors whitespace-nowrap",
+                        colorModeLocked ? "ml-auto" : "",
+                      ].join(" ")}
                     >
-                      <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
-                      <span>{t("workspace.nav.console")}</span>
-                    </Link>
-                  )}
-                  <Link
-                    to="/guides/clients"
-                    role="menuitem"
-                    data-testid="workspace-mobile-help"
-                    onClick={() => setMobileMenuAnchor(null)}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
-                  >
-                    <HelpCircle className="h-3.5 w-3.5 text-muted-foreground" />
-                    <span>{t("workspace.nav.help")}</span>
-                  </Link>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMobileMenuAnchor(null);
-                      void handleSignOut();
-                    }}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-xs text-destructive hover:bg-destructive/10 transition-colors"
-                  >
-                    <LogOut className="h-3.5 w-3.5" />
-                    <span>{t("workspace.nav.sign_out")}</span>
-                  </button>
+                      <Globe
+                        className="h-3.5 w-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>{locale === "en" ? "EN" : "中文"}</span>
+                    </button>
+                  </div>
                 </div>
-              )}
-            </div>
-          </nav>
+              </div>
+            </>
+          )}
         </div>
 
         <WorkspaceCommandPalette

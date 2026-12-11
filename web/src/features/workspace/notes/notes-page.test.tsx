@@ -394,4 +394,76 @@ describe("NotesPage", () => {
       expect(screen.queryByTestId("note-comment-70")).toBeNull();
     });
   });
+
+  it("shows header, unsaved dot, Cmd/Ctrl+S save, and link-email Enter/Escape/Cancel", async () => {
+    const savedNote: WorkspaceNote = {
+      ...SAMPLE_NOTES[0],
+      title: "Updated Checklist",
+      version: 3,
+    };
+
+    vi.mocked(mailboxApi.mailboxRequest).mockImplementation(
+      async (path, opts) => {
+        if (path === "/api/v1/mailbox/workspace/note-spaces") {
+          return { spaces: SAMPLE_SPACES };
+        }
+        if (path.startsWith("/api/v1/mailbox/workspace/notes?space_id=")) {
+          return { notes: SAMPLE_NOTES };
+        }
+        if (
+          path === "/api/v1/mailbox/workspace/notes/10" &&
+          opts?.method === "PATCH"
+        ) {
+          return { note: savedNote };
+        }
+        return {};
+      },
+    );
+
+    renderNotes();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("notes-page-header")).toBeTruthy();
+      expect(screen.getByTestId("note-item-10")).toBeTruthy();
+      expect(
+        (screen.getByTestId("note-title-input") as HTMLInputElement).value,
+      ).toBe("Release Checklist");
+    });
+
+    // Notes list shows formatted updated date instead of raw v2
+    expect(screen.getByTestId("note-item-10").textContent).not.toContain("v2");
+
+    // Unsaved dot hidden initially, appears when dirty
+    expect(screen.queryByTestId("note-unsaved-dot")).toBeNull();
+    fireEvent.change(screen.getByTestId("note-title-input"), {
+      target: { value: "Updated Checklist" },
+    });
+    expect(screen.getByTestId("note-unsaved-dot")).toBeTruthy();
+
+    // Link email inline input: Escape cancels, Enter adds
+    fireEvent.click(screen.getByTestId("note-add-email-link-btn"));
+    const emailInput = screen.getByTestId("note-link-email-input");
+    fireEvent.keyDown(emailInput, { key: "Escape" });
+    expect(screen.queryByTestId("note-link-email-input")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("note-add-email-link-btn"));
+    const emailInput2 = screen.getByTestId("note-link-email-input");
+    fireEvent.change(emailInput2, { target: { value: "Follow-up Thread" } });
+    fireEvent.keyDown(emailInput2, { key: "Enter" });
+    expect(screen.getByTestId("note-linked-email-1").textContent).toContain(
+      "Follow-up Thread",
+    );
+
+    // Cmd/Ctrl+S saves the active note
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    await waitFor(() => {
+      expect(mailboxApi.mailboxRequest).toHaveBeenCalledWith(
+        "/api/v1/mailbox/workspace/notes/10",
+        expect.objectContaining({
+          method: "PATCH",
+          body: expect.objectContaining({ title: "Updated Checklist" }),
+        }),
+      );
+    });
+  });
 });

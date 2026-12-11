@@ -1,5 +1,5 @@
 import { useBuiltinAccess } from "./builtin-access";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -10,6 +10,7 @@ import {
   Mail,
   Search,
   Users,
+  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -117,12 +118,30 @@ function initialsFor(name?: string, email?: string): string {
 
 export function OrgDirectoryView({
   initialMemberId,
-}: { initialMemberId?: number } = {}) {
+  hideHeader = false,
+  onClearMemberFilter,
+}: {
+  initialMemberId?: number;
+  hideHeader?: boolean;
+  onClearMemberFilter?: () => void;
+} = {}) {
   const builtinAccess = useBuiltinAccess();
   const { t } = useTranslation();
   const [selectedDeptId, setSelectedDeptId] = useState<number | null>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [activeMemberId, setActiveMemberId] = useState<number | undefined>(
+    initialMemberId,
+  );
+
+  useEffect(() => {
+    setActiveMemberId(initialMemberId);
+  }, [initialMemberId]);
+
+  const handleClearMemberFilter = () => {
+    setActiveMemberId(undefined);
+    onClearMemberFilter?.();
+  };
 
   const { data: treeData, isLoading: treeLoading } = useQuery({
     queryKey: ["workspace", "directory", "tree"],
@@ -177,9 +196,19 @@ export function OrgDirectoryView({
   );
   const groups = useMemo(() => groupsData?.groups ?? [], [groupsData?.groups]);
 
+  const focusedMember = useMemo(
+    () =>
+      activeMemberId !== undefined
+        ? (membersData?.members ?? []).find(
+            (m) => m.mailbox_id === activeMemberId,
+          )
+        : undefined,
+    [membersData?.members, activeMemberId],
+  );
+
   const filteredMembers = useMemo(() => {
     const list = (membersData?.members ?? []).filter(
-      (member) => !initialMemberId || member.mailbox_id === initialMemberId,
+      (member) => !activeMemberId || member.mailbox_id === activeMemberId,
     );
     const q = searchQuery.trim().toLowerCase();
     return list.filter((member) => {
@@ -211,7 +240,7 @@ export function OrgDirectoryView({
     searchQuery,
     selectedDeptId,
     selectedGroupId,
-    initialMemberId,
+    activeMemberId,
   ]);
 
   const handleSelectDept = (deptId: number | null) => {
@@ -348,14 +377,8 @@ export function OrgDirectoryView({
 
       {/* Right panel: Search + Colleague Cards */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <WorkspacePageHeader
-          title={t("workspace.directory.title", {
-            defaultValue: "组织通讯录",
-          })}
-          subtitle={t("workspace.directory.subtitle", {
-            defaultValue: "按部门或群组查找同事，快速发信或指派任务。",
-          })}
-          actions={
+        {hideHeader ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-4 py-3 md:px-6 shrink-0">
             <div className="relative w-full sm:w-72">
               <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
@@ -367,10 +390,71 @@ export function OrgDirectoryView({
                 className="pl-8"
               />
             </div>
-          }
-        />
+          </div>
+        ) : (
+          <WorkspacePageHeader
+            title={t("workspace.directory.title", {
+              defaultValue: "组织通讯录",
+            })}
+            subtitle={t("workspace.directory.subtitle", {
+              defaultValue: "按部门或群组查找同事，快速发信或指派任务。",
+            })}
+            actions={
+              <div className="relative w-full sm:w-72">
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={t("workspace.directory.search_placeholder", {
+                    defaultValue: "搜索姓名、邮箱、职位或部门...",
+                  })}
+                  className="pl-8"
+                />
+              </div>
+            }
+          />
+        )}
 
         <div className="flex-1 overflow-y-auto p-6">
+          {activeMemberId !== undefined && (
+            <div
+              data-testid="directory-member-filter-chip"
+              className="mb-4 flex flex-wrap items-center gap-2"
+            >
+              <Badge
+                variant="secondary"
+                className="gap-1.5 py-1 pl-2.5 pr-1.5 text-xs"
+              >
+                <span>
+                  {focusedMember?.display_name ||
+                    focusedMember?.email ||
+                    focusedMember?.address ||
+                    `#${activeMemberId}`}
+                </span>
+                <button
+                  type="button"
+                  data-testid="directory-member-filter-clear"
+                  onClick={handleClearMemberFilter}
+                  aria-label={t("action.clear")}
+                  title={t("action.clear")}
+                  className="inline-flex h-4 w-4 items-center justify-center rounded-full hover:bg-muted-foreground/20 transition-colors"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </Badge>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handleClearMemberFilter}
+                className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+              >
+                {t("workspace.directory.all_members", {
+                  defaultValue: "全部同事",
+                })}
+              </Button>
+            </div>
+          )}
           {membersError ? (
             <EmptyState
               icon={<Building2 className="h-6 w-6" />}

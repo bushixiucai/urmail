@@ -34,6 +34,9 @@ describe("resolveMailboxShortcut", () => {
       "archive",
     );
     expect(resolveMailboxShortcut({ ...idle, key: "#" }).action).toBe("trash");
+    expect(
+      resolveMailboxShortcut({ ...idle, key: "#", shift: true }).action,
+    ).toBe("trash");
     expect(resolveMailboxShortcut({ ...idle, key: "s" }).action).toBe(
       "toggle-star",
     );
@@ -96,6 +99,9 @@ describe("resolveMailboxShortcut", () => {
 
   it("opens help on question mark and focuses search on slash", () => {
     expect(resolveMailboxShortcut({ ...idle, key: "?" }).action).toBe("help");
+    expect(
+      resolveMailboxShortcut({ ...idle, key: "?", shift: true }).action,
+    ).toBe("help");
     expect(resolveMailboxShortcut({ ...idle, key: "/" }).action).toBe(
       "focus-search",
     );
