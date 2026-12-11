@@ -527,7 +527,8 @@ export function WebmailNavigationRail({
                         account,
                         sourceAccounts,
                       );
-                      const label = account.displayName || account.email;
+                      const label =
+                        account.email || account.displayName || account.id;
                       const unread =
                         typeof account.unreadCount === "number" &&
                         account.unreadCount > 0
@@ -540,7 +541,12 @@ export function WebmailNavigationRail({
                           variant="ghost"
                           data-testid={`account-switcher-${account.id}`}
                           aria-current={isActive ? "true" : undefined}
-                          title={account.email}
+                          title={
+                            account.displayName &&
+                            account.displayName !== account.email
+                              ? `${account.displayName} (${account.email})`
+                              : label
+                          }
                           onClick={() =>
                             onSelectFolder(sourceFolderKey(account, "INBOX"))
                           }
@@ -629,18 +635,20 @@ export function WebmailNavigationRail({
                       account,
                       sourceAccounts,
                     );
+                    const collapsedLabel =
+                      account.email || account.displayName || account.id;
                     return (
                       <CollapsedTooltip
                         key={accKey}
                         enabled
-                        label={account.displayName || account.email}
+                        label={collapsedLabel}
                       >
                         <Button
                           type="button"
                           variant="ghost"
                           size="icon"
                           data-testid={`account-switcher-${account.id}`}
-                          aria-label={account.displayName || account.email}
+                          aria-label={collapsedLabel}
                           aria-current={isActive ? "true" : undefined}
                           onClick={() =>
                             onSelectFolder(sourceFolderKey(account, "INBOX"))

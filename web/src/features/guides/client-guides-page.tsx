@@ -75,7 +75,6 @@ export function allGuideKeys(): string[] {
     "page.guides.intro",
     "page.guides.server",
     "page.guides.ports",
-    "page.guides.help_link",
     "page.guides.eas_caveat",
     "page.guides.davx5.note",
     "page.guides.thunderbird.note",
@@ -134,13 +133,24 @@ export function ClientGuidesPage() {
           </p>
           <p className="flex flex-wrap items-center gap-4">
             {mailboxActive ? (
-              <a href="/webmail/help" className="text-primary underline">
-                {t("page.guides.help_link")}
-              </a>
+              <>
+                <Link
+                  to="/workspace/settings?tab=account"
+                  className="text-primary underline"
+                >
+                  {t("settings.security.app_pw_title")}
+                </Link>
+                <Link
+                  to="/workspace/mail"
+                  className="text-muted-foreground underline"
+                >
+                  {t("people.back_to_mail")}
+                </Link>
+              </>
             ) : (
-              <a href="/console/login" className="text-primary underline">
-                {t("page.guides.help_link")}
-              </a>
+              <Link to="/login" className="text-primary underline">
+                {t("login.submit")}
+              </Link>
             )}
             <Link to="/" className="text-muted-foreground underline">
               {t("action.back_home", { defaultValue: "返回首页" })}

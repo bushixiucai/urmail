@@ -19,6 +19,9 @@ export interface SourceAccount {
 export interface SourceFolder {
   id: string;
   name?: string;
+  special_use?: string;
+  delimiter?: string;
+  total_count?: number;
   unread?: number;
   unseen?: number;
   unread_count?: number;
@@ -30,22 +33,34 @@ export interface SourceMessage {
   folder: string;
   subject: string;
   from: MailboxAddress[];
+  to?: MailboxAddress[] | string;
   date: string;
   read: boolean;
   starred: boolean;
+  snippet?: string;
+  has_attachments?: boolean;
+  thread_id?: string;
+  size_bytes?: number;
+  flags?: string[];
   uidValidity?: number;
 }
-interface SourceSummary {
+export interface SourceSummary {
   provider_native_id: string;
   subject: string;
   from?: MailboxAddress[];
+  to?: MailboxAddress[] | string;
   internal_date?: string;
   date?: string;
   read: boolean;
   starred: boolean;
+  snippet?: string;
+  has_attachments?: boolean;
+  thread_id?: string;
+  size_bytes?: number;
+  flags?: string[];
 }
 export interface SourceDetail extends SourceSummary {
-  to?: MailboxAddress[];
+  to?: MailboxAddress[] | string;
   reply_to?: MailboxAddress[];
   message_id?: string;
   html_body?: string;
@@ -234,12 +249,57 @@ async function fetchPage(
       folder,
       subject: m.subject,
       from: m.from ?? [],
+      to: m.to,
       date: m.internal_date ?? m.date ?? "",
       read: m.read,
       starred: m.starred,
+      snippet: m.snippet,
+      has_attachments: m.has_attachments,
+      thread_id: m.thread_id,
+      size_bytes: m.size_bytes,
+      flags: m.flags,
     })),
     cursor: page.next_cursor || undefined,
   };
+}
+
+export interface SendSourceMailInput {
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject: string;
+  text_body?: string;
+  html_body?: string;
+  in_reply_to?: string;
+  attachments?: {
+    filename: string;
+    content_type: string;
+    content_b64: string;
+  }[];
+}
+
+export function sendSourceMail(
+  account: SourceAccount,
+  input: SendSourceMailInput,
+  signal?: AbortSignal,
+) {
+  return sourceCall(
+    account.source,
+    "send",
+    {
+      account_id: account.id,
+      from: account.email,
+      to: input.to,
+      cc: input.cc?.length ? input.cc : undefined,
+      bcc: input.bcc?.length ? input.bcc : undefined,
+      subject: input.subject,
+      text_body: input.text_body ?? "",
+      html_body: input.html_body || undefined,
+      in_reply_to: input.in_reply_to || undefined,
+      attachments: input.attachments ?? [],
+    },
+    signal,
+  );
 }
 function feedKey(feed: Feed) {
   return feed.account

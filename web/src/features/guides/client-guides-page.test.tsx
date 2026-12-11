@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
+import * as mailboxApi from "@/features/webmail/mailbox-api";
 import { ClientGuidesPage, allGuideKeys } from "./client-guides-page";
 
 // Same mock pattern as the webmail feature tests.
-import { vi } from "vitest";
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string) => k }),
 }));
@@ -27,6 +27,7 @@ function loadLocale(file: string): Record<string, string> {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 describe("client guides page", () => {
@@ -52,5 +53,22 @@ describe("client guides page", () => {
     }
     expect(view.getByText("mail.example.test")).toBeTruthy();
     expect(view.getByText("page.guides.ports")).toBeTruthy();
+    expect(view.container.querySelector('a[href="/webmail/help"]')).toBeNull();
+  });
+
+  it("links authenticated users to App Passwords and Workspace Mail without looping to /webmail/help", () => {
+    vi.spyOn(mailboxApi, "hasMailboxSession").mockReturnValue(true);
+    const view = render(
+      <MemoryRouter>
+        <ClientGuidesPage />
+      </MemoryRouter>,
+    );
+    expect(
+      view.container.querySelector('a[href="/workspace/settings?tab=account"]'),
+    ).toBeTruthy();
+    expect(
+      view.container.querySelector('a[href="/workspace/mail"]'),
+    ).toBeTruthy();
+    expect(view.container.querySelector('a[href="/webmail/help"]')).toBeNull();
   });
 });

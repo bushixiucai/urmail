@@ -1,4 +1,5 @@
 import type { MailboxFolder } from "@/features/webmail/mailbox-api";
+import type { SourceFolder } from "../mail-sources";
 import { resolveSpecialFolder, SCHEDULED_VIEW } from "./special-folders";
 
 /**
@@ -139,4 +140,302 @@ export function isHiddenInternalFolder(
     }
   }
   return false;
+}
+
+export type ExternalFolderRole =
+  | "inbox"
+  | "drafts"
+  | "sent"
+  | "archive"
+  | "junk"
+  | "trash"
+  | "starred"
+  | "important"
+  | "category_personal"
+  | "category_social"
+  | "category_promotions"
+  | "category_updates"
+  | "category_forums"
+  | "category_other"
+  | "custom";
+
+export type ExternalFolderSection = "system" | "custom" | "category";
+
+export interface NormalizedExternalFolder {
+  folder: SourceFolder;
+  role: ExternalFolderRole;
+  section: ExternalFolderSection;
+  order: number;
+  label: string;
+}
+
+const SYSTEM_ROLE_ORDER: Record<string, number> = {
+  inbox: 0,
+  drafts: 1,
+  sent: 2,
+  archive: 3,
+  junk: 4,
+  trash: 5,
+  starred: 6,
+  important: 7,
+};
+
+const CATEGORY_ROLE_ORDER: Record<string, number> = {
+  category_personal: 0,
+  category_social: 1,
+  category_promotions: 2,
+  category_updates: 3,
+  category_forums: 4,
+  category_other: 5,
+};
+
+// Unicode escapes keep source free of literal CJK (enforced by i18n-coverage.test.ts).
+const OTHER_FOLDERS_PREFIXES = [
+  "\u5176\u4ed6\u6587\u4ef6\u5939/",
+  "\u5176\u4ed6\u6587\u4ef6\u5939.",
+  "other folders/",
+  "other folders.",
+];
+
+function stripProviderFolderPrefix(rawName: string, delimiter = "/"): string {
+  let clean = decodeFolderName(rawName).trim();
+  const lower = clean.toLowerCase();
+  for (const prefix of OTHER_FOLDERS_PREFIXES) {
+    if (lower.startsWith(prefix)) {
+      clean = clean.slice(prefix.length).trim();
+      break;
+    }
+  }
+  if (delimiter && clean.startsWith(delimiter)) {
+    clean = clean.slice(delimiter.length).trim();
+  }
+  return clean || rawName;
+}
+
+export function classifyExternalFolder(
+  folder: Pick<SourceFolder, "id" | "name" | "special_use" | "flags">,
+): ExternalFolderRole {
+  const markers = new Set<string>();
+  if (folder.special_use) markers.add(folder.special_use.trim().toLowerCase());
+  for (const flag of folder.flags ?? []) {
+    if (flag) markers.add(flag.trim().toLowerCase());
+  }
+
+  // 1. Standard RFC 6154 / IMAP special-use attributes & flags
+  if (markers.has("\\inbox")) return "inbox";
+  if (markers.has("\\drafts") || markers.has("\\draft")) return "drafts";
+  if (markers.has("\\sent")) return "sent";
+  if (markers.has("\\archive") || markers.has("\\all")) return "archive";
+  if (markers.has("\\junk") || markers.has("\\spam")) return "junk";
+  if (markers.has("\\trash") || markers.has("\\deleted")) return "trash";
+  if (markers.has("\\flagged") || markers.has("\\starred")) return "starred";
+  if (markers.has("\\important")) return "important";
+
+  for (const marker of markers) {
+    if (marker === "\\categorypersonal" || marker === "\\category_personal")
+      return "category_personal";
+    if (marker === "\\categorysocial" || marker === "\\category_social")
+      return "category_social";
+    if (marker === "\\categorypromotions" || marker === "\\category_promotions")
+      return "category_promotions";
+    if (marker === "\\categoryupdates" || marker === "\\category_updates")
+      return "category_updates";
+    if (marker === "\\categoryforums" || marker === "\\category_forums")
+      return "category_forums";
+    if (marker.startsWith("\\category")) return "category_other";
+  }
+
+  // 2. Common IMAP / Gmail folder IDs and names
+  const candidates = [folder.id, folder.name]
+    .filter((v): v is string => Boolean(v))
+    .map((v) => decodeFolderName(v).trim().toLowerCase());
+
+  for (const raw of candidates) {
+    const leaf = raw.includes("/") ? raw.slice(raw.lastIndexOf("/") + 1) : raw;
+    if (raw === "inbox" || leaf === "inbox") return "inbox";
+    if (
+      raw === "draft" ||
+      raw === "drafts" ||
+      leaf === "draft" ||
+      leaf === "drafts"
+    )
+      return "drafts";
+    if (
+      raw === "sent" ||
+      raw === "sent messages" ||
+      raw === "sent items" ||
+      raw === "sent mail" ||
+      leaf === "sent" ||
+      leaf === "sent messages" ||
+      leaf === "sent items" ||
+      leaf === "sent mail"
+    )
+      return "sent";
+    if (
+      raw === "archive" ||
+      raw === "all mail" ||
+      leaf === "archive" ||
+      leaf === "all mail"
+    )
+      return "archive";
+    if (
+      raw === "junk" ||
+      raw === "spam" ||
+      raw === "junk e-mail" ||
+      raw === "junk email" ||
+      leaf === "junk" ||
+      leaf === "spam"
+    )
+      return "junk";
+    if (
+      raw === "trash" ||
+      raw === "deleted messages" ||
+      raw === "deleted items" ||
+      raw === "deleted" ||
+      raw === "bin" ||
+      leaf === "trash" ||
+      leaf === "deleted messages" ||
+      leaf === "deleted items" ||
+      leaf === "bin"
+    )
+      return "trash";
+    if (
+      raw === "starred" ||
+      raw === "flagged" ||
+      leaf === "starred" ||
+      leaf === "flagged"
+    )
+      return "starred";
+    if (raw === "important" || leaf === "important") return "important";
+    if (raw === "category_personal" || leaf === "category_personal")
+      return "category_personal";
+    if (raw === "category_social" || leaf === "category_social")
+      return "category_social";
+    if (raw === "category_promotions" || leaf === "category_promotions")
+      return "category_promotions";
+    if (raw === "category_updates" || leaf === "category_updates")
+      return "category_updates";
+    if (raw === "category_forums" || leaf === "category_forums")
+      return "category_forums";
+    if (raw.startsWith("category_") || leaf.startsWith("category_"))
+      return "category_other";
+  }
+
+  return "custom";
+}
+
+export function getExternalCategoryHeaderLabel(locale?: string): string {
+  return (locale || "").toLowerCase().startsWith("zh")
+    ? "\u5206\u7c7b"
+    : "Categories";
+}
+
+export function localizeExternalFolder(
+  folder: Pick<
+    SourceFolder,
+    "id" | "name" | "special_use" | "flags" | "delimiter"
+  >,
+  t?: (key: string) => string,
+  locale?: string,
+): string {
+  const role = classifyExternalFolder(folder);
+  const isZh = (locale || "").toLowerCase().startsWith("zh");
+
+  switch (role) {
+    case "inbox":
+      return t ? t("webmail_next.inbox") : "Inbox";
+    case "drafts":
+      return t ? t("webmail_next.drafts") : "Drafts";
+    case "sent":
+      return t ? t("webmail_next.sent") : "Sent";
+    case "archive":
+      return t ? t("webmail_next.archive") : "Archive";
+    case "junk":
+      return t ? t("webmail_next.junk") : "Junk";
+    case "trash":
+      return t ? t("webmail_next.trash") : "Trash";
+    case "starred":
+      return t ? t("webmail_next.starred") : "Starred";
+    case "important":
+      return isZh ? "\u91cd\u8981" : "Important";
+    case "category_personal":
+      return t
+        ? t("workspace.notes.visibility.personal")
+        : isZh
+          ? "\u4e2a\u4eba"
+          : "Personal";
+    case "category_social":
+      return isZh ? "\u793e\u4ea4" : "Social";
+    case "category_promotions":
+      return isZh ? "\u63a8\u5e7f" : "Promotions";
+    case "category_updates":
+      return isZh ? "\u52a8\u6001" : "Updates";
+    case "category_forums":
+      return isZh ? "\u8bba\u575b" : "Forums";
+    case "category_other": {
+      const raw = (folder.name || folder.id || "").replace(/^category_/i, "");
+      return raw
+        ? raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase()
+        : folder.id;
+    }
+    default:
+      return stripProviderFolderPrefix(
+        folder.name || folder.id,
+        folder.delimiter || "/",
+      );
+  }
+}
+
+export function groupExternalFolders(
+  folders: SourceFolder[],
+  t?: (key: string) => string,
+  locale?: string,
+): {
+  system: NormalizedExternalFolder[];
+  custom: NormalizedExternalFolder[];
+  categories: NormalizedExternalFolder[];
+} {
+  const system: NormalizedExternalFolder[] = [];
+  const custom: NormalizedExternalFolder[] = [];
+  const categories: NormalizedExternalFolder[] = [];
+
+  for (const folder of folders) {
+    const role = classifyExternalFolder(folder);
+    const label = localizeExternalFolder(folder, t, locale);
+    if (role in SYSTEM_ROLE_ORDER) {
+      system.push({
+        folder,
+        role,
+        section: "system",
+        order: SYSTEM_ROLE_ORDER[role],
+        label,
+      });
+    } else if (role in CATEGORY_ROLE_ORDER) {
+      categories.push({
+        folder,
+        role,
+        section: "category",
+        order: CATEGORY_ROLE_ORDER[role],
+        label,
+      });
+    } else {
+      custom.push({
+        folder,
+        role,
+        section: "custom",
+        order: 0,
+        label,
+      });
+    }
+  }
+
+  system.sort(
+    (a, b) => a.order - b.order || a.label.localeCompare(b.label, locale),
+  );
+  custom.sort((a, b) => a.label.localeCompare(b.label, locale));
+  categories.sort(
+    (a, b) => a.order - b.order || a.label.localeCompare(b.label, locale),
+  );
+
+  return { system, custom, categories };
 }

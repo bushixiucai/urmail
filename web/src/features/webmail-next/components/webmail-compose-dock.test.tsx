@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { WebmailComposeDock } from "./webmail-compose-dock";
+import { sourceAccountKey, type SourceAccount } from "../mail-sources";
 import {
   sendMessage,
   mailboxRequest,
@@ -631,5 +632,54 @@ describe("draft saved-at clock shape (REVIEW-UIUX-014 QA pr164)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("lists external source accounts in the sender selector and sends via onSendExternal", async () => {
+    const extAccount: SourceAccount = {
+      source: { plugin_id: "sample-plugin", id: "mail", name: "Sample" },
+      id: "ext-1",
+      email: "ext@other.test",
+    };
+    const extKey = sourceAccountKey(extAccount);
+    const onSendExternal = vi.fn().mockResolvedValue(undefined);
+    const onClose = vi.fn();
+
+    render(
+      <WebmailComposeDock
+        isOpen={true}
+        onClose={onClose}
+        initialFrom={extKey}
+        initialTo={["dest@example.test"]}
+        initialSubject="External subject"
+        initialText="External body"
+        externalAccounts={[extAccount]}
+        defaultExternalAccountKey={extKey}
+        onSendExternal={onSendExternal}
+      />,
+    );
+
+    const select = screen.getByTestId(
+      "compose-from-select",
+    ) as HTMLSelectElement;
+    expect(select.value).toBe(extKey);
+    expect(
+      Array.from(select.options).some((opt) => opt.text === "ext@other.test"),
+    ).toBe(true);
+    // Schedule send toggle is hidden for external accounts
+    expect(screen.queryByTestId("compose-schedule-toggle")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("compose-send-button"));
+
+    await waitFor(() => expect(onSendExternal).toHaveBeenCalledTimes(1));
+    expect(onSendExternal).toHaveBeenCalledWith(
+      extAccount,
+      expect.objectContaining({
+        to: ["dest@example.test"],
+        subject: "External subject",
+        text: "External body",
+      }),
+    );
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

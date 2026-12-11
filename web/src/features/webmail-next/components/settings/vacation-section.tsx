@@ -20,6 +20,7 @@ import {
 
 interface VacationSectionProps {
   onVacationUpdated?: () => void;
+  hideHeader?: boolean;
 }
 
 function isoToLocalDateInput(iso?: string): string {
@@ -41,7 +42,10 @@ function localDateInputToIso(dateStr: string, endOfDay: boolean): string {
   return dt.toISOString();
 }
 
-export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
+export function VacationSection({
+  onVacationUpdated,
+  hideHeader = false,
+}: VacationSectionProps) {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -144,18 +148,22 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
 
   return (
     <div className="space-y-6" data-testid="vacation-section">
-      <div className="border-b border-[var(--um-border)] pb-4">
-        <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
-          <Palmtree className="w-5 h-5 text-[var(--um-ink-secondary)]" />
-          <span>{t("settings.vacation.title", "Vacation Autoresponder")}</span>
-        </h3>
-        <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
-          {t(
-            "settings.vacation.subtitle",
-            "Automatically send an out-of-office autoreply during holidays or leave.",
-          )}
-        </p>
-      </div>
+      {!hideHeader && (
+        <div className="border-b border-[var(--um-border)] pb-4">
+          <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
+            <Palmtree className="w-5 h-5 text-[var(--um-ink-secondary)]" />
+            <span>
+              {t("settings.vacation.title", "Vacation Autoresponder")}
+            </span>
+          </h3>
+          <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
+            {t(
+              "settings.vacation.subtitle",
+              "Automatically send an out-of-office autoreply during holidays or leave.",
+            )}
+          </p>
+        </div>
+      )}
 
       {loading ? (
         <div className="p-6 text-center text-xs text-[var(--um-ink-secondary)]">
@@ -183,7 +191,7 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
           )}
 
           {/* Master Toggle */}
-          <div className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl flex items-center justify-between">
+          <div className="rounded-xl border border-border bg-card p-4 flex items-center justify-between">
             <div>
               <span className="text-xs font-semibold text-[var(--um-ink)]">
                 {t(
@@ -216,7 +224,7 @@ export function VacationSection({ onVacationUpdated }: VacationSectionProps) {
           </div>
 
           <div
-            className={`space-y-4 transition-opacity ${
+            className={`rounded-xl border border-border bg-card p-5 space-y-4 transition-opacity ${
               enabled ? "opacity-100" : "opacity-40 pointer-events-none"
             }`}
           >

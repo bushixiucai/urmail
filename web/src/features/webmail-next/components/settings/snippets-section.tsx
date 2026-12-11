@@ -19,7 +19,13 @@ import {
   Pencil,
 } from "lucide-react";
 
-export function SnippetsSection() {
+export interface SnippetsSectionProps {
+  hideHeader?: boolean;
+}
+
+export function SnippetsSection({
+  hideHeader = false,
+}: SnippetsSectionProps = {}) {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -107,18 +113,20 @@ export function SnippetsSection() {
 
   return (
     <div className="space-y-6" data-testid="snippets-section">
-      <div className="border-b border-[var(--um-border)] pb-4">
-        <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
-          <FileText className="w-5 h-5 text-[var(--um-ink-secondary)]" />
-          <span>{t("settings.snippets.title", "Reusable Snippets")}</span>
-        </h3>
-        <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
-          {t(
-            "settings.snippets.subtitle",
-            "Save common replies and templates to insert quickly in the composer.",
-          )}
-        </p>
-      </div>
+      {!hideHeader && (
+        <div className="border-b border-[var(--um-border)] pb-4">
+          <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
+            <FileText className="w-5 h-5 text-[var(--um-ink-secondary)]" />
+            <span>{t("settings.snippets.title", "Reusable Snippets")}</span>
+          </h3>
+          <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
+            {t(
+              "settings.snippets.subtitle",
+              "Save common replies and templates to insert quickly in the composer.",
+            )}
+          </p>
+        </div>
+      )}
 
       {error && (
         <div className="p-3 bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded-lg text-[var(--um-danger-text)] text-xs flex items-center gap-2">

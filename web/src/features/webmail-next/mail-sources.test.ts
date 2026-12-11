@@ -1,8 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import * as mailboxApi from "@/features/webmail/mailbox-api";
 import {
   getAccountColorClass,
   mergeMailFeeds,
   parseSourceFolder,
+  sendSourceMail,
   sourceFolderKey,
   type Feed,
   type SourceAccount,
@@ -94,5 +96,67 @@ describe("source mailbox pagination", () => {
     expect(accounts.map((a) => getAccountColorClass(a, accounts))).toEqual(
       externals,
     );
+  });
+
+  it("preserves full source.mail@1 metadata in fetchPage and sends via sendSourceMail", async () => {
+    const account: SourceAccount = {
+      source: { plugin_id: "sample", id: "mail", name: "Sample" },
+      id: "acc-meta",
+      email: "ext@example.test",
+    };
+    const spy = vi.spyOn(mailboxApi, "mailboxRequest").mockResolvedValueOnce({
+      messages: [
+        {
+          provider_native_id: "msg-1",
+          subject: "Hello",
+          from: [{ name: "Alice", email: "alice@example.test" }],
+          to: "ext@example.test",
+          internal_date: "2026-12-10T09:00:00Z",
+          read: false,
+          starred: true,
+          snippet: "Quick preview line",
+          has_attachments: true,
+          thread_id: "thr-1",
+          size_bytes: 2048,
+          flags: ["\\Flagged"],
+        },
+      ],
+    });
+    const result = await mergeMailFeeds(
+      [{ account, folder: "INBOX", buffer: [] }],
+      "",
+    );
+    expect(result.messages[0]).toMatchObject({
+      id: "msg-1",
+      snippet: "Quick preview line",
+      has_attachments: true,
+      to: "ext@example.test",
+      thread_id: "thr-1",
+      size_bytes: 2048,
+      flags: ["\\Flagged"],
+    });
+
+    spy.mockResolvedValueOnce({ sent: true });
+    await sendSourceMail(account, {
+      to: ["bob@example.test"],
+      subject: "Hi Bob",
+      text_body: "Body text",
+      html_body: "<p>Body text</p>",
+    });
+    expect(spy).toHaveBeenLastCalledWith(
+      "/api/v1/mailbox/sources/mail/sample/mail/send",
+      expect.objectContaining({
+        method: "POST",
+        body: expect.objectContaining({
+          account_id: "acc-meta",
+          from: "ext@example.test",
+          to: ["bob@example.test"],
+          subject: "Hi Bob",
+          text_body: "Body text",
+          html_body: "<p>Body text</p>",
+        }),
+      }),
+    );
+    spy.mockRestore();
   });
 });

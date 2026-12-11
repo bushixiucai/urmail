@@ -30,7 +30,6 @@ import {
   CardDescription,
   CardFooter,
   CardHeader,
-  CardTitle,
 } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import {
@@ -288,12 +287,38 @@ export function WorkspaceSettingsPage() {
     icon: Blocks,
   }));
 
+  const actionCountByPlugin = new Map<string, number>();
+  for (const action of settingsActions) {
+    actionCountByPlugin.set(
+      action.plugin_id,
+      (actionCountByPlugin.get(action.plugin_id) ?? 0) + 1,
+    );
+  }
+
   pluginGroup.push(
-    ...settingsActions.map((action) => ({
-      id: actionTab(action),
-      label: action.label,
-      icon: Blocks,
-    })),
+    ...settingsActions.map((action) => {
+      const app = (appsQuery.data ?? []).find(
+        (item) => item.plugin_id === action.plugin_id,
+      );
+      const appName = app
+        ? getLocalizedAppName(app, t)
+        : t(`plugin.${action.plugin_id}.name`, {
+            defaultValue: action.plugin_id,
+          });
+      const hasMultipleTabs =
+        (actionCountByPlugin.get(action.plugin_id) ?? 0) > 1 ||
+        (app ? hasUserSettingsSchema(app) : false);
+      const actionLabel = action.label?.trim();
+      const label =
+        hasMultipleTabs && actionLabel && actionLabel !== appName
+          ? `${appName} · ${actionLabel}`
+          : appName;
+      return {
+        id: actionTab(action),
+        label,
+        icon: Blocks,
+      };
+    }),
   );
 
   const activePluginId = activeTab.startsWith("plugin:")
@@ -322,6 +347,26 @@ export function WorkspaceSettingsPage() {
       const description = activePluginApp
         ? getLocalizedAppDescription(activePluginApp, t)
         : undefined;
+      return { title, description };
+    }
+    if (activeTab.startsWith("action:")) {
+      const rest = activeTab.slice("action:".length);
+      const slashIdx = rest.indexOf("/");
+      const actionPluginId =
+        activeAction?.plugin_id ??
+        (slashIdx >= 0 ? rest.slice(0, slashIdx) : rest);
+      const app = (appsQuery.data ?? []).find(
+        (item) => item.plugin_id === actionPluginId,
+      );
+      const appName = app
+        ? getLocalizedAppName(app, t)
+        : t(`plugin.${actionPluginId}.name`, { defaultValue: actionPluginId });
+      const actionLabel = activeAction?.label?.trim();
+      const title =
+        actionLabel && actionLabel !== appName
+          ? `${appName} · ${actionLabel}`
+          : appName;
+      const description = app ? getLocalizedAppDescription(app, t) : undefined;
       return { title, description };
     }
     switch (activeTab) {
@@ -362,37 +407,51 @@ export function WorkspaceSettingsPage() {
       case "signatures":
         return {
           title: t("settings.nav.signatures", "Identities & Signatures"),
+          description: t("settings.identities.subtitle"),
         };
       case "snippets":
         return {
           title: t("settings.nav.snippets", "Snippets"),
+          description: t("settings.snippets.subtitle"),
         };
       case "rules":
         return {
           title: t("settings.nav.rules", "Sieve Filters"),
+          description: t("settings.rules.subtitle"),
         };
       case "vacation":
         return {
           title: t("settings.nav.vacation", "Vacation"),
+          description: t("settings.vacation.subtitle"),
         };
       case "forwarding":
         return {
           title: t("settings.nav.forwarding", "Forwarding"),
+          description: t("settings.forwarding.subtitle"),
         };
       case "privacy":
         return {
           title: t("settings.nav.privacy", "Privacy & Security"),
+          description: t("settings.privacy.subtitle"),
         };
       case "import":
         return {
           title: t("settings.nav.import", "Import & Export"),
+          description: t("settings.import.subtitle"),
         };
       default:
         return {
           title: t("workspace.settings.title"),
         };
     }
-  }, [activePluginApp, activePluginId, activeTab, t]);
+  }, [
+    activeAction,
+    activePluginApp,
+    activePluginId,
+    activeTab,
+    appsQuery.data,
+    t,
+  ]);
 
   const colorModeLocked = Boolean(
     workspaceTheme?.themeOptions?.color_mode_locked,
@@ -575,7 +634,7 @@ export function WorkspaceSettingsPage() {
               </div>
             }
           >
-            {activeTab === "account" && <AccountSecuritySection />}
+            {activeTab === "account" && <AccountSecuritySection hideHeader />}
 
             {activeTab === "appearance" && (
               <section
@@ -681,27 +740,32 @@ export function WorkspaceSettingsPage() {
               </section>
             )}
 
-            {activeTab === "quota" && <StorageQuotaSection />}
+            {activeTab === "quota" && <StorageQuotaSection hideHeader />}
 
             {activeTab === "connected_apps" && (
               <section
                 data-testid="settings-connected-apps-section"
                 className="space-y-4"
               >
-                <MailboxConnectedAppsSection />
+                <MailboxConnectedAppsSection hideHeader />
               </section>
             )}
             {activeTab === "dav_sources" && <DAVSourcesSection />}
 
-            {activeTab === "signatures" && <IdentitiesSignaturesSection />}
-            {activeTab === "snippets" && <SnippetsSection />}
-            {activeTab === "rules" && (
-              <SieveRulesSection initialRuleDraft={initialRuleDraft} />
+            {activeTab === "signatures" && (
+              <IdentitiesSignaturesSection hideHeader />
             )}
-            {activeTab === "vacation" && <VacationSection />}
-            {activeTab === "forwarding" && <ForwardingSection />}
-            {activeTab === "privacy" && <RemoteImagesSection />}
-            {activeTab === "import" && <ImportMigrationSection />}
+            {activeTab === "snippets" && <SnippetsSection hideHeader />}
+            {activeTab === "rules" && (
+              <SieveRulesSection
+                initialRuleDraft={initialRuleDraft}
+                hideHeader
+              />
+            )}
+            {activeTab === "vacation" && <VacationSection hideHeader />}
+            {activeTab === "forwarding" && <ForwardingSection hideHeader />}
+            {activeTab === "privacy" && <RemoteImagesSection hideHeader />}
+            {activeTab === "import" && <ImportMigrationSection hideHeader />}
 
             {activeAction &&
               (activeAction.page ? (
@@ -734,13 +798,6 @@ export function WorkspaceSettingsPage() {
                   return (
                     <Card className="border-border">
                       <CardHeader>
-                        <CardTitle className="text-base">
-                          {activePluginApp
-                            ? getLocalizedAppName(activePluginApp, t)
-                            : t(`plugin.${activePluginId}.name`, {
-                                defaultValue: activePluginId,
-                              })}
-                        </CardTitle>
                         <CardDescription>
                           {t("workspace.settings.plugin_not_connected_desc")}
                         </CardDescription>

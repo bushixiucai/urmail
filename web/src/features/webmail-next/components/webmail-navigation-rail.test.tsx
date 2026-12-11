@@ -322,4 +322,70 @@ describe("webmail navigation rail (P1-2 / P1-7)", () => {
     expect(screen.getByTestId("account-switcher-ext-5")).toBeTruthy();
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
   });
+
+  it("displays full account email consistently and groups external folders with collapsed categories", async () => {
+    const extAccount: SourceAccount = {
+      source: { plugin_id: "sample-plugin", id: "mail", name: "Sample" },
+      id: "ext-gmail",
+      email: "user@example.test",
+      displayName: "ShortAlias",
+    };
+    const requestSpy = vi
+      .spyOn(mailboxApi, "mailboxRequest")
+      .mockResolvedValue({
+        folders: [
+          { id: "TRASH", name: "Deleted Messages", special_use: "\\Trash" },
+          { id: "INBOX", name: "INBOX", special_use: "\\Inbox", unseen: 3 },
+          { id: "tourmail", name: "tourmail" },
+          { id: "CATEGORY_SOCIAL", name: "CATEGORY_SOCIAL" },
+        ],
+      });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <WebmailNavigationRail
+          {...baseProps}
+          activeFolder={sourceFolderKey(extAccount, "INBOX")}
+          mailboxAddress="me@example.test"
+          sourceAccounts={[extAccount]}
+        />
+      </QueryClientProvider>,
+    );
+
+    // Account switcher always shows full email rather than short displayName
+    expect(
+      screen.getByTestId("account-switcher-ext-gmail").textContent,
+    ).toContain("user@example.test");
+
+    await waitFor(() =>
+      expect(screen.getByTestId("source-folders-system")).toBeTruthy(),
+    );
+    const systemButtons = screen
+      .getByTestId("source-folders-system")
+      .querySelectorAll("button");
+    expect(systemButtons[0].getAttribute("data-testid")).toBe(
+      "source-folder-INBOX",
+    );
+    expect(systemButtons[1].getAttribute("data-testid")).toBe(
+      "source-folder-TRASH",
+    );
+
+    expect(screen.getByTestId("source-folders-custom")).toBeTruthy();
+    expect(screen.getByTestId("source-folder-tourmail")).toBeTruthy();
+
+    // Categories collapsed by default
+    const catToggle = screen.getByTestId("source-categories-toggle");
+    expect(catToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("source-folder-CATEGORY_SOCIAL")).toBeNull();
+
+    fireEvent.click(catToggle);
+    expect(catToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId("source-folder-CATEGORY_SOCIAL")).toBeTruthy();
+
+    requestSpy.mockRestore();
+  });
 });

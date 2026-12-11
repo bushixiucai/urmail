@@ -45,8 +45,13 @@ vi.mock("@/app/theme-provider", () => ({
 vi.mock(
   "@/features/webmail-next/components/settings/account-security-section",
   () => ({
-    AccountSecuritySection: () => (
-      <div data-testid="mock-account-section">Account</div>
+    AccountSecuritySection: ({ hideHeader }: { hideHeader?: boolean }) => (
+      <div
+        data-testid="mock-account-section"
+        data-hide-header={String(Boolean(hideHeader))}
+      >
+        Account
+      </div>
     ),
   }),
 );
@@ -56,12 +61,15 @@ vi.mock(
   () => ({
     SieveRulesSection: ({
       initialRuleDraft,
+      hideHeader,
     }: {
       initialRuleDraft?: { from?: string; folder?: string };
+      hideHeader?: boolean;
     }) => (
       <div
         data-testid="mock-rules-section"
         data-from={initialRuleDraft?.from ?? ""}
+        data-hide-header={String(Boolean(hideHeader))}
       >
         Rules
       </div>
@@ -279,5 +287,77 @@ describe("WorkspaceSettingsPage", () => {
     expect(
       screen.queryByTestId("workspace-settings-nav-plugin:external-mail"),
     ).toBeNull();
+  });
+
+  it("passes hideHeader to built-in sections and uses app name for settings.tabs actions & action:* headers", async () => {
+    mocks.mailboxRequest.mockImplementation(async (url: string) => {
+      if (url === "/api/v1/mailbox/workspace/apps") {
+        return {
+          apps: [
+            {
+              plugin_id: "external-mail",
+              name: "External Mail",
+              settings_tab: "accounts-settings",
+              connected: true,
+            },
+            {
+              plugin_id: "multi-app",
+              name: "Multi App",
+              connected: true,
+            },
+          ],
+        };
+      }
+      if (url === "/api/v1/workspace/ui-actions") {
+        return {
+          actions: [
+            {
+              plugin_id: "external-mail",
+              id: "accounts-settings",
+              point: "settings.tabs",
+              page: "ui/accounts.html",
+              label_key: "Manage Accounts",
+            },
+            {
+              plugin_id: "multi-app",
+              id: "tab-one",
+              point: "settings.tabs",
+              page: "ui/one.html",
+              label_key: "First",
+            },
+            {
+              plugin_id: "multi-app",
+              id: "tab-two",
+              point: "settings.tabs",
+              page: "ui/two.html",
+              label_key: "Second",
+            },
+          ],
+        };
+      }
+      return {};
+    });
+
+    renderSettings("/workspace/settings?tab=account");
+
+    const accountSection = await screen.findByTestId("mock-account-section");
+    expect(accountSection.getAttribute("data-hide-header")).toBe("true");
+
+    const extNav = await screen.findByTestId(
+      "workspace-settings-nav-plugin:external-mail",
+    );
+    expect(extNav.textContent).toBe("External Mail");
+
+    const multiTabNav = await screen.findByTestId(
+      "workspace-settings-nav-action:multi-app/tab-one",
+    );
+    expect(multiTabNav.textContent).toBe("Multi App · tab-one");
+
+    fireEvent.click(multiTabNav);
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+        "Multi App · tab-one",
+      );
+    });
   });
 });

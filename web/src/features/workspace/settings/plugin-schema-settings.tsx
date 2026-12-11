@@ -1028,14 +1028,16 @@ export function PluginSchemaSettings({
                     typeof rawUsername === "string" && rawUsername.trim()
                       ? `@${rawUsername.trim().replace(/^@/, "")}`
                       : "";
-                  const chatId = link.external_subject ?? "";
+                  const subjectId = link.external_subject ?? "";
                   const displayLabel =
                     username ||
                     (typeof link.label === "string" && link.label.trim()) ||
                     (typeof link.display_name === "string" &&
                       link.display_name.trim()) ||
                     (typeof link.name === "string" && link.name.trim()) ||
-                    (chatId ? `Chat ID: ${chatId}` : linkId || `#${idx + 1}`);
+                    subjectId ||
+                    linkId ||
+                    `#${idx + 1}`;
 
                   return (
                     <li
@@ -1046,9 +1048,9 @@ export function PluginSchemaSettings({
                         <div className="truncate font-medium text-foreground">
                           {displayLabel}
                         </div>
-                        {username && chatId && (
+                        {username && subjectId && (
                           <div className="truncate font-mono text-xs text-muted-foreground">
-                            Chat ID: {chatId}
+                            {subjectId}
                           </div>
                         )}
                       </div>

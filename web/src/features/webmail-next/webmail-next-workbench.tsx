@@ -1,5 +1,10 @@
 import { useWorkspaceTheme } from "@/features/workspace/workspace-theme-context";
-import { loadSourceAccounts } from "./mail-sources";
+import {
+  loadSourceAccounts,
+  parseSourceFolder,
+  sendSourceMail,
+  sourceAccountKey,
+} from "./mail-sources";
 import { MailSourceView } from "./components/mail-source-view";
 import {
   lazy,
@@ -622,11 +627,14 @@ function WebmailNextWorkbenchDefault({
     retry: false,
     staleTime: 10_000,
   });
-  const sourceAccounts =
-    sourceRecovery || sourceAccountsQuery.isError
-      ? []
-      : (sourceAccountsQuery.data ?? []);
-  const sourceComposeRef = useRef<(() => void) | null>(null);
+  const sourceAccounts = useMemo(
+    () =>
+      sourceRecovery || sourceAccountsQuery.isError
+        ? []
+        : (sourceAccountsQuery.data ?? []),
+    [sourceRecovery, sourceAccountsQuery.isError, sourceAccountsQuery.data],
+  );
+  const [isSourceRefreshing, setIsSourceRefreshing] = useState(false);
 
   // 1a. Fetch mailbox settings for account preferences (allow_all_remote_images)
   const { data: mailboxSettings, refetch: refetchSettings } = useQuery({
@@ -771,6 +779,10 @@ function WebmailNextWorkbenchDefault({
     activeFolder !== "source:inbox" &&
     activeFolder.startsWith("source:") &&
     !folders.some((folder) => folder.name_enc === activeFolder);
+  const activeSource = useMemo(
+    () => (sourceView ? parseSourceFolder(activeFolder, sourceAccounts) : null),
+    [sourceView, activeFolder, sourceAccounts],
+  );
   const inboxFolder = resolveSpecialFolder(folders, "\\Inbox", "INBOX");
   const inboxEnc = inboxFolder?.name_enc ?? "INBOX";
   useEffect(() => {
@@ -962,7 +974,7 @@ function WebmailNextWorkbenchDefault({
     setSearchText(searchDraft.trim());
     setDebouncedText(searchDraft.trim());
     setDebouncedParams(params);
-    if (params.folder) {
+    if (params.folder && !sourceView) {
       setActiveFolder(params.folder);
     }
     if (buildSearchQuery(searchDraft, params)) setSearchPhase("pending");
@@ -1593,6 +1605,25 @@ function WebmailNextWorkbenchDefault({
     setComposeInReplyTo(inReplyTo);
     setComposeKey((key) => key + 1);
     setIsComposeOpen(true);
+  };
+
+  const openDefaultCompose = () => {
+    if (activeSource) {
+      openCompose(
+        [],
+        "",
+        [],
+        "",
+        "",
+        undefined,
+        [],
+        undefined,
+        undefined,
+        sourceAccountKey(activeSource.account),
+      );
+      return;
+    }
+    openCompose([], "");
   };
 
   const showMoved = (
@@ -3090,8 +3121,7 @@ function WebmailNextWorkbenchDefault({
       else if (action === "forward" && messageDetail)
         handleForward(messageDetail);
       else if (action === "compose") {
-        if (sourceView) sourceComposeRef.current?.();
-        else openCompose([], "");
+        openDefaultCompose();
       } else if (action === "focus-search") focusSearch();
       else if (action === "help") setIsHelpOpen(true);
       else if (action === "go-inbox") {
@@ -3125,13 +3155,17 @@ function WebmailNextWorkbenchDefault({
       messages,
       selectedUid,
       sourceView,
+      activeSource,
     ],
   );
 
   useMailboxShortcuts({
-    composeOpen: isComposeOpen || activeModule !== "mail",
+    composeOpen: isComposeOpen || activeModule !== "mail" || sourceView,
     overlayOpen: isHelpOpen || isSettingsOpen,
-    onAction: onShortcut,
+    onAction: (action) => {
+      if (sourceView && !isComposeOpen) return;
+      onShortcut(action);
+    },
   });
 
   // Members of the selected message's thread that are present in the
@@ -3496,6 +3530,27 @@ function WebmailNextWorkbenchDefault({
             onOpenCommands={() => setIsCommandPaletteOpen(true)}
             onToggleRail={toggleRail}
             onRefresh={() => {
+              if (sourceView) {
+                void queryClient.invalidateQueries({
+                  queryKey: [
+                    ...workspaceKeys.appContributions(mailboxScope),
+                    "source-folders",
+                  ],
+                });
+                void queryClient.invalidateQueries({
+                  queryKey: [
+                    ...workspaceKeys.appContributions(mailboxScope),
+                    "mail-source-list",
+                  ],
+                });
+                void queryClient.invalidateQueries({
+                  queryKey: [
+                    ...workspaceKeys.appContributions(mailboxScope),
+                    "mail-source-accounts",
+                  ],
+                });
+                return;
+              }
               refetchFolders();
               refetchMessages();
               refetchRules();
@@ -3505,7 +3560,7 @@ function WebmailNextWorkbenchDefault({
             onSubmitSearch={submitSearch}
             density={effectiveDensity}
             onSetDensity={setDensity}
-            isRefreshing={isRefetching}
+            isRefreshing={sourceView ? isSourceRefreshing : isRefetching}
             onOpenSettings={() => openSettingsTab("account")}
             onOpenContacts={() => setActiveModule("contacts")}
             onOpenCalendar={() => setActiveModule("calendar")}
@@ -3524,7 +3579,7 @@ function WebmailNextWorkbenchDefault({
             labels={labels}
             searchParams={searchParams}
             defaultFilterFolder={
-              isScheduledView || isSnoozedView
+              isScheduledView || isSnoozedView || sourceView
                 ? undefined
                 : (folders.find((folder) =>
                     sameMailbox(folder.name_enc, activeFolder),
@@ -3679,11 +3734,7 @@ function WebmailNextWorkbenchDefault({
                   folders={folders}
                   inboxUnread={inboxUnseen}
                   quota={quota}
-                  onCompose={() =>
-                    sourceView
-                      ? sourceComposeRef.current?.()
-                      : openCompose([], "")
-                  }
+                  onCompose={openDefaultCompose}
                   onDropUids={handleDropUids}
                   onFolderAction={(action, folder) => {
                     setMobileFoldersOpen(false);
@@ -3738,9 +3789,26 @@ function WebmailNextWorkbenchDefault({
                   accounts={sourceAccounts}
                   activeFolder={activeFolder}
                   mailbox={mailboxScope}
-                  composeRef={sourceComposeRef}
                   q={activeQuery}
+                  density={effectiveDensity}
+                  layout={desktopLayout}
+                  listWidth={listWidth}
                   onOpenFolders={() => setMobileFoldersOpen(true)}
+                  onRefreshingChange={setIsSourceRefreshing}
+                  onComposeExternal={(req) =>
+                    openCompose(
+                      req.to ?? [],
+                      req.subject ?? "",
+                      req.cc ?? [],
+                      req.html ?? "",
+                      req.text ?? "",
+                      req.inReplyTo,
+                      [],
+                      undefined,
+                      undefined,
+                      sourceAccountKey(req.account),
+                    )
+                  }
                 />
               ) : (
                 <>
@@ -4121,11 +4189,7 @@ function WebmailNextWorkbenchDefault({
                           isSearchView={Boolean(activeQuery)}
                           onClearSearch={exitSearch}
                           onOpenFilters={() => setIsAdvancedSearchOpen(true)}
-                          onCompose={() =>
-                            sourceView
-                              ? sourceComposeRef.current?.()
-                              : openCompose([], "")
-                          }
+                          onCompose={openDefaultCompose}
                           cursorUid={cursorUid}
                           cursorFolderEnc={cursorFolderEnc}
                           onSelectMessage={(
@@ -4449,24 +4513,21 @@ function WebmailNextWorkbenchDefault({
         </div>
 
         {/* B2-3: mobile compose FAB (hidden when dock open or non-mail module; yields up when bulk bar active) */}
-        {isMobileViewport &&
-          !isComposeOpen &&
-          activeModule === "mail" &&
-          !sourceView && (
-            <button
-              type="button"
-              data-testid="mobile-compose-fab"
-              aria-label={t("webmail_next.compose")}
-              onClick={() => openCompose([], "")}
-              className="fixed bottom-16 right-4 z-40 w-14 h-14 rounded-full flex items-center justify-center bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:opacity-90 transition-opacity md:hidden"
-              style={{
-                bottom: `calc(${bulkActive ? 112 : 64}px + env(safe-area-inset-bottom))`,
-                boxShadow: "var(--elev-toast)",
-              }}
-            >
-              <Pencil className="w-6 h-6" />
-            </button>
-          )}
+        {isMobileViewport && !isComposeOpen && activeModule === "mail" && (
+          <button
+            type="button"
+            data-testid="mobile-compose-fab"
+            aria-label={t("webmail_next.compose")}
+            onClick={openDefaultCompose}
+            className="fixed bottom-16 right-4 z-40 w-14 h-14 rounded-full flex items-center justify-center bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:opacity-90 transition-opacity md:hidden"
+            style={{
+              bottom: `calc(${bulkActive ? 112 : 64}px + env(safe-area-inset-bottom))`,
+              boxShadow: "var(--elev-toast)",
+            }}
+          >
+            <Pencil className="w-6 h-6" />
+          </button>
+        )}
 
         {/* Minimized Multi-Draft Tray */}
         {minimizedDrafts.length > 0 && (
@@ -4547,6 +4608,32 @@ function WebmailNextWorkbenchDefault({
                 return transfer(source, [uid], validity, "trash");
               }}
               insertTextRef={composeInsertTextRef}
+              externalAccounts={sourceAccounts}
+              defaultExternalAccountKey={
+                composeFrom.startsWith("source:") ? composeFrom : undefined
+              }
+              onSendExternal={async (account, payload) => {
+                await sendSourceMail(account, {
+                  to: payload.to,
+                  cc: payload.cc,
+                  bcc: payload.bcc,
+                  subject: payload.subject,
+                  text_body: payload.text,
+                  html_body: payload.html || undefined,
+                  in_reply_to: payload.inReplyTo,
+                  attachments: payload.attachments.map((file) => ({
+                    filename: file.filename,
+                    content_type: file.content_type,
+                    content_b64: file.content_base64,
+                  })),
+                });
+                void queryClient.invalidateQueries({
+                  queryKey: [
+                    ...workspaceKeys.appContributions(mailboxScope),
+                    "mail-source-list",
+                  ],
+                });
+              }}
             />
           </Suspense>
         )}
@@ -4561,9 +4648,7 @@ function WebmailNextWorkbenchDefault({
             setDebouncedText(q);
             setSearchPhase("pending");
           }}
-          onCompose={() =>
-            sourceView ? sourceComposeRef.current?.() : openCompose([], "")
-          }
+          onCompose={openDefaultCompose}
           onNavigateFolder={(f) => {
             exitSearch();
             setActiveFolder(f);

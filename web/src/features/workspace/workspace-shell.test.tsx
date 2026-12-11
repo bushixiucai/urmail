@@ -135,18 +135,19 @@ describe("WorkspaceShell", () => {
     );
 
     const footer = screen.getByTestId("workspace-sidebar-footer");
+    const settingsLink = footer.querySelector(
+      '[data-testid="workspace-nav-settings"]',
+    );
+    expect(settingsLink?.getAttribute("href")).toBe("/workspace/settings");
     expect(
-      footer.querySelector('[data-testid="workspace-nav-settings"]'),
-    ).toBeNull();
-    expect(
-      footer.querySelector('[data-testid="quick-theme-locale-controls"]'),
-    ).toBeNull();
+      footer.querySelector('[data-testid="workspace-footer-quick-controls"]'),
+    ).toBeTruthy();
 
     expect(screen.queryByTestId("workspace-nav-console")).toBeNull();
     expect(screen.getByText("Mail App View")).toBeTruthy();
     expect(document.title).toBe("workspace.nav.mail · Acme Workspace");
 
-    // Open user popover to verify header, settings, theme/language selectors, help, and sign out
+    // Open user popover to verify concise header, client guides link, and sign out
     expect(screen.queryByTestId("workspace-user-menu")).toBeNull();
     fireEvent.keyDown(screen.getByTestId("workspace-user-menu-btn"), {
       key: "Enter",
@@ -160,13 +161,10 @@ describe("WorkspaceShell", () => {
     expect(screen.getByTestId("workspace-user-email").textContent).toBe(
       "member@acme.test",
     );
-    expect(
-      screen.getByTestId("workspace-nav-settings").getAttribute("href"),
-    ).toBe("/workspace/settings");
-    expect(screen.getByTestId("workspace-user-theme-selector")).toBeTruthy();
-    expect(screen.getByTestId("workspace-user-locale-selector")).toBeTruthy();
+    expect(screen.queryByTestId("workspace-user-theme-selector")).toBeNull();
+    expect(screen.queryByTestId("workspace-user-locale-selector")).toBeNull();
     expect(screen.getByTestId("workspace-user-help").getAttribute("href")).toBe(
-      "/workspace/mail?guides=1",
+      "/guides/clients",
     );
     expect(screen.getByTestId("workspace-sign-out")).toBeTruthy();
   });
@@ -208,7 +206,13 @@ describe("WorkspaceShell", () => {
     expect(consoleNav.getAttribute("href")).toBe("/console");
     expect(screen.getByTestId("workspace-tasks-view")).toBeTruthy();
     expect(document.title).toBe("workspace.nav.tasks · Acme Workspace");
-    expect(screen.queryByTestId("workspace-theme-toggle")).toBeNull();
+
+    const themeBtn = screen.getByTestId("workspace-theme-toggle");
+    expect(themeBtn.querySelector("svg")?.getAttribute("data-icon")).toBe(
+      "sun",
+    );
+    fireEvent.click(themeBtn);
+    expect(themeState.setMode).toHaveBeenCalledWith("dark");
   });
 
   it("applies theme bootstrap tokens and cleans up on unmount", async () => {
@@ -989,9 +993,11 @@ describe("WorkspaceShell", () => {
     ).toBe("app-window");
   });
 
-  it("streamlines expanded sidebar footer and exposes settings, theme, language, and sign out in account menu", async () => {
+  it("orders expanded sidebar footer rows (console -> settings -> theme/locale -> user) and keeps user menu concise", async () => {
     window.localStorage.setItem("urmail.workspace.sidebar_mode", "expanded");
     authState.isAdmin = true;
+    themeState.mode = "dark";
+    themeState.resolvedTheme = "dark";
 
     renderWithQuery(
       <MemoryRouter initialEntries={["/workspace/mail"]}>
@@ -1004,23 +1010,46 @@ describe("WorkspaceShell", () => {
     );
 
     const footer = screen.getByTestId("workspace-sidebar-footer");
-    // No standalone settings link or theme/lang pill box in sidebar footer
-    expect(
-      footer.querySelector('[data-testid="workspace-nav-settings"]'),
-    ).toBeNull();
-    expect(
-      footer.querySelector('[data-testid="quick-theme-locale-controls"]'),
-    ).toBeNull();
-
-    // Admin console link sits above the account trigger button
     const consoleLink = screen.getByTestId("workspace-nav-console");
+    const settingsLink = screen.getByTestId("workspace-nav-settings");
+    const quickControls = screen.getByTestId("workspace-footer-quick-controls");
     const accountBtn = screen.getByTestId("workspace-user-menu-btn");
+
     expect(footer.contains(consoleLink)).toBe(true);
+    expect(footer.contains(settingsLink)).toBe(true);
+    expect(footer.contains(quickControls)).toBe(true);
     expect(footer.contains(accountBtn)).toBe(true);
+
+    // Exact vertical order: Console -> Settings -> Quick Theme/Locale -> User Profile
     expect(
-      consoleLink.compareDocumentPosition(accountBtn) &
+      consoleLink.compareDocumentPosition(settingsLink) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    expect(
+      settingsLink.compareDocumentPosition(quickControls) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      quickControls.compareDocumentPosition(accountBtn) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // Direct settings link
+    expect(settingsLink.getAttribute("href")).toBe("/workspace/settings");
+
+    // Theme toggle uses Moon icon in dark mode and cycles dark -> system
+    const themeToggle = screen.getByTestId("workspace-theme-toggle");
+    expect(themeToggle.querySelector("svg")?.getAttribute("data-icon")).toBe(
+      "moon",
+    );
+    fireEvent.click(themeToggle);
+    expect(themeState.setMode).toHaveBeenCalledWith("system");
+
+    // Locale toggle switches en -> zh-CN
+    const localeToggle = screen.getByTestId("workspace-locale-toggle");
+    expect(localeToggle.textContent).toContain("EN");
+    fireEvent.click(localeToggle);
+    expect(localeState.setLocale).toHaveBeenCalledWith("zh-CN");
 
     // Expanded account trigger shows display name and mailbox subtitle
     expect(accountBtn.textContent).toContain("Member");
@@ -1028,28 +1057,67 @@ describe("WorkspaceShell", () => {
       "member@acme.test",
     );
 
-    // Open account menu and verify settings, theme mode, language, and sign out
+    // Open concise account menu: header, Client Guides (/guides/clients), Sign Out
     fireEvent.keyDown(accountBtn, { key: "Enter" });
     await waitFor(() => {
       expect(screen.getByTestId("workspace-user-menu")).toBeTruthy();
     });
-
-    expect(
-      screen.getByTestId("workspace-nav-settings").getAttribute("href"),
-    ).toBe("/workspace/settings");
-
-    fireEvent.click(screen.getByTestId("workspace-theme-option-dark"));
-    expect(themeState.setMode).toHaveBeenCalledWith("dark");
-
-    fireEvent.click(screen.getByTestId("workspace-theme-option-system"));
-    expect(themeState.setMode).toHaveBeenCalledWith("system");
-
-    fireEvent.click(screen.getByTestId("workspace-locale-option-zh-CN"));
-    expect(localeState.setLocale).toHaveBeenCalledWith("zh-CN");
-
-    fireEvent.click(screen.getByTestId("workspace-locale-option-en"));
-    expect(localeState.setLocale).toHaveBeenCalledWith("en");
-
+    expect(screen.getByTestId("workspace-user-help").getAttribute("href")).toBe(
+      "/guides/clients",
+    );
     expect(screen.getByTestId("workspace-sign-out")).toBeTruthy();
+  });
+
+  it("fixes collapsed rail pinned centering, deduplicates mobile theme/locale controls, and anchors mobile header menu", async () => {
+    window.localStorage.setItem(
+      "urmail.workspace.pinned_apps",
+      JSON.stringify(["app-1"]),
+    );
+    vi.mocked(mailboxApi.mailboxRequest).mockResolvedValue({
+      apps: [{ plugin_id: "app-1", name: "App One", connected: true }],
+    });
+
+    renderWithQuery(
+      <MemoryRouter initialEntries={["/workspace"]}>
+        <Routes>
+          <Route path="/workspace" element={<WorkspaceShell />}>
+            <Route index element={<div>Home View</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("workspace-pinned-app-app-1")).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("workspace-pinned-app-app-1").className,
+    ).toContain("justify-center");
+
+    // Clicking mobile header hamburger anchors menu to header
+    fireEvent.click(screen.getByTestId("workspace-mobile-header-menu-btn"));
+    const headerMenu = screen.getByTestId("workspace-mobile-menu");
+    expect(headerMenu.getAttribute("data-anchor")).toBe("header");
+    expect(headerMenu.className).toContain("fixed");
+
+    // Only one theme/locale control set inside mobile menu (no duplicate menuitemradio)
+    expect(
+      headerMenu.querySelectorAll('[data-testid="quick-theme-locale-controls"]')
+        .length,
+    ).toBe(1);
+    expect(headerMenu.querySelectorAll('[role="menuitemradio"]').length).toBe(
+      0,
+    );
+
+    // Mobile help link points directly to /guides/clients
+    expect(
+      screen.getByTestId("workspace-mobile-help").getAttribute("href"),
+    ).toBe("/guides/clients");
+
+    // Clicking mobile bottom More button anchors menu to more
+    fireEvent.click(screen.getByTestId("workspace-mobile-more-btn"));
+    const moreMenu = screen.getByTestId("workspace-mobile-menu");
+    expect(moreMenu.getAttribute("data-anchor")).toBe("more");
+    expect(moreMenu.className).toContain("bottom-full");
   });
 });

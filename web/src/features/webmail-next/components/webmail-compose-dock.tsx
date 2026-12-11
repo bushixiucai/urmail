@@ -3,6 +3,7 @@ import {
   plainToHTML,
 } from "@/features/webmail/mailbox-ai-panel";
 import { decodeFolderName } from "../lib/folder-names";
+import { sourceAccountKey, type SourceAccount } from "../mail-sources";
 import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
 import React, { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { useTranslation } from "react-i18next";
@@ -88,6 +89,21 @@ interface WebmailComposeDockProps {
   onTrashDraft?: (uid: number, validity: number) => Promise<boolean>;
   composeToolbarSlot?: React.ReactNode;
   insertTextRef?: React.MutableRefObject<((text: string) => void) | null>;
+  externalAccounts?: SourceAccount[];
+  defaultExternalAccountKey?: string;
+  onSendExternal?: (
+    account: SourceAccount,
+    payload: {
+      to: string[];
+      cc: string[];
+      bcc: string[];
+      subject: string;
+      html: string;
+      text: string;
+      inReplyTo?: string;
+      attachments: OutgoingAttachment[];
+    },
+  ) => Promise<void>;
 }
 
 export function WebmailComposeDock({
@@ -115,6 +131,9 @@ export function WebmailComposeDock({
   onTrashDraft,
   composeToolbarSlot,
   insertTextRef,
+  externalAccounts = [],
+  defaultExternalAccountKey,
+  onSendExternal,
 }: WebmailComposeDockProps) {
   const { t } = useTranslation();
   const [isMinimized, setIsMinimized] = useState(false);
@@ -123,7 +142,9 @@ export function WebmailComposeDock({
   const [showBcc, setShowBcc] = useState(initialBcc.length > 0);
   const [isPlainText, setIsPlainText] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
-  const [defaultFrom, setDefaultFrom] = useState(initialFrom);
+  const [defaultFrom, setDefaultFrom] = useState(
+    defaultExternalAccountKey || initialFrom,
+  );
   const [readingAttachments, setReadingAttachments] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const [identities, setIdentities] = useState<MailboxIdentity[]>([]);
@@ -182,7 +203,7 @@ export function WebmailComposeDock({
       setIdentities(idRes.identities ?? []);
       setSettings(setRes);
       setSnippets(snipRes.snippets ?? []);
-      if (!initialFrom) {
+      if (!initialFrom && !defaultExternalAccountKey) {
         const primary =
           (idRes.identities ?? []).find((i) => i.primary)?.address ||
           setRes?.address ||
@@ -192,7 +213,7 @@ export function WebmailComposeDock({
         if (preferred) setDefaultFrom(preferred);
       }
     });
-  }, [isOpen, initialFrom]);
+  }, [isOpen, initialFrom, defaultExternalAccountKey]);
 
   const undoTimerRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -252,6 +273,9 @@ export function WebmailComposeDock({
     onMailChanged,
   );
   const from = draft.from || defaultFrom;
+  const selectedExternalAccount = externalAccounts.find(
+    (account) => sourceAccountKey(account) === from,
+  );
   const draftTextRef = useRef(draft.text);
   draftTextRef.current = draft.text;
   const updateDraftRef = useRef(updateDraft);
@@ -437,6 +461,11 @@ export function WebmailComposeDock({
 
   const handleSelectIdentity = (nextAddr: string) => {
     updateDraft({ from: nextAddr });
+    if (
+      externalAccounts.some((account) => sourceAccountKey(account) === nextAddr)
+    ) {
+      return;
+    }
     if (!settings) return;
     const prof = settings.identity_profiles?.[nextAddr];
     const sigHtml = prof?.signature_html || settings.signature_html || "";
@@ -492,6 +521,40 @@ export function WebmailComposeDock({
     if (draft.to.length === 0) return;
 
     if (submitting.current || undoTimerRef.current) return;
+
+    if (selectedExternalAccount && onSendExternal) {
+      submitting.current = true;
+      setPreparing(true);
+      setUndoToast({ visible: true, countdown: 0, phase: "sending" });
+      try {
+        await onSendExternal(selectedExternalAccount, {
+          to: draft.to,
+          cc: draft.cc || [],
+          bcc: draft.bcc || [],
+          subject: draft.subject,
+          html: draft.html || "",
+          text: draft.text,
+          inReplyTo: inReplyTo || draft.in_reply_to || undefined,
+          attachments: draft.attachments || [],
+        });
+        onMailChanged?.();
+        if (!mounted.current) return;
+        setUndoToast({ visible: true, countdown: 0, phase: "sent" });
+        setTimeout(() => {
+          setUndoToast((prev) =>
+            prev.phase === "sent" ? { ...prev, visible: false } : prev,
+          );
+        }, 3000);
+        clearDraft();
+        onClose();
+      } catch {
+        setUndoToast({ visible: true, countdown: 0, phase: "failed" });
+      } finally {
+        submitting.current = false;
+        setPreparing(false);
+      }
+      return;
+    }
 
     if (
       serverManagedUndo &&
@@ -839,7 +902,7 @@ export function WebmailComposeDock({
             <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-[var(--um-surface)]">
               {/* Header Form: From identity, Recipient chips & Cc/Bcc */}
               <div className="px-4 pt-2 border-b border-[var(--um-border)] space-y-0.5 bg-[var(--um-surface)] shrink-0">
-                {identities.length > 0 && (
+                {(identities.length > 0 || externalAccounts.length > 0) && (
                   <div className="flex items-center gap-2 py-1 border-b border-[var(--um-border-subtle)]">
                     <span className="text-xs text-[var(--um-ink-secondary)] shrink-0">
                       {t("webmail_next.from_label", "From")}
@@ -856,6 +919,14 @@ export function WebmailComposeDock({
                             {id.address}
                           </option>
                         ))}
+                        {externalAccounts.map((acc) => {
+                          const key = sourceAccountKey(acc);
+                          return (
+                            <option key={key} value={key}>
+                              {acc.email || acc.displayName || acc.id}
+                            </option>
+                          );
+                        })}
                       </select>
                       <ChevronDown className="w-3 h-3 text-[var(--um-ink-secondary)] pointer-events-none -ml-4" />
                     </div>
@@ -1015,28 +1086,34 @@ export function WebmailComposeDock({
                         Boolean(attachmentError) ||
                         (undoToast.visible && undoToast.phase === "sending")
                       }
-                      className="h-auto flex items-center gap-2 px-4 py-1.5 bg-[var(--um-cta)] hover:bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-xs font-semibold rounded-none rounded-l-lg shadow-sm hover:brightness-105 active:brightness-95 disabled:opacity-50 disabled:pointer-events-none transition-all"
+                      className={`h-auto flex items-center gap-2 px-4 py-1.5 bg-[var(--um-cta)] hover:bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-xs font-semibold shadow-sm hover:brightness-105 active:brightness-95 disabled:opacity-50 disabled:pointer-events-none transition-all ${
+                        selectedExternalAccount
+                          ? "rounded-lg"
+                          : "rounded-none rounded-l-lg"
+                      }`}
                     >
                       <Send className="w-3.5 h-3.5" />
                       <span>{t("webmail_next.send")}</span>
                     </Button>
-                    <button
-                      ref={scheduleButtonRef}
-                      data-testid="compose-schedule-toggle"
-                      type="button"
-                      disabled={
-                        draft.to.length === 0 || Boolean(attachmentError)
-                      }
-                      onClick={() => setScheduleOpen((o) => !o)}
-                      className="px-1.5 py-1.5 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] border-l border-white/20 rounded-r-lg hover:brightness-105 disabled:opacity-50"
-                      title={t("webmail_next.schedule_send", "Schedule send")}
-                      aria-label={t(
-                        "webmail_next.schedule_send",
-                        "Schedule send",
-                      )}
-                    >
-                      <Clock className="w-3.5 h-3.5" />
-                    </button>
+                    {!selectedExternalAccount && (
+                      <button
+                        ref={scheduleButtonRef}
+                        data-testid="compose-schedule-toggle"
+                        type="button"
+                        disabled={
+                          draft.to.length === 0 || Boolean(attachmentError)
+                        }
+                        onClick={() => setScheduleOpen((o) => !o)}
+                        className="px-1.5 py-1.5 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] border-l border-white/20 rounded-r-lg hover:brightness-105 disabled:opacity-50"
+                        title={t("webmail_next.schedule_send", "Schedule send")}
+                        aria-label={t(
+                          "webmail_next.schedule_send",
+                          "Schedule send",
+                        )}
+                      >
+                        <Clock className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     {scheduleOpen && (
                       <div className="absolute bottom-10 left-0 z-40 w-60 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-xl p-2 space-y-1.5 text-xs">
                         {[

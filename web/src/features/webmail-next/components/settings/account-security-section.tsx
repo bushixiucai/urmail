@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link, useInRouterContext } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -22,14 +23,22 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  ExternalLink,
   Smartphone,
   Copy,
   Trash2,
   Plus,
 } from "lucide-react";
 
-export function AccountSecuritySection() {
+export interface AccountSecuritySectionProps {
+  hideHeader?: boolean;
+}
+
+export function AccountSecuritySection({
+  hideHeader = false,
+}: AccountSecuritySectionProps = {}) {
   const { t, i18n } = useTranslation();
+  const inRouter = useInRouterContext();
   const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -182,194 +191,212 @@ export function AccountSecuritySection() {
 
   return (
     <div className="space-y-6" data-testid="account-security-section">
-      <div className="border-b border-[var(--um-border)] pb-4">
-        <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
-          <KeyRound className="w-5 h-5 text-[var(--um-ink-secondary)]" />
-          <span>{t("settings.security.title", "Account & Security")}</span>
-        </h3>
-        <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
-          {t(
-            "settings.security.subtitle",
-            "Manage your account authentication credentials and login security.",
-          )}
-        </p>
-      </div>
-
-      {success ? (
-        <div className="p-4 bg-[var(--um-success-fill)] border border-[var(--um-success-border)] rounded-lg text-[var(--um-color-success)] text-sm flex items-start gap-3">
-          <CheckCircle2 className="w-5 h-5 text-[var(--um-success-text)] shrink-0 mt-0.5" />
-          <div>
-            <p className="font-semibold">
-              {t(
-                "settings.security.success_title",
-                "Password changed successfully!",
-              )}
-            </p>
-            <p className="text-xs text-[var(--um-success-text-strong)] mt-1">
-              {t(
-                "settings.security.redirecting",
-                "Please sign in again. Redirecting to login page in {{count}}s...",
-                { count: countdown },
-              )}
-            </p>
-          </div>
+      {!hideHeader && (
+        <div className="border-b border-[var(--um-border)] pb-4">
+          <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
+            <KeyRound className="w-5 h-5 text-[var(--um-ink-secondary)]" />
+            <span>{t("settings.security.title", "Account & Security")}</span>
+          </h3>
+          <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
+            {t(
+              "settings.security.subtitle",
+              "Manage your account authentication credentials and login security.",
+            )}
+          </p>
         </div>
-      ) : (
-        <form onSubmit={handleSubmit} className="space-y-4 max-w-md">
-          {error && (
-            <div className="p-3 bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded-lg text-[var(--um-danger-text)] text-xs flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
+      )}
 
-          {/* Current Password */}
-          <div>
-            <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
-              {t("settings.security.current_password", "Current Password")}
-            </label>
-            <div className="relative">
-              <Input
-                data-testid="input-old-password"
-                type={showOldPassword ? "text" : "password"}
-                value={oldPassword}
-                onChange={(e) => setOldPassword(e.target.value)}
-                required
-                className="h-9 px-3 pr-9 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
-              />
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                onClick={() => setShowOldPassword((prev) => !prev)}
-                className="h-6 w-6 absolute right-1.5 top-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
-                title={t(
-                  "settings.security.toggle_visibility",
-                  "Toggle visibility",
+      {/* Change Password */}
+      <div
+        data-testid="mailbox-password-card"
+        className="rounded-xl border border-border bg-card p-5 space-y-4 max-w-xl"
+      >
+        <div className="flex items-center gap-2">
+          <KeyRound className="w-4 h-4 text-[var(--um-ink-secondary)]" />
+          <h4 className="text-xs font-semibold text-[var(--um-ink)]">
+            {t("page.mailboxes.change_password", "Change password")}
+          </h4>
+        </div>
+
+        {success ? (
+          <div className="p-4 bg-[var(--um-success-fill)] border border-[var(--um-success-border)] rounded-lg text-[var(--um-color-success)] text-sm flex items-start gap-3">
+            <CheckCircle2 className="w-5 h-5 text-[var(--um-success-text)] shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">
+                {t(
+                  "settings.security.success_title",
+                  "Password changed successfully!",
                 )}
-                aria-label={t(
-                  "settings.security.toggle_visibility",
-                  "Toggle visibility",
+              </p>
+              <p className="text-xs text-[var(--um-success-text-strong)] mt-1">
+                {t(
+                  "settings.security.redirecting",
+                  "Please sign in again. Redirecting to login page in {{count}}s...",
+                  { count: countdown },
                 )}
-              >
-                {showOldPassword ? (
-                  <EyeOff className="w-4 h-4" />
-                ) : (
-                  <Eye className="w-4 h-4" />
-                )}
-              </Button>
+              </p>
             </div>
           </div>
-
-          {/* New Password */}
-          <div>
-            <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
-              {t("settings.security.new_password", "New Password")}
-            </label>
-            <div className="relative">
-              <Input
-                data-testid="input-new-password"
-                type={showNewPassword ? "text" : "password"}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                required
-                className="h-9 px-3 pr-9 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
-              />
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                onClick={() => setShowNewPassword((prev) => !prev)}
-                className="h-6 w-6 absolute right-1.5 top-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
-                title={t(
-                  "settings.security.toggle_visibility",
-                  "Toggle visibility",
-                )}
-                aria-label={t(
-                  "settings.security.toggle_visibility",
-                  "Toggle visibility",
-                )}
-              >
-                {showNewPassword ? (
-                  <EyeOff className="w-4 h-4" />
-                ) : (
-                  <Eye className="w-4 h-4" />
-                )}
-              </Button>
-            </div>
-
-            {/* Password strength bar */}
-            {newPassword && (
-              <div className="mt-2 space-y-1">
-                <div className="flex justify-between items-center text-xs text-[var(--um-ink-secondary)]">
-                  <span>
-                    {t("settings.security.strength", "Password strength")}:
-                  </span>
-                  <span className="font-semibold">{strength.label}</span>
-                </div>
-                <div className="h-1.5 w-full bg-[var(--um-border)] rounded-full overflow-hidden flex gap-1">
-                  <div
-                    className={`h-full flex-1 transition-colors ${
-                      strength.score >= 1 ? strength.color : "bg-transparent"
-                    }`}
-                  />
-                  <div
-                    className={`h-full flex-1 transition-colors ${
-                      strength.score >= 2 ? strength.color : "bg-transparent"
-                    }`}
-                  />
-                  <div
-                    className={`h-full flex-1 transition-colors ${
-                      strength.score >= 3 ? strength.color : "bg-transparent"
-                    }`}
-                  />
-                </div>
-                <p className="text-xs text-[var(--um-ink-secondary)]">
-                  {t(
-                    "settings.security.requirements_hint",
-                    "Requires at least 8 characters with uppercase, lowercase, and numbers.",
-                  )}
-                </p>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-4 max-w-md">
+            {error && (
+              <div className="p-3 bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded-lg text-[var(--um-danger-text)] text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{error}</span>
               </div>
             )}
-          </div>
 
-          {/* Confirm Password */}
-          <div>
-            <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
-              {t("settings.security.confirm_password", "Confirm New Password")}
-            </label>
-            <Input
-              data-testid="input-confirm-password"
-              type="password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              required
-              className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
-            />
-          </div>
+            {/* Current Password */}
+            <div>
+              <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
+                {t("settings.security.current_password", "Current Password")}
+              </label>
+              <div className="relative">
+                <Input
+                  data-testid="input-old-password"
+                  type={showOldPassword ? "text" : "password"}
+                  value={oldPassword}
+                  onChange={(e) => setOldPassword(e.target.value)}
+                  required
+                  className="h-9 px-3 pr-9 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+                />
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  onClick={() => setShowOldPassword((prev) => !prev)}
+                  className="h-6 w-6 absolute right-1.5 top-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+                  title={t(
+                    "settings.security.toggle_visibility",
+                    "Toggle visibility",
+                  )}
+                  aria-label={t(
+                    "settings.security.toggle_visibility",
+                    "Toggle visibility",
+                  )}
+                >
+                  {showOldPassword ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </Button>
+              </div>
+            </div>
 
-          <Button
-            data-testid="btn-change-password"
-            type="submit"
-            size="sm"
-            disabled={submitting}
-            className="h-9 px-4 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
-          >
-            <Shield className="w-3.5 h-3.5" />
-            <span>
-              {submitting
-                ? t("common.saving", "Saving...")
-                : t("settings.security.update_btn", "Update Password")}
-            </span>
-          </Button>
-        </form>
-      )}
+            {/* New Password */}
+            <div>
+              <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
+                {t("settings.security.new_password", "New Password")}
+              </label>
+              <div className="relative">
+                <Input
+                  data-testid="input-new-password"
+                  type={showNewPassword ? "text" : "password"}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  required
+                  className="h-9 px-3 pr-9 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+                />
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  onClick={() => setShowNewPassword((prev) => !prev)}
+                  className="h-6 w-6 absolute right-1.5 top-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+                  title={t(
+                    "settings.security.toggle_visibility",
+                    "Toggle visibility",
+                  )}
+                  aria-label={t(
+                    "settings.security.toggle_visibility",
+                    "Toggle visibility",
+                  )}
+                >
+                  {showNewPassword ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </Button>
+              </div>
+
+              {/* Password strength bar */}
+              {newPassword && (
+                <div className="mt-2 space-y-1">
+                  <div className="flex justify-between items-center text-xs text-[var(--um-ink-secondary)]">
+                    <span>
+                      {t("settings.security.strength", "Password strength")}:
+                    </span>
+                    <span className="font-semibold">{strength.label}</span>
+                  </div>
+                  <div className="h-1.5 w-full bg-[var(--um-border)] rounded-full overflow-hidden flex gap-1">
+                    <div
+                      className={`h-full flex-1 transition-colors ${
+                        strength.score >= 1 ? strength.color : "bg-transparent"
+                      }`}
+                    />
+                    <div
+                      className={`h-full flex-1 transition-colors ${
+                        strength.score >= 2 ? strength.color : "bg-transparent"
+                      }`}
+                    />
+                    <div
+                      className={`h-full flex-1 transition-colors ${
+                        strength.score >= 3 ? strength.color : "bg-transparent"
+                      }`}
+                    />
+                  </div>
+                  <p className="text-xs text-[var(--um-ink-secondary)]">
+                    {t(
+                      "settings.security.requirements_hint",
+                      "Requires at least 8 characters with uppercase, lowercase, and numbers.",
+                    )}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Confirm Password */}
+            <div>
+              <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
+                {t(
+                  "settings.security.confirm_password",
+                  "Confirm New Password",
+                )}
+              </label>
+              <Input
+                data-testid="input-confirm-password"
+                type="password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                required
+                className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+              />
+            </div>
+
+            <Button
+              data-testid="btn-change-password"
+              type="submit"
+              size="sm"
+              disabled={submitting}
+              className="h-9 px-4 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
+            >
+              <Shield className="w-3.5 h-3.5" />
+              <span>
+                {submitting
+                  ? t("common.saving", "Saving...")
+                  : t("settings.security.update_btn", "Update Password")}
+              </span>
+            </Button>
+          </form>
+        )}
+      </div>
 
       {/* Two-Factor Authentication (TOTP) */}
       <div
         data-testid="mailbox-mfa-card"
-        className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl space-y-3 max-w-xl"
+        className="rounded-xl border border-border bg-card p-5 space-y-3 max-w-xl"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -579,18 +606,39 @@ export function AccountSecuritySection() {
       {/* Client App Passwords */}
       <div
         data-testid="mailbox-app-passwords-card"
-        className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl space-y-3 max-w-xl"
+        className="rounded-xl border border-border bg-card p-5 space-y-3 max-w-xl"
       >
-        <div>
-          <h4 className="text-xs font-semibold text-[var(--um-ink)]">
-            {t("settings.security.app_pw_title", "Client App Passwords")}
-          </h4>
-          <p className="text-xs text-[var(--um-ink-secondary)] mt-0.5">
-            {t(
-              "settings.security.app_pw_desc",
-              "Generate revocable per-device passwords for IMAP, SMTP, CalDAV, CardDAV, and ActiveSync.",
-            )}
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h4 className="text-xs font-semibold text-[var(--um-ink)]">
+              {t("settings.security.app_pw_title", "Client App Passwords")}
+            </h4>
+            <p className="text-xs text-[var(--um-ink-secondary)] mt-0.5">
+              {t(
+                "settings.security.app_pw_desc",
+                "Generate revocable per-device passwords for IMAP, SMTP, CalDAV, CardDAV, and ActiveSync.",
+              )}
+            </p>
+          </div>
+          {inRouter ? (
+            <Link
+              to="/guides/clients"
+              data-testid="link-client-guides"
+              className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline shrink-0"
+            >
+              <span>{t("webmail_next.client_guides", "Client Guides")}</span>
+              <ExternalLink className="w-3 h-3" />
+            </Link>
+          ) : (
+            <a
+              href="/guides/clients"
+              data-testid="link-client-guides"
+              className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline shrink-0"
+            >
+              <span>{t("webmail_next.client_guides", "Client Guides")}</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
         </div>
 
         {appError && (

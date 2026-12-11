@@ -11,8 +11,8 @@ import {
   RefreshCw,
 } from "lucide-react";
 
-function formatBytes(bytes: number): string {
-  if (bytes < 0) return "Unlimited";
+function formatBytes(bytes: number, unlimitedLabel: string): string {
+  if (bytes < 0) return unlimitedLabel;
   if (bytes === 0) return "0 B";
   const k = 1024;
   const sizes = ["B", "KB", "MB", "GB", "TB"];
@@ -20,7 +20,13 @@ function formatBytes(bytes: number): string {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
 }
 
-export function StorageQuotaSection() {
+export interface StorageQuotaSectionProps {
+  hideHeader?: boolean;
+}
+
+export function StorageQuotaSection({
+  hideHeader = false,
+}: StorageQuotaSectionProps = {}) {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(true);
   const [quota, setQuota] = useState<{
@@ -60,34 +66,65 @@ export function StorageQuotaSection() {
 
   const isAlert = percent >= 95;
   const isWarning = percent >= 80 && percent < 95;
+  const unlimitedLabel = t("workspace.home.widget_storage_unlimited");
+  const totalAttachmentLimitText = t(
+    "settings.quota.limit_total_attachment",
+    "Total attachments per message limit: 10 MB",
+  );
+  const effectiveTotalLimitText =
+    quota?.max_message_bytes && quota.max_message_bytes > 0
+      ? totalAttachmentLimitText.replace(
+          /10\s*MB/i,
+          formatBytes(quota.max_message_bytes, unlimitedLabel),
+        )
+      : totalAttachmentLimitText;
 
   return (
     <div className="space-y-6" data-testid="storage-quota-section">
-      <div className="border-b border-[var(--um-border)] pb-4 flex items-center justify-between">
-        <div>
-          <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
-            <HardDrive className="w-5 h-5 text-[var(--um-ink-secondary)]" />
-            <span>{t("settings.quota.title", "Storage & Quota")}</span>
-          </h3>
-          <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
-            {t(
-              "settings.quota.subtitle",
-              "Monitor your mailbox capacity, message storage, and attachment limits.",
-            )}
-          </p>
+      {!hideHeader ? (
+        <div className="border-b border-[var(--um-border)] pb-4 flex items-center justify-between">
+          <div>
+            <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
+              <HardDrive className="w-5 h-5 text-[var(--um-ink-secondary)]" />
+              <span>{t("settings.quota.title", "Storage & Quota")}</span>
+            </h3>
+            <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
+              {t(
+                "settings.quota.subtitle",
+                "Monitor your mailbox capacity, message storage, and attachment limits.",
+              )}
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            onClick={fetchQuota}
+            disabled={loading}
+            className="h-7 w-7 p-1.5 text-[var(--um-ink-secondary)] hover:bg-[var(--um-surface-muted)] hover:text-[var(--um-ink)]"
+            title={t("common.refresh", "Refresh")}
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+          </Button>
         </div>
-        <Button
-          type="button"
-          size="icon"
-          variant="ghost"
-          onClick={fetchQuota}
-          disabled={loading}
-          className="h-7 w-7 p-1.5 text-[var(--um-ink-secondary)] hover:bg-[var(--um-surface-muted)] hover:text-[var(--um-ink)]"
-          title={t("common.refresh", "Refresh")}
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
-        </Button>
-      </div>
+      ) : (
+        <div className="flex justify-end max-w-xl">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={fetchQuota}
+            disabled={loading}
+            className="h-8 gap-1.5 text-xs"
+            title={t("common.refresh", "Refresh")}
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
+            />
+            <span>{t("common.refresh", "Refresh")}</span>
+          </Button>
+        </div>
+      )}
 
       {error ? (
         <div className="p-3 bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded-lg text-[var(--um-danger-text)] text-xs">
@@ -110,10 +147,10 @@ export function StorageQuotaSection() {
                   {percent}%
                 </span>
                 <span className="text-xs text-[var(--um-ink-secondary)] ml-2">
-                  ({formatBytes(used)} /{" "}
+                  ({formatBytes(used, unlimitedLabel)} /{" "}
                   {isUnlimited
-                    ? t("settings.quota.unlimited", "Unlimited")
-                    : formatBytes(total)}
+                    ? unlimitedLabel
+                    : formatBytes(total, unlimitedLabel)}
                   )
                 </span>
               </div>
@@ -199,12 +236,7 @@ export function StorageQuotaSection() {
               </span>
             </h4>
             <ul className="text-xs text-[var(--um-ink-secondary)] space-y-1 list-disc list-inside">
-              <li>
-                {t(
-                  "settings.quota.limit_total_attachment",
-                  "Total attachments per message limit: 10 MB",
-                )}
-              </li>
+              <li>{effectiveTotalLimitText}</li>
               <li>
                 {t(
                   "settings.quota.limit_single_attachment",

@@ -25,7 +25,13 @@ import {
   Link as LinkIcon,
 } from "lucide-react";
 
-export function IdentitiesSignaturesSection() {
+export interface IdentitiesSignaturesSectionProps {
+  hideHeader?: boolean;
+}
+
+export function IdentitiesSignaturesSection({
+  hideHeader = false,
+}: IdentitiesSignaturesSectionProps = {}) {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -191,20 +197,22 @@ export function IdentitiesSignaturesSection() {
 
   return (
     <div className="space-y-6" data-testid="identities-signatures-section">
-      <div className="border-b border-[var(--um-border)] pb-4">
-        <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
-          <PenTool className="w-5 h-5 text-[var(--um-ink-secondary)]" />
-          <span>
-            {t("settings.identities.title", "Identities & Signatures")}
-          </span>
-        </h3>
-        <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
-          {t(
-            "settings.identities.subtitle",
-            "Configure display names, aliases, and tailored HTML/text signatures for each sending address.",
-          )}
-        </p>
-      </div>
+      {!hideHeader && (
+        <div className="border-b border-[var(--um-border)] pb-4">
+          <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
+            <PenTool className="w-5 h-5 text-[var(--um-ink-secondary)]" />
+            <span>
+              {t("settings.identities.title", "Identities & Signatures")}
+            </span>
+          </h3>
+          <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
+            {t(
+              "settings.identities.subtitle",
+              "Configure display names, aliases, and tailored HTML/text signatures for each sending address.",
+            )}
+          </p>
+        </div>
+      )}
 
       {loading ? (
         <div className="p-6 text-center text-xs text-[var(--um-ink-secondary)]">

@@ -153,7 +153,13 @@ function normalizeConnectedApps(
   return { plugins: rawPlugins, links };
 }
 
-export function MailboxConnectedAppsSection() {
+export interface MailboxConnectedAppsSectionProps {
+  hideHeader?: boolean;
+}
+
+export function MailboxConnectedAppsSection({
+  hideHeader = false,
+}: MailboxConnectedAppsSectionProps = {}) {
   const { t } = useTranslation();
   const [plugins, setPlugins] = useState<ConnectedAppPlugin[]>([]);
   const [links, setLinks] = useState<ConnectedAppLink[]>([]);
@@ -283,11 +289,19 @@ export function MailboxConnectedAppsSection() {
       )}
 
       <div className="rounded-lg border bg-card p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-medium flex items-center gap-1.5">
-            <Plug className="h-4 w-4 text-muted-foreground" />
-            {t("page.webmail.connected_apps.title")}
-          </h3>
+        <div
+          className={
+            hideHeader
+              ? "flex items-center justify-end gap-2"
+              : "flex items-center justify-between gap-2"
+          }
+        >
+          {!hideHeader && (
+            <h3 className="text-sm font-medium flex items-center gap-1.5">
+              <Plug className="h-4 w-4 text-muted-foreground" />
+              {t("page.webmail.connected_apps.title")}
+            </h3>
+          )}
           <Button
             type="button"
             size="sm"

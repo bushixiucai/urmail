@@ -368,9 +368,9 @@ describe("WebmailSettingsDrawer", () => {
     expect(screen.getByText(/"invoice"/)).toBeTruthy();
 
     // Click toggle button
-    const toggleBtn = screen.getByText("ACTIVE");
+    const toggleBtn = screen.getByText("Active");
     fireEvent.click(toggleBtn);
-    expect(screen.getByText("DISABLED")).toBeTruthy();
+    expect(screen.getByText("Disabled")).toBeTruthy();
   });
 
   it("prompts anti-hijack confirmation when modifying forwarding target", async () => {

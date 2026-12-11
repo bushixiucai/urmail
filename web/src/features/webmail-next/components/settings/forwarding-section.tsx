@@ -28,7 +28,13 @@ import {
 } from "lucide-react";
 import { formatFullDate } from "../../lib/format-list-date";
 
-export function ForwardingSection() {
+export interface ForwardingSectionProps {
+  hideHeader?: boolean;
+}
+
+export function ForwardingSection({
+  hideHeader = false,
+}: ForwardingSectionProps = {}) {
   const { t, i18n } = useTranslation();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -257,18 +263,22 @@ export function ForwardingSection() {
 
   return (
     <div className="space-y-6" data-testid="forwarding-section">
-      <div className="border-b border-[var(--um-border)] pb-4">
-        <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
-          <Forward className="w-5 h-5 text-[var(--um-ink-secondary)]" />
-          <span>{t("settings.forwarding.title", "Email Auto-Forwarding")}</span>
-        </h3>
-        <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
-          {t(
-            "settings.forwarding.subtitle",
-            "Automatically redirect inbound messages to a verified external email destination.",
-          )}
-        </p>
-      </div>
+      {!hideHeader && (
+        <div className="border-b border-[var(--um-border)] pb-4">
+          <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
+            <Forward className="w-5 h-5 text-[var(--um-ink-secondary)]" />
+            <span>
+              {t("settings.forwarding.title", "Email Auto-Forwarding")}
+            </span>
+          </h3>
+          <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
+            {t(
+              "settings.forwarding.subtitle",
+              "Automatically redirect inbound messages to a verified external email destination.",
+            )}
+          </p>
+        </div>
+      )}
 
       {loading ? (
         <div className="p-6 text-center text-xs text-[var(--um-ink-secondary)]">
@@ -324,7 +334,7 @@ export function ForwardingSection() {
           )}
 
           {/* Verified Forwarding Destinations */}
-          <div className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl space-y-3">
+          <div className="rounded-xl border border-border bg-card p-4 space-y-3">
             <div>
               <h4 className="text-xs font-semibold text-[var(--um-ink)] flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-[var(--um-ink-secondary)]" />
@@ -505,7 +515,7 @@ export function ForwardingSection() {
             )}
 
             {/* Master Toggle */}
-            <div className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl flex items-center justify-between">
+            <div className="rounded-xl border border-border bg-card p-4 flex items-center justify-between">
               <div>
                 <span className="text-xs font-semibold text-[var(--um-ink)]">
                   {t(
@@ -538,7 +548,7 @@ export function ForwardingSection() {
             </div>
 
             <div
-              className={`space-y-4 transition-opacity ${
+              className={`rounded-xl border border-border bg-card p-5 space-y-4 transition-opacity ${
                 enabled ? "opacity-100" : "opacity-40 pointer-events-none"
               }`}
             >
@@ -698,44 +708,6 @@ export function ForwardingSection() {
               </Button>
             </div>
           </div>
-          {/* Conditional Forwarding Rules Summary */}
-          {(() => {
-            const ruleForwards = Array.from(
-              new Set(
-                (rulesView?.rules?.rules || [])
-                  .filter((r) => !r.disabled)
-                  .flatMap((r) => [
-                    ...(r.forward_to ? [r.forward_to] : []),
-                    ...(r.forward_targets || []),
-                  ]),
-              ),
-            );
-            if (ruleForwards.length === 0) return null;
-            return (
-              <div
-                data-testid="forwarding-conditional-rules-summary"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--um-border)] bg-[var(--um-ground)] px-4 py-3 text-xs"
-              >
-                <div className="space-y-0.5">
-                  <p className="font-semibold text-[var(--um-ink)]">
-                    {t(
-                      "settings.forwarding.conditional_rules_title",
-                      "Conditional forwarding in Sieve rules",
-                    )}
-                  </p>
-                  <p className="text-[var(--um-ink-secondary)]">
-                    {ruleForwards.join(", ")}
-                  </p>
-                </div>
-                <Link
-                  to="/workspace/settings?tab=rules"
-                  className="font-medium text-primary hover:underline"
-                >
-                  {t("settings.forwarding.manage_rules", "Manage Sieve rules")}
-                </Link>
-              </div>
-            );
-          })()}
         </div>
       )}
     </div>

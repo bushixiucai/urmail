@@ -44,6 +44,7 @@ interface SieveRulesSectionProps {
     subject?: string;
     folder?: string;
   } | null;
+  hideHeader?: boolean;
 }
 
 interface DraftAction {
@@ -118,6 +119,7 @@ function normalizeRule(rule: MailboxSieveRule): MailboxSieveRule {
 
 export function SieveRulesSection({
   initialRuleDraft,
+  hideHeader = false,
 }: SieveRulesSectionProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -480,55 +482,65 @@ export function SieveRulesSection({
     });
   };
 
+  const headerActions =
+    !loading && !isLegacyReadOnly ? (
+      <div className="flex items-center gap-2">
+        {localRules.length > 0 && (
+          <Button
+            data-testid="btn-apply-rules-inbox"
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={applying || saving}
+            onClick={handleApplyExisting}
+            className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] text-xs font-medium hover:bg-[var(--um-ground)] gap-1.5"
+          >
+            <Play className="w-3.5 h-3.5" />
+            <span>
+              {applying
+                ? t("settings.rules.applying", "Applying...")
+                : t("settings.rules.apply_inbox", "Run on Inbox")}
+            </span>
+          </Button>
+        )}
+        <Button
+          data-testid="btn-new-rule"
+          type="button"
+          size="sm"
+          onClick={() => setShowNewForm(!showNewForm)}
+          className="h-8 px-3 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>{t("settings.rules.new_rule", "Add Filter")}</span>
+        </Button>
+      </div>
+    ) : null;
+
   return (
     <div className="space-y-6" data-testid="sieve-rules-section">
-      <div className="border-b border-[var(--um-border)] pb-4 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
-            <Filter className="w-5 h-5 text-[var(--um-ink-secondary)]" />
-            <span>{t("settings.rules.title", "Sieve Filter Rules")}</span>
-          </h3>
-          <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
-            {t(
-              "settings.rules.subtitle",
-              "Automate incoming mail sorting, labels, forwarding, and flagging with server-side Sieve filters.",
-            )}
-          </p>
-        </div>
-
-        {!loading && !isLegacyReadOnly && (
-          <div className="flex items-center gap-2">
-            {localRules.length > 0 && (
-              <Button
-                data-testid="btn-apply-rules-inbox"
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={applying || saving}
-                onClick={handleApplyExisting}
-                className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] text-xs font-medium hover:bg-[var(--um-ground)] gap-1.5"
-              >
-                <Play className="w-3.5 h-3.5" />
-                <span>
-                  {applying
-                    ? t("settings.rules.applying", "Applying...")
-                    : t("settings.rules.apply_inbox", "Run on Inbox")}
-                </span>
-              </Button>
-            )}
-            <Button
-              data-testid="btn-new-rule"
-              type="button"
-              size="sm"
-              onClick={() => setShowNewForm(!showNewForm)}
-              className="h-8 px-3 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{t("settings.rules.new_rule", "Add Filter")}</span>
-            </Button>
+      {!hideHeader ? (
+        <div className="border-b border-[var(--um-border)] pb-4 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
+              <Filter className="w-5 h-5 text-[var(--um-ink-secondary)]" />
+              <span>{t("settings.rules.title", "Sieve Filter Rules")}</span>
+            </h3>
+            <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
+              {t(
+                "settings.rules.subtitle",
+                "Automate incoming mail sorting, labels, forwarding, and flagging with server-side Sieve filters.",
+              )}
+            </p>
           </div>
-        )}
-      </div>
+          {headerActions}
+        </div>
+      ) : (
+        headerActions && (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {headerActions}
+          </div>
+        )
+      )}
 
       {error && (
         <div className="p-3 bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded-lg text-[var(--um-danger-text)] text-xs flex items-center gap-2">
@@ -1226,7 +1238,9 @@ export function SieveRulesSection({
                               : t("settings.rules.pause", "Pause")
                           }
                         >
-                          {rule.disabled ? "DISABLED" : "ACTIVE"}
+                          {rule.disabled
+                            ? t("status.disabled", "Disabled")
+                            : t("status.active", "Active")}
                         </Button>
                         <Button
                           type="button"

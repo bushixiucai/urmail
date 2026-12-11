@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import {
   decodeFolderName,
   getFolderDisplayName,
+  groupExternalFolders,
+  localizeExternalFolder,
   sameMailbox,
 } from "./folder-names";
 import { SCHEDULED_VIEW } from "./special-folders";
@@ -153,5 +155,66 @@ describe("getFolderDisplayName", () => {
   it("falls back to decoded name when translation function is omitted", () => {
     expect(getFolderDisplayName("b64.SU5CT1g", mockFolders)).toBe("INBOX");
     expect(getFolderDisplayName("b64.6aG555uu", mockFolders)).toBe("项目");
+  });
+});
+
+describe("external source folder normalization and grouping", () => {
+  const t = (key: string) => {
+    const map: Record<string, string> = {
+      "webmail_next.inbox": "收件箱",
+      "webmail_next.drafts": "草稿箱",
+      "webmail_next.sent": "已发送",
+      "webmail_next.archive": "归档",
+      "webmail_next.junk": "垃圾邮件",
+      "webmail_next.trash": "已删除",
+      "webmail_next.starred": "星标邮件",
+      "workspace.notes.visibility.personal": "个人",
+    };
+    return map[key] ?? key;
+  };
+
+  it("groups system, custom, and category folders and enforces canonical system order with Inbox first", () => {
+    const raw = [
+      { id: "CATEGORY_FORUMS", name: "CATEGORY_FORUMS" },
+      { id: "TRASH", name: "Deleted Messages", special_use: "\\Trash" },
+      { id: "tourmail", name: "tourmail" },
+      { id: "其他文件夹/me", name: "其他文件夹/me", delimiter: "/" },
+      { id: "SENT", name: "Sent Messages" },
+      { id: "SPAM", name: "SPAM" },
+      { id: "STARRED", name: "STARRED" },
+      { id: "IMPORTANT", name: "IMPORTANT" },
+      { id: "DRAFT", name: "Drafts" },
+      { id: "INBOX", name: "INBOX", special_use: "\\Inbox" },
+      { id: "CATEGORY_SOCIAL", name: "CATEGORY_SOCIAL" },
+      { id: "CATEGORY_PERSONAL", name: "CATEGORY_PERSONAL" },
+    ];
+
+    const grouped = groupExternalFolders(raw, t, "zh-CN");
+    expect(grouped.system.map((s) => s.role)).toEqual([
+      "inbox",
+      "drafts",
+      "sent",
+      "junk",
+      "trash",
+      "starred",
+      "important",
+    ]);
+    expect(grouped.system[0].label).toBe("收件箱");
+    expect(grouped.system[grouped.system.length - 1].label).toBe("重要");
+
+    expect(grouped.custom.map((c) => c.label)).toEqual(["me", "tourmail"]);
+
+    expect(grouped.categories.map((c) => c.label)).toEqual([
+      "个人",
+      "社交",
+      "论坛",
+    ]);
+    expect(
+      localizeExternalFolder(
+        { id: "CATEGORY_PROMOTIONS", name: "CATEGORY_PROMOTIONS" },
+        t,
+        "en",
+      ),
+    ).toBe("Promotions");
   });
 });

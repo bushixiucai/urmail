@@ -31,10 +31,12 @@ export const REMOTE_IMAGES_PREFERENCE_CHANGED_EVENT =
 
 interface RemoteImagesSectionProps {
   onPreferenceChanged?: (allowAll: boolean) => void;
+  hideHeader?: boolean;
 }
 
 export function RemoteImagesSection({
   onPreferenceChanged,
+  hideHeader = false,
 }: RemoteImagesSectionProps) {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(true);
@@ -172,18 +174,22 @@ export function RemoteImagesSection({
 
   return (
     <div className="space-y-6" data-testid="remote-images-section">
-      <div className="border-b border-[var(--um-border)] pb-4">
-        <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
-          <ShieldCheck className="w-5 h-5 text-[var(--um-ink-secondary)]" />
-          <span>{t("settings.privacy.title", "Privacy & Remote Content")}</span>
-        </h3>
-        <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
-          {t(
-            "settings.privacy.subtitle",
-            "Manage loading policies for external images and remote tracking content.",
-          )}
-        </p>
-      </div>
+      {!hideHeader && (
+        <div className="border-b border-[var(--um-border)] pb-4">
+          <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
+            <ShieldCheck className="w-5 h-5 text-[var(--um-ink-secondary)]" />
+            <span>
+              {t("settings.privacy.title", "Privacy & Remote Content")}
+            </span>
+          </h3>
+          <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
+            {t(
+              "settings.privacy.subtitle",
+              "Manage loading policies for external images and remote tracking content.",
+            )}
+          </p>
+        </div>
+      )}
 
       {/* Privacy Warning Banner */}
       <div

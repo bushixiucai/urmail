@@ -20,7 +20,13 @@ import {
 
 type ImportFormat = "vcf" | "csv" | "ics";
 
-export function ImportMigrationSection() {
+export interface ImportMigrationSectionProps {
+  hideHeader?: boolean;
+}
+
+export function ImportMigrationSection({
+  hideHeader = false,
+}: ImportMigrationSectionProps = {}) {
   const { t } = useTranslation();
   const queryClient = useContext(QueryClientContext) ?? null;
   const [format, setFormat] = useState<ImportFormat>("vcf");
@@ -142,18 +148,20 @@ export function ImportMigrationSection() {
 
   return (
     <div className="space-y-6" data-testid="import-migration-section">
-      <div className="border-b border-[var(--um-border)] pb-4">
-        <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
-          <Upload className="w-5 h-5 text-[var(--um-ink-secondary)]" />
-          <span>{t("settings.import.title", "Import & Export")}</span>
-        </h3>
-        <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
-          {t(
-            "settings.import.subtitle",
-            "Import contacts (vCard/CSV) and calendar events (ICS), or export your mailbox data.",
-          )}
-        </p>
-      </div>
+      {!hideHeader && (
+        <div className="border-b border-[var(--um-border)] pb-4">
+          <h3 className="text-base font-semibold text-[var(--um-ink)] flex items-center gap-2">
+            <Upload className="w-5 h-5 text-[var(--um-ink-secondary)]" />
+            <span>{t("settings.import.title", "Import & Export")}</span>
+          </h3>
+          <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
+            {t(
+              "settings.import.subtitle",
+              "Import contacts (vCard/CSV) and calendar events (ICS), or export your mailbox data.",
+            )}
+          </p>
+        </div>
+      )}
 
       {error && (
         <div className="p-3 bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded-lg text-[var(--um-danger-text)] text-xs flex items-center gap-2">
