@@ -2039,7 +2039,6 @@
   "workspace.apps.scopes.source_mail_send": "通过已绑定的外部邮箱发送邮件",
   "workspace.mail_sources.from": "发件账号",
   "workspace.mail_sources.accounts": "邮箱账号",
-  "workspace.mail_sources.unified": "统一收件箱",
   "workspace.mail_sources.subject": "主题",
   "workspace.mail_sources.body": "正文",
   "workspace.mail_sources.attachments": "附件",

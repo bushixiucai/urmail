@@ -133,15 +133,20 @@ describe("WorkspaceShell", () => {
     expect(screen.getByTestId("workspace-nav-apps").getAttribute("href")).toBe(
       "/workspace/apps",
     );
+
+    const footer = screen.getByTestId("workspace-sidebar-footer");
     expect(
-      screen.getByTestId("workspace-nav-settings").getAttribute("href"),
-    ).toBe("/workspace/settings");
+      footer.querySelector('[data-testid="workspace-nav-settings"]'),
+    ).toBeNull();
+    expect(
+      footer.querySelector('[data-testid="quick-theme-locale-controls"]'),
+    ).toBeNull();
 
     expect(screen.queryByTestId("workspace-nav-console")).toBeNull();
     expect(screen.getByText("Mail App View")).toBeTruthy();
     expect(document.title).toBe("workspace.nav.mail · Acme Workspace");
 
-    // Open user popover to verify email, help, and sign out
+    // Open user popover to verify header, settings, theme/language selectors, help, and sign out
     expect(screen.queryByTestId("workspace-user-menu")).toBeNull();
     fireEvent.keyDown(screen.getByTestId("workspace-user-menu-btn"), {
       key: "Enter",
@@ -149,9 +154,17 @@ describe("WorkspaceShell", () => {
     await waitFor(() => {
       expect(screen.getByTestId("workspace-user-menu")).toBeTruthy();
     });
+    expect(screen.getByTestId("workspace-user-name").textContent).toBe(
+      "Member",
+    );
     expect(screen.getByTestId("workspace-user-email").textContent).toBe(
       "member@acme.test",
     );
+    expect(
+      screen.getByTestId("workspace-nav-settings").getAttribute("href"),
+    ).toBe("/workspace/settings");
+    expect(screen.getByTestId("workspace-user-theme-selector")).toBeTruthy();
+    expect(screen.getByTestId("workspace-user-locale-selector")).toBeTruthy();
     expect(screen.getByTestId("workspace-user-help").getAttribute("href")).toBe(
       "/workspace/mail?guides=1",
     );
@@ -974,5 +987,69 @@ describe("WorkspaceShell", () => {
         .querySelector("svg")
         ?.getAttribute("data-icon"),
     ).toBe("app-window");
+  });
+
+  it("streamlines expanded sidebar footer and exposes settings, theme, language, and sign out in account menu", async () => {
+    window.localStorage.setItem("urmail.workspace.sidebar_mode", "expanded");
+    authState.isAdmin = true;
+
+    renderWithQuery(
+      <MemoryRouter initialEntries={["/workspace/mail"]}>
+        <Routes>
+          <Route path="/workspace" element={<WorkspaceShell />}>
+            <Route path="mail" element={<div>Mail App View</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const footer = screen.getByTestId("workspace-sidebar-footer");
+    // No standalone settings link or theme/lang pill box in sidebar footer
+    expect(
+      footer.querySelector('[data-testid="workspace-nav-settings"]'),
+    ).toBeNull();
+    expect(
+      footer.querySelector('[data-testid="quick-theme-locale-controls"]'),
+    ).toBeNull();
+
+    // Admin console link sits above the account trigger button
+    const consoleLink = screen.getByTestId("workspace-nav-console");
+    const accountBtn = screen.getByTestId("workspace-user-menu-btn");
+    expect(footer.contains(consoleLink)).toBe(true);
+    expect(footer.contains(accountBtn)).toBe(true);
+    expect(
+      consoleLink.compareDocumentPosition(accountBtn) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // Expanded account trigger shows display name and mailbox subtitle
+    expect(accountBtn.textContent).toContain("Member");
+    expect(screen.getByTestId("workspace-user-subtitle").textContent).toBe(
+      "member@acme.test",
+    );
+
+    // Open account menu and verify settings, theme mode, language, and sign out
+    fireEvent.keyDown(accountBtn, { key: "Enter" });
+    await waitFor(() => {
+      expect(screen.getByTestId("workspace-user-menu")).toBeTruthy();
+    });
+
+    expect(
+      screen.getByTestId("workspace-nav-settings").getAttribute("href"),
+    ).toBe("/workspace/settings");
+
+    fireEvent.click(screen.getByTestId("workspace-theme-option-dark"));
+    expect(themeState.setMode).toHaveBeenCalledWith("dark");
+
+    fireEvent.click(screen.getByTestId("workspace-theme-option-system"));
+    expect(themeState.setMode).toHaveBeenCalledWith("system");
+
+    fireEvent.click(screen.getByTestId("workspace-locale-option-zh-CN"));
+    expect(localeState.setLocale).toHaveBeenCalledWith("zh-CN");
+
+    fireEvent.click(screen.getByTestId("workspace-locale-option-en"));
+    expect(localeState.setLocale).toHaveBeenCalledWith("en");
+
+    expect(screen.getByTestId("workspace-sign-out")).toBeTruthy();
   });
 });

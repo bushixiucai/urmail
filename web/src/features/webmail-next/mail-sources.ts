@@ -13,6 +13,16 @@ export interface SourceAccount {
   source: MailSource;
   id: string;
   email: string;
+  displayName?: string;
+  unreadCount?: number;
+}
+export interface SourceFolder {
+  id: string;
+  name?: string;
+  unread?: number;
+  unseen?: number;
+  unread_count?: number;
+  flags?: string[];
 }
 export interface SourceMessage {
   id: string;
@@ -42,7 +52,6 @@ export interface SourceDetail extends SourceSummary {
   text_body?: string;
   attachments?: { part_id: string; filename: string }[];
 }
-export const allSourcesInbox = "source:inbox";
 export function sourceFolderKey(account: SourceAccount, folder: string) {
   return [
     "source",
@@ -53,6 +62,64 @@ export function sourceFolderKey(account: SourceAccount, folder: string) {
   ]
     .map(encodeURIComponent)
     .join(":");
+}
+export function sourceAccountKey(account: SourceAccount) {
+  return sourceFolderKey(account, "");
+}
+export function parseSourceFolder(
+  activeFolder: string,
+  accounts: SourceAccount[],
+): { account: SourceAccount; folder: string } | null {
+  for (const account of accounts) {
+    const prefix = sourceFolderKey(account, "");
+    if (!activeFolder.startsWith(prefix)) continue;
+    try {
+      const folder = decodeURIComponent(activeFolder.slice(prefix.length));
+      return { account, folder: folder || "INBOX" };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+const PRIMARY_COLOR_INDEX = 3;
+const EXTERNAL_COLOR_PALETTE = [6, 1, 5, 2, 7, 4, 0] as const;
+
+function hashAccountKey(input: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+export function getAccountColorClass(
+  account: SourceAccount | null,
+  allAccounts: SourceAccount[] = [],
+): string {
+  if (!account) return `um-label-dot-${PRIMARY_COLOR_INDEX}`;
+  const targetKey = sourceAccountKey(account);
+  const used = new Set<number>();
+  for (const item of allAccounts) {
+    const key = sourceAccountKey(item);
+    const start = hashAccountKey(key) % EXTERNAL_COLOR_PALETTE.length;
+    for (let step = 0; step < EXTERNAL_COLOR_PALETTE.length; step += 1) {
+      const candidate =
+        EXTERNAL_COLOR_PALETTE[(start + step) % EXTERNAL_COLOR_PALETTE.length];
+      if (!used.has(candidate) || used.size >= EXTERNAL_COLOR_PALETTE.length) {
+        used.add(candidate);
+        if (key === targetKey) return `um-label-dot-${candidate}`;
+        break;
+      }
+    }
+  }
+  const fallback =
+    EXTERNAL_COLOR_PALETTE[
+      hashAccountKey(targetKey) % EXTERNAL_COLOR_PALETTE.length
+    ];
+  return `um-label-dot-${fallback}`;
 }
 export function sourceCall<T>(
   source: MailSource,
@@ -76,11 +143,30 @@ export async function loadSourceAccounts(signal?: AbortSignal) {
   const lists = await Promise.all(
     sources.map(async (source) => {
       const { accounts } = await sourceCall<{
-        accounts: { id: string; email: string; enabled: boolean }[];
+        accounts: {
+          id: string;
+          email: string;
+          enabled: boolean;
+          name?: string;
+          display_name?: string;
+          unread_count?: number;
+          unseen?: number;
+        }[];
       }>(source, "accounts", {}, signal);
       return accounts
         .filter((account) => account.enabled)
-        .map((account) => ({ id: account.id, email: account.email, source }));
+        .map((account) => ({
+          id: account.id,
+          email: account.email,
+          displayName: account.display_name || account.name || undefined,
+          unreadCount:
+            typeof account.unread_count === "number"
+              ? account.unread_count
+              : typeof account.unseen === "number"
+                ? account.unseen
+                : undefined,
+          source,
+        }));
     }),
   );
   return lists.flat();

@@ -30,14 +30,25 @@ type Notifications struct {
 
 // NewNotification identifies an event and its localized presentation.
 type NewNotification struct {
-	SourceApp string          `json:"source_app"`
-	TypeID    string          `json:"type_id"`
-	EventKey  string          `json:"event_key"`
-	TitleKey  string          `json:"title_key"`
-	BodyKey   string          `json:"body_key,omitempty"`
-	Params    json.RawMessage `json:"params"`
-	ExpiresAt *time.Time      `json:"expires_at,omitempty"`
-	Link      string          `json:"link,omitempty"`
+	SourceApp     string          `json:"source_app"`
+	TypeID        string          `json:"type_id"`
+	EventKey      string          `json:"event_key"`
+	TitleKey      string          `json:"title_key"`
+	BodyKey       string          `json:"body_key,omitempty"`
+	Params        json.RawMessage `json:"params"`
+	ExpiresAt     *time.Time      `json:"expires_at,omitempty"`
+	Link          string          `json:"link,omitempty"`
+	SuppressInApp bool            `json:"-"`
+}
+
+// NotificationPreference describes one mailbox notification preference and its channel display metadata.
+type NotificationPreference struct {
+	SourceApp    string `json:"source_app"`
+	TypeID       string `json:"type_id"`
+	Channel      string `json:"channel"`
+	ChannelLabel string `json:"channel_label,omitempty"`
+	Enabled      bool   `json:"enabled"`
+	Mandatory    bool   `json:"mandatory"`
 }
 
 // Notification contains the saved notification visible to its owner.
@@ -97,6 +108,9 @@ func (s Notifications) visibleSources(ctx context.Context, tenantID, mailboxID i
 	}
 	allowed := make([]string, 0, len(ids))
 	for _, source := range ids {
+		if source == "core:mail" {
+			continue
+		}
 		ok, err := s.allowed(ctx, tenantID, mailboxID, source)
 		if err != nil {
 			return nil, err
@@ -131,10 +145,25 @@ func (s Notifications) Create(ctx context.Context, tenantID, mailboxID int64, n 
 	if n.ExpiresAt != nil {
 		expires = n.ExpiresAt.Unix()
 	}
+	suppressInApp := n.SuppressInApp || n.SourceApp == "core:mail"
 	var id int64
 	err = db.WithServiceTenantTx(ctx, s.Pool, tenantID, 0, mailboxID, func(tx pgx.Tx) error {
 		var err error
-		id, err = store.New(tx).WorkspaceCreateNotification(ctx, store.WorkspaceCreateNotificationParams{TenantID: tenantID, MailboxID: mailboxID, SourceApp: n.SourceApp, TypeID: n.TypeID, EventKey: n.EventKey, TitleKey: n.TitleKey, BodyKey: n.BodyKey, Params: n.Params, Link: n.Link, ExpiresUnix: expires})
+		if suppressInApp {
+			err = tx.QueryRow(ctx, `INSERT INTO workspace.notifications (tenant_id, mailbox_id, source_app, type_id, event_key, title_key, body_key, params, link, inapp, expires_at)
+				SELECT $1::bigint, $2::bigint, t.source_app, t.type_id, $5::text,
+				       $6::text, $7::text, $8::jsonb, $9::text,
+				       false, to_timestamp(NULLIF($10::bigint,0))
+				FROM workspace.notification_types t
+				WHERE t.source_app=$3::text AND t.type_id=$4::text
+				ON CONFLICT (tenant_id, mailbox_id, source_app, type_id, event_key)
+				DO UPDATE SET event_key=EXCLUDED.event_key
+				RETURNING id`,
+				tenantID, mailboxID, n.SourceApp, n.TypeID, n.EventKey, n.TitleKey, n.BodyKey, n.Params, n.Link, expires,
+			).Scan(&id)
+		} else {
+			id, err = store.New(tx).WorkspaceCreateNotification(ctx, store.WorkspaceCreateNotificationParams{TenantID: tenantID, MailboxID: mailboxID, SourceApp: n.SourceApp, TypeID: n.TypeID, EventKey: n.EventKey, TitleKey: n.TitleKey, BodyKey: n.BodyKey, Params: n.Params, Link: n.Link, ExpiresUnix: expires})
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrInvalidInput
 		}
@@ -228,9 +257,36 @@ func (s Notifications) MarkRead(ctx context.Context, tenantID, mailboxID, id int
 	})
 }
 
+func humanizeChannelToken(s string) string {
+	parts := strings.FieldsFunc(strings.TrimSpace(s), func(r rune) bool {
+		return r == '-' || r == '_' || r == '/' || r == ':' || r == '.' || r == ' '
+	})
+	for i, p := range parts {
+		if len(p) > 0 {
+			parts[i] = strings.ToUpper(p[:1]) + p[1:]
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func resolveChannelLabel(pluginID, manifestName, channelID string, channelCount int) string {
+	name := strings.TrimSpace(manifestName)
+	ch := humanizeChannelToken(channelID)
+	if name != "" {
+		if channelCount > 1 && ch != "" && !strings.EqualFold(name, ch) {
+			return name + " · " + ch
+		}
+		return name
+	}
+	if ch != "" {
+		return ch
+	}
+	return humanizeChannelToken(pluginID)
+}
+
 // Preferences lists the notification types and channels available to a mailbox.
-func (s Notifications) Preferences(ctx context.Context, tenantID, mailboxID int64) ([]store.WorkspaceNotificationPreferencesRow, error) {
-	result := []store.WorkspaceNotificationPreferencesRow{}
+func (s Notifications) Preferences(ctx context.Context, tenantID, mailboxID int64) ([]NotificationPreference, error) {
+	result := []NotificationPreference{}
 	if s.Pool == nil || s.Pool.Pool == nil {
 		return nil, db.ErrNilPool
 	}
@@ -238,7 +294,11 @@ func (s Notifications) Preferences(ctx context.Context, tenantID, mailboxID int6
 	if err != nil {
 		return nil, err
 	}
-	var channels []string
+	type boundChannel struct {
+		name  string
+		label string
+	}
+	var channels []boundChannel
 	for _, rec := range records {
 		if !rec.ApprovedByOperator || rec.Manifest.Providers == nil {
 			continue
@@ -257,6 +317,7 @@ func (s Notifications) Preferences(ctx context.Context, tenantID, mailboxID int6
 				return nil, err
 			}
 		}
+		channelCount := len(rec.Manifest.Providers.NotificationChannels)
 		for _, decl := range rec.Manifest.Providers.NotificationChannels {
 			name := source + "/" + decl.ID
 			bound, err := s.channelAllowed(ctx, tenantID, mailboxID, name, 0)
@@ -264,7 +325,10 @@ func (s Notifications) Preferences(ctx context.Context, tenantID, mailboxID int6
 				return nil, err
 			}
 			if bound {
-				channels = append(channels, name)
+				channels = append(channels, boundChannel{
+					name:  name,
+					label: resolveChannelLabel(rec.ID, rec.Manifest.Name, decl.ID, channelCount),
+				})
 			}
 		}
 	}
@@ -282,7 +346,7 @@ func (s Notifications) Preferences(ctx context.Context, tenantID, mailboxID int6
 		values[[3]string{row.SourceApp, row.TypeID, row.Channel}] = row.Enabled
 	}
 	for _, r := range rows {
-		if r.Channel != "inapp" {
+		if r.Channel != "inapp" || r.SourceApp == "core:mail" {
 			continue
 		}
 		on, err := s.sourceTypeAllowed(ctx, tenantID, mailboxID, r.SourceApp, r.TypeID)
@@ -292,9 +356,21 @@ func (s Notifications) Preferences(ctx context.Context, tenantID, mailboxID int6
 		if !on {
 			continue
 		}
-		result = append(result, r)
+		result = append(result, NotificationPreference{
+			SourceApp: r.SourceApp,
+			TypeID:    r.TypeID,
+			Channel:   r.Channel,
+			Enabled:   r.Enabled,
+			Mandatory: r.Mandatory,
+		})
 		for _, channel := range channels {
-			result = append(result, store.WorkspaceNotificationPreferencesRow{SourceApp: r.SourceApp, TypeID: r.TypeID, Channel: channel, Enabled: values[[3]string{r.SourceApp, r.TypeID, channel}]})
+			result = append(result, NotificationPreference{
+				SourceApp:    r.SourceApp,
+				TypeID:       r.TypeID,
+				Channel:      channel.name,
+				ChannelLabel: channel.label,
+				Enabled:      values[[3]string{r.SourceApp, r.TypeID, channel.name}],
+			})
 		}
 	}
 	return result, nil

@@ -1,39 +1,129 @@
 import { workspaceKeys } from "@/lib/query/workspace-keys";
-import { type Ref, useImperativeHandle, useState } from "react";
+import {
+  type ReactElement,
+  type Ref,
+  useImperativeHandle,
+  useState,
+} from "react";
 import { useQuery, useInfiniteQuery, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import {
+  AlertOctagon,
+  Archive,
+  FileText,
+  Folder,
+  Inbox,
+  Send,
+  Trash2,
+  type LucideIcon,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { sanitizeHtmlMail } from "@/features/webmail/sanitize-html-mail";
 import {
   fileToOutgoingAttachment,
-  getMailboxAddress,
+  type MailboxFolder,
 } from "@/features/webmail/mailbox-api";
+import { getFolderDisplayName } from "../lib/folder-names";
 import {
-  allSourcesInbox,
+  getAccountColorClass,
   mergeMailFeeds,
+  parseSourceFolder,
+  sourceAccountKey,
   sourceCall,
   sourceFolderKey,
   type Feed,
   type SourceAccount,
+  type SourceFolder,
   type SourceMessage,
   type SourceDetail,
 } from "../mail-sources";
 
-export function SourceAccountFolders({
+function resolveSourceFolderIcon(folder: SourceFolder): LucideIcon {
+  const flags = (folder.flags ?? []).map((f) => f.toLowerCase());
+  const idLower = (folder.id || "").toLowerCase();
+  const nameLower = (folder.name || "").toLowerCase();
+  if (flags.includes("\\inbox") || idLower === "inbox" || nameLower === "inbox")
+    return Inbox;
+  if (
+    flags.includes("\\drafts") ||
+    idLower === "drafts" ||
+    nameLower === "drafts"
+  )
+    return FileText;
+  if (flags.includes("\\sent") || idLower === "sent" || nameLower === "sent")
+    return Send;
+  if (
+    flags.includes("\\junk") ||
+    idLower === "junk" ||
+    idLower === "spam" ||
+    nameLower === "junk" ||
+    nameLower === "spam"
+  )
+    return AlertOctagon;
+  if (flags.includes("\\trash") || idLower === "trash" || nameLower === "trash")
+    return Trash2;
+  if (
+    flags.includes("\\archive") ||
+    idLower === "archive" ||
+    nameLower === "archive"
+  )
+    return Archive;
+  return Folder;
+}
+
+function localizeSourceFolder(
+  folder: SourceFolder,
+  t: (key: string) => string,
+): string {
+  const asMailbox: MailboxFolder = {
+    name: folder.name || folder.id,
+    name_enc: folder.id,
+    delimiter: "/",
+    flags: folder.flags,
+  };
+  return getFolderDisplayName(folder.id, [asMailbox], t);
+}
+
+function FolderTooltip({
+  enabled,
+  label,
+  children,
+}: {
+  enabled: boolean;
+  label: string;
+  children: ReactElement;
+}) {
+  if (!enabled) return children;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side="right">{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+export function SourceAccountFolderList({
   account,
-  selected,
-  onSelect,
+  activeFolder,
+  isCollapsed,
+  onSelectFolder,
+  mailbox,
 }: {
   account: SourceAccount;
-  selected: string;
-  onSelect: (folder: string) => void;
+  activeFolder: string;
+  isCollapsed: boolean;
+  onSelectFolder: (folder: string) => void;
+  mailbox: string;
 }) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(false);
-  const folders = useQuery({
+  const foldersQuery = useQuery({
     queryKey: [
-      ...workspaceKeys.appContributions(getMailboxAddress() || ""),
+      ...workspaceKeys.appContributions(mailbox),
       "source-folders",
       account.source.plugin_id,
       account.source.id,
@@ -41,53 +131,103 @@ export function SourceAccountFolders({
       account.email,
     ],
     queryFn: ({ signal }) =>
-      sourceCall<{ folders: { id: string; name?: string }[] }>(
+      sourceCall<{ folders: SourceFolder[] }>(
         account.source,
         "folders",
         { account_id: account.id },
         signal,
       ),
-    enabled: expanded,
+    retry: false,
   });
-  const inbox = sourceFolderKey(account, "INBOX");
-  return (
-    <div className="pl-2 text-sm">
-      <div className="flex items-center">
-        <button
-          className="px-1"
-          type="button"
-          aria-label={account.email}
-          aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded ? "▾" : "▸"}
-        </button>
-        <button
-          className="truncate py-1 text-left"
-          title={account.email}
-          aria-current={selected === inbox ? "page" : undefined}
-          onClick={() => onSelect(inbox)}
-        >
-          {account.email}
-        </button>
+
+  if (foldersQuery.isPending) {
+    return !isCollapsed ? (
+      <div
+        data-testid="source-folders-loading"
+        className="mt-3 px-3 py-2 text-xs text-[var(--um-ink-secondary)]"
+        role="status"
+      >
+        {t("state.loading")}
       </div>
-      {expanded &&
-        (folders.isError ? (
-          <button onClick={() => void folders.refetch()}>
-            {t("action.retry")}
-          </button>
-        ) : (
-          folders.data?.folders.map((f) => (
-            <button
-              key={f.id}
-              className="block max-w-full truncate py-1 pl-5"
-              onClick={() => onSelect(sourceFolderKey(account, f.id))}
+    ) : null;
+  }
+
+  if (foldersQuery.isError) {
+    return (
+      <div
+        data-testid="source-folders-error"
+        className="mt-3 px-2 py-2 space-y-2 text-xs text-[var(--um-ink-secondary)]"
+      >
+        {!isCollapsed && <p role="alert">{t("error.SOURCE_UNAVAILABLE")}</p>}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void foldersQuery.refetch()}
+          className="h-7 px-2 text-xs"
+        >
+          {t("action.retry")}
+        </Button>
+      </div>
+    );
+  }
+
+  const rawFolders = foldersQuery.data?.folders ?? [];
+  const items: SourceFolder[] =
+    rawFolders.length > 0 ? rawFolders : [{ id: "INBOX", name: "INBOX" }];
+
+  return (
+    <nav
+      data-testid="source-account-folder-list"
+      aria-label={account.displayName || account.email}
+      className="mt-3 space-y-0.5 w-full"
+    >
+      {items.map((folder) => {
+        const key = sourceFolderKey(account, folder.id);
+        const isActive = activeFolder === key;
+        const Icon = resolveSourceFolderIcon(folder);
+        const label = localizeSourceFolder(folder, t);
+        const unread =
+          folder.unseen ?? folder.unread ?? folder.unread_count ?? 0;
+        const tooltipLabel = `${label}${unread > 0 ? ` (${unread})` : ""}`;
+        return (
+          <FolderTooltip
+            key={folder.id}
+            enabled={isCollapsed}
+            label={tooltipLabel}
+          >
+            <Button
+              data-testid={`source-folder-${folder.id}`}
+              type="button"
+              variant="ghost"
+              onClick={() => onSelectFolder(key)}
+              aria-current={isActive ? "page" : undefined}
+              title={label}
+              className={`w-full h-auto justify-start flex items-center gap-3 px-3 py-2 rounded-md text-xs transition-colors ${
+                isActive
+                  ? "bg-[var(--um-row-selected)] text-[var(--um-ink)] font-semibold"
+                  : "font-normal text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+              }`}
             >
-              {f.name || f.id}
-            </button>
-          ))
-        ))}
-    </div>
+              <Icon className="w-4 h-4 shrink-0" />
+              {!isCollapsed && (
+                <div className="flex-1 flex items-center justify-between overflow-hidden">
+                  <span className="truncate">{label}</span>
+                  {unread > 0 && (
+                    <span
+                      data-testid="folder-unread-badge"
+                      className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--um-ink)] text-[var(--um-cta-foreground)] font-bold tabular-nums leading-none"
+                    >
+                      {unread}
+                    </span>
+                  )}
+                </div>
+              )}
+            </Button>
+          </FolderTooltip>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -125,31 +265,22 @@ export function MailSourceView({
     inReplyTo?: string;
   } | null>(null);
   const [files, setFiles] = useState<File[]>([]);
-  const unified = activeFolder === allSourcesInbox;
-  const feeds: Feed[] = unified
+  const activeSource = parseSourceFolder(activeFolder, accounts);
+  const feeds: Feed[] = activeSource
     ? [
-        { account: null, folder: "INBOX", buffer: [] },
-        ...accounts.map((account) => ({
-          account,
-          folder: "INBOX",
+        {
+          account: activeSource.account,
+          folder: activeSource.folder,
           buffer: [],
-        })),
+        },
       ]
-    : accounts.flatMap((account) => {
-        const prefix = sourceFolderKey(account, "");
-        if (!activeFolder.startsWith(prefix)) return [];
-        try {
-          return [
-            {
-              account,
-              folder: decodeURIComponent(activeFolder.slice(prefix.length)),
-              buffer: [],
-            },
-          ];
-        } catch {
-          return [];
-        }
-      });
+    : [];
+  const accentClass = activeSource
+    ? getAccountColorClass(activeSource.account, accounts)
+    : "";
+  const activeFolderLabel = activeSource
+    ? getFolderDisplayName(activeSource.folder, [], t)
+    : "";
   const page = useInfiniteQuery({
     queryKey: [
       ...workspaceKeys.appContributions(mailbox),
@@ -228,7 +359,7 @@ export function MailSourceView({
     },
   });
   const sender = accounts.find(
-    (account) => sourceFolderKey(account, "") === draft?.accountKey,
+    (account) => sourceAccountKey(account) === draft?.accountKey,
   );
   const send = useMutation({
     mutationFn: async () => {
@@ -265,12 +396,10 @@ export function MailSourceView({
   const startDraft = (reply: boolean) => {
     send.reset();
     setFiles([]);
-    const target = reply
-      ? selected?.account
-      : feeds.find((f) => f.account)?.account;
+    const target = reply ? selected?.account : activeSource?.account;
     if (!target) return;
     setDraft({
-      accountKey: sourceFolderKey(target, ""),
+      accountKey: sourceAccountKey(target),
       to: reply ? m?.reply_to?.[0]?.email || m?.from?.[0]?.email || "" : "",
       subject:
         reply && m
@@ -284,7 +413,10 @@ export function MailSourceView({
   };
   useImperativeHandle(composeRef, () => () => startDraft(false));
   return (
-    <section className="flex min-w-0 flex-1 flex-col overflow-auto p-4 text-foreground">
+    <section
+      data-testid="mail-source-view"
+      className="flex min-w-0 flex-1 flex-col overflow-auto p-4 text-foreground"
+    >
       <header className="mb-3 flex flex-wrap items-center gap-2">
         <Button
           size="sm"
@@ -294,14 +426,30 @@ export function MailSourceView({
         >
           {t("page.webmail.folders")}
         </Button>
-        <h2 className="mr-auto font-semibold">
-          {unified
-            ? t("workspace.mail_sources.unified")
-            : feeds[0]?.account?.email}
-        </h2>
+        <div className="mr-auto flex min-w-0 items-center gap-2">
+          {activeSource && (
+            <span
+              aria-hidden="true"
+              data-testid="mail-source-accent-bar"
+              className={`h-5 w-[3px] shrink-0 rounded-full ${accentClass}`}
+            />
+          )}
+          <div className="min-w-0">
+            <h2 className="truncate font-semibold leading-tight">
+              {activeFolderLabel || activeSource?.account.email}
+            </h2>
+            {activeSource && (
+              <p className="truncate text-xs text-[var(--um-ink-secondary)]">
+                {activeSource.account.displayName
+                  ? `${activeSource.account.displayName} · ${activeSource.account.email}`
+                  : activeSource.account.email}
+              </p>
+            )}
+          </div>
+        </div>
         <Button
           size="sm"
-          disabled={!accounts.length}
+          disabled={!activeSource}
           onClick={() => startDraft(false)}
         >
           {t("webmail_next.compose")}
@@ -467,40 +615,28 @@ export function MailSourceView({
       ) : (
         <>
           <ul className="divide-y">
-            {messages.map((msg) => {
-              const text = (
-                <>
-                  <strong>{msg.subject || t("page.webmail.no_subject")}</strong>
+            {messages.map((msg) => (
+              <li key={mailKey(msg)}>
+                <button
+                  type="button"
+                  className="w-full py-2 text-left hover:bg-[var(--um-row-hover)] px-2 rounded transition-colors"
+                  onClick={() => {
+                    operation.reset();
+                    attachment.reset();
+                    setSelected(msg);
+                  }}
+                >
+                  <strong
+                    className={msg.read ? "font-normal" : "font-semibold"}
+                  >
+                    {msg.subject || t("page.webmail.no_subject")}
+                  </strong>
                   <span className="block text-xs text-muted-foreground">
-                    {msg.account?.email || mailbox} ·{" "}
                     {msg.from.map((a) => a.name || a.email).join(", ")}
                   </span>
-                </>
-              );
-              return (
-                <li key={mailKey(msg)}>
-                  {msg.account ? (
-                    <button
-                      className="w-full py-2 text-left"
-                      onClick={() => {
-                        operation.reset();
-                        attachment.reset();
-                        setSelected(msg);
-                      }}
-                    >
-                      {text}
-                    </button>
-                  ) : (
-                    <Link
-                      className="block py-2"
-                      to={`/workspace/mail/read?folder=${encodeURIComponent(msg.folder)}&uid=${encodeURIComponent(msg.id)}${msg.uidValidity ? "&uid_validity=" + msg.uidValidity : ""}`}
-                    >
-                      {text}
-                    </Link>
-                  )}
-                </li>
-              );
-            })}
+                </button>
+              </li>
+            ))}
           </ul>
           {page.hasNextPage && (
             <Button

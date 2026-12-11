@@ -6,8 +6,11 @@ import {
   fireEvent,
   waitFor,
 } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { WebmailNavigationRail } from "./webmail-navigation-rail";
 import { MAILBOX_DRAG_TYPE } from "./webmail-message-list";
+import { sourceFolderKey, type SourceAccount } from "../mail-sources";
+import * as mailboxApi from "@/features/webmail/mailbox-api";
 import type { MailboxFolder } from "@/features/webmail/mailbox-api";
 
 const folders: MailboxFolder[] = [
@@ -197,5 +200,126 @@ describe("webmail navigation rail (P1-2 / P1-7)", () => {
     ).toBe("webmail_next.compose");
     expect(screen.getByTestId("nav-folder-inbox")).toBeTruthy();
     expect(screen.getByTestId("nav-folder-Projects")).toBeTruthy();
+  });
+
+  it("hides account switcher completely when no external accounts are bound", () => {
+    render(
+      <WebmailNavigationRail
+        {...baseProps}
+        mailboxAddress="me@example.test"
+        sourceAccounts={[]}
+      />,
+    );
+    expect(screen.queryByTestId("account-switcher")).toBeNull();
+    expect(screen.queryByText("workspace.mail_sources.unified")).toBeNull();
+  });
+
+  it("renders compact account switcher without unified inbox and switches folders per account", async () => {
+    const extAccount: SourceAccount = {
+      source: { plugin_id: "sample-plugin", id: "mail", name: "Sample" },
+      id: "ext-1",
+      email: "work@other.test",
+      displayName: "Work",
+      unreadCount: 5,
+    };
+    const onSelectFolder = vi.fn();
+    const onOpenAccountSettings = vi.fn();
+    const requestSpy = vi
+      .spyOn(mailboxApi, "mailboxRequest")
+      .mockResolvedValue({
+        folders: [
+          { id: "INBOX", name: "INBOX", unseen: 5 },
+          { id: "Sent", name: "Sent" },
+          { id: "Receipts", name: "Receipts" },
+        ],
+      });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <WebmailNavigationRail
+          {...baseProps}
+          inboxUnread={2}
+          mailboxAddress="me@example.test"
+          sourceAccounts={[extAccount]}
+          onSelectFolder={onSelectFolder}
+          onOpenAccountSettings={onOpenAccountSettings}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByTestId("account-switcher")).toBeTruthy();
+    expect(screen.queryByText("workspace.mail_sources.unified")).toBeNull();
+    expect(screen.getByTestId("account-primary-unread").textContent).toBe("2");
+    expect(screen.getByTestId("account-unread-ext-1").textContent).toBe("5");
+    expect(screen.getByTestId("nav-folder-inbox")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("account-switcher-settings"));
+    expect(onOpenAccountSettings).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId("account-switcher-ext-1"));
+    const extInboxKey = sourceFolderKey(extAccount, "INBOX");
+    expect(onSelectFolder).toHaveBeenCalledWith(extInboxKey);
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <WebmailNavigationRail
+          {...baseProps}
+          activeFolder={extInboxKey}
+          inboxUnread={2}
+          mailboxAddress="me@example.test"
+          sourceAccounts={[extAccount]}
+          onSelectFolder={onSelectFolder}
+          onOpenAccountSettings={onOpenAccountSettings}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("source-account-folder-list")).toBeTruthy(),
+    );
+    expect(screen.queryByTestId("nav-folder-inbox")).toBeNull();
+    expect(screen.getByTestId("source-folder-INBOX")).toBeTruthy();
+    expect(screen.getByTestId("source-folder-Receipts")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("source-folder-Receipts"));
+    expect(onSelectFolder).toHaveBeenCalledWith(
+      sourceFolderKey(extAccount, "Receipts"),
+    );
+
+    fireEvent.click(screen.getByTestId("account-switcher-primary"));
+    expect(onSelectFolder).toHaveBeenCalledWith("INBOX");
+
+    requestSpy.mockRestore();
+  });
+
+  it("collapses overflow accounts beyond 4 with an expand/collapse toggle", () => {
+    const accounts: SourceAccount[] = [1, 2, 3, 4, 5].map((n) => ({
+      source: { plugin_id: "sample-plugin", id: "mail", name: "Sample" },
+      id: `ext-${n}`,
+      email: `ext${n}@other.test`,
+    }));
+    render(
+      <WebmailNavigationRail
+        {...baseProps}
+        mailboxAddress="me@example.test"
+        sourceAccounts={accounts}
+      />,
+    );
+    // Primary + first 3 external = 4 visible initially.
+    expect(screen.getByTestId("account-switcher-primary")).toBeTruthy();
+    expect(screen.getByTestId("account-switcher-ext-1")).toBeTruthy();
+    expect(screen.getByTestId("account-switcher-ext-3")).toBeTruthy();
+    expect(screen.queryByTestId("account-switcher-ext-4")).toBeNull();
+
+    const toggle = screen.getByTestId("account-switcher-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("account-switcher-ext-4")).toBeTruthy();
+    expect(screen.getByTestId("account-switcher-ext-5")).toBeTruthy();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
   });
 });

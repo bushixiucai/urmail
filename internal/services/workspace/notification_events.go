@@ -112,6 +112,7 @@ func (s Notifications) ConsumeEvent(ctx context.Context, ev outbox.Event) error 
 			return nil
 		}
 		n.SourceApp, n.TypeID = "core:mail", "mail.received"
+		n.SuppressInApp = true
 		folder := webmail.EncodeFolderName(m.Folder)
 		n.EventKey = fmt.Sprintf("%s/%d/%d", folder, m.UIDValidity, m.UID)
 		n.Link = "/workspace/mail/read?" + url.Values{"folder": {folder}, "uid": {fmt.Sprint(m.UID)}, "uid_validity": {fmt.Sprint(m.UIDValidity)}}.Encode()

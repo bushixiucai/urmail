@@ -1,5 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { mergeMailFeeds, type Feed, type SourceMessage } from "./mail-sources";
+import {
+  getAccountColorClass,
+  mergeMailFeeds,
+  parseSourceFolder,
+  sourceFolderKey,
+  type Feed,
+  type SourceAccount,
+  type SourceMessage,
+} from "./mail-sources";
 
 describe("source mailbox pagination", () => {
   it("retains the independent continuations and rows tied at a page boundary", async () => {
@@ -55,5 +63,36 @@ describe("source mailbox pagination", () => {
         (feed) => feed.buffer.length === 0 && feed.cursor === undefined,
       ),
     ).toBe(true);
+  });
+
+  it("parses single-account source folder keys and rejects legacy unified keys", () => {
+    const account: SourceAccount = {
+      source: { plugin_id: "sample", id: "mail", name: "Sample" },
+      id: "acc-1",
+      email: "ext@example.test",
+    };
+    const key = sourceFolderKey(account, "Sent Items");
+    expect(parseSourceFolder(key, [account])).toEqual({
+      account,
+      folder: "Sent Items",
+    });
+    expect(parseSourceFolder("source:inbox", [account])).toBeNull();
+    expect(parseSourceFolder("INBOX", [account])).toBeNull();
+  });
+
+  it("assigns deterministic distinct semantic color classes per account", () => {
+    const accounts: SourceAccount[] = [1, 2, 3, 4].map((n) => ({
+      source: { plugin_id: "sample", id: "mail", name: "Sample" },
+      id: `acc-${n}`,
+      email: `acc${n}@example.test`,
+    }));
+    const primary = getAccountColorClass(null, accounts);
+    const externals = accounts.map((a) => getAccountColorClass(a, accounts));
+    expect(primary).toBe("um-label-dot-3");
+    expect(new Set([primary, ...externals]).size).toBe(1 + accounts.length);
+    // Deterministic across repeated calls.
+    expect(accounts.map((a) => getAccountColorClass(a, accounts))).toEqual(
+      externals,
+    );
   });
 });

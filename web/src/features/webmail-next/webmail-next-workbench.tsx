@@ -1,5 +1,5 @@
 import { useWorkspaceTheme } from "@/features/workspace/workspace-theme-context";
-import { allSourcesInbox, loadSourceAccounts } from "./mail-sources";
+import { loadSourceAccounts } from "./mail-sources";
 import { MailSourceView } from "./components/mail-source-view";
 import {
   lazy,
@@ -768,10 +768,16 @@ function WebmailNextWorkbenchDefault({
     [folderData?.folders],
   );
   const sourceView =
-    (activeFolder === allSourcesInbox || activeFolder.startsWith("source:")) &&
+    activeFolder !== "source:inbox" &&
+    activeFolder.startsWith("source:") &&
     !folders.some((folder) => folder.name_enc === activeFolder);
   const inboxFolder = resolveSpecialFolder(folders, "\\Inbox", "INBOX");
   const inboxEnc = inboxFolder?.name_enc ?? "INBOX";
+  useEffect(() => {
+    if (activeFolder === "source:inbox") {
+      setActiveFolder(inboxEnc);
+    }
+  }, [activeFolder, inboxEnc, setActiveFolder]);
   const isScheduledView = activeFolder === SCHEDULED_VIEW;
   const isSnoozedView = activeFolder === SNOOZED_VIEW;
   const composeInsertTextRef = useRef<((text: string) => void) | null>(null);
@@ -3083,8 +3089,10 @@ function WebmailNextWorkbenchDefault({
         handleReplyAll(messageDetail);
       else if (action === "forward" && messageDetail)
         handleForward(messageDetail);
-      else if (action === "compose") openCompose([], "");
-      else if (action === "focus-search") focusSearch();
+      else if (action === "compose") {
+        if (sourceView) sourceComposeRef.current?.();
+        else openCompose([], "");
+      } else if (action === "focus-search") focusSearch();
       else if (action === "help") setIsHelpOpen(true);
       else if (action === "go-inbox") {
         setActiveFolder(inboxEnc);
@@ -3116,6 +3124,7 @@ function WebmailNextWorkbenchDefault({
       listValidity,
       messages,
       selectedUid,
+      sourceView,
     ],
   );
 
@@ -3713,6 +3722,13 @@ function WebmailNextWorkbenchDefault({
                     void labelsQuery.refetch();
                   }}
                   sourceAccounts={sourceAccounts}
+                  mailboxAddress={getMailboxAddress() || ""}
+                  mailboxScope={mailboxScope}
+                  onOpenAccountSettings={() =>
+                    embeddedInWorkspace
+                      ? navigate("/workspace/settings")
+                      : openSettingsTab("account")
+                  }
                 />
               </div>
 

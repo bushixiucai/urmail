@@ -2039,7 +2039,6 @@
   "workspace.apps.scopes.source_mail_send": "Send mail through linked external accounts",
   "workspace.mail_sources.from": "From",
   "workspace.mail_sources.accounts": "Accounts",
-  "workspace.mail_sources.unified": "Unified inbox",
   "workspace.mail_sources.subject": "Subject",
   "workspace.mail_sources.body": "Message",
   "workspace.mail_sources.attachments": "Attachments",

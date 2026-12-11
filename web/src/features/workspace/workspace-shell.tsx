@@ -33,6 +33,7 @@ import {
   Building2,
   Calendar,
   CheckSquare,
+  ChevronsUpDown,
   FileText,
   Folder,
   Globe,
@@ -73,15 +74,9 @@ import { useOptionalThemeMode, type ThemeMode } from "@/app/theme-provider";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -586,6 +581,7 @@ function WorkspaceShellDefault() {
     t("workspace.context.brand_default");
   const logoUrl = safeBrandURL(effectiveBrand?.logo_url);
   const userEmail = auth?.user?.email || getMailboxAddress() || "";
+  const userDisplayName = auth?.user?.display_name?.trim() || "";
   const mailboxScope = userEmail.toLowerCase();
   const queriesEnabled = Boolean(hasMailboxSession() || auth?.isAuthenticated);
 
@@ -1186,46 +1182,6 @@ function WorkspaceShellDefault() {
                 isExpanded ? "items-stretch" : "items-center px-0.5",
               ].join(" ")}
             >
-              {isExpanded ? (
-                <Link
-                  to="/workspace/settings"
-                  data-testid="workspace-nav-settings"
-                  aria-label={t("workspace.nav.settings")}
-                  className={[
-                    "flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors",
-                    isSettingsActive
-                      ? "bg-accent text-accent-foreground shadow-sm"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                  ].join(" ")}
-                >
-                  <Settings className="h-4 w-4 shrink-0" />
-                  <span className="truncate">
-                    {t("workspace.nav.settings")}
-                  </span>
-                </Link>
-              ) : (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Link
-                      to="/workspace/settings"
-                      data-testid="workspace-nav-settings"
-                      aria-label={t("workspace.nav.settings")}
-                      className={[
-                        "flex h-9 w-9 items-center justify-center rounded-md transition-colors",
-                        isSettingsActive
-                          ? "bg-accent text-accent-foreground shadow-sm"
-                          : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                      ].join(" ")}
-                    >
-                      <Settings className="h-4 w-4 shrink-0" />
-                    </Link>
-                  </TooltipTrigger>
-                  <TooltipContent side="right">
-                    {t("workspace.nav.settings")}
-                  </TooltipContent>
-                </Tooltip>
-              )}
-
               {isAdmin &&
                 (isExpanded ? (
                   <Link
@@ -1235,9 +1191,9 @@ function WorkspaceShellDefault() {
                     aria-label={t("workspace.nav.console")}
                     onMouseEnter={prefetchConsoleShell}
                     onFocus={prefetchConsoleShell}
-                    className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
                   >
-                    <Building2 className="h-4 w-4 shrink-0" />
+                    <Building2 className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">
                       {t("workspace.nav.console")}
                     </span>
@@ -1252,7 +1208,7 @@ function WorkspaceShellDefault() {
                         aria-label={t("workspace.nav.console")}
                         onMouseEnter={prefetchConsoleShell}
                         onFocus={prefetchConsoleShell}
-                        className="flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                        className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
                       >
                         <Building2 className="h-4 w-4 shrink-0" />
                       </Link>
@@ -1263,129 +1219,216 @@ function WorkspaceShellDefault() {
                   </Tooltip>
                 ))}
 
-              <div className={isExpanded ? "pt-1" : "flex justify-center pt-1"}>
-                <QuickThemeLocaleControls
-                  layout={isExpanded ? "vertical" : "compact"}
-                  colorModeLocked={colorModeLocked}
-                  onThemeModeChange={applyAndPersistThemeMode}
-                />
-              </div>
-
-              <div className={isExpanded ? "mt-1" : "mt-1 flex justify-center"}>
+              <div className={isExpanded ? "w-full" : "flex justify-center"}>
                 <DropdownMenu
                   open={userMenuOpen}
                   onOpenChange={setUserMenuOpen}
                 >
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      data-testid="workspace-user-menu-btn"
-                      aria-label={userEmail || t("workspace.nav.account_menu")}
-                      title={userEmail || t("workspace.nav.account_menu")}
-                      className={
-                        isExpanded
-                          ? "flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-muted transition-colors"
-                          : "flex h-9 w-9 items-center justify-center rounded-full bg-primary/15 text-primary text-xs font-semibold hover:bg-primary/25 transition-colors"
-                      }
-                    >
-                      <span
-                        className={
-                          isExpanded
-                            ? "flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary text-xs font-semibold"
-                            : ""
+                  {isExpanded ? (
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        data-testid="workspace-user-menu-btn"
+                        aria-label={
+                          userEmail || t("workspace.nav.account_menu")
                         }
+                        title={userEmail || t("workspace.nav.account_menu")}
+                        className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-muted transition-colors"
                       >
-                        {userInitials(userEmail, auth?.user?.display_name)}
-                      </span>
-                      {isExpanded && (
-                        <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-                          {auth?.user?.display_name ||
-                            userEmail ||
-                            t("workspace.nav.account_menu")}
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary text-xs font-semibold">
+                          {userInitials(userEmail, userDisplayName)}
                         </span>
-                      )}
-                    </button>
-                  </DropdownMenuTrigger>
+                        <span className="min-w-0 flex-1 flex flex-col">
+                          <span className="truncate text-xs font-medium leading-tight text-foreground">
+                            {userDisplayName ||
+                              userEmail ||
+                              t("workspace.nav.account_menu")}
+                          </span>
+                          {userDisplayName &&
+                            userEmail &&
+                            userDisplayName !== userEmail && (
+                              <span
+                                data-testid="workspace-user-subtitle"
+                                className="truncate text-[11px] leading-tight text-muted-foreground"
+                              >
+                                {userEmail}
+                              </span>
+                            )}
+                        </span>
+                        <ChevronsUpDown
+                          className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </DropdownMenuTrigger>
+                  ) : (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            data-testid="workspace-user-menu-btn"
+                            aria-label={
+                              userEmail || t("workspace.nav.account_menu")
+                            }
+                            title={userEmail || t("workspace.nav.account_menu")}
+                            className="flex h-9 w-9 items-center justify-center rounded-full bg-primary/15 text-primary text-xs font-semibold hover:bg-primary/25 transition-colors"
+                          >
+                            {userInitials(userEmail, userDisplayName)}
+                          </button>
+                        </DropdownMenuTrigger>
+                      </TooltipTrigger>
+                      <TooltipContent side="right">
+                        {userDisplayName ||
+                          userEmail ||
+                          t("workspace.nav.account_menu")}
+                      </TooltipContent>
+                    </Tooltip>
+                  )}
                   <DropdownMenuContent
                     side="right"
                     align="end"
                     sideOffset={8}
                     data-testid="workspace-user-menu"
-                    className="w-56"
+                    className="w-60"
                   >
-                    {userEmail && (
+                    {(userDisplayName || userEmail) && (
                       <>
                         <DropdownMenuLabel className="font-normal">
-                          <div
-                            data-testid="workspace-user-email"
-                            className="text-xs font-medium text-foreground truncate"
-                          >
-                            {userEmail}
-                          </div>
+                          {userDisplayName && (
+                            <div
+                              data-testid="workspace-user-name"
+                              className="text-xs font-semibold text-foreground truncate"
+                            >
+                              {userDisplayName}
+                            </div>
+                          )}
+                          {userEmail && (
+                            <div
+                              data-testid="workspace-user-email"
+                              className="text-[11px] text-muted-foreground truncate"
+                            >
+                              {userEmail}
+                            </div>
+                          )}
                         </DropdownMenuLabel>
                         <DropdownMenuSeparator />
                       </>
                     )}
-                    <DropdownMenuGroup>
-                      <DropdownMenuSub>
-                        <DropdownMenuSubTrigger>
-                          <Globe className="h-3.5 w-3.5 text-muted-foreground" />
-                          <span className="flex-1">
-                            {t("appearance.language")}
-                          </span>
-                          <span className="text-[11px] text-muted-foreground">
-                            {locale === "en" ? "EN" : "中文"}
-                          </span>
-                        </DropdownMenuSubTrigger>
-                        <DropdownMenuSubContent>
-                          <DropdownMenuRadioGroup
-                            value={locale}
-                            onValueChange={(value) => setLocale(value)}
-                          >
-                            <DropdownMenuRadioItem value="zh-CN">
-                              简体中文
-                            </DropdownMenuRadioItem>
-                            <DropdownMenuRadioItem value="en">
-                              English
-                            </DropdownMenuRadioItem>
-                          </DropdownMenuRadioGroup>
-                        </DropdownMenuSubContent>
-                      </DropdownMenuSub>
-
-                      <DropdownMenuSub>
-                        <DropdownMenuSubTrigger disabled={colorModeLocked}>
-                          <ThemeModeIcon className="h-3.5 w-3.5 text-muted-foreground" />
-                          <span className="flex-1">
-                            {t("appearance.theme")}
-                          </span>
-                          <span className="text-[11px] text-muted-foreground">
-                            {themeMode === "system"
-                              ? t("appearance.system")
-                              : themeMode === "dark"
-                                ? t("appearance.dark")
-                                : t("appearance.light")}
-                          </span>
-                        </DropdownMenuSubTrigger>
-                        <DropdownMenuSubContent>
-                          <DropdownMenuRadioGroup
-                            value={themeMode}
-                            onValueChange={(value) =>
-                              applyAndPersistThemeMode(value as ThemeMode)
-                            }
-                          >
-                            <DropdownMenuRadioItem value="light">
-                              {t("appearance.light")}
-                            </DropdownMenuRadioItem>
-                            <DropdownMenuRadioItem value="dark">
-                              {t("appearance.dark")}
-                            </DropdownMenuRadioItem>
-                            <DropdownMenuRadioItem value="system">
-                              {t("appearance.system")}
-                            </DropdownMenuRadioItem>
-                          </DropdownMenuRadioGroup>
-                        </DropdownMenuSubContent>
-                      </DropdownMenuSub>
-                    </DropdownMenuGroup>
+                    <DropdownMenuItem asChild>
+                      <Link
+                        to="/workspace/settings"
+                        data-testid="workspace-nav-settings"
+                        className="flex w-full items-center gap-2 text-xs"
+                      >
+                        <Settings className="h-3.5 w-3.5 text-muted-foreground" />
+                        <span>{t("workspace.nav.settings")}</span>
+                      </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <div
+                      data-testid="workspace-user-theme-selector"
+                      className="px-2 py-1.5"
+                    >
+                      <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                        <ThemeModeIcon
+                          className="h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
+                        <span>{t("appearance.theme")}</span>
+                      </div>
+                      <div
+                        role="radiogroup"
+                        aria-label={t("appearance.theme")}
+                        className="grid grid-cols-3 gap-1 rounded-md bg-muted/60 p-0.5"
+                      >
+                        {(
+                          [
+                            {
+                              value: "light",
+                              Icon: Sun,
+                              label: t("appearance.light"),
+                            },
+                            {
+                              value: "dark",
+                              Icon: Moon,
+                              label: t("appearance.dark"),
+                            },
+                            {
+                              value: "system",
+                              Icon: Monitor,
+                              label: t("appearance.system"),
+                            },
+                          ] as const
+                        ).map(({ value, Icon, label }) => {
+                          const active = themeMode === value;
+                          return (
+                            <button
+                              key={value}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              data-testid={`workspace-theme-option-${value}`}
+                              disabled={colorModeLocked}
+                              onClick={() => applyAndPersistThemeMode(value)}
+                              className={[
+                                "flex items-center justify-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-40",
+                                active
+                                  ? "bg-background text-foreground shadow-2xs"
+                                  : "text-muted-foreground hover:text-foreground",
+                              ].join(" ")}
+                            >
+                              <Icon
+                                className="h-3 w-3 shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span className="truncate">{label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div
+                      data-testid="workspace-user-locale-selector"
+                      className="px-2 py-1.5"
+                    >
+                      <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                        <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{t("appearance.language")}</span>
+                      </div>
+                      <div
+                        role="radiogroup"
+                        aria-label={t("appearance.language")}
+                        className="grid grid-cols-2 gap-1 rounded-md bg-muted/60 p-0.5"
+                      >
+                        {(
+                          [
+                            { value: "zh-CN", label: "中文" },
+                            { value: "en", label: "English" },
+                          ] as const
+                        ).map(({ value, label }) => {
+                          const active = locale === value;
+                          return (
+                            <button
+                              key={value}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              data-testid={`workspace-locale-option-${value}`}
+                              onClick={() => setLocale(value)}
+                              className={[
+                                "flex items-center justify-center rounded px-2 py-1 text-[11px] font-medium transition-colors",
+                                active
+                                  ? "bg-background text-foreground shadow-2xs"
+                                  : "text-muted-foreground hover:text-foreground",
+                              ].join(" ")}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem asChild>
                       <Link

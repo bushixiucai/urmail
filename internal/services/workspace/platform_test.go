@@ -97,6 +97,27 @@ func TestWorkspaceMemberNotificationsPG(t *testing.T) {
 
 }
 
+func TestResolveChannelLabel(t *testing.T) {
+	cases := []struct {
+		pluginID     string
+		manifestName string
+		channelID    string
+		channelCount int
+		want         string
+	}{
+		{"chat-bot", "Chat Bot", "chat", 1, "Chat Bot"},
+		{"chat-bot", "Chat Bot", "alerts", 2, "Chat Bot · Alerts"},
+		{"chat-bot", "Chat", "chat", 2, "Chat"},
+		{"chat-bot", "", "direct-message", 1, "Direct Message"},
+		{"chat-bot", "", "", 1, "Chat Bot"},
+	}
+	for _, tc := range cases {
+		if got := resolveChannelLabel(tc.pluginID, tc.manifestName, tc.channelID, tc.channelCount); got != tc.want {
+			t.Fatalf("resolveChannelLabel(%q, %q, %q, %d) = %q, want %q", tc.pluginID, tc.manifestName, tc.channelID, tc.channelCount, got, tc.want)
+		}
+	}
+}
+
 func TestWorkspaceSearchPartialResults(t *testing.T) {
 	item := SearchItem{ID: "1", Type: "note", Title: "Example", Link: "/workspace/notes?note=1"}
 	sources := []SearchSource{
@@ -133,11 +154,30 @@ func exerciseNotificationQueue(t *testing.T, s Notifications) {
 		t.Fatalf("missing binding: %v", err)
 	}
 	_, err := s.Pool.Exec(ctx, `INSERT INTO integration.plugins(id,version,image_digest,manifest,approved_by_operator,enabled,status)
-	VALUES ('channel','1.0.0','test','{"schema_version":5,"providers":{"notification_channels":[{"id":"chat","label_key":"chat","binding_schema":{}}],"notification_sources":[{"type":"custom","label_key":"new","default_channels":["inapp"]}]}}',true,true,'running');
+	VALUES ('channel','1.0.0','test','{"schema_version":5,"name":"Chat Bridge","providers":{"notification_channels":[{"id":"chat","label_key":"chat","binding_schema":{}}],"notification_sources":[{"type":"custom","label_key":"new","default_channels":["inapp"]}]}}',true,true,'running');
 	INSERT INTO integration.mailbox_plugin_grants(tenant_id,mailbox_id,plugin_id,granted_scopes) VALUES(1,1,'channel',ARRAY['mail:read']);
 	INSERT INTO integration.plugin_account_links(tenant_id,mailbox_id,plugin_id,external_subject,delegated_scopes) VALUES(1,1,'channel','subject',ARRAY['mail:read'])`)
 	if err != nil {
 		t.Fatal(err)
+	}
+	prefs, err := s.Preferences(ctx, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawChannelLabel bool
+	for _, p := range prefs {
+		if p.SourceApp == "core:mail" || p.TypeID == "mail.received" {
+			t.Fatalf("core:mail should be excluded from preferences: %+v", p)
+		}
+		if p.Channel == ch {
+			if p.ChannelLabel != "Chat Bridge" {
+				t.Fatalf("channel label = %q, want %q", p.ChannelLabel, "Chat Bridge")
+			}
+			sawChannelLabel = true
+		}
+	}
+	if !sawChannelLabel {
+		t.Fatalf("expected bound external channel %q in preferences: %+v", ch, prefs)
 	}
 	custom := NewNotification{TypeID: "custom", TitleKey: "new", EventKey: "test"}
 	if _, err = s.CreateFromPlugin(ctx, "channel", 1, custom); err != nil {
@@ -257,6 +297,20 @@ func exerciseCoreNotificationEvents(t *testing.T, s Notifications) {
 	mail := outbox.Event{ID: 67, TenantID: 1, EventType: "workspace.notification.mail_received", Payload: json.RawMessage(`{"mailbox_id":2,"folder":"INBOX","uid":7,"uid_validity":10}`)}
 	if err = s.ConsumeEvent(ctx, mail); err != nil {
 		t.Fatal(err)
+	}
+	var mailInApp bool
+	err = s.Pool.QueryRow(ctx, `SELECT inapp FROM workspace.notifications WHERE mailbox_id=2 AND source_app='core:mail' AND type_id='mail.received'`).Scan(&mailInApp)
+	if err != nil || mailInApp {
+		t.Fatalf("mail.received should be stored with inapp=false: inapp=%v err=%v", mailInApp, err)
+	}
+	listed, err := s.List(ctx, 1, 2, 0, 20, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range listed {
+		if item.SourceApp == "core:mail" || item.TypeID == "mail.received" {
+			t.Fatalf("mail.received must not appear in in-app list: %+v", item)
+		}
 	}
 	var eventID int64
 	err = s.Pool.QueryRow(ctx, `WITH cal AS (INSERT INTO mailbox_calendars(tenant_id,mailbox_id,name)
