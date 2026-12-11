@@ -45,6 +45,14 @@ func TestSupportDiagnosticProductionJourneyPG(t *testing.T) {
 	if _, err = platform.Exec(ctx, "INSERT INTO user_tenant_roles(user_id,tenant_id,role) VALUES($1,$2,'owner')", user, tenant); err != nil {
 		t.Fatal(err)
 	}
+	// Accounts are mailbox-primary: the owner signs in through its own mailbox.
+	var domain int64
+	if err = platform.QueryRow(ctx, "INSERT INTO domains(tenant_id,fqdn,status,verified_at,verification_token,provisioning_state) VALUES($1,'example.test','active',now(),'fixture','ready') RETURNING id", tenant).Scan(&domain); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = platform.Exec(ctx, "INSERT INTO mailboxes(tenant_id,domain_id,user_id,local_part,address,password_hash,quota_bytes,status) VALUES($1,$2,$3,'support-owner','support-owner@example.test',$4,128,'active')", tenant, domain, user, hash); err != nil {
+		t.Fatal(err)
+	}
 	messages, err := i18n.NewStore()
 	if err != nil {
 		t.Fatal(err)

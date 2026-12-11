@@ -23,7 +23,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
-	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/services/integration/approval"
 	"github.com/bushixiucai/urmail/internal/store"
@@ -732,7 +731,11 @@ func (h *AuthHandler) StepUp(c *gin.Context) {
 			authError(c, http.StatusBadRequest, "PASSWORD_REQUIRED")
 			return
 		}
-		if !panelpassword.Verify(req.Password, user.PasswordHash) {
+		stepUpMatches, stepUpAvailable, _ := h.verifyAdminPassword(c, user.ID, user.Email, user.PasswordHash, req.Password)
+		if !stepUpAvailable {
+			return
+		}
+		if !stepUpMatches {
 			reservation.RecordFailure()
 			authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
 			return

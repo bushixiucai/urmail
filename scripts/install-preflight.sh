@@ -76,11 +76,21 @@ def validate_email(raw: str) -> None:
     if local.startswith(".") or local.endswith(".") or ".." in local or not LOCAL_RE.match(local):
         raise ValueError(f"ADMIN_EMAIL '{raw}' has invalid email local-part '{local}'")
     validate_fqdn(dom, "ADMIN_EMAIL domain")
+    return dom
+
+def same_domain(a: str, b: str) -> bool:
+    return a.strip().rstrip(".").lower() == b.strip().rstrip(".").lower()
 
 try:
     validate_fqdn(os.environ["PREFLIGHT_DOMAIN"], "DOMAIN")
     validate_fqdn(os.environ["PREFLIGHT_PRIMARY_DOMAIN"], "PRIMARY_DOMAIN")
-    validate_email(os.environ["PREFLIGHT_ADMIN_EMAIL"])
+    email_domain = validate_email(os.environ["PREFLIGHT_ADMIN_EMAIL"])
+    # Administrators sign in with their mailbox, so the address must live on the primary domain.
+    if not same_domain(email_domain, os.environ["PREFLIGHT_PRIMARY_DOMAIN"]):
+        raise ValueError(
+            f"ADMIN_EMAIL '{os.environ['PREFLIGHT_ADMIN_EMAIL']}' must be an address on the primary domain "
+            f"'{os.environ['PREFLIGHT_PRIMARY_DOMAIN']}' (the administrator is the mailbox account)"
+        )
 except ValueError as exc:
     print(exc, file=sys.stderr)
     sys.exit(1)

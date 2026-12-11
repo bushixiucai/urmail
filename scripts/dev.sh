@@ -48,6 +48,18 @@ if [ -z "${URMAIL_PRINCIPAL_SECRET:-}" ]; then
 fi
 go run ./cmd/urmailctl bootstrap --database-url "$URMAIL_DATABASE_URL"
 go run ./cmd/urmailctl migrate up
+# Accounts are mailbox-primary: `init` creates the domain, the admin mailbox and
+# the linked console administrator in one step. A repeated start finds the
+# instance already initialised, which is not an error; `setup` then only
+# re-asserts the administrator for the existing mailbox.
+if init_out="$(URMAIL_INIT_PASSWORD="$(cat "$STATE/admin-password")" go run ./cmd/urmailctl init --domain example.test --email admin@example.test 2>&1)"; then
+  printf '%s\n' "$init_out" | grep -v -i password || true
+else
+  case "$init_out" in
+    *"already"*) ;;
+    *) printf '%s\n' "$init_out" >&2; exit 1 ;;
+  esac
+fi
 URMAIL_SETUP_PASSWORD="$(cat "$STATE/admin-password")" go run ./cmd/urmailctl setup --email admin@example.test
 # Browser-e2e fixture mode (opt-in; the CI browser job sets this): enable the
 # native webmail face and seed the brand174 fixtures the browser specs

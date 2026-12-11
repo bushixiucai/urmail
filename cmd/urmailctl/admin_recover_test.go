@@ -35,6 +35,9 @@ type stubAdminOps struct {
 	bindUser    string
 	bindMailbox string
 	bindCalls   int
+
+	resetEmail    string
+	resetPassword string
 }
 
 func (s *stubAdminOps) Recover(_ context.Context, email string, resetMFA, grantSuperAdmin bool) error {
@@ -49,6 +52,12 @@ func (s *stubAdminOps) BindMailbox(_ context.Context, userEmail, mailboxEmail st
 	s.bindCalls++
 	s.bindUser = userEmail
 	s.bindMailbox = mailboxEmail
+	return nil
+}
+
+func (s *stubAdminOps) ResetPassword(_ context.Context, email, password string) error {
+	s.resetEmail = email
+	s.resetPassword = password
 	return nil
 }
 
@@ -115,6 +124,27 @@ func TestInitAndAdminCLICommands(t *testing.T) {
 		}
 		if ops.bindCalls != 1 || ops.bindUser != "legacy@example.com" || ops.bindMailbox != "admin@example.com" {
 			t.Fatalf("unexpected bind args: %+v", ops)
+		}
+	})
+
+	t.Run("urmailctl admin reset-password validates and invokes ResetPassword", func(t *testing.T) {
+		ops := &stubAdminOps{}
+		var out bytes.Buffer
+		if err := runAdminWith(t.Context(), []string{"reset-password", "--email", "admin@example.com", "--password", "short"}, &out, ops); err == nil {
+			t.Fatal("expected a too-short password to be rejected")
+		}
+		if err := runAdminWith(t.Context(), []string{"reset-password", "--email", "admin@example.com"}, &out, ops); err == nil {
+			t.Fatal("expected a missing password to be rejected")
+		}
+		err := runAdminWith(t.Context(), []string{"reset-password", "--email", "Admin@Example.com", "--password", "a-long-enough-new-password-1"}, &out, ops)
+		if err != nil {
+			t.Fatalf("runAdminWith reset-password: %v", err)
+		}
+		if ops.resetEmail != "admin@example.com" || ops.resetPassword != "a-long-enough-new-password-1" {
+			t.Fatalf("unexpected reset args: %+v", ops)
+		}
+		if strings.Contains(out.String(), "a-long-enough-new-password-1") {
+			t.Fatal("the new password must never be echoed")
 		}
 	})
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
+	"github.com/bushixiucai/urmail/internal/domain/passwordwork"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
 	"github.com/bushixiucai/urmail/internal/store"
 )
@@ -35,6 +36,7 @@ type initOps interface {
 type adminOps interface {
 	Recover(ctx context.Context, email string, resetMFA, grantSuperAdmin bool) error
 	BindMailbox(ctx context.Context, userEmail, mailboxEmail string) error
+	ResetPassword(ctx context.Context, email, password string) error
 }
 
 func runInit(ctx context.Context, args []string) error {
@@ -103,7 +105,7 @@ func runAdmin(ctx context.Context, args []string) error {
 
 func runAdminWith(ctx context.Context, args []string, out io.Writer, ops adminOps) error {
 	if len(args) == 0 {
-		return errors.New("usage: urmailctl admin recover|bind-mailbox [OPTIONS]")
+		return errors.New("usage: urmailctl admin recover|bind-mailbox|reset-password [OPTIONS]")
 	}
 	sub := args[0]
 	rest := args[1:]
@@ -174,8 +176,33 @@ func runAdminWith(ctx context.Context, args []string, out io.Writer, ops adminOp
 		_, _ = fmt.Fprintf(out, "admin bind-mailbox complete: user=%s mailbox=%s\n", normUser, normMailbox)
 		return nil
 
+	case "reset-password":
+		fs := flag.NewFlagSet("admin reset-password", flag.ContinueOnError)
+		email := fs.String("email", "", "mailbox email address whose account password to reset")
+		password := fs.String("password", os.Getenv("URMAIL_ADMIN_PASSWORD"), "new password (or URMAIL_ADMIN_PASSWORD)")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		normEmail := strings.TrimSpace(strings.ToLower(*email))
+		if normEmail == "" || *password == "" {
+			return errors.New("admin reset-password requires --email <mailbox> and --password (or URMAIL_ADMIN_PASSWORD)")
+		}
+		if err := passwordwork.ValidateNew(*password); err != nil {
+			return fmt.Errorf("new password rejected: %w", err)
+		}
+		cleanup, err := ensureOps()
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		if err := ops.ResetPassword(ctx, normEmail, *password); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(out, "admin reset-password complete: mailbox=%s (mailbox and console credentials now share one password; sessions revoked)\n", normEmail)
+		return nil
+
 	default:
-		return fmt.Errorf("unknown admin subcommand %q (expected recover or bind-mailbox)", sub)
+		return fmt.Errorf("unknown admin subcommand %q (expected recover, bind-mailbox or reset-password)", sub)
 	}
 }
 
@@ -381,5 +408,108 @@ func (o *pgAdminOps) BindMailbox(ctx context.Context, userEmail, mailboxEmail st
 		return fmt.Errorf("write audit log: %w", err)
 	}
 
+	return tx.Commit(ctx)
+}
+
+// ResetPassword sets the one account password: the mailbox credential and the
+// derived console credential of the administrator bound to it, and revokes every
+// session of both.
+func (o *pgAdminOps) ResetPassword(ctx context.Context, email, password string) error {
+	ctx = isolation.WithScope(ctx, isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	mailboxHash, err := domainMail.HashPasswordContext(ctx, password)
+	if err != nil {
+		return fmt.Errorf("hash mailbox password: %w", err)
+	}
+	panelHash, err := panelpassword.HashContext(ctx, password)
+	if err != nil {
+		return fmt.Errorf("hash console password: %w", err)
+	}
+	tx, err := o.pool.PlatformTx(ctx)
+	if err != nil {
+		return fmt.Errorf("begin reset-password tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var mailboxID, tenantID int64
+	err = tx.QueryRow(ctx,
+		`SELECT id, tenant_id FROM public.mailboxes WHERE lower(address) = lower($1) AND status = 'active' LIMIT 1`,
+		email,
+	).Scan(&mailboxID, &tenantID)
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("active mailbox %q not found: accounts are mailbox-primary", email)
+	}
+	if err != nil {
+		return fmt.Errorf("lookup mailbox: %w", err)
+	}
+	if _, err = tx.Exec(ctx,
+		`UPDATE public.mailboxes SET password_hash = $2, credential_version = credential_version + 1, updated_at = now() WHERE id = $1`,
+		mailboxID, mailboxHash); err != nil {
+		return fmt.Errorf("set mailbox password: %w", err)
+	}
+	if _, err = tx.Exec(ctx,
+		`UPDATE public.mailbox_sessions SET revoked_at = COALESCE(revoked_at, now()) WHERE mailbox_id = $1 AND revoked_at IS NULL`,
+		mailboxID); err != nil {
+		return fmt.Errorf("revoke mailbox sessions: %w", err)
+	}
+	// Administrators bound to the mailbox, or email-shaped administrators with the same address.
+	rows, err := tx.Query(ctx,
+		`SELECT u.id FROM public.users u
+		 WHERE EXISTS (SELECT 1 FROM identity.admin_profiles ap WHERE ap.user_id = u.id AND ap.mailbox_id = $1)
+		    OR lower(u.email) = lower($2)`,
+		mailboxID, email)
+	if err != nil {
+		return fmt.Errorf("find administrators: %w", err)
+	}
+	var userIDs []int64
+	for rows.Next() {
+		var id int64
+		if scanErr := rows.Scan(&id); scanErr != nil {
+			rows.Close()
+			return fmt.Errorf("scan administrator: %w", scanErr)
+		}
+		userIDs = append(userIDs, id)
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return fmt.Errorf("find administrators: %w", err)
+	}
+	for _, uid := range userIDs {
+		if _, err = tx.Exec(ctx,
+			`UPDATE public.users SET password_hash = $2, password_changed_at = now(), status = 'active' WHERE id = $1`,
+			uid, panelHash); err != nil {
+			return fmt.Errorf("set console password: %w", err)
+		}
+		if _, err = tx.Exec(ctx, `DELETE FROM public.sessions WHERE user_id = $1`, uid); err != nil {
+			return fmt.Errorf("revoke console sessions: %w", err)
+		}
+		if _, err = tx.Exec(ctx,
+			`UPDATE identity.admin_profiles SET mailbox_id = $2, updated_at = now() WHERE user_id = $1 AND mailbox_id IS NULL`,
+			uid, mailboxID); err != nil {
+			return fmt.Errorf("bind administrator to mailbox: %w", err)
+		}
+		if _, err = tx.Exec(ctx,
+			`UPDATE public.mailboxes SET user_id = $2 WHERE id = $1 AND (user_id IS NULL OR user_id = 0)`,
+			mailboxID, uid); err != nil {
+			return fmt.Errorf("link mailbox to administrator: %w", err)
+		}
+	}
+
+	detail, _ := json.Marshal(map[string]any{
+		"actor_type":    "local_operator",
+		"effective_uid": os.Geteuid(),
+		"mailbox":       email,
+		"mailbox_id":    mailboxID,
+		"admin_users":   userIDs,
+	})
+	q := db.Queries(tx)
+	if _, err = q.CreateAuditLog(ctx, store.CreateAuditLogParams{
+		TenantID:   pgtype.Int8{Int64: tenantID, Valid: true},
+		Action:     "admin.cli_reset_password",
+		TargetType: pgtype.Text{String: "mailbox", Valid: true},
+		TargetID:   pgtype.Text{String: strconv.FormatInt(mailboxID, 10), Valid: true},
+		Detail:     detail,
+	}); err != nil {
+		return fmt.Errorf("write audit log: %w", err)
+	}
 	return tx.Commit(ctx)
 }

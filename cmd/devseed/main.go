@@ -191,6 +191,10 @@ func seedFixtures(ctx context.Context, db *sql.DB, isPG bool) error {
 	if err != nil {
 		return fmt.Errorf("panel hash: %w", err)
 	}
+	adminMailboxHash, err := domainMail.HashPassword("b174-synthetic-password")
+	if err != nil {
+		return fmt.Errorf("hash admin mailbox password: %w", err)
+	}
 	mailboxHash, err := domainMail.HashPassword("slice1-mailbox-password")
 	if err != nil {
 		return fmt.Errorf("mailbox hash: %w", err)
@@ -314,6 +318,18 @@ func seedFixtures(ctx context.Context, db *sql.DB, isPG bool) error {
 			name:   "mailbox 30 alice",
 			check:  "SELECT count(*) FROM mailboxes WHERE id=30",
 			insert: fmt.Sprintf(`INSERT INTO mailboxes(id,tenant_id,domain_id,local_part,address,password_hash,quota_bytes,bytes_used,status,send_enabled) VALUES(30,50,45,'alice','alice@brand174.test','%s',8192,0,'active',%s)`, mailboxHash, boolTrue),
+		},
+		{
+			// Accounts are mailbox-primary: the test administrator signs in with its
+			// mailbox, whose password is the same one the console copy carries.
+			name:   "mailbox 31 test administrator",
+			check:  "SELECT count(*) FROM mailboxes WHERE id=31",
+			insert: fmt.Sprintf(`INSERT INTO mailboxes(id,tenant_id,domain_id,user_id,local_part,address,password_hash,quota_bytes,bytes_used,status,send_enabled) VALUES(31,50,45,200,'admin','admin@brand174.test','%s',8192,0,'active',%s)`, adminMailboxHash, boolTrue),
+		},
+		{
+			name:   "test administrator mailbox link",
+			check:  "SELECT count(*) FROM identity.admin_profiles WHERE user_id=200 AND mailbox_id=31",
+			insert: "UPDATE identity.admin_profiles SET mailbox_id=31 WHERE user_id=200",
 		},
 	}
 

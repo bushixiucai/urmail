@@ -354,5 +354,21 @@ else
     fail "install.sh --dry-run should have aborted on IP literal domain (rc=$e2e_bad_rc): $e2e_bad_out"
 fi
 
+e2e_mismatch_rc=0
+e2e_mismatch_out=$(cd "$ROOT" && PATH="$E2E_BIN:$PATH" \
+    URMAIL_PUBLIC_IPV4="203.0.114.10" \
+    URMAIL_MEMINFO="$MEMINFO_FIXTURE" \
+    bash "$ROOT/install.sh" \
+    --data-root "$E2E_DIR/data" \
+    --domain "mail.example.test" \
+    --primary-domain "example.test" \
+    --admin-email "admin@other.example" \
+    --dry-run 2>&1) || e2e_mismatch_rc=$?
+if [ "$e2e_mismatch_rc" -ne 0 ] && printf '%s' "$e2e_mismatch_out" | grep -q "must be an address on the primary domain"; then
+    pass "install.sh --dry-run rejects an admin email outside the primary domain"
+else
+    fail "install.sh --dry-run should reject admin email outside primary domain (rc=$e2e_mismatch_rc): $e2e_mismatch_out"
+fi
+
 echo "Summary: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]

@@ -2,6 +2,28 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
+## [2.6.0] - 2026-12-11
+
+### 账号体系：以邮箱为主
+控制台管理员与其邮箱现在是**同一个账号**，邮箱密码就是账号密码。此前管理员（`users`，argon2）与邮箱（`mailboxes`，SHA512-CRYPT）各存一份互相独立的密码，先初始化后建域名邮箱的部署会出现两个密码并存、各入口校验结果不一致。
+
+- **唯一被校验的凭据是邮箱密码**：`/auth/unified-login`、旧 `/auth/login`、修改密码、敏感操作二次验证（密码兜底）全部校验绑定邮箱的密码；`users.password_hash` 退化为派生副本，在登录发现过期时用已验证的明文刷新，改密时同步写入。
+- **无邮箱账号不能登录**：旧 `/auth/login` 与统一登录回退路径不再允许仅有 `users` 记录的管理员登录；不能关联到任何活跃邮箱的管理员行一律拒绝（并在迁移中清理）。
+- **邮箱地址形式的管理员自动关联同名邮箱**：登录时找到同地址的活跃邮箱即绑定（`admin_profiles.mailbox_id` 与 `mailboxes.user_id`），以邮箱密码为准。
+- **邮箱侧改密同步到管理员**：邮箱自助改密、Roundcube 桥接改密、管理端重置邮箱密码都会刷新对应管理员的派生密码，并因凭据版本变化撤销旧控制台会话。
+- **控制台「修改密码」同时修改邮箱密码**，并撤销该邮箱的旧会话。
+- **创建管理员必须有托管邮箱**：邮箱所在域名不是活跃托管域名时返回 `ADMIN_MAILBOX_REQUIRED`，不再创建只能「假登录」的管理员；已有同名邮箱时直接绑定，所给密码成为邮箱密码。
+- **MFA 以邮箱为准**：绑定时邮箱已启用 MFA 则管理员行跟随邮箱，不再被管理员行覆盖；绑定不再用随机密码凭空创建邮箱（返回 `MAILBOX_REQUIRED`）。
+- **`urmailctl setup` 必须有邮箱**：先用 `urmailctl init` 创建主域名与邮箱；`setup` 把管理员绑定到该邮箱，并让两处凭据使用同一个密码。
+- **新增 `urmailctl admin reset-password --email <邮箱>`**：一次设置邮箱凭据与对应管理员的控制台凭据（同一个密码），并撤销两边的会话；密码读自 `--password` 或 `URMAIL_ADMIN_PASSWORD`，永不回显。用于恢复两套密码已经不一致的部署。
+- **迁移 0222**：按地址绑定未绑定的管理员、回填 `mailboxes.user_id`、绑定对的 MFA 以邮箱为准（只有一侧有 MFA 时补齐，不丢保护）、删除没有活跃邮箱的管理员行（有历史引用的改为禁用）。
+
+### 修复
+- **`urmailctl init` 与 `/setup/bootstrap` 在当前表结构上必然失败**：租户 upsert 使用了不存在的唯一约束 `(slug)`（应为 `(brand_id, slug)`），主域名以 `active` 写入却缺 `verified_at`，被 `domains_active_requires_verified_at` 拒绝。首个管理员的邮箱必须位于主域名下，并写回 `mailboxes.user_id`。
+
+### 安装
+- 安装脚本：管理员邮箱必须在主域名下；提供 Cloudflare Token 时除 A 记录外，缺失的 MX / SPF / DMARC 也会补建（已存在的绝不覆盖，失败只告警），DKIM 由初始化后的 DNS 计划服务发布。
+
 ## [2.5.2] - 2026-12-11
 
 ### 修复

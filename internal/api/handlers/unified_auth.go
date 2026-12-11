@@ -22,6 +22,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
+	"github.com/bushixiucai/urmail/internal/domain/passwordwork"
 	"github.com/bushixiucai/urmail/internal/mailboxprincipal"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/timeutil"
@@ -161,6 +162,24 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 				if userErr != nil {
 					authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 					return
+				}
+				// The mailbox password just verified is the account password; refresh the
+				// derived users copy before anything (MFA token, console session) binds to it.
+				healed, healErr := syncAdminPasswordHash(ctx, h.PlatformPool, adminUser.ID, adminUser.PasswordHash, password)
+				if healErr != nil {
+					if errors.Is(healErr, passwordwork.ErrBusy) {
+						authError(c, http.StatusTooManyRequests, "AUTH_RATE_LIMITED")
+					} else {
+						authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+					}
+					return
+				}
+				if healed {
+					adminUser, userErr = h.Auth.Store.GetUserByID(authCtx, access.UserID)
+					if userErr != nil {
+						authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+						return
+					}
 				}
 			}
 
@@ -311,7 +330,17 @@ func (h *UnifiedAuthHandler) UnifiedLogin(c *gin.Context) {
 		}
 	}
 
-	// 2. Fallback path: legacy unmigrated admin in public.users without a mailbox.
+	// 2. No mailbox matches the login. Accounts are mailbox-primary: an administrator
+	// row in public.users without a mailbox can never authenticate. The users-only
+	// fallback exists solely for deployments without a platform database pool
+	// (unit-test fakes); with a pool it is closed.
+	if h.PlatformPool != nil && h.PlatformPool.Pool != nil {
+		_, _ = panelPasswordMatches(c, password, dummyPasswordHash)
+		reservation.RecordFailure()
+		recordPlatformAudit(ctx, h.PlatformPool, c, 1, 0, "unified_login", "auth", email, gin.H{"outcome": "failed", "reason": "INVALID_CREDENTIALS"})
+		authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
+		return
+	}
 	if h.Auth == nil || h.Auth.Store == nil {
 		recordPlatformAudit(ctx, h.PlatformPool, c, 1, 0, "unified_login", "auth", email, gin.H{"outcome": "failed", "reason": "INVALID_CREDENTIALS"})
 		authError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS")
@@ -485,10 +514,7 @@ func (h *UnifiedAuthHandler) resolveAdminForMailbox(ctx context.Context, mailbox
 				return access, err
 			}
 			if access.MailboxID == 0 && mailboxID > 0 && h.PlatformPool != nil && h.PlatformPool.Pool != nil {
-				_, _ = h.PlatformPool.Exec(ctx,
-					`UPDATE identity.admin_profiles SET mailbox_id = $2, updated_at = now() WHERE user_id = $1 AND mailbox_id IS NULL`,
-					user.ID, mailboxID,
-				)
+				_ = linkAdminMailbox(ctx, h.PlatformPool, user.ID, mailboxID)
 				access.MailboxID = mailboxID
 			}
 			return access, nil
@@ -952,68 +978,10 @@ func (h *UnifiedAuthHandler) BindMailbox(c *gin.Context) {
 			user.Email,
 		).Scan(&mailboxID, &tenantID, &canonicalAddress, &displayName, &mboxHash)
 		if errors.Is(qErr, pgx.ErrNoRows) {
-			localPart, domainFQDN, hasAt := strings.Cut(strings.ToLower(strings.TrimSpace(user.Email)), "@")
-			if !hasAt || localPart == "" {
-				localPart = "admin"
-			}
-			var domainID int64
-			var domErr error
-			if domainFQDN != "" {
-				domErr = tx.QueryRow(ctx,
-					`SELECT id, tenant_id, fqdn FROM public.domains WHERE lower(fqdn) = lower($1) AND status = 'active' ORDER BY id ASC LIMIT 1`,
-					domainFQDN,
-				).Scan(&domainID, &tenantID, &domainFQDN)
-			}
-			if domainID == 0 {
-				domErr = tx.QueryRow(ctx,
-					`SELECT id, tenant_id, fqdn FROM public.domains WHERE status = 'active' ORDER BY id ASC LIMIT 1`,
-				).Scan(&domainID, &tenantID, &domainFQDN)
-			}
-			if errors.Is(domErr, pgx.ErrNoRows) {
-				authError(c, http.StatusBadRequest, "NO_ACTIVE_DOMAIN")
-				return
-			}
-			if domErr != nil {
-				authError(c, http.StatusServiceUnavailable, "DB_ERROR")
-				return
-			}
-			if tenantID <= 0 {
-				tenantID = 1
-			}
-			candidateAddr := localPart + "@" + strings.ToLower(domainFQDN)
-			candErr := tx.QueryRow(ctx,
-				`SELECT id, tenant_id, address, COALESCE(display_name, ''), password_hash
-				 FROM public.mailboxes
-				 WHERE lower(address) = lower($1) AND status = 'active'
-				 ORDER BY id ASC LIMIT 1`,
-				candidateAddr,
-			).Scan(&mailboxID, &tenantID, &canonicalAddress, &displayName, &mboxHash)
-			if errors.Is(candErr, pgx.ErrNoRows) {
-				randSecret, tokErr := randomHexToken()
-				if tokErr != nil {
-					authError(c, http.StatusInternalServerError, "INTERNAL_ERROR")
-					return
-				}
-				mboxHash, err = domainMail.HashPasswordContext(ctx, randSecret)
-				if err != nil {
-					authError(c, http.StatusInternalServerError, "HASH_FAILED")
-					return
-				}
-				canonicalAddress = candidateAddr
-				displayName = user.DisplayName.String
-				if insErr := tx.QueryRow(ctx,
-					`INSERT INTO public.mailboxes (tenant_id, domain_id, local_part, address, display_name, password_hash, quota_bytes, status, user_id, mfa_enabled, mfa_secret)
-					 VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, 0, 'active', $7, $8, $9)
-					 RETURNING id`,
-					tenantID, domainID, localPart, canonicalAddress, displayName, mboxHash, userID, user.MfaEnabled, user.MfaSecret,
-				).Scan(&mailboxID); insErr != nil {
-					authError(c, http.StatusServiceUnavailable, "DB_ERROR")
-					return
-				}
-			} else if candErr != nil {
-				authError(c, http.StatusServiceUnavailable, "DB_ERROR")
-				return
-			}
+			// Accounts are mailbox-primary: the mailbox must exist (and carries the
+			// password). It is never fabricated here with a throwaway credential.
+			authError(c, http.StatusNotFound, "MAILBOX_REQUIRED")
+			return
 		} else if qErr != nil {
 			authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 			return
@@ -1037,13 +1005,26 @@ func (h *UnifiedAuthHandler) BindMailbox(c *gin.Context) {
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE public.mailboxes
-		 SET user_id = COALESCE(user_id, $2),
-		     mfa_enabled = $3,
-		     mfa_secret = $4,
-		     mfa_recovery_codes = $5::jsonb,
+		 SET user_id = $2,
+		     mfa_enabled = CASE WHEN mfa_enabled THEN mfa_enabled ELSE $3 END,
+		     mfa_secret = CASE WHEN mfa_enabled THEN mfa_secret ELSE $4 END,
+		     mfa_recovery_codes = CASE WHEN mfa_enabled THEN mfa_recovery_codes ELSE $5::jsonb END,
 		     updated_at = now()
 		 WHERE id = $1`,
 		mailboxID, userID, user.MfaEnabled, user.MfaSecret, recoveryCodesJSON,
+	); err != nil {
+		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
+		return
+	}
+	// Mailbox MFA is authoritative: when the mailbox already has it enabled, the
+	// administrator row mirrors it instead of being overwritten.
+	if _, err := tx.Exec(ctx,
+		`UPDATE public.users u
+		 SET mfa_enabled = m.mfa_enabled, mfa_secret = m.mfa_secret
+		 FROM public.mailboxes m
+		 WHERE m.id = $1 AND u.id = $2 AND m.mfa_enabled
+		   AND (u.mfa_enabled IS DISTINCT FROM m.mfa_enabled OR u.mfa_secret IS DISTINCT FROM m.mfa_secret)`,
+		mailboxID, userID,
 	); err != nil {
 		authError(c, http.StatusServiceUnavailable, "DB_ERROR")
 		return

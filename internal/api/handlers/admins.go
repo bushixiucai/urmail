@@ -28,6 +28,7 @@ var (
 	errAdminNotFound           = errors.New("admin not found")
 	errAdminExists             = errors.New("admin already exists")
 	errMailboxNotFound         = errors.New("mailbox not found")
+	errAdminMailboxRequired    = errors.New("administrator requires a hosted mailbox")
 	errLastSuperAdminProtected = errors.New("last active super admin cannot be removed or demoted")
 )
 
@@ -270,6 +271,10 @@ func (h *AdminsHandler) Create(c *gin.Context) {
 	})
 	if errors.Is(err, errMailboxNotFound) {
 		authError(c, http.StatusNotFound, "NOT_FOUND")
+		return
+	}
+	if errors.Is(err, errAdminMailboxRequired) {
+		authError(c, http.StatusUnprocessableEntity, "ADMIN_MAILBOX_REQUIRED")
 		return
 	}
 	if errors.Is(err, errAdminExists) {
@@ -832,7 +837,7 @@ func (s *pgAdminStore) CreateAdmin(ctx context.Context, in AdminCreateInput) (Ad
 			}
 		}
 		if _, err := tx.Exec(ctx,
-			`UPDATE public.mailboxes SET user_id = COALESCE(user_id, $2), updated_at = now() WHERE id = $1`,
+			`UPDATE public.mailboxes SET user_id = $2, updated_at = now() WHERE id = $1`,
 			in.MailboxID, rec.ID,
 		); err != nil {
 			return AdminRecord{}, err
@@ -875,7 +880,7 @@ func (s *pgAdminStore) CreateAdmin(ctx context.Context, in AdminCreateInput) (Ad
 				}
 				var existingMailboxID int64
 				mbErr := tx.QueryRow(ctx,
-					`SELECT id FROM public.mailboxes WHERE lower(address) = lower($1) LIMIT 1`,
+					`SELECT id FROM public.mailboxes WHERE lower(address) = lower($1) AND status <> 'deleted' LIMIT 1`,
 					in.Email,
 				).Scan(&existingMailboxID)
 				if errors.Is(mbErr, pgx.ErrNoRows) {
@@ -893,11 +898,31 @@ func (s *pgAdminStore) CreateAdmin(ctx context.Context, in AdminCreateInput) (Ad
 					}
 				} else if mbErr != nil {
 					return AdminRecord{}, mbErr
+				} else {
+					// The mailbox already exists: it is the account. Bind it, and let the
+					// supplied password become the mailbox password (single credential).
+					if _, linkErr := tx.Exec(ctx,
+						`UPDATE public.mailboxes SET user_id = $2, updated_at = now() WHERE id = $1`,
+						existingMailboxID, rec.ID); linkErr != nil {
+						return AdminRecord{}, linkErr
+					}
+					if in.MailboxPasswordHash != "" {
+						if _, pwErr := tx.Exec(ctx,
+							`UPDATE public.mailboxes SET password_hash = $2, credential_version = credential_version + 1, updated_at = now() WHERE id = $1`,
+							existingMailboxID, in.MailboxPasswordHash); pwErr != nil {
+							return AdminRecord{}, pwErr
+						}
+					}
 				}
 				mailboxID = pgtype.Int8{Int64: existingMailboxID, Valid: true}
 			} else if !errors.Is(domErr, pgx.ErrNoRows) {
 				return AdminRecord{}, domErr
 			}
+		}
+		if !mailboxID.Valid {
+			// Accounts are mailbox-primary: an administrator that cannot be backed by a
+			// hosted mailbox would never be able to sign in, so it is not created.
+			return AdminRecord{}, errAdminMailboxRequired
 		}
 	}
 

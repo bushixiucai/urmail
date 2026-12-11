@@ -351,6 +351,7 @@ func New(opts Options) *gin.Engine {
 	domainHandler.Hostname = opts.MyHostname
 	domainHandler.Verification = handlers.NewDomainVerificationRepository(opts.AppPool)
 	mailboxHandler := handlers.NewMailboxHandler(appQueries, opts.Reconcile)
+	mailboxHandler.PlatformPool = opts.PlatformPool
 	aliasHandler := handlers.NewAliasHandler(appQueries, opts.Reconcile)
 	transportHandler := handlers.NewTransportSecurityHandler(opts.PlatformPool, opts.AppPool, opts.MyHostname, opts.Reconcile)
 	engine.GET("/.well-known/mta-sts.txt", transportHandler.Policy)

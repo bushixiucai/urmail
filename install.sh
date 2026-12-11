@@ -310,6 +310,52 @@ else:
     cf_req("POST", f"/zones/{zone['id']}/dns_records", record_body)
 PY
         CF_UPSERTED=1
+        # Mail routing records for the primary domain. Existing MX/SPF/DMARC are never
+        # overwritten (they may be deliberate); missing ones are created. DKIM is published
+        # after init by the DNS plan service once the domain's key exists. Non-fatal.
+        log "ensuring Cloudflare MX/SPF/DMARC records for $PRIMARY_DOMAIN (missing ones only)"
+        CF_TOKEN="$CLOUDFLARE_TOKEN" CF_PRIMARY="$PRIMARY_DOMAIN" CF_MX_HOST="$DOMAIN" python3 - <<'PY' || warn "could not ensure MX/SPF/DMARC via Cloudflare; configure them manually (see the summary below)"
+import json, os, sys, urllib.parse, urllib.request
+
+token = os.environ["CF_TOKEN"]
+primary = os.environ["CF_PRIMARY"].rstrip(".").lower()
+mx_host = os.environ["CF_MX_HOST"].rstrip(".").lower()
+headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+def cf_req(method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(f"https://api.cloudflare.com/client/v4{path}", data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        payload = json.loads(resp.read().decode())
+    if not payload.get("success"):
+        raise RuntimeError(f"Cloudflare API error: {payload.get('errors')}")
+    return payload["result"]
+
+zones = cf_req("GET", "/zones?status=active&per_page=50")
+matches = [z for z in zones if primary == z["name"] or primary.endswith("." + z["name"])]
+if not matches:
+    raise SystemExit(f"no active Cloudflare zone matches {primary}")
+zone = max(matches, key=lambda z: len(z["name"]))
+zid = zone["id"]
+
+def existing(rtype, name):
+    return cf_req("GET", f"/zones/{zid}/dns_records?type={rtype}&name={urllib.parse.quote(name)}")
+
+def ensure(rtype, name, content, predicate, **extra):
+    current = existing(rtype, name)
+    if any(predicate(r) for r in current):
+        print(f"{rtype} {name}: present, left unchanged")
+        return
+    if current and rtype == "MX":
+        print(f"{rtype} {name}: other records exist, left unchanged")
+        return
+    cf_req("POST", f"/zones/{zid}/dns_records", {"type": rtype, "name": name, "content": content, "ttl": 300, **extra})
+    print(f"{rtype} {name}: created")
+
+ensure("MX", primary, mx_host, lambda r: True, priority=10)
+ensure("TXT", primary, "v=spf1 mx -all", lambda r: "v=spf1" in r.get("content", "").lower())
+ensure("TXT", f"_dmarc.{primary}", f"v=DMARC1; p=quarantine; rua=mailto:dmarc@{primary}", lambda r: "v=dmarc1" in r.get("content", "").lower())
+PY
     fi
 fi
 

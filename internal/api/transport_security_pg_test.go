@@ -45,7 +45,7 @@ func newTransportFixture(t *testing.T) *transportFixture {
 		dest  *int64
 	}{
 		{"INSERT INTO brands(slug,name) VALUES('default','Transport test') RETURNING id", nil, &brand},
-		{"INSERT INTO users(email,password_hash) VALUES('transport-owner@example.test',$1) RETURNING id", []any{hash}, &owner},
+		{"INSERT INTO users(email,password_hash) VALUES('transport-owner@transport.example.test',$1) RETURNING id", []any{hash}, &owner},
 	} {
 		if err = platform.QueryRow(ctx, s.query, s.args...).Scan(s.dest); err != nil {
 			t.Fatal(err)
@@ -60,13 +60,17 @@ func newTransportFixture(t *testing.T) *transportFixture {
 	if err = platform.QueryRow(ctx, "INSERT INTO domains(tenant_id,fqdn,status,verified_at,verification_token,provisioning_state) VALUES($1,'transport.example.test','active',now(),'fixture','ready') RETURNING id", tenant).Scan(&domain); err != nil {
 		t.Fatal(err)
 	}
+	// Accounts are mailbox-primary: the owner signs in through its own mailbox.
+	if _, err = platform.Exec(ctx, "INSERT INTO mailboxes(tenant_id,domain_id,user_id,local_part,address,password_hash,quota_bytes,status) VALUES($1,$2,$3,'transport-owner','transport-owner@transport.example.test',$4,128,'active')", tenant, domain, owner, hash); err != nil {
+		t.Fatal(err)
+	}
 	messages, err := i18n.NewStore()
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := &transportFixture{platform: platform, app: app, tenant: tenant, domain: domain}
 	f.engine = New(Options{PlatformPool: platform, AppPool: app, Logger: zap.NewNop(), Messages: messages, MyHostname: "mail.platform.test", WorkersHeld: true})
-	login := f.call(t, "POST", "/api/v1/auth/login", map[string]string{"email": "transport-owner@example.test", "password": "Synthetic-transport-owner!42"}, "", false)
+	login := f.call(t, "POST", "/api/v1/auth/login", map[string]string{"email": "transport-owner@transport.example.test", "password": "Synthetic-transport-owner!42"}, "", false)
 	var session struct {
 		Token string `json:"token"`
 		CSRF  string `json:"csrf_token"`
@@ -280,7 +284,7 @@ func TestTransportSecurityBrowserFixture(t *testing.T) {
 	}
 	server := httptest.NewServer(f.engine)
 	defer server.Close()
-	fixture, _ := json.Marshal(map[string]any{"url": server.URL, "email": "transport-owner@example.test", "password": "Synthetic-transport-owner!42", "domain_id": f.domain, "domain": "transport.example.test"})
+	fixture, _ := json.Marshal(map[string]any{"url": server.URL, "email": "transport-owner@transport.example.test", "password": "Synthetic-transport-owner!42", "domain_id": f.domain, "domain": "transport.example.test"})
 	if err := os.WriteFile(filepath.Join(directory, "fixture.json"), fixture, 0600); err != nil {
 		t.Fatal(err)
 	}

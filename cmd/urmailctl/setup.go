@@ -20,6 +20,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/config"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
 	"github.com/bushixiucai/urmail/internal/domain/selfhost"
 	"github.com/bushixiucai/urmail/internal/store"
@@ -172,7 +173,20 @@ func runSetup(ctx context.Context, args []string) error {
 		}
 	}
 
+	// Accounts are mailbox-primary: the administrator IS the mailbox account, and the
+	// mailbox password is the account password. An administrator without a hosted
+	// mailbox could never sign in, so setup refuses to create one.
+	var mailboxID int64
+	err = tx.QueryRow(ctx, "SELECT id FROM mailboxes WHERE lower(address) = "+ph(1)+" AND status = 'active' ORDER BY id ASC LIMIT 1", normalizedEmail).Scan(&mailboxID)
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("no active mailbox %q exists: administrators sign in with their mailbox, so create the primary domain and mailbox first with `urmailctl init --domain <fqdn> --email %s`", normalizedEmail, normalizedEmail)
+	}
+	if err != nil {
+		return fmt.Errorf("look up administrator mailbox: %w", err)
+	}
+
 	var userID int64
+	passwordChanged := false
 	err = tx.QueryRow(ctx, "SELECT id FROM users WHERE email = "+ph(1), normalizedEmail).Scan(&userID)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows):
@@ -186,6 +200,7 @@ func runSetup(ctx context.Context, args []string) error {
 			RETURNING id`, ph(1), ph(2)), normalizedEmail, hash).Scan(&userID); err != nil {
 			return fmt.Errorf("create administrator: %w", err)
 		}
+		passwordChanged = true
 	case err != nil:
 		return fmt.Errorf("look up administrator: %w", err)
 	case *resetPassword:
@@ -196,6 +211,20 @@ func runSetup(ctx context.Context, args []string) error {
 		if _, err := tx.Exec(ctx, fmt.Sprintf("UPDATE users SET password_hash = %s, status = 'active' WHERE id = %s", ph(2), ph(1)), userID, hash); err != nil {
 			return fmt.Errorf("reset administrator password: %w", err)
 		}
+		passwordChanged = true
+	}
+	if passwordChanged {
+		// One account, one password: the mailbox credential carries the same secret.
+		mailboxHash, mhErr := domainMail.HashPassword(*password)
+		if mhErr != nil {
+			return fmt.Errorf("hash mailbox password: %w", mhErr)
+		}
+		if _, err := tx.Exec(ctx, fmt.Sprintf("UPDATE mailboxes SET password_hash = %s, credential_version = credential_version + 1, updated_at = now() WHERE id = %s", ph(2), ph(1)), mailboxID, mailboxHash); err != nil {
+			return fmt.Errorf("set mailbox password: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, fmt.Sprintf("UPDATE mailboxes SET user_id = %s WHERE id = %s", ph(2), ph(1)), mailboxID, userID); err != nil {
+		return fmt.Errorf("link mailbox to administrator: %w", err)
 	}
 
 	if _, err := tx.Exec(ctx, fmt.Sprintf(`
@@ -215,9 +244,9 @@ func runSetup(ctx context.Context, args []string) error {
 		return fmt.Errorf("grant platform administrator: %w", err)
 	}
 	if _, err := tx.Exec(ctx, fmt.Sprintf(`
-		INSERT INTO identity.admin_profiles (user_id, role_preset, is_super_admin, permissions, domain_scope)
-		VALUES (%s, 'super_admin', true, '{}', 'all')
-		ON CONFLICT (user_id) DO NOTHING`, ph(1)), userID); err != nil {
+		INSERT INTO identity.admin_profiles (user_id, mailbox_id, role_preset, is_super_admin, permissions, domain_scope)
+		VALUES (%s, %s, 'super_admin', true, '{}', 'all')
+		ON CONFLICT (user_id) DO UPDATE SET mailbox_id = EXCLUDED.mailbox_id, updated_at = now()`, ph(1), ph(2)), userID, mailboxID); err != nil {
 		return fmt.Errorf("grant admin profile: %w", err)
 	}
 	if err = q.PlatformDemotePreviousOwners(ctx, store.PlatformDemotePreviousOwnersParams{TenantID: tenantID, UserID: userID}); err != nil {
@@ -243,5 +272,5 @@ func conditionalTenant(scope isolation.Scope) int64 {
 }
 
 func runSetupFirstDomain(_ context.Context, _ *config.Config, _, _ string) error {
-	return errors.New("setup --domain is not supported; use the domain API")
+	return errors.New("setup --domain is not supported; create the primary domain and mailbox with `urmailctl init --domain <fqdn> --email <address>`")
 }

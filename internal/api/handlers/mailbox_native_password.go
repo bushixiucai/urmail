@@ -122,6 +122,11 @@ func (h *MailboxNativeHandler) ChangePassword(c *gin.Context) {
 		return
 	}
 
+	// The mailbox password is the account password: carry it onto the bound
+	// administrator's derived credential (self-heals on the next login if this fails).
+	if mirrorErr := mirrorMailboxPasswordToAdmins(c.Request.Context(), h.Pool, changed.MailboxID, req.NewPassword); mirrorErr != nil {
+		zap.L().Warn("mirror mailbox password to administrator failed; it self-heals on next login", zap.Int64("mailbox_id", changed.MailboxID), zap.Error(mirrorErr))
+	}
 	if bounded, ok := h.Vault.(webmail.SessionVault); ok {
 		bounded.DeleteMailbox(changed.TenantID, changed.MailboxID)
 	}

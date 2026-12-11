@@ -12,8 +12,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgtype"
+	"go.uber.org/zap"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/db"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/domain/passwordwork"
 	"github.com/bushixiucai/urmail/internal/mail/validation"
@@ -39,6 +41,9 @@ type MailboxHandler struct {
 	Store     MailboxStore
 	Reconcile ReconcileTrigger
 	Vault     interface{ DeleteMailbox(int64, int64) }
+	// PlatformPool lets a mailbox password change reach the bound administrator's
+	// derived credential (tenant scope cannot write public.users).
+	PlatformPool *db.Pool
 }
 
 // NewMailboxHandler handles the tenant mail management request.
@@ -314,6 +319,14 @@ func (h *MailboxHandler) UpdatePassword(c *gin.Context) {
 
 	if h.Vault != nil {
 		middleware.AfterCommit(c, func() { h.Vault.DeleteMailbox(tenantID, id) })
+	}
+	if h.PlatformPool != nil {
+		mirrorCtx, mirrorPassword := context.WithoutCancel(c.Request.Context()), req.Password
+		middleware.AfterCommit(c, func() {
+			if mirrorErr := mirrorMailboxPasswordToAdmins(mirrorCtx, h.PlatformPool, id, mirrorPassword); mirrorErr != nil {
+				zap.L().Warn("mirror mailbox password to administrator failed; it self-heals on next login", zap.Int64("mailbox_id", id), zap.Error(mirrorErr))
+			}
+		})
 	}
 	c.JSON(http.StatusOK, gin.H{"mailbox": newMailboxResponse(store.Mailboxes{
 		ID: mailbox.ID, TenantID: mailbox.TenantID, DomainID: mailbox.DomainID, LocalPart: mailbox.LocalPart, Address: mailbox.Address,

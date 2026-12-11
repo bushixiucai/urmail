@@ -214,9 +214,19 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		})
 		return
 	}
-	matches, available := panelPasswordMatches(c, req.Password, user.PasswordHash)
+	// The mailbox credential is the only password that is verified; users.password_hash
+	// is a derived copy refreshed here when it has drifted (see verifyAdminPassword).
+	matches, available, healed := h.verifyAdminPassword(c, user.ID, user.Email, user.PasswordHash, req.Password)
 	if !available {
 		return
+	}
+	if healed {
+		fresh, readErr := h.Store.GetUserByEmail(authCtx, req.Email)
+		if readErr != nil {
+			authError(c, 503, "DB_ERROR")
+			return
+		}
+		user = fresh
 	}
 	if !matches {
 		if panelpassword.NeedsUpgrade(user.PasswordHash) {

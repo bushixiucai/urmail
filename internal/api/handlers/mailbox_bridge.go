@@ -170,6 +170,16 @@ func (h *MailboxBridgeHandler) Bridge(c *gin.Context) {
 		}
 
 		response = gin.H{"changed": true, "reauthentication_required": true, "imap_revocation": "pending"}
+		// The mailbox password is the account password: carry the change onto the
+		// bound administrator's derived credential once the change is committed.
+		changedResponse := response
+		changedMailboxID, newPassword := mid, input.NewPassword
+		afterCommit = func() (any, error) {
+			if mirrorErr := mirrorMailboxPasswordToAdmins(c.Request.Context(), h.Pool, changedMailboxID, newPassword); mirrorErr != nil {
+				zap.L().Warn("mirror mailbox password to administrator failed; it self-heals on next login", zap.Int64("mailbox_id", changedMailboxID), zap.Error(mirrorErr))
+			}
+			return changedResponse, nil
+		}
 	case "logout":
 		session, sessionErr := q.PlatformGetMailboxSessionForRevocation(c.Request.Context(), mailboxprincipal.HashToken(input.Session))
 		if errors.Is(sessionErr, pgx.ErrNoRows) {

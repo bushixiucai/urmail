@@ -29,6 +29,10 @@ import (
 // ErrSetupAlreadyInitialized is returned when cold-start setup has already completed.
 var ErrSetupAlreadyInitialized = errors.New("instance is already initialized")
 
+// ErrSetupEmailDomainMismatch is returned when the first administrator address is
+// not on the primary domain: that mailbox could not exist.
+var ErrSetupEmailDomainMismatch = errors.New("administrator email must be an address on the primary domain")
+
 var (
 	runtimeSetupTokenMu sync.RWMutex
 	runtimeSetupToken   string
@@ -166,6 +170,12 @@ func (s *PGSetupBootstrapStore) Bootstrap(ctx context.Context, in SetupBootstrap
 		return SetupBootstrapResult{}, ErrSetupAlreadyInitialized
 	}
 
+	// The administrator is the mailbox account, so its address must live on the
+	// primary domain being created.
+	if _, emailDomain, hasAt := strings.Cut(strings.ToLower(strings.TrimSpace(in.Email)), "@"); !hasAt || emailDomain != strings.ToLower(strings.TrimSpace(in.Domain)) {
+		return SetupBootstrapResult{}, ErrSetupEmailDomainMismatch
+	}
+
 	brandName := strings.TrimSpace(in.BrandName)
 	if brandName == "" {
 		brandName = "urMail"
@@ -183,7 +193,7 @@ func (s *PGSetupBootstrapStore) Bootstrap(ctx context.Context, in SetupBootstrap
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO public.tenants (brand_id, name, slug, status)
 		VALUES ($1, $2, 'default', 'active')
-		ON CONFLICT (slug) DO UPDATE SET status = 'active', name = EXCLUDED.name
+		ON CONFLICT (brand_id, slug) DO UPDATE SET status = 'active', name = EXCLUDED.name
 		RETURNING id`, brandID, brandName).Scan(&tenantID); err != nil {
 		return SetupBootstrapResult{}, fmt.Errorf("upsert default tenant: %w", err)
 	}
@@ -201,10 +211,10 @@ func (s *PGSetupBootstrapStore) Bootstrap(ctx context.Context, in SetupBootstrap
 	var domainID int64
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO public.domains (
-			tenant_id, fqdn, mode, status, verification_token, tls_mode,
+			tenant_id, fqdn, mode, status, verified_at, verification_token, tls_mode,
 			dkim_selector, dkim_private_key, provisioning_state, dns_setup_mode
 		)
-		VALUES ($1, $2, 'delegated', 'active', $3, 'letsencrypt', 'mail', $4, 'pending', $5)
+		VALUES ($1, $2, 'delegated', 'active', now(), $3, 'letsencrypt', 'mail', $4, 'pending', $5)
 		RETURNING id`, tenantID, in.Domain, verTok, dkim.PrivateKey, dnsSetupMode).Scan(&domainID); err != nil {
 		return SetupBootstrapResult{}, fmt.Errorf("create primary domain: %w", err)
 	}
@@ -254,6 +264,10 @@ func (s *PGSetupBootstrapStore) Bootstrap(ctx context.Context, in SetupBootstrap
 		    mfa_secret = COALESCE(NULLIF($3, ''), public.users.mfa_secret)
 		RETURNING id`, in.Email, in.PanelHash, in.EncryptedMFASecret).Scan(&userID); err != nil {
 		return SetupBootstrapResult{}, fmt.Errorf("upsert admin user: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `UPDATE public.mailboxes SET user_id = $2, updated_at = now() WHERE id = $1`, mailboxID, userID); err != nil {
+		return SetupBootstrapResult{}, fmt.Errorf("link mailbox to admin user: %w", err)
 	}
 
 	if _, err := tx.Exec(ctx, `
@@ -443,6 +457,10 @@ func (h *SetupBootstrapHandler) Bootstrap(c *gin.Context) {
 	})
 	if errors.Is(err, ErrSetupAlreadyInitialized) {
 		authError(c, http.StatusConflict, "ALREADY_INITIALIZED")
+		return
+	}
+	if errors.Is(err, ErrSetupEmailDomainMismatch) {
+		authError(c, http.StatusBadRequest, "INVALID_EMAIL")
 		return
 	}
 	if err != nil {

@@ -8,9 +8,76 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/domain/panelpassword"
 	"github.com/bushixiucai/urmail/internal/testdb"
 )
+
+// seedSetupMailbox provides what `urmailctl init` leaves behind before `setup` runs:
+// accounts are mailbox-primary, so setup binds the administrator to an existing mailbox.
+func seedSetupMailbox(t *testing.T, ctx context.Context, p *db.Pool, address string) {
+	t.Helper()
+	var brandID, tenantID, domainID int64
+	if err := p.QueryRow(ctx, "INSERT INTO brands(slug,name) VALUES('default','default') ON CONFLICT (slug) DO UPDATE SET name=EXCLUDED.name RETURNING id").Scan(&brandID); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.QueryRow(ctx, "INSERT INTO tenants(brand_id,name,slug,status) VALUES($1,'Default','default','pending') ON CONFLICT (brand_id,slug) DO UPDATE SET name=EXCLUDED.name RETURNING id", brandID).Scan(&tenantID); err != nil {
+		t.Fatal(err)
+	}
+	local, fqdn, _ := strings.Cut(address, "@")
+	if err := p.QueryRow(ctx, "INSERT INTO domains(tenant_id,fqdn,mode,status,verification_token) VALUES($1,$2,'delegated','pending_dns',$3) RETURNING id", tenantID, fqdn, strings.Repeat("b", 64)).Scan(&domainID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Exec(ctx, "INSERT INTO mailboxes(tenant_id,domain_id,local_part,address,password_hash,quota_bytes,status) VALUES($1,$2,$3,$4,'{SHA512-CRYPT}placeholder',0,'active')", tenantID, domainID, local, address); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSetupRefusesAnAdministratorWithoutAMailbox(t *testing.T) {
+	p, _ := testdb.OpenMigrated(t)
+	ctx := isolation.WithScope(context.Background(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	t.Setenv("URMAIL_DATABASE_URL_PLATFORM", p.Config().ConnString())
+	t.Setenv("URMAIL_DATABASE_URL", p.Config().ConnString())
+	t.Setenv("URMAIL_POLICY_ENABLED", "true")
+	t.Setenv("URMAIL_MYHOSTNAME", "mail.example.test")
+	err := runSetup(ctx, []string{"--email", "nomailbox@example.test", "--password", "fixture-initial-password-12345"})
+	if err == nil || !strings.Contains(err.Error(), "urmailctl init") {
+		t.Fatalf("setup must refuse a mailbox-less administrator and point at init, got %v", err)
+	}
+	var count int
+	if err := p.QueryRow(ctx, "SELECT count(*) FROM users WHERE email='nomailbox@example.test'").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("refused setup left a users row behind: count=%d err=%v", count, err)
+	}
+}
+
+func TestSetupBindsTheAdministratorToItsMailboxWithOnePassword(t *testing.T) {
+	p, _ := testdb.OpenMigrated(t)
+	ctx := isolation.WithScope(context.Background(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	t.Setenv("URMAIL_DATABASE_URL_PLATFORM", p.Config().ConnString())
+	t.Setenv("URMAIL_DATABASE_URL", p.Config().ConnString())
+	t.Setenv("URMAIL_POLICY_ENABLED", "true")
+	t.Setenv("URMAIL_MYHOSTNAME", "mail.example.test")
+	seedSetupMailbox(t, ctx, p, "one@example.test")
+	const password = "fixture-initial-password-12345"
+	if err := runSetup(ctx, []string{"--email", "one@example.test", "--password", password}); err != nil {
+		t.Fatal(err)
+	}
+	var userID, mailboxID, owner int64
+	var usersHash, mailboxHash string
+	if err := p.QueryRow(ctx, "SELECT u.id, u.password_hash, ap.mailbox_id, m.password_hash, m.user_id FROM users u JOIN identity.admin_profiles ap ON ap.user_id=u.id JOIN mailboxes m ON m.id=ap.mailbox_id WHERE u.email='one@example.test'").Scan(&userID, &usersHash, &mailboxID, &mailboxHash, &owner); err != nil {
+		t.Fatal(err)
+	}
+	if owner != userID {
+		t.Fatalf("mailboxes.user_id=%d want %d", owner, userID)
+	}
+	if ok, err := panelpassword.VerifyContext(ctx, password, usersHash); err != nil || !ok {
+		t.Fatalf("users hash does not carry the setup password: %v %v", ok, err)
+	}
+	if ok, err := panelpassword.VerifyContext(ctx, password, mailboxHash); err != nil || !ok {
+		t.Fatalf("mailbox hash does not carry the setup password: %v %v", ok, err)
+	}
+}
 
 func TestSetupCreatesPendingTenantAndRequiresExplicitFiniteGift(t *testing.T) {
 	p, a := testdb.OpenMigrated(t)
@@ -19,6 +86,7 @@ func TestSetupCreatesPendingTenantAndRequiresExplicitFiniteGift(t *testing.T) {
 	t.Setenv("URMAIL_DATABASE_URL", p.Config().ConnString())
 	t.Setenv("URMAIL_POLICY_ENABLED", "true")
 	t.Setenv("URMAIL_MYHOSTNAME", "mail.example.test")
+	seedSetupMailbox(t, ctx, p, "bootstrap@example.test")
 	args := []string{"--email", "bootstrap@example.test", "--password", "fixture-initial-password-12345"}
 	if err := runSetup(ctx, args); err != nil {
 		t.Fatal(err)
@@ -86,11 +154,61 @@ func TestSetupPreflightReadsInstalledEnvironmentFile(t *testing.T) {
 		}
 	}
 	ctx := isolation.WithScope(t.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	seedSetupMailbox(t, ctx, p, "envfile@example.test")
 	if err := runSetup(ctx, []string{"--email", "envfile@example.test", "--password", "isolated-envfile-password-1234"}); err != nil {
 		t.Fatal(err)
 	}
 	var count int
 	if err := p.QueryRow(ctx, "SELECT count(*) FROM users WHERE email='envfile@example.test'").Scan(&count); err != nil || count != 1 {
 		t.Fatalf("installed env file did not bootstrap user: count=%d err=%v", count, err)
+	}
+}
+
+func TestAdminResetPasswordSetsOneAccountPassword(t *testing.T) {
+	p, _ := testdb.OpenMigrated(t)
+	ctx := isolation.WithScope(context.Background(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
+	seedSetupMailbox(t, ctx, p, "reset@example.test")
+	// The drifted state: an administrator row with its own password, bound to the mailbox.
+	stale, err := panelpassword.Hash("stale-console-password-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var userID, mailboxID int64
+	if err = p.QueryRow(ctx, "INSERT INTO users(email,password_hash,status) VALUES('reset@example.test',$1,'active') RETURNING id", stale).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	if err = p.QueryRow(ctx, "SELECT id FROM mailboxes WHERE address='reset@example.test'").Scan(&mailboxID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.Exec(ctx, "INSERT INTO identity.admin_profiles(user_id,role_preset,is_super_admin) VALUES($1,'super_admin',true)", userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.Exec(ctx, "INSERT INTO sessions(id,user_id,csrf_token,expires_at) VALUES('live-console-session',$1,'csrf',now()+interval '1 hour')", userID); err != nil {
+		t.Fatal(err)
+	}
+
+	const fresh = "one-account-password-for-everything-1"
+	if err = (&pgAdminOps{pool: p}).ResetPassword(ctx, "reset@example.test", fresh); err != nil {
+		t.Fatal(err)
+	}
+	var usersHash, mailboxHash string
+	var linked, owner int64
+	var sessions int
+	if err = p.QueryRow(ctx, "SELECT u.password_hash, m.password_hash, ap.mailbox_id, m.user_id FROM users u JOIN identity.admin_profiles ap ON ap.user_id=u.id JOIN mailboxes m ON m.id=$2 WHERE u.id=$1", userID, mailboxID).Scan(&usersHash, &mailboxHash, &linked, &owner); err != nil {
+		t.Fatal(err)
+	}
+	for name, hash := range map[string]string{"users": usersHash, "mailbox": mailboxHash} {
+		if ok, verr := panelpassword.VerifyContext(ctx, fresh, hash); verr != nil || !ok {
+			t.Fatalf("%s credential does not carry the reset password: %v %v", name, ok, verr)
+		}
+	}
+	if linked != mailboxID || owner != userID {
+		t.Fatalf("binding after reset: mailbox_id=%d (want %d) mailboxes.user_id=%d (want %d)", linked, mailboxID, owner, userID)
+	}
+	if err = p.QueryRow(ctx, "SELECT count(*) FROM sessions WHERE user_id=$1", userID).Scan(&sessions); err != nil || sessions != 0 {
+		t.Fatalf("console sessions survived the reset: %d %v", sessions, err)
+	}
+	if err = (&pgAdminOps{pool: p}).ResetPassword(ctx, "missing@example.test", fresh); err == nil {
+		t.Fatal("resetting a mailbox that does not exist must fail")
 	}
 }
