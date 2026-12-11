@@ -270,44 +270,66 @@ function resolveAppIconFromCapabilities(
     ...(Array.isArray(app.granted_scopes) ? app.granted_scopes : []),
   ].map((entry) => entry.trim().toLowerCase());
 
+  if (
+    capabilities.some(
+      (cap) =>
+        cap.startsWith("ai.") ||
+        cap.startsWith("ai:") ||
+        cap.startsWith("summary@") ||
+        cap.includes("assistant"),
+    ) ||
+    (app.name ?? "").toLowerCase().includes("ai")
+  ) {
+    return { key: "sparkles", Icon: Sparkles };
+  }
+  if (
+    capabilities.some(
+      (cap) =>
+        cap.startsWith("mail.source") ||
+        cap.startsWith("source.mail") ||
+        cap.includes("sync"),
+    )
+  ) {
+    return { key: "refresh", Icon: RefreshCw };
+  }
+  if (
+    capabilities.some(
+      (cap) =>
+        cap.startsWith("approval.channel") ||
+        cap.startsWith("notify.") ||
+        cap.startsWith("notification") ||
+        cap.startsWith("messaging.") ||
+        cap.startsWith("chat.") ||
+        cap.startsWith("bot."),
+    )
+  ) {
+    return { key: "send", Icon: Send };
+  }
+  if (
+    capabilities.some(
+      (cap) =>
+        cap.startsWith("auth.") ||
+        cap.startsWith("auth:") ||
+        cap.startsWith("security."),
+    )
+  ) {
+    return { key: "shield", Icon: Shield };
+  }
+  if (
+    capabilities.some(
+      (cap) => cap.startsWith("calendar.") || cap.startsWith("calendar:"),
+    )
+  ) {
+    return { key: "calendar", Icon: Calendar };
+  }
+  if (
+    capabilities.some(
+      (cap) => cap.startsWith("mail.") || cap.startsWith("mail:"),
+    )
+  ) {
+    return { key: "inbox", Icon: Inbox };
+  }
   for (const cap of capabilities) {
-    if (
-      cap.startsWith("ai.") ||
-      cap.startsWith("ai:") ||
-      cap.startsWith("summary@") ||
-      cap.includes("assistant")
-    ) {
-      return { key: "sparkles", Icon: Sparkles };
-    }
-    if (
-      cap.startsWith("mail.source") ||
-      cap.startsWith("source.mail") ||
-      cap.includes("sync")
-    ) {
-      return { key: "refresh", Icon: RefreshCw };
-    }
-    if (cap.startsWith("notify.") || cap.startsWith("notification")) {
-      return { key: "bell", Icon: Bell };
-    }
-    if (cap.startsWith("bot.")) {
-      return { key: "bot", Icon: Bot };
-    }
-    if (cap.startsWith("messaging.") || cap.startsWith("chat.")) {
-      return { key: "message", Icon: MessageSquare };
-    }
-    if (
-      cap.startsWith("auth.") ||
-      cap.startsWith("auth:") ||
-      cap.startsWith("security.")
-    ) {
-      return { key: "shield", Icon: Shield };
-    }
-    if (cap.startsWith("mail.") || cap.startsWith("mail:")) {
-      return { key: "inbox", Icon: Inbox };
-    }
-    if (cap.startsWith("calendar.") || cap.startsWith("calendar:")) {
-      return { key: "calendar", Icon: Calendar };
-    }
     if (cap.startsWith("contacts.") || cap.startsWith("contacts:")) {
       return { key: "users", Icon: Users };
     }
@@ -1216,29 +1238,31 @@ function WorkspaceShellDefault() {
 
                   {pinnedApps.map((app) => {
                     const appLabel = getAppLabel(app, t, i18n);
+                    const pinnedTo = `/workspace/apps/${encodeURIComponent(app.plugin_id)}`;
+                    const isPinnedActive =
+                      location.pathname === pinnedTo ||
+                      location.pathname.startsWith(`${pinnedTo}/`);
                     const pinnedLink = (
-                      <NavLink
+                      <Link
                         key={app.plugin_id}
                         data-testid={`workspace-pinned-app-${app.plugin_id}`}
-                        to={`/workspace/apps/${encodeURIComponent(app.plugin_id)}`}
+                        to={pinnedTo}
                         aria-label={appLabel}
-                        className={({ isActive }) =>
-                          [
-                            "flex w-full items-center rounded-md text-xs font-medium transition-colors",
-                            isExpanded
-                              ? "gap-2.5 px-2.5 py-1.5"
-                              : "h-8 justify-center px-1 py-1.5",
-                            isActive
-                              ? "bg-accent text-accent-foreground shadow-sm"
-                              : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                          ].join(" ")
-                        }
+                        className={[
+                          "flex items-center rounded-md text-xs font-medium transition-colors",
+                          isExpanded
+                            ? "w-full gap-2.5 px-2.5 py-1.5"
+                            : "h-8 w-8 justify-center",
+                          isPinnedActive
+                            ? "bg-accent text-accent-foreground shadow-sm"
+                            : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                        ].join(" ")}
                       >
                         <PinnedAppIcon app={app} className="h-4 w-4 shrink-0" />
                         {isExpanded && (
                           <span className="flex-1 truncate">{appLabel}</span>
                         )}
-                      </NavLink>
+                      </Link>
                     );
 
                     if (isExpanded) {
@@ -1326,21 +1350,19 @@ function WorkspaceShellDefault() {
               ) : (
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <NavLink
+                    <Link
                       to="/workspace/settings"
                       data-testid="workspace-nav-settings"
                       aria-label={t("workspace.nav.settings")}
-                      className={() =>
-                        [
-                          "flex h-8 w-8 items-center justify-center rounded-md transition-colors",
-                          isSettingsActive
-                            ? "bg-accent text-accent-foreground shadow-sm"
-                            : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                        ].join(" ")
-                      }
+                      className={[
+                        "flex h-8 w-8 items-center justify-center rounded-md transition-colors",
+                        isSettingsActive
+                          ? "bg-accent text-accent-foreground shadow-sm"
+                          : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                      ].join(" ")}
                     >
                       <Settings className="h-4 w-4 shrink-0" />
-                    </NavLink>
+                    </Link>
                   </TooltipTrigger>
                   <TooltipContent side="right">
                     {t("workspace.nav.settings")}
