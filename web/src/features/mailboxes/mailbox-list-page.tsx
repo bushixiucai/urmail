@@ -535,7 +535,7 @@ export function MailboxListPage() {
               type="button"
               variant={batchMode ? "secondary" : "outline"}
               size="sm"
-              className="h-8 shrink-0"
+              className="h-9 shrink-0"
               onClick={toggleBatchMode}
             >
               <ListChecks className="h-3.5 w-3.5 mr-1.5" />
@@ -555,7 +555,7 @@ export function MailboxListPage() {
                   setPage(1);
                 }}
               >
-                <SelectTrigger className="h-8 w-40 text-xs">
+                <SelectTrigger className="h-9 w-40 text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -577,7 +577,7 @@ export function MailboxListPage() {
                 setPage(1);
               }}
             >
-              <SelectTrigger className="h-8 w-32 text-xs">
+              <SelectTrigger className="h-9 w-32 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -840,6 +840,7 @@ export function MailboxListPage() {
                   min="0"
                   step="any"
                   placeholder="0"
+                  className="tabular-nums"
                   value={quotaAmount}
                   onChange={(e) => setQuotaAmount(e.target.value)}
                   required

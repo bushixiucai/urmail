@@ -1,58 +1,78 @@
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/utils";
+import { Blocks, Layers, Settings2, Store } from "lucide-react";
+import { useOptionalAuth } from "@/app/auth-context";
+import { ConsoleTabs, type ConsoleTabItem } from "@/components/console";
+
+export type PluginsAppCenterTab =
+  "installed" | "catalog" | "sources" | "governance";
 
 export interface PluginsGovernanceTabsProps {
-  active: "sources" | "governance";
+  active: PluginsAppCenterTab;
 }
+
+const TAB_ROUTES: Record<PluginsAppCenterTab, string> = {
+  installed: "/console/plugins",
+  catalog: "/console/plugins/catalog",
+  sources: "/console/plugins/sources",
+  governance: "/console/plugins/governance",
+};
 
 export function PluginsGovernanceTabs({ active }: PluginsGovernanceTabsProps) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const auth = useOptionalAuth();
+  const canAccessPlugins = auth
+    ? auth.hasPermission("plugins:read") || auth.hasPermission("plugins:write")
+    : true;
 
-  const tabs = [
+  const tabs: ConsoleTabItem<PluginsAppCenterTab>[] = [
     {
-      id: "sources" as const,
-      to: "/console/plugins/sources",
+      id: "installed",
+      label: t("nav.plugins_installed", {
+        defaultValue: "Installed apps",
+      }),
+      icon: Blocks,
+      hidden: !canAccessPlugins,
+    },
+    {
+      id: "catalog",
+      label: t("nav.plugins_catalog", {
+        defaultValue: "App catalog",
+      }),
+      icon: Store,
+      hidden: !canAccessPlugins,
+    },
+    {
+      id: "sources",
       label: t("page.plugins.tab_sources_publishers", {
         defaultValue: "Catalog Sources & Publishers",
       }),
+      icon: Settings2,
+      hidden: !canAccessPlugins,
     },
     {
-      id: "governance" as const,
-      to: "/console/plugins/governance",
+      id: "governance",
       label: t("page.plugins.tab_capabilities_preflight", {
         defaultValue: "Capabilities & Upgrade Preflight",
       }),
+      icon: Layers,
+      hidden: !canAccessPlugins,
     },
   ];
 
   return (
-    <div
-      role="tablist"
-      aria-label={t("page.plugins.sources_governance_tabs_label", {
-        defaultValue: "Sources & Governance",
+    <ConsoleTabs
+      tabs={tabs}
+      value={active}
+      onChange={(next) => {
+        if (next !== active) {
+          navigate(TAB_ROUTES[next]);
+        }
+      }}
+      ariaLabel={t("nav.plugins", {
+        defaultValue: "Apps",
       })}
-      className="flex flex-wrap items-center gap-1 border-b border-border"
-    >
-      {tabs.map((tab) => {
-        const isSelected = active === tab.id;
-        return (
-          <Link
-            key={tab.id}
-            to={tab.to}
-            role="tab"
-            aria-selected={isSelected}
-            className={cn(
-              "inline-flex items-center px-3.5 py-2 text-sm font-medium border-b-2 -mb-px transition-colors",
-              isSelected
-                ? "border-primary text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground hover:border-border",
-            )}
-          >
-            {tab.label}
-          </Link>
-        );
-      })}
-    </div>
+    />
   );
 }

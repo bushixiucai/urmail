@@ -34,6 +34,7 @@ import {
   syncAllCatalogSources,
 } from "./api";
 import { ExtensionInstallDialog } from "./extension-install-dialog";
+import { PluginsGovernanceTabs } from "./plugins-governance-tabs";
 import {
   getCatalogPluginVersion,
   getPluginId,
@@ -270,6 +271,8 @@ export function PluginsCatalogPage() {
           </div>
         }
       />
+
+      <PluginsGovernanceTabs active="catalog" />
 
       {loadError && (
         <InlineAlert

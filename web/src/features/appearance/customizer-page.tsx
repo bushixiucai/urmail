@@ -54,6 +54,7 @@ import {
 } from "@/features/openplatform/use-step-up-retry";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { cn } from "@/lib/utils";
 import {
   discardAppearanceDraft,
   getAppearanceSettings,
@@ -235,11 +236,12 @@ function VisualOptionGroup<T extends string>({
             role="radio"
             aria-checked={active}
             onClick={() => onChange(opt.value)}
-            className={`flex flex-col items-center justify-center gap-1 rounded-md border px-2 py-2 text-[11px] font-medium transition-colors cursor-pointer ${
+            className={cn(
+              "flex flex-col items-center justify-center gap-1 rounded-md border px-2 py-2 text-[11px] font-medium transition-colors cursor-pointer",
               active
-                ? "border-primary bg-primary/10 text-primary"
-                : "border-border bg-background text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-            }`}
+                ? "border-primary bg-primary/10 text-primary shadow-[var(--console-shadow-card,none)]"
+                : "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--background))] text-muted-foreground hover:border-foreground/25 hover:text-foreground",
+            )}
           >
             {opt.preview}
             <span className="truncate max-w-full">{opt.label}</span>
@@ -266,22 +268,24 @@ function AccordionSection({
   children,
 }: AccordionSectionProps) {
   return (
-    <div className="rounded-lg border bg-card">
+    <div className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)] overflow-hidden">
       <button
         type="button"
         onClick={() => onToggle(id)}
         aria-expanded={isOpen}
-        className="flex w-full items-center justify-between px-4 py-3 text-left text-sm font-medium hover:bg-muted/40 transition-colors cursor-pointer"
+        className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-semibold tracking-tight text-foreground hover:bg-muted/40 transition-colors cursor-pointer"
       >
         <span>{title}</span>
         {isOpen ? (
-          <ChevronDown className="h-4 w-4 text-muted-foreground" />
+          <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
         ) : (
-          <ChevronRight className="h-4 w-4 text-muted-foreground" />
+          <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
         )}
       </button>
       {isOpen && (
-        <div className="border-t px-4 py-3.5 space-y-3.5">{children}</div>
+        <div className="border-t border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--card))] px-3.5 py-3.5 space-y-3.5">
+          {children}
+        </div>
       )}
     </div>
   );
@@ -816,19 +820,30 @@ export function CustomizerPage() {
     value: "var(--um-ground)",
   };
 
+  const toolbarTrayClass =
+    "inline-flex items-center gap-0.5 rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-canvas,var(--muted))] p-0.5";
+
+  const toolbarSegmentClass = (active: boolean) =>
+    cn(
+      "h-6 px-2 text-xs font-medium shadow-none",
+      active
+        ? "bg-[var(--console-surface,var(--card))] text-foreground shadow-[var(--console-shadow-card,none)] hover:bg-[var(--console-surface,var(--card))]"
+        : "text-muted-foreground hover:text-foreground hover:bg-transparent",
+    );
+
   return (
-    <div className="h-screen min-h-0 flex flex-col lg:flex-row overflow-hidden bg-background">
+    <div className="h-screen min-h-0 flex flex-col lg:flex-row overflow-hidden bg-[var(--console-canvas,var(--background))]">
       {/* Left Panel: 380px Control Rail */}
-      <div className="w-full lg:w-[380px] shrink-0 lg:h-full flex flex-col border-b lg:border-b-0 lg:border-r bg-background min-h-0">
+      <div className="w-full lg:w-[380px] shrink-0 lg:h-full flex flex-col border-b lg:border-b-0 lg:border-r border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] min-h-0">
         {/* Sticky Top Bar */}
         <div
           data-testid="customizer-sticky-topbar"
-          className="shrink-0 sticky top-0 z-10 border-b bg-card px-3.5 py-2.5 space-y-2.5"
+          className="shrink-0 sticky top-0 z-10 border-b border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-4 py-3 space-y-2.5"
         >
           <div className="flex items-center justify-between gap-2">
             <Link
               to="/console"
-              className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors shrink-0"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors shrink-0"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>
@@ -840,13 +855,23 @@ export function CustomizerPage() {
 
             <div className="flex items-center gap-1.5 min-w-0">
               {showUnpublishedBadge ? (
-                <Badge variant="warning" className="text-[11px] shrink-0">
+                <Badge
+                  variant="warning"
+                  className="text-[11px] shrink-0 gap-1.5 font-medium"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 rounded-full bg-[var(--um-warning-text)]"
+                  />
                   {t("appearance.customizer.unpublished_changes", {
                     defaultValue: "Unpublished changes",
                   })}
                 </Badge>
               ) : (
-                <Badge variant="secondary" className="text-[11px] shrink-0">
+                <Badge
+                  variant="secondary"
+                  className="text-[11px] shrink-0 font-normal border border-[var(--console-border,var(--border))]"
+                >
                   {t("appearance.customizer.up_to_date", {
                     defaultValue: "Published",
                   })}
@@ -882,12 +907,17 @@ export function CustomizerPage() {
 
           {/* Scope Switcher */}
           <div className="space-y-2">
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-2 gap-0.5 rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-canvas,var(--muted))] p-0.5">
               <Button
                 type="button"
                 size="sm"
-                className="h-7 text-xs"
-                variant={scope === "platform" ? "default" : "outline"}
+                variant="ghost"
+                className={cn(
+                  "h-7 text-xs font-medium",
+                  scope === "platform"
+                    ? "bg-[var(--console-surface,var(--card))] text-foreground shadow-[var(--console-shadow-card,none)] hover:bg-[var(--console-surface,var(--card))]"
+                    : "text-muted-foreground hover:text-foreground hover:bg-transparent",
+                )}
                 disabled={!canManagePlatform}
                 onClick={() => {
                   userOverrodeScopeRef.current = true;
@@ -901,8 +931,13 @@ export function CustomizerPage() {
               <Button
                 type="button"
                 size="sm"
-                className="h-7 text-xs"
-                variant={scope === "domain" ? "default" : "outline"}
+                variant="ghost"
+                className={cn(
+                  "h-7 text-xs font-medium",
+                  scope === "domain"
+                    ? "bg-[var(--console-surface,var(--card))] text-foreground shadow-[var(--console-shadow-card,none)] hover:bg-[var(--console-surface,var(--card))]"
+                    : "text-muted-foreground hover:text-foreground hover:bg-transparent",
+                )}
                 disabled={domains.length === 0}
                 onClick={() => {
                   userOverrodeScopeRef.current = true;
@@ -926,7 +961,7 @@ export function CustomizerPage() {
                 }}
               >
                 <SelectTrigger
-                  className="h-8 text-xs"
+                  className="h-8 text-xs bg-[var(--console-surface-subtle,var(--background))] border-[var(--console-border,var(--border))]"
                   aria-label={t("appearance.customizer.select_domain", {
                     defaultValue: "Select domain",
                   })}
@@ -949,13 +984,13 @@ export function CustomizerPage() {
           </div>
 
           {(showUnpublishedBadge || scope === "domain") && (
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex items-center justify-end gap-1.5 pt-0.5">
               {showUnpublishedBadge && (
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
-                  className="h-6 px-2 text-[11px] text-muted-foreground"
+                  className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
                   disabled={saving || publishing || loading}
                   onClick={() => void handleDiscardDraft()}
                 >
@@ -970,7 +1005,7 @@ export function CustomizerPage() {
                   type="button"
                   size="sm"
                   variant="ghost"
-                  className="h-6 px-2 text-[11px] text-muted-foreground"
+                  className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
                   disabled={
                     saving || publishing || loading || !selectedDomainId
                   }
@@ -987,7 +1022,7 @@ export function CustomizerPage() {
         </div>
 
         {/* Scrollable Accordion Controls */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-2.5">
+        <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3">
           {loadError && (
             <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
               {loadError}
@@ -1879,14 +1914,14 @@ export function CustomizerPage() {
       </div>
 
       {/* Right Panel: Live Preview */}
-      <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
-        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b bg-card px-4 py-2">
-          <div className="flex items-center gap-1.5">
+      <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden bg-[var(--console-canvas,var(--muted))]">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-4 py-2">
+          <div className={toolbarTrayClass}>
             <Button
               type="button"
               size="sm"
-              className="h-7 text-xs"
-              variant={previewViewport === "desktop" ? "default" : "outline"}
+              variant="ghost"
+              className={toolbarSegmentClass(previewViewport === "desktop")}
               onClick={() => setPreviewViewport("desktop")}
             >
               <Laptop className="mr-1.5 h-3.5 w-3.5" />
@@ -1897,8 +1932,8 @@ export function CustomizerPage() {
             <Button
               type="button"
               size="sm"
-              className="h-7 text-xs"
-              variant={previewViewport === "mobile" ? "default" : "outline"}
+              variant="ghost"
+              className={toolbarSegmentClass(previewViewport === "mobile")}
               onClick={() => setPreviewViewport("mobile")}
             >
               <Smartphone className="mr-1.5 h-3.5 w-3.5" />
@@ -1908,12 +1943,12 @@ export function CustomizerPage() {
             </Button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1">
+          <div className={cn(toolbarTrayClass, "flex-wrap")}>
             <Button
               type="button"
               size="sm"
-              className="h-7 text-xs"
-              variant={previewView === "home" ? "default" : "outline"}
+              variant="ghost"
+              className={toolbarSegmentClass(previewView === "home")}
               onClick={() => setPreviewView("home")}
             >
               <Home className="mr-1.5 h-3.5 w-3.5" />
@@ -1924,12 +1959,10 @@ export function CustomizerPage() {
             <Button
               type="button"
               size="sm"
-              className="h-7 text-xs"
-              variant={
-                previewView === "webmail" || previewView === "mail"
-                  ? "default"
-                  : "outline"
-              }
+              variant="ghost"
+              className={toolbarSegmentClass(
+                previewView === "webmail" || previewView === "mail",
+              )}
               onClick={() => setPreviewView("mail")}
             >
               <Mail className="mr-1.5 h-3.5 w-3.5" />
@@ -1940,8 +1973,8 @@ export function CustomizerPage() {
             <Button
               type="button"
               size="sm"
-              className="h-7 text-xs"
-              variant={previewView === "compose" ? "default" : "outline"}
+              variant="ghost"
+              className={toolbarSegmentClass(previewView === "compose")}
               onClick={() => setPreviewView("compose")}
             >
               <PenSquare className="mr-1.5 h-3.5 w-3.5" />
@@ -1952,8 +1985,8 @@ export function CustomizerPage() {
             <Button
               type="button"
               size="sm"
-              className="h-7 text-xs"
-              variant={previewView === "calendar" ? "default" : "outline"}
+              variant="ghost"
+              className={toolbarSegmentClass(previewView === "calendar")}
               onClick={() => setPreviewView("calendar")}
             >
               <Calendar className="mr-1.5 h-3.5 w-3.5" />
@@ -1964,8 +1997,8 @@ export function CustomizerPage() {
             <Button
               type="button"
               size="sm"
-              className="h-7 text-xs"
-              variant={previewView === "tasks" ? "default" : "outline"}
+              variant="ghost"
+              className={toolbarSegmentClass(previewView === "tasks")}
               onClick={() => setPreviewView("tasks")}
             >
               <CheckSquare className="mr-1.5 h-3.5 w-3.5" />
@@ -1976,8 +2009,8 @@ export function CustomizerPage() {
             <Button
               type="button"
               size="sm"
-              className="h-7 text-xs"
-              variant={previewView === "notes" ? "default" : "outline"}
+              variant="ghost"
+              className={toolbarSegmentClass(previewView === "notes")}
               onClick={() => setPreviewView("notes")}
             >
               <FileText className="mr-1.5 h-3.5 w-3.5" />
@@ -1988,8 +2021,8 @@ export function CustomizerPage() {
             <Button
               type="button"
               size="sm"
-              className="h-7 text-xs"
-              variant={previewView === "contacts" ? "default" : "outline"}
+              variant="ghost"
+              className={toolbarSegmentClass(previewView === "contacts")}
               onClick={() => setPreviewView("contacts")}
             >
               <Users className="mr-1.5 h-3.5 w-3.5" />
@@ -2000,8 +2033,8 @@ export function CustomizerPage() {
             <Button
               type="button"
               size="sm"
-              className="h-7 text-xs"
-              variant={previewView === "login" ? "default" : "outline"}
+              variant="ghost"
+              className={toolbarSegmentClass(previewView === "login")}
               onClick={() => setPreviewView("login")}
             >
               <LogIn className="mr-1.5 h-3.5 w-3.5" />
@@ -2011,12 +2044,12 @@ export function CustomizerPage() {
             </Button>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className={toolbarTrayClass}>
             <Button
               type="button"
               size="sm"
-              className="h-7 text-xs"
-              variant={previewColorMode === "light" ? "default" : "outline"}
+              variant="ghost"
+              className={toolbarSegmentClass(previewColorMode === "light")}
               onClick={() => setPreviewColorMode("light")}
             >
               <Sun className="mr-1.5 h-3.5 w-3.5" />
@@ -2027,8 +2060,8 @@ export function CustomizerPage() {
             <Button
               type="button"
               size="sm"
-              className="h-7 text-xs"
-              variant={previewColorMode === "dark" ? "default" : "outline"}
+              variant="ghost"
+              className={toolbarSegmentClass(previewColorMode === "dark")}
               onClick={() => setPreviewColorMode("dark")}
             >
               <Moon className="mr-1.5 h-3.5 w-3.5" />
@@ -2039,7 +2072,7 @@ export function CustomizerPage() {
           </div>
         </div>
 
-        <div className="flex-1 min-h-0 bg-muted/20 p-3 flex flex-col">
+        <div className="flex-1 min-h-0 bg-[var(--console-canvas,var(--muted))] bg-[radial-gradient(var(--console-border)_1px,transparent_1px)] [background-size:16px_16px] p-4 flex flex-col items-center overflow-hidden">
           <iframe
             ref={iframeRef}
             title={t("appearance.customizer.preview_iframe_title", {
@@ -2047,7 +2080,10 @@ export function CustomizerPage() {
             })}
             src="/console/appearance/preview-frame"
             onLoad={postPreviewSnapshot}
-            className="w-full flex-1 min-h-[480px] lg:min-h-0 rounded-md border bg-background"
+            className={cn(
+              "w-full flex-1 min-h-[480px] lg:min-h-0 rounded-lg border border-[var(--console-border,var(--border))] bg-background shadow-[var(--console-shadow-card,none)] transition-[max-width] duration-200",
+              previewViewport === "mobile" && "max-w-[420px]",
+            )}
           />
         </div>
       </div>

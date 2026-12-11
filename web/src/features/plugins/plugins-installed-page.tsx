@@ -64,6 +64,7 @@ import {
   upgradePluginFromCatalog,
 } from "./api";
 import { ExtensionInstallDialog } from "./extension-install-dialog";
+import { PluginsGovernanceTabs } from "./plugins-governance-tabs";
 import {
   isReapprovalRequiredError,
   ReapprovalDialog,
@@ -747,6 +748,8 @@ export function PluginsInstalledPage() {
           </div>
         }
       />
+
+      <PluginsGovernanceTabs active="installed" />
 
       <section className="space-y-3" aria-label={t("workspace.apps.builtins")}>
         <h2 className="text-base font-semibold">

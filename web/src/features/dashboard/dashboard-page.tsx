@@ -119,12 +119,14 @@ const DOT_TONE_CLASS: Record<StatusTone, string> = {
 };
 
 const PILL_TONE_CLASS: Record<StatusTone, string> = {
-  healthy: "border-[var(--console-border,var(--border))] bg-background/50",
+  healthy:
+    "border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--background))] text-foreground",
   warning:
     "border-[var(--um-warning-border)] bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]",
   critical:
     "border-[var(--um-danger-border)] bg-[var(--um-danger-fill)] text-[var(--um-danger-text)]",
-  neutral: "border-[var(--console-border,var(--border))] bg-background/50",
+  neutral:
+    "border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--background))] text-foreground",
 };
 
 function formatPlatformVersion(version: string): string {
@@ -359,6 +361,8 @@ export function DashboardPage() {
           defaultValue: "TLS 证书存在到期或签发预警",
         }),
         description: t("console.ops.alert_certs_desc", {
+          expiring: certExpiring,
+          errors: certErrors,
           defaultValue: `有 ${certErrors} 个证书错误、${certExpiring} 个证书将在 30 天内到期。`,
         }),
         to: "/console/certificates",
@@ -381,6 +385,25 @@ export function DashboardPage() {
     }
   }
 
+  const domainsStatus =
+    isLoading || !data
+      ? "neutral"
+      : (data.assets?.domains_attention ?? 0) > 0
+        ? "warning"
+        : (data.assets?.domains_active ?? 0) > 0
+          ? "healthy"
+          : "neutral";
+
+  const mailboxesStatus =
+    isLoading || !data
+      ? "neutral"
+      : (data.assets?.mailboxes_active ?? 0) > 0
+        ? "healthy"
+        : "neutral";
+
+  const quickActionClass =
+    "group flex items-center justify-between gap-2 rounded-md px-3 py-2 text-xs font-medium text-foreground/90 transition-colors hover:bg-muted/50 hover:text-foreground";
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -391,7 +414,10 @@ export function DashboardPage() {
         })}
         badge={
           data?.platform?.version ? (
-            <Badge variant="outline" className="font-mono text-xs">
+            <Badge
+              variant="outline"
+              className="font-mono text-[11px] font-normal tabular-nums border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))]"
+            >
               {formatPlatformVersion(data.platform.version)}
             </Badge>
           ) : undefined
@@ -403,6 +429,7 @@ export function DashboardPage() {
                 type="button"
                 variant="outline"
                 size="sm"
+                className="h-8 text-xs"
                 onClick={() => setSetupDismissed(false)}
               >
                 <Sparkles className="h-3.5 w-3.5 mr-1.5" />
@@ -415,11 +442,15 @@ export function DashboardPage() {
               type="button"
               variant="outline"
               size="sm"
+              className="h-8 px-2.5 text-xs"
               disabled={isFetching}
               onClick={() => void refetch()}
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 mr-1.5 ${isFetching ? "animate-spin" : ""}`}
+                className={cn(
+                  "h-3.5 w-3.5 mr-1.5",
+                  isFetching && "animate-spin",
+                )}
               />
               {t("action.refresh", { defaultValue: "刷新" })}
             </Button>
@@ -439,36 +470,36 @@ export function DashboardPage() {
         />
       )}
 
-      {/* Row 1: Compact System Health Strip */}
+      {/* Row 1: Compact Infrastructure Health Strip */}
       <section
         aria-label={t("console.ops.health_strip", {
           defaultValue: "系统健康状态栏",
         })}
-        className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] p-3"
+        className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)] px-3 py-2.5"
       >
         {isLoading ? (
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-            <Skeleton className="h-8 w-full" />
-            <Skeleton className="h-8 w-full" />
-            <Skeleton className="h-8 w-full" />
-            <Skeleton className="h-8 w-full" />
+            <Skeleton className="h-7 w-full" />
+            <Skeleton className="h-7 w-full" />
+            <Skeleton className="h-7 w-full" />
+            <Skeleton className="h-7 w-full" />
           </div>
         ) : (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {/* DB status */}
             <div
               className={cn(
-                "flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs",
+                "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs",
                 PILL_TONE_CLASS[dbTone],
               )}
             >
               <span
                 className={cn(
-                  "h-2 w-2 rounded-full shrink-0",
+                  "h-1.5 w-1.5 rounded-full shrink-0",
                   DOT_TONE_CLASS[dbTone],
                 )}
               />
-              <Database className="h-3.5 w-3.5 opacity-70 shrink-0" />
+              <Database className="h-3.5 w-3.5 opacity-65 shrink-0" />
               <span className="text-muted-foreground">
                 {t("console.ops.db", { defaultValue: "数据库" })}:
               </span>
@@ -482,26 +513,26 @@ export function DashboardPage() {
             {/* Agent sync status */}
             <div
               className={cn(
-                "flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs",
+                "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs",
                 PILL_TONE_CLASS[agentTone],
               )}
             >
               <span
                 className={cn(
-                  "h-2 w-2 rounded-full shrink-0",
+                  "h-1.5 w-1.5 rounded-full shrink-0",
                   DOT_TONE_CLASS[agentTone],
                 )}
               />
               <span className="text-muted-foreground">
                 {t("console.ops.agent", { defaultValue: "配置同步 (Agent)" })}:
               </span>
-              <span className="font-medium">
+              <span className="font-medium tabular-nums">
                 {t(`console.ops.agent_${agentStatus}`, {
                   defaultValue: agentStatus,
                 })}
               </span>
               {data?.platform?.agent?.applied_generation && (
-                <span className="font-mono text-muted-foreground">
+                <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
                   {data.platform.agent.applied_generation.slice(0, 8)}
                 </span>
               )}
@@ -512,17 +543,17 @@ export function DashboardPage() {
               <Link
                 to="/console/delivery"
                 className={cn(
-                  "flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors hover:border-foreground/30",
+                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors hover:border-foreground/25 hover:bg-muted/40",
                   PILL_TONE_CLASS[deliveryTone],
                 )}
               >
                 <span
                   className={cn(
-                    "h-2 w-2 rounded-full shrink-0",
+                    "h-1.5 w-1.5 rounded-full shrink-0",
                     DOT_TONE_CLASS[deliveryTone],
                   )}
                 />
-                <SendHorizontal className="h-3.5 w-3.5 opacity-70 shrink-0" />
+                <SendHorizontal className="h-3.5 w-3.5 opacity-65 shrink-0" />
                 <span className="text-muted-foreground">
                   {t("console.ops.delivery_24h", {
                     defaultValue: "24h 投递接受率",
@@ -540,13 +571,13 @@ export function DashboardPage() {
               <Link
                 to="/console/delivery"
                 className={cn(
-                  "flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors hover:border-foreground/30",
+                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors hover:border-foreground/25 hover:bg-muted/40",
                   PILL_TONE_CLASS[queueTone],
                 )}
               >
                 <span
                   className={cn(
-                    "h-2 w-2 rounded-full shrink-0",
+                    "h-1.5 w-1.5 rounded-full shrink-0",
                     DOT_TONE_CLASS[queueTone],
                   )}
                 />
@@ -564,17 +595,17 @@ export function DashboardPage() {
               <Link
                 to="/console/certificates"
                 className={cn(
-                  "flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors hover:border-foreground/30",
+                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors hover:border-foreground/25 hover:bg-muted/40",
                   PILL_TONE_CLASS[certTone],
                 )}
               >
                 <span
                   className={cn(
-                    "h-2 w-2 rounded-full shrink-0",
+                    "h-1.5 w-1.5 rounded-full shrink-0",
                     DOT_TONE_CLASS[certTone],
                   )}
                 />
-                <ShieldCheck className="h-3.5 w-3.5 opacity-70 shrink-0" />
+                <ShieldCheck className="h-3.5 w-3.5 opacity-65 shrink-0" />
                 <span className="text-muted-foreground">
                   {t("console.ops.certs", { defaultValue: "TLS 证书" })}:
                 </span>
@@ -598,21 +629,21 @@ export function DashboardPage() {
               <Link
                 to="/console/backup"
                 className={cn(
-                  "flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors hover:border-foreground/30",
+                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors hover:border-foreground/25 hover:bg-muted/40",
                   PILL_TONE_CLASS[backupTone],
                 )}
               >
                 <span
                   className={cn(
-                    "h-2 w-2 rounded-full shrink-0",
+                    "h-1.5 w-1.5 rounded-full shrink-0",
                     DOT_TONE_CLASS[backupTone],
                   )}
                 />
-                <HardDriveDownload className="h-3.5 w-3.5 opacity-70 shrink-0" />
+                <HardDriveDownload className="h-3.5 w-3.5 opacity-65 shrink-0" />
                 <span className="text-muted-foreground">
                   {t("console.ops.backup", { defaultValue: "最近备份" })}:
                 </span>
-                <span className="font-medium">
+                <span className="font-medium tabular-nums">
                   {backupState
                     ? t(`dashboard.backup_status.${backupState}`, {
                         defaultValue: backupState,
@@ -627,7 +658,7 @@ export function DashboardPage() {
               <Link
                 to="/console/domains"
                 className={cn(
-                  "flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors hover:border-foreground/30",
+                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors hover:border-foreground/25 hover:bg-muted/40",
                   PILL_TONE_CLASS[
                     (data?.assets?.domains_attention ?? 0) > 0
                       ? "warning"
@@ -637,7 +668,7 @@ export function DashboardPage() {
               >
                 <span
                   className={cn(
-                    "h-2 w-2 rounded-full shrink-0",
+                    "h-1.5 w-1.5 rounded-full shrink-0",
                     DOT_TONE_CLASS[
                       (data?.assets?.domains_attention ?? 0) > 0
                         ? "warning"
@@ -645,7 +676,7 @@ export function DashboardPage() {
                     ],
                   )}
                 />
-                <Globe className="h-3.5 w-3.5 opacity-70 shrink-0" />
+                <Globe className="h-3.5 w-3.5 opacity-65 shrink-0" />
                 <span className="text-muted-foreground">
                   {t("console.ops.dns_health", { defaultValue: "DNS 状态" })}:
                 </span>
@@ -667,15 +698,15 @@ export function DashboardPage() {
         )}
       </section>
 
-      {/* Row 2: Primary-Secondary Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left 8 cols: Attention / Alerts + Recent Audits */}
+      {/* Row 2: 8:4 Priority Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Left 8 cols: Needs Attention / Actionable Alerts + Recent Audit Activity */}
         <div className="lg:col-span-8 space-y-5">
           {/* Attention / Alerts Card */}
-          <Card className="bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))]">
-            <CardHeader className="pb-3 flex flex-row items-center justify-between space-y-0">
-              <div className="space-y-1">
-                <CardTitle className="text-base flex items-center gap-2">
+          <Card className="bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))] shadow-[var(--console-shadow-card,none)]">
+            <CardHeader className="px-5 py-4 border-b border-[var(--console-border,var(--border))] flex flex-row items-center justify-between space-y-0">
+              <div className="space-y-0.5">
+                <CardTitle className="text-sm font-semibold tracking-tight flex items-center gap-2">
                   {attentionItems.length > 0 ? (
                     <ShieldAlert className="h-4 w-4 text-[var(--um-warning-text)]" />
                   ) : (
@@ -685,7 +716,7 @@ export function DashboardPage() {
                     defaultValue: "告警与待办事项",
                   })}
                 </CardTitle>
-                <CardDescription>
+                <CardDescription className="text-xs">
                   {attentionItems.length > 0
                     ? t("console.ops.attention_card_desc_issues", {
                         count: attentionItems.length,
@@ -697,19 +728,19 @@ export function DashboardPage() {
                 </CardDescription>
               </div>
               {attentionItems.length > 0 && (
-                <Badge variant="warning" className="tabular-nums">
+                <Badge variant="warning" className="tabular-nums text-[11px]">
                   {attentionItems.length}
                 </Badge>
               )}
             </CardHeader>
-            <CardContent className="space-y-3">
+            <CardContent className="p-4 space-y-3">
               {isLoading ? (
                 <div className="space-y-2">
                   <Skeleton className="h-12 w-full" />
                   <Skeleton className="h-12 w-full" />
                 </div>
               ) : attentionItems.length === 0 && !data?.needs_setup ? (
-                <div className="flex items-center gap-3 rounded-md border border-[var(--um-success-border)] bg-[var(--um-success-fill)] px-3.5 py-3 text-sm text-[var(--um-success-text)]">
+                <div className="flex items-center gap-2.5 rounded-md border border-[var(--um-success-border)] bg-[var(--um-success-fill)] px-3.5 py-2.5 text-xs font-medium text-[var(--um-success-text)]">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
                   <span>
                     {t("console.ops.all_clear_summary", {
@@ -719,12 +750,12 @@ export function DashboardPage() {
                   </span>
                 </div>
               ) : (
-                <div className="space-y-2.5">
+                <div className="space-y-2">
                   {attentionItems.map((item) => (
                     <div
                       key={item.id}
                       className={cn(
-                        "flex flex-col gap-2 rounded-md border px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between",
+                        "flex flex-col gap-2.5 rounded-md border px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between",
                         item.tone === "critical"
                           ? "border-[var(--um-danger-border)] bg-[var(--um-danger-fill)]"
                           : "border-[var(--um-warning-border)] bg-[var(--um-warning-fill)]",
@@ -733,7 +764,7 @@ export function DashboardPage() {
                       <div className="min-w-0 space-y-0.5">
                         <div
                           className={cn(
-                            "text-sm font-medium flex items-center gap-1.5",
+                            "text-xs font-semibold flex items-center gap-1.5",
                             item.tone === "critical"
                               ? "text-[var(--um-danger-text)]"
                               : "text-[var(--um-warning-text)]",
@@ -742,7 +773,7 @@ export function DashboardPage() {
                           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                           <span>{item.title}</span>
                         </div>
-                        <p className="text-xs text-muted-foreground">
+                        <p className="text-xs text-muted-foreground leading-relaxed">
                           {item.description}
                         </p>
                       </div>
@@ -751,11 +782,11 @@ export function DashboardPage() {
                           asChild
                           size="sm"
                           variant="outline"
-                          className="shrink-0"
+                          className="group h-7 px-2.5 text-xs shrink-0 bg-[var(--console-surface,var(--background))]"
                         >
                           <Link to={item.to}>
                             {item.actionLabel}
-                            <ArrowUpRight className="h-3.5 w-3.5 ml-1" />
+                            <ArrowUpRight className="h-3.5 w-3.5 ml-1 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                           </Link>
                         </Button>
                       )}
@@ -766,11 +797,11 @@ export function DashboardPage() {
 
               {/* Onboarding / Out-of-Box Checklist when needs_setup */}
               {data?.needs_setup && !setupDismissed && (
-                <div className="rounded-md border border-primary/20 bg-primary/5 p-3.5 space-y-3">
+                <div className="rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--muted))] p-3.5 space-y-3">
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <div className="space-y-0.5">
-                      <div className="text-sm font-medium flex items-center gap-1.5">
-                        <Sparkles className="h-4 w-4 text-primary" />
+                      <div className="text-xs font-semibold flex items-center gap-1.5 text-foreground">
+                        <Sparkles className="h-3.5 w-3.5 text-primary" />
                         {t("page.dashboard.onboarding_title", {
                           defaultValue: "开箱配置检查清单",
                         })}
@@ -787,6 +818,7 @@ export function DashboardPage() {
                         type="button"
                         size="sm"
                         variant="ghost"
+                        className="h-7 px-2 text-xs text-muted-foreground"
                         onClick={handleDismissSetup}
                       >
                         {t("setup.wizard.skip", { defaultValue: "暂隐藏" })}
@@ -829,18 +861,18 @@ export function DashboardPage() {
                       },
                     ].map((step) => {
                       const cardClass =
-                        "flex items-center justify-between gap-2 rounded-md border bg-card px-3 py-2 text-xs font-medium hover:bg-muted/40 transition-colors";
+                        "group flex items-center justify-between gap-2 rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-3 py-2 text-xs font-medium hover:border-foreground/25 transition-colors";
                       const inner = (
                         <>
                           <span className="flex items-center gap-2 min-w-0">
                             {step.done ? (
                               <CheckCircle2 className="h-3.5 w-3.5 text-[var(--um-success-text)] shrink-0" />
                             ) : (
-                              <Circle className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                              <Circle className="h-3.5 w-3.5 text-muted-foreground/70 shrink-0" />
                             )}
                             <span className="truncate">{step.label}</span>
                           </span>
-                          <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                          <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
                         </>
                       );
                       return step.external ? (
@@ -869,41 +901,49 @@ export function DashboardPage() {
 
           {/* Recent Audits & Activity Feed Card */}
           {canReadAudit && (
-            <Card className="bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))]">
-              <CardHeader className="pb-3 flex flex-row items-center justify-between space-y-0">
-                <CardTitle className="text-base flex items-center gap-2">
+            <Card className="bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))] shadow-[var(--console-shadow-card,none)]">
+              <CardHeader className="px-5 py-3.5 border-b border-[var(--console-border,var(--border))] flex flex-row items-center justify-between space-y-0">
+                <CardTitle className="text-sm font-semibold tracking-tight flex items-center gap-2">
                   <ScrollText className="h-4 w-4 text-muted-foreground" />
                   {t("page.dashboard.recent_audit", {
                     defaultValue: "近期审计日志",
                   })}
                 </CardTitle>
-                <Button asChild size="sm" variant="ghost">
+                <Button
+                  asChild
+                  size="sm"
+                  variant="ghost"
+                  className="group h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                >
                   <Link to="/console/audit">
                     {t("action.view_all", { defaultValue: "查看全部" })}
-                    <ArrowUpRight className="h-3.5 w-3.5 ml-1" />
+                    <ArrowUpRight className="h-3.5 w-3.5 ml-1 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                   </Link>
                 </Button>
               </CardHeader>
-              <CardContent>
+              <CardContent className="p-0">
                 {isLoading ? (
-                  <div className="space-y-2">
+                  <div className="p-4 space-y-2">
                     <Skeleton className="h-8 w-full" />
                     <Skeleton className="h-8 w-full" />
                     <Skeleton className="h-8 w-full" />
                   </div>
                 ) : !data?.recent_audits || data.recent_audits.length === 0 ? (
-                  <p className="text-sm text-muted-foreground py-4">
+                  <p className="text-xs text-muted-foreground px-5 py-6 text-center">
                     {t("page.audit.empty", { defaultValue: "暂无审计记录" })}
                   </p>
                 ) : (
-                  <div className="divide-y">
+                  <div className="divide-y divide-[var(--console-border,var(--border))]">
                     {data.recent_audits.map((entry) => (
                       <div
                         key={entry.id}
-                        className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        className="px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs transition-colors hover:bg-muted/30"
                       >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Badge variant="outline" className="font-mono">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Badge
+                            variant="outline"
+                            className="font-mono text-[11px] font-normal border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--background))]"
+                          >
                             {entry.action}
                           </Badge>
                           {entry.target_type && (
@@ -912,7 +952,7 @@ export function DashboardPage() {
                             </span>
                           )}
                         </div>
-                        <span className="text-muted-foreground tabular-nums whitespace-nowrap shrink-0">
+                        <span className="text-[11px] text-muted-foreground tabular-nums whitespace-nowrap shrink-0">
                           {formatH23DateTime(entry.created_at)}
                         </span>
                       </div>
@@ -936,6 +976,7 @@ export function DashboardPage() {
                   : `${data?.assets?.domains_active ?? 0} / ${data?.assets?.domains_total ?? 0}`
               }
               icon={Globe}
+              status={domainsStatus}
               to={canDomains ? "/console/domains" : undefined}
               hint={
                 isLoading ? null : (data?.assets?.domains_pending ?? 0) > 0 ? (
@@ -963,6 +1004,7 @@ export function DashboardPage() {
                   : `${data?.assets?.mailboxes_active ?? 0} / ${data?.assets?.mailboxes_total ?? 0}`
               }
               icon={Mail}
+              status={mailboxesStatus}
               to={canMailboxes ? "/console/mailboxes" : undefined}
               hint={
                 isLoading ? null : (
@@ -1006,121 +1048,97 @@ export function DashboardPage() {
           </div>
 
           {/* Quick Actions Panel */}
-          <Card className="bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))]">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">
+          <Card className="bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))] shadow-[var(--console-shadow-card,none)]">
+            <CardHeader className="px-4 py-3.5 border-b border-[var(--console-border,var(--border))] space-y-0.5">
+              <CardTitle className="text-sm font-semibold tracking-tight">
                 {t("page.dashboard.quick_actions", {
                   defaultValue: "常用快捷入口",
                 })}
               </CardTitle>
-              <CardDescription>
+              <CardDescription className="text-xs">
                 {t("page.dashboard.quick_actions_desc", {
                   defaultValue: "快速前往高频管理与运维功能",
                 })}
               </CardDescription>
             </CardHeader>
-            <CardContent className="grid gap-2">
+            <CardContent className="p-2 space-y-0.5">
               {canDomains && (
-                <Button
-                  asChild
-                  size="sm"
-                  variant="outline"
-                  className="justify-between"
-                >
-                  <Link to="/console/domains">
-                    <span className="flex items-center gap-2">
-                      <Globe className="h-3.5 w-3.5 text-muted-foreground" />
+                <Link to="/console/domains" className={quickActionClass}>
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Globe className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                    <span className="truncate">
                       {t("page.dashboard.add_domain", {
                         defaultValue: "添加域名",
                       })}
                     </span>
-                    <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />
-                  </Link>
-                </Button>
+                  </span>
+                  <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground/70 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
+                </Link>
               )}
               {canMailboxes && (
-                <Button
-                  asChild
-                  size="sm"
-                  variant="outline"
-                  className="justify-between"
-                >
-                  <Link to="/console/mailboxes">
-                    <span className="flex items-center gap-2">
-                      <Mail className="h-3.5 w-3.5 text-muted-foreground" />
+                <Link to="/console/mailboxes" className={quickActionClass}>
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Mail className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                    <span className="truncate">
                       {t("page.dashboard.create_mailbox", {
                         defaultValue: "创建邮箱",
                       })}
                     </span>
-                    <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />
-                  </Link>
-                </Button>
+                  </span>
+                  <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground/70 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
+                </Link>
               )}
               {canAppearance && (
-                <Button
-                  asChild
-                  size="sm"
-                  variant="outline"
-                  className="justify-between"
+                <Link
+                  to="/console/appearance/customize"
+                  className={quickActionClass}
                 >
-                  <Link to="/console/appearance/customize">
-                    <span className="flex items-center gap-2">
-                      <Palette className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Palette className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                    <span className="truncate">
                       {t("page.dashboard.customize_appearance", {
                         defaultValue: "自定义外观",
                       })}
                     </span>
-                    <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />
-                  </Link>
-                </Button>
+                  </span>
+                  <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground/70 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
+                </Link>
               )}
               {canDelivery && (
-                <Button
-                  asChild
-                  size="sm"
-                  variant="outline"
-                  className="justify-between"
-                >
-                  <Link to="/console/delivery">
-                    <span className="flex items-center gap-2">
-                      <SendHorizontal className="h-3.5 w-3.5 text-muted-foreground" />
+                <Link to="/console/delivery" className={quickActionClass}>
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <SendHorizontal className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                    <span className="truncate">
                       {t("console.ops.queue", { defaultValue: "投递队列" })}
                     </span>
-                    <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />
-                  </Link>
-                </Button>
+                  </span>
+                  <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground/70 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
+                </Link>
               )}
               {canSystem && (
-                <Button
-                  asChild
-                  size="sm"
-                  variant="outline"
-                  className="justify-between"
+                <Link
+                  to="/console/system?tab=diagnostics"
+                  className={quickActionClass}
                 >
-                  <Link to="/console/system?tab=diagnostics">
-                    <span className="flex items-center gap-2">
-                      <ServerCog className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <ServerCog className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                    <span className="truncate">
                       {t("nav.system", { defaultValue: "系统设置与诊断" })}
                     </span>
-                    <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />
-                  </Link>
-                </Button>
+                  </span>
+                  <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground/70 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
+                </Link>
               )}
               {canReadAdmins && (
-                <Button
-                  asChild
-                  size="sm"
-                  variant="outline"
-                  className="justify-between"
-                >
-                  <Link to="/console/admins">
-                    <span className="flex items-center gap-2">
-                      <Users className="h-3.5 w-3.5 text-muted-foreground" />
+                <Link to="/console/admins" className={quickActionClass}>
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Users className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                    <span className="truncate">
                       {t("nav.admins", { defaultValue: "管理员与权限" })}
                     </span>
-                    <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />
-                  </Link>
-                </Button>
+                  </span>
+                  <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground/70 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
+                </Link>
               )}
             </CardContent>
           </Card>

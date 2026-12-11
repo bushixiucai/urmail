@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
+import { NotificationsAuditTabs } from "@/features/notifications/notifications-page";
 
 interface AuditLog {
   id: number;
@@ -223,6 +224,8 @@ export function AuditPage() {
           ) : undefined
         }
       />
+
+      <NotificationsAuditTabs active="audit" />
 
       <Card>
         <CardHeader>

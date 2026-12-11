@@ -155,7 +155,7 @@ describe("ConsoleLayout", () => {
     // Unauthorized items are hidden
     expect(screen.queryByText("身份与权限")).toBeNull();
     expect(screen.queryByText("系统设置")).toBeNull();
-    expect(screen.queryByText("审计日志")).toBeNull();
+    expect(screen.queryByText("通知与审计")).toBeNull();
 
     // Topbar warning role badge removed; role label lives in AccountMenu trigger
     const header = document.querySelector("header");
@@ -163,7 +163,7 @@ describe("ConsoleLayout", () => {
     expect(header?.textContent).not.toContain("admins.preset_mail_admin");
   });
 
-  it("renders simplified navigation groups with direct appearance link and expandable plugins menu for super_admin", () => {
+  it("renders 4 flat business domains with zero nested submenus for super_admin", () => {
     authState.admin = {
       role_preset: "super_admin",
       is_super_admin: true,
@@ -178,42 +178,72 @@ describe("ConsoleLayout", () => {
     expect(screen.queryByText("概览")).toBeNull();
     expect(screen.getAllByText("总览").length).toBeGreaterThan(0);
 
-    expect(screen.getByText("邮件服务")).toBeTruthy();
-    expect(screen.getByText("外观与扩展")).toBeTruthy();
-    expect(screen.getByText("基础设施")).toBeTruthy();
-    expect(screen.getByText("开发者与安全")).toBeTruthy();
+    // 3 visible domain headers (+ Overview at top = 4 business domains)
+    expect(screen.getByText("邮件与组织")).toBeTruthy();
+    expect(screen.getByText("工作台与应用")).toBeTruthy();
+    expect(screen.getByText("基础设施与安全")).toBeTruthy();
+    expect(screen.queryByText("开发者与安全")).toBeNull();
 
-    const appearanceLink = screen.getByRole("link", { name: "外观" });
-    expect(appearanceLink.getAttribute("href")).toBe("/console/appearance");
-    expect(screen.queryByText("主题库")).toBeNull();
-    expect(screen.queryByText("主题市场")).toBeNull();
+    // Zero nested submenu toggles
+    expect(document.querySelectorAll("aside nav [aria-expanded]").length).toBe(
+      0,
+    );
 
-    const pluginsToggle = screen.getByRole("button", { name: "插件" });
-    expect(pluginsToggle.getAttribute("aria-expanded")).toBe("false");
+    // Flat items in 邮件与组织
+    expect(
+      screen.getByRole("link", { name: "域名" }).getAttribute("href"),
+    ).toBe("/console/domains");
+    expect(
+      screen.getByRole("link", { name: "邮箱" }).getAttribute("href"),
+    ).toBe("/console/mailboxes");
+    expect(
+      screen.getByRole("link", { name: "别名" }).getAttribute("href"),
+    ).toBe("/console/aliases");
+    expect(
+      screen.getByRole("link", { name: "组织架构" }).getAttribute("href"),
+    ).toBe("/console/organization");
+    expect(
+      screen.getByRole("link", { name: "投递与队列" }).getAttribute("href"),
+    ).toBe("/console/delivery");
+
+    // Flat items in 工作台与应用
+    expect(
+      screen.getByRole("link", { name: "应用中心" }).getAttribute("href"),
+    ).toBe("/console/plugins");
+    expect(
+      screen.getByRole("link", { name: "外观与品牌" }).getAttribute("href"),
+    ).toBe("/console/appearance");
+    expect(
+      screen.getByRole("link", { name: "开放平台" }).getAttribute("href"),
+    ).toBe("/console/open-platform");
     expect(screen.queryByText("已安装插件")).toBeNull();
+    expect(screen.queryByText("插件市场")).toBeNull();
+    expect(screen.queryByText("目录源与治理")).toBeNull();
 
-    // Expand 插件
-    fireEvent.click(pluginsToggle);
-    expect(pluginsToggle.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("已安装插件")).toBeTruthy();
-    expect(screen.getByText("插件市场")).toBeTruthy();
-    expect(screen.getByText("目录源与治理")).toBeTruthy();
-
-    expect(screen.getByText("投递与队列")).toBeTruthy();
-    expect(screen.getByText("站点与主机")).toBeTruthy();
-    expect(screen.getByText("证书与 ACME")).toBeTruthy();
-    expect(screen.getByText("备份与恢复")).toBeTruthy();
-    expect(screen.getByText("系统设置")).toBeTruthy();
-    expect(screen.getByText("开放平台")).toBeTruthy();
-    expect(screen.getByText("管理员与权限")).toBeTruthy();
-    expect(screen.getByText("通知")).toBeTruthy();
-    expect(screen.getByText("审计日志")).toBeTruthy();
+    // Flat items in 基础设施与安全
+    expect(
+      screen.getByRole("link", { name: "站点与证书" }).getAttribute("href"),
+    ).toBe("/console/sites");
+    expect(
+      screen.getByRole("link", { name: "备份与恢复" }).getAttribute("href"),
+    ).toBe("/console/backup");
+    expect(
+      screen.getByRole("link", { name: "身份与权限" }).getAttribute("href"),
+    ).toBe("/console/admins");
+    expect(
+      screen.getByRole("link", { name: "通知与审计" }).getAttribute("href"),
+    ).toBe("/console/notifications");
+    expect(
+      screen.getByRole("link", { name: "系统设置" }).getAttribute("href"),
+    ).toBe("/console/system");
+    expect(screen.queryByText("证书与 ACME")).toBeNull();
+    expect(screen.queryByText("审计日志")).toBeNull();
 
     const workspaceLink = screen.getByRole("link", { name: "工作台" });
     expect(workspaceLink.getAttribute("href")).toBe("/workspace");
   });
 
-  it("auto-expands plugins section and highlights 目录源与治理 on governance route", () => {
+  it("highlights flat parent nav items for plugin sub-routes, certificates, and audit routes", () => {
     authState.admin = {
       role_preset: "super_admin",
       is_super_admin: true,
@@ -222,20 +252,39 @@ describe("ConsoleLayout", () => {
       allowed_domain_ids: [],
     };
 
-    renderConsole("/console/plugins/governance");
+    const { unmount } = renderConsole("/console/plugins/governance");
+    const appsLink = screen.getByRole("link", { name: "应用中心" });
+    expect(appsLink.getAttribute("href")).toBe("/console/plugins");
+    expect(appsLink.className).toContain("bg-accent");
+    unmount();
 
-    const pluginsToggle = screen.getByRole("button", { name: "插件" });
-    expect(pluginsToggle.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.queryByText("主题库")).toBeNull();
+    const { unmount: unmountCerts } = renderConsole("/console/certificates");
+    const sitesLink = screen.getByRole("link", { name: "站点与证书" });
+    expect(sitesLink.getAttribute("href")).toBe("/console/sites");
+    expect(sitesLink.className).toContain("bg-accent");
+    unmountCerts();
 
-    const governanceLink = screen.getByRole("link", { name: "目录源与治理" });
-    expect(governanceLink.getAttribute("href")).toBe(
-      "/console/plugins/sources",
-    );
-    expect(governanceLink.className).toContain("bg-accent");
+    renderConsole("/console/audit");
+    const notifyAuditLink = screen.getByRole("link", { name: "通知与审计" });
+    expect(notifyAuditLink.className).toContain("bg-accent");
   });
 
-  it("populates domain selector from domains field and renders plugin attention badge and console menus", async () => {
+  it("routes audit-only administrators to /console/audit on 通知与审计", () => {
+    authState.admin = {
+      role_preset: "security_auditor",
+      is_super_admin: false,
+      permissions: ["audit:read"],
+      domain_scope: "all",
+      allowed_domain_ids: [],
+    };
+
+    renderConsole("/console/audit");
+    const notifyAuditLink = screen.getByRole("link", { name: "通知与审计" });
+    expect(notifyAuditLink.getAttribute("href")).toBe("/console/audit");
+    expect(notifyAuditLink.className).toContain("bg-accent");
+  });
+
+  it("populates domain selector from domains field and aggregates plugin attention badge onto flat 应用中心 item", async () => {
     authState.admin = {
       role_preset: "custom",
       is_super_admin: false,
@@ -269,13 +318,6 @@ describe("ConsoleLayout", () => {
                     permission: "ai:manage",
                     order: 10,
                   },
-                  {
-                    id: "ai-secret",
-                    label_key: "plugins.urmail_ai.secret",
-                    path: "/console/plugins/urmail-ai?tab=secret",
-                    permission: "system:manage",
-                    order: 20,
-                  },
                 ],
               },
             },
@@ -308,10 +350,13 @@ describe("ConsoleLayout", () => {
 
     await waitFor(() => {
       expect(screen.getByRole("combobox", { name: "域名上下文" })).toBeTruthy();
-      expect(screen.getByText("urMail AI")).toBeTruthy();
       expect(screen.getByLabelText("2 项插件待处理")).toBeTruthy();
     });
-    expect(screen.queryByText("plugins.urmail_ai.secret")).toBeNull();
+    // Zero nested plugin submenus rendered in sidebar
+    expect(document.querySelectorAll("aside nav [aria-expanded]").length).toBe(
+      0,
+    );
+    expect(screen.queryByText("urMail AI")).toBeNull();
   });
 
   it("ignores theme and uninstalled updates in pluginAttentionCount and counts degraded/error/unapproved plugins", async () => {
@@ -423,6 +468,17 @@ describe("ConsoleLayout", () => {
     });
     expect(breadcrumb.textContent).toContain("example.com");
     expect(breadcrumb.textContent).not.toContain("详情");
+  });
+
+  it("uses max-w-[1320px] container on standard routes and wide container on /console/sites/:id", () => {
+    const { unmount } = renderConsole("/console/domains");
+    const stdContainer = document.querySelector("main > div");
+    expect(stdContainer?.className).toContain("max-w-[1320px]");
+    unmount();
+
+    renderConsole("/console/sites/42");
+    const wideContainer = document.querySelector("main > div");
+    expect(wideContainer?.className).not.toContain("max-w-[1320px]");
   });
 
   it("supports full-bleed workbench mode by hiding sidebar and header", () => {

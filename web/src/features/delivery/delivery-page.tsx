@@ -205,7 +205,10 @@ export function DeliveryPage() {
             <div className="text-sm truncate">
               {first?.address ?? "—"}
               {rcpts.length > 1 && (
-                <Badge variant="secondary" className="ml-1.5 text-[11px]">
+                <Badge
+                  variant="secondary"
+                  className="ml-1.5 text-[11px] tabular-nums"
+                >
                   +{rcpts.length - 1}
                 </Badge>
               )}
@@ -384,7 +387,9 @@ export function DeliveryPage() {
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-lg font-semibold">{t("delivery.queue")}</h2>
+            <h2 className="text-base font-semibold tracking-tight">
+              {t("delivery.queue")}
+            </h2>
             <p className="text-xs text-muted-foreground">
               {t("delivery.queue_scope")}
             </p>
@@ -403,7 +408,7 @@ export function DeliveryPage() {
           refreshing={healthQuery.isFetching || queueQuery.isFetching}
           filters={
             <Select value={windowVal} onValueChange={setWindowVal}>
-              <SelectTrigger className="h-8 w-36 text-xs">
+              <SelectTrigger className="h-9 w-36 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -418,7 +423,7 @@ export function DeliveryPage() {
         />
 
         {activeDomainFqdn && (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--console-border,var(--border))] bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
             <span>
               {t("delivery.domain_filter_active", {
                 domain: activeDomainFqdn,
@@ -470,7 +475,7 @@ export function DeliveryPage() {
       >
         {selectedEntry && (
           <div className="space-y-4">
-            <div className="text-xs text-muted-foreground">
+            <div className="text-xs text-muted-foreground tabular-nums">
               {t("delivery.col_size", { defaultValue: "大小" })}:{" "}
               {formatBytes(selectedEntry.message_size)}
             </div>
@@ -480,7 +485,7 @@ export function DeliveryPage() {
                   defaultValue: "收件人与延迟原因",
                 })}
               </h3>
-              <ul className="divide-y rounded-lg border border-border">
+              <ul className="divide-y divide-[var(--console-border,var(--border))] rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))]">
                 {(selectedEntry.recipients ?? []).map((r, idx) => (
                   <li key={`${r.address}-${idx}`} className="p-3 space-y-1">
                     <div className="text-sm font-medium break-all">

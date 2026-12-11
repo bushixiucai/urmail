@@ -106,6 +106,9 @@ interface DepartmentNode extends OrgDepartment {
   depth: number;
 }
 
+const CONSOLE_CARD_CLASS =
+  "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]";
+
 function slugify(value: string): string {
   return value
     .trim()
@@ -660,7 +663,7 @@ export function OrganizationPage() {
 
       {activeTab === "departments" && (
         <div className="grid gap-6 lg:grid-cols-12">
-          <Card className="lg:col-span-7">
+          <Card className={cn("lg:col-span-7", CONSOLE_CARD_CLASS)}>
             <CardHeader>
               <CardTitle className="text-base">
                 {t("org.departments.tree_title", { defaultValue: "部门树" })}
@@ -692,7 +695,7 @@ export function OrganizationPage() {
                   })}
                 />
               ) : (
-                <div className="divide-y divide-border rounded-md border border-border">
+                <div className="divide-y divide-[var(--console-border,var(--border))] rounded-lg border border-[var(--console-border,var(--border))]">
                   {departmentNodes.map((dept) => {
                     const isSelected = dept.id === selectedDeptId;
                     return (
@@ -734,7 +737,7 @@ export function OrganizationPage() {
                                   : {dept.manager_email}
                                 </span>
                               )}
-                              <span>
+                              <span className="tabular-nums">
                                 {t("org.departments.sort_label", {
                                   defaultValue: "排序",
                                 })}
@@ -744,7 +747,10 @@ export function OrganizationPage() {
                           </div>
                         </button>
                         <div className="flex items-center gap-1 shrink-0">
-                          <Badge variant="secondary" className="text-xs">
+                          <Badge
+                            variant="secondary"
+                            className="text-xs tabular-nums"
+                          >
                             {dept.member_count ?? 0}
                           </Badge>
                           {canWrite && (
@@ -793,7 +799,7 @@ export function OrganizationPage() {
             </CardContent>
           </Card>
 
-          <Card className="lg:col-span-5">
+          <Card className={cn("lg:col-span-5", CONSOLE_CARD_CLASS)}>
             <CardHeader>
               <CardTitle className="text-base">
                 {selectedDept
@@ -817,7 +823,7 @@ export function OrganizationPage() {
             </CardHeader>
             <CardContent className="space-y-4">
               {selectedDept && canWrite && (
-                <div className="space-y-2 rounded-md border border-border bg-muted/30 p-3">
+                <div className="space-y-2 rounded-lg border border-[var(--console-border,var(--border))] bg-muted/30 p-3">
                   <div className="grid gap-2">
                     <Select
                       value={deptMemberMailboxId}
@@ -896,7 +902,7 @@ export function OrganizationPage() {
                       })}
                     </div>
                   ) : (
-                    <div className="divide-y divide-border rounded-md border border-border">
+                    <div className="divide-y divide-[var(--console-border,var(--border))] rounded-lg border border-[var(--console-border,var(--border))]">
                       {deptMembers.map((member) => (
                         <div
                           key={member.mailbox_id}
@@ -953,7 +959,7 @@ export function OrganizationPage() {
 
       {activeTab === "groups" && (
         <div className="grid gap-6 lg:grid-cols-12">
-          <Card className="lg:col-span-7">
+          <Card className={cn("lg:col-span-7", CONSOLE_CARD_CLASS)}>
             <CardHeader>
               <CardTitle className="text-base">
                 {t("org.groups.list_title", { defaultValue: "群组列表" })}
@@ -985,7 +991,7 @@ export function OrganizationPage() {
                   })}
                 />
               ) : (
-                <div className="divide-y divide-border rounded-md border border-border">
+                <div className="divide-y divide-[var(--console-border,var(--border))] rounded-lg border border-[var(--console-border,var(--border))]">
                   {groups.map((group) => {
                     const isSelected = group.id === selectedGroupId;
                     return (
@@ -1022,7 +1028,10 @@ export function OrganizationPage() {
                           )}
                         </button>
                         <div className="flex items-center gap-1 shrink-0">
-                          <Badge variant="secondary" className="text-xs">
+                          <Badge
+                            variant="secondary"
+                            className="text-xs tabular-nums"
+                          >
                             {group.member_count ?? 0}
                           </Badge>
                           {canWrite && (
@@ -1060,7 +1069,7 @@ export function OrganizationPage() {
             </CardContent>
           </Card>
 
-          <Card className="lg:col-span-5">
+          <Card className={cn("lg:col-span-5", CONSOLE_CARD_CLASS)}>
             <CardHeader>
               <CardTitle className="text-base">
                 {selectedGroup
@@ -1082,7 +1091,7 @@ export function OrganizationPage() {
             </CardHeader>
             <CardContent className="space-y-4">
               {selectedGroup && canWrite && (
-                <div className="space-y-2 rounded-md border border-border bg-muted/30 p-3">
+                <div className="space-y-2 rounded-lg border border-[var(--console-border,var(--border))] bg-muted/30 p-3">
                   <Select
                     value={groupMemberMailboxId}
                     onValueChange={setGroupMemberMailboxId}
@@ -1158,7 +1167,7 @@ export function OrganizationPage() {
                       })}
                     </div>
                   ) : (
-                    <div className="divide-y divide-border rounded-md border border-border">
+                    <div className="divide-y divide-[var(--console-border,var(--border))] rounded-lg border border-[var(--console-border,var(--border))]">
                       {groupMembers.map((member) => (
                         <div
                           key={member.mailbox_id}
@@ -1215,7 +1224,7 @@ export function OrganizationPage() {
       )}
 
       {activeTab === "visibility" && (
-        <Card className="max-w-2xl">
+        <Card className={cn("max-w-2xl", CONSOLE_CARD_CLASS)}>
           <CardHeader>
             <CardTitle className="text-base">
               {t("org.visibility.title", { defaultValue: "通讯录可见性策略" })}
@@ -1255,7 +1264,7 @@ export function OrganizationPage() {
                         "w-full rounded-lg border p-4 text-left transition-colors",
                         active
                           ? "border-primary bg-primary/5"
-                          : "border-border hover:bg-muted/40",
+                          : "border-[var(--console-border,var(--border))] hover:bg-muted/40",
                         !canWrite && "opacity-70 cursor-not-allowed",
                       )}
                     >
@@ -1381,6 +1390,7 @@ export function OrganizationPage() {
                 </label>
                 <Input
                   type="number"
+                  className="tabular-nums"
                   value={deptSortOrder}
                   onChange={(e) => setDeptSortOrder(e.target.value)}
                 />
@@ -1547,7 +1557,7 @@ export function OrganizationPage() {
                 placeholder="design@example.test"
               />
             </div>
-            <div className="flex items-center justify-between rounded-md border border-border p-3">
+            <div className="flex items-center justify-between rounded-lg border border-[var(--console-border,var(--border))] p-3">
               <div>
                 <div className="text-xs font-medium text-foreground">
                   {t("org.groups.field_sync_alias", {

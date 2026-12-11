@@ -175,6 +175,26 @@ describe("Console Primitives", () => {
       fireEvent.click(tabB);
       expect(onChange).toHaveBeenCalledWith("b");
     });
+
+    it("supports optional custom badge alongside underline active indicator", () => {
+      render(
+        <ConsoleTabs
+          tabs={[
+            {
+              id: "sites",
+              label: "站点管理",
+              badge: <span data-testid="tab-custom-badge">NEW</span>,
+            },
+          ]}
+          value="sites"
+          onChange={vi.fn()}
+        />,
+      );
+
+      const tab = screen.getByRole("tab", { name: /站点管理/ });
+      expect(tab.className).toContain("border-foreground");
+      expect(screen.getByTestId("tab-custom-badge").textContent).toBe("NEW");
+    });
   });
 
   describe("StatCard", () => {
@@ -196,6 +216,16 @@ describe("Console Primitives", () => {
       expect(screen.getByText("10 活跃")).toBeTruthy();
       const link = screen.getByRole("link");
       expect(link.getAttribute("href")).toBe("/console/domains");
+    });
+
+    it("renders optional status dot and trend indicator", () => {
+      const { container } = render(
+        <StatCard title="投递队列" value={0} status="healthy" trend="+0%" />,
+      );
+
+      expect(screen.getByText("投递队列")).toBeTruthy();
+      expect(screen.getByText("+0%")).toBeTruthy();
+      expect(container.querySelector(".rounded-full")).toBeTruthy();
     });
   });
 

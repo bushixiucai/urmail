@@ -352,7 +352,7 @@ export function AdminsPage() {
               })}
             </Badge>
             {a.domain_scope === "selected" && (
-              <Badge variant="outline" className="text-[11px]">
+              <Badge variant="outline" className="text-[11px] tabular-nums">
                 {t("admins.domain_scope_limited", {
                   count: a.allowed_domain_ids?.length ?? 0,
                   defaultValue: `限 ${a.allowed_domain_ids?.length ?? 0} 个域名`,
@@ -535,7 +535,7 @@ export function AdminsPage() {
                   setPage(1);
                 }}
               >
-                <SelectTrigger className="h-8 w-32 text-xs">
+                <SelectTrigger className="h-9 w-32 text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

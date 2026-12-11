@@ -317,7 +317,7 @@ export function DomainListPage() {
               setPage(1);
             }}
           >
-            <SelectTrigger className="h-8 w-40 text-xs">
+            <SelectTrigger className="h-9 w-40 text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

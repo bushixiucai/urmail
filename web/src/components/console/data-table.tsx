@@ -133,7 +133,7 @@ export function DataTable<TData>({
   return (
     <div className={cn("space-y-3", className)}>
       {enableRowSelection && selectedRows.length > 0 && bulkActions && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/60 px-3.5 py-2 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--console-border,var(--border))] bg-muted/50 px-3.5 py-2 text-sm">
           <span className="font-medium text-foreground tabular-nums">
             {t("console.table.selected_count", {
               count: selectedRows.length,
@@ -146,13 +146,19 @@ export function DataTable<TData>({
         </div>
       )}
 
-      <div className="rounded-lg border border-border bg-card overflow-hidden">
+      <div className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)] overflow-hidden">
         <Table>
-          <TableHeader className="bg-muted/40">
+          <TableHeader className="sticky top-0 z-10 bg-muted/40">
             {table.getHeaderGroups().map((headerGroup) => (
-              <TableRow key={headerGroup.id} className="hover:bg-transparent">
+              <TableRow
+                key={headerGroup.id}
+                className="border-b border-[var(--console-border,var(--border))] hover:bg-transparent"
+              >
                 {headerGroup.headers.map((header) => (
-                  <TableHead key={header.id}>
+                  <TableHead
+                    key={header.id}
+                    className="h-9 px-3.5 text-xs font-medium text-muted-foreground whitespace-nowrap"
+                  >
                     {header.isPlaceholder
                       ? null
                       : flexRender(
@@ -169,10 +175,13 @@ export function DataTable<TData>({
               Array.from({ length: skeletonRows }).map((_, idx) => (
                 <TableRow
                   key={`skeleton-${idx}`}
-                  className="hover:bg-transparent"
+                  className="h-11 border-b border-[var(--console-border,var(--border))] hover:bg-transparent"
                 >
                   {mergedColumns.map((_, colIdx) => (
-                    <TableCell key={`skeleton-cell-${colIdx}`}>
+                    <TableCell
+                      key={`skeleton-cell-${colIdx}`}
+                      className="px-3.5 py-2"
+                    >
                       <Skeleton className="h-4 w-full max-w-[180px]" />
                     </TableCell>
                   ))}
@@ -189,6 +198,7 @@ export function DataTable<TData>({
                     }
                     description={emptyDescription}
                     action={emptyAction}
+                    className="rounded-none border-0 bg-transparent py-12"
                   />
                 </TableCell>
               </TableRow>
@@ -197,13 +207,19 @@ export function DataTable<TData>({
                 <TableRow
                   key={row.id}
                   data-state={row.getIsSelected() ? "selected" : undefined}
-                  className={cn(onRowClick && "cursor-pointer")}
+                  className={cn(
+                    "h-11 border-b border-[var(--console-border,var(--border))] transition-colors hover:bg-muted/35 data-[state=selected]:bg-muted/55",
+                    onRowClick && "cursor-pointer",
+                  )}
                   onClick={
                     onRowClick ? () => onRowClick(row.original) : undefined
                   }
                 >
                   {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id}>
+                    <TableCell
+                      key={cell.id}
+                      className="px-3.5 py-2 text-sm tabular-nums"
+                    >
                       {flexRender(
                         cell.column.columnDef.cell,
                         cell.getContext(),

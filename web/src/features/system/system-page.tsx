@@ -48,8 +48,11 @@ interface Announcement {
 
 type SystemTab = "settings" | "dns-vault" | "diagnostics";
 
+const CONSOLE_CARD_CLASS =
+  "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]";
+
 const textAreaClass =
-  "min-h-24 w-full rounded-md border bg-background px-3 py-2 text-sm";
+  "min-h-24 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 export function SystemPage() {
   const { t, i18n } = useTranslation();
@@ -144,7 +147,7 @@ export function SystemPage() {
           <div className="space-y-6">
             <SettingsEditor platform />
 
-            <Card>
+            <Card className={CONSOLE_CARD_CLASS}>
               <CardHeader>
                 <CardTitle className="text-base">
                   {t("support.announcements")}
@@ -163,7 +166,10 @@ export function SystemPage() {
                 ) : (
                   <div className="space-y-3">
                     {announcements.map((a) => (
-                      <article className="rounded-lg border p-4" key={a.id}>
+                      <article
+                        className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,transparent)] p-4"
+                        key={a.id}
+                      >
                         <h3 className="font-medium break-words">
                           {localText(a.title)}
                         </h3>
@@ -229,7 +235,7 @@ export function SystemPage() {
 
                 {canManageSystem && (
                   <form
-                    className="grid gap-3 md:grid-cols-2 border-t pt-4"
+                    className="grid gap-3 md:grid-cols-2 border-t border-[var(--console-border,var(--border))] pt-4"
                     onSubmit={(e) => {
                       e.preventDefault();
                       const form = e.currentTarget;
@@ -308,7 +314,7 @@ export function SystemPage() {
         )}
 
         {activeTab === "dns-vault" && canManageSystem && (
-          <Card>
+          <Card className={CONSOLE_CARD_CLASS}>
             <CardHeader className="flex flex-row items-center justify-between gap-4 space-y-0">
               <div className="space-y-1">
                 <CardTitle className="text-base flex items-center gap-2">

@@ -41,7 +41,7 @@ export function SettingsShell<T extends string = string>({
         <nav
           aria-label={ariaLabel}
           role="tablist"
-          className="flex flex-row gap-1 overflow-x-auto pb-1 md:pb-0 md:flex-col md:w-52 md:shrink-0 md:space-y-0.5 md:gap-0 md:overflow-visible"
+          className="flex flex-row gap-1 overflow-x-auto pb-1 md:pb-0 md:flex-col md:w-52 md:shrink-0 md:space-y-0.5 md:gap-0 md:overflow-visible md:sticky md:top-16"
         >
           {visible.map((item) => {
             const Icon = item.icon;
@@ -54,13 +54,20 @@ export function SettingsShell<T extends string = string>({
                 aria-selected={active}
                 onClick={() => onChange(item.id)}
                 className={cn(
-                  "inline-flex items-center gap-2.5 rounded-md px-3 py-1.5 text-sm whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:w-full md:justify-start",
+                  "relative inline-flex items-center gap-2.5 rounded-md px-3 py-2 text-sm whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:w-full md:justify-start",
                   active
-                    ? "bg-accent text-foreground font-medium"
+                    ? "bg-accent text-foreground font-medium before:hidden md:before:block before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-0.5 before:rounded-full before:bg-foreground"
                     : "text-muted-foreground hover:text-foreground hover:bg-accent/50",
                 )}
               >
-                {Icon && <Icon className="h-4 w-4 shrink-0" />}
+                {Icon && (
+                  <Icon
+                    className={cn(
+                      "h-4 w-4 shrink-0 transition-colors",
+                      active ? "text-foreground" : "text-muted-foreground",
+                    )}
+                  />
+                )}
                 <span className="truncate">{item.label}</span>
                 {item.badge !== undefined && item.badge !== null && (
                   <span className="ml-auto shrink-0">{item.badge}</span>

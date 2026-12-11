@@ -66,19 +66,25 @@
 }
 
 .console-shell {
-  --console-canvas: oklch(0.978 0.003 250);
-  --console-surface: oklch(1 0 0);
-  --console-sidebar: oklch(0.985 0.002 250);
-  --console-border: oklch(0.91 0.005 250);
-  --console-sidebar-border: oklch(0.915 0.004 250);
+  --console-canvas: hsl(210 40% 98%);
+  --console-surface: hsl(0 0% 100%);
+  --console-surface-subtle: hsl(210 40% 99%);
+  --console-sidebar: hsl(210 33% 98.5%);
+  --console-border: rgba(15, 23, 42, 0.08);
+  --console-sidebar-border: rgba(15, 23, 42, 0.07);
+  --console-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --console-shadow-drawer: -8px 0 28px rgba(15, 23, 42, 0.08);
 }
 
 .dark .console-shell {
-  --console-canvas: oklch(0.13 0.008 260);
-  --console-surface: oklch(0.17 0.009 260);
-  --console-sidebar: oklch(0.15 0.008 260);
+  --console-canvas: oklch(0.135 0.006 260);
+  --console-surface: oklch(0.175 0.007 260);
+  --console-surface-subtle: oklch(0.16 0.006 260);
+  --console-sidebar: oklch(0.15 0.006 260);
   --console-border: oklch(1 0 0 / 9%);
-  --console-sidebar-border: oklch(1 0 0 / 8%);
+  --console-sidebar-border: oklch(1 0 0 / 7%);
+  --console-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --console-shadow-drawer: -8px 0 32px rgba(0, 0, 0, 0.5);
 }
 
 @theme inline {

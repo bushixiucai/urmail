@@ -1,7 +1,11 @@
 import { Navigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Code2, KeyRound, Webhook } from "lucide-react";
-import { ConsoleTabs, PageHeader } from "@/components/console";
+import {
+  ConsoleTabs,
+  type ConsoleTabItem,
+  PageHeader,
+} from "@/components/console";
 import { useOptionalAuth } from "@/app/auth-context";
 import { OverviewSection } from "./overview-section";
 import { CredentialsSection } from "./credentials-section";
@@ -29,11 +33,7 @@ export function OpenPlatformPage() {
     ? auth.hasAnyPermission("open_api:read", "open_api:write")
     : true;
 
-  const tabs: Array<{
-    id: OpenPlatformTab;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-  }> = [
+  const tabs: ConsoleTabItem<OpenPlatformTab>[] = [
     ...(canOverview
       ? [
           {
