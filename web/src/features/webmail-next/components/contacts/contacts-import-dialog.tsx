@@ -185,11 +185,11 @@ export function ContactsImportDialog({
     >
       <DialogContent
         data-testid="contacts-import-dialog"
-        className="max-w-md border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink)] p-0 overflow-hidden gap-0"
+        className="max-w-md rounded-xl border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink)] shadow-[var(--um-shadow-card)] p-0 overflow-hidden gap-0"
       >
-        <DialogHeader className="px-5 py-3.5 border-b border-[var(--um-border)] bg-[var(--um-ground)] text-left">
-          <DialogTitle className="flex items-center gap-2 text-sm font-semibold text-[var(--um-ink)]">
-            <Upload className="w-4 h-4 text-[var(--um-ink-secondary)]" />
+        <DialogHeader className="px-5 py-4 border-b border-[var(--um-border)] bg-[var(--um-surface)] text-left">
+          <DialogTitle className="flex items-center gap-2 text-base font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
+            <Upload className="w-4 h-4 text-[var(--um-ink-muted)]" />
             <span>{t("webmail_next.contacts_import_btn")}</span>
           </DialogTitle>
           <DialogDescription className="text-xs text-[var(--um-ink-secondary)] leading-relaxed pt-1">
@@ -227,7 +227,7 @@ export function ContactsImportDialog({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
                 {t("settings.import.format")}
               </label>
               <Select
@@ -242,7 +242,7 @@ export function ContactsImportDialog({
               >
                 <SelectTrigger
                   data-testid="contacts-import-format"
-                  className="h-8 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+                  className="h-8 rounded-lg text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] shadow-none"
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -253,7 +253,7 @@ export function ContactsImportDialog({
               </Select>
             </div>
             <div>
-              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
                 {t("settings.import.duplicate_mode")}
               </label>
               <Select
@@ -268,7 +268,7 @@ export function ContactsImportDialog({
               >
                 <SelectTrigger
                   data-testid="contacts-import-mode"
-                  className="h-8 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+                  className="h-8 rounded-lg text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] shadow-none"
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -286,7 +286,7 @@ export function ContactsImportDialog({
 
           {groups.length > 0 && (
             <div>
-              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
                 {t("webmail_next.contacts_import_target_group")}
               </label>
               <Select
@@ -296,7 +296,7 @@ export function ContactsImportDialog({
               >
                 <SelectTrigger
                   data-testid="contacts-import-group-select"
-                  className="h-8 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+                  className="h-8 rounded-lg text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] shadow-none"
                 >
                   <SelectValue
                     placeholder={t("webmail_next.contacts_import_no_group")}
@@ -317,7 +317,7 @@ export function ContactsImportDialog({
           )}
 
           <div>
-            <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
+            <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
               {t("people.import_file")}
             </label>
             <Input
@@ -326,7 +326,7 @@ export function ContactsImportDialog({
               disabled={busy}
               accept=".vcf,.csv,text/vcard,text/csv"
               onChange={handleFileChange}
-              className="h-auto py-1.5 text-xs text-[var(--um-ink-secondary)]"
+              className="h-auto rounded-lg border-[var(--um-border-strong)] bg-[var(--um-ground)] py-1.5 text-xs text-[var(--um-ink-secondary)] shadow-none"
             />
             <p className="mt-1 text-[11px] text-[var(--um-ink-muted)]">
               {t("webmail_next.contacts_import_file_hint")}
@@ -336,7 +336,7 @@ export function ContactsImportDialog({
           {preview && (
             <div
               data-testid="contacts-import-preview"
-              className="p-3 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)] space-y-2 tabular-nums"
+              className="p-3 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface-subtle)] space-y-2 tabular-nums"
             >
               <div className="font-medium text-[var(--um-ink)]">
                 {t("people.import_preview", {
@@ -353,7 +353,7 @@ export function ContactsImportDialog({
               </div>
 
               {preview.names && preview.names.length > 0 && (
-                <div className="pt-1 border-t border-[var(--um-border-subtle)] space-y-1">
+                <div className="pt-1 border-t border-[var(--um-border)] space-y-1">
                   <div className="text-[11px] font-medium text-[var(--um-ink-secondary)]">
                     {t("webmail_next.contacts_import_preview_names")}
                   </div>
@@ -361,7 +361,7 @@ export function ContactsImportDialog({
                     {preview.names.slice(0, 8).map((name, i) => (
                       <span
                         key={i}
-                        className="px-1.5 py-0.5 rounded bg-[var(--um-surface)] border border-[var(--um-border)] text-[11px] text-[var(--um-ink)]"
+                        className="px-1.5 py-0.5 rounded-md bg-[var(--um-surface-muted)] text-[11px] text-[var(--um-ink)]"
                       >
                         {name}
                       </span>
@@ -378,7 +378,7 @@ export function ContactsImportDialog({
               {preview.errors && preview.errors.length > 0 && (
                 <div
                   data-testid="contacts-import-row-errors"
-                  className="pt-1 border-t border-[var(--um-border-subtle)] space-y-1"
+                  className="pt-1 border-t border-[var(--um-border)] space-y-1"
                 >
                   <div className="text-[11px] font-medium text-[var(--um-danger-text)]">
                     {t("webmail_next.contacts_import_row_errors")}
@@ -394,7 +394,7 @@ export function ContactsImportDialog({
               )}
 
               {!preview.committed && preview.valid > 0 && (
-                <label className="pt-2 border-t border-[var(--um-border-subtle)] flex items-center gap-2 cursor-pointer text-[var(--um-ink)]">
+                <label className="pt-2 border-t border-[var(--um-border)] flex items-center gap-2 cursor-pointer text-[var(--um-ink)]">
                   <Checkbox
                     data-testid="contacts-import-confirm-checkbox"
                     checked={confirmed}
@@ -407,14 +407,14 @@ export function ContactsImportDialog({
           )}
         </div>
 
-        <DialogFooter className="px-5 py-3 border-t border-[var(--um-border)] bg-[var(--um-ground)] flex-row items-center justify-end gap-2">
+        <DialogFooter className="px-5 py-3 border-t border-[var(--um-border)] bg-[var(--um-surface)] flex-row items-center justify-end gap-2">
           <Button
             type="button"
             variant="ghost"
             size="sm"
             data-testid="contacts-import-cancel-btn"
             onClick={resetAndClose}
-            className="h-8 px-3 text-xs text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)]"
+            className="h-8 rounded-lg px-3 text-xs text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)]"
           >
             {t("action.cancel")}
           </Button>
@@ -425,7 +425,7 @@ export function ContactsImportDialog({
             data-testid="contacts-import-preview-btn"
             disabled={busy || !content.trim()}
             onClick={() => void handlePreview()}
-            className="h-8 border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+            className="h-8 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3 text-xs font-medium text-[var(--um-ink)] shadow-none hover:bg-[var(--um-surface-muted)]"
           >
             {t("people.preview_import")}
           </Button>
@@ -441,7 +441,7 @@ export function ContactsImportDialog({
               !confirmed
             }
             onClick={() => void handleCommit()}
-            className="h-8 bg-primary hover:bg-primary/90 px-3 text-primary-foreground text-xs font-semibold"
+            className="h-8 rounded-lg bg-primary hover:bg-primary/90 px-3 text-primary-foreground text-xs font-medium"
           >
             {t("people.commit_import")}
           </Button>

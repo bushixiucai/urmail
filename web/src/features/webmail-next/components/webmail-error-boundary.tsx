@@ -99,13 +99,15 @@ class ErrorBoundaryClass extends Component<
       return (
         <div
           data-testid="webmail-error-boundary-fallback"
-          className="p-6 bg-[var(--um-ground)] border border-[var(--um-danger-border)] rounded-xl text-center space-y-3 m-4 shadow-xs"
+          className="p-6 bg-[var(--um-surface)] border border-[var(--um-border)] rounded-xl text-center space-y-3 m-4 shadow-[var(--um-shadow-card)]"
         >
           <div className="w-10 h-10 mx-auto rounded-full bg-[var(--um-danger-fill-soft)] flex items-center justify-center text-[var(--um-danger-strong)]">
             <AlertTriangle className="w-5 h-5" />
           </div>
           <div>
-            <h4 className="text-sm font-bold text-[var(--um-ink)]">{title}</h4>
+            <h4 className="text-sm font-semibold text-[var(--um-ink)]">
+              {title}
+            </h4>
             <p className="text-xs text-[var(--um-ink-secondary)] mt-1 max-w-md mx-auto">
               {desc}
             </p>
@@ -120,7 +122,7 @@ class ErrorBoundaryClass extends Component<
               data-testid="btn-error-boundary-retry"
               type="button"
               onClick={this.reset}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-xs font-semibold rounded-md shadow-xs hover:brightness-105 active:brightness-95 transition-all"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-xs font-medium rounded-lg hover:bg-[var(--um-cta-hover)] transition-colors"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>{retryText}</span>
@@ -129,7 +131,7 @@ class ErrorBoundaryClass extends Component<
               data-testid="btn-error-boundary-fallback-theme"
               type="button"
               onClick={this.switchToFallbackTheme}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink)] text-xs font-semibold rounded-md shadow-xs hover:bg-[var(--um-surface-muted)] transition-all"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] text-xs font-medium rounded-lg hover:bg-[var(--um-surface-muted)] transition-colors"
             >
               <ShieldCheck className="w-3.5 h-3.5" />
               <span>{fallbackThemeText}</span>

@@ -508,7 +508,7 @@ export function SieveRulesSection({
           type="button"
           size="sm"
           onClick={() => setShowNewForm(!showNewForm)}
-          className="h-8 px-3 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1"
+          className="h-8 px-3 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>{t("settings.rules.new_rule", "Add Filter")}</span>
@@ -566,7 +566,7 @@ export function SieveRulesSection({
             rulesData.rules.forwarding.target && (
               <div
                 data-testid="rules-global-forwarding-banner"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--um-border)] bg-[var(--um-ground)] px-3.5 py-2.5 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] px-3.5 py-2.5 text-xs"
               >
                 <div className="flex items-center gap-2 text-[var(--um-ink)]">
                   <Forward className="w-4 h-4 shrink-0 text-[var(--um-ink-secondary)]" />
@@ -580,7 +580,7 @@ export function SieveRulesSection({
                 </div>
                 <Link
                   to="/workspace/settings?tab=forwarding"
-                  className="font-medium text-primary hover:underline"
+                  className="font-medium text-[var(--um-ink)] underline underline-offset-4"
                 >
                   {t("settings.rules.manage_forwarding", "Manage forwarding")}
                 </Link>
@@ -590,7 +590,7 @@ export function SieveRulesSection({
           {isLegacyReadOnly && (
             <div
               data-testid="legacy-sieve-banner"
-              className="p-4 rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-ground)] space-y-3"
+              className="p-4 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] space-y-3"
             >
               <div className="flex items-start gap-2.5">
                 <ShieldAlert className="w-4 h-4 text-[var(--um-ink-secondary)] mt-0.5 shrink-0" />
@@ -655,7 +655,7 @@ export function SieveRulesSection({
                         )}
                   </Button>
                   {showLegacySource && (
-                    <pre className="mt-2 p-2.5 rounded border border-[var(--um-border)] bg-[var(--um-surface)] text-[11px] font-mono overflow-x-auto max-h-40">
+                    <pre className="mt-2 p-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)] text-[11px] font-mono overflow-x-auto max-h-40">
                       {legacyScriptPreview}
                     </pre>
                   )}
@@ -669,7 +669,7 @@ export function SieveRulesSection({
                   size="sm"
                   disabled={takingOver}
                   onClick={() => handleTakeover(true)}
-                  className="h-8 px-3 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold"
+                  className="h-8 px-3 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold"
                 >
                   {t(
                     "settings.rules.takeover_parsed",
@@ -696,10 +696,10 @@ export function SieveRulesSection({
             <form
               data-testid="new-rule-form"
               onSubmit={handleAddRule}
-              className="p-4 bg-[var(--um-ground)] border border-[var(--um-border-strong)] rounded-xl space-y-4"
+              className="p-4 border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] rounded-xl space-y-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[var(--um-ink)]">
+                <span className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
                   {t("settings.rules.create_rule", "Create New Rule")}
                 </span>
                 <div className="flex items-center gap-2 text-xs">
@@ -715,7 +715,7 @@ export function SieveRulesSection({
                         match_type: e.target.value as "all" | "any",
                       })
                     }
-                    className="h-7 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+                    className="h-7 px-2 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)]"
                   >
                     <option value="all">
                       {t("settings.rules.match_all", "All conditions (AND)")}
@@ -741,7 +741,7 @@ export function SieveRulesSection({
                           header: e.target.value as RuleHeader,
                         })
                       }
-                      className="sm:col-span-3 h-8 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+                      className="sm:col-span-3 h-8 px-2 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)]"
                     >
                       <option value="from">
                         {t("settings.rules.header_from", "From")}
@@ -788,7 +788,7 @@ export function SieveRulesSection({
                               match: e.target.value as RuleMatchOperator,
                             })
                           }
-                          className="sm:col-span-3 h-8 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+                          className="sm:col-span-3 h-8 px-2 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)]"
                         >
                           {cond.header === "size" ? (
                             <>
@@ -848,7 +848,7 @@ export function SieveRulesSection({
                               )
                         }
                         required
-                        className="sm:col-span-5 h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+                        className="sm:col-span-5 h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
                       />
                     ) : (
                       <span className="sm:col-span-8 text-xs text-[var(--um-ink-secondary)] px-1">
@@ -927,7 +927,7 @@ export function SieveRulesSection({
                           type: e.target.value as DraftAction["type"],
                         })
                       }
-                      className="sm:col-span-5 h-8 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+                      className="sm:col-span-5 h-8 px-2 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)]"
                     >
                       <option value="fileinto">
                         {t("settings.rules.action_fileinto", "Move to Folder")}
@@ -959,7 +959,7 @@ export function SieveRulesSection({
                         onChange={(e) =>
                           updateDraftAction(aIdx, { folder: e.target.value })
                         }
-                        className="sm:col-span-6 h-8 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+                        className="sm:col-span-6 h-8 px-2 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)]"
                       >
                         <option value="INBOX">INBOX</option>
                         {folders
@@ -978,7 +978,7 @@ export function SieveRulesSection({
                           onChange={(e) =>
                             updateDraftAction(aIdx, { keyword: e.target.value })
                           }
-                          className="sm:col-span-6 h-8 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+                          className="sm:col-span-6 h-8 px-2 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)]"
                         >
                           {labels.map((lbl) => (
                             <option key={lbl.id} value={lbl.keyword}>
@@ -1006,7 +1006,7 @@ export function SieveRulesSection({
                           onChange={(e) =>
                             updateDraftAction(aIdx, { target: e.target.value })
                           }
-                          className="sm:col-span-6 h-8 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+                          className="sm:col-span-6 h-8 px-2 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)]"
                         >
                           {forwardingTargets.map((ft) => (
                             <option key={ft.id} value={ft.target_email}>
@@ -1017,7 +1017,7 @@ export function SieveRulesSection({
                       ) : (
                         <Link
                           to="/workspace/settings?tab=forwarding"
-                          className="sm:col-span-6 text-xs text-primary hover:underline px-1"
+                          className="sm:col-span-6 text-xs text-[var(--um-ink)] underline underline-offset-4 px-1"
                         >
                           {t(
                             "settings.rules.no_verified_targets_hint",
@@ -1099,7 +1099,7 @@ export function SieveRulesSection({
                   type="submit"
                   size="sm"
                   disabled={saving}
-                  className="h-8 px-3 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1"
+                  className="h-8 px-3 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1"
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>{t("settings.rules.save_rule", "Save Rule")}</span>
@@ -1110,14 +1110,14 @@ export function SieveRulesSection({
 
           {/* Rules List */}
           {localRules.length === 0 ? (
-            <div className="p-8 text-center border border-dashed border-[var(--um-border-strong)] rounded-xl text-xs text-[var(--um-ink-secondary)]">
+            <div className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-6 py-10 text-center text-xs text-[var(--um-ink-muted)] shadow-[var(--um-shadow-card)]">
               {t(
                 "settings.rules.empty",
                 "No filter rules configured yet. Create a rule to automate sorting.",
               )}
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="divide-y divide-[var(--um-border)] overflow-hidden rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]">
               {localRules.map((rule, idx) => {
                 const conds = rule.conditions || [
                   { header: rule.header, match: rule.match, value: rule.value },
@@ -1126,13 +1126,13 @@ export function SieveRulesSection({
                   <div
                     key={idx}
                     data-testid={`rule-row-${idx}`}
-                    className={`p-3.5 bg-[var(--um-surface)] border border-[var(--um-border)] rounded-xl flex items-center justify-between gap-3 ${
+                    className={`px-4 py-3.5 flex items-center justify-between gap-3 ${
                       rule.disabled ? "opacity-60" : ""
                     }`}
                   >
                     <div className="space-y-1 flex-1 min-w-0">
                       <div className="text-xs font-medium text-[var(--um-ink)] flex items-center gap-1.5 flex-wrap">
-                        <span className="px-1.5 py-0.5 rounded bg-[var(--um-ground)] text-[11px] font-semibold">
+                        <span className="px-1.5 py-0.5 rounded-md bg-[var(--um-surface-muted)] text-[11px] font-semibold">
                           {rule.match_type === "any" ? "OR" : "AND"}
                         </span>
                         {conds.map((c, ci) => (
@@ -1160,7 +1160,7 @@ export function SieveRulesSection({
                             )}
                             {c.header !== "has_attachment" &&
                               c.header !== "always" && (
-                                <code className="px-1.5 py-0.5 bg-[var(--um-ground)] rounded text-[var(--um-ink)]">
+                                <code className="px-1.5 py-0.5 bg-[var(--um-surface-muted)] rounded-md text-[var(--um-ink)]">
                                   &quot;{c.value}&quot;
                                 </code>
                               )}
@@ -1187,12 +1187,12 @@ export function SieveRulesSection({
                           </span>
                         )}
                         {rule.mark_read && (
-                          <span className="px-1.5 py-0.5 bg-[var(--um-ground)] rounded text-[11px]">
+                          <span className="px-1.5 py-0.5 bg-[var(--um-surface-muted)] rounded-md text-[11px]">
                             {t("settings.rules.mark_read", "Mark read")}
                           </span>
                         )}
                         {rule.star && (
-                          <span className="px-1.5 py-0.5 bg-[var(--um-ground)] rounded text-[11px]">
+                          <span className="px-1.5 py-0.5 bg-[var(--um-surface-muted)] rounded-md text-[11px]">
                             {t("settings.rules.star", "Star")}
                           </span>
                         )}
@@ -1204,7 +1204,7 @@ export function SieveRulesSection({
                         ).map((ft) => (
                           <span
                             key={ft}
-                            className="px-1.5 py-0.5 bg-[var(--um-ground)] rounded text-[11px]"
+                            className="px-1.5 py-0.5 bg-[var(--um-surface-muted)] rounded-md text-[11px]"
                           >
                             → {ft}
                           </span>
@@ -1212,7 +1212,7 @@ export function SieveRulesSection({
                         {(rule.labels || []).map((slug) => (
                           <span
                             key={slug}
-                            className="px-1.5 py-0.5 bg-[var(--um-row-selected)] rounded text-[11px]"
+                            className="px-1.5 py-0.5 bg-[var(--um-surface-muted)] rounded-md text-[11px]"
                           >
                             #{slug}
                           </span>
@@ -1227,7 +1227,7 @@ export function SieveRulesSection({
                           size="sm"
                           variant="ghost"
                           onClick={() => handleToggleRuleDisabled(idx)}
-                          className={`h-auto px-2 py-0.5 rounded text-[10px] font-bold tracking-wider transition-colors ${
+                          className={`h-auto px-2 py-0.5 rounded-md text-[10px] font-semibold tracking-wider transition-colors ${
                             rule.disabled
                               ? "bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]"
                               : "bg-[var(--um-success-fill)] text-[var(--um-success-text)]"

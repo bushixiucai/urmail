@@ -15,6 +15,7 @@ import {
   snapMinutes,
   startOfDayLocal,
 } from "./calendar-utils";
+import { eventSoftBackground } from "./calendar-styles";
 
 interface CalendarTimeGridProps {
   days: Date[];
@@ -28,6 +29,8 @@ interface CalendarTimeGridProps {
     newStartMs: number,
     newEndMs: number,
   ) => void;
+  /** Key of the occurrence currently previewed (rendered as a paper card). */
+  selectedKey?: string | null;
 }
 
 const HOUR_HEIGHT = 48; // px per hour -> 24h = 1152px
@@ -84,6 +87,7 @@ export function CalendarTimeGrid({
   onSelectOccurrence,
   onDoubleClickOccurrence,
   onRescheduleOccurrence,
+  selectedKey = null,
 }: CalendarTimeGridProps) {
   const { t, i18n } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -332,7 +336,7 @@ export function CalendarTimeGrid({
       data-testid={
         days.length === 1 ? "calendar-day-view" : "calendar-week-view"
       }
-      className="flex flex-1 flex-col overflow-x-auto overflow-y-hidden bg-[var(--um-ground)]"
+      className="flex flex-1 flex-col overflow-x-auto overflow-y-hidden bg-[var(--um-surface)]"
     >
       <div
         className={`flex flex-1 flex-col overflow-hidden ${
@@ -340,7 +344,7 @@ export function CalendarTimeGrid({
         }`}
       >
         {/* Column Day Headers + All-Day Strip */}
-        <div className="shrink-0 border-b border-[var(--um-border)] bg-[var(--um-surface-muted)]">
+        <div className="shrink-0 border-b border-[var(--um-border)] bg-[var(--um-surface)]">
           <div className="flex">
             <div className="w-14 shrink-0 border-r border-[var(--um-border)]" />
             <div
@@ -358,10 +362,10 @@ export function CalendarTimeGrid({
                     className="border-r border-[var(--um-border)] last:border-r-0 px-2 py-2 text-center"
                   >
                     <span
-                      className={`inline-flex items-center justify-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                      className={`inline-flex items-center justify-center rounded-full px-2.5 py-0.5 text-xs tabular-nums ${
                         isToday
-                          ? "bg-[var(--um-ai-accent-strong)] text-white"
-                          : "text-[var(--um-ink)]"
+                          ? "bg-[var(--um-cta)] font-semibold text-[var(--um-cta-foreground)]"
+                          : "font-medium text-[var(--um-ink-secondary)]"
                       }`}
                     >
                       {formatDayHeading(day)}
@@ -373,8 +377,8 @@ export function CalendarTimeGrid({
           </div>
 
           {/* All-day strip (always interactive) */}
-          <div className="flex border-t border-[var(--um-border)] bg-[var(--um-ground)]">
-            <div className="flex w-14 shrink-0 items-center justify-end border-r border-[var(--um-border)] pr-2 text-[10px] font-medium text-[var(--um-ink-secondary)]">
+          <div className="flex border-t border-[var(--um-border)] bg-[var(--um-surface)]">
+            <div className="flex w-14 shrink-0 items-center justify-end border-r border-[var(--um-border)] pr-2 text-[10px] font-medium text-[var(--um-ink-muted)]">
               {t("people.all_day")}
             </div>
             <div
@@ -424,7 +428,7 @@ export function CalendarTimeGrid({
                     }}
                     className={`flex min-h-[28px] cursor-pointer flex-col gap-1 border-r border-[var(--um-border)] last:border-r-0 p-1 transition-colors ${
                       isDropTarget
-                        ? "bg-[var(--um-ai-accent-soft)]"
+                        ? "bg-[var(--um-surface-muted)]"
                         : "hover:bg-[var(--um-row-hover)]"
                     }`}
                   >
@@ -452,8 +456,18 @@ export function CalendarTimeGrid({
                           e.stopPropagation();
                           onDoubleClickOccurrence?.(occ);
                         }}
-                        className="h-auto w-full justify-start rounded px-1.5 py-0.5 text-left text-[11px] font-medium text-white truncate hover:opacity-90 hover:text-white"
-                        style={{ backgroundColor: occ.color }}
+                        className={`h-auto w-full justify-start truncate rounded-md border-l-2 px-1.5 py-0.5 text-left text-[11px] font-medium text-[var(--um-ink)] hover:text-[var(--um-ink)] ${
+                          selectedKey === occ.key
+                            ? "shadow-[var(--um-shadow-card)] ring-1 ring-[var(--um-border-strong)]"
+                            : ""
+                        }`}
+                        style={{
+                          backgroundColor:
+                            selectedKey === occ.key
+                              ? "var(--um-surface)"
+                              : eventSoftBackground(occ.color),
+                          borderLeftColor: occ.color,
+                        }}
                       >
                         <span className="truncate">{occ.summary}</span>
                       </Button>
@@ -472,11 +486,11 @@ export function CalendarTimeGrid({
             style={{ height: `${TOTAL_HEIGHT}px` }}
           >
             {/* Hour gutter */}
-            <div className="w-14 shrink-0 border-r border-[var(--um-border)] bg-[var(--um-ground)] select-none">
+            <div className="w-14 shrink-0 border-r border-[var(--um-border)] bg-[var(--um-surface)] select-none">
               {Array.from({ length: 24 }, (_, hour) => (
                 <div
                   key={hour}
-                  className="relative pr-2 text-right text-[10px] font-mono text-[var(--um-ink-secondary)]"
+                  className="relative pr-2 text-right text-[10px] tabular-nums text-[var(--um-ink-muted)]"
                   style={{ height: `${HOUR_HEIGHT}px` }}
                 >
                   <span className="-top-2 relative">
@@ -545,7 +559,7 @@ export function CalendarTimeGrid({
                     {Array.from({ length: 24 }, (_, hour) => (
                       <div
                         key={hour}
-                        className="border-b border-[var(--um-border-subtle)]"
+                        className="border-b border-[var(--um-border)]"
                         style={{ height: `${HOUR_HEIGHT}px` }}
                       />
                     ))}
@@ -557,8 +571,8 @@ export function CalendarTimeGrid({
                         className="pointer-events-none absolute left-0 right-0 z-20 flex items-center"
                         style={{ top: `${currentTimePct}%` }}
                       >
-                        <span className="-ml-1 h-2 w-2 rounded-full bg-[var(--um-ai-accent-strong)]" />
-                        <span className="h-[1.5px] flex-1 bg-[var(--um-ai-accent-strong)]" />
+                        <span className="-ml-1 h-2 w-2 rounded-full bg-[var(--um-warning-strong)]" />
+                        <span className="h-[1.5px] flex-1 bg-[var(--um-warning-strong)]" />
                       </div>
                     )}
 
@@ -567,7 +581,7 @@ export function CalendarTimeGrid({
                       interaction.moved &&
                       interaction.dayIndex === dayIndex && (
                         <div
-                          className="pointer-events-none absolute left-1 right-1 z-20 rounded-md border border-dashed border-[var(--um-ai-accent-strong)] bg-[var(--um-ai-accent-soft)]/70"
+                          className="pointer-events-none absolute left-1 right-1 z-20 rounded-md border border-dashed border-[var(--um-border-strong)] bg-[var(--um-surface-muted)]/80"
                           style={{
                             top: `${(Math.min(interaction.anchorMinutes, interaction.currentMinutes) / 1440) * 100}%`,
                             height: `${(Math.max(15, Math.abs(interaction.currentMinutes - interaction.anchorMinutes)) / 1440) * 100}%`,
@@ -580,7 +594,7 @@ export function CalendarTimeGrid({
                       interaction.moved &&
                       interaction.previewDayIndex === dayIndex && (
                         <div
-                          className="pointer-events-none absolute left-1 right-1 z-30 rounded-md border-2 border-dashed border-[var(--um-ai-accent-strong)] bg-[var(--um-ai-accent-soft)]/80 px-1.5 py-0.5 text-[11px] font-medium text-[var(--um-ink)]"
+                          className="pointer-events-none absolute left-1 right-1 z-30 rounded-md border border-dashed border-[var(--um-border-strong)] bg-[var(--um-surface-muted)]/90 px-1.5 py-0.5 text-[11px] font-medium text-[var(--um-ink)]"
                           style={{
                             top: `${(interaction.previewStartMinutes / 1440) * 100}%`,
                             height: `${(Math.max(15, interaction.durationMinutes) / 1440) * 100}%`,
@@ -667,16 +681,22 @@ export function CalendarTimeGrid({
                               previewStartMinutes: origStartMinutes,
                             });
                           }}
-                          className={`group absolute z-10 flex flex-col justify-between overflow-hidden rounded-md border border-[var(--um-border)] bg-[var(--um-surface)] px-1.5 py-0.5 text-left shadow-2xs transition-opacity cursor-grab active:cursor-grabbing ${
-                            isBeingMoved ? "opacity-40" : "hover:shadow-sm"
-                          }`}
+                          className={`group absolute z-10 flex flex-col justify-between overflow-hidden rounded-md px-1.5 py-0.5 text-left transition-[opacity,box-shadow] cursor-grab active:cursor-grabbing ${
+                            selectedKey === occ.key
+                              ? "z-20 border border-[var(--um-border-strong)] shadow-[var(--um-shadow-card)]"
+                              : "border border-transparent hover:shadow-[var(--um-shadow-card)]"
+                          } ${isBeingMoved ? "opacity-40" : ""}`}
                           style={{
                             top: `${effectiveTopPct}%`,
                             height: `${effectiveHeightPct}%`,
                             left: `calc(${leftPct}% + 2px)`,
                             width: `calc(${widthPct}% - 4px)`,
-                            borderLeftWidth: "3px",
+                            borderLeftWidth: "2px",
                             borderLeftColor: occ.color,
+                            backgroundColor:
+                              selectedKey === occ.key
+                                ? "var(--um-surface)"
+                                : eventSoftBackground(occ.color),
                           }}
                         >
                           {/* Top 15m snap resize handle */}
@@ -703,14 +723,14 @@ export function CalendarTimeGrid({
 
                           <div className="min-w-0 flex-1 overflow-hidden">
                             <div className="flex items-center gap-1">
-                              <span className="truncate text-[11px] font-semibold text-[var(--um-ink)]">
+                              <span className="truncate text-[11px] font-medium text-[var(--um-ink)]">
                                 {occ.summary}
                               </span>
                               {occ.isRecurring && (
                                 <Repeat className="h-2.5 w-2.5 shrink-0 text-[var(--um-ink-secondary)]" />
                               )}
                             </div>
-                            <div className="truncate font-mono text-[10px] text-[var(--um-ink-secondary)]">
+                            <div className="truncate text-[10px] tabular-nums text-[var(--um-ink-secondary)]">
                               {formatTimeShort(occ.startMs)} –{" "}
                               {formatTimeShort(occ.endMs)}
                             </div>

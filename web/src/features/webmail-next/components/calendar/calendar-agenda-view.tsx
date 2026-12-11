@@ -17,6 +17,7 @@ import {
   formatLocalDateKey,
   isSameLocalDay,
 } from "./calendar-utils";
+import { calPrimaryBtn } from "./calendar-styles";
 
 interface CalendarAgendaViewProps {
   occurrences: CalendarOccurrence[];
@@ -26,6 +27,8 @@ interface CalendarAgendaViewProps {
   onDeleteOccurrence: (occ: CalendarOccurrence) => void;
   onExportEvent: (eventId: number, summary: string) => void;
   onCreateNew: () => void;
+  /** Key of the occurrence currently previewed. */
+  selectedKey?: string | null;
 }
 
 export function CalendarAgendaView({
@@ -36,6 +39,7 @@ export function CalendarAgendaView({
   onDeleteOccurrence,
   onExportEvent,
   onCreateNew,
+  selectedKey = null,
 }: CalendarAgendaViewProps) {
   const { t, i18n } = useTranslation();
   const today = new Date();
@@ -109,7 +113,7 @@ export function CalendarAgendaView({
         data-testid="calendar-agenda-view"
         className="flex flex-1 flex-col items-center justify-center gap-3 bg-[var(--um-ground)] p-8 text-center"
       >
-        <span className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--um-border)] bg-[var(--um-surface-muted)] text-[var(--um-ai-accent-strong)]">
+        <span className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink-muted)]">
           <Calendar className="h-5 w-5" />
         </span>
         <p className="max-w-sm text-sm text-[var(--um-ink-secondary)]">
@@ -119,7 +123,7 @@ export function CalendarAgendaView({
           type="button"
           size="sm"
           onClick={onCreateNew}
-          className="bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
+          className={calPrimaryBtn}
         >
           <Plus className="mr-1.5 h-3.5 w-3.5" />
           {t("webmail_next.calendar_new_event")}
@@ -131,25 +135,25 @@ export function CalendarAgendaView({
   return (
     <div
       data-testid="calendar-agenda-view"
-      className="flex-1 overflow-y-auto bg-[var(--um-ground)] p-4 sm:p-6"
+      className="flex-1 overflow-y-auto bg-[var(--um-ground)] p-3 sm:p-6"
     >
       <div className="mx-auto max-w-4xl space-y-6">
         {grouped.map((group) => {
           const isToday = isSameLocalDay(group.date, today);
           return (
             <section key={group.dateKey} className="space-y-2">
-              <header className="flex items-center gap-2 border-b border-[var(--um-border)] pb-1.5">
+              <header className="flex items-center gap-2 pb-0.5">
                 {isToday && (
-                  <span className="rounded-full bg-[var(--um-ai-accent-strong)] px-2 py-0.5 text-[11px] font-semibold text-white">
+                  <span className="rounded-full bg-[var(--um-cta)] px-2 py-0.5 text-[11px] font-semibold text-[var(--um-cta-foreground)]">
                     {t("webmail_next.calendar_today")}
                   </span>
                 )}
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--um-ink-secondary)]">
+                <h3 className="text-xs font-medium tracking-[0.02em] text-[var(--um-ink-muted)]">
                   {formatDateHeader(group.date)}
                 </h3>
               </header>
 
-              <ul className="divide-y divide-[var(--um-border)] rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)]">
+              <ul className="divide-y divide-[var(--um-border)] overflow-hidden rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]">
                 {group.items.map((occ) => {
                   const calName = calendarsById.get(occ.calendarId)?.name;
                   const attendeeCount = occ.event.attendees?.length ?? 0;
@@ -157,7 +161,11 @@ export function CalendarAgendaView({
                     <li
                       key={occ.key}
                       data-testid={`agenda-event-${occ.event.id}`}
-                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--um-row-hover)] transition-colors"
+                      className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors ${
+                        selectedKey === occ.key
+                          ? "bg-[var(--um-surface-subtle)]"
+                          : "hover:bg-[var(--um-row-hover)]"
+                      }`}
                     >
                       <div
                         role="button"
@@ -176,16 +184,16 @@ export function CalendarAgendaView({
                       >
                         <span
                           aria-hidden="true"
-                          className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full"
+                          className="mt-0.5 h-9 w-0.5 shrink-0 rounded-full"
                           style={{ backgroundColor: occ.color }}
                         />
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-xs text-[var(--um-ink-secondary)]">
+                            <span className="text-xs tabular-nums text-[var(--um-ink-muted)]">
                               {formatTimeSpan(occ)}
                             </span>
                             {calName && (
-                              <span className="rounded-full border border-[var(--um-border)] bg-[var(--um-surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--um-ink-secondary)]">
+                              <span className="rounded-md bg-[var(--um-surface-muted)] px-1.5 py-0.5 text-[11px] text-[var(--um-ink-secondary)]">
                                 {calName}
                               </span>
                             )}
@@ -199,12 +207,12 @@ export function CalendarAgendaView({
                             )}
                           </div>
 
-                          <p className="break-words text-sm font-semibold text-[var(--um-ink)]">
+                          <p className="break-words text-[13.5px] font-medium text-[var(--um-ink)]">
                             {occ.summary}
                           </p>
 
                           {(occ.location || attendeeCount > 0) && (
-                            <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--um-ink-secondary)]">
+                            <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--um-ink-muted)]">
                               {occ.location && (
                                 <span className="inline-flex items-center gap-1">
                                   <MapPin className="h-3.5 w-3.5 shrink-0" />
@@ -253,7 +261,7 @@ export function CalendarAgendaView({
                           variant="ghost"
                           aria-label={t("action.delete")}
                           onClick={() => onDeleteOccurrence(occ)}
-                          className="h-8 px-2 text-xs text-[var(--um-ink-secondary)] hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-strong)]"
+                          className="h-8 px-2 text-xs text-[var(--um-ink-secondary)] hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-text)]"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>

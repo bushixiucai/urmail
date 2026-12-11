@@ -141,14 +141,14 @@ export function WebmailCommandPalette({
       data-testid="webmail-command-palette"
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[80] bg-black/45 flex items-start justify-center pt-20 px-4"
+      className="fixed inset-0 z-[80] bg-black/40 flex items-start justify-center pt-[14vh] px-3 sm:px-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-xl rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-2xl overflow-hidden">
-        <div className="flex items-center gap-2 px-4 h-12 border-b border-[var(--um-border)]">
-          <Search className="w-4 h-4 text-[var(--um-ink-secondary)] shrink-0" />
+      <div className="w-full max-w-xl rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-[var(--elev-dock)] overflow-hidden">
+        <div className="flex items-center gap-3 px-4 h-14 border-b border-[var(--um-border)]">
+          <Search className="w-4 h-4 text-[var(--um-ink-muted)] shrink-0" />
           <Input
             ref={inputRef}
             data-testid="command-palette-input"
@@ -188,42 +188,42 @@ export function WebmailCommandPalette({
               "webmail_next.cmd_search_placeholder",
               "Search mail or type a command...",
             )}
-            className="flex-1 h-auto border-0 shadow-none px-0 py-0 bg-transparent text-sm text-[var(--um-ink)] focus-visible:ring-0"
+            className="flex-1 h-auto border-0 shadow-none px-0 py-0 bg-transparent text-base text-[var(--um-ink)] placeholder:text-[var(--um-ink-muted)] focus-visible:ring-0"
           />
           <Button
             type="button"
             variant="ghost"
             size="icon"
             onClick={onClose}
-            className="h-7 w-7 p-1 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+            className="h-7 w-7 p-1 text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
             aria-label={t("common.close", "Close")}
           >
             <X className="w-4 h-4" />
           </Button>
         </div>
 
-        <div className="p-3 space-y-3 max-h-96 overflow-y-auto">
+        <div className="p-2 space-y-3 max-h-[min(24rem,60vh)] overflow-y-auto">
           {trimmedQuery && (
             <Button
               type="button"
               variant="ghost"
               data-active={activeIndex === 0 ? "true" : undefined}
               onClick={handleSubmit}
-              className={`w-full h-auto justify-between px-3 py-2 rounded-lg text-xs font-normal text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] ${
+              className={`w-full h-auto justify-between px-2.5 py-2 rounded-lg text-[13px] font-normal text-[var(--um-ink)] ${
                 activeIndex === 0
-                  ? "bg-[var(--um-row-hover)] ring-1 ring-[var(--um-border-strong)]"
-                  : "bg-[var(--um-surface-muted)]"
+                  ? "bg-[var(--um-nav-active)] hover:bg-[var(--um-nav-active)]"
+                  : "bg-transparent hover:bg-[var(--um-row-hover)]"
               }`}
             >
               <span>
                 {t("webmail_next.cmd_search_for", "Search messages for")}:{" "}
                 <strong>{trimmedQuery}</strong>
               </span>
-              <CornerDownLeft className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
+              <CornerDownLeft className="w-3.5 h-3.5 text-[var(--um-ink-muted)]" />
             </Button>
           )}
 
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-1.5 px-1">
             {["from:", "has:attachment", "filename:pdf", "is:unread"].map(
               (tok) => (
                 <Button
@@ -233,7 +233,7 @@ export function WebmailCommandPalette({
                   onClick={() =>
                     setQuery((q) => (q ? `${q.trim()} ${tok}` : tok))
                   }
-                  className="h-auto px-2 py-0.5 rounded-full border-[var(--um-border)] bg-transparent text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
+                  className="h-auto px-2 py-0.5 rounded-full border-[var(--um-border-strong)] bg-transparent text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
                 >
                   {tok}
                 </Button>
@@ -267,13 +267,13 @@ export function WebmailCommandPalette({
                   variant="ghost"
                   data-active={isActive ? "true" : undefined}
                   onClick={act.run}
-                  className={`w-full h-auto justify-start gap-2.5 px-3 py-2 rounded-lg text-xs font-normal text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] ${
+                  className={`w-full h-auto justify-start gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-normal text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] ${
                     isActive
-                      ? "bg-[var(--um-row-hover)] ring-1 ring-[var(--um-border-strong)]"
+                      ? "bg-[var(--um-nav-active)] font-medium text-[var(--um-ink)] hover:bg-[var(--um-nav-active)]"
                       : ""
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
+                  <Icon className="w-4 h-4 text-[var(--um-ink-muted)]" />
                   <span>{act.label}</span>
                 </Button>
               );

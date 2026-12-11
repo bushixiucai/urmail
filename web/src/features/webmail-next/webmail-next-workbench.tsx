@@ -3820,7 +3820,7 @@ function WebmailNextWorkbenchDefault({
                         ? { width: `${listWidth}px` }
                         : undefined
                     }
-                    className={`h-full min-w-0 border-r border-[var(--um-border)] bg-[var(--um-surface)] flex flex-col transition-all md:shrink-0 ${
+                    className={`h-full min-w-0 border-r border-[var(--um-border)] bg-[var(--um-ground)] flex flex-col transition-all md:shrink-0 ${
                       selectedUid
                         ? desktopLayout === "list"
                           ? "hidden"
@@ -4295,7 +4295,7 @@ function WebmailNextWorkbenchDefault({
                   <div
                     data-testid="webmail-reading-pane-wrapper"
                     data-um-reading-pane=""
-                    className={`um-reading-pane flex-1 min-w-0 h-full bg-[var(--um-ground)] flex flex-col overflow-y-auto ${
+                    className={`um-reading-pane flex-1 min-w-0 h-full bg-[var(--um-surface)] flex flex-col overflow-y-auto ${
                       selectedUid
                         ? "flex"
                         : desktopLayout === "list"

@@ -239,7 +239,7 @@ export function WebmailThreadStack({
       {/* §11-1 subject bar — sits above the action bar (header = 96px). */}
       <div
         data-testid="thread-subject-bar"
-        className="h-12 px-4 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center gap-2 shrink-0"
+        className="h-[50px] px-6 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center gap-2 shrink-0"
       >
         <h2
           className="text-sm font-[650] text-[var(--um-ink)] truncate min-w-0 flex-1"
@@ -272,7 +272,7 @@ export function WebmailThreadStack({
       {/* Thread action bar — sticky top */}
       <div
         data-testid="thread-action-bar"
-        className="h-12 px-4 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between shrink-0"
+        className="h-[50px] px-6 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between shrink-0"
       >
         <div className="flex items-center gap-1">
           <button
@@ -341,7 +341,7 @@ export function WebmailThreadStack({
       <div
         ref={scrollRef}
         data-testid="thread-stack-scroll"
-        className="flex-1 overflow-y-auto bg-[var(--um-ground)] px-3 sm:px-6 py-3 sm:py-4"
+        className="flex-1 overflow-y-auto bg-[var(--um-surface)] px-3 sm:px-9 py-3 sm:py-5"
       >
         <div className="relative max-w-[720px] mx-auto space-y-2">
           {/* Timeline (decorative) */}
@@ -380,7 +380,7 @@ export function WebmailThreadStack({
                 }}
                 data-testid={`thread-card-${member.uid}`}
                 data-expanded={isExpanded ? "true" : "false"}
-                className="relative bg-[var(--um-surface)] border border-[var(--um-border)] rounded-lg"
+                className="relative bg-[var(--um-surface)] border border-[var(--um-border)] rounded-[10px]"
               >
                 {/* Avatar over the timeline (§11-4: Sent members get an ink
                     ring marking "me"; brand blue reserved to budget) */}

@@ -79,6 +79,20 @@ import {
   type WeekStartDay,
 } from "./calendar-utils";
 import { CalendarSidebar } from "./calendar-sidebar";
+import {
+  calDialogContent,
+  calDialogFooter,
+  calDialogHeader,
+  calDialogTitle,
+  calGhostBtn,
+  calInput,
+  calPrimaryBtn,
+  calSecondaryBtn,
+  calSegGroup,
+  calSegItem,
+  calSegItemActive,
+  calSegItemIdle,
+} from "./calendar-styles";
 import { CalendarMonthView } from "./calendar-month-view";
 import { CalendarTimeGrid } from "./calendar-time-grid";
 import { CalendarAgendaView } from "./calendar-agenda-view";
@@ -1020,7 +1034,7 @@ function WebmailCalendarWorkspaceDefault({
         className="flex h-full flex-1 flex-col overflow-hidden bg-[var(--um-ground)] text-[var(--um-ink)]"
       >
         {/* Top Toolbar */}
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--um-border)] bg-[var(--um-surface-muted)] px-3 py-2 shrink-0 min-w-0">
+        <header className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--um-border)] bg-[var(--um-ground)] px-3 py-2.5 md:px-4">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             {!hideBackToMail && (
               <Button
@@ -1029,7 +1043,7 @@ function WebmailCalendarWorkspaceDefault({
                 variant="outline"
                 data-testid="btn-calendar-back-to-mail"
                 onClick={onBackToMail}
-                className="h-8 gap-1.5 border-[var(--um-border)] bg-[var(--um-ground)] px-2.5 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+                className={`${calGhostBtn} gap-1.5`}
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 <span>{t("people.back_to_mail")}</span>
@@ -1039,19 +1053,19 @@ function WebmailCalendarWorkspaceDefault({
             <Button
               type="button"
               size="icon"
-              variant="outline"
+              variant="ghost"
               data-testid="btn-calendar-toggle-sidebar"
               aria-label={t("webmail_next.calendar_my_calendars")}
               aria-expanded={sidebarOpen}
               onClick={() => setSidebarOpen((o) => !o)}
-              className="h-8 w-8 border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)]"
+              className={`${calGhostBtn} w-8 px-0`}
             >
               <PanelLeft className="h-4 w-4" />
             </Button>
 
             <div className="hidden sm:flex items-center gap-1.5 px-1 text-[var(--um-ink)]">
-              <CalendarIcon className="h-4 w-4 text-[var(--um-ai-accent-strong)]" />
-              <h1 className="text-base font-semibold tracking-tight">
+              <CalendarIcon className="h-4 w-4 text-[var(--um-ink-muted)]" />
+              <h1 className="text-base font-semibold tracking-[-0.02em]">
                 {t("webmail_next.calendar_title")}
               </h1>
             </div>
@@ -1062,29 +1076,29 @@ function WebmailCalendarWorkspaceDefault({
                 size="sm"
                 variant="outline"
                 onClick={() => setAnchorDate(new Date())}
-                className="h-8 border-[var(--um-border)] bg-[var(--um-ground)] px-2.5 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+                className={calSecondaryBtn}
               >
                 {t("webmail_next.calendar_today")}
               </Button>
               <Button
                 type="button"
                 size="icon"
-                variant="outline"
+                variant="ghost"
                 data-testid="btn-calendar-prev"
                 aria-label={t("page.webmail.prev_page")}
                 onClick={() => navigateStep(-1)}
-                className="h-8 w-8 border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                className={`${calGhostBtn} w-8 px-0`}
               >
                 <ChevronLeft className="h-4 w-4" />
               </Button>
               <Button
                 type="button"
                 size="icon"
-                variant="outline"
+                variant="ghost"
                 data-testid="btn-calendar-next"
                 aria-label={t("page.webmail.next_page")}
                 onClick={() => navigateStep(1)}
-                className="h-8 w-8 border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                className={`${calGhostBtn} w-8 px-0`}
               >
                 <ChevronRight className="h-4 w-4" />
               </Button>
@@ -1092,7 +1106,7 @@ function WebmailCalendarWorkspaceDefault({
 
             <h2
               data-testid="calendar-heading"
-              className="px-1 text-sm font-semibold tabular-nums text-[var(--um-ink)]"
+              className="px-1 text-[17px] font-semibold tabular-nums tracking-[-0.02em] text-[var(--um-ink)]"
             >
               {formattedHeading}
             </h2>
@@ -1101,14 +1115,14 @@ function WebmailCalendarWorkspaceDefault({
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
             {/* Search */}
             <div className="relative w-28 sm:w-32 xl:w-44">
-              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--um-ink-secondary)]" />
+              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[var(--um-ink-muted)]" />
               <Input
                 type="search"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder={t("webmail_next.calendar_search")}
                 aria-label={t("webmail_next.calendar_search")}
-                className="h-8 border-[var(--um-border)] bg-[var(--um-ground)] pl-8 pr-2 text-xs"
+                className={`${calInput} h-8 pl-8 pr-2 text-xs`}
               />
             </div>
 
@@ -1116,7 +1130,7 @@ function WebmailCalendarWorkspaceDefault({
             <div
               role="tablist"
               aria-label={t("webmail_next.calendar_title")}
-              className="flex items-center rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)] p-0.5 text-xs"
+              className={calSegGroup}
             >
               {VIEW_MODES.map((item) => {
                 const active = view === item.id;
@@ -1125,16 +1139,12 @@ function WebmailCalendarWorkspaceDefault({
                     key={item.id}
                     type="button"
                     size="sm"
-                    variant={active ? "default" : "ghost"}
+                    variant="ghost"
                     role="tab"
                     aria-selected={active}
                     data-testid={`calendar-view-tab-${item.id}`}
                     onClick={() => setView(item.id)}
-                    className={`h-7 rounded-md px-2 sm:px-2.5 py-1 text-xs font-medium transition-colors ${
-                      active
-                        ? "bg-[var(--um-cta)] text-[var(--um-cta-foreground)] shadow-2xs hover:bg-[var(--um-cta-hover)]"
-                        : "text-[var(--um-ink-secondary)] hover:bg-transparent hover:text-[var(--um-ink)]"
-                    }`}
+                    className={`${calSegItem} px-2.5 sm:px-3 ${active ? calSegItemActive : calSegItemIdle}`}
                   >
                     {t(item.labelKey)}
                   </Button>
@@ -1148,7 +1158,7 @@ function WebmailCalendarWorkspaceDefault({
               size="sm"
               variant="outline"
               onClick={() => setImportOpen(true)}
-              className="hidden sm:inline-flex h-8 border-[var(--um-border)] bg-[var(--um-ground)] px-2.5 text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+              className={`hidden sm:inline-flex ${calSecondaryBtn}`}
             >
               <Upload className="mr-1.5 h-3.5 w-3.5" />
               <span className="hidden lg:inline">
@@ -1161,7 +1171,7 @@ function WebmailCalendarWorkspaceDefault({
               size="sm"
               variant="outline"
               onClick={() => void handleExportICS()}
-              className="hidden sm:inline-flex h-8 border-[var(--um-border)] bg-[var(--um-ground)] px-2.5 text-xs text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+              className={`hidden sm:inline-flex ${calSecondaryBtn}`}
             >
               <Download className="mr-1.5 h-3.5 w-3.5" />
               <span className="hidden lg:inline">
@@ -1177,7 +1187,7 @@ function WebmailCalendarWorkspaceDefault({
                   size="icon"
                   variant="outline"
                   aria-label={t("workspace.nav.more")}
-                  className="h-8 w-8 border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] sm:hidden"
+                  className={`${calSecondaryBtn} w-8 px-0 sm:hidden`}
                 >
                   <MoreHorizontal className="h-4 w-4" />
                 </Button>
@@ -1223,7 +1233,7 @@ function WebmailCalendarWorkspaceDefault({
                   defaultCalendarId,
                 })
               }
-              className="h-8 bg-[var(--um-cta)] px-2.5 sm:px-3 text-xs font-medium text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
+              className={`${calPrimaryBtn} px-2.5 sm:px-3`}
             >
               <Plus className="h-3.5 w-3.5 sm:mr-1.5" />
               <span className="hidden sm:inline">
@@ -1236,7 +1246,7 @@ function WebmailCalendarWorkspaceDefault({
         {(error || eventsQuery.error || calendarsQuery.error || notice) && (
           <div
             data-testid="calendar-status-banner"
-            className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--um-border)] bg-[var(--um-ground)] px-4 py-1.5 text-xs"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--um-border)] bg-[var(--um-surface)] px-4 py-1.5 text-xs"
           >
             <div className="min-w-0 flex-1">
               {(error || eventsQuery.error || calendarsQuery.error) && (
@@ -1302,6 +1312,7 @@ function WebmailCalendarWorkspaceDefault({
                 onSelectOccurrence={handleSelectOccurrence}
                 onDoubleClickOccurrence={handleEditOccurrence}
                 onRescheduleOccurrence={handleRescheduleOccurrence}
+                selectedKey={previewOccurrence?.key ?? null}
               />
             )}
 
@@ -1314,6 +1325,7 @@ function WebmailCalendarWorkspaceDefault({
                 onSelectOccurrence={handleSelectOccurrence}
                 onDoubleClickOccurrence={handleEditOccurrence}
                 onRescheduleOccurrence={handleRescheduleOccurrence}
+                selectedKey={previewOccurrence?.key ?? null}
               />
             )}
 
@@ -1326,6 +1338,7 @@ function WebmailCalendarWorkspaceDefault({
                 onSelectOccurrence={handleSelectOccurrence}
                 onDoubleClickOccurrence={handleEditOccurrence}
                 onRescheduleOccurrence={handleRescheduleOccurrence}
+                selectedKey={previewOccurrence?.key ?? null}
               />
             )}
 
@@ -1340,6 +1353,7 @@ function WebmailCalendarWorkspaceDefault({
                   void handleExportSingleEvent(id, summary)
                 }
                 onCreateNew={() => handleCreateAtDate(anchorDate)}
+                selectedKey={previewOccurrence?.key ?? null}
               />
             )}
           </div>
@@ -1407,15 +1421,17 @@ function WebmailCalendarWorkspaceDefault({
             >
               <DialogContent
                 data-testid="calendar-delete-confirm-dialog"
-                className="sm:max-w-md border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+                className={`sm:max-w-md ${calDialogContent}`}
               >
-                <DialogHeader>
-                  <DialogTitle>{t("people.delete_event")}</DialogTitle>
-                  <DialogDescription className="text-xs text-[var(--um-ink-secondary)]">
+                <DialogHeader className={calDialogHeader}>
+                  <DialogTitle className={calDialogTitle}>
+                    {t("people.delete_event")}
+                  </DialogTitle>
+                  <DialogDescription className="pt-1 text-xs text-[var(--um-ink-secondary)]">
                     {t("people.delete_event_help")}
                   </DialogDescription>
                 </DialogHeader>
-                <label className="flex items-center gap-2 text-xs text-[var(--um-ink)]">
+                <label className="flex items-center gap-2 px-5 pt-4 text-xs text-[var(--um-ink)]">
                   <Checkbox
                     checked={notifyCancelOnDelete}
                     onCheckedChange={(checked) =>
@@ -1424,12 +1440,13 @@ function WebmailCalendarWorkspaceDefault({
                   />
                   <span>{t("people.notify_cancel")}</span>
                 </label>
-                <DialogFooter>
+                <DialogFooter className={`mt-4 ${calDialogFooter}`}>
                   <Button
                     type="button"
                     variant="outline"
                     disabled={busy}
                     onClick={() => setDeleteConfirmTarget(null)}
+                    className={calSecondaryBtn}
                   >
                     {t("action.cancel")}
                   </Button>

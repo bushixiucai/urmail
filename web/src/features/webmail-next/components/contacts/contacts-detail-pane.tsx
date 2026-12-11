@@ -215,16 +215,16 @@ export function ContactsDetailPane({
     return (
       <section
         data-testid="contacts-edit-pane"
-        className="flex-1 h-full overflow-y-auto bg-[var(--um-surface)] p-4 sm:p-6"
+        className="flex-1 h-full overflow-y-auto bg-[var(--um-ground)] p-3 sm:p-6"
       >
         {renderMobileBack()}
         <form
           data-testid="contact-edit-form"
           onSubmit={(e) => void onSubmitDraft(e)}
-          className="max-w-2xl mx-auto space-y-5 text-xs"
+          className="max-w-2xl mx-auto space-y-5 text-xs rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-5 sm:p-6"
         >
           <div className="flex items-center justify-between border-b border-[var(--um-border)] pb-3">
-            <h2 className="text-base font-semibold text-[var(--um-ink)]">
+            <h2 className="text-base font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
               {editingContact
                 ? t("people.edit_contact")
                 : t("webmail_next.contacts_add")}
@@ -245,7 +245,7 @@ export function ContactsDetailPane({
                 size="sm"
                 data-testid="btn-save-contact"
                 disabled={busy}
-                className="h-8 px-3.5 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
+                className="h-8 px-3.5 rounded-lg shadow-none bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-medium"
               >
                 {t("action.save")}
               </Button>
@@ -262,7 +262,7 @@ export function ContactsDetailPane({
                 className="w-16 h-16 rounded-full object-cover border border-[var(--um-border)] shrink-0"
               />
             ) : (
-              <div className="w-16 h-16 rounded-full bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)] font-semibold text-lg flex items-center justify-center shrink-0">
+              <div className="w-16 h-16 rounded-full bg-[var(--um-ink)] text-[var(--um-ground)] font-semibold text-lg flex items-center justify-center shrink-0">
                 {avatarInitial(draft.display_name, draft.emails?.[0]?.address)}
               </div>
             )}
@@ -271,7 +271,7 @@ export function ContactsDetailPane({
                 {t("webmail_next.contacts_photo")}
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <label className="px-2.5 py-1 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-ground)] hover:bg-[var(--um-row-hover)] cursor-pointer inline-flex items-center gap-1.5 text-[var(--um-ink)]">
+                <label className="px-2.5 py-1 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-surface)] hover:bg-[var(--um-surface-muted)] cursor-pointer inline-flex items-center gap-1.5 text-[var(--um-ink)]">
                   <ImagePlus className="w-3.5 h-3.5" />
                   <span>{t("webmail_next.contacts_photo_upload")}</span>
                   <input
@@ -308,7 +308,7 @@ export function ContactsDetailPane({
           {/* Core Identity */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="sm:col-span-2">
-              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
                 {t("webmail_next.contacts_display_name")}
               </label>
               <Input
@@ -321,11 +321,11 @@ export function ContactsDetailPane({
                     display_name: e.target.value,
                   }))
                 }
-                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
               />
             </div>
             <div>
-              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
                 {t("people.given_name")}
               </label>
               <Input
@@ -338,11 +338,11 @@ export function ContactsDetailPane({
                     given_name: e.target.value,
                   }))
                 }
-                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
               />
             </div>
             <div>
-              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
                 {t("people.family_name")}
               </label>
               <Input
@@ -355,11 +355,11 @@ export function ContactsDetailPane({
                     family_name: e.target.value,
                   }))
                 }
-                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
               />
             </div>
             <div>
-              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
                 {t("webmail_next.contacts_org")}
               </label>
               <Input
@@ -372,11 +372,11 @@ export function ContactsDetailPane({
                     organization: e.target.value,
                   }))
                 }
-                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
               />
             </div>
             <div>
-              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
                 {t("webmail_next.contacts_dept")}
               </label>
               <Input
@@ -389,11 +389,11 @@ export function ContactsDetailPane({
                     department: e.target.value,
                   }))
                 }
-                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
               />
             </div>
             <div>
-              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
                 {t("webmail_next.contacts_job_title")}
               </label>
               <Input
@@ -406,11 +406,11 @@ export function ContactsDetailPane({
                     job_title: e.target.value,
                   }))
                 }
-                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
               />
             </div>
             <div>
-              <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
+              <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
                 {t("webmail_next.contacts_birthday")}
               </label>
               <Input
@@ -423,7 +423,7 @@ export function ContactsDetailPane({
                     birthday: e.target.value,
                   }))
                 }
-                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+                className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
               />
             </div>
           </div>
@@ -445,7 +445,7 @@ export function ContactsDetailPane({
                     emails: [...prev.emails, { address: "", label: "work" }],
                   }))
                 }
-                className="h-auto p-0 gap-1 text-xs font-normal text-[var(--um-ai-accent-strong)]"
+                className="h-auto p-0 gap-1 text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] underline-offset-4 hover:underline"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{t("webmail_next.contacts_add_email")}</span>
@@ -464,7 +464,7 @@ export function ContactsDetailPane({
                     }))
                   }
                 >
-                  <SelectTrigger className="h-8 w-24 shrink-0 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]">
+                  <SelectTrigger className="h-8 w-24 shrink-0 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -492,7 +492,7 @@ export function ContactsDetailPane({
                       ),
                     }))
                   }
-                  className="flex-1 h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+                  className="flex-1 h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
                 />
                 <Button
                   type="button"
@@ -530,7 +530,7 @@ export function ContactsDetailPane({
                     phones: [...prev.phones, { number: "", label: "mobile" }],
                   }))
                 }
-                className="h-auto p-0 gap-1 text-xs font-normal text-[var(--um-ai-accent-strong)]"
+                className="h-auto p-0 gap-1 text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] underline-offset-4 hover:underline"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{t("webmail_next.contacts_add_phone")}</span>
@@ -549,7 +549,7 @@ export function ContactsDetailPane({
                     }))
                   }
                 >
-                  <SelectTrigger className="h-8 w-24 shrink-0 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]">
+                  <SelectTrigger className="h-8 w-24 shrink-0 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -579,7 +579,7 @@ export function ContactsDetailPane({
                       ),
                     }))
                   }
-                  className="flex-1 h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+                  className="flex-1 h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
                 />
                 <Button
                   type="button"
@@ -627,7 +627,7 @@ export function ContactsDetailPane({
                     ],
                   }))
                 }
-                className="h-auto p-0 gap-1 text-xs font-normal text-[var(--um-ai-accent-strong)]"
+                className="h-auto p-0 gap-1 text-xs font-normal text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] underline-offset-4 hover:underline"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{t("webmail_next.contacts_add_address")}</span>
@@ -636,7 +636,7 @@ export function ContactsDetailPane({
             {(draft.addresses || []).map((addr, idx) => (
               <div
                 key={idx}
-                className="p-3 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)] space-y-2"
+                className="p-3 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface-subtle)] space-y-2"
               >
                 <div className="flex items-center justify-between gap-2">
                   <Select
@@ -695,7 +695,7 @@ export function ContactsDetailPane({
                       ),
                     }))
                   }
-                  className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)]"
+                  className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <Input
@@ -710,7 +710,7 @@ export function ContactsDetailPane({
                         ),
                       }))
                     }
-                    className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)]"
+                    className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
                   />
                   <Input
                     type="text"
@@ -724,7 +724,7 @@ export function ContactsDetailPane({
                         ),
                       }))
                     }
-                    className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)]"
+                    className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
                   />
                   <Input
                     type="text"
@@ -738,7 +738,7 @@ export function ContactsDetailPane({
                         ),
                       }))
                     }
-                    className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)]"
+                    className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
                   />
                   <Input
                     type="text"
@@ -752,7 +752,7 @@ export function ContactsDetailPane({
                         ),
                       }))
                     }
-                    className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)]"
+                    className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
                   />
                 </div>
               </div>
@@ -773,7 +773,7 @@ export function ContactsDetailPane({
                       key={g.id}
                       className={`px-2.5 py-1 rounded-full border text-xs cursor-pointer flex items-center gap-1.5 ${
                         checked
-                          ? "border-[var(--um-ai-accent-strong)] bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)] font-medium"
+                          ? "border-[var(--um-ink)] bg-[var(--um-nav-active)] text-[var(--um-ink)] font-medium"
                           : "border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink-secondary)]"
                       }`}
                     >
@@ -803,7 +803,7 @@ export function ContactsDetailPane({
 
           {/* Note */}
           <div>
-            <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
+            <label className="block font-medium text-[var(--um-ink-secondary)] mb-1">
               {t("people.note")}
             </label>
             <textarea
@@ -813,7 +813,7 @@ export function ContactsDetailPane({
               onChange={(e) =>
                 onChangeDraft((prev) => ({ ...prev, note: e.target.value }))
               }
-              className="w-full p-2.5 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+              className="w-full p-2.5 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
             />
           </div>
         </form>
@@ -827,7 +827,7 @@ export function ContactsDetailPane({
       return (
         <section
           data-testid="contacts-detail-pane"
-          className="flex-1 h-full flex flex-col items-center justify-center p-6 text-center bg-[var(--um-surface)] text-xs text-[var(--um-ink-secondary)]"
+          className="flex-1 h-full flex flex-col items-center justify-center p-6 text-center bg-[var(--um-ground)] text-xs text-[var(--um-ink-secondary)]"
         >
           {renderMobileBack()}
           <Merge className="w-8 h-8 mb-2 opacity-40" />
@@ -925,13 +925,13 @@ export function ContactsDetailPane({
     return (
       <section
         data-testid="contacts-duplicates-pane"
-        className="flex-1 h-full overflow-y-auto bg-[var(--um-surface)] p-4 sm:p-6 space-y-5 text-xs"
+        className="flex-1 h-full overflow-y-auto bg-[var(--um-ground)] p-3 sm:p-6 space-y-5 text-xs"
       >
         {renderMobileBack()}
-        <div className="max-w-3xl mx-auto space-y-4">
+        <div className="max-w-3xl mx-auto space-y-4 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--um-border)] pb-3">
             <div>
-              <h2 className="text-base font-semibold text-[var(--um-ink)]">
+              <h2 className="text-base font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
                 {t("webmail_next.contacts_merge")}
               </h2>
               <p className="text-xs text-[var(--um-ink-secondary)] mt-0.5">
@@ -974,7 +974,7 @@ export function ContactsDetailPane({
                       : {}),
                   });
                 }}
-                className="h-8 px-3.5 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold gap-1.5"
+                className="h-8 px-3.5 rounded-lg shadow-none rounded-lg shadow-none bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-medium gap-1.5"
               >
                 <Merge className="w-3.5 h-3.5" />
                 <span>{t("webmail_next.contacts_merge")}</span>
@@ -994,8 +994,8 @@ export function ContactsDetailPane({
                   data-testid={`duplicate-card-${c.id}`}
                   className={`p-4 rounded-xl border space-y-2.5 ${
                     isPrimary
-                      ? "border-[var(--um-ai-accent-strong)] bg-[var(--um-ai-accent-soft)]/40"
-                      : "border-[var(--um-border)] bg-[var(--um-ground)]"
+                      ? "border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]"
+                      : "border-[var(--um-border)] bg-[var(--um-surface-subtle)]"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -1080,7 +1080,7 @@ export function ContactsDetailPane({
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2">
               <div
                 data-testid="duplicate-field-picker"
-                className="p-4 rounded-xl border border-[var(--um-border)] bg-[var(--um-ground)] space-y-3"
+                className="p-4 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface-subtle)] space-y-3"
               >
                 <div className="font-semibold text-[var(--um-ink)]">
                   {t("webmail_next.contacts_merge_fields")}
@@ -1133,7 +1133,7 @@ export function ContactsDetailPane({
 
               <div
                 data-testid="duplicate-merge-preview"
-                className="p-4 rounded-xl border border-[var(--um-ai-accent-strong)] bg-[var(--um-surface)] space-y-2.5"
+                className="p-4 rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] space-y-2.5"
               >
                 <div className="font-semibold text-[var(--um-ink)]">
                   {t("webmail_next.contacts_merge_preview")}
@@ -1191,11 +1191,11 @@ export function ContactsDetailPane({
     return (
       <section
         data-testid="contacts-recent-pane"
-        className="flex-1 h-full overflow-y-auto bg-[var(--um-surface)] p-4 sm:p-6 text-xs"
+        className="flex-1 h-full overflow-y-auto bg-[var(--um-ground)] p-3 sm:p-6 text-xs"
       >
         {renderMobileBack()}
-        <div className="max-w-2xl mx-auto space-y-3">
-          <h2 className="text-base font-semibold text-[var(--um-ink)] border-b border-[var(--um-border)] pb-3">
+        <div className="max-w-2xl mx-auto space-y-3 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-5 sm:p-6">
+          <h2 className="text-base font-semibold tracking-[-0.01em] text-[var(--um-ink)] border-b border-[var(--um-border)] pb-3">
             {t("webmail_next.contacts_recent")}
           </h2>
           {items.length === 0 ? (
@@ -1203,15 +1203,15 @@ export function ContactsDetailPane({
               {t("webmail_next.contacts_recent_empty")}
             </p>
           ) : (
-            <div className="space-y-2.5">
+            <div>
               {items.map((r) => (
                 <div
                   key={r.id}
                   data-testid={`recent-detail-${r.id}`}
-                  className="p-4 rounded-xl border border-[var(--um-border)] bg-[var(--um-ground)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="py-3 border-b border-[var(--um-border)] last:border-b-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-full bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)] font-semibold text-sm flex items-center justify-center shrink-0">
+                    <div className="w-10 h-10 rounded-full bg-[var(--um-ink)] text-[var(--um-ground)] font-semibold text-sm flex items-center justify-center shrink-0">
                       {avatarInitial(r.display_name, r.email)}
                     </div>
                     <div className="min-w-0">
@@ -1236,7 +1236,7 @@ export function ContactsDetailPane({
                       size="sm"
                       data-testid={`btn-recent-add-${r.id}`}
                       onClick={() => onAddRecentToContacts(r)}
-                      className="h-auto px-2.5 py-1.5 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-medium gap-1"
+                      className="h-auto px-2.5 py-1.5 rounded-lg shadow-none bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-medium gap-1"
                     >
                       <UserPlus className="w-3.5 h-3.5" />
                       <span>{t("webmail_next.add_contact")}</span>
@@ -1247,7 +1247,7 @@ export function ContactsDetailPane({
                       variant="outline"
                       data-testid={`btn-recent-compose-${r.id}`}
                       onClick={() => onComposeTo(r.email)}
-                      className="h-auto px-2.5 py-1.5 border-[var(--um-border-strong)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] text-xs font-normal text-[var(--um-ink)] gap-1"
+                      className="h-auto px-2.5 py-1.5 border-[var(--um-border-strong)] bg-[var(--um-surface)] rounded-lg shadow-none hover:bg-[var(--um-surface-muted)] text-xs font-medium text-[var(--um-ink)] gap-1"
                     >
                       <Mail className="w-3.5 h-3.5" />
                       <span>{t("webmail_next.contacts_compose")}</span>
@@ -1281,22 +1281,22 @@ export function ContactsDetailPane({
     return (
       <section
         data-testid="contacts-detail-pane"
-        className="flex-1 h-full overflow-y-auto bg-[var(--um-surface)] p-4 sm:p-6 text-xs"
+        className="flex-1 h-full overflow-y-auto bg-[var(--um-ground)] p-3 sm:p-6 text-xs"
       >
         {renderMobileBack()}
-        <div className="max-w-2xl mx-auto space-y-5">
+        <div className="max-w-2xl mx-auto space-y-4 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-5 sm:p-6">
           <div className="p-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink-secondary)] flex items-center gap-2">
             <Shield className="w-4 h-4 shrink-0" />
             <span>{t("webmail_next.contacts_dir_readonly")}</span>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--um-border)] pb-4">
+          <div className="flex flex-col gap-4 pb-4">
             <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-14 h-14 rounded-full bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] font-semibold text-lg flex items-center justify-center shrink-0">
+              <div className="w-14 h-14 rounded-full bg-[var(--um-ink)] text-[var(--um-ground)] font-semibold text-lg flex items-center justify-center shrink-0">
                 {avatarInitial(selectedCorp.display_name, primaryEmail)}
               </div>
               <div className="min-w-0">
-                <h2 className="text-lg font-semibold text-[var(--um-ink)] truncate">
+                <h2 className="text-[20px] font-semibold leading-tight tracking-[-0.02em] text-[var(--um-ink)] truncate">
                   {selectedCorp.display_name || primaryEmail}
                 </h2>
                 {(selectedCorp.organization ||
@@ -1322,7 +1322,7 @@ export function ContactsDetailPane({
                   size="sm"
                   data-testid="btn-corp-compose"
                   onClick={() => onComposeTo(primaryEmail)}
-                  className="h-8 px-3 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold gap-1.5"
+                  className="h-8 px-3 rounded-lg shadow-none rounded-lg shadow-none bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-medium gap-1.5"
                 >
                   <Mail className="w-3.5 h-3.5" />
                   <span>{t("webmail_next.contacts_compose")}</span>
@@ -1335,7 +1335,7 @@ export function ContactsDetailPane({
                   variant="outline"
                   data-testid="btn-corp-correspondence"
                   onClick={() => onViewCorrespondence(primaryEmail)}
-                  className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] text-xs font-normal text-[var(--um-ink)] gap-1.5"
+                  className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-surface)] rounded-lg shadow-none hover:bg-[var(--um-surface-muted)] text-xs font-medium text-[var(--um-ink)] gap-1.5"
                 >
                   <History className="w-3.5 h-3.5" />
                   <span>{t("webmail_next.contacts_view_correspondence")}</span>
@@ -1348,7 +1348,7 @@ export function ContactsDetailPane({
                 data-testid="btn-corp-save-copy"
                 disabled={busy}
                 onClick={() => void onSaveCopyFromCorporate(selectedCorp)}
-                className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-ground)] hover:bg-[var(--um-row-hover)] text-xs font-normal text-[var(--um-ink)] gap-1.5"
+                className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg shadow-none hover:bg-[var(--um-surface-muted)] text-xs font-medium text-[var(--um-ink)] gap-1.5"
               >
                 <UserPlus className="w-3.5 h-3.5" />
                 <span>{t("contacts.save_btn")}</span>
@@ -1356,18 +1356,18 @@ export function ContactsDetailPane({
             </div>
           </div>
 
-          <div className="space-y-3">
+          <div className="border-t border-[var(--um-border)]">
             {(selectedCorp.emails || []).map((em, idx) => (
               <div
                 key={idx}
-                className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)]"
+                className="flex items-center justify-between gap-2 py-2.5 border-b border-[var(--um-border)] last:border-b-0"
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <Mail className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
                   <button
                     type="button"
                     onClick={() => onComposeTo(em.address)}
-                    className="font-mono text-[var(--um-ink)] hover:underline truncate"
+                    className="text-[var(--um-ink)] underline-offset-4 hover:underline truncate"
                   >
                     {em.address}
                   </button>
@@ -1395,13 +1395,13 @@ export function ContactsDetailPane({
             {(selectedCorp.phones || []).map((ph, idx) => (
               <div
                 key={idx}
-                className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)]"
+                className="flex items-center justify-between gap-2 py-2.5 border-b border-[var(--um-border)] last:border-b-0"
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <Phone className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
                   <a
                     href={`tel:${ph.number}`}
-                    className="font-mono text-[var(--um-ink)] hover:underline truncate"
+                    className="text-[var(--um-ink)] underline-offset-4 hover:underline truncate"
                   >
                     {ph.number}
                   </a>
@@ -1450,12 +1450,12 @@ export function ContactsDetailPane({
     return (
       <section
         data-testid="contacts-detail-pane"
-        className="flex-1 h-full overflow-y-auto bg-[var(--um-surface)] p-4 sm:p-6 text-xs"
+        className="flex-1 h-full overflow-y-auto bg-[var(--um-ground)] p-3 sm:p-6 text-xs"
       >
         {renderMobileBack()}
-        <div className="max-w-2xl mx-auto space-y-5">
+        <div className="max-w-2xl mx-auto space-y-4 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-5 sm:p-6">
           {/* Header */}
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-[var(--um-border)] pb-4">
+          <div className="flex flex-col gap-4 pb-4">
             <div className="flex items-center gap-4 min-w-0">
               {selectedContact.photo ? (
                 <img
@@ -1464,16 +1464,16 @@ export function ContactsDetailPane({
                   className="w-16 h-16 rounded-full object-cover border border-[var(--um-border)] shrink-0"
                 />
               ) : (
-                <div className="w-16 h-16 rounded-full bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)] font-semibold text-xl flex items-center justify-center shrink-0">
+                <div className="w-16 h-16 rounded-full bg-[var(--um-ink)] text-[var(--um-ground)] font-semibold text-xl flex items-center justify-center shrink-0">
                   {avatarInitial(selectedContact.display_name, primaryEmail)}
                 </div>
               )}
               <div className="min-w-0 space-y-1">
-                <h2 className="text-lg font-semibold text-[var(--um-ink)] truncate">
+                <h2 className="text-[20px] font-semibold leading-tight tracking-[-0.02em] text-[var(--um-ink)] truncate">
                   {title}
                 </h2>
                 {readOnly && (
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-xs text-[var(--um-ink-muted)]">
                     {t("workspace.dav.read_only")}
                   </p>
                 )}
@@ -1492,7 +1492,7 @@ export function ContactsDetailPane({
                         size="sm"
                         variant="outline"
                         onClick={() => onSelectGroupFilter(g.id)}
-                        className="h-auto px-2 py-0.5 rounded-full text-[11px] font-normal bg-[var(--um-surface-muted)] border-[var(--um-border)] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+                        className="h-auto px-2 py-0.5 rounded-md text-[11px] font-normal bg-[var(--um-surface-muted)] border-transparent shadow-none text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
                       >
                         {g.name}
                       </Button>
@@ -1509,7 +1509,7 @@ export function ContactsDetailPane({
                   size="sm"
                   data-testid="btn-detail-compose"
                   onClick={() => onComposeTo(primaryEmail)}
-                  className="h-8 px-3 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold gap-1.5"
+                  className="h-8 px-3 rounded-lg shadow-none rounded-lg shadow-none bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-medium gap-1.5"
                 >
                   <Mail className="w-3.5 h-3.5" />
                   <span>{t("webmail_next.contacts_compose")}</span>
@@ -1522,7 +1522,7 @@ export function ContactsDetailPane({
                   variant="outline"
                   data-testid="btn-detail-correspondence"
                   onClick={() => onViewCorrespondence(primaryEmail)}
-                  className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] text-xs font-normal text-[var(--um-ink)] gap-1.5"
+                  className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-surface)] rounded-lg shadow-none hover:bg-[var(--um-surface-muted)] text-xs font-medium text-[var(--um-ink)] gap-1.5"
                 >
                   <History className="w-3.5 h-3.5" />
                   <span>{t("webmail_next.contacts_view_correspondence")}</span>
@@ -1535,7 +1535,7 @@ export function ContactsDetailPane({
                   variant="outline"
                   data-testid="btn-detail-export-vcf"
                   onClick={() => onExportSingleVcf(selectedContact)}
-                  className="h-8 px-2.5 border-[var(--um-border-strong)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] text-xs font-normal text-[var(--um-ink)] gap-1"
+                  className="h-8 px-2.5 border-[var(--um-border-strong)] bg-[var(--um-surface)] rounded-lg shadow-none hover:bg-[var(--um-surface-muted)] text-xs font-medium text-[var(--um-ink)] gap-1"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>{t("webmail_next.contacts_export_vcf_short")}</span>
@@ -1548,7 +1548,7 @@ export function ContactsDetailPane({
                 data-testid="btn-detail-edit"
                 hidden={readOnly}
                 onClick={() => onStartEdit(selectedContact)}
-                className="h-8 px-2.5 border-[var(--um-border-strong)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] text-xs font-normal text-[var(--um-ink)] gap-1"
+                className="h-8 px-2.5 border-[var(--um-border-strong)] bg-[var(--um-surface)] rounded-lg shadow-none hover:bg-[var(--um-surface-muted)] text-xs font-medium text-[var(--um-ink)] gap-1"
               >
                 <Edit3 className="w-3.5 h-3.5" />
                 <span>{t("action.edit")}</span>
@@ -1609,11 +1609,11 @@ export function ContactsDetailPane({
 
           {/* Emails */}
           {(selectedContact.emails?.length ?? 0) > 0 && (
-            <div className="space-y-1.5">
+            <div className="border-t border-[var(--um-border)]">
               {selectedContact.emails.map((em, idx) => (
                 <div
                   key={idx}
-                  className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)]"
+                  className="flex items-center justify-between gap-2 py-2.5 border-b border-[var(--um-border)] last:border-b-0"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <Mail className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
@@ -1623,7 +1623,7 @@ export function ContactsDetailPane({
                         e.preventDefault();
                         onComposeTo(em.address);
                       }}
-                      className="font-mono text-[var(--um-ink)] hover:underline truncate"
+                      className="text-[var(--um-ink)] underline-offset-4 hover:underline truncate"
                     >
                       {em.address}
                     </a>
@@ -1654,17 +1654,17 @@ export function ContactsDetailPane({
 
           {/* Phones */}
           {(selectedContact.phones?.length ?? 0) > 0 && (
-            <div className="space-y-1.5">
+            <div className="border-t border-[var(--um-border)]">
               {selectedContact.phones.map((ph, idx) => (
                 <div
                   key={idx}
-                  className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)]"
+                  className="flex items-center justify-between gap-2 py-2.5 border-b border-[var(--um-border)] last:border-b-0"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <Phone className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
                     <a
                       href={`tel:${ph.number}`}
-                      className="font-mono text-[var(--um-ink)] hover:underline truncate"
+                      className="text-[var(--um-ink)] underline-offset-4 hover:underline truncate"
                     >
                       {ph.number}
                     </a>
@@ -1695,7 +1695,7 @@ export function ContactsDetailPane({
 
           {/* Addresses */}
           {(selectedContact.addresses?.length ?? 0) > 0 && (
-            <div className="space-y-1.5">
+            <div className="border-t border-[var(--um-border)]">
               {(selectedContact.addresses || []).map((addr, idx) => {
                 const formatted = [
                   addr.street,
@@ -1710,7 +1710,7 @@ export function ContactsDetailPane({
                 return (
                   <div
                     key={idx}
-                    className="flex items-start justify-between gap-2 p-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)]"
+                    className="flex items-start justify-between gap-2 py-2.5 border-b border-[var(--um-border)] last:border-b-0"
                   >
                     <div className="flex items-start gap-2 min-w-0">
                       <MapPin className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0 mt-0.5" />
@@ -1731,7 +1731,7 @@ export function ContactsDetailPane({
 
           {/* Birthday */}
           {selectedContact.birthday && (
-            <div className="flex items-center gap-2 p-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)]">
+            <div className="flex items-center gap-2 py-2.5 border-t border-[var(--um-border)]">
               <Cake className="w-3.5 h-3.5 text-[var(--um-ink-secondary)] shrink-0" />
               <span className="text-[var(--um-ink-secondary)]">
                 {t("webmail_next.contacts_birthday")}:
@@ -1744,7 +1744,7 @@ export function ContactsDetailPane({
 
           {/* Note */}
           {selectedContact.note && (
-            <div className="p-3 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)] space-y-1">
+            <div className="pt-3 border-t border-[var(--um-border)] space-y-1">
               <div className="font-semibold text-[var(--um-ink-secondary)]">
                 {t("people.note")}
               </div>
@@ -1762,7 +1762,7 @@ export function ContactsDetailPane({
   return (
     <section
       data-testid="contacts-detail-pane"
-      className="flex-1 h-full flex flex-col items-center justify-center p-6 text-center bg-[var(--um-surface)] text-xs text-[var(--um-ink-secondary)]"
+      className="flex-1 h-full flex flex-col items-center justify-center p-6 text-center bg-[var(--um-ground)] text-xs text-[var(--um-ink-secondary)]"
     >
       {renderMobileBack()}
       <p data-testid="contacts-empty-detail">

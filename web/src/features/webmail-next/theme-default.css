@@ -25,16 +25,22 @@
   --um-border-inset: rgba(28, 25, 23, 0.1);
   --um-surface-inset: #f2efe9;
   --um-ink-emphasis: #292524;
-  --um-ink-muted: #8a837b;
+  --um-ink-muted: #78716c;
   --um-danger-border-strong: #fca5a5;
   --um-danger-ring: #f87171;
   --um-success-text-strong: #15803d;
   --um-warning-fill-soft: #fffbeb;
   --um-warning-text-deep: #78350f;
   --um-row-hover: rgba(28, 25, 23, 0.04);
-  --um-row-selected: #eef4ff;
-  --um-row-active: #eff6ff;
+  --um-row-selected: #eae5db;
+  --um-row-active: #ffffff;
   --um-star: #b45309;
+
+  /* Vellum Editorial：侧栏信笺底、导航当前项墨纸胶囊、纸卡轻影 */
+  --um-sidebar: #f4f1ea;
+  --um-nav-active: #eae5db;
+  --um-shadow-card:
+    0 1px 2px rgba(28, 25, 23, 0.03), 0 4px 12px -6px rgba(28, 25, 23, 0.05);
 
   --um-radius-sm: 4px;
   --um-radius-md: 6px;
@@ -106,7 +112,7 @@
   --secondary: #f2efe9;
   --secondary-foreground: #1c1917;
   --ring: #57534e;
-  --console-sidebar: #f5f2ec; /* um-surface-subtle */
+  --console-sidebar: #f4f1ea; /* um-sidebar */
   --console-sidebar-border: rgba(28, 25, 23, 0.08);
   --console-brand-accent: #1c1917;
   --console-brand-accent-foreground: #ffffff;
@@ -123,7 +129,7 @@
   --muted-foreground: var(--um-ink-secondary);
   --border: var(--um-border);
   --input: var(--um-border);
-  --primary: var(--brand-primary);
+  --primary: var(--um-cta);
   --primary-foreground: var(--um-cta-foreground);
   --secondary: var(--um-surface-muted);
   --secondary-foreground: var(--um-ink);
@@ -265,10 +271,10 @@
 }
 
 .um-workspace-root[data-layout-list-row="card"] .mail-row-item {
-  margin: 4px 8px;
+  /* Rows are already paper cards with fixed virtual heights (Vellum); the
+     axis only adds a hairline so it cannot overflow the virtual row. */
   border: 1px solid var(--um-border);
   border-radius: var(--um-radius-md);
-  gap: 8px;
 }
 
 /* Axis 3: Reading pane layout */
@@ -325,25 +331,11 @@
   border-radius: 0;
 }
 
-/* 列表紧凑、舒适与超紧凑清单模式行高 */
-.density-comfortable .mail-row-item {
-  height: 52px;
-  padding: 12px 16px;
-}
-
-.density-compact .mail-row-item {
-  height: 40px;
-  padding: 8px 12px;
-}
-
-.density-list_only .mail-row-item {
-  height: 32px;
-  padding: 4px 8px;
-}
+/* 行高与内边距由 webmail-message-row 的 DENSITY 度量（Vellum 纸卡，虚拟列表 80/58/34）决定，此处不再覆盖。 */
 
 .mail-row-item {
   overflow: hidden;
-  background-color: var(--um-surface);
+  background-color: transparent;
   transition: background-color 120ms ease-out;
 }
 
@@ -359,6 +351,7 @@
 .mail-row-item[data-active="true"],
 .mail-row-item[data-active="true"]:hover {
   background-color: var(--um-row-active);
+  box-shadow: var(--um-shadow-card);
 }
 
 .mail-row-item:focus-visible {
@@ -405,35 +398,38 @@
 :root.dark,
 .dark {
   color-scheme: dark;
-  --um-ground: #151413;
-  --um-surface: #1e1d1b;
-  --um-surface-muted: #272522;
+  --um-ground: #161513;
+  --um-surface: #1d1b18;
+  --um-surface-muted: #25221e;
   --um-surface-subtle: var(--um-surface-muted);
-  --um-surface-inset: #2c2a27;
-  --um-border: rgba(245, 244, 240, 0.09);
-  --um-border-subtle: rgba(245, 244, 240, 0.05);
-  --um-border-strong: rgba(245, 244, 240, 0.18);
-  --um-border-inset: rgba(245, 244, 240, 0.12);
-  --um-ink: #f5f4f0;
-  --um-ink-secondary: #b8b2a9;
-  --um-ink-tertiary: #b8b2a9;
+  --um-surface-inset: #2a2722;
+  --um-border: rgba(237, 234, 228, 0.08);
+  --um-border-subtle: rgba(237, 234, 228, 0.05);
+  --um-border-strong: rgba(237, 234, 228, 0.14);
+  --um-border-inset: rgba(237, 234, 228, 0.1);
+  --um-ink: #edeae4;
+  --um-ink-secondary: #b8b2a7;
+  --um-ink-tertiary: #b8b2a7;
   --um-ink-read: var(--um-ink-secondary);
-  --um-ink-emphasis: #e7e4de;
-  --um-ink-muted: #827c74;
+  --um-ink-emphasis: #f5f2ec;
+  --um-ink-muted: #8a8378;
   --um-ink-disabled: #5c5751;
-  --um-ink-hover: #e7e4de;
-  --um-row-hover: rgba(245, 244, 240, 0.05);
-  --um-row-selected: rgba(59, 130, 246, 0.14);
-  --um-row-active: rgba(59, 130, 246, 0.14);
+  --um-ink-hover: #f5f2ec;
+  --um-row-hover: rgba(237, 234, 228, 0.05);
+  --um-row-selected: #2a2722;
+  --um-row-active: #1d1b18;
   --um-star: #fbbf24;
   --elev-dock: 0 12px 40px rgba(0, 0, 0, 0.55);
-  --brand-primary: #3b82f6;
+  --um-sidebar: #12110f;
+  --um-nav-active: #2a2722;
+  --um-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --brand-primary: #60a5fa;
   --um-brand-strong: #93c5fd;
-  --um-brand-soft: rgba(59, 130, 246, 0.16);
-  --um-brand-border: rgba(59, 130, 246, 0.32);
+  --um-brand-soft: rgba(96, 165, 250, 0.14);
+  --um-brand-border: rgba(96, 165, 250, 0.32);
   --um-cta: var(--um-ink);
   --um-cta-hover: var(--um-ink-hover);
-  --um-cta-foreground: #151413;
+  --um-cta-foreground: #161513;
   --um-ai-accent: #f59e0b;
   --um-ai-accent-strong: #fbbf24;
   --um-ai-accent-soft: #231f1a;
@@ -459,27 +455,27 @@
 
 :root.dark .um-shell,
 .dark .um-shell {
-  --background: #151413;
-  --foreground: #f5f4f0;
-  --card: #1e1d1b;
-  --card-foreground: #f5f4f0;
-  --popover: #1e1d1b;
-  --popover-foreground: #f5f4f0;
-  --muted: #272522;
-  --muted-foreground: #b8b2a9;
-  --accent: rgba(245, 244, 240, 0.05);
-  --accent-foreground: #f5f4f0;
-  --border: rgba(245, 244, 240, 0.09);
-  --input: rgba(245, 244, 240, 0.13);
-  --primary: #f5f4f0;
-  --primary-foreground: #151413;
-  --secondary: #272522;
-  --secondary-foreground: #f5f4f0;
-  --ring: #b8b2a9;
-  --console-sidebar: #181715;
-  --console-sidebar-border: rgba(245, 244, 240, 0.09);
-  --console-brand-accent: #f5f4f0;
-  --console-brand-accent-foreground: #151413;
+  --background: #161513;
+  --foreground: #edeae4;
+  --card: #1d1b18;
+  --card-foreground: #edeae4;
+  --popover: #1d1b18;
+  --popover-foreground: #edeae4;
+  --muted: #25221e;
+  --muted-foreground: #b8b2a7;
+  --accent: rgba(237, 234, 228, 0.05);
+  --accent-foreground: #edeae4;
+  --border: rgba(237, 234, 228, 0.08);
+  --input: rgba(237, 234, 228, 0.13);
+  --primary: #edeae4;
+  --primary-foreground: #161513;
+  --secondary: #25221e;
+  --secondary-foreground: #edeae4;
+  --ring: #b8b2a7;
+  --console-sidebar: #12110f;
+  --console-sidebar-border: rgba(237, 234, 228, 0.08);
+  --console-brand-accent: #edeae4;
+  --console-brand-accent-foreground: #161513;
 }
 
 /* When an active skin is applied on <html>, let .um-shell inherit skin tokens
@@ -500,15 +496,15 @@
   --accent-foreground: var(--um-ink);
   --border: var(--um-border);
   --input: var(--um-border);
-  --primary: var(--brand-primary);
+  --primary: var(--um-cta);
   --primary-foreground: var(--um-cta-foreground);
   --secondary: var(--um-surface-muted);
   --secondary-foreground: var(--um-ink);
   --ring: var(--brand-primary);
   --radius: var(--um-radius-md);
-  --console-sidebar: var(--um-surface-muted);
+  --console-sidebar: var(--um-sidebar);
   --console-sidebar-border: var(--um-border);
-  --console-brand-accent: var(--brand-primary);
+  --console-brand-accent: var(--um-cta);
   --console-brand-accent-foreground: var(--um-cta-foreground);
 }
 
@@ -617,4 +613,109 @@
 .um-label-chip-7 {
   color: var(--um-label-7);
   background-color: var(--um-label-bg-7);
+}
+
+/* ------------------------------------------------------------------
+   Vellum 工作台表单控件统一（仅 /workspace：body:has([data-um-workspace])）
+   - data-um-workspace 只出现在 WorkspaceShell 与 WebmailNextWorkbench 根节点，
+     /console、/login、公开首页不会命中；Radix 弹窗 portal 到 body 下，
+     :has() 挂在 body 上才能让弹窗内表单一并生效。
+   - theme-default.css 为未分层样式，优先级高于 Tailwind 的 @layer utilities，
+     因此用「必须自带 border 类、排除 rounded-full / appearance-none」的选择器
+     避开显式覆盖（搜索胶囊、compose 无边框行内输入等）。
+   - 阴影通过覆写 --tw-shadow 去除，保留 box-shadow 里的焦点环（ring）。
+   ------------------------------------------------------------------ */
+body:has([data-um-workspace])
+  :is(
+    input:not(
+      [type="checkbox"],
+      [type="radio"],
+      [type="range"],
+      [type="file"],
+      [type="color"],
+      [type="hidden"],
+      [type="button"],
+      [type="submit"],
+      [type="reset"],
+      [type="image"]
+    ),
+    textarea,
+    select,
+    button[role="combobox"]
+  )[class~="border"]:not([class*="rounded-full"]):not(
+    [class*="appearance-none"]
+  ) {
+  --tw-shadow: 0 0 #0000;
+  background-color: var(--um-surface);
+}
+
+/* 边线色：聚焦时让位给控件自身的焦点样式（ring / focus:border-*）。 */
+body:has([data-um-workspace])
+  :is(
+    input:not(
+      [type="checkbox"],
+      [type="radio"],
+      [type="range"],
+      [type="file"],
+      [type="color"],
+      [type="hidden"],
+      [type="button"],
+      [type="submit"],
+      [type="reset"],
+      [type="image"]
+    ),
+    textarea,
+    select,
+    button[role="combobox"]
+  )[class~="border"]:not([class*="rounded-full"]):not(
+    [class*="appearance-none"]
+  ):not(:focus) {
+  border-color: var(--um-border-strong);
+}
+
+/* 原生 select：去掉系统箭头，统一为自绘 chevron（两段渐变线，颜色取 currentColor）。 */
+body:has([data-um-workspace]) select:not([class*="appearance-none"]) {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 2rem;
+  background-repeat: no-repeat;
+  background-size:
+    6px 6px,
+    6px 6px;
+  background-position:
+    right 15px center,
+    right 10px center;
+  background-image:
+    linear-gradient(
+      to top right,
+      transparent calc(50% - 0.7px),
+      color-mix(in srgb, currentColor 62%, transparent) calc(50% - 0.7px),
+      color-mix(in srgb, currentColor 62%, transparent) calc(50% + 0.7px),
+      transparent calc(50% + 0.7px)
+    ),
+    linear-gradient(
+      to top left,
+      transparent calc(50% - 0.7px),
+      color-mix(in srgb, currentColor 62%, transparent) calc(50% - 0.7px),
+      color-mix(in srgb, currentColor 62%, transparent) calc(50% + 0.7px),
+      transparent calc(50% + 0.7px)
+    );
+}
+
+/* 禁用态墨色实心主按钮：纸面灰底 + 次级墨色文字，且不再叠加 opacity。 */
+body:has([data-um-workspace])
+  :is(button, a, [role="button"]):is(:disabled, [aria-disabled="true"]):is(
+    [class~="bg-primary"],
+    [class~="bg-[var(--um-cta)]"]
+  ) {
+  background-color: var(--um-surface-muted);
+  color: var(--um-ink-secondary);
+  box-shadow: inset 0 0 0 1px var(--um-border);
+  opacity: 1;
+}
+
+/* 暗色写信浮窗：与画布拉开层次（更深投影 + 提亮一档的边线），仅覆写本节点的令牌。 */
+:root.dark .um-compose-surface:not([data-minimized="true"]) {
+  --elev-dock: 0 24px 64px rgba(0, 0, 0, 0.72), 0 4px 14px rgba(0, 0, 0, 0.5);
+  --um-border-strong: rgba(237, 234, 228, 0.26);
 }

@@ -517,7 +517,7 @@ describe("compose focus management (REVIEW-UIUX-016)", () => {
     fireEvent.keyDown(toInput, { key: "Enter", code: "Enter" });
     expect(screen.getByTestId("recipient-pill-a@b.test")).toBeTruthy();
     const input = screen.getByTestId("compose-to-input") as HTMLInputElement;
-    expect(input.getAttribute("aria-label")).toBe("To");
+    expect(input.getAttribute("aria-label")).toBe("page.webmail.compose_to");
   });
 
   it("returns focus to the opener when the dock closes after send", async () => {

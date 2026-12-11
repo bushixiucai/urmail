@@ -15,6 +15,7 @@ import {
   startOfDayLocal,
   type WeekStartDay,
 } from "./calendar-utils";
+import { eventSoftBackground } from "./calendar-styles";
 
 interface CalendarMonthViewProps {
   anchorDate: Date;
@@ -28,6 +29,8 @@ interface CalendarMonthViewProps {
     newStartMs: number,
     newEndMs: number,
   ) => void;
+  /** Key of the occurrence currently previewed (rendered as a paper card). */
+  selectedKey?: string | null;
 }
 
 const MAX_VISIBLE_PER_DAY = 3;
@@ -56,6 +59,7 @@ export function CalendarMonthView({
   onSelectOccurrence,
   onDoubleClickOccurrence,
   onRescheduleOccurrence,
+  selectedKey = null,
 }: CalendarMonthViewProps) {
   const { t, i18n } = useTranslation();
   const [draggedOcc, setDraggedOcc] = useState<CalendarOccurrence | null>(null);
@@ -186,14 +190,14 @@ export function CalendarMonthView({
   return (
     <div
       data-testid="calendar-month-view"
-      className="flex flex-1 flex-col overflow-hidden bg-[var(--um-ground)]"
+      className="flex flex-1 flex-col overflow-hidden bg-[var(--um-surface)]"
     >
       {/* Weekday headers */}
-      <div className="grid grid-cols-7 border-b border-[var(--um-border)] bg-[var(--um-surface-muted)]">
+      <div className="grid grid-cols-7 border-b border-[var(--um-border)] bg-[var(--um-surface)]">
         {weekdayHeaderKeys.map((key) => (
           <div
             key={key}
-            className="border-r border-[var(--um-border)] last:border-r-0 px-2 py-2 text-center text-xs font-semibold uppercase tracking-wide text-[var(--um-ink-secondary)]"
+            className="border-r border-[var(--um-border)] last:border-r-0 px-2 py-2 text-center text-[11px] font-medium tracking-[0.04em] text-[var(--um-ink-muted)]"
           >
             {t(key)}
           </div>
@@ -245,17 +249,27 @@ export function CalendarMonthView({
                         e.stopPropagation();
                         onDoubleClickOccurrence?.(bar.occ);
                       }}
-                      className={`pointer-events-auto mx-0.5 flex h-5 justify-start items-center gap-1 px-1.5 py-0 text-left text-[11px] font-medium text-white truncate transition-opacity hover:opacity-90 hover:text-white ${
-                        bar.continuesLeft ? "rounded-l-none" : "rounded-l"
-                      } ${bar.continuesRight ? "rounded-r-none" : "rounded-r"}`}
+                      className={`pointer-events-auto mx-0.5 flex h-5 justify-start items-center gap-1 px-1.5 py-0 text-left text-[11px] font-medium text-[var(--um-ink)] truncate transition-shadow hover:text-[var(--um-ink)] ${
+                        bar.continuesLeft
+                          ? "rounded-l-none"
+                          : "rounded-l-md border-l-2"
+                      } ${bar.continuesRight ? "rounded-r-none" : "rounded-r-md"} ${
+                        selectedKey === bar.occ.key
+                          ? "shadow-[var(--um-shadow-card)] ring-1 ring-[var(--um-border-strong)]"
+                          : ""
+                      }`}
                       style={{
                         gridColumn: `${bar.startCol + 1} / span ${bar.endCol - bar.startCol + 1}`,
                         gridRow: bar.lane + 1,
-                        backgroundColor: bar.occ.color,
+                        backgroundColor:
+                          selectedKey === bar.occ.key
+                            ? "var(--um-surface)"
+                            : eventSoftBackground(bar.occ.color),
+                        borderLeftColor: bar.occ.color,
                       }}
                     >
                       {!bar.occ.allDay && !bar.continuesLeft && (
-                        <span className="shrink-0 font-mono text-[10px] opacity-90">
+                        <span className="hidden shrink-0 text-[10px] tabular-nums text-[var(--um-ink-secondary)] md:inline">
                           {formatTimeShort(bar.occ.startMs)}
                         </span>
                       )}
@@ -263,7 +277,7 @@ export function CalendarMonthView({
                         {bar.occ.summary}
                       </span>
                       {bar.occ.isRecurring && (
-                        <Repeat className="h-2.5 w-2.5 shrink-0 opacity-80" />
+                        <Repeat className="h-2.5 w-2.5 shrink-0 text-[var(--um-ink-muted)]" />
                       )}
                     </Button>
                   ))}
@@ -314,17 +328,17 @@ export function CalendarMonthView({
                     }}
                     className={`relative flex flex-col border-b border-r border-[var(--um-border)] p-1.5 transition-colors cursor-pointer ${
                       isDragOver
-                        ? "bg-[var(--um-ai-accent-soft)]"
+                        ? "bg-[var(--um-surface-muted)]"
                         : inMonth
-                          ? "bg-[var(--um-ground)] hover:bg-[var(--um-row-hover)]"
-                          : "bg-[var(--um-surface-muted)] hover:bg-[var(--um-row-hover)]"
+                          ? "bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)]"
+                          : "bg-[var(--um-ground)] hover:bg-[var(--um-row-hover)]"
                     }`}
                   >
                     <div className="mb-1 flex items-center justify-between">
                       <span
-                        className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium ${
+                        className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium tabular-nums ${
                           isToday
-                            ? "bg-[var(--um-ai-accent-strong)] font-semibold text-white"
+                            ? "bg-[var(--um-cta)] font-semibold text-[var(--um-cta-foreground)]"
                             : inMonth
                               ? "text-[var(--um-ink)]"
                               : "text-[var(--um-ink-muted)]"
@@ -367,13 +381,20 @@ export function CalendarMonthView({
                             e.stopPropagation();
                             onDoubleClickOccurrence?.(occ);
                           }}
-                          className="group flex h-auto w-full justify-start items-center gap-1 rounded border border-[var(--um-border)] bg-[var(--um-surface)] px-1.5 py-0.5 text-left text-[11px] font-normal leading-tight text-[var(--um-ink)] transition-opacity hover:bg-[var(--um-surface)] hover:opacity-90"
+                          className={`group flex h-auto w-full justify-start items-center gap-1 rounded-md border-l-2 px-1.5 py-0.5 text-left text-[11px] font-normal leading-tight text-[var(--um-ink)] transition-shadow hover:text-[var(--um-ink)] hover:shadow-[var(--um-shadow-card)] ${
+                            selectedKey === occ.key
+                              ? "shadow-[var(--um-shadow-card)] ring-1 ring-[var(--um-border-strong)]"
+                              : ""
+                          }`}
                           style={{
-                            borderLeftWidth: "3px",
+                            backgroundColor:
+                              selectedKey === occ.key
+                                ? "var(--um-surface)"
+                                : eventSoftBackground(occ.color),
                             borderLeftColor: occ.color,
                           }}
                         >
-                          <span className="shrink-0 font-mono text-[10px] text-[var(--um-ink-secondary)]">
+                          <span className="hidden shrink-0 text-[10px] tabular-nums text-[var(--um-ink-secondary)] md:inline">
                             {formatTimeShort(occ.startMs)}
                           </span>
                           <span className="min-w-0 flex-1 truncate font-medium">
@@ -396,7 +417,7 @@ export function CalendarMonthView({
                               prev === key ? null : key,
                             );
                           }}
-                          className="h-auto w-full justify-start rounded px-1.5 py-0.5 text-left text-[11px] font-medium text-[var(--um-ai-accent-strong)] hover:bg-[var(--um-row-hover)]"
+                          className="h-auto w-full justify-start rounded px-1.5 py-0.5 text-left text-[11px] font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
                         >
                           {t("webmail_next.calendar_more_events", {
                             count: hiddenCount,
@@ -410,7 +431,7 @@ export function CalendarMonthView({
                       <div
                         data-testid={`month-more-popover-${key}`}
                         onClick={(e) => e.stopPropagation()}
-                        className="absolute left-1 right-1 top-8 z-30 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)] p-2 shadow-lg"
+                        className="absolute left-1 right-1 top-8 z-30 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] p-2 shadow-[var(--um-shadow-card)]"
                       >
                         <div className="mb-1.5 flex items-center justify-between border-b border-[var(--um-border)] pb-1">
                           <span className="text-xs font-semibold text-[var(--um-ink)]">
@@ -444,14 +465,14 @@ export function CalendarMonthView({
                                 setMorePopoverDayKey(null);
                                 onDoubleClickOccurrence?.(occ);
                               }}
-                              className="flex h-auto w-full justify-start items-center gap-1 rounded border border-[var(--um-border)] bg-[var(--um-surface)] px-1.5 py-1 text-left text-[11px] font-normal text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+                              className="flex h-auto w-full justify-start items-center gap-1 rounded-md border-l-2 px-1.5 py-1 text-left text-[11px] font-normal text-[var(--um-ink)] hover:text-[var(--um-ink)] hover:shadow-[var(--um-shadow-card)]"
                               style={{
-                                borderLeftWidth: "3px",
+                                backgroundColor: eventSoftBackground(occ.color),
                                 borderLeftColor: occ.color,
                               }}
                             >
                               {!occ.allDay && (
-                                <span className="shrink-0 font-mono text-[10px] text-[var(--um-ink-secondary)]">
+                                <span className="hidden shrink-0 text-[10px] tabular-nums text-[var(--um-ink-secondary)] md:inline">
                                   {formatTimeShort(occ.startMs)}
                                 </span>
                               )}

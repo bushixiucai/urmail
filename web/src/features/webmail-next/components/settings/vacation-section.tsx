@@ -170,7 +170,7 @@ export function VacationSection({
           {t("common.loading", "Loading autoresponder settings...")}
         </div>
       ) : (
-        <form onSubmit={handleSave} className="space-y-5 max-w-xl">
+        <form onSubmit={handleSave} className="space-y-5">
           {error && (
             <div className="p-3 bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded-lg text-[var(--um-danger-text)] text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -190,156 +190,158 @@ export function VacationSection({
             </div>
           )}
 
-          {/* Master Toggle */}
-          <div className="rounded-xl border border-border bg-card p-4 flex items-center justify-between">
-            <div>
-              <span className="text-xs font-semibold text-[var(--um-ink)]">
-                {t(
-                  "settings.vacation.enable_toggle",
-                  "Enable Vacation Autoresponder",
-                )}
-              </span>
-              <p className="text-xs text-[var(--um-ink-secondary)] mt-0.5">
-                {enabled
-                  ? t(
-                      "settings.vacation.status_active",
-                      "Autoresponder is currently armed and answering inbound messages.",
-                    )
-                  : t(
-                      "settings.vacation.status_inactive",
-                      "Autoresponder is off.",
-                    )}
-              </p>
-            </div>
-            <label className="relative inline-flex items-center cursor-pointer">
-              <input
-                data-testid="vacation-switch"
-                type="checkbox"
-                checked={enabled}
-                onChange={(e) => setEnabled(e.target.checked)}
-                className="sr-only peer"
-              />
-              <div className="w-11 h-6 bg-[var(--um-border)] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--um-cta)]" />
-            </label>
-          </div>
-
-          <div
-            className={`rounded-xl border border-border bg-card p-5 space-y-4 transition-opacity ${
-              enabled ? "opacity-100" : "opacity-40 pointer-events-none"
-            }`}
-          >
-            {/* Indefinite Toggle */}
-            <label className="flex items-center gap-2 text-xs text-[var(--um-ink-emphasis)] cursor-pointer">
-              <Checkbox
-                data-testid="checkbox-vacation-indefinite"
-                checked={indefinite}
-                onCheckedChange={(checked) => setIndefinite(checked === true)}
-              />
-              <span>
-                {t(
-                  "settings.vacation.indefinite_label",
-                  "Run indefinitely until manually turned off",
-                )}
-              </span>
-            </label>
-
-            {/* Date Range Fields */}
-            {!indefinite && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1 flex items-center gap-1">
-                    <Calendar className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
-                    <span>
-                      {t("settings.vacation.start_date", "Start Date")}
-                    </span>
-                  </label>
-                  <Input
-                    data-testid="input-vacation-from"
-                    type="date"
-                    value={from}
-                    onChange={(e) => setFrom(e.target.value)}
-                    className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1 flex items-center gap-1">
-                    <Calendar className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
-                    <span>{t("settings.vacation.end_date", "End Date")}</span>
-                  </label>
-                  <Input
-                    data-testid="input-vacation-until"
-                    type="date"
-                    value={until}
-                    onChange={(e) => setUntil(e.target.value)}
-                    className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
-                  />
-                </div>
+          <div className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] overflow-hidden">
+            {/* Master Toggle */}
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--um-border)] p-5">
+              <div>
+                <span className="text-xs font-semibold text-[var(--um-ink)]">
+                  {t(
+                    "settings.vacation.enable_toggle",
+                    "Enable Vacation Autoresponder",
+                  )}
+                </span>
+                <p className="text-xs text-[var(--um-ink-secondary)] mt-0.5">
+                  {enabled
+                    ? t(
+                        "settings.vacation.status_active",
+                        "Autoresponder is currently armed and answering inbound messages.",
+                      )
+                    : t(
+                        "settings.vacation.status_inactive",
+                        "Autoresponder is off.",
+                      )}
+                </p>
               </div>
-            )}
-
-            {/* Response Subject */}
-            <div>
-              <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
-                {t("settings.vacation.subject", "Response Subject")}
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input
+                  data-testid="vacation-switch"
+                  type="checkbox"
+                  checked={enabled}
+                  onChange={(e) => setEnabled(e.target.checked)}
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-[var(--um-border-strong)] peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--brand-primary)] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--um-cta)]" />
               </label>
-              <Input
-                data-testid="input-vacation-subject"
-                type="text"
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                placeholder={t(
-                  "settings.vacation.default_subject",
-                  "Out of Office: Thank you for your email",
-                )}
-                className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
-              />
             </div>
 
-            {/* Message Body */}
-            <div>
-              <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
-                {t("settings.vacation.message", "Auto-reply Message")}
-              </label>
-              <textarea
-                data-testid="textarea-vacation-message"
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                rows={4}
-                placeholder={t(
-                  "settings.vacation.default_message",
-                  "I am out of the office with limited access to email. I will respond to your message upon my return.",
-                )}
-                className="w-full p-3 text-xs rounded-md border border-[var(--um-border-strong)] bg-[var(--um-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
-              />
-            </div>
-
-            {/* Response Frequency (days) */}
-            <div>
-              <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1 flex items-center gap-1">
-                <Clock className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
+            <div
+              className={`p-5 space-y-4 transition-opacity ${
+                enabled ? "opacity-100" : "opacity-40 pointer-events-none"
+              }`}
+            >
+              {/* Indefinite Toggle */}
+              <label className="flex items-center gap-2 text-xs text-[var(--um-ink-emphasis)] cursor-pointer">
+                <Checkbox
+                  data-testid="checkbox-vacation-indefinite"
+                  checked={indefinite}
+                  onCheckedChange={(checked) => setIndefinite(checked === true)}
+                />
                 <span>
                   {t(
-                    "settings.vacation.days_interval",
-                    "Reply Interval (Days)",
+                    "settings.vacation.indefinite_label",
+                    "Run indefinitely until manually turned off",
                   )}
                 </span>
               </label>
-              <Input
-                data-testid="input-vacation-days"
-                type="number"
-                min={1}
-                max={30}
-                value={days}
-                onChange={(e) => setDays(Number(e.target.value))}
-                className="w-24 h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] tabular-nums"
-              />
-              <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
-                {t(
-                  "settings.vacation.days_hint",
-                  "Number of days before sending another auto-reply to the same sender.",
-                )}
-              </p>
+
+              {/* Date Range Fields */}
+              {!indefinite && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1 flex items-center gap-1">
+                      <Calendar className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
+                      <span>
+                        {t("settings.vacation.start_date", "Start Date")}
+                      </span>
+                    </label>
+                    <Input
+                      data-testid="input-vacation-from"
+                      type="date"
+                      value={from}
+                      onChange={(e) => setFrom(e.target.value)}
+                      className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1 flex items-center gap-1">
+                      <Calendar className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
+                      <span>{t("settings.vacation.end_date", "End Date")}</span>
+                    </label>
+                    <Input
+                      data-testid="input-vacation-until"
+                      type="date"
+                      value={until}
+                      onChange={(e) => setUntil(e.target.value)}
+                      className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Response Subject */}
+              <div>
+                <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
+                  {t("settings.vacation.subject", "Response Subject")}
+                </label>
+                <Input
+                  data-testid="input-vacation-subject"
+                  type="text"
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  placeholder={t(
+                    "settings.vacation.default_subject",
+                    "Out of Office: Thank you for your email",
+                  )}
+                  className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
+                />
+              </div>
+
+              {/* Message Body */}
+              <div>
+                <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
+                  {t("settings.vacation.message", "Auto-reply Message")}
+                </label>
+                <textarea
+                  data-testid="textarea-vacation-message"
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                  rows={4}
+                  placeholder={t(
+                    "settings.vacation.default_message",
+                    "I am out of the office with limited access to email. I will respond to your message upon my return.",
+                  )}
+                  className="w-full p-3 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] focus:outline-none focus:border-[var(--brand-primary)]"
+                />
+              </div>
+
+              {/* Response Frequency (days) */}
+              <div>
+                <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1 flex items-center gap-1">
+                  <Clock className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
+                  <span>
+                    {t(
+                      "settings.vacation.days_interval",
+                      "Reply Interval (Days)",
+                    )}
+                  </span>
+                </label>
+                <Input
+                  data-testid="input-vacation-days"
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={days}
+                  onChange={(e) => setDays(Number(e.target.value))}
+                  className="w-24 h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg tabular-nums"
+                />
+                <p className="text-xs text-[var(--um-ink-secondary)] mt-1">
+                  {t(
+                    "settings.vacation.days_hint",
+                    "Number of days before sending another auto-reply to the same sender.",
+                  )}
+                </p>
+              </div>
             </div>
           </div>
 
@@ -348,7 +350,7 @@ export function VacationSection({
             type="submit"
             size="sm"
             disabled={saving}
-            className="h-9 px-4 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
+            className="h-9 px-4 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
           >
             <Save className="w-3.5 h-3.5" />
             <span>

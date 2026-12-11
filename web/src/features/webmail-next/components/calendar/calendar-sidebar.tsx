@@ -38,6 +38,21 @@ import {
   safeFormatDate,
   type WeekStartDay,
 } from "./calendar-utils";
+import {
+  calDialogContent,
+  calDialogFooter,
+  calDialogHeader,
+  calDialogTitle,
+  calInput,
+  calLabel,
+  calPrimaryBtn,
+  calSecondaryBtn,
+  calSectionTitle,
+  calSegGroup,
+  calSegItem,
+  calSegItemActive,
+  calSegItemIdle,
+} from "./calendar-styles";
 
 interface CalendarSidebarProps {
   selectedDate: Date;
@@ -180,19 +195,19 @@ export function CalendarSidebar({
     <>
       {onClose && (
         <div
-          className="fixed inset-0 z-40 bg-black/30 md:hidden"
+          className="fixed inset-0 z-40 bg-black/40 md:hidden"
           onClick={onClose}
           aria-hidden="true"
         />
       )}
       <aside
         data-testid="calendar-sidebar"
-        className="fixed inset-y-0 left-0 z-50 w-72 shadow-xl md:static md:w-64 md:shadow-none shrink-0 border-r border-[var(--um-border)] bg-[var(--um-ground)] p-3 flex flex-col gap-5 overflow-y-auto"
+        className="fixed inset-y-0 left-0 z-50 flex w-72 shrink-0 flex-col gap-5 overflow-y-auto border-r border-[var(--um-border)] bg-[var(--um-ground)] p-4 shadow-[var(--um-shadow-card)] md:static md:w-64 md:shadow-none"
       >
         {/* Mini Calendar */}
         <div className="space-y-2">
           <div className="flex items-center justify-between px-1">
-            <span className="text-xs font-semibold text-[var(--um-ink)]">
+            <span className="text-[13px] font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
               {miniTitle}
             </span>
             <div className="flex items-center gap-0.5">
@@ -223,7 +238,7 @@ export function CalendarSidebar({
             {weekdayHeaderKeys.map((key) => (
               <div
                 key={key}
-                className="py-1 text-[10px] font-medium uppercase tracking-wide text-[var(--um-ink-secondary)]"
+                className="py-1 text-[10px] font-medium tracking-[0.04em] text-[var(--um-ink-muted)]"
               >
                 {t(key)}
               </div>
@@ -242,10 +257,10 @@ export function CalendarSidebar({
                   data-testid={`mini-day-${key}`}
                   onClick={() => onSelectDate(day)}
                   className={`relative mx-auto flex h-7 w-7 flex-col items-center justify-center rounded-full p-0 text-xs transition-colors ${
-                    isSelected
+                    isToday
                       ? "bg-[var(--um-cta)] font-semibold text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] hover:text-[var(--um-cta-foreground)]"
-                      : isToday
-                        ? "border border-[var(--um-ai-accent-strong)] bg-[var(--um-ai-accent-soft)] font-semibold text-[var(--um-ai-accent-strong)]"
+                      : isSelected
+                        ? "bg-[var(--um-nav-active)] font-semibold text-[var(--um-ink)] hover:bg-[var(--um-nav-active)]"
                         : inMonth
                           ? "font-normal text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                           : "font-normal text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)]"
@@ -259,9 +274,9 @@ export function CalendarSidebar({
                       aria-hidden="true"
                       data-testid={`mini-dot-${key}`}
                       className={`mt-0.5 h-1 w-1 rounded-full ${
-                        isSelected
+                        isToday
                           ? "bg-[var(--um-cta-foreground)]"
-                          : "bg-[var(--um-ai-accent-strong)]"
+                          : "bg-[var(--um-ink-muted)]"
                       }`}
                     />
                   )}
@@ -274,7 +289,7 @@ export function CalendarSidebar({
         {/* My Calendars */}
         <div className="space-y-2 border-t border-[var(--um-border)] pt-4">
           <div className="flex items-center justify-between px-1">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--um-ink-secondary)]">
+            <h3 className={calSectionTitle}>
               {t("webmail_next.calendar_my_calendars")}
             </h3>
             <Button
@@ -295,12 +310,12 @@ export function CalendarSidebar({
             {calendars.map((cal) => {
               const visible = visibleCalendarIds.has(cal.id);
               const canDelete = calendars.length > 1;
-              const indicatorColor = cal.color || "var(--brand-primary)";
+              const indicatorColor = cal.color || CALENDAR_COLORS[0];
               return (
                 <li
                   key={cal.id}
                   data-testid={`sidebar-calendar-${cal.id}`}
-                  className="group flex items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-xs hover:bg-[var(--um-row-hover)]"
+                  className="group flex items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-[13px] hover:bg-[var(--um-row-hover)]"
                 >
                   <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                     <Checkbox
@@ -319,9 +334,11 @@ export function CalendarSidebar({
                         borderColor: indicatorColor,
                       }}
                     >
-                      {visible && <Check className="h-3 w-3 text-white" />}
+                      {visible && (
+                        <Check className="h-3 w-3 text-[var(--um-cta-foreground)]" />
+                      )}
                     </span>
-                    <span className="truncate font-medium text-[var(--um-ink)]">
+                    <span className="truncate text-[var(--um-ink-secondary)] group-hover:text-[var(--um-ink)]">
                       {cal.name}
                     </span>
                   </label>
@@ -361,10 +378,10 @@ export function CalendarSidebar({
         {/* Week Start Preference */}
         {onWeekStartsOnChange && (
           <div className="space-y-1.5 border-t border-[var(--um-border)] pt-4">
-            <span className="block px-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--um-ink-secondary)]">
+            <span className={`block px-1 ${calSectionTitle}`}>
               {t("webmail_next.calendar_week_starts_on")}
             </span>
-            <div className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-muted)] p-0.5 text-xs">
+            <div className={`${calSegGroup} grid w-full grid-cols-2`}>
               {(["monday", "sunday"] as const).map((opt) => {
                 const active = weekStartsOn === opt;
                 return (
@@ -372,15 +389,11 @@ export function CalendarSidebar({
                     key={opt}
                     type="button"
                     size="sm"
-                    variant={active ? "default" : "ghost"}
+                    variant="ghost"
                     data-testid={`btn-week-start-${opt}`}
                     aria-pressed={active}
                     onClick={() => onWeekStartsOnChange(opt)}
-                    className={`h-7 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
-                      active
-                        ? "bg-[var(--um-cta)] text-[var(--um-cta-foreground)] shadow-2xs hover:bg-[var(--um-cta-hover)]"
-                        : "text-[var(--um-ink-secondary)] hover:bg-transparent hover:text-[var(--um-ink)]"
-                    }`}
+                    className={`${calSegItem} ${active ? calSegItemActive : calSegItemIdle}`}
                   >
                     {t(
                       opt === "monday"
@@ -397,11 +410,11 @@ export function CalendarSidebar({
         {/* CalDAV Sync URL Card */}
         <div
           data-testid="calendar-caldav-card"
-          className="mt-auto space-y-1.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-muted)] p-2.5 text-xs"
+          className="mt-auto space-y-1.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] p-3 text-xs shadow-[var(--um-shadow-card)]"
         >
           <div className="flex items-center justify-between gap-1">
             <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--um-ink)]">
-              <Link2 className="h-3.5 w-3.5 text-[var(--um-ai-accent-strong)]" />
+              <Link2 className="h-3.5 w-3.5 text-[var(--um-ink-muted)]" />
               <span>{t("webmail_next.calendar_caldav_title")}</span>
             </span>
             <Button
@@ -411,7 +424,7 @@ export function CalendarSidebar({
               data-testid="btn-copy-caldav-url"
               aria-label={t("webmail_next.calendar_copy_url")}
               onClick={() => void handleCopyCaldav()}
-              className="h-auto gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--um-ai-accent-strong)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ai-accent-strong)]"
+              className="h-auto gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
             >
               {copiedCaldav ? (
                 <>
@@ -426,104 +439,106 @@ export function CalendarSidebar({
               )}
             </Button>
           </div>
-          <p className="truncate font-mono text-[11px] text-[var(--um-ink-secondary)]">
+          <p className="truncate font-mono text-[11px] text-[var(--um-ink-muted)]">
             {caldavUrl}
           </p>
         </div>
 
         {/* Create / Edit Calendar Modal */}
         <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
-          <DialogContent className="sm:max-w-md border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink)]">
-            <DialogHeader>
-              <DialogTitle>
+          <DialogContent className={`sm:max-w-md ${calDialogContent}`}>
+            <DialogHeader className={calDialogHeader}>
+              <DialogTitle className={calDialogTitle}>
                 {editingCal
                   ? t("webmail_next.calendar_edit")
                   : t("webmail_next.calendar_create")}
               </DialogTitle>
             </DialogHeader>
-            <form onSubmit={submitCalendar} className="space-y-4">
-              <label className="grid gap-1.5 text-xs font-medium text-[var(--um-ink)]">
-                {t("webmail_next.calendar_name")}
-                <Input
-                  value={calName}
-                  onChange={(e) => setCalName(e.target.value)}
-                  required
-                  maxLength={120}
-                  className="border-[var(--um-border)] bg-[var(--um-surface)]"
-                />
-              </label>
-
-              <label className="grid gap-1.5 text-xs font-medium text-[var(--um-ink)]">
-                {t("people.timezone")}
-                <Input
-                  value={calTimezone}
-                  list="calendar-sidebar-timezones"
-                  onChange={(e) => setCalTimezone(e.target.value)}
-                  required
-                  maxLength={100}
-                  className="border-[var(--um-border)] bg-[var(--um-surface)]"
-                />
-                <datalist id="calendar-sidebar-timezones">
-                  {COMMON_TIMEZONES.map((tz) => (
-                    <option key={tz} value={tz} />
-                  ))}
-                </datalist>
-              </label>
-
-              <div className="space-y-2">
-                <span className="block text-xs font-medium text-[var(--um-ink)]">
-                  {t("webmail_next.calendar_color")}
-                </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  {CALENDAR_COLORS.map((swatch) => (
-                    <Button
-                      key={swatch}
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      aria-label={swatch}
-                      onClick={() => setCalColor(swatch)}
-                      className={`h-6 w-6 rounded-full border-2 p-0 transition-transform hover:bg-transparent ${
-                        calColor.toLowerCase() === swatch.toLowerCase()
-                          ? "scale-110 border-[var(--um-ink)]"
-                          : "border-transparent"
-                      }`}
-                      style={{ backgroundColor: swatch }}
-                    />
-                  ))}
+            <form onSubmit={submitCalendar} className="space-y-4 pt-4">
+              <div className="space-y-4 px-5">
+                <label className={`grid gap-1.5 ${calLabel}`}>
+                  {t("webmail_next.calendar_name")}
                   <Input
-                    aria-label={t("webmail_next.calendar_color")}
-                    value={calColor}
-                    onChange={(e) => setCalColor(e.target.value)}
-                    maxLength={7}
-                    className="h-7 w-24 border-[var(--um-border)] bg-[var(--um-surface)] font-mono text-xs"
+                    value={calName}
+                    onChange={(e) => setCalName(e.target.value)}
+                    required
+                    maxLength={120}
+                    className={calInput}
                   />
+                </label>
+
+                <label className={`grid gap-1.5 ${calLabel}`}>
+                  {t("people.timezone")}
+                  <Input
+                    value={calTimezone}
+                    list="calendar-sidebar-timezones"
+                    onChange={(e) => setCalTimezone(e.target.value)}
+                    required
+                    maxLength={100}
+                    className={calInput}
+                  />
+                  <datalist id="calendar-sidebar-timezones">
+                    {COMMON_TIMEZONES.map((tz) => (
+                      <option key={tz} value={tz} />
+                    ))}
+                  </datalist>
+                </label>
+
+                <div className="space-y-2">
+                  <span className={`block ${calLabel}`}>
+                    {t("webmail_next.calendar_color")}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {CALENDAR_COLORS.map((swatch) => (
+                      <Button
+                        key={swatch}
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        aria-label={swatch}
+                        onClick={() => setCalColor(swatch)}
+                        className={`h-6 w-6 rounded-full border-2 p-0 transition-transform hover:bg-transparent ${
+                          calColor.toLowerCase() === swatch.toLowerCase()
+                            ? "scale-110 border-[var(--um-ink)]"
+                            : "border-transparent"
+                        }`}
+                        style={{ backgroundColor: swatch }}
+                      />
+                    ))}
+                    <Input
+                      aria-label={t("webmail_next.calendar_color")}
+                      value={calColor}
+                      onChange={(e) => setCalColor(e.target.value)}
+                      maxLength={7}
+                      className={`${calInput} h-7 w-24 font-mono text-xs`}
+                    />
+                  </div>
                 </div>
+
+                {calError && (
+                  <p
+                    role="alert"
+                    className="text-xs text-[var(--um-danger-text)]"
+                  >
+                    {calError}
+                  </p>
+                )}
               </div>
 
-              {calError && (
-                <p
-                  role="alert"
-                  className="text-xs text-[var(--um-danger-text)]"
-                >
-                  {calError}
-                </p>
-              )}
-
-              <DialogFooter>
+              <DialogFooter className={calDialogFooter}>
                 <Button
                   type="button"
                   variant="outline"
                   disabled={calSaving}
                   onClick={() => setEditorOpen(false)}
-                  className="border-[var(--um-border)] bg-[var(--um-surface-muted)] hover:bg-[var(--um-row-hover)]"
+                  className={calSecondaryBtn}
                 >
                   {t("action.cancel")}
                 </Button>
                 <Button
                   type="submit"
                   disabled={calSaving || !calName.trim()}
-                  className="bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
+                  className={calPrimaryBtn}
                 >
                   {t("action.save")}
                 </Button>
@@ -542,10 +557,12 @@ export function CalendarSidebar({
             }
           }}
         >
-          <DialogContent className="sm:max-w-md border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink)]">
-            <DialogHeader>
-              <DialogTitle>{t("webmail_next.calendar_delete")}</DialogTitle>
-              <DialogDescription className="text-[var(--um-ink-secondary)]">
+          <DialogContent className={`sm:max-w-md ${calDialogContent}`}>
+            <DialogHeader className={calDialogHeader}>
+              <DialogTitle className={calDialogTitle}>
+                {t("webmail_next.calendar_delete")}
+              </DialogTitle>
+              <DialogDescription className="pt-1 text-[13px] text-[var(--um-ink-secondary)]">
                 {deleteTarget
                   ? t("webmail_next.calendar_delete_confirm", {
                       name: deleteTarget.name,
@@ -554,11 +571,14 @@ export function CalendarSidebar({
               </DialogDescription>
             </DialogHeader>
             {calError && (
-              <p role="alert" className="text-xs text-[var(--um-danger-text)]">
+              <p
+                role="alert"
+                className="px-5 pt-3 text-xs text-[var(--um-danger-text)]"
+              >
                 {calError}
               </p>
             )}
-            <DialogFooter>
+            <DialogFooter className={`mt-4 ${calDialogFooter}`}>
               <Button
                 type="button"
                 variant="outline"
@@ -567,7 +587,7 @@ export function CalendarSidebar({
                   setCalError("");
                   setDeleteTarget(null);
                 }}
-                className="border-[var(--um-border)] bg-[var(--um-surface-muted)] hover:bg-[var(--um-row-hover)]"
+                className={calSecondaryBtn}
               >
                 {t("action.cancel")}
               </Button>

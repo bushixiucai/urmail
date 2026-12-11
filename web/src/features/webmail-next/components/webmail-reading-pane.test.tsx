@@ -220,11 +220,11 @@ describe("WebmailReadingPane", () => {
 
     // Heading is localised, never hardcoded English.
     expect(screen.getByText("webmail_next.attachments_count")).toBeTruthy();
-    // Plain-text body uses Vellum Editorial stationery rhythm: 15px / 1.7 / 72ch, selectable.
+    // Plain-text body uses Vellum Editorial stationery rhythm: 15px / 1.78 / 68ch, selectable.
     const pre = screen.getByTestId("mail-body-container").querySelector("pre");
     expect(pre?.className).toContain("text-[15px]");
-    expect(pre?.className).toContain("leading-[1.7]");
-    expect(pre?.className).toContain("max-w-[72ch]");
+    expect(pre?.className).toContain("leading-[1.78]");
+    expect(pre?.className).toContain("max-w-[68ch]");
     expect(screen.getByTestId("mail-body-container").className).toContain(
       "select-text",
     );

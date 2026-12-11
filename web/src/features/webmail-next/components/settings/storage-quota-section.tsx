@@ -108,14 +108,14 @@ export function StorageQuotaSection({
           </Button>
         </div>
       ) : (
-        <div className="flex justify-end max-w-xl">
+        <div className="flex justify-end">
           <Button
             type="button"
             size="sm"
             variant="outline"
             onClick={fetchQuota}
             disabled={loading}
-            className="h-8 gap-1.5 text-xs"
+            className="h-8 gap-1.5 rounded-lg text-xs"
             title={t("common.refresh", "Refresh")}
           >
             <RefreshCw
@@ -135,15 +135,15 @@ export function StorageQuotaSection({
           {t("common.loading", "Loading storage statistics...")}
         </div>
       ) : (
-        <div className="space-y-6 max-w-xl">
+        <div className="space-y-6">
           {/* Main Progress Bar Card */}
-          <div className="p-5 bg-[var(--um-surface)] border border-[var(--um-border)] rounded-xl space-y-4 shadow-sm">
+          <div className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-5 space-y-4">
             <div className="flex justify-between items-baseline">
-              <span className="text-xs font-semibold text-[var(--um-ink)]">
+              <span className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
                 {t("settings.quota.used_label", "Used Storage")}
               </span>
               <div className="text-right">
-                <span className="text-lg font-bold text-[var(--um-ink)]">
+                <span className="text-lg font-semibold tracking-[-0.02em] tabular-nums text-[var(--um-ink)]">
                   {percent}%
                 </span>
                 <span className="text-xs text-[var(--um-ink-secondary)] ml-2">
@@ -157,7 +157,7 @@ export function StorageQuotaSection({
             </div>
 
             {/* Dual layer progress bar */}
-            <div className="w-full h-3 bg-[var(--um-border)] rounded-full overflow-hidden p-0.5">
+            <div className="w-full h-1 bg-[var(--um-surface-muted)] rounded-full overflow-hidden">
               <div
                 data-testid="quota-progress-bar"
                 className={`h-full rounded-full transition-all duration-500 ${
@@ -165,7 +165,7 @@ export function StorageQuotaSection({
                     ? "bg-[var(--um-color-danger)]"
                     : isWarning
                       ? "bg-[var(--um-color-warning)]"
-                      : "bg-[var(--um-ink-secondary)]"
+                      : "bg-[var(--um-ink)]"
                 }`}
                 style={{ width: `${percent}%` }}
               />
@@ -225,8 +225,8 @@ export function StorageQuotaSection({
           </div>
 
           {/* Attachment and Send Limits Note */}
-          <div className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl space-y-2">
-            <h4 className="text-xs font-semibold text-[var(--um-ink)] flex items-center gap-1.5">
+          <div className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-5 space-y-2">
+            <h4 className="flex items-center gap-1.5 text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
               <Paperclip className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
               <span>
                 {t(

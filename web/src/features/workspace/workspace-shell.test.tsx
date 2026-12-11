@@ -392,10 +392,13 @@ describe("WorkspaceShell", () => {
     );
 
     expect(screen.getByTestId("workspace-nav-home").className).toContain(
-      "bg-accent",
+      "bg-[var(--um-nav-active)]",
+    );
+    expect(screen.getByTestId("workspace-nav-home").className).toContain(
+      "font-semibold",
     );
     expect(screen.getByTestId("workspace-nav-mail").className).not.toContain(
-      "bg-accent",
+      "bg-[var(--um-nav-active)]",
     );
 
     unmount();
@@ -412,10 +415,10 @@ describe("WorkspaceShell", () => {
     );
 
     expect(screen.getByTestId("workspace-nav-mail").className).toContain(
-      "bg-accent",
+      "bg-[var(--um-nav-active)]",
     );
     expect(screen.getByTestId("workspace-nav-home").className).not.toContain(
-      "bg-accent",
+      "bg-[var(--um-nav-active)]",
     );
   });
 
@@ -437,7 +440,7 @@ describe("WorkspaceShell", () => {
     expect(root?.className).toContain("h-dvh");
     expect(root?.className).toContain("w-full");
     expect(screen.getByTestId("workspace-mobile-more-btn").className).toContain(
-      "text-primary",
+      "bg-[var(--um-nav-active)]",
     );
   });
 
@@ -513,13 +516,13 @@ describe("WorkspaceShell", () => {
       );
     });
     expect(screen.getByTestId("workspace-nav-tasks-badge").className).toContain(
-      "bg-destructive",
+      "bg-[var(--um-warning-fill)]",
     );
 
     expect(screen.getByTestId("workspace-pinned-app-app-1")).toBeTruthy();
     expect(
       screen.getByTestId("workspace-pinned-app-app-2").className,
-    ).toContain("bg-accent");
+    ).toContain("bg-[var(--um-nav-active)]");
     expect(screen.getByTestId("workspace-pinned-app-app-3")).toBeTruthy();
     expect(screen.queryByTestId("workspace-pinned-app-app-4")).toBeNull();
     expect(screen.queryByTestId("workspace-pinned-app-app-5")).toBeNull();
@@ -594,7 +597,7 @@ describe("WorkspaceShell", () => {
       fireEvent.click(expandBtn);
 
       expect(aside.getAttribute("data-sidebar-mode")).toBe("expanded");
-      expect(aside.className).toContain("w-[220px]");
+      expect(aside.className).toContain("w-[224px]");
       expect(
         screen
           .getByTestId("workspace-sidebar-toggle")
@@ -897,7 +900,7 @@ describe("WorkspaceShell", () => {
 
     // Sidebar footer has bottom breathing room
     const footer = screen.getByTestId("workspace-sidebar-footer");
-    expect(footer.className).toContain("pb-3");
+    expect(footer.className).toContain("border-t");
   });
 
   it("maps pinned app icons from icon tokens, capabilities, and generic fallback", async () => {
@@ -989,7 +992,7 @@ describe("WorkspaceShell", () => {
     ).toBe("app-window");
   });
 
-  it("orders expanded sidebar footer rows (console -> settings -> Direction 02 theme/locale -> user) and keeps upward user menu concise", async () => {
+  it("orders expanded sidebar footer rows (Direction 02 theme/locale -> settings -> console -> user) and keeps upward user menu concise", async () => {
     window.localStorage.setItem("urmail.workspace.sidebar_mode", "expanded");
     authState.isAdmin = true;
     themeState.mode = "dark";
@@ -1016,23 +1019,23 @@ describe("WorkspaceShell", () => {
     expect(footer.contains(quickControls)).toBe(true);
     expect(footer.contains(accountBtn)).toBe(true);
 
-    // Exact vertical order: Console -> Settings -> Quick Theme/Locale -> User Profile
+    // Vertical order (Vellum mockup): Quick Theme/Locale -> Settings -> Console -> User Profile
     expect(
-      consoleLink.compareDocumentPosition(settingsLink) &
+      quickControls.compareDocumentPosition(settingsLink) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      settingsLink.compareDocumentPosition(quickControls) &
+      settingsLink.compareDocumentPosition(consoleLink) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      quickControls.compareDocumentPosition(accountBtn) &
+      consoleLink.compareDocumentPosition(accountBtn) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
-    // Direct settings link & console subtle ArrowUpRight icon
+    // Direct settings link & console entry with a single ArrowUpRight icon
     expect(settingsLink.getAttribute("href")).toBe("/workspace/settings");
-    expect(consoleLink.querySelectorAll("svg").length).toBe(2);
+    expect(consoleLink.querySelectorAll("svg").length).toBe(1);
 
     // Direction 02 3-state direct-select theme segmented radiogroup
     const themeGroup = screen.getByTestId("workspace-theme-segmented");
@@ -1042,7 +1045,7 @@ describe("WorkspaceShell", () => {
     const systemBtn = screen.getByTestId("workspace-theme-system");
 
     expect(darkBtn.getAttribute("aria-checked")).toBe("true");
-    expect(darkBtn.className).toContain("bg-background");
+    expect(darkBtn.className).toContain("bg-[var(--um-surface)]");
     expect(lightBtn.getAttribute("aria-checked")).toBe("false");
     expect(systemBtn.getAttribute("aria-checked")).toBe("false");
 

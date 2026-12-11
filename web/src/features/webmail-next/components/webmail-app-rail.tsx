@@ -77,7 +77,7 @@ export function WebmailAppRail({
                 aria-current={active ? "page" : undefined}
                 className={
                   active
-                    ? "w-9 h-9 rounded-md flex items-center justify-center bg-[var(--um-surface)] border border-[var(--um-border-strong)] text-[var(--um-ink)] shadow-sm transition-colors"
+                    ? "w-9 h-9 rounded-md flex items-center justify-center bg-[var(--um-nav-active)] text-[var(--um-ink)] transition-colors"
                     : "w-9 h-9 rounded-md flex items-center justify-center text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors"
                 }
               >

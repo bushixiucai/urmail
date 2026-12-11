@@ -88,12 +88,12 @@ export function WebmailReauthModal({
       data-testid="webmail-reauth-modal"
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
     >
-      <div className="w-full max-w-sm rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-surface)] p-5 space-y-4 shadow-xl">
+      <div className="w-full max-w-sm rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-surface)] p-5 space-y-4 shadow-[var(--elev-dock)]">
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-semibold text-[var(--um-ink)]">
-            <Lock className="w-4 h-4 text-[var(--um-warning-strong)]" />
+            <Lock className="w-4 h-4 text-[var(--um-ink-muted)]" />
             <span>
               {t("webmail_next.reauth_title", "Unlock Mailbox Session")}
             </span>
@@ -101,7 +101,7 @@ export function WebmailReauthModal({
           <button
             type="button"
             onClick={onDismiss}
-            className="p-1 rounded text-[var(--um-ink-secondary)] hover:bg-[var(--um-surface-muted)]"
+            className="p-1 rounded-md text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
             aria-label={t("common.close", "Close")}
           >
             <X className="w-4 h-4" />
@@ -127,7 +127,7 @@ export function WebmailReauthModal({
                 value={addressInput}
                 onChange={(e) => setAddressInput(e.target.value)}
                 placeholder="you@domain.com"
-                className="w-full h-9 px-3 mb-2 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
+                className="w-full h-9 px-3 mb-2 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
               />
             )}
             <input
@@ -137,7 +137,7 @@ export function WebmailReauthModal({
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={t("webmail_next.reauth_password_ph", "Password")}
-              className="w-full h-9 px-3 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
+              className="w-full h-9 px-3 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
             />
             {mfaStep && (
               <div className="mt-2 space-y-1.5">
@@ -166,13 +166,13 @@ export function WebmailReauthModal({
                   value={mfaCode}
                   onChange={(e) => setMfaCode(e.target.value)}
                   placeholder={useRecoveryCode ? "xxxxxx-xxxxxx" : "123456"}
-                  className="w-full h-9 px-3 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)] tabular-nums focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
+                  className="w-full h-9 px-3 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)] tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                 />
               </div>
             )}
           </div>
           {error && (
-            <div className="text-xs text-[var(--um-danger-text)] bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded px-2.5 py-1.5">
+            <div className="text-xs text-[var(--um-danger-text)] bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded-lg px-2.5 py-1.5">
               {error}
             </div>
           )}
@@ -180,14 +180,14 @@ export function WebmailReauthModal({
             <button
               type="button"
               onClick={onDismiss}
-              className="h-8 px-3 rounded-md border border-[var(--um-border-strong)] text-xs text-[var(--um-ink-secondary)] hover:bg-[var(--um-surface-muted)]"
+              className="h-8 px-3 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
             >
               {t("common.cancel", "Cancel")}
             </button>
             <button
               type="submit"
               disabled={busy || !password}
-              className="h-8 px-4 rounded-md bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-xs font-medium disabled:opacity-50 flex items-center gap-1.5"
+              className="h-8 px-4 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-xs font-medium hover:bg-[var(--um-cta-hover)] disabled:opacity-50 flex items-center gap-1.5"
             >
               {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <span>{t("webmail_next.reauth_submit", "Unlock")}</span>

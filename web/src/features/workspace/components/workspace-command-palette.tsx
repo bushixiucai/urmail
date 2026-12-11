@@ -40,10 +40,13 @@ import {
   Search,
   Settings,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
+  DialogOverlay,
+  DialogPortal,
   DialogDescription,
   DialogHeader,
   DialogTitle,
@@ -505,124 +508,151 @@ export function WorkspaceCommandPalette({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent
-          data-testid="workspace-command-palette"
-          className="p-0 gap-0 max-w-lg overflow-hidden"
-          onKeyDown={handleKeyDown}
-        >
-          <DialogHeader className="sr-only">
-            <DialogTitle>
-              {t("workspace.command.title", {
-                defaultValue: "Workspace Command Palette",
-              })}
-            </DialogTitle>
-            <DialogDescription>
-              {t("workspace.command.desc", {
-                defaultValue:
-                  "Jump to workspace modules, quick actions, or connected apps.",
-              })}
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="flex items-center border-b border-border pl-3.5 pr-10 py-2.5 gap-2">
-            <Search className="h-4 w-4 text-muted-foreground shrink-0" />
-            <Input
-              ref={searchInputRef}
-              data-testid="workspace-command-input"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t("workspace.command.placeholder", {
-                defaultValue: "Search workspace",
-              })}
-              className="border-0 shadow-none focus-visible:ring-0 px-0 h-8 text-sm"
-              autoFocus
-            />
-            <kbd className="hidden sm:inline-flex items-center rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
-              ESC
-            </kbd>
-          </div>
-
-          <div
-            ref={listboxRef}
-            role="listbox"
-            aria-label={t("workspace.command.results", {
-              defaultValue: "Command results",
-            })}
-            className="max-h-80 overflow-y-auto p-2 space-y-3"
+        <DialogPortal>
+          <DialogOverlay className="bg-black/40" />
+          <DialogPrimitive.Content
+            data-testid="workspace-command-palette"
+            className="fixed left-1/2 top-[14vh] z-50 w-[calc(100vw-1.5rem)] max-w-xl -translate-x-1/2 overflow-hidden rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] shadow-[var(--elev-dock)] duration-150 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 focus:outline-none"
+            onKeyDown={handleKeyDown}
           >
-            {groupedSections.length > 0 ? (
-              groupedSections.map((section) => (
-                <div key={section.group} className="space-y-1">
-                  <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
-                    {section.groupLabel}
-                  </div>
-                  {section.items.map(({ item, flatIndex }) => {
-                    const Icon = item.icon;
-                    const isActive = flatIndex === safeActiveIndex;
-                    return (
-                      <Button
-                        key={item.id}
-                        type="button"
-                        variant="ghost"
-                        role="option"
-                        aria-selected={isActive}
-                        data-testid={`workspace-command-item-${item.id}`}
-                        data-active={isActive ? "true" : undefined}
-                        onMouseEnter={() => {
-                          shouldScrollActiveRef.current = false;
-                          setActiveIndex(flatIndex);
-                        }}
-                        onClick={() => executeItem(item)}
-                        className={cn(
-                          "w-full justify-between gap-2 h-auto px-2.5 py-2 text-sm font-normal",
-                          isActive && "bg-accent text-accent-foreground",
-                        )}
-                      >
-                        <span className="flex items-center gap-2.5 min-w-0">
-                          {Icon ? (
-                            <Icon className="h-4 w-4 text-muted-foreground shrink-0" />
-                          ) : (
-                            <PluginIcon
-                              name={item.iconName}
-                              iconUrl={item.iconUrl}
-                              className="h-4 w-4 text-muted-foreground shrink-0"
-                            />
+            <DialogHeader className="sr-only">
+              <DialogTitle>
+                {t("workspace.command.title", {
+                  defaultValue: "Workspace Command Palette",
+                })}
+              </DialogTitle>
+              <DialogDescription>
+                {t("workspace.command.desc", {
+                  defaultValue:
+                    "Jump to workspace modules, quick actions, or connected apps.",
+                })}
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="flex items-center gap-3 border-b border-[var(--um-border)] px-4 py-3">
+              <Search className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]" />
+              <Input
+                ref={searchInputRef}
+                data-testid="workspace-command-input"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t("workspace.command.placeholder", {
+                  defaultValue: "Search workspace",
+                })}
+                className="h-8 flex-1 border-0 bg-transparent px-0 text-base text-[var(--um-ink)] shadow-none placeholder:text-[var(--um-ink-muted)] focus-visible:ring-0"
+                autoFocus
+              />
+              <DialogClose
+                className="hidden shrink-0 rounded-md border border-[var(--um-border)] px-1.5 py-0.5 text-[11px] text-[var(--um-ink-muted)] transition-colors hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] sm:inline-flex"
+                aria-label={t("action.close")}
+              >
+                ESC
+              </DialogClose>
+            </div>
+
+            <div
+              ref={listboxRef}
+              role="listbox"
+              aria-label={t("workspace.command.results", {
+                defaultValue: "Command results",
+              })}
+              className="max-h-[min(24rem,60vh)] space-y-2 overflow-y-auto p-2"
+            >
+              {groupedSections.length > 0 ? (
+                groupedSections.map((section) => (
+                  <div key={section.group} className="space-y-0.5">
+                    <div className="px-2.5 pb-1 pt-1.5 text-[11px] font-medium tracking-[0.02em] text-[var(--um-ink-muted)]">
+                      {section.groupLabel}
+                    </div>
+                    {section.items.map(({ item, flatIndex }) => {
+                      const Icon = item.icon;
+                      const isActive = flatIndex === safeActiveIndex;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="option"
+                          aria-selected={isActive}
+                          data-testid={`workspace-command-item-${item.id}`}
+                          data-active={isActive ? "true" : undefined}
+                          onMouseEnter={() => {
+                            shouldScrollActiveRef.current = false;
+                            setActiveIndex(flatIndex);
+                          }}
+                          onClick={() => executeItem(item)}
+                          className={cn(
+                            "flex min-h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-[var(--um-ink-secondary)] transition-colors hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
+                            isActive &&
+                              "bg-[var(--um-nav-active)] font-medium text-[var(--um-ink)] hover:bg-[var(--um-nav-active)]",
                           )}
-                          <span className="truncate font-medium">
-                            {item.label}
+                        >
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            {Icon ? (
+                              <Icon className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]" />
+                            ) : (
+                              <PluginIcon
+                                name={item.iconName}
+                                iconUrl={item.iconUrl}
+                                className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"
+                              />
+                            )}
+                            <span className="truncate">{item.label}</span>
                           </span>
-                        </span>
-                        <span className="flex items-center gap-2 shrink-0">
-                          <ArrowRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                        </span>
-                      </Button>
-                    );
+                          <span className="flex shrink-0 items-center gap-2">
+                            {isActive ? (
+                              <span className="text-[11px] text-[var(--um-ink-muted)]">
+                                ↵
+                              </span>
+                            ) : (
+                              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--um-ink-muted)] opacity-60" />
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))
+              ) : (
+                <div
+                  data-testid="workspace-command-empty"
+                  className="py-8 text-center text-sm text-[var(--um-ink-muted)]"
+                >
+                  {t("workspace.command.empty", {
+                    defaultValue: "No matching commands",
                   })}
                 </div>
-              ))
-            ) : (
-              <div
-                data-testid="workspace-command-empty"
-                className="py-8 text-center text-sm text-muted-foreground"
-              >
-                {t("workspace.command.empty", {
-                  defaultValue: "No matching commands",
-                })}
-              </div>
-            )}
-            {currentSearch?.pending && (
-              <div role="status" className="px-2 text-xs text-muted-foreground">
-                {t("workspace.search.pending")}
-              </div>
-            )}
-            {(currentSearch?.failed ||
-              currentSearch?.groups.some((group) => group.status !== "ok")) && (
-              <div role="status" className="px-2 text-xs text-muted-foreground">
-                {t("workspace.search.partial")}
-              </div>
-            )}
-          </div>
-        </DialogContent>
+              )}
+              {currentSearch?.pending && (
+                <div
+                  role="status"
+                  className="px-2.5 text-xs text-[var(--um-ink-muted)]"
+                >
+                  {t("workspace.search.pending")}
+                </div>
+              )}
+              {(currentSearch?.failed ||
+                currentSearch?.groups.some(
+                  (group) => group.status !== "ok",
+                )) && (
+                <div
+                  role="status"
+                  className="px-2.5 text-xs text-[var(--um-ink-muted)]"
+                >
+                  {t("workspace.search.partial")}
+                </div>
+              )}
+            </div>
+
+            <div
+              aria-hidden="true"
+              className="hidden items-center gap-4 border-t border-[var(--um-border)] px-4 py-2 text-[11px] text-[var(--um-ink-muted)] sm:flex"
+            >
+              <span>↑↓</span>
+              <span>↵</span>
+              <span>esc</span>
+            </div>
+          </DialogPrimitive.Content>
+        </DialogPortal>
       </Dialog>
       {panel && (
         <Dialog

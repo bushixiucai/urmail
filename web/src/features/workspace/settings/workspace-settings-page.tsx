@@ -68,6 +68,12 @@ import { PluginSchemaSettings } from "./plugin-schema-settings";
 import { DAVSourcesSection } from "./dav-sources-section";
 import { useWorkspaceTheme } from "../workspace-shell";
 import { cn } from "@/lib/utils";
+import {
+  vellumCard,
+  vellumInput,
+  vellumNavItem,
+  vellumNavItemActive,
+} from "../components/vellum";
 
 const AccountSecuritySection = lazy(() =>
   import("@/features/webmail-next/components/settings/account-security-section").then(
@@ -460,6 +466,28 @@ export function WorkspaceSettingsPage() {
     t,
   ]);
 
+  const navGroups = [
+    {
+      key: "account",
+      label: t("workspace.settings.group_account"),
+      items: accountGroup,
+    },
+    {
+      key: "mail",
+      label: t("workspace.settings.group_mail"),
+      items: mailGroup,
+    },
+    ...(pluginGroup.length > 0
+      ? [
+          {
+            key: "plugins",
+            label: t("workspace.settings.group_plugins"),
+            items: pluginGroup,
+          },
+        ]
+      : []),
+  ];
+
   const colorModeLocked = Boolean(
     workspaceTheme?.themeOptions?.color_mode_locked,
   );
@@ -468,16 +496,16 @@ export function WorkspaceSettingsPage() {
   return (
     <div
       data-testid="workspace-settings-page"
-      className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background md:flex-row"
+      className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--um-ground)] md:flex-row"
     >
       {/* Left grouped navigation */}
       <aside
         data-testid="workspace-settings-nav"
-        className="w-full shrink-0 border-b border-border bg-muted/20 p-3 md:p-4 md:overflow-y-auto md:w-64 md:border-b-0 md:border-r"
+        className="w-full shrink-0 border-b border-[var(--um-border)] bg-[var(--um-ground)] p-3 md:w-60 md:overflow-y-auto md:border-b-0 md:border-r md:p-4"
       >
-        <div className="mb-2 md:mb-4 flex items-center gap-2 px-1 md:px-2">
-          <SettingsIcon className="h-4 w-4 text-muted-foreground" />
-          <span className="text-sm font-semibold text-foreground">
+        <div className="mb-2 flex items-center gap-2 px-1 md:mb-4 md:px-2.5">
+          <SettingsIcon className="h-4 w-4 text-[var(--um-ink-muted)]" />
+          <span className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
             {t("workspace.settings.title")}
           </span>
         </div>
@@ -488,7 +516,7 @@ export function WorkspaceSettingsPage() {
             <SelectTrigger
               data-testid="workspace-settings-mobile-select"
               aria-label={t("workspace.settings.title")}
-              className="h-9 w-full text-xs font-medium"
+              className="h-9 w-full rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-medium text-[var(--um-ink)] focus:ring-[var(--brand-primary)]"
             >
               <SelectValue />
             </SelectTrigger>
@@ -528,71 +556,13 @@ export function WorkspaceSettingsPage() {
         </div>
 
         <nav className="hidden md:block space-y-5">
-          <div>
-            <div className="mb-1.5 px-2 text-[11px] font-semibold text-muted-foreground">
-              {t("workspace.settings.group_account")}
-            </div>
-            <div className="space-y-0.5">
-              {accountGroup.map((item) => {
-                const Icon = item.icon;
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    data-testid={`workspace-settings-nav-${item.id}`}
-                    onClick={() => setActiveTab(item.id)}
-                    className={cn(
-                      "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs transition-colors",
-                      isActive
-                        ? "bg-accent font-semibold text-accent-foreground shadow-sm"
-                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                    )}
-                  >
-                    <Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div>
-            <div className="mb-1.5 px-2 text-[11px] font-semibold text-muted-foreground">
-              {t("workspace.settings.group_mail")}
-            </div>
-            <div className="space-y-0.5">
-              {mailGroup.map((item) => {
-                const Icon = item.icon;
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    data-testid={`workspace-settings-nav-${item.id}`}
-                    onClick={() => setActiveTab(item.id)}
-                    className={cn(
-                      "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs transition-colors",
-                      isActive
-                        ? "bg-accent font-semibold text-accent-foreground shadow-sm"
-                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                    )}
-                  >
-                    <Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {pluginGroup.length > 0 && (
-            <div>
-              <div className="mb-1.5 px-2 text-[11px] font-semibold text-muted-foreground">
-                {t("workspace.settings.group_plugins")}
+          {navGroups.map((group) => (
+            <div key={group.key}>
+              <div className="mb-1.5 px-2.5 text-[11px] tracking-[0.04em] text-[var(--um-ink-muted)]">
+                {group.label}
               </div>
               <div className="space-y-0.5">
-                {pluginGroup.map((item) => {
+                {group.items.map((item) => {
                   const Icon = item.icon;
                   const isActive = activeTab === item.id;
                   return (
@@ -600,15 +570,16 @@ export function WorkspaceSettingsPage() {
                       key={item.id}
                       type="button"
                       data-testid={`workspace-settings-nav-${item.id}`}
+                      aria-current={isActive ? "page" : undefined}
                       onClick={() => setActiveTab(item.id)}
                       className={cn(
-                        "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs transition-colors",
-                        isActive
-                          ? "bg-accent font-semibold text-accent-foreground shadow-sm"
-                          : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                        vellumNavItem,
+                        "justify-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
+                        isActive && vellumNavItemActive,
                       )}
                     >
-                      {item.pluginIconUrl || item.pluginIcon ? (
+                      {group.key === "plugins" &&
+                      (item.pluginIconUrl || item.pluginIcon) ? (
                         <PluginIcon
                           name={item.pluginIcon}
                           iconUrl={item.pluginIconUrl}
@@ -623,22 +594,21 @@ export function WorkspaceSettingsPage() {
                 })}
               </div>
             </div>
-          )}
+          ))}
         </nav>
       </aside>
 
       {/* Right content panel */}
       <div
         data-testid="workspace-settings-content"
-        className="flex-1 overflow-y-auto p-4 md:p-6"
+        className="flex-1 overflow-y-auto bg-[var(--um-ground)] px-4 py-5 md:px-8 md:py-7"
       >
         <div className="mx-auto max-w-3xl space-y-6">
           <WorkspacePageHeader
+            eyebrow={t("workspace.settings.title")}
             title={activeTabHeader.title}
             subtitle={activeTabHeader.description}
-            compact
-            borderless
-            className="px-0 py-0 pb-3 md:px-0"
+            className="px-0 pb-4 pt-0 md:px-0"
           />
           <Suspense
             key={activeTab}
@@ -654,18 +624,18 @@ export function WorkspaceSettingsPage() {
             {activeTab === "appearance" && (
               <section
                 data-testid="settings-appearance-section"
-                className="space-y-5"
+                className={cn(vellumCard, "divide-y divide-[var(--um-border)]")}
               >
-                <div className="max-w-sm space-y-4">
+                <div className="space-y-3 p-5">
                   <AppearanceControls
-                    className="w-full"
+                    className="w-full max-w-sm"
                     colorModeLocked={colorModeLocked}
                     colorModeDefault={colorModeDefault}
                   />
                   {colorModeLocked && (
                     <p
                       data-testid="color-mode-locked-hint"
-                      className="text-xs text-muted-foreground"
+                      className="text-xs text-[var(--um-ink-muted)]"
                     >
                       {t("webmail_next.appearance.color_mode_locked_hint", {
                         defaultValue:
@@ -673,84 +643,86 @@ export function WorkspaceSettingsPage() {
                       })}
                     </p>
                   )}
+                </div>
 
-                  <div
-                    data-testid="settings-high-contrast-toggle"
-                    className="flex items-center justify-between gap-3 rounded-md border border-input bg-background px-3 py-2.5"
+                <div
+                  data-testid="settings-high-contrast-toggle"
+                  className="flex items-center justify-between gap-3 px-5 py-3.5"
+                >
+                  <Label
+                    htmlFor="workspace-settings-high-contrast"
+                    className="cursor-pointer text-[13px] font-medium text-[var(--um-ink)]"
                   >
-                    <Label
-                      htmlFor="workspace-settings-high-contrast"
-                      className="text-xs font-medium text-foreground cursor-pointer"
-                    >
-                      {t("appearance.high_contrast", {
-                        defaultValue: "High Contrast",
-                      })}
-                    </Label>
-                    <Switch
-                      id="workspace-settings-high-contrast"
-                      checked={effectiveHighContrast}
-                      onCheckedChange={handleToggleHighContrast}
-                      aria-label={t("appearance.high_contrast", {
-                        defaultValue: "High Contrast",
-                      })}
-                    />
-                  </div>
+                    {t("appearance.high_contrast", {
+                      defaultValue: "High Contrast",
+                    })}
+                  </Label>
+                  <Switch
+                    id="workspace-settings-high-contrast"
+                    checked={effectiveHighContrast}
+                    onCheckedChange={handleToggleHighContrast}
+                    aria-label={t("appearance.high_contrast", {
+                      defaultValue: "High Contrast",
+                    })}
+                  />
+                </div>
 
-                  <div className="grid min-w-0 gap-1.5">
-                    <Label className="text-xs text-muted-foreground">
-                      {t("webmail_next.density_menu", {
-                        defaultValue: "Display Density",
-                      })}
-                    </Label>
-                    <Select
-                      value={density}
-                      onValueChange={(value) =>
-                        setDensity(value as DensityMode)
-                      }
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+                  <Label className="text-[13px] font-medium text-[var(--um-ink)]">
+                    {t("webmail_next.density_menu", {
+                      defaultValue: "Display Density",
+                    })}
+                  </Label>
+                  <Select
+                    value={density}
+                    onValueChange={(value) => setDensity(value as DensityMode)}
+                  >
+                    <SelectTrigger
+                      className={cn(vellumInput, "w-full sm:w-52")}
                     >
-                      <SelectTrigger className="h-9 w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="compact">
-                          {t("webmail_next.density_compact")}
-                        </SelectItem>
-                        <SelectItem value="comfortable">
-                          {t("webmail_next.density_comfortable")}
-                        </SelectItem>
-                        <SelectItem value="list_only">
-                          {t("webmail_next.density_list_only")}
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="compact">
+                        {t("webmail_next.density_compact")}
+                      </SelectItem>
+                      <SelectItem value="comfortable">
+                        {t("webmail_next.density_comfortable")}
+                      </SelectItem>
+                      <SelectItem value="list_only">
+                        {t("webmail_next.density_list_only")}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
 
-                  <div className="grid min-w-0 gap-1.5">
-                    <Label className="text-xs text-muted-foreground">
-                      {t("webmail_next.mark_read")}
-                    </Label>
-                    <Select
-                      value={readMarkDelay}
-                      onValueChange={(value) =>
-                        setReadMarkDelay(value as ReadMarkDelay)
-                      }
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+                  <Label className="text-[13px] font-medium text-[var(--um-ink)]">
+                    {t("webmail_next.mark_read")}
+                  </Label>
+                  <Select
+                    value={readMarkDelay}
+                    onValueChange={(value) =>
+                      setReadMarkDelay(value as ReadMarkDelay)
+                    }
+                  >
+                    <SelectTrigger
+                      className={cn(vellumInput, "w-full sm:w-52")}
                     >
-                      <SelectTrigger className="h-9 w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="5s">
-                          {t("page.webmail.read_timer_5s")}
-                        </SelectItem>
-                        <SelectItem value="instant">
-                          {t("page.webmail.read_timer_immediate")}
-                        </SelectItem>
-                        <SelectItem value="manual">
-                          {t("page.webmail.read_timer_manual")}
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="5s">
+                        {t("page.webmail.read_timer_5s")}
+                      </SelectItem>
+                      <SelectItem value="instant">
+                        {t("page.webmail.read_timer_immediate")}
+                      </SelectItem>
+                      <SelectItem value="manual">
+                        {t("page.webmail.read_timer_manual")}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
               </section>
             )}
@@ -811,7 +783,7 @@ export function WorkspaceSettingsPage() {
                   }
 
                   return (
-                    <Card className="border-border">
+                    <Card className={vellumCard}>
                       <CardHeader>
                         <CardDescription>
                           {t("workspace.settings.plugin_not_connected_desc")}

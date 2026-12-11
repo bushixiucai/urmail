@@ -194,7 +194,7 @@ export function RemoteImagesSection({
       {/* Privacy Warning Banner */}
       <div
         data-testid="privacy-warning-banner"
-        className="p-4 bg-[var(--um-warning-fill)]/40 border border-[var(--um-warning-border)] rounded-xl flex items-start gap-3 text-xs text-[var(--um-warning-text)]"
+        className="p-4 bg-[var(--um-warning-fill-soft)] border border-[var(--um-warning-border)] rounded-xl flex items-start gap-3 text-xs text-[var(--um-warning-text)]"
       >
         <ShieldAlert className="w-5 h-5 text-[var(--um-color-warning)] shrink-0 mt-0.5" />
         <div className="space-y-1">
@@ -211,7 +211,7 @@ export function RemoteImagesSection({
       </div>
 
       {/* Main Switch Card */}
-      <div className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl space-y-3">
+      <div className="p-4 border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] rounded-xl space-y-3">
         <div className="flex items-center justify-between gap-4">
           <div className="flex-1 space-y-1">
             <span
@@ -306,7 +306,7 @@ export function RemoteImagesSection({
       </div>
 
       {/* Undo Send Window */}
-      <div className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl flex items-center justify-between gap-4">
+      <div className="p-4 border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] rounded-xl flex items-center justify-between gap-4">
         <div>
           <span className="text-sm font-semibold text-[var(--um-ink)] block">
             {t("settings.privacy.undo_send_title", "Undo Send Delay")}
@@ -324,7 +324,7 @@ export function RemoteImagesSection({
           onChange={(e) =>
             setUndoSendDelay(Number(e.target.value) as UndoSendDelay)
           }
-          className="h-8 px-2.5 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)] tabular-nums"
+          className="h-9 px-2.5 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
         >
           <option value={0}>{t("settings.privacy.undo_off", "Off")}</option>
           <option value={5}>5 s</option>
@@ -334,7 +334,7 @@ export function RemoteImagesSection({
       </div>
 
       {/* Sender Allow / Block Rules */}
-      <div className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl space-y-3">
+      <div className="p-4 border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] rounded-xl space-y-3">
         <div>
           <h4 className="text-sm font-semibold text-[var(--um-ink)]">
             {t(
@@ -385,12 +385,12 @@ export function RemoteImagesSection({
               "settings.privacy.sender_rule_placeholder",
               "sender@example.com or example.com",
             )}
-            className="flex-1 min-w-[180px] h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+            className="flex-1 min-w-[180px] h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
           />
           <select
             value={ruleList}
             onChange={(e) => setRuleList(e.target.value as "allow" | "deny")}
-            className="h-8 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+            className="h-9 px-2.5 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
           >
             <option value="allow">
               {t("settings.privacy.rule_allow", "Allow")}
@@ -403,7 +403,7 @@ export function RemoteImagesSection({
             type="submit"
             size="sm"
             disabled={savingSenderRule || !ruleValue.trim()}
-            className="px-3 h-8 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold gap-1"
+            className="px-3 h-9 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold gap-1"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{t("settings.privacy.add_rule", "Add")}</span>
@@ -411,17 +411,17 @@ export function RemoteImagesSection({
         </form>
 
         {senderRules.length > 0 && (
-          <div className="space-y-1.5 pt-1">
+          <div className="divide-y divide-[var(--um-border)] border-t border-[var(--um-border)]">
             {senderRules.map((rule, i) => {
               const target = rule.address || rule.domain;
               return (
                 <div
                   key={`${rule.scope}-${rule.list}-${target}-${i}`}
-                  className="px-3 py-2 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between gap-2 text-xs"
+                  className="flex items-center justify-between gap-2 py-2.5 text-xs"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <span
-                      className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${
+                      className={`px-1.5 py-0.5 rounded-md text-[11px] font-medium ${
                         rule.list === "allow"
                           ? "bg-[var(--um-success-fill)] text-[var(--um-success-text)]"
                           : "bg-[var(--um-danger-fill-soft)] text-[var(--um-danger-text)]"

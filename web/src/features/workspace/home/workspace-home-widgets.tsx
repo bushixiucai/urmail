@@ -1,5 +1,12 @@
 import { useProviderWidgets } from "./provider-widgets";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -344,17 +351,21 @@ function SortableWidgetWrapper({
       data-testid={`sortable-widget-${widget.pref_id}`}
       className={cn(
         "relative min-w-0",
+        widget.slot === "kpi" &&
+          "bg-[var(--um-surface)] before:pointer-events-none before:absolute before:inset-y-[18%] before:left-0 before:w-px before:bg-[var(--um-border)] first:before:hidden max-md:[&:nth-child(odd)]:before:hidden max-md:[&:nth-child(n+3)]:border-t max-md:[&:nth-child(n+3)]:border-[var(--um-border)] md:[&:nth-child(4n+1)]:before:hidden md:[&:nth-child(n+5)]:border-t md:[&:nth-child(n+5)]:border-[var(--um-border)]",
+        // Editing reserves a dedicated strip above the card body so the
+        // toolbar never overlaps the title row / "view all" link.
         editing &&
           (widget.slot === "kpi"
-            ? "ring-1 ring-inset ring-primary/30"
-            : "rounded-xl ring-1 ring-primary/30"),
+            ? "pt-10 ring-1 ring-inset ring-[var(--um-border-strong)]"
+            : "rounded-xl pt-10 ring-1 ring-[var(--um-border-strong)]"),
         isDragging && "z-30 opacity-40",
       )}
     >
       {editing && (
         <div
           data-testid={`widget-edit-toolbar-${widget.pref_id}`}
-          className="absolute right-2 top-2 z-20 flex items-center gap-0.5 rounded-md border border-border bg-background/95 p-0.5 shadow-sm backdrop-blur-sm"
+          className="absolute right-2 top-1.5 z-20 flex items-center gap-0.5 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-surface)] p-0.5 shadow-sm"
         >
           <Button
             type="button"
@@ -416,14 +427,30 @@ function SortableWidgetWrapper({
   );
 }
 
+export interface WorkspaceHomeWidgetsHandle {
+  startEditing: () => void;
+  finishEditing: () => void;
+}
+
 export interface WorkspaceHomeWidgetsProps {
   coreWidgets?: CoreHomeWidgetDefinition[];
   mailboxScope: string;
+  /**
+   * When true the page header owns the "edit home" toggle (driven through
+   * `ref`); the section renders neither its own trigger nor its own Done
+   * button. Drag handles and size toggles are only mounted while editing.
+   */
+  externalEditTrigger?: boolean;
+  onEditingChange?: (editing: boolean) => void;
+  ref?: Ref<WorkspaceHomeWidgetsHandle>;
 }
 
 export function WorkspaceHomeWidgets({
   coreWidgets = [],
   mailboxScope,
+  externalEditTrigger = false,
+  onEditingChange,
+  ref,
 }: WorkspaceHomeWidgetsProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -547,10 +574,6 @@ export function WorkspaceHomeWidgets({
     },
   });
 
-  if (declaredWidgets.length === 0) {
-    return null;
-  }
-
   const displayWidgets = editing ? draftWidgets : orderedWidgets;
   const kpiWidgets = displayWidgets.filter((w) => w.slot === "kpi");
   const overviewWidgets = displayWidgets.filter((w) => w.slot !== "kpi");
@@ -567,6 +590,11 @@ export function WorkspaceHomeWidgets({
     ? visibleWidgets.find((w) => w.pref_id === activeDragId)
     : undefined;
 
+  const updateEditing = (next: boolean) => {
+    setEditing(next);
+    onEditingChange?.(next);
+  };
+
   const enterEditMode = () => {
     setDraftWidgets(
       orderedWidgets.map((w) => ({
@@ -577,11 +605,11 @@ export function WorkspaceHomeWidgets({
     setDraftReset(false);
     setConfiguringId(null);
     setActiveDragId(null);
-    setEditing(true);
+    updateEditing(true);
   };
 
   const handleCancelEdit = () => {
-    setEditing(false);
+    updateEditing(false);
     setConfiguringId(null);
     setDraftReset(false);
     setActiveDragId(null);
@@ -605,7 +633,7 @@ export function WorkspaceHomeWidgets({
       });
       savePrefsMutation.mutate(payload);
     }
-    setEditing(false);
+    updateEditing(false);
     setConfiguringId(null);
     setDraftReset(false);
     setActiveDragId(null);
@@ -738,154 +766,168 @@ export function WorkspaceHomeWidgets({
 
   const sectionTitle = t("workspace.home.dashboard_title");
 
+  useImperativeHandle(ref, () => ({
+    startEditing: enterEditMode,
+    finishEditing: handleDoneEdit,
+  }));
+
+  if (declaredWidgets.length === 0) {
+    return null;
+  }
+
   return (
     <section
       data-testid="workspace-home-widgets-section"
       aria-label={sectionTitle}
-      className="space-y-4"
+      className="flex flex-col gap-[26px]"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-foreground">
-          {sectionTitle}
-        </h2>
-
-        {!editing ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            data-testid="customize-home-widgets-btn"
-            onClick={enterEditMode}
-            className="h-8 gap-1.5 text-xs"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>{t("workspace.home.customize_widgets")}</span>
-          </Button>
-        ) : (
-          <div
-            data-testid="home-widgets-edit-bar"
-            className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-2.5 py-1.5"
-          >
-            <Badge
-              variant="secondary"
-              className="gap-1 px-2 py-0.5 text-[11px] font-normal"
+      {(!externalEditTrigger || editing) && (
+        <div
+          className={cn(
+            "flex flex-wrap items-center gap-2",
+            externalEditTrigger ? "justify-start" : "justify-end",
+          )}
+        >
+          {!editing ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="customize-home-widgets-btn"
+              onClick={enterEditMode}
+              className="h-8 gap-1.5 border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs"
             >
-              <GripVertical className="h-3 w-3 text-muted-foreground" />
-              <span>
-                {t("workspace.home.edit_mode_hint", {
-                  defaultValue: "Drag cards to reorder",
-                })}
-              </span>
-            </Badge>
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>{t("workspace.home.edit_layout")}</span>
+            </Button>
+          ) : (
+            <div
+              data-testid="home-widgets-edit-bar"
+              className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-surface)] px-2.5 py-1.5 shadow-[var(--um-shadow-card)]"
+            >
+              <Badge
+                variant="secondary"
+                className="gap-1 px-2 py-0.5 text-[11px] font-normal"
+              >
+                <GripVertical className="h-3 w-3 text-muted-foreground" />
+                <span>
+                  {t("workspace.home.edit_mode_hint", {
+                    defaultValue: "Drag cards to reorder",
+                  })}
+                </span>
+              </Badge>
 
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="add-home-widget-btn"
+                    className="h-7 gap-1 px-2.5 text-xs"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>
+                      {t("workspace.home.add_widget", {
+                        defaultValue: "Add Widget",
+                      })}
+                    </span>
+                    {hiddenWidgets.length > 0 && (
+                      <Badge
+                        variant="secondary"
+                        className="ml-0.5 px-1.5 py-0 text-[10px]"
+                      >
+                        {hiddenWidgets.length}
+                      </Badge>
+                    )}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-64">
+                  {hiddenWidgets.length === 0 ? (
+                    <DropdownMenuItem disabled>
+                      {t("workspace.home.no_hidden_widgets", {
+                        defaultValue: "All widgets are visible",
+                      })}
+                    </DropdownMenuItem>
+                  ) : (
+                    <>
+                      {hiddenKpiWidgets.length > 0 && (
+                        <>
+                          <DropdownMenuLabel className="text-[11px] text-muted-foreground">
+                            {t("workspace.home.kpi_group_label", {
+                              defaultValue: "KPI Indicators",
+                            })}
+                          </DropdownMenuLabel>
+                          {hiddenKpiWidgets.map(renderAddDropdownItem)}
+                        </>
+                      )}
+                      {hiddenKpiWidgets.length > 0 &&
+                        hiddenOverviewWidgets.length > 0 && (
+                          <DropdownMenuSeparator />
+                        )}
+                      {hiddenOverviewWidgets.length > 0 && (
+                        <>
+                          <DropdownMenuLabel className="text-[11px] text-muted-foreground">
+                            {t("workspace.home.overview_group_label", {
+                              defaultValue: "Overview Widgets",
+                            })}
+                          </DropdownMenuLabel>
+                          {hiddenOverviewWidgets.map(renderAddDropdownItem)}
+                        </>
+                      )}
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="reset-home-widgets-btn"
+                disabled={savePrefsMutation.isPending}
+                onClick={handleResetDraftLayout}
+                className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>{t("workspace.home.reset_layout")}</span>
+              </Button>
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="cancel-home-widgets-btn"
+                disabled={savePrefsMutation.isPending}
+                onClick={handleCancelEdit}
+                className="h-7 gap-1 px-2 text-xs"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>
+                  {t("workspace.home.edit_cancel", { defaultValue: "Cancel" })}
+                </span>
+              </Button>
+
+              {!externalEditTrigger && (
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="default"
                   size="sm"
-                  data-testid="add-home-widget-btn"
+                  data-testid="save-home-widgets-btn"
+                  disabled={savePrefsMutation.isPending}
+                  onClick={handleDoneEdit}
                   className="h-7 gap-1 px-2.5 text-xs"
                 >
-                  <Plus className="h-3.5 w-3.5" />
+                  <Check className="h-3.5 w-3.5" />
                   <span>
-                    {t("workspace.home.add_widget", {
-                      defaultValue: "Add Widget",
-                    })}
+                    {t("workspace.home.edit_done", { defaultValue: "Done" })}
                   </span>
-                  {hiddenWidgets.length > 0 && (
-                    <Badge
-                      variant="secondary"
-                      className="ml-0.5 px-1.5 py-0 text-[10px]"
-                    >
-                      {hiddenWidgets.length}
-                    </Badge>
-                  )}
                 </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-64">
-                {hiddenWidgets.length === 0 ? (
-                  <DropdownMenuItem disabled>
-                    {t("workspace.home.no_hidden_widgets", {
-                      defaultValue: "All widgets are visible",
-                    })}
-                  </DropdownMenuItem>
-                ) : (
-                  <>
-                    {hiddenKpiWidgets.length > 0 && (
-                      <>
-                        <DropdownMenuLabel className="text-[11px] text-muted-foreground">
-                          {t("workspace.home.kpi_group_label", {
-                            defaultValue: "KPI Indicators",
-                          })}
-                        </DropdownMenuLabel>
-                        {hiddenKpiWidgets.map(renderAddDropdownItem)}
-                      </>
-                    )}
-                    {hiddenKpiWidgets.length > 0 &&
-                      hiddenOverviewWidgets.length > 0 && (
-                        <DropdownMenuSeparator />
-                      )}
-                    {hiddenOverviewWidgets.length > 0 && (
-                      <>
-                        <DropdownMenuLabel className="text-[11px] text-muted-foreground">
-                          {t("workspace.home.overview_group_label", {
-                            defaultValue: "Overview Widgets",
-                          })}
-                        </DropdownMenuLabel>
-                        {hiddenOverviewWidgets.map(renderAddDropdownItem)}
-                      </>
-                    )}
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              data-testid="reset-home-widgets-btn"
-              disabled={savePrefsMutation.isPending}
-              onClick={handleResetDraftLayout}
-              className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-            >
-              <RotateCcw className="h-3 w-3" />
-              <span>{t("workspace.home.reset_layout")}</span>
-            </Button>
-
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              data-testid="cancel-home-widgets-btn"
-              disabled={savePrefsMutation.isPending}
-              onClick={handleCancelEdit}
-              className="h-7 gap-1 px-2 text-xs"
-            >
-              <X className="h-3.5 w-3.5" />
-              <span>
-                {t("workspace.home.edit_cancel", { defaultValue: "Cancel" })}
-              </span>
-            </Button>
-
-            <Button
-              type="button"
-              variant="default"
-              size="sm"
-              data-testid="save-home-widgets-btn"
-              disabled={savePrefsMutation.isPending}
-              onClick={handleDoneEdit}
-              className="h-7 gap-1 px-2.5 text-xs"
-            >
-              <Check className="h-3.5 w-3.5" />
-              <span>
-                {t("workspace.home.edit_done", { defaultValue: "Done" })}
-              </span>
-            </Button>
-          </div>
-        )}
-      </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* KPI Slot Zone */}
       {(visibleKpiWidgets.length > 0 || (editing && kpiWidgets.length > 0)) && (
@@ -893,7 +935,7 @@ export function WorkspaceHomeWidgets({
           {visibleKpiWidgets.length === 0 ? (
             <div
               data-testid="home-kpi-empty-canvas"
-              className="rounded-lg border border-dashed border-border bg-muted/20 px-4 py-4 text-center text-xs text-muted-foreground"
+              className="rounded-lg border border-dashed border-[var(--um-border-strong)] bg-[var(--um-surface-subtle)] px-4 py-4 text-center text-xs text-[var(--um-ink-muted)]"
             >
               {t("workspace.home.edit_empty_kpi_canvas", {
                 defaultValue:
@@ -914,7 +956,7 @@ export function WorkspaceHomeWidgets({
               >
                 <div
                   data-testid="home-kpi-widgets-grid"
-                  className="grid grid-cols-2 divide-y divide-border overflow-hidden rounded-xl border border-border bg-card lg:grid-cols-4 lg:divide-x lg:divide-y-0"
+                  className="grid grid-cols-2 overflow-hidden rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] md:grid-cols-4"
                 >
                   {visibleKpiWidgets.map((widget) => {
                     const hasConfigSchema =
@@ -936,10 +978,10 @@ export function WorkspaceHomeWidgets({
               </SortableContext>
               <DragOverlay>
                 {activeDragWidget && activeDragWidget.slot === "kpi" ? (
-                  <Card className="w-60 border-primary/50 bg-card/95 shadow-xl ring-2 ring-primary/20">
+                  <Card className="w-60 border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-xl">
                     <CardHeader className="flex flex-row items-center gap-2 space-y-0 py-3">
                       {activeDragWidget.core_def.icon ? (
-                        <span className="shrink-0 text-primary">
+                        <span className="shrink-0 text-[var(--um-ink-secondary)]">
                           {activeDragWidget.core_def.icon}
                         </span>
                       ) : null}
@@ -963,7 +1005,7 @@ export function WorkspaceHomeWidgets({
       {editing && visibleWidgets.length === 0 ? (
         <div
           data-testid="home-widgets-empty-canvas"
-          className="rounded-lg border border-dashed border-border bg-muted/20 px-4 py-8 text-center text-xs text-muted-foreground"
+          className="rounded-lg border border-dashed border-[var(--um-border-strong)] bg-[var(--um-surface-subtle)] px-4 py-8 text-center text-xs text-[var(--um-ink-muted)]"
         >
           {t("workspace.home.edit_empty_canvas", {
             defaultValue:
@@ -984,16 +1026,16 @@ export function WorkspaceHomeWidgets({
           >
             <div
               data-testid="home-widgets-grid"
-              className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12"
+              className="grid grid-cols-1 items-start gap-[22px] md:grid-cols-12"
             >
               {primaryOverviewWidgets.length > 0 && (
                 <div
                   data-testid="home-widgets-col-0"
                   className={cn(
-                    "min-w-0 space-y-5",
+                    "min-w-0 space-y-[22px]",
                     secondaryOverviewWidgets.length > 0
-                      ? "lg:col-span-7"
-                      : "lg:col-span-12",
+                      ? "md:col-span-7"
+                      : "md:col-span-12",
                   )}
                 >
                   {primaryOverviewWidgets.map((widget) => {
@@ -1023,10 +1065,10 @@ export function WorkspaceHomeWidgets({
                       : "home-widgets-col-0"
                   }
                   className={cn(
-                    "min-w-0 space-y-5",
+                    "min-w-0 space-y-[22px]",
                     primaryOverviewWidgets.length > 0
-                      ? "lg:col-span-5"
-                      : "lg:col-span-12",
+                      ? "md:col-span-5"
+                      : "md:col-span-12",
                   )}
                 >
                   {secondaryOverviewWidgets.map((widget) => {
@@ -1053,10 +1095,10 @@ export function WorkspaceHomeWidgets({
 
           <DragOverlay>
             {activeDragWidget && activeDragWidget.slot !== "kpi" ? (
-              <Card className="w-72 border-primary/50 bg-card/95 shadow-xl ring-2 ring-primary/20">
+              <Card className="w-72 border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-xl">
                 <CardHeader className="flex flex-row items-center gap-2 space-y-0 py-3">
                   {activeDragWidget.core_def.icon ? (
-                    <span className="shrink-0 text-primary">
+                    <span className="shrink-0 text-[var(--um-ink-secondary)]">
                       {activeDragWidget.core_def.icon}
                     </span>
                   ) : null}

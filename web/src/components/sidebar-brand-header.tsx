@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Mail, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Tooltip,
@@ -24,6 +24,11 @@ export interface SidebarBrandHeaderProps {
   expandLabel: string;
   toggleTestId?: string;
   onNavigate?: () => void;
+  /**
+   * `vellum` renders the paper/ink workspace look (ink square mark, hairline
+   * type scale). The default keeps the original look used by the console.
+   */
+  variant?: "default" | "vellum";
 }
 
 export function SidebarBrandHeader({
@@ -41,7 +46,9 @@ export function SidebarBrandHeader({
   expandLabel,
   toggleTestId,
   onNavigate,
+  variant = "default",
 }: SidebarBrandHeaderProps) {
+  const vellum = variant === "vellum";
   const renderBrandMark = () => {
     if (logoUrl) {
       return (
@@ -50,6 +57,27 @@ export function SidebarBrandHeader({
           alt={brandName}
           className="h-6 max-w-[104px] object-contain shrink-0"
         />
+      );
+    }
+
+    if (vellum) {
+      return (
+        <div
+          data-testid="sidebar-brand-mark"
+          className={cn(
+            "flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--um-ink)] text-[var(--um-ground)]",
+            brandBadgeClassName,
+          )}
+          style={brandBadgeStyle}
+        >
+          {brandBadgeContent ?? (
+            <Mail
+              className="h-3.5 w-3.5"
+              strokeWidth={2.2}
+              aria-hidden="true"
+            />
+          )}
+        </div>
       );
     }
 
@@ -68,7 +96,12 @@ export function SidebarBrandHeader({
 
   if (collapsed) {
     return (
-      <div className="h-12 flex items-center justify-center px-2 shrink-0">
+      <div
+        className={cn(
+          "flex items-center justify-center px-2 shrink-0",
+          vellum ? "h-10" : "h-12",
+        )}
+      >
         <div className="group relative flex h-9 w-9 items-center justify-center">
           <Link
             to={to}
@@ -108,15 +141,30 @@ export function SidebarBrandHeader({
   }
 
   return (
-    <div className="h-12 flex items-center justify-between gap-2 px-3 shrink-0">
+    <div
+      className={cn(
+        "flex items-center justify-between gap-2 shrink-0",
+        vellum ? "h-10 px-2" : "h-12 px-3",
+      )}
+    >
       <Link
         to={to}
         onClick={onNavigate}
-        className="flex items-center gap-2 min-w-0"
+        className={cn(
+          "flex items-center min-w-0",
+          vellum ? "gap-[9px]" : "gap-2",
+        )}
       >
         {renderBrandMark()}
         <div className="min-w-0">
-          <div className="text-sm font-semibold leading-tight truncate text-foreground">
+          <div
+            className={cn(
+              "font-semibold leading-tight truncate",
+              vellum
+                ? "text-[15px] tracking-[-0.02em] text-[var(--um-ink)]"
+                : "text-sm text-foreground",
+            )}
+          >
             {brandName}
           </div>
           {subtitle && (

@@ -785,7 +785,7 @@ export function WebmailReadingPane({
       <div
         key="reading-skeleton"
         data-testid="webmail-reading-pane"
-        className="flex-1 h-full bg-[var(--um-ground)] p-6"
+        className="flex-1 h-full bg-[var(--um-surface)] p-6"
       >
         <ReadingSkeleton
           testId="reading-skeleton"
@@ -801,7 +801,7 @@ export function WebmailReadingPane({
         key="reading-error"
         data-testid="reading-load-error"
         role="alert"
-        className="flex-1 h-full flex flex-col items-center justify-center gap-2 bg-[var(--um-ground)] text-xs text-[var(--um-ink-secondary)] px-6 text-center"
+        className="flex-1 h-full flex flex-col items-center justify-center gap-2 bg-[var(--um-surface)] text-xs text-[var(--um-ink-secondary)] px-6 text-center"
       >
         <div className="w-12 h-12 rounded-full bg-[var(--um-row-hover)] flex items-center justify-center mb-1">
           <Mail className="w-6 h-6 text-[var(--um-ink-secondary)]" />
@@ -834,7 +834,7 @@ export function WebmailReadingPane({
       <div
         key="reading-empty"
         data-testid="webmail-reading-pane"
-        className="flex-1 h-full flex flex-col items-center justify-center bg-[var(--um-ground)] text-xs text-[var(--um-ink-secondary)]"
+        className="flex-1 h-full flex flex-col items-center justify-center bg-[var(--um-surface)] text-xs text-[var(--um-ink-secondary)]"
       >
         <div className="w-12 h-12 rounded-full bg-[var(--um-row-hover)] flex items-center justify-center mb-2">
           <Mail className="w-6 h-6 text-[var(--um-ink-secondary)]" />
@@ -1068,7 +1068,7 @@ export function WebmailReadingPane({
       )}
       <div
         data-testid="mail-body-container"
-        className="select-text text-sm text-[var(--um-ink)] leading-relaxed min-h-[220px]"
+        className="select-text text-[15px] text-[var(--um-ink)] leading-[1.78] min-h-[220px]"
       >
         {message.html ? (
           <SanitizedHtmlFrame
@@ -1080,7 +1080,7 @@ export function WebmailReadingPane({
         ) : (
           <pre
             ref={onTextMounted}
-            className="whitespace-pre-wrap font-sans text-[15px] leading-[1.7] text-[var(--um-ink)] max-w-[72ch]"
+            className="whitespace-pre-wrap font-sans text-[15px] leading-[1.78] text-[var(--um-ink)] max-w-[68ch]"
           >
             {message.text || "(Empty message)"}
           </pre>
@@ -1088,12 +1088,12 @@ export function WebmailReadingPane({
       </div>
       {message.attachments && message.attachments.length > 0 && (
         <div data-testid="attachments-container" className="pt-2">
-          <div className="text-xs font-semibold text-[var(--um-ink-secondary)] mb-3 select-none">
+          <div className="text-xs font-medium text-[var(--um-ink-muted)] mb-2 select-none">
             {t("webmail_next.attachments_count", {
               count: message.attachments.length,
             })}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="flex flex-wrap gap-2">
             {message.attachments.map((att) => (
               <WebmailAttachmentCard
                 key={att.part_id}
@@ -1128,7 +1128,7 @@ export function WebmailReadingPane({
     return (
       <div
         data-testid="webmail-reading-pane"
-        className="flex-1 h-full flex bg-[var(--um-ground)] overflow-hidden"
+        className="flex-1 h-full flex bg-[var(--um-surface)] overflow-hidden"
       >
         <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
           {(onBack || hasReadingSidebar) && (
@@ -1249,7 +1249,7 @@ export function WebmailReadingPane({
         {/* 1. Header Toolbar — single non-wrapping row */}
         <div
           data-testid="reading-toolbar"
-          className="@container h-12 px-2.5 sm:px-4 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between gap-1.5 sm:gap-2 min-w-0 flex-nowrap shrink-0"
+          className="@container sticky top-0 z-10 h-[50px] px-2.5 sm:px-6 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between gap-1.5 sm:gap-2 min-w-0 flex-nowrap shrink-0"
         >
           <div className="flex items-center gap-0.5 sm:gap-1 min-w-0 shrink-0">
             {onBack && (
@@ -1274,7 +1274,7 @@ export function WebmailReadingPane({
               onClick={() => onReply?.(message)}
               aria-label={t("webmail_next.reply")}
               title={t("webmail_next.reply")}
-              className="h-7 flex items-center gap-1.5 px-1.5 sm:px-2 @[760px]:px-2.5 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors shrink-0"
+              className="h-7 flex items-center gap-1.5 px-1.5 sm:px-2 @[760px]:px-2.5 rounded-[7px] text-[12.5px] font-normal text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors shrink-0"
             >
               <Reply className="w-4 h-4 shrink-0" />
               <span className="hidden @[760px]:inline whitespace-nowrap">
@@ -1288,7 +1288,7 @@ export function WebmailReadingPane({
               onClick={() => onReplyAll?.(message)}
               aria-label={t("webmail_next.reply_all")}
               title={t("webmail_next.reply_all")}
-              className="h-7 flex items-center gap-1.5 px-1.5 sm:px-2 @[760px]:px-2.5 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors shrink-0"
+              className="h-7 flex items-center gap-1.5 px-1.5 sm:px-2 @[760px]:px-2.5 rounded-[7px] text-[12.5px] font-normal text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors shrink-0"
             >
               <ReplyAll className="w-4 h-4 shrink-0" />
               <span className="hidden @[760px]:inline whitespace-nowrap">
@@ -1302,7 +1302,7 @@ export function WebmailReadingPane({
               onClick={() => onForward?.(message)}
               aria-label={t("webmail_next.forward")}
               title={t("webmail_next.forward")}
-              className="h-7 flex items-center gap-1.5 px-1.5 sm:px-2 @[760px]:px-2.5 rounded-md text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors shrink-0"
+              className="h-7 flex items-center gap-1.5 px-1.5 sm:px-2 @[760px]:px-2.5 rounded-[7px] text-[12.5px] font-normal text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors shrink-0"
             >
               <Forward className="w-4 h-4 shrink-0" />
               <span className="hidden @[760px]:inline whitespace-nowrap">
@@ -1332,7 +1332,7 @@ export function WebmailReadingPane({
                 size="icon"
                 data-testid="reading-archive-button"
                 onClick={() => onArchive(message.uid, folderEnc)}
-                className="h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                className="h-7 w-7 p-1.5 rounded-[7px] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
                 aria-label={t("webmail_next.archive", "Archive")}
                 title={t("webmail_next.archive", "Archive")}
               >
@@ -1350,7 +1350,7 @@ export function WebmailReadingPane({
                     setLabelMenuOpen(false);
                     setSnoozeMenuOpen(false);
                   }}
-                  className="inline-flex items-center justify-center h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                  className="inline-flex items-center justify-center h-7 w-7 p-1.5 rounded-[7px] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
                   aria-label={t("webmail_next.move_to", "Move to")}
                   title={t("webmail_next.move_to", "Move to")}
                 >
@@ -1392,7 +1392,7 @@ export function WebmailReadingPane({
                     setSnoozeMenuOpen(false);
                     setMoveMenuOpen(false);
                   }}
-                  className="inline-flex items-center justify-center h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                  className="inline-flex items-center justify-center h-7 w-7 p-1.5 rounded-[7px] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
                   aria-label={t("webmail_next.labels_title", "Labels")}
                   title={t("webmail_next.labels_title", "Labels")}
                 >
@@ -1448,7 +1448,7 @@ export function WebmailReadingPane({
                     setLabelMenuOpen(false);
                     setMoveMenuOpen(false);
                   }}
-                  className="inline-flex items-center justify-center h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                  className="inline-flex items-center justify-center h-7 w-7 p-1.5 rounded-[7px] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
                   aria-label={t("webmail_next.snooze", "Snooze")}
                   title={t("webmail_next.snooze", "Snooze")}
                 >
@@ -1560,7 +1560,7 @@ export function WebmailReadingPane({
                 size="icon"
                 data-testid="reading-mark-unread-button"
                 onClick={() => onMarkUnread(message.uid, folderEnc)}
-                className="h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                className="h-7 w-7 p-1.5 rounded-[7px] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
                 aria-label={t("webmail_next.mark_unread", "Mark as unread")}
                 title={t("webmail_next.mark_unread", "Mark as unread")}
               >
@@ -1572,7 +1572,7 @@ export function WebmailReadingPane({
               variant="ghost"
               size="icon"
               onClick={() => onToggleStar?.(message.uid)}
-              className={`h-7 w-7 p-1.5 rounded hover:bg-[var(--um-row-hover)] transition-colors ${
+              className={`h-7 w-7 p-1.5 rounded-[7px] hover:bg-[var(--um-row-hover)] transition-colors ${
                 isStarred
                   ? "text-[var(--um-star)]"
                   : "text-[var(--um-ink-secondary)]"
@@ -1589,7 +1589,7 @@ export function WebmailReadingPane({
               variant="ghost"
               size="icon"
               onClick={() => onDelete?.(message.uid)}
-              className="h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-strong)] hover:bg-[var(--um-row-hover)] transition-colors"
+              className="h-7 w-7 p-1.5 rounded-[7px] text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-strong)] hover:bg-[var(--um-row-hover)] transition-colors"
               aria-label={t("webmail_next.delete")}
               title={t("webmail_next.delete")}
             >
@@ -1597,7 +1597,7 @@ export function WebmailReadingPane({
             </Button>
             <span
               aria-hidden="true"
-              className="mx-0.5 h-4 w-px bg-[var(--um-border)] shrink-0"
+              className="mx-1 h-4 w-px bg-[var(--um-border-strong)] shrink-0"
             />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -1606,7 +1606,7 @@ export function WebmailReadingPane({
                   variant="ghost"
                   size="icon"
                   data-testid="reading-more-actions-button"
-                  className="h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                  className="h-7 w-7 p-1.5 rounded-[7px] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
                   aria-label={t("webmail_next.more_actions")}
                   title={t("webmail_next.more_actions")}
                 >
@@ -1723,7 +1723,7 @@ export function WebmailReadingPane({
                 aria-expanded={pluginSidebarOpen}
                 aria-label={t("webmail_next.plugin_sidebar_toggle")}
                 title={t("webmail_next.plugin_sidebar_toggle")}
-                className="hidden lg:inline-flex h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                className="hidden lg:inline-flex h-7 w-7 p-1.5 rounded-[7px] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
               >
                 <PanelRight className="w-4 h-4" />
               </Button>
@@ -1735,7 +1735,7 @@ export function WebmailReadingPane({
                 variant="ghost"
                 size="icon"
                 onClick={onBack}
-                className="hidden md:inline-flex h-7 w-7 p-1.5 rounded text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
+                className="hidden md:inline-flex h-7 w-7 p-1.5 rounded-[7px] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
                 aria-label={t("webmail_next.close_reading_pane")}
                 title={t("webmail_next.close_reading_pane")}
               >
@@ -1748,10 +1748,14 @@ export function WebmailReadingPane({
         {/* 2. Message Detail Content — full width like Gmail/Outlook; the
           readable-measure cap applies to plain-text paragraphs only, never
           to the body container itself. */}
-        <div className="px-4 sm:px-6 py-4 sm:py-5 w-full space-y-4 motion-safe:animate-in motion-safe:fade-in-0 duration-200">
+        <div
+          className={`px-4 sm:px-9 pt-6 sm:pt-8 pb-8 w-full mx-auto space-y-4 motion-safe:animate-in motion-safe:fade-in-0 duration-200 ${
+            message.html ? "max-w-[860px]" : "max-w-[68ch]"
+          }`}
+        >
           {/* Subject & Security */}
           <div>
-            <h1 className="text-[18px] font-semibold leading-snug tracking-tight text-[var(--um-ink)] break-words">
+            <h1 className="text-[21px] font-semibold leading-[1.35] tracking-[-0.025em] text-[var(--um-ink)] break-words">
               {message.subject || t("webmail_next.no_subject", "(No subject)")}
             </h1>
             {labels.some((lbl) =>
@@ -1825,9 +1829,9 @@ export function WebmailReadingPane({
                     )}
                 </div>
               )}
-            <div className="flex items-start justify-between gap-3 mt-3.5 pt-3.5 pb-4 border-t border-b border-[var(--um-border)]">
-              <div className="flex min-w-0 flex-1 items-start gap-3">
-                <div className="w-9 h-9 mt-0.5 rounded-full bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] font-semibold text-sm flex items-center justify-center shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mt-[18px] py-3.5 border-t border-b border-[var(--um-border)]">
+              <div className="flex min-w-0 flex-1 basis-[15rem] items-center gap-3">
+                <div className="w-9 h-9 rounded-full bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] font-semibold text-sm flex items-center justify-center shrink-0">
                   {avatarInitial(senderName, senderEmail)}
                 </div>
                 <div className="min-w-0 flex-1 space-y-1">
@@ -1835,7 +1839,10 @@ export function WebmailReadingPane({
                     <span className="text-[13.5px] font-semibold text-[var(--um-ink)]">
                       {senderName}
                     </span>
-                    <span className="break-all text-xs text-[var(--um-ink-muted)]">
+                    <span
+                      title={senderEmail}
+                      className="min-w-0 max-w-full truncate whitespace-nowrap text-xs text-[var(--um-ink-muted)]"
+                    >
                       &lt;{senderEmail}&gt;
                     </span>
                   </div>

@@ -160,9 +160,9 @@ export function ContactsListPane({
         key={contact.id}
         data-testid={`contact-row-${contact.id}`}
         data-active={isActive ? "true" : undefined}
-        className={`px-3 py-2 flex items-center gap-2.5 border-b border-[var(--um-border-subtle)] transition-colors cursor-pointer ${
+        className={`mx-2 my-0.5 px-3 py-2 flex items-center gap-2.5 rounded-xl transition-colors cursor-pointer ${
           isActive
-            ? "bg-[var(--um-row-selected)] border-l-2 border-l-[var(--um-ai-accent-strong)]"
+            ? "bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]"
             : "hover:bg-[var(--um-row-hover)]"
         }`}
         onClick={() => onSelectContact(contact)}
@@ -181,7 +181,7 @@ export function ContactsListPane({
           className="h-5 w-5 p-0.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] shrink-0"
         >
           {isChecked ? (
-            <CheckSquare className="w-4 h-4 text-[var(--um-ai-accent-strong)]" />
+            <CheckSquare className="w-4 h-4 text-[var(--um-ink)]" />
           ) : (
             <Square className="w-4 h-4" />
           )}
@@ -194,17 +194,23 @@ export function ContactsListPane({
             className="w-8 h-8 rounded-full object-cover border border-[var(--um-border)] shrink-0"
           />
         ) : (
-          <div className="w-8 h-8 rounded-full bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)] font-semibold text-xs flex items-center justify-center shrink-0">
+          <div
+            className={`w-8 h-8 rounded-full font-semibold text-xs flex items-center justify-center shrink-0 ${
+              isActive
+                ? "bg-[var(--um-ink)] text-[var(--um-ground)]"
+                : "bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]"
+            }`}
+          >
             {avatarInitial(contact.display_name, primaryEmail)}
           </div>
         )}
 
         <div className="min-w-0 flex-1">
-          <div className="text-xs font-semibold text-[var(--um-ink)] truncate">
+          <div className="text-[13px] font-semibold text-[var(--um-ink)] truncate">
             {title}
           </div>
           {subtitle && (
-            <div className="text-[11px] text-[var(--um-ink-secondary)] truncate">
+            <div className="text-xs text-[var(--um-ink-muted)] truncate">
               {subtitle}
             </div>
           )}
@@ -216,13 +222,13 @@ export function ContactsListPane({
   return (
     <section
       data-testid="contacts-list-pane"
-      className="w-full md:w-[300px] shrink-0 h-full flex flex-col border-r border-[var(--um-border)] bg-[var(--um-surface)] overflow-hidden"
+      className="w-full md:w-[320px] shrink-0 h-full flex flex-col border-r border-[var(--um-border)] bg-[var(--um-ground)] overflow-hidden"
     >
       {/* Search header */}
-      <div className="p-3 border-b border-[var(--um-border)] bg-[var(--um-ground)] space-y-2 shrink-0">
+      <div className="p-3 border-b border-[var(--um-border)] bg-[var(--um-ground)] space-y-2.5 shrink-0">
         {view !== "duplicates" && (
           <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-[var(--um-ink-secondary)] pointer-events-none" />
+            <Search className="w-3.5 h-3.5 absolute left-2.5 top-[11px] text-[var(--um-ink-muted)] pointer-events-none" />
             <Input
               ref={searchInputRef}
               data-testid="contacts-search-input"
@@ -234,7 +240,7 @@ export function ContactsListPane({
                   ? t("webmail_next.contacts_search_dir")
                   : t("webmail_next.contacts_search_placeholder")
               }
-              className="h-8 pl-8 pr-7 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] placeholder:text-[var(--um-ink-muted)]"
+              className="h-[34px] rounded-lg pl-8 pr-7 text-[13px] border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] shadow-none placeholder:text-[var(--um-ink-muted)]"
             />
             {searchInput && (
               <Button
@@ -243,7 +249,7 @@ export function ContactsListPane({
                 variant="ghost"
                 aria-label={t("action.close")}
                 onClick={() => onSearchInputChange("")}
-                className="h-5 w-5 absolute right-1.5 top-1.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+                className="h-5 w-5 absolute right-1.5 top-[7px] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
               >
                 <X className="w-3.5 h-3.5" />
               </Button>
@@ -263,7 +269,7 @@ export function ContactsListPane({
                 className="h-auto p-0 gap-1.5 text-xs font-normal text-[var(--um-ink-secondary)] hover:bg-transparent hover:text-[var(--um-ink)] shrink-0"
               >
                 {allVisibleChecked ? (
-                  <CheckSquare className="w-3.5 h-3.5 text-[var(--um-ai-accent-strong)]" />
+                  <CheckSquare className="w-3.5 h-3.5 text-[var(--um-ink)]" />
                 ) : (
                   <Square className="w-3.5 h-3.5" />
                 )}
@@ -299,7 +305,7 @@ export function ContactsListPane({
               <SelectTrigger
                 data-testid="contacts-sort-select"
                 aria-label={t("webmail_next.contacts_sort_label")}
-                className="h-6 w-auto min-w-[96px] px-2 text-[11px] border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)]"
+                className="h-7 w-auto min-w-[96px] rounded-full px-3 text-[11px] border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink)] shadow-none"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -322,7 +328,7 @@ export function ContactsListPane({
         {isPersonalList && checkedIds.size > 0 && (
           <div
             data-testid="contacts-bulk-bar"
-            className="p-2 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-surface)] space-y-2 text-xs"
+            className="p-2.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] space-y-2 text-xs"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold text-[var(--um-ink)] tabular-nums">
@@ -337,7 +343,7 @@ export function ContactsListPane({
                   variant="outline"
                   data-testid="btn-bulk-compose"
                   onClick={onBulkCompose}
-                  className="h-auto px-2 py-1 border-[var(--um-border-strong)] hover:bg-[var(--um-row-hover)] gap-1 text-[11px] font-normal"
+                  className="h-auto rounded-lg px-2 py-1 border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-none hover:bg-[var(--um-surface-muted)] gap-1 text-[11px] font-normal"
                 >
                   <Mail className="w-3 h-3" />
                   <span>{t("webmail_next.contacts_bulk_compose")}</span>
@@ -349,7 +355,7 @@ export function ContactsListPane({
                     variant="outline"
                     data-testid="btn-bulk-export-vcf"
                     onClick={onBulkExportVcf}
-                    className="h-auto px-2 py-1 border-[var(--um-border-strong)] hover:bg-[var(--um-row-hover)] gap-1 text-[11px] font-normal"
+                    className="h-auto rounded-lg px-2 py-1 border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-none hover:bg-[var(--um-surface-muted)] gap-1 text-[11px] font-normal"
                   >
                     <Download className="w-3 h-3" />
                     <span>{t("webmail_next.contacts_export_vcf_short")}</span>
@@ -362,7 +368,7 @@ export function ContactsListPane({
                   data-testid="btn-bulk-delete"
                   disabled={busy}
                   onClick={() => setConfirmBulkDelete(true)}
-                  className="h-auto px-2 py-1 border-[var(--um-danger-border)] text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-text)] gap-1 text-[11px] font-normal"
+                  className="h-auto rounded-lg px-2 py-1 border-[var(--um-danger-border)] bg-[var(--um-surface)] shadow-none text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-text)] gap-1 text-[11px] font-normal"
                 >
                   <Trash2 className="w-3 h-3" />
                   <span>{t("webmail_next.contacts_bulk_delete")}</span>
@@ -377,7 +383,7 @@ export function ContactsListPane({
                   value={bulkGroupTarget}
                   onChange={(e) => setBulkGroupTarget(e.target.value)}
                   aria-label={t("people.choose_group")}
-                  className="flex-1 h-8 rounded-lg border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex-1 h-8 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] px-2.5 text-xs text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                 >
                   <option value="">{t("people.choose_group")}</option>
                   {groups.map((g) => (
@@ -396,7 +402,7 @@ export function ContactsListPane({
                     const gid = Number(bulkGroupTarget);
                     if (gid > 0) void onBulkAddGroup(gid);
                   }}
-                  className="px-2 h-7 border-[var(--um-border-strong)] bg-[var(--um-ground)] hover:bg-[var(--um-row-hover)] text-[11px] font-normal"
+                  className="px-2 h-7 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-none hover:bg-[var(--um-surface-muted)] text-[11px] font-normal"
                 >
                   {t("people.add_to_group")}
                 </Button>
@@ -408,7 +414,7 @@ export function ContactsListPane({
                     data-testid="btn-bulk-remove-group"
                     disabled={busy}
                     onClick={() => void onBulkRemoveGroup(selectedGroupId)}
-                    className="px-2 h-7 border-[var(--um-border-strong)] bg-[var(--um-ground)] hover:bg-[var(--um-row-hover)] text-[11px] font-normal"
+                    className="px-2 h-7 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-none hover:bg-[var(--um-surface-muted)] text-[11px] font-normal"
                   >
                     {t("people.remove_from_group")}
                   </Button>
@@ -481,7 +487,7 @@ export function ContactsListPane({
                     }}
                     data-testid={`contact-letter-${letter}`}
                   >
-                    <div className="sticky top-0 z-10 px-3 py-1 text-[11px] font-semibold bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] border-b border-[var(--um-border)]">
+                    <div className="sticky top-0 z-20 isolate px-4 py-1 text-[11px] font-medium leading-4 tracking-[0.04em] bg-[var(--um-ground)] text-[var(--um-ink-muted)] shadow-[0_1px_0_0_var(--um-ground)]">
                       {letter}
                     </div>
                     {groupedByLetter[letter].map(renderContactRow)}
@@ -506,9 +512,9 @@ export function ContactsListPane({
                       type="button"
                       data-testid={`recent-row-${r.id}`}
                       onClick={() => onSelectRecent(r)}
-                      className={`w-full px-3 py-2.5 flex items-center gap-2.5 border-b border-[var(--um-border-subtle)] text-left transition-colors ${
+                      className={`mx-2 my-0.5 w-[calc(100%-1rem)] px-3 py-2.5 flex items-center gap-2.5 rounded-xl text-left transition-colors ${
                         isActive
-                          ? "bg-[var(--um-row-selected)] border-l-2 border-l-[var(--um-ai-accent-strong)]"
+                          ? "bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]"
                           : "hover:bg-[var(--um-row-hover)]"
                       }`}
                     >
@@ -516,10 +522,10 @@ export function ContactsListPane({
                         {avatarInitial(r.display_name, r.email)}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold text-[var(--um-ink)] truncate">
+                        <div className="text-[13px] font-semibold text-[var(--um-ink)] truncate">
                           {r.display_name || r.email}
                         </div>
-                        <div className="text-[11px] text-[var(--um-ink-secondary)] truncate">
+                        <div className="text-xs text-[var(--um-ink-muted)] truncate">
                           {r.email}
                         </div>
                       </div>
@@ -550,9 +556,9 @@ export function ContactsListPane({
                       type="button"
                       data-testid={`corp-row-${c.id}`}
                       onClick={() => onSelectCorp(c)}
-                      className={`w-full px-3 py-2.5 flex items-center gap-2.5 border-b border-[var(--um-border-subtle)] text-left transition-colors ${
+                      className={`mx-2 my-0.5 w-[calc(100%-1rem)] px-3 py-2.5 flex items-center gap-2.5 rounded-xl text-left transition-colors ${
                         isActive
-                          ? "bg-[var(--um-row-selected)] border-l-2 border-l-[var(--um-ai-accent-strong)]"
+                          ? "bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]"
                           : "hover:bg-[var(--um-row-hover)]"
                       }`}
                     >
@@ -560,11 +566,11 @@ export function ContactsListPane({
                         {avatarInitial(c.display_name, primaryEmail)}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold text-[var(--um-ink)] truncate">
+                        <div className="text-[13px] font-semibold text-[var(--um-ink)] truncate">
                           {c.display_name || primaryEmail}
                         </div>
                         {sub && (
-                          <div className="text-[11px] text-[var(--um-ink-secondary)] truncate">
+                          <div className="text-xs text-[var(--um-ink-muted)] truncate">
                             {sub}
                           </div>
                         )}
@@ -594,20 +600,20 @@ export function ContactsListPane({
                     type="button"
                     data-testid={`duplicate-cluster-row-${idx}`}
                     onClick={() => onSelectDuplicate(idx)}
-                    className={`w-full px-3 py-2.5 flex items-center gap-2.5 border-b border-[var(--um-border-subtle)] text-left transition-colors ${
+                    className={`mx-2 my-0.5 w-[calc(100%-1rem)] px-3 py-2.5 flex items-center gap-2.5 rounded-xl text-left transition-colors ${
                       isActive
-                        ? "bg-[var(--um-row-selected)] border-l-2 border-l-[var(--um-ai-accent-strong)]"
+                        ? "bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]"
                         : "hover:bg-[var(--um-row-hover)]"
                     }`}
                   >
-                    <div className="w-8 h-8 rounded-full bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)] flex items-center justify-center shrink-0">
+                    <div className="w-8 h-8 rounded-full bg-[var(--um-warning-fill)] text-[var(--um-warning-text)] flex items-center justify-center shrink-0">
                       <Users className="w-4 h-4" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs font-semibold text-[var(--um-ink)] truncate">
+                      <div className="text-[13px] font-semibold text-[var(--um-ink)] truncate">
                         {dup.key}
                       </div>
-                      <div className="text-[11px] text-[var(--um-ink-secondary)] truncate">
+                      <div className="text-xs text-[var(--um-ink-muted)] truncate">
                         {t("webmail_next.contacts_duplicates_desc", {
                           reason: t(reasonKey),
                           key: (dup.contacts ?? []).length,
@@ -629,7 +635,7 @@ export function ContactsListPane({
                 data-testid="btn-contacts-load-more"
                 onClick={onLoadMoreContacts}
                 disabled={busy}
-                className="h-auto px-3 py-1.5 border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
+                className="h-auto rounded-lg px-3 py-1.5 border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-none text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
               >
                 {t("people.load_more")}
               </Button>
@@ -641,7 +647,7 @@ export function ContactsListPane({
         {showAlphabetRail && (
           <div
             data-testid="contacts-az-rail"
-            className="w-6 py-2 px-0.5 border-l border-[var(--um-border-subtle)] bg-[var(--um-ground)] flex flex-col items-center justify-between text-[10px] font-medium text-[var(--um-ink-muted)] select-none shrink-0 overflow-y-auto"
+            className="w-6 py-2 px-0.5 border-l border-[var(--um-border)] bg-[var(--um-ground)] flex flex-col items-center justify-between text-[10px] font-medium text-[var(--um-ink-muted)] select-none shrink-0 overflow-y-auto"
           >
             {ALPHABET.map((letter) => {
               const hasBucket = Boolean(groupedByLetter[letter]?.length);

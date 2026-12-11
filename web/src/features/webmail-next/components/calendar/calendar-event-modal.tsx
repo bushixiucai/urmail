@@ -47,6 +47,14 @@ import {
   REMINDER_PRESETS,
 } from "./calendar-utils";
 import {
+  calDialogContent,
+  calDialogFooter,
+  calDialogHeader,
+  calDialogTitle,
+  calPrimaryBtn,
+  calSecondaryBtn,
+} from "./calendar-styles";
+import {
   defaultRRuleState,
   parseRRule,
   type ParsedRRule,
@@ -455,10 +463,10 @@ export function CalendarEventModal({
       >
         <DialogContent
           data-testid="calendar-event-modal"
-          className="max-h-[90vh] overflow-y-auto sm:max-w-2xl border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+          className={`max-h-[90vh] overflow-y-auto sm:max-w-2xl ${calDialogContent}`}
         >
-          <DialogHeader>
-            <DialogTitle>
+          <DialogHeader className={calDialogHeader}>
+            <DialogTitle className={calDialogTitle}>
               {occurrenceId
                 ? t("people.edit_occurrence")
                 : activeEvent
@@ -466,7 +474,7 @@ export function CalendarEventModal({
                   : t("webmail_next.calendar_new_event")}
             </DialogTitle>
             {occurrenceId && (
-              <DialogDescription className="text-xs text-[var(--um-ink-secondary)]">
+              <DialogDescription className="pt-1 text-xs text-[var(--um-ink-secondary)]">
                 {t("people.occurrence_help", {
                   time: formatOccurrenceLabel(occurrenceId),
                 })}
@@ -474,23 +482,23 @@ export function CalendarEventModal({
             )}
           </DialogHeader>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-4 px-5 pb-0 pt-4">
             {/* Title */}
-            <label className="grid gap-1 text-xs font-medium text-[var(--um-ink)]">
+            <label className="grid gap-1 text-xs font-medium text-[var(--um-ink-secondary)]">
               {t("webmail_next.calendar_event_summary")}
               <Input
                 value={summary}
                 required
                 maxLength={500}
                 onChange={(e) => setSummary(e.target.value)}
-                className="border-[var(--um-border)] bg-[var(--um-surface)] text-sm"
+                className="border-[var(--um-border-strong)] bg-[var(--um-ground)] text-sm shadow-none"
               />
             </label>
 
             {/* Calendar selector & All-day */}
             <div className="grid gap-3 sm:grid-cols-2 items-end">
               {calendars.length > 0 && (
-                <div className="grid gap-1 text-xs font-medium text-[var(--um-ink)]">
+                <div className="grid gap-1 text-xs font-medium text-[var(--um-ink-secondary)]">
                   <span>{t("webmail_next.calendar_belong")}</span>
                   <Select
                     value={String(calendarId)}
@@ -499,7 +507,7 @@ export function CalendarEventModal({
                   >
                     <SelectTrigger
                       aria-label={t("webmail_next.calendar_belong")}
-                      className="h-9 border-[var(--um-border)] bg-[var(--um-surface)] px-2.5 text-xs"
+                      className="h-9 border-[var(--um-border-strong)] bg-[var(--um-ground)] px-2.5 text-xs shadow-none"
                     >
                       <SelectValue />
                     </SelectTrigger>
@@ -514,7 +522,7 @@ export function CalendarEventModal({
                 </div>
               )}
 
-              <label className="flex h-9 items-center gap-2 text-xs font-medium text-[var(--um-ink)] cursor-pointer">
+              <label className="flex h-9 items-center gap-2 text-xs font-medium text-[var(--um-ink-secondary)] cursor-pointer">
                 <Switch checked={allDay} onCheckedChange={toggleAllDay} />
                 <span>{t("people.all_day")}</span>
               </label>
@@ -522,31 +530,31 @@ export function CalendarEventModal({
 
             {/* Starts / Ends */}
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="grid gap-1 text-xs font-medium text-[var(--um-ink)]">
+              <label className="grid gap-1 text-xs font-medium text-[var(--um-ink-secondary)]">
                 {t("people.starts")}
                 <Input
                   type={allDay ? "date" : "datetime-local"}
                   value={startInput}
                   required
                   onChange={(e) => handleStartInputChange(e.target.value)}
-                  className="border-[var(--um-border)] bg-[var(--um-surface)] text-xs"
+                  className="border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs shadow-none"
                 />
               </label>
-              <label className="grid gap-1 text-xs font-medium text-[var(--um-ink)]">
+              <label className="grid gap-1 text-xs font-medium text-[var(--um-ink-secondary)]">
                 {t("people.ends")}
                 <Input
                   type={allDay ? "date" : "datetime-local"}
                   value={endInput}
                   required
                   onChange={(e) => setEndInput(e.target.value)}
-                  className="border-[var(--um-border)] bg-[var(--um-surface)] text-xs"
+                  className="border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs shadow-none"
                 />
               </label>
             </div>
 
             {/* Timezone & Status */}
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="grid gap-1 text-xs font-medium text-[var(--um-ink)]">
+              <label className="grid gap-1 text-xs font-medium text-[var(--um-ink-secondary)]">
                 {t("people.timezone")}
                 <Input
                   value={timezone}
@@ -554,7 +562,7 @@ export function CalendarEventModal({
                   required
                   maxLength={100}
                   onChange={(e) => setTimezone(e.target.value)}
-                  className="border-[var(--um-border)] bg-[var(--um-surface)] text-xs"
+                  className="border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs shadow-none"
                 />
                 <datalist id="um-calendar-timezones">
                   {COMMON_TIMEZONES.map((tz) => (
@@ -563,12 +571,12 @@ export function CalendarEventModal({
                 </datalist>
               </label>
 
-              <div className="grid gap-1 text-xs font-medium text-[var(--um-ink)]">
+              <div className="grid gap-1 text-xs font-medium text-[var(--um-ink-secondary)]">
                 <span>{t("people.event_status")}</span>
                 <Select value={status} onValueChange={setStatus}>
                   <SelectTrigger
                     aria-label={t("people.event_status")}
-                    className="h-9 border-[var(--um-border)] bg-[var(--um-surface)] px-2.5 text-xs"
+                    className="h-9 border-[var(--um-border-strong)] bg-[var(--um-ground)] px-2.5 text-xs shadow-none"
                   >
                     <SelectValue />
                   </SelectTrigger>
@@ -600,7 +608,7 @@ export function CalendarEventModal({
                 >
                   <SelectTrigger
                     aria-label={t("people.repeated_time")}
-                    className="h-8 border-[var(--um-border)] bg-[var(--um-surface)] px-2 text-xs text-[var(--um-ink)]"
+                    className="h-8 border-[var(--um-border-strong)] bg-[var(--um-ground)] px-2 text-xs text-[var(--um-ink)]"
                   >
                     <SelectValue />
                   </SelectTrigger>
@@ -616,9 +624,9 @@ export function CalendarEventModal({
 
             {/* Full RRULE Recurrence Editor */}
             {!occurrenceId && (
-              <div className="space-y-3 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-muted)] p-3">
+              <div className="space-y-3 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface-subtle)] p-3">
                 <div className="flex items-center gap-2 text-xs font-semibold text-[var(--um-ink)]">
-                  <Repeat className="h-3.5 w-3.5 text-[var(--um-ai-accent-strong)]" />
+                  <Repeat className="h-3.5 w-3.5 text-[var(--um-ink-muted)]" />
                   <span>{t("people.repeat")}</span>
                 </div>
 
@@ -636,7 +644,7 @@ export function CalendarEventModal({
                           isCustom: freq === "CUSTOM",
                         }));
                       }}
-                      className="h-9 rounded-lg border border-input bg-background px-3 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="h-9 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] px-3 text-xs text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                     >
                       <option value="">{t("people.no_repeat")}</option>
                       {(["DAILY", "WEEKLY", "MONTHLY", "YEARLY"] as const).map(
@@ -668,7 +676,7 @@ export function CalendarEventModal({
                             interval: Math.max(1, Number(e.target.value) || 1),
                           }))
                         }
-                        className="h-8 border-[var(--um-border)] bg-[var(--um-surface)] text-xs"
+                        className="h-8 border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs shadow-none"
                       />
                     </label>
                   )}
@@ -720,7 +728,7 @@ export function CalendarEventModal({
                       >
                         <SelectTrigger
                           aria-label={t("webmail_next.calendar_repeat_end")}
-                          className="h-8 border-[var(--um-border)] bg-[var(--um-surface)] px-2 text-xs"
+                          className="h-8 border-[var(--um-border-strong)] bg-[var(--um-ground)] px-2 text-xs"
                         >
                           <SelectValue />
                         </SelectTrigger>
@@ -750,7 +758,7 @@ export function CalendarEventModal({
                           }))
                         }
                         required
-                        className="h-8 border-[var(--um-border)] bg-[var(--um-surface)] text-xs"
+                        className="h-8 border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs shadow-none"
                       />
                     )}
 
@@ -771,7 +779,7 @@ export function CalendarEventModal({
                           }))
                         }
                         required
-                        className="h-8 border-[var(--um-border)] bg-[var(--um-surface)] text-xs"
+                        className="h-8 border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs shadow-none"
                       />
                     )}
                   </div>
@@ -802,21 +810,21 @@ export function CalendarEventModal({
             )}
 
             {/* Location */}
-            <label className="grid gap-1 text-xs font-medium text-[var(--um-ink)]">
+            <label className="grid gap-1 text-xs font-medium text-[var(--um-ink-secondary)]">
               {t("people.location")}
               <Input
                 maxLength={500}
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
-                className="border-[var(--um-border)] bg-[var(--um-surface)] text-xs"
+                className="border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs shadow-none"
               />
             </label>
 
             {/* Human-Friendly Reminder Presets */}
             {!occurrenceId && (
-              <div className="space-y-2 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-muted)] p-3">
+              <div className="space-y-2 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface-subtle)] p-3">
                 <div className="flex items-center gap-2 text-xs font-semibold text-[var(--um-ink)]">
-                  <Bell className="h-3.5 w-3.5 text-[var(--um-ai-accent-strong)]" />
+                  <Bell className="h-3.5 w-3.5 text-[var(--um-ink-muted)]" />
                   <span>{t("webmail_next.calendar_reminders")}</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -888,7 +896,7 @@ export function CalendarEventModal({
                       "webmail_next.calendar_reminder_custom_minutes",
                     )}
                     data-testid="input-custom-reminder"
-                    className="h-7 w-40 border-[var(--um-border)] bg-[var(--um-surface)] text-xs"
+                    className="h-7 w-40 border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs shadow-none"
                   />
                   <Button
                     type="button"
@@ -907,7 +915,7 @@ export function CalendarEventModal({
 
             {/* Attendees via WebmailRecipientChips + Stored RSVP Badges */}
             {!occurrenceId && (
-              <div className="space-y-2 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] p-3">
+              <div className="space-y-2 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface-subtle)] p-3">
                 <WebmailRecipientChips
                   label={t("webmail_next.calendar_attendees_label")}
                   recipients={attendees}
@@ -929,9 +937,9 @@ export function CalendarEventModal({
                         return (
                           <span
                             key={att.email}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--um-border)] bg-[var(--um-surface-muted)] px-2 py-0.5 text-[11px] text-[var(--um-ink)]"
+                            className="inline-flex items-center gap-1.5 rounded-md bg-[var(--um-surface-muted)] px-1.5 py-0.5 text-[11px] text-[var(--um-ink)]"
                           >
-                            <span className="font-mono">{att.email}</span>
+                            <span>{att.email}</span>
                             <span className="text-[var(--um-ink-secondary)]">
                               · {t(statusKey)}
                             </span>
@@ -945,13 +953,13 @@ export function CalendarEventModal({
             )}
 
             {/* Description */}
-            <label className="grid gap-1 text-xs font-medium text-[var(--um-ink)]">
+            <label className="grid gap-1 text-xs font-medium text-[var(--um-ink-secondary)]">
               {t("people.description")}
               <textarea
                 maxLength={8000}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                className="min-h-20 w-full rounded-md border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--um-ai-accent-strong)]"
+                className="min-h-20 w-full rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] px-3 py-2 text-xs text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
               />
             </label>
 
@@ -964,7 +972,7 @@ export function CalendarEventModal({
               </p>
             )}
 
-            <DialogFooter className="flex flex-wrap items-center justify-between gap-2 pt-2">
+            <DialogFooter className="-mx-5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--um-border)] px-5 py-3 sm:justify-between sm:space-x-0">
               <div className="flex flex-wrap items-center gap-2">
                 {activeEvent && (
                   <>
@@ -974,7 +982,7 @@ export function CalendarEventModal({
                       variant="outline"
                       disabled={busy}
                       onClick={() => void handleExportEvent()}
-                      className="border-[var(--um-border)] bg-[var(--um-surface-muted)] text-xs hover:bg-[var(--um-row-hover)]"
+                      className={calSecondaryBtn}
                     >
                       <Download className="mr-1.5 h-3.5 w-3.5" />
                       {t("webmail_next.calendar_export_event")}
@@ -982,10 +990,10 @@ export function CalendarEventModal({
                     <Button
                       type="button"
                       size="sm"
-                      variant="destructive"
+                      variant="outline"
                       disabled={busy}
                       onClick={() => setDeleting(true)}
-                      className="text-xs"
+                      className="h-8 rounded-lg border-[var(--um-danger-border)] bg-[var(--um-surface)] text-xs text-[var(--um-danger-text)] shadow-none hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-text)]"
                     >
                       <Trash2 className="mr-1.5 h-3.5 w-3.5" />
                       {t(
@@ -1005,7 +1013,7 @@ export function CalendarEventModal({
                   variant="outline"
                   disabled={busy}
                   onClick={onClose}
-                  className="border-[var(--um-border)] bg-[var(--um-surface-muted)] text-xs hover:bg-[var(--um-row-hover)]"
+                  className={calSecondaryBtn}
                 >
                   {t("action.cancel")}
                 </Button>
@@ -1013,7 +1021,7 @@ export function CalendarEventModal({
                   type="submit"
                   size="sm"
                   disabled={busy || !summary.trim()}
-                  className="bg-[var(--um-cta)] text-xs text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
+                  className={calPrimaryBtn}
                 >
                   {t("action.save")}
                 </Button>
@@ -1023,7 +1031,7 @@ export function CalendarEventModal({
                     size="sm"
                     disabled={busy || !summary.trim()}
                     onClick={() => void submitSave(true)}
-                    className="bg-[var(--um-ai-accent-strong)] text-xs text-white hover:opacity-90"
+                    className={calSecondaryBtn}
                   >
                     <Send className="mr-1.5 h-3.5 w-3.5" />
                     {t("webmail_next.calendar_save_send")}
@@ -1037,16 +1045,16 @@ export function CalendarEventModal({
 
       {/* Delete Confirmation Dialog */}
       <Dialog open={deleting} onOpenChange={setDeleting}>
-        <DialogContent className="sm:max-w-md border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink)]">
-          <DialogHeader>
-            <DialogTitle>
+        <DialogContent className={`sm:max-w-md ${calDialogContent}`}>
+          <DialogHeader className={calDialogHeader}>
+            <DialogTitle className={calDialogTitle}>
               {t(
                 occurrenceId
                   ? "people.cancel_occurrence"
                   : "people.delete_event",
               )}
             </DialogTitle>
-            <DialogDescription className="text-xs text-[var(--um-ink-secondary)]">
+            <DialogDescription className="pt-1 text-xs text-[var(--um-ink-secondary)]">
               {t(
                 occurrenceId
                   ? "people.cancel_occurrence_help"
@@ -1056,7 +1064,7 @@ export function CalendarEventModal({
           </DialogHeader>
 
           {!occurrenceId && Boolean(activeEvent?.attendees?.length) && (
-            <label className="flex items-center gap-2 text-xs text-[var(--um-ink)]">
+            <label className="flex items-center gap-2 px-5 pt-4 text-xs text-[var(--um-ink)]">
               <Checkbox
                 checked={notifyCancel}
                 onCheckedChange={(checked) => setNotifyCancel(checked === true)}
@@ -1065,13 +1073,13 @@ export function CalendarEventModal({
             </label>
           )}
 
-          <DialogFooter>
+          <DialogFooter className={`mt-4 ${calDialogFooter}`}>
             <Button
               type="button"
               variant="outline"
               disabled={busy}
               onClick={() => setDeleting(false)}
-              className="border-[var(--um-border)] bg-[var(--um-surface-muted)] hover:bg-[var(--um-row-hover)]"
+              className={calSecondaryBtn}
             >
               {t("action.cancel")}
             </Button>

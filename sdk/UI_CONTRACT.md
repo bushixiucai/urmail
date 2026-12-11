@@ -16,20 +16,20 @@ UI 契约是核心向官方应用 iframe 页面与内置主题提供的**稳定 
 
 ## `data-um-*` 属性
 
-| 属性                      | 稳定性       | 位置                                | 说明                                                           |
-| ------------------------- | ------------ | ----------------------------------- | -------------------------------------------------------------- |
-| `data-um-workspace`       | stable       | 邮件工作台与 workspace 外壳的根元素 | 布局级样式锚点                                                 |
-| `data-um-topbar`          | stable       | 邮件工作台顶栏                      |                                                                |
-| `data-um-sidebar`         | stable       | 邮件导航栏                          | 同一元素带 `data-collapsed="true"\|"false"`                    |
-| `data-um-mail-row`        | stable       | 邮件列表的一行                      | 同一元素带 `data-selected`、`data-active`（`"true"\|"false"`） |
-| `data-um-reading-pane`    | stable       | 阅读窗格容器                        |                                                                |
-| `data-um-login-shell`     | stable       | 登录页外壳                          | 与工作台样式隔离                                               |
-| `data-layout-sidebar`     | stable       | `data-um-workspace` 根元素上        | 侧栏布局：`full`（默认）/`rail`/`floating`                     |
-| `data-layout-list-row`    | **internal** | `data-um-workspace` 根元素上        | 列表行密度：`compact`/`two_line`/`card`（内置主题内部开关）    |
-| `data-layout-reading-pane`| **internal** | `data-um-workspace` 根元素上        | 阅读窗格：`flat`/`card`                                        |
-| `data-layout-topbar`      | **internal** | `data-um-workspace` 根元素上        | 顶栏：`standalone`/`merged`                                    |
-| `data-layout-compose`     | **internal** | `data-um-workspace` 根元素上        | 写信面：`dock`/`modal`/`fullscreen`                            |
-| `data-um-extension-error` | **internal** | 扩展错误边界的隐藏标记              | 仅用于诊断，不得作为样式钩子                                   |
+| 属性                       | 稳定性       | 位置                                | 说明                                                           |
+| -------------------------- | ------------ | ----------------------------------- | -------------------------------------------------------------- |
+| `data-um-workspace`        | stable       | 邮件工作台与 workspace 外壳的根元素 | 布局级样式锚点                                                 |
+| `data-um-topbar`           | stable       | 邮件工作台顶栏                      |                                                                |
+| `data-um-sidebar`          | stable       | 邮件导航栏                          | 同一元素带 `data-collapsed="true"\|"false"`                    |
+| `data-um-mail-row`         | stable       | 邮件列表的一行                      | 同一元素带 `data-selected`、`data-active`（`"true"\|"false"`） |
+| `data-um-reading-pane`     | stable       | 阅读窗格容器                        |                                                                |
+| `data-um-login-shell`      | stable       | 登录页外壳                          | 与工作台样式隔离                                               |
+| `data-layout-sidebar`      | stable       | `data-um-workspace` 根元素上        | 侧栏布局：`full`（默认）/`rail`/`floating`                     |
+| `data-layout-list-row`     | **internal** | `data-um-workspace` 根元素上        | 列表行密度：`compact`/`two_line`/`card`（内置主题内部开关）    |
+| `data-layout-reading-pane` | **internal** | `data-um-workspace` 根元素上        | 阅读窗格：`flat`/`card`                                        |
+| `data-layout-topbar`       | **internal** | `data-um-workspace` 根元素上        | 顶栏：`standalone`/`merged`                                    |
+| `data-layout-compose`      | **internal** | `data-um-workspace` 根元素上        | 写信面：`dock`/`modal`/`fullscreen`                            |
+| `data-um-extension-error`  | **internal** | 扩展错误边界的隐藏标记              | 仅用于诊断，不得作为样式钩子                                   |
 
 状态属性只在上表所示元素上保证存在：`data-collapsed`（`data-um-sidebar`）、`data-selected` / `data-active`（`data-um-mail-row`）、`data-layout-sidebar`（`data-um-workspace`，取值见上表）。
 
@@ -39,10 +39,10 @@ UI 契约是核心向官方应用 iframe 页面与内置主题提供的**稳定 
 
 | 分组         | 变量                                                                                                                                                                              |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 表面 surface | `--um-ground` `--um-surface` `--um-surface-muted` `--um-surface-subtle` `--um-surface-inset`                                                                                      |
+| 表面 surface | `--um-ground` `--um-surface` `--um-surface-muted` `--um-surface-subtle` `--um-surface-inset` `--um-sidebar` `--um-shadow-card`                                                    |
 | 文字 ink     | `--um-ink` `--um-ink-secondary` `--um-ink-tertiary` `--um-ink-muted` `--um-ink-disabled` `--um-ink-emphasis` `--um-ink-hover` `--um-ink-read`                                     |
 | 边框 border  | `--um-border` `--um-border-subtle` `--um-border-strong` `--um-border-inset`                                                                                                       |
-| 列表交互     | `--um-row-hover` `--um-row-selected` `--um-row-active`                                                                                                                            |
+| 列表交互     | `--um-row-hover` `--um-row-selected` `--um-row-active` `--um-nav-active`                                                                                                          |
 | 主操作 cta   | `--um-cta` `--um-cta-hover` `--um-cta-foreground`                                                                                                                                 |
 | 品牌 brand   | `--brand-primary` `--um-brand-strong` `--um-brand-soft` `--um-brand-border`                                                                                                       |
 | 状态强调色   | `--um-color-success` `--um-color-warning` `--um-color-danger` `--um-color-starred` `--um-star`                                                                                    |

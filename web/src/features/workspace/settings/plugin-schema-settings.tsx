@@ -30,6 +30,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
+import { vellumCard } from "../components/vellum";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { mailboxRequest } from "@/features/webmail/mailbox-api";
@@ -38,6 +40,9 @@ import {
   PluginConsentDialog,
   type PluginConsentRequest,
 } from "@/features/workspace/apps/plugin-consent-dialog";
+
+const dangerSoft =
+  "border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill)] hover:text-[var(--um-danger-text)]";
 
 export interface VisibleWhenRule {
   field: string;
@@ -656,6 +661,7 @@ export function PluginSchemaSettings({
                   type="button"
                   size="sm"
                   variant="destructive"
+                  className={dangerSoft}
                   disabled={isRunning || saveMutation.isPending}
                   onClick={() => {
                     setConfirmActionId(null);
@@ -690,6 +696,9 @@ export function PluginSchemaSettings({
               type="button"
               size="sm"
               variant={action.variant ?? "outline"}
+              className={
+                action.variant === "destructive" ? dangerSoft : undefined
+              }
               disabled={isRunning || saveMutation.isPending}
               onClick={() => {
                 if (action.variant === "destructive") {
@@ -730,14 +739,21 @@ export function PluginSchemaSettings({
     if (prop.type === "boolean") {
       return (
         <div key={key} className="space-y-2">
-          <div className="flex items-center justify-between gap-4 rounded-md border border-border px-3 py-2.5">
+          <div className="flex items-center justify-between gap-4 rounded-lg bg-[var(--um-surface-subtle)] px-3 py-2.5">
             <div className="min-w-0 space-y-0.5">
-              <Label htmlFor={fieldId} className="text-sm font-medium">
+              <Label
+                htmlFor={fieldId}
+                className="text-[13px] font-medium text-[var(--um-ink)]"
+              >
                 {fieldLabel}
-                {isReq && <span className="ml-0.5 text-destructive">*</span>}
+                {isReq && (
+                  <span className="ml-0.5 text-[var(--um-danger-text)]">*</span>
+                )}
               </Label>
               {fieldDesc && (
-                <p className="text-xs text-muted-foreground">{fieldDesc}</p>
+                <p className="text-xs text-[var(--um-ink-muted)]">
+                  {fieldDesc}
+                </p>
               )}
             </div>
             <Switch
@@ -765,9 +781,14 @@ export function PluginSchemaSettings({
       const rawVal = String(currentVal ?? prop.enum[0] ?? "");
       return (
         <div key={key} className="space-y-1.5">
-          <Label htmlFor={fieldId} className="text-sm font-medium">
+          <Label
+            htmlFor={fieldId}
+            className="text-[13px] font-medium text-[var(--um-ink)]"
+          >
             {fieldLabel}
-            {isReq && <span className="ml-0.5 text-destructive">*</span>}
+            {isReq && (
+              <span className="ml-0.5 text-[var(--um-danger-text)]">*</span>
+            )}
           </Label>
           <Select
             value={toSelectValue(rawVal)}
@@ -783,6 +804,7 @@ export function PluginSchemaSettings({
             <SelectTrigger
               id={fieldId}
               data-testid={`plugin-schema-field-${key}`}
+              className="h-9 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[13px]"
             >
               <SelectValue />
             </SelectTrigger>
@@ -805,7 +827,7 @@ export function PluginSchemaSettings({
             </SelectContent>
           </Select>
           {fieldDesc && (
-            <p className="text-xs text-muted-foreground">{fieldDesc}</p>
+            <p className="text-xs text-[var(--um-ink-muted)]">{fieldDesc}</p>
           )}
           {renderActionButtons(fieldActions)}
         </div>
@@ -821,9 +843,14 @@ export function PluginSchemaSettings({
 
     return (
       <div key={key} className="space-y-1.5">
-        <Label htmlFor={fieldId} className="text-sm font-medium">
+        <Label
+          htmlFor={fieldId}
+          className="text-[13px] font-medium text-[var(--um-ink)]"
+        >
           {fieldLabel}
-          {isReq && <span className="ml-0.5 text-destructive">*</span>}
+          {isReq && (
+            <span className="ml-0.5 text-[var(--um-danger-text)]">*</span>
+          )}
         </Label>
         <Input
           id={fieldId}
@@ -853,9 +880,10 @@ export function PluginSchemaSettings({
             setDirty(true);
           }}
           data-testid={`plugin-schema-field-${key}`}
+          className="h-9 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[13px]"
         />
         {fieldDesc && (
-          <p className="text-xs text-muted-foreground">{fieldDesc}</p>
+          <p className="text-xs text-[var(--um-ink-muted)]">{fieldDesc}</p>
         )}
         {renderActionButtons(fieldActions)}
       </div>
@@ -878,12 +906,12 @@ export function PluginSchemaSettings({
     return (
       <>
         <Card
-          className="border-border"
+          className={vellumCard}
           data-testid={`plugin-schema-settings-error-${pluginId}`}
         >
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <ShieldAlert className="h-4 w-4 text-destructive" />
+            <CardTitle className="flex items-center gap-2 text-sm tracking-[-0.01em]">
+              <ShieldAlert className="h-4 w-4 text-[var(--um-danger-text)]" />
               {t("workspace.settings.plugin_load_error", {
                 defaultValue: "Unable to load plugin settings",
               })}
@@ -982,12 +1010,12 @@ export function PluginSchemaSettings({
       {statusPath && (
         <Card
           data-testid={`plugin-schema-status-${pluginId}`}
-          className="border-border"
+          className={vellumCard}
         >
-          <CardHeader className="pb-3">
+          <CardHeader className="px-5 pb-3 pt-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">
-                <CardTitle className="text-base">
+                <CardTitle className="text-sm font-semibold tracking-[-0.01em]">
                   {t("workspace.settings.plugin_status_title", {
                     defaultValue: "Connection & Linked Accounts",
                   })}
@@ -1018,7 +1046,7 @@ export function PluginSchemaSettings({
           </CardHeader>
           {statusLinks.length > 0 && (
             <CardContent className="space-y-2 pt-0">
-              <ul className="divide-y divide-border rounded-md border border-border">
+              <ul className="divide-y divide-[var(--um-border)] border-t border-[var(--um-border)]">
                 {statusLinks.map((link, idx) => {
                   const rawId = link.id ?? link.external_subject;
                   const linkId =
@@ -1045,11 +1073,11 @@ export function PluginSchemaSettings({
                       className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
                     >
                       <div className="min-w-0">
-                        <div className="truncate font-medium text-foreground">
+                        <div className="truncate font-medium text-[var(--um-ink)]">
                           {displayLabel}
                         </div>
                         {username && subjectId && (
-                          <div className="truncate font-mono text-xs text-muted-foreground">
+                          <div className="truncate font-mono text-xs text-[var(--um-ink-muted)]">
                             {subjectId}
                           </div>
                         )}
@@ -1061,6 +1089,7 @@ export function PluginSchemaSettings({
                               type="button"
                               size="sm"
                               variant="destructive"
+                              className={dangerSoft}
                               disabled={unlinkingId === linkId}
                               onClick={() => {
                                 setConfirmUnlinkId(null);
@@ -1126,12 +1155,12 @@ export function PluginSchemaSettings({
         (actionResult.code || actionResult.url || actionResult.message) && (
           <Card
             data-testid="plugin-schema-action-result"
-            className="border-border bg-muted/30"
+            className={cn(vellumCard, "bg-[var(--um-surface-subtle)]")}
           >
             <CardContent className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div className="min-w-0 space-y-1">
                 {actionResult.message && (
-                  <p className="text-xs font-medium text-foreground">
+                  <p className="text-xs font-medium text-[var(--um-ink)]">
                     {actionResult.message}
                   </p>
                 )}
@@ -1196,21 +1225,26 @@ export function PluginSchemaSettings({
           return null;
         }
         return (
-          <Card key={sec.id} className="border-border">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">{sec.title}</CardTitle>
+          <Card key={sec.id} className={vellumCard}>
+            <CardHeader className="px-5 pb-3 pt-5">
+              <CardTitle className="text-sm font-semibold tracking-[-0.01em]">
+                {sec.title}
+              </CardTitle>
               {sec.description && (
                 <CardDescription className="text-xs">
                   {sec.description}
                 </CardDescription>
               )}
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="space-y-4 px-5 pb-5">
               {renderedFields}
               {sec.actions && sec.actions.length > 0 && (
                 <>
                   {renderedFields.length > 0 && (
-                    <div role="separator" className="h-px w-full bg-border" />
+                    <div
+                      role="separator"
+                      className="h-px w-full bg-[var(--um-border)]"
+                    />
                   )}
                   {renderActionButtons(sec.actions)}
                 </>
@@ -1221,8 +1255,8 @@ export function PluginSchemaSettings({
       })}
 
       {ungroupedKeys.length > 0 && (
-        <Card className="border-border">
-          <CardContent className="space-y-4 pt-6">
+        <Card className={vellumCard}>
+          <CardContent className="space-y-4 p-5">
             {ungroupedKeys.map((k) =>
               props?.[k] ? renderField(k, props[k]) : null,
             )}

@@ -26,6 +26,17 @@ import {
   type MetadataImportInput,
   type MetadataImportResult,
 } from "@/features/webmail/mailbox-people-api";
+import {
+  calDialogContent,
+  calDialogFooter,
+  calDialogHeader,
+  calDialogTitle,
+  calGhostBtn,
+  calInput,
+  calLabel,
+  calPrimaryBtn,
+  calSecondaryBtn,
+} from "./calendar-styles";
 
 interface CalendarImportModalProps {
   open: boolean;
@@ -162,23 +173,23 @@ export function CalendarImportModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         data-testid="calendar-import-modal"
-        className="sm:max-w-lg border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+        className={`max-h-[90vh] overflow-y-auto sm:max-w-lg ${calDialogContent}`}
       >
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Upload className="h-4 w-4 text-[var(--um-ai-accent-strong)]" />
+        <DialogHeader className={calDialogHeader}>
+          <DialogTitle className={`flex items-center gap-2 ${calDialogTitle}`}>
+            <Upload className="h-4 w-4 text-[var(--um-ink-muted)]" />
             <span>{t("webmail_next.calendar_import_btn")}</span>
           </DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-4 text-sm">
+        <div className="space-y-4 px-5 py-4 text-sm">
           <p className="text-xs text-[var(--um-ink-secondary)]">
             {t("people.import_help")}
           </p>
 
           <div className="grid gap-3 sm:grid-cols-2">
             {calendars.length > 0 && (
-              <div className="grid gap-1 text-xs font-medium sm:col-span-2">
+              <div className={`grid gap-1 sm:col-span-2 ${calLabel}`}>
                 <span>{t("webmail_next.calendar_belong")}</span>
                 <Select
                   value={targetCalendarId}
@@ -191,11 +202,11 @@ export function CalendarImportModal({
                   <SelectTrigger
                     aria-label={t("webmail_next.calendar_belong")}
                     data-testid="import-calendar-select"
-                    className="h-9 border-[var(--um-border)] bg-[var(--um-surface)] text-xs"
+                    className={`h-9 text-xs ${calInput}`}
                   >
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent className="border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink)]">
+                  <SelectContent className="border-[var(--um-border)] bg-[var(--um-surface)] text-[var(--um-ink)]">
                     {calendars.map((cal) => (
                       <SelectItem key={cal.id} value={String(cal.id)}>
                         {cal.name}
@@ -206,7 +217,7 @@ export function CalendarImportModal({
               </div>
             )}
 
-            <div className="grid gap-1 text-xs font-medium">
+            <div className={`grid gap-1 ${calLabel}`}>
               <span>{t("people.duplicates")}</span>
               <Select
                 disabled={busy}
@@ -218,7 +229,7 @@ export function CalendarImportModal({
               >
                 <SelectTrigger
                   aria-label={t("people.duplicates")}
-                  className="h-9 border-[var(--um-border)] bg-[var(--um-surface)] px-2.5 text-xs"
+                  className={`h-9 px-2.5 text-xs ${calInput}`}
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -233,7 +244,7 @@ export function CalendarImportModal({
               </Select>
             </div>
 
-            <label className="grid gap-1 text-xs font-medium">
+            <label className={`grid gap-1 ${calLabel}`}>
               {t("people.import_file")}
               <Input
                 type="file"
@@ -243,7 +254,7 @@ export function CalendarImportModal({
                   setFile(e.target.files?.[0]);
                   resetPreview();
                 }}
-                className="border-[var(--um-border)] bg-[var(--um-surface)] text-xs"
+                className={`text-xs ${calInput}`}
               />
             </label>
           </div>
@@ -255,7 +266,7 @@ export function CalendarImportModal({
               variant="outline"
               disabled={busy || !file}
               onClick={() => void inspect()}
-              className="border-[var(--um-border)] bg-[var(--um-surface-muted)] hover:bg-[var(--um-row-hover)]"
+              className={calSecondaryBtn}
             >
               {t("people.preview_import")}
             </Button>
@@ -265,6 +276,7 @@ export function CalendarImportModal({
                 size="sm"
                 variant="ghost"
                 onClick={() => requestRef.current?.abort()}
+                className={calGhostBtn}
               >
                 {t("people.request_cancel")}
               </Button>
@@ -293,7 +305,7 @@ export function CalendarImportModal({
           )}
 
           {preview && (
-            <div className="space-y-3 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] p-3">
+            <div className="space-y-3 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface-subtle)] p-3">
               <p className="text-xs font-semibold">
                 {t("people.import_preview", {
                   count: preview.valid,
@@ -342,7 +354,7 @@ export function CalendarImportModal({
                 size="sm"
                 disabled={!confirmed || busy || preview.valid === 0}
                 onClick={() => void commit()}
-                className="bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
+                className={calPrimaryBtn}
               >
                 {t("people.commit_import")}
               </Button>
@@ -360,12 +372,12 @@ export function CalendarImportModal({
           )}
         </div>
 
-        <DialogFooter>
+        <DialogFooter className={calDialogFooter}>
           <Button
             type="button"
             variant="outline"
             onClick={() => onOpenChange(false)}
-            className="border-[var(--um-border)] bg-[var(--um-surface-muted)] hover:bg-[var(--um-row-hover)]"
+            className={calSecondaryBtn}
           >
             {t("action.close")}
           </Button>

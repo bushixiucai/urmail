@@ -144,7 +144,7 @@ export function SnippetsSection({
 
       <form
         onSubmit={handleSubmit}
-        className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl space-y-3 max-w-xl"
+        className="p-4 border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] rounded-xl space-y-3"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -161,7 +161,7 @@ export function SnippetsSection({
                 "e.g. Support Follow-up",
               )}
               required
-              className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+              className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
             />
           </div>
           <div>
@@ -174,7 +174,7 @@ export function SnippetsSection({
               value={shortcut}
               onChange={(e) => setShortcut(e.target.value)}
               placeholder="/followup"
-              className="h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+              className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
             />
           </div>
         </div>
@@ -193,7 +193,7 @@ export function SnippetsSection({
               "settings.snippets.content_placeholder",
               "Write reusable message text...",
             )}
-            className="w-full p-2.5 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+            className="w-full p-2.5 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
           />
         </div>
 
@@ -214,7 +214,7 @@ export function SnippetsSection({
             type="submit"
             size="sm"
             disabled={saving}
-            className="h-8 px-3 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
+            className="h-8 px-3 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
           >
             {editingId != null ? (
               <Save className="w-3.5 h-3.5" />
@@ -235,16 +235,16 @@ export function SnippetsSection({
           {t("common.loading", "Loading...")}
         </div>
       ) : snippets.length === 0 ? (
-        <div className="p-6 text-center border border-dashed border-[var(--um-border-strong)] rounded-xl text-xs text-[var(--um-ink-secondary)] max-w-xl">
+        <div className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] px-6 py-10 text-center text-xs text-[var(--um-ink-muted)]">
           {t("settings.snippets.empty", "No snippets created yet.")}
         </div>
       ) : (
-        <div className="space-y-2 max-w-xl">
+        <div className="divide-y divide-[var(--um-border)] overflow-hidden rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]">
           {snippets.map((item) => (
             <div
               key={item.id}
               data-testid={`snippet-item-${item.id}`}
-              className="p-3.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] flex items-start justify-between gap-3"
+              className="flex items-start justify-between gap-3 px-4 py-3.5"
             >
               <div className="space-y-1 min-w-0 flex-1">
                 <div className="flex items-center gap-2">
@@ -252,7 +252,7 @@ export function SnippetsSection({
                     {item.title}
                   </span>
                   {item.shortcut && (
-                    <code className="px-1.5 py-0.5 rounded bg-[var(--um-ground)] text-[11px] text-[var(--um-ink-secondary)]">
+                    <code className="px-1.5 py-0.5 rounded-md bg-[var(--um-surface-muted)] text-[11px] text-[var(--um-ink-secondary)]">
                       {item.shortcut}
                     </code>
                   )}

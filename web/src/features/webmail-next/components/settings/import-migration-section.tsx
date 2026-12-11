@@ -178,8 +178,8 @@ export function ImportMigrationSection({
       )}
 
       {/* Quick Exports */}
-      <div className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl space-y-3 max-w-xl">
-        <h4 className="text-xs font-semibold text-[var(--um-ink)]">
+      <div className="p-4 border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] rounded-xl space-y-3">
+        <h4 className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
           {t("settings.import.export_title", "Export Mailbox Data")}
         </h4>
         <div className="flex flex-wrap gap-2">
@@ -190,7 +190,7 @@ export function ImportMigrationSection({
             onClick={() =>
               void exportFile("/contacts/export.vcf", "contacts.vcf")
             }
-            className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-normal hover:bg-[var(--um-ground)] gap-1.5"
+            className="h-8 px-3 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-normal hover:bg-[var(--um-ground)] gap-1.5"
           >
             <Download className="w-3.5 h-3.5" />
             <span>
@@ -210,7 +210,7 @@ export function ImportMigrationSection({
                 "calendar.ics",
               );
             }}
-            className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-normal hover:bg-[var(--um-ground)] gap-1.5"
+            className="h-8 px-3 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-normal hover:bg-[var(--um-ground)] gap-1.5"
           >
             <Download className="w-3.5 h-3.5" />
             <span>
@@ -221,8 +221,8 @@ export function ImportMigrationSection({
       </div>
 
       {/* Import Form */}
-      <div className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl space-y-3 max-w-xl">
-        <h4 className="text-xs font-semibold text-[var(--um-ink)]">
+      <div className="p-4 border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] rounded-xl space-y-3">
+        <h4 className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
           {t("settings.import.import_title", "Import Data")}
         </h4>
 
@@ -238,7 +238,7 @@ export function ImportMigrationSection({
                 setFormat(e.target.value as ImportFormat);
                 setPreview(null);
               }}
-              className="w-full h-8 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+              className="w-full h-9 px-2.5 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
             >
               <option value="vcf">vCard (.vcf)</option>
               <option value="csv">
@@ -259,7 +259,7 @@ export function ImportMigrationSection({
                 setPreview(null);
                 setSuccess(null);
               }}
-              className="w-full h-8 px-2 text-xs rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+              className="w-full h-9 px-2.5 text-xs rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
             >
               <option value="skip">
                 {t("settings.import.mode_skip", "Skip duplicates")}
@@ -276,11 +276,11 @@ export function ImportMigrationSection({
           type="file"
           accept=".vcf,.csv,.ics,text/vcard,text/csv,text/calendar"
           onChange={handleFileChange}
-          className="h-auto py-1.5 text-xs text-[var(--um-ink-secondary)]"
+          className="h-auto rounded-lg border-[var(--um-border-strong)] bg-[var(--um-ground)] py-1.5 text-xs text-[var(--um-ink-secondary)]"
         />
 
         {preview && (
-          <div className="p-3 rounded-lg bg-[var(--um-surface)] border border-[var(--um-border)] text-xs space-y-1 tabular-nums">
+          <div className="p-3 rounded-lg bg-[var(--um-ground)] text-xs space-y-1 tabular-nums">
             <div>
               {t(
                 "settings.import.preview_summary",
@@ -313,7 +313,7 @@ export function ImportMigrationSection({
             size="sm"
             disabled={busy || !content.trim()}
             onClick={handlePreview}
-            className="h-8 px-3 border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-medium"
+            className="h-8 px-3 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] text-xs font-medium"
           >
             {t("settings.import.preview_btn", "Preview")}
           </Button>
@@ -324,7 +324,7 @@ export function ImportMigrationSection({
               busy || !preview?.valid || !preview.digest || preview.committed
             }
             onClick={handleCommit}
-            className="h-8 px-3 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold"
+            className="h-8 px-3 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold"
           >
             {t("settings.import.commit_btn", "Import Now")}
           </Button>
@@ -346,15 +346,15 @@ export function ImportMigrationSection({
         </p>
       )}
       {history.length > 0 && (
-        <div className="space-y-2 max-w-xl">
-          <h4 className="text-xs font-semibold text-[var(--um-ink)] flex items-center gap-1.5">
+        <div className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-4 space-y-1">
+          <h4 className="flex items-center gap-1.5 pb-2 text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
             <History className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
             <span>{t("settings.import.history_title", "Recent Imports")}</span>
           </h4>
           {history.slice(0, 5).map((item) => (
             <div
               key={item.id}
-              className="p-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] text-xs flex items-center justify-between tabular-nums"
+              className="flex items-center justify-between border-t border-[var(--um-border)] py-2.5 text-xs tabular-nums"
             >
               <span className="font-medium uppercase">{item.kind}</span>
               <span className="text-[var(--um-ink-secondary)]">

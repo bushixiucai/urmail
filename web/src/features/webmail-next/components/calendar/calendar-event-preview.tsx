@@ -13,7 +13,6 @@ import {
   Users,
   Video,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -29,6 +28,14 @@ import {
   extractMeetingUrl,
   formatInclusiveAllDayRange,
 } from "./calendar-utils";
+import {
+  calDialogContent,
+  calDialogFooter,
+  calDialogHeader,
+  calDialogTitle,
+  calPrimaryBtn,
+  calSecondaryBtn,
+} from "./calendar-styles";
 
 interface CalendarEventPreviewProps {
   occurrence: CalendarOccurrence | null;
@@ -127,62 +134,58 @@ export function CalendarEventPreview({
     >
       <DialogContent
         data-testid="calendar-event-preview"
-        className="sm:max-w-md border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+        className={`sm:max-w-md ${calDialogContent}`}
       >
-        <DialogHeader className="space-y-1.5">
+        <DialogHeader className={`space-y-1.5 ${calDialogHeader}`}>
           <div className="flex flex-wrap items-center gap-2 pr-6">
             <span
               aria-hidden="true"
-              className="h-3 w-3 shrink-0 rounded-full"
+              className="h-4 w-0.5 shrink-0 rounded-full"
               style={{ backgroundColor: occurrence.color }}
             />
             {calendarName && (
-              <Badge
-                variant="outline"
-                className="border-[var(--um-border)] bg-[var(--um-surface-muted)] text-[11px] font-medium text-[var(--um-ink-secondary)]"
-              >
+              <span className="inline-flex items-center rounded-md bg-[var(--um-surface-muted)] px-1.5 py-0.5 text-[11px] text-[var(--um-ink-secondary)]">
                 <Calendar className="mr-1 h-3 w-3" />
                 {calendarName}
-              </Badge>
+              </span>
             )}
             {occurrence.isRecurring && (
-              <Badge
-                variant="outline"
-                className="border-[var(--um-border)] bg-[var(--um-surface-muted)] text-[11px] font-medium text-[var(--um-ink-secondary)]"
-              >
+              <span className="inline-flex items-center rounded-md bg-[var(--um-surface-muted)] px-1.5 py-0.5 text-[11px] text-[var(--um-ink-secondary)]">
                 <Repeat className="mr-1 h-3 w-3" />
                 {t("people.repeat")}
-              </Badge>
+              </span>
             )}
           </div>
-          <DialogTitle className="break-words text-base font-semibold text-[var(--um-ink)]">
+          <DialogTitle
+            className={`break-words text-[17px] leading-snug ${calDialogTitle}`}
+          >
             {occurrence.summary}
           </DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-3 text-xs text-[var(--um-ink)]">
+        <div className="space-y-3 px-5 py-4 text-[13px] text-[var(--um-ink)]">
           {/* Date & Time */}
           <div className="flex items-start gap-2 text-[var(--um-ink-secondary)]">
-            <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--um-ai-accent-strong)]" />
+            <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--um-ink-muted)]" />
             <span>{formatTimeRange()}</span>
           </div>
 
           {/* Location */}
           {occurrence.location && (
             <div className="flex items-start gap-2 text-[var(--um-ink-secondary)]">
-              <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--um-ink-muted)]" />
               <span className="break-words">{occurrence.location}</span>
             </div>
           )}
 
           {/* Meeting URL */}
           {meetingUrl && (
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-muted)] px-2.5 py-2">
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-[var(--um-surface-muted)] px-2.5 py-2">
               <a
                 href={meetingUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex min-w-0 flex-1 items-center gap-1.5 font-medium text-[var(--um-ai-accent-strong)] hover:underline"
+                className="inline-flex min-w-0 flex-1 items-center gap-1.5 font-medium text-[var(--um-ink)] underline-offset-4 hover:underline"
               >
                 <Video className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">{meetingUrl}</span>
@@ -208,14 +211,14 @@ export function CalendarEventPreview({
 
           {/* Description */}
           {occurrence.description && (
-            <p className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-[var(--um-border)] bg-[var(--um-surface)] p-2 text-[var(--um-ink-secondary)]">
+            <p className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words border-t border-[var(--um-border)] pt-3 text-[var(--um-ink-secondary)]">
               {occurrence.description}
             </p>
           )}
 
           {/* Attendees + Quick RSVP */}
           {attendees.length > 0 && (
-            <div className="space-y-2 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-muted)] p-2.5">
+            <div className="space-y-2 border-t border-[var(--um-border)] pt-3">
               <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--um-ink-secondary)]">
                 <Users className="h-3 w-3" />
                 <span>
@@ -228,55 +231,63 @@ export function CalendarEventPreview({
                     RSVP_LABEL_KEY[att.partstat] ??
                     RSVP_LABEL_KEY["needs-action"];
                   return (
-                    <Badge
+                    <span
                       key={att.email}
-                      variant="outline"
-                      className="border-[var(--um-border)] bg-[var(--um-surface)] text-[11px] font-normal text-[var(--um-ink)]"
+                      className="inline-flex items-center rounded-md bg-[var(--um-surface-muted)] px-1.5 py-0.5 text-[11px] text-[var(--um-ink)]"
                     >
-                      <span className="font-mono">{att.email}</span>
-                      <span className="ml-1 text-[var(--um-ink-secondary)]">
+                      <span>{att.email}</span>
+                      <span className="ml-1 text-[var(--um-ink-muted)]">
                         · {t(statusKey)}
                       </span>
-                    </Badge>
+                    </span>
                   );
                 })}
               </div>
 
               {!readOnly && onQuickRsvp && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--um-border)]">
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
                   <Button
                     type="button"
                     size="sm"
-                    variant={
-                      currentPartstat === "accepted" ? "default" : "outline"
-                    }
+                    variant="outline"
+                    aria-pressed={currentPartstat === "accepted"}
                     disabled={busy}
                     onClick={() => void onQuickRsvp(occurrence, "accepted")}
-                    className="h-7 px-2.5 text-[11px]"
+                    className={`h-7 rounded-full px-3 text-[11px] shadow-none ${
+                      currentPartstat === "accepted"
+                        ? "border-[var(--um-cta)] bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] hover:text-[var(--um-cta-foreground)]"
+                        : "border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
+                    }`}
                   >
                     {t("invitation.action.accept")}
                   </Button>
                   <Button
                     type="button"
                     size="sm"
-                    variant={
-                      currentPartstat === "tentative" ? "default" : "outline"
-                    }
+                    variant="outline"
+                    aria-pressed={currentPartstat === "tentative"}
                     disabled={busy}
                     onClick={() => void onQuickRsvp(occurrence, "tentative")}
-                    className="h-7 px-2.5 text-[11px]"
+                    className={`h-7 rounded-full px-3 text-[11px] shadow-none ${
+                      currentPartstat === "tentative"
+                        ? "border-[var(--um-cta)] bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] hover:text-[var(--um-cta-foreground)]"
+                        : "border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
+                    }`}
                   >
                     {t("invitation.action.tentative")}
                   </Button>
                   <Button
                     type="button"
                     size="sm"
-                    variant={
-                      currentPartstat === "declined" ? "default" : "outline"
-                    }
+                    variant="outline"
+                    aria-pressed={currentPartstat === "declined"}
                     disabled={busy}
                     onClick={() => void onQuickRsvp(occurrence, "declined")}
-                    className="h-7 px-2.5 text-[11px]"
+                    className={`h-7 rounded-full px-3 text-[11px] shadow-none ${
+                      currentPartstat === "declined"
+                        ? "border-[var(--um-cta)] bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] hover:text-[var(--um-cta-foreground)]"
+                        : "border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] hover:bg-[var(--um-surface-muted)]"
+                    }`}
                   >
                     {t("invitation.action.decline")}
                   </Button>
@@ -286,10 +297,12 @@ export function CalendarEventPreview({
           )}
         </div>
 
-        <DialogFooter className="flex flex-wrap items-center justify-between gap-2 pt-2">
+        <DialogFooter
+          className={`flex flex-wrap items-center justify-between gap-2 sm:justify-between sm:space-x-0 ${calDialogFooter}`}
+        >
           <div className="flex flex-wrap items-center gap-2">
             {readOnly && (
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-[var(--um-ink-muted)]">
                 {t("workspace.dav.read_only")}
               </p>
             )}
@@ -297,14 +310,14 @@ export function CalendarEventPreview({
               <Button
                 type="button"
                 size="sm"
-                variant="destructive"
+                variant="outline"
                 data-testid="btn-preview-delete"
                 disabled={busy}
                 onClick={() => {
                   onClose();
                   onDelete(occurrence);
                 }}
-                className="text-xs"
+                className="h-8 rounded-lg border-[var(--um-danger-border)] bg-[var(--um-surface)] text-xs text-[var(--um-danger-text)] shadow-none hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-text)]"
               >
                 <Trash2 className="mr-1.5 h-3.5 w-3.5" />
                 {t("action.delete")}
@@ -317,7 +330,7 @@ export function CalendarEventPreview({
               size="sm"
               variant="outline"
               onClick={onClose}
-              className="border-[var(--um-border)] bg-[var(--um-surface-muted)] text-xs hover:bg-[var(--um-row-hover)]"
+              className={calSecondaryBtn}
             >
               {t("action.close")}
             </Button>
@@ -330,7 +343,7 @@ export function CalendarEventPreview({
                   onClose();
                   onEdit(occurrence);
                 }}
-                className="bg-[var(--um-cta)] text-xs text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)]"
+                className={calPrimaryBtn}
               >
                 <Pencil className="mr-1.5 h-3.5 w-3.5" />
                 {t("action.edit")}

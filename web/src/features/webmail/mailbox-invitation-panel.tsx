@@ -215,7 +215,7 @@ function InvitationPanelBody(props: Props) {
     <section
       key={sourceKey}
       aria-label={t("invitation.title")}
-      className="space-y-3 rounded-xl border border-[var(--um-border)] bg-[var(--um-ground)] p-4 text-sm text-[var(--um-ink)] shadow-2xs"
+      className="space-y-3 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] p-4 text-sm text-[var(--um-ink)] shadow-[var(--um-shadow-card)]"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--um-border)] pb-2.5">
         <div className="flex items-center gap-2">

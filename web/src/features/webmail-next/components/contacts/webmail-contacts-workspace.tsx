@@ -697,7 +697,7 @@ function ContactsWorkspaceInner({
       >
         {/* Mobile & Tablet Header Bar (< lg) */}
         {!embedded && (
-          <header className="lg:hidden h-11 px-3 border-b border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between gap-2 shrink-0">
+          <header className="lg:hidden h-11 px-3 border-b border-[var(--um-border)] bg-[var(--um-ground)] flex items-center justify-between gap-2 shrink-0">
             <Button
               type="button"
               size="icon"
@@ -717,7 +717,7 @@ function ContactsWorkspaceInner({
               type="button"
               size="sm"
               onClick={handleNewContact}
-              className="h-7 px-2.5 py-1 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold"
+              className="h-8 rounded-lg px-3 py-1 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-medium"
             >
               {t("webmail_next.contacts_add")}
             </Button>
@@ -777,7 +777,7 @@ function ContactsWorkspaceInner({
               type="button"
               aria-label={t("action.close")}
               onClick={() => setMobileSidebarOpen(false)}
-              className="fixed inset-0 z-40 bg-black/30 lg:hidden"
+              className="fixed inset-0 z-40 bg-black/40 lg:hidden"
             />
           )}
 

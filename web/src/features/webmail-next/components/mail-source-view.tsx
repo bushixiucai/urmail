@@ -1,3 +1,7 @@
+import {
+  vellumNavItem,
+  vellumNavItemActive,
+} from "@/features/workspace/components/vellum";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import { type ReactElement, useEffect, useState } from "react";
 import {
@@ -206,11 +210,9 @@ export function SourceAccountFolderList({
           onClick={() => onSelectFolder(key)}
           aria-current={isActive ? "page" : undefined}
           title={label}
-          className={`w-full h-auto justify-start flex items-center gap-3 px-3 py-2 rounded-md text-xs transition-colors ${
-            isActive
-              ? "bg-[var(--um-row-selected)] text-[var(--um-ink)] font-semibold"
-              : "font-normal text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
-          }`}
+          className={`${vellumNavItem} h-auto gap-2.5 font-normal ${
+            isCollapsed ? "justify-center" : "justify-start"
+          } ${isActive ? vellumNavItemActive : ""}`}
         >
           <Icon className="w-4 h-4 shrink-0" />
           {!isCollapsed && (
@@ -219,7 +221,7 @@ export function SourceAccountFolderList({
               {unread > 0 && (
                 <span
                   data-testid="folder-unread-badge"
-                  className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--um-ink)] text-[var(--um-cta-foreground)] font-bold tabular-nums leading-none"
+                  className="text-[11.5px] font-normal text-[var(--um-ink-muted)] tabular-nums leading-none"
                 >
                   {unread}
                 </span>
@@ -271,7 +273,7 @@ export function SourceAccountFolderList({
               data-testid="source-categories-toggle"
               aria-expanded={categoriesExpanded}
               onClick={() => setCategoriesExpanded((prev) => !prev)}
-              className="w-full h-auto justify-start flex items-center gap-2 px-2 py-1 rounded-md text-xs font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+              className="w-full h-auto justify-start flex items-center gap-2 px-2 py-1 rounded-lg text-xs font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
             >
               {categoriesExpanded ? (
                 <ChevronDown className="w-3.5 h-3.5 shrink-0" />
@@ -349,7 +351,7 @@ export function MailSourceView({
   q,
   density = "comfortable",
   layout = "split",
-  listWidth = 380,
+  listWidth = 336,
   onOpenFolders,
   onComposeExternal,
   onRefreshingChange,
@@ -548,8 +550,8 @@ export function MailSourceView({
     density === "list_only"
       ? "px-2.5 py-1.5"
       : density === "compact"
-        ? "px-3 py-1.5"
-        : "px-3 py-2.5";
+        ? "px-3 py-2"
+        : "px-3 py-3";
 
   const showListPane = isSplit ? true : !selected;
   const showReadingPane = isSplit ? true : Boolean(selected);
@@ -563,13 +565,13 @@ export function MailSourceView({
       data-testid="mail-source-view"
       data-layout={layout}
       data-density={density}
-      className="flex min-w-0 flex-1 h-full overflow-hidden bg-[var(--um-surface)] text-[var(--um-ink)]"
+      className="flex min-w-0 flex-1 h-full overflow-hidden bg-[var(--um-ground)] text-[var(--um-ink)]"
     >
       {/* Pane 2: Message List */}
       <div
         data-testid="mail-source-list-pane"
         style={isSplit ? { width: `${listWidth}px` } : undefined}
-        className={`h-full min-w-0 flex-col border-r border-[var(--um-border)] bg-[var(--um-surface)] ${
+        className={`h-full min-w-0 flex-col border-r border-[var(--um-border)] bg-[var(--um-ground)] ${
           !showListPane
             ? "hidden"
             : selected && isSplit
@@ -579,7 +581,7 @@ export function MailSourceView({
                 : "flex flex-1"
         }`}
       >
-        <header className="px-3 py-2.5 border-b border-[var(--um-border)] flex items-center gap-2 shrink-0 bg-[var(--um-surface)]">
+        <header className="min-h-[52px] px-4 py-3 border-b border-[var(--um-border)] flex items-center gap-2 shrink-0 bg-[var(--um-ground)]">
           <Button
             size="sm"
             variant="outline"
@@ -597,7 +599,7 @@ export function MailSourceView({
               />
             )}
             <div className="min-w-0">
-              <h2 className="truncate text-sm font-semibold leading-tight text-[var(--um-ink)]">
+              <h2 className="truncate text-base font-semibold leading-tight tracking-[-0.02em] text-[var(--um-ink)]">
                 {activeFolderLabel || activeSource?.account.email}
               </h2>
               {activeSource && (
@@ -618,7 +620,7 @@ export function MailSourceView({
           </div>
         )}
 
-        <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="flex-1 min-h-0 overflow-y-auto px-2 py-1.5">
           {page.isPending && messages.length === 0 ? (
             <div
               role="status"
@@ -634,7 +636,7 @@ export function MailSourceView({
               testId="mail-source-empty"
             />
           ) : (
-            <ul className="divide-y divide-[var(--um-border)]">
+            <ul className="space-y-0.5">
               {messages.map((msg) => {
                 const key = mailKey(msg);
                 const isSelected = selectedKey === key;
@@ -646,7 +648,7 @@ export function MailSourceView({
                 return (
                   <li key={key} className="relative">
                     {isSelected && (
-                      <div className="absolute left-0 top-0 bottom-0 w-[3px] bg-[var(--brand-primary)]" />
+                      <div className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[var(--brand-primary)]" />
                     )}
                     <div
                       role="button"
@@ -666,9 +668,9 @@ export function MailSourceView({
                           setSelected(msg);
                         }
                       }}
-                      className={`group flex items-start gap-2 cursor-pointer select-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:-outline-offset-2 ${rowPaddingClass} ${
+                      className={`group flex items-start gap-2 rounded-[10px] cursor-pointer select-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:-outline-offset-2 ${rowPaddingClass} ${
                         isSelected
-                          ? "bg-[var(--um-row-selected)]"
+                          ? "bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]"
                           : "hover:bg-[var(--um-row-hover)]"
                       }`}
                     >
@@ -734,7 +736,7 @@ export function MailSourceView({
                             <time
                               dateTime={msg.date || undefined}
                               title={dateFull}
-                              className="text-[11px] text-[var(--um-ink-secondary)] tabular-nums shrink-0"
+                              className="text-[11px] text-[var(--um-ink-muted)] tabular-nums shrink-0"
                             >
                               {dateShort}
                             </time>
@@ -742,7 +744,7 @@ export function MailSourceView({
                         </div>
 
                         <div
-                          className={`truncate text-xs leading-4 ${
+                          className={`truncate text-[13.5px] leading-5 ${
                             msg.read
                               ? "font-normal text-[var(--um-ink)]"
                               : "font-semibold text-[var(--um-ink)]"
@@ -752,7 +754,7 @@ export function MailSourceView({
                         </div>
 
                         {density !== "list_only" && msg.snippet && (
-                          <p className="truncate text-xs leading-4 text-[var(--um-ink-secondary)] mt-0.5">
+                          <p className="truncate text-xs leading-4 text-[var(--um-ink-muted)] mt-0.5">
                             {msg.snippet}
                           </p>
                         )}
@@ -800,7 +802,7 @@ export function MailSourceView({
         ) : (
           <>
             {/* Reading Toolbar */}
-            <div className="px-4 py-2 border-b border-[var(--um-border)] flex flex-wrap items-center gap-1.5 shrink-0 bg-[var(--um-surface)]">
+            <div className="min-h-[50px] px-6 py-2 border-b border-[var(--um-border)] flex flex-wrap items-center gap-1.5 shrink-0 bg-[var(--um-surface)]">
               <Button
                 type="button"
                 variant="ghost"
@@ -813,29 +815,29 @@ export function MailSourceView({
               </Button>
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 disabled={!onComposeExternal}
                 onClick={handleReply}
-                className="h-7 px-2.5 text-xs gap-1.5"
+                className="h-7 px-2.5 text-xs gap-1.5 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
               >
                 <Reply className="w-3.5 h-3.5" />
                 {t("webmail_next.reply")}
               </Button>
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 disabled={!onComposeExternal}
                 onClick={handleForward}
-                className="h-7 px-2.5 text-xs gap-1.5"
+                className="h-7 px-2.5 text-xs gap-1.5 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
               >
                 <Forward className="w-3.5 h-3.5" />
                 {t("webmail_next.forward")}
               </Button>
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 disabled={operation.isPending}
                 onClick={() =>
@@ -844,7 +846,7 @@ export function MailSourceView({
                     action: "mark_starred",
                   })
                 }
-                className="h-7 px-2.5 text-xs gap-1.5"
+                className="h-7 px-2.5 text-xs gap-1.5 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
               >
                 <Star
                   className={`w-3.5 h-3.5 ${
@@ -861,13 +863,13 @@ export function MailSourceView({
               </Button>
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 disabled={operation.isPending}
                 onClick={() =>
                   operation.mutate({ message: selected, action: "mark_read" })
                 }
-                className="h-7 px-2.5 text-xs gap-1.5"
+                className="h-7 px-2.5 text-xs gap-1.5 text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
               >
                 {selected.read ? (
                   <Mail className="w-3.5 h-3.5" />
@@ -882,13 +884,13 @@ export function MailSourceView({
               </Button>
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 disabled={operation.isPending}
                 onClick={() =>
                   operation.mutate({ message: selected, action: "delete" })
                 }
-                className="h-7 px-2.5 text-xs gap-1.5 text-[var(--um-danger-strong)]"
+                className="h-7 px-2.5 text-xs gap-1.5 text-[var(--um-danger-strong)] hover:bg-[var(--um-row-hover)]"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 {t("action.delete")}
@@ -905,51 +907,53 @@ export function MailSourceView({
             )}
 
             {/* Message Metadata Header */}
-            <div className="px-6 py-4 border-b border-[var(--um-border)] shrink-0 space-y-1.5">
-              <h3 className="text-base font-semibold leading-snug text-[var(--um-ink)] select-text">
-                {selected.subject || t("page.webmail.no_subject")}
-              </h3>
-              <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs text-[var(--um-ink-secondary)]">
-                <div className="min-w-0 space-y-0.5 select-text">
-                  <p className="truncate">
-                    <span className="font-medium text-[var(--um-ink)]">
-                      {senderDisplayFull}
-                    </span>
-                  </p>
-                  {recipientDisplay && (
+            <div className="px-9 pt-7 pb-4 shrink-0">
+              <div className="mx-auto w-full max-w-[68ch] space-y-3">
+                <h3 className="text-[21px] font-semibold leading-[1.35] tracking-[-0.025em] text-[var(--um-ink)] select-text">
+                  {selected.subject || t("page.webmail.no_subject")}
+                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-y border-[var(--um-border)] py-3.5 text-xs text-[var(--um-ink-secondary)]">
+                  <div className="min-w-0 space-y-0.5 select-text">
                     <p className="truncate">
-                      {t("page.webmail.to")}: {recipientDisplay}
-                    </p>
-                  )}
-                </div>
-                <time
-                  dateTime={selected.date || undefined}
-                  className="text-xs text-[var(--um-ink-secondary)] tabular-nums shrink-0"
-                >
-                  {formatFullDate(selected.date, i18n?.language)}
-                </time>
-              </div>
-
-              {m?.attachments && m.attachments.length > 0 && (
-                <div className="pt-2 flex flex-wrap gap-1.5">
-                  {m.attachments.map((part) => (
-                    <Button
-                      key={part.part_id}
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={attachment.isPending}
-                      onClick={() => attachment.mutate(part)}
-                      className="h-7 px-2.5 text-xs gap-1.5"
-                    >
-                      <Paperclip className="w-3 h-3 shrink-0" />
-                      <span className="truncate max-w-[200px]">
-                        {part.filename}
+                      <span className="font-medium text-[var(--um-ink)]">
+                        {senderDisplayFull}
                       </span>
-                    </Button>
-                  ))}
+                    </p>
+                    {recipientDisplay && (
+                      <p className="truncate">
+                        {t("page.webmail.to")}: {recipientDisplay}
+                      </p>
+                    )}
+                  </div>
+                  <time
+                    dateTime={selected.date || undefined}
+                    className="text-xs text-[var(--um-ink-muted)] tabular-nums shrink-0"
+                  >
+                    {formatFullDate(selected.date, i18n?.language)}
+                  </time>
                 </div>
-              )}
+
+                {m?.attachments && m.attachments.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {m.attachments.map((part) => (
+                      <Button
+                        key={part.part_id}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={attachment.isPending}
+                        onClick={() => attachment.mutate(part)}
+                        className="h-auto rounded-[10px] border-[var(--um-border)] bg-[var(--um-ground)] px-3.5 py-2 text-[12.5px] font-normal gap-2 text-[var(--um-ink-secondary)]"
+                      >
+                        <Paperclip className="w-3 h-3 shrink-0" />
+                        <span className="truncate max-w-[200px]">
+                          {part.filename}
+                        </span>
+                      </Button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Message Body (prefer HTML over plain text) */}
@@ -973,7 +977,7 @@ export function MailSourceView({
               ) : m?.text_body ? (
                 <div
                   data-testid="source-message-text-body"
-                  className="p-6 whitespace-pre-wrap text-sm leading-relaxed text-[var(--um-ink)] select-text"
+                  className="mx-auto w-full max-w-[68ch] px-9 pb-9 pt-2 whitespace-pre-wrap text-[15px] leading-[1.78] text-[var(--um-ink)] select-text"
                 >
                   {m.text_body}
                 </div>

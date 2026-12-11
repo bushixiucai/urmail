@@ -285,11 +285,11 @@ export function ForwardingSection({
           {t("common.loading", "Loading forwarding settings...")}
         </div>
       ) : (
-        <div className="space-y-6 max-w-xl">
+        <div className="space-y-6">
           {isLegacyReadOnly && (
             <div
               data-testid="legacy-forwarding-banner"
-              className="p-4 rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-ground)] space-y-3"
+              className="p-4 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] space-y-3"
             >
               <div className="flex items-start gap-2.5">
                 <ShieldAlert className="w-4 h-4 text-[var(--um-ink-secondary)] mt-0.5 shrink-0" />
@@ -326,7 +326,7 @@ export function ForwardingSection({
                 size="sm"
                 disabled={takingOver}
                 onClick={handleLegacyTakeover}
-                className="h-8 px-3 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold"
+                className="h-8 px-3 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold"
               >
                 {t("settings.forwarding.takeover_btn", "Import & take over")}
               </Button>
@@ -334,9 +334,9 @@ export function ForwardingSection({
           )}
 
           {/* Verified Forwarding Destinations */}
-          <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+          <div className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-4 space-y-3">
             <div>
-              <h4 className="text-xs font-semibold text-[var(--um-ink)] flex items-center gap-1.5">
+              <h4 className="flex items-center gap-1.5 text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
                 <ShieldCheck className="w-4 h-4 text-[var(--um-ink-secondary)]" />
                 <span>
                   {t(
@@ -363,14 +363,14 @@ export function ForwardingSection({
                   "settings.forwarding.target_placeholder",
                   "backup@example.com",
                 )}
-                className="flex-1 h-8 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+                className="flex-1 h-8 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
               />
               <Button
                 data-testid="btn-add-forwarding-target"
                 type="submit"
                 size="sm"
                 disabled={addingTarget || !newTargetEmail.trim()}
-                className="px-3 h-8 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold gap-1"
+                className="px-3 h-8 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold gap-1"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{t("settings.forwarding.add_target", "Add")}</span>
@@ -378,12 +378,12 @@ export function ForwardingSection({
             </form>
 
             {targets.length > 0 && (
-              <div className="space-y-2 pt-1">
+              <div className="divide-y divide-[var(--um-border)] border-t border-[var(--um-border)]">
                 {targets.map((item) => (
                   <div
                     key={item.id}
                     data-testid={`forwarding-target-${item.id}`}
-                    className="p-2.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] space-y-2"
+                    className="space-y-2 py-2.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
@@ -392,7 +392,7 @@ export function ForwardingSection({
                             {item.target_email}
                           </span>
                           <span
-                            className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${
+                            className={`px-1.5 py-0.5 rounded-md text-[11px] font-medium ${
                               item.verified
                                 ? "bg-[var(--um-success-fill)] text-[var(--um-success-text)]"
                                 : "bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]"
@@ -475,7 +475,7 @@ export function ForwardingSection({
                             "settings.forwarding.code_placeholder",
                             "6-digit code",
                           )}
-                          className="w-32 h-7 px-2 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] tabular-nums"
+                          className="w-32 h-7 px-2 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg tabular-nums"
                         />
                         <Button
                           type="button"
@@ -514,91 +514,93 @@ export function ForwardingSection({
               </div>
             )}
 
-            {/* Master Toggle */}
-            <div className="rounded-xl border border-border bg-card p-4 flex items-center justify-between">
-              <div>
-                <span className="text-xs font-semibold text-[var(--um-ink)]">
-                  {t(
-                    "settings.forwarding.enable_toggle",
-                    "Enable Automatic Forwarding",
-                  )}
-                </span>
-                <p className="text-xs text-[var(--um-ink-secondary)] mt-0.5">
-                  {enabled
-                    ? t(
-                        "settings.forwarding.status_active",
-                        "Inbound messages will be redirected to destination.",
-                      )
-                    : t(
-                        "settings.forwarding.status_inactive",
-                        "Auto-forwarding is disabled.",
-                      )}
-                </p>
-              </div>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  data-testid="forwarding-switch"
-                  type="checkbox"
-                  checked={enabled}
-                  onChange={(e) => setEnabled(e.target.checked)}
-                  className="sr-only peer"
-                />
-                <div className="w-11 h-6 bg-[var(--um-border)] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--um-cta)]" />
-              </label>
-            </div>
-
-            <div
-              className={`rounded-xl border border-border bg-card p-5 space-y-4 transition-opacity ${
-                enabled ? "opacity-100" : "opacity-40 pointer-events-none"
-              }`}
-            >
-              {/* Target Address */}
-              <div>
-                <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
-                  {t(
-                    "settings.forwarding.target_address",
-                    "Forward Inbound Mail To",
-                  )}
-                </label>
-                <Input
-                  data-testid="input-forwarding-target"
-                  type="email"
-                  value={target}
-                  onChange={(e) => setTarget(e.target.value)}
-                  placeholder={t(
-                    "settings.forwarding.forward_placeholder",
-                    "colleague@example.com",
-                  )}
-                  className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
-                />
-              </div>
-
-              {/* Keep Copy Checkbox */}
-              <div className="flex items-start gap-2 pt-1">
-                <Checkbox
-                  data-testid="checkbox-keep-copy"
-                  id="keep-copy-checkbox"
-                  checked={keepCopy}
-                  onCheckedChange={(checked) => setKeepCopy(checked === true)}
-                  className="mt-0.5"
-                />
-                <label
-                  htmlFor="keep-copy-checkbox"
-                  className="text-xs text-[var(--um-ink-emphasis)] cursor-pointer"
-                >
-                  <span className="font-semibold">
+            <div className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] overflow-hidden">
+              {/* Master Toggle */}
+              <div className="flex items-center justify-between gap-3 border-b border-[var(--um-border)] p-5">
+                <div>
+                  <span className="text-xs font-semibold text-[var(--um-ink)]">
                     {t(
-                      "settings.forwarding.keep_copy_label",
-                      "Keep a copy in this mailbox",
+                      "settings.forwarding.enable_toggle",
+                      "Enable Automatic Forwarding",
                     )}
                   </span>
                   <p className="text-xs text-[var(--um-ink-secondary)] mt-0.5">
-                    {t(
-                      "settings.forwarding.keep_copy_desc",
-                      "A copy will remain in your Inbox when mail is forwarded to the remote address.",
-                    )}
+                    {enabled
+                      ? t(
+                          "settings.forwarding.status_active",
+                          "Inbound messages will be redirected to destination.",
+                        )
+                      : t(
+                          "settings.forwarding.status_inactive",
+                          "Auto-forwarding is disabled.",
+                        )}
                   </p>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer">
+                  <input
+                    data-testid="forwarding-switch"
+                    type="checkbox"
+                    checked={enabled}
+                    onChange={(e) => setEnabled(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-11 h-6 bg-[var(--um-border-strong)] peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--brand-primary)] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--um-cta)]" />
                 </label>
+              </div>
+
+              <div
+                className={`p-5 space-y-4 transition-opacity ${
+                  enabled ? "opacity-100" : "opacity-40 pointer-events-none"
+                }`}
+              >
+                {/* Target Address */}
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
+                    {t(
+                      "settings.forwarding.target_address",
+                      "Forward Inbound Mail To",
+                    )}
+                  </label>
+                  <Input
+                    data-testid="input-forwarding-target"
+                    type="email"
+                    value={target}
+                    onChange={(e) => setTarget(e.target.value)}
+                    placeholder={t(
+                      "settings.forwarding.forward_placeholder",
+                      "colleague@example.com",
+                    )}
+                    className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
+                  />
+                </div>
+
+                {/* Keep Copy Checkbox */}
+                <div className="flex items-start gap-2 pt-1">
+                  <Checkbox
+                    data-testid="checkbox-keep-copy"
+                    id="keep-copy-checkbox"
+                    checked={keepCopy}
+                    onCheckedChange={(checked) => setKeepCopy(checked === true)}
+                    className="mt-0.5"
+                  />
+                  <label
+                    htmlFor="keep-copy-checkbox"
+                    className="text-xs text-[var(--um-ink-emphasis)] cursor-pointer"
+                  >
+                    <span className="font-semibold">
+                      {t(
+                        "settings.forwarding.keep_copy_label",
+                        "Keep a copy in this mailbox",
+                      )}
+                    </span>
+                    <p className="text-xs text-[var(--um-ink-secondary)] mt-0.5">
+                      {t(
+                        "settings.forwarding.keep_copy_desc",
+                        "A copy will remain in your Inbox when mail is forwarded to the remote address.",
+                      )}
+                    </p>
+                  </label>
+                </div>
               </div>
             </div>
 
@@ -607,7 +609,7 @@ export function ForwardingSection({
               type="submit"
               size="sm"
               disabled={saving}
-              className="h-9 px-4 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
+              className="h-9 px-4 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold shadow-sm gap-1.5"
             >
               <Save className="w-3.5 h-3.5" />
               <span>
@@ -633,7 +635,7 @@ export function ForwardingSection({
             return (
               <div
                 data-testid="forwarding-conditional-rules-summary"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--um-border)] bg-[var(--um-ground)] px-4 py-3 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] px-4 py-3 text-xs"
               >
                 <div className="space-y-0.5">
                   <p className="font-semibold text-[var(--um-ink)]">
@@ -648,7 +650,7 @@ export function ForwardingSection({
                 </div>
                 <Link
                   to="/workspace/settings?tab=rules"
-                  className="font-medium text-primary hover:underline"
+                  className="font-medium text-[var(--um-ink)] underline underline-offset-4"
                 >
                   {t("settings.forwarding.manage_rules", "Manage Sieve rules")}
                 </Link>
@@ -699,7 +701,7 @@ export function ForwardingSection({
                 variant="destructive"
                 size="sm"
                 onClick={() => void executeSave()}
-                className="h-8 px-3 text-xs bg-[var(--um-danger-strong)] text-white font-semibold shadow-sm hover:bg-[var(--um-danger-strong-hover)]"
+                className="h-8 px-3 rounded-lg text-xs bg-[var(--um-danger-fill)] text-[var(--um-danger-text)] font-semibold border border-[var(--um-danger-border)] hover:bg-[var(--um-danger-border)]"
               >
                 {t(
                   "settings.forwarding.confirm_btn",

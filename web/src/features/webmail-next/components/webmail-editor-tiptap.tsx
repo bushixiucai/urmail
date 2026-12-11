@@ -122,7 +122,7 @@ export function WebmailEditorTiptap({
     editorProps: {
       attributes: {
         class:
-          "prose prose-sm max-w-none focus:outline-none min-h-[220px] p-3 text-sm text-[var(--um-ink)]",
+          "prose prose-sm max-w-none focus:outline-none min-h-[220px] px-4 py-3 text-[15px] leading-[1.7] text-[var(--um-ink)] prose-a:text-[var(--um-ink)] prose-a:underline prose-a:underline-offset-2 prose-blockquote:border-[var(--um-border-strong)] prose-blockquote:text-[var(--um-ink-secondary)] prose-code:text-[var(--um-ink)]",
       },
       handleKeyDown: (view, event) => {
         if (event.key !== " " && event.key !== "Enter") return false;
@@ -231,16 +231,16 @@ export function WebmailEditorTiptap({
             "webmail_next.editor_plaintext_placeholder",
             "Compose email in plain text...",
           )}
-          className="flex-1 w-full p-3 text-sm text-[var(--um-ink)] outline-none resize-none font-mono"
+          className="flex-1 w-full px-4 py-3 text-[15px] leading-[1.7] text-[var(--um-ink)] placeholder:text-[var(--um-ink-muted)] bg-transparent outline-none resize-none font-mono"
         />
-        <div className="h-9 px-3 border-t border-[var(--um-border)] bg-[var(--um-ground)] flex items-center justify-between text-xs text-[var(--um-ink-secondary)]">
+        <div className="h-9 px-3 border-t border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between text-xs text-[var(--um-ink-secondary)]">
           <span className="text-xs">
             {t("webmail_next.editor_plaintext_mode", "Plain Text Mode")}
           </span>
           <button
             type="button"
             onClick={onTogglePlainText}
-            className="text-xs text-[var(--um-ink)] hover:underline"
+            className="text-xs text-[var(--um-ink)] underline-offset-4 hover:underline"
           >
             {t("webmail_next.editor_switch_richtext", "Switch to Rich Text")}
           </button>
@@ -259,14 +259,14 @@ export function WebmailEditorTiptap({
       </div>
 
       {/* Modern Bottom Toolbar */}
-      <div className="h-9 px-2 border-t border-[var(--um-border)] bg-[var(--um-ground)] flex items-center justify-between text-[var(--um-ink-secondary)] text-xs shrink-0 select-none relative">
-        <div className="flex items-center gap-0.5">
+      <div className="min-h-10 px-2 py-1 gap-y-1 flex-wrap border-t border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between text-[var(--um-ink-muted)] text-xs shrink-0 select-none relative">
+        <div className="flex flex-wrap items-center gap-0.5">
           <button
             type="button"
             onClick={() => editor?.chain().focus().toggleBold().run()}
-            className={`p-1 rounded hover:bg-[var(--um-border)] hover:text-[var(--um-ink)] ${
+            className={`p-1.5 rounded-md hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] ${
               editor?.isActive("bold")
-                ? "bg-[var(--um-border)] text-[var(--um-ink)]"
+                ? "bg-[var(--um-nav-active)] text-[var(--um-ink)]"
                 : ""
             }`}
             title={t("webmail_next.editor_bold", "Bold (Ctrl+B)")}
@@ -277,9 +277,9 @@ export function WebmailEditorTiptap({
           <button
             type="button"
             onClick={() => editor?.chain().focus().toggleItalic().run()}
-            className={`p-1 rounded hover:bg-[var(--um-border)] hover:text-[var(--um-ink)] ${
+            className={`p-1.5 rounded-md hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] ${
               editor?.isActive("italic")
-                ? "bg-[var(--um-border)] text-[var(--um-ink)]"
+                ? "bg-[var(--um-nav-active)] text-[var(--um-ink)]"
                 : ""
             }`}
             title={t("webmail_next.editor_italic", "Italic (Ctrl+I)")}
@@ -291,9 +291,9 @@ export function WebmailEditorTiptap({
             type="button"
             data-testid="editor-underline-button"
             onClick={() => editor?.chain().focus().toggleUnderline().run()}
-            className={`p-1 rounded hover:bg-[var(--um-border)] hover:text-[var(--um-ink)] ${
+            className={`p-1.5 rounded-md hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] ${
               editor?.isActive("underline")
-                ? "bg-[var(--um-border)] text-[var(--um-ink)]"
+                ? "bg-[var(--um-nav-active)] text-[var(--um-ink)]"
                 : ""
             }`}
             title={t("webmail_next.editor_underline", "Underline (Ctrl+U)")}
@@ -307,9 +307,9 @@ export function WebmailEditorTiptap({
           <button
             type="button"
             onClick={() => editor?.chain().focus().toggleStrike().run()}
-            className={`p-1 rounded hover:bg-[var(--um-border)] hover:text-[var(--um-ink)] ${
+            className={`p-1.5 rounded-md hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] ${
               editor?.isActive("strike")
-                ? "bg-[var(--um-border)] text-[var(--um-ink)]"
+                ? "bg-[var(--um-nav-active)] text-[var(--um-ink)]"
                 : ""
             }`}
             title={t("webmail_next.editor_strikethrough", "Strikethrough")}
@@ -331,9 +331,9 @@ export function WebmailEditorTiptap({
                 setLinkPopoverOpen((o) => !o);
                 setColorPopoverOpen(false);
               }}
-              className={`p-1 rounded hover:bg-[var(--um-border)] hover:text-[var(--um-ink)] ${
+              className={`p-1.5 rounded-md hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] ${
                 editor?.isActive("link")
-                  ? "bg-[var(--um-border)] text-[var(--um-ink)]"
+                  ? "bg-[var(--um-nav-active)] text-[var(--um-ink)]"
                   : ""
               }`}
               title={t("webmail_next.editor_link", "Insert link")}
@@ -344,7 +344,7 @@ export function WebmailEditorTiptap({
             {linkPopoverOpen && (
               <div
                 data-testid="editor-link-popover"
-                className="absolute bottom-8 left-0 z-40 w-64 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-xl p-2 space-y-2"
+                className="absolute bottom-8 left-0 z-40 w-64 rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-[var(--elev-dock)] p-2 space-y-2"
               >
                 <input
                   type="url"
@@ -352,7 +352,7 @@ export function WebmailEditorTiptap({
                   value={linkUrl}
                   onChange={(e) => setLinkUrl(e.target.value)}
                   placeholder="https://"
-                  className="w-full h-7 px-2 rounded border border-[var(--um-border)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)] focus:outline-none focus:border-[var(--brand-primary)]"
+                  className="w-full h-8 px-2 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-xs text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                 />
                 <div className="flex items-center justify-end gap-1.5">
                   {editor?.isActive("link") && (
@@ -362,7 +362,7 @@ export function WebmailEditorTiptap({
                         editor.chain().focus().unsetLink().run();
                         setLinkPopoverOpen(false);
                       }}
-                      className="px-2 py-1 rounded text-xs text-[var(--um-danger-text)] hover:bg-[var(--um-surface-muted)]"
+                      className="px-2 py-1 rounded-md text-xs text-[var(--um-danger-text)] hover:bg-[var(--um-surface-muted)]"
                     >
                       {t("webmail_next.editor_unlink", "Unlink")}
                     </button>
@@ -384,7 +384,7 @@ export function WebmailEditorTiptap({
                       }
                       setLinkPopoverOpen(false);
                     }}
-                    className="px-2.5 py-1 rounded bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-xs font-medium"
+                    className="px-2.5 py-1 rounded-md bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-xs font-medium hover:bg-[var(--um-cta-hover)]"
                   >
                     {t("action.confirm")}
                   </button>
@@ -402,7 +402,7 @@ export function WebmailEditorTiptap({
                 setColorPopoverOpen((o) => !o);
                 setLinkPopoverOpen(false);
               }}
-              className="p-1 rounded hover:bg-[var(--um-border)] hover:text-[var(--um-ink)]"
+              className="p-1.5 rounded-md hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
               title={t("webmail_next.editor_text_color", "Text color")}
               aria-label={t("webmail_next.editor_text_color", "Text color")}
             >
@@ -411,7 +411,7 @@ export function WebmailEditorTiptap({
             {colorPopoverOpen && (
               <div
                 data-testid="editor-color-popover"
-                className="absolute bottom-8 left-0 z-40 flex items-center gap-1.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] shadow-xl p-2"
+                className="absolute bottom-8 left-0 z-40 flex items-center gap-1.5 rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-[var(--elev-dock)] p-2"
               >
                 {TEXT_COLOR_PRESETS.map((preset) => (
                   <button
@@ -446,9 +446,9 @@ export function WebmailEditorTiptap({
           <button
             type="button"
             onClick={() => editor?.chain().focus().toggleBulletList().run()}
-            className={`p-1 rounded hover:bg-[var(--um-border)] hover:text-[var(--um-ink)] ${
+            className={`p-1.5 rounded-md hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] ${
               editor?.isActive("bulletList")
-                ? "bg-[var(--um-border)] text-[var(--um-ink)]"
+                ? "bg-[var(--um-nav-active)] text-[var(--um-ink)]"
                 : ""
             }`}
             title={t("webmail_next.editor_bullet_list", "Bullet List")}
@@ -459,9 +459,9 @@ export function WebmailEditorTiptap({
           <button
             type="button"
             onClick={() => editor?.chain().focus().toggleOrderedList().run()}
-            className={`p-1 rounded hover:bg-[var(--um-border)] hover:text-[var(--um-ink)] ${
+            className={`p-1.5 rounded-md hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] ${
               editor?.isActive("orderedList")
-                ? "bg-[var(--um-border)] text-[var(--um-ink)]"
+                ? "bg-[var(--um-nav-active)] text-[var(--um-ink)]"
                 : ""
             }`}
             title={t("webmail_next.editor_ordered_list", "Numbered List")}
@@ -472,9 +472,9 @@ export function WebmailEditorTiptap({
           <button
             type="button"
             onClick={() => editor?.chain().focus().toggleBlockquote().run()}
-            className={`p-1 rounded hover:bg-[var(--um-border)] hover:text-[var(--um-ink)] ${
+            className={`p-1.5 rounded-md hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] ${
               editor?.isActive("blockquote")
-                ? "bg-[var(--um-border)] text-[var(--um-ink)]"
+                ? "bg-[var(--um-nav-active)] text-[var(--um-ink)]"
                 : ""
             }`}
             title={t("webmail_next.editor_quote", "Quote")}
@@ -485,9 +485,9 @@ export function WebmailEditorTiptap({
           <button
             type="button"
             onClick={() => editor?.chain().focus().toggleCodeBlock().run()}
-            className={`p-1 rounded hover:bg-[var(--um-border)] hover:text-[var(--um-ink)] ${
+            className={`p-1.5 rounded-md hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] ${
               editor?.isActive("codeBlock")
-                ? "bg-[var(--um-border)] text-[var(--um-ink)]"
+                ? "bg-[var(--um-nav-active)] text-[var(--um-ink)]"
                 : ""
             }`}
             title={t("webmail_next.editor_code_block", "Code Block")}
@@ -503,7 +503,7 @@ export function WebmailEditorTiptap({
             data-testid="editor-undo-button"
             onClick={() => editor?.chain().focus().undo().run()}
             disabled={!editor?.can().undo()}
-            className="p-1 rounded hover:bg-[var(--um-border)] hover:text-[var(--um-ink)] disabled:opacity-40"
+            className="p-1.5 rounded-md hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] disabled:opacity-40"
             title={t("webmail_next.editor_undo", "Undo")}
             aria-label={t("webmail_next.editor_undo", "Undo")}
           >
@@ -514,7 +514,7 @@ export function WebmailEditorTiptap({
             data-testid="editor-redo-button"
             onClick={() => editor?.chain().focus().redo().run()}
             disabled={!editor?.can().redo()}
-            className="p-1 rounded hover:bg-[var(--um-border)] hover:text-[var(--um-ink)] disabled:opacity-40"
+            className="p-1.5 rounded-md hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] disabled:opacity-40"
             title={t("webmail_next.editor_redo", "Redo")}
             aria-label={t("webmail_next.editor_redo", "Redo")}
           >
@@ -526,7 +526,7 @@ export function WebmailEditorTiptap({
           <button
             type="button"
             onClick={onTogglePlainText}
-            className="flex items-center gap-1 text-xs hover:text-[var(--um-ink)] px-1.5 py-0.5 rounded hover:bg-[var(--um-border)]"
+            className="flex items-center gap-1 text-xs hover:text-[var(--um-ink)] px-1.5 py-1 rounded-md hover:bg-[var(--um-row-hover)]"
             title={t(
               "webmail_next.editor_switch_plaintext",
               "Switch to Plain Text Mode",

@@ -1,4 +1,8 @@
 import {
+  vellumNavItem,
+  vellumNavItemActive,
+} from "@/features/workspace/components/vellum";
+import {
   getAccountColorClass,
   parseSourceFolder,
   sourceAccountKey,
@@ -292,13 +296,11 @@ export function WebmailNavigationRail({
   };
 
   const itemClass = (active: boolean, hasMenu = false) =>
-    `w-full h-auto justify-start flex items-center gap-3 px-3 py-2 rounded-md text-xs transition-colors ${
-      hasMenu && !isCollapsed ? "group-hover:pr-7 group-focus-within:pr-7" : ""
+    `${vellumNavItem} h-auto gap-2.5 font-normal ${
+      isCollapsed ? "justify-center" : "justify-start"
     } ${
-      active
-        ? "bg-[var(--um-row-selected)] text-[var(--um-ink)] font-semibold"
-        : "font-normal text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
-    }`;
+      hasMenu && !isCollapsed ? "group-hover:pr-7 group-focus-within:pr-7" : ""
+    } ${active ? vellumNavItemActive : ""}`;
 
   const folderMenuHandlers = (
     folder: MailboxFolder,
@@ -342,7 +344,7 @@ export function WebmailNavigationRail({
         size="icon"
         aria-haspopup="menu"
         aria-label={t("webmail_next.folder_menu_label", { folder: name })}
-        className="absolute right-1.5 top-1/2 -translate-y-1/2 h-5 w-5 shrink-0 rounded p-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-[var(--um-row-active)]"
+        className="absolute right-1.5 top-1/2 -translate-y-1/2 h-5 w-5 shrink-0 rounded p-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-[var(--um-row-hover)]"
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
           setFolderMenu({
@@ -429,10 +431,10 @@ export function WebmailNavigationRail({
         data-collapsed={isCollapsed ? "true" : "false"}
         data-um-sidebar=""
         className={`um-sidebar border-r border-[var(--um-border)] bg-[var(--um-ground)] flex flex-col justify-between transition-all duration-200 shrink-0 select-none ${
-          isCollapsed ? "w-16 items-center" : "w-56"
+          isCollapsed ? "w-16 items-center" : "w-[186px]"
         }`}
       >
-        <div className="p-3 pb-0 w-full shrink-0">
+        <div className="px-2.5 pt-4 pb-0 w-full shrink-0">
           <CollapsedTooltip
             enabled={isCollapsed}
             label={t("webmail_next.compose")}
@@ -441,8 +443,8 @@ export function WebmailNavigationRail({
               data-testid="webmail-compose-button"
               type="button"
               onClick={onCompose}
-              className={`w-full flex items-center justify-center gap-2 bg-[var(--um-cta)] hover:bg-[var(--um-cta)] text-[var(--um-cta-foreground)] font-medium rounded-lg hover:brightness-105 active:brightness-95 transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:outline-offset-2 ${
-                isCollapsed ? "h-10 px-0" : "h-10 px-4"
+              className={`w-full flex items-center justify-center gap-2 bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] font-medium rounded-lg active:brightness-95 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:outline-offset-2 ${
+                isCollapsed ? "h-9 px-0" : "h-9 px-4"
               }`}
               aria-label={t("webmail_next.compose")}
               title={t("webmail_next.compose")}
@@ -457,7 +459,7 @@ export function WebmailNavigationRail({
           </CollapsedTooltip>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-3 w-full">
+        <div className="flex-1 min-h-0 overflow-y-auto px-2.5 pb-3 w-full">
           {sourceAccounts.length > 0 && (
             <section
               data-testid="account-switcher"
@@ -495,9 +497,9 @@ export function WebmailNavigationRail({
                       }
                       title={primaryLabel}
                       onClick={() => onSelectFolder(primaryInboxEnc)}
-                      className={`w-full h-auto justify-start flex items-center gap-2 px-2 py-1.5 rounded-md text-xs transition-colors ${
+                      className={`w-full h-auto justify-start flex items-center gap-2 px-2 py-1.5 rounded-lg text-[13px] transition-colors ${
                         activeSourceAccount === null
-                          ? "bg-[var(--um-row-selected)] text-[var(--um-ink)] font-semibold"
+                          ? "bg-[var(--um-nav-active)] text-[var(--um-ink)] font-semibold"
                           : "font-normal text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                       }`}
                     >
@@ -512,7 +514,7 @@ export function WebmailNavigationRail({
                       {inboxUnread > 0 && (
                         <span
                           data-testid="account-primary-unread"
-                          className="px-1.5 py-0.5 rounded-full text-[11px] bg-[var(--um-ink)] text-[var(--um-cta-foreground)] font-bold tabular-nums leading-none shrink-0"
+                          className="px-1.5 py-0.5 rounded-full text-[11px] bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] font-semibold tabular-nums leading-none shrink-0"
                         >
                           {inboxUnread}
                         </span>
@@ -550,9 +552,9 @@ export function WebmailNavigationRail({
                           onClick={() =>
                             onSelectFolder(sourceFolderKey(account, "INBOX"))
                           }
-                          className={`w-full h-auto justify-start flex items-center gap-2 px-2 py-1.5 rounded-md text-xs transition-colors ${
+                          className={`w-full h-auto justify-start flex items-center gap-2 px-2 py-1.5 rounded-lg text-[13px] transition-colors ${
                             isActive
-                              ? "bg-[var(--um-row-selected)] text-[var(--um-ink)] font-semibold"
+                              ? "bg-[var(--um-nav-active)] text-[var(--um-ink)] font-semibold"
                               : "font-normal text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"
                           }`}
                         >
@@ -567,7 +569,7 @@ export function WebmailNavigationRail({
                           {unread > 0 && (
                             <span
                               data-testid={`account-unread-${account.id}`}
-                              className="px-1.5 py-0.5 rounded-full text-[11px] bg-[var(--um-ink)] text-[var(--um-cta-foreground)] font-bold tabular-nums leading-none shrink-0"
+                              className="px-1.5 py-0.5 rounded-full text-[11px] bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] font-semibold tabular-nums leading-none shrink-0"
                             >
                               {unread}
                             </span>
@@ -616,7 +618,7 @@ export function WebmailNavigationRail({
                       onClick={() => onSelectFolder(primaryInboxEnc)}
                       className={`h-7 w-7 rounded-md ${
                         activeSourceAccount === null
-                          ? "bg-[var(--um-row-selected)]"
+                          ? "bg-[var(--um-nav-active)]"
                           : "hover:bg-[var(--um-row-hover)]"
                       }`}
                     >
@@ -655,7 +657,7 @@ export function WebmailNavigationRail({
                           }
                           className={`h-7 w-7 rounded-md ${
                             isActive
-                              ? "bg-[var(--um-row-selected)]"
+                              ? "bg-[var(--um-nav-active)]"
                               : "hover:bg-[var(--um-row-hover)]"
                           }`}
                         >
@@ -682,7 +684,7 @@ export function WebmailNavigationRail({
             />
           ) : (
             <>
-              <nav className="mt-4 space-y-0.5 w-full">
+              <nav className="mt-3 space-y-0.5 w-full">
                 {resolved.map((item) => {
                   const folder = item.folder;
                   if (!folder) return null;
@@ -710,7 +712,7 @@ export function WebmailNavigationRail({
                           className={itemClass(isActive, hasMenu)}
                           style={
                             dropTargetEnc === folder.name_enc
-                              ? { backgroundColor: "var(--um-row-active)" }
+                              ? { backgroundColor: "var(--um-nav-active)" }
                               : undefined
                           }
                           title={t(item.labelKey)}
@@ -735,7 +737,7 @@ export function WebmailNavigationRail({
                                       ? "inbox-unread-badge"
                                       : "folder-unread-badge"
                                   }
-                                  className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--um-ink)] text-[var(--um-cta-foreground)] font-bold tabular-nums leading-none"
+                                  className="text-[11.5px] font-normal text-[var(--um-ink-muted)] tabular-nums leading-none"
                                 >
                                   {unread}
                                 </span>
@@ -820,7 +822,7 @@ export function WebmailNavigationRail({
                             if (event.key === "Enter") void submitRename();
                             if (event.key === "Escape") setRenaming(null);
                           }}
-                          className="w-full h-auto px-2 py-1.5 rounded-md border-[var(--um-border-strong)] text-xs bg-[var(--um-surface)] shadow-none"
+                          className="w-full h-auto px-2 py-1.5 rounded-lg border-[var(--um-border-strong)] text-[13px] bg-[var(--um-surface)] shadow-none"
                           aria-label={t("webmail_next.rename_folder")}
                         />
                       ) : (
@@ -844,7 +846,7 @@ export function WebmailNavigationRail({
                               )}
                               style={
                                 dropTargetEnc === folder.name_enc
-                                  ? { backgroundColor: "var(--um-row-active)" }
+                                  ? { backgroundColor: "var(--um-nav-active)" }
                                   : undefined
                               }
                               title={folder.name}
@@ -859,7 +861,7 @@ export function WebmailNavigationRail({
                                   {!!folder.unseen && (
                                     <span
                                       data-testid="folder-unread-badge"
-                                      className="px-1.5 py-0.5 rounded-full text-xs bg-[var(--um-ink)] text-[var(--um-cta-foreground)] font-bold tabular-nums leading-none"
+                                      className="text-[11.5px] font-normal text-[var(--um-ink-muted)] tabular-nums leading-none"
                                     >
                                       {folder.unseen}
                                     </span>
@@ -895,7 +897,7 @@ export function WebmailNavigationRail({
                               setCreateName("");
                             }
                           }}
-                          className="w-full h-auto px-2 py-1.5 rounded-md border-[var(--um-border-strong)] text-xs bg-[var(--um-surface)] shadow-none"
+                          className="w-full h-auto px-2 py-1.5 rounded-lg border-[var(--um-border-strong)] text-[13px] bg-[var(--um-surface)] shadow-none"
                         />
                       ) : (
                         <Button
@@ -906,7 +908,7 @@ export function WebmailNavigationRail({
                             setCreateName("");
                             setCreateOpen(true);
                           }}
-                          className="w-full h-auto justify-start flex items-center gap-2 px-3 py-2 rounded-md text-xs font-normal text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                          className="w-full h-auto justify-start flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-normal text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
                         >
                           <FolderPlus className="w-4 h-4 shrink-0" />
                           <span className="truncate">
@@ -1064,9 +1066,9 @@ export function WebmailNavigationRail({
                       ) : (
                         <div
                           key={label.id}
-                          className={`group flex items-center justify-between rounded-md px-2 py-1 text-xs cursor-pointer transition-colors ${
+                          className={`group flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] cursor-pointer transition-colors ${
                             activeLabelKeyword === label.keyword
-                              ? "bg-[var(--um-row-active)] text-[var(--um-ink)] font-medium"
+                              ? "bg-[var(--um-nav-active)] text-[var(--um-ink)] font-semibold"
                               : "text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
                           }`}
                           onClick={() => onSelectLabel?.(label.keyword)}
@@ -1128,7 +1130,7 @@ export function WebmailNavigationRail({
         {showQuota && !activeSourceAccount && !isCollapsed && (
           <div
             data-testid="webmail-quota-bar"
-            className="p-4 border-t border-[var(--um-border)] bg-[var(--um-surface)]/60"
+            className="p-4 border-t border-[var(--um-border)] bg-[var(--um-ground)]"
           >
             <div className="flex justify-between items-center text-xs text-[var(--um-ink-secondary)] mb-1.5 font-medium">
               <span>{t("webmail_next.storage")}</span>

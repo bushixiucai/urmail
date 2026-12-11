@@ -345,7 +345,7 @@ export function WebmailSettingsDrawer({
       <div className="webmail-settings-panel w-full sm:max-w-3xl h-full bg-[var(--um-surface)] flex flex-col border-l border-[var(--um-border)] overflow-hidden">
         {/* Header */}
         <div className="h-14 px-6 border-b border-[var(--um-border)] bg-[var(--um-ground)] flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2 font-bold text-base text-[var(--um-ink)]">
+          <div className="flex items-center gap-2 font-semibold text-base tracking-[-0.01em] text-[var(--um-ink)]">
             <SettingsIcon className="w-5 h-5 text-[var(--um-ink-secondary)]" />
             <span>{t("settings.drawer_title", "Mailbox Settings")}</span>
           </div>
@@ -381,10 +381,10 @@ export function WebmailSettingsDrawer({
                   variant="ghost"
                   size="sm"
                   onClick={() => setActiveTab(item.key)}
-                  className={`h-auto w-full justify-start gap-2 px-3 py-2 text-xs transition-colors shrink-0 ${
+                  className={`h-auto w-full justify-start gap-2 rounded-lg px-3 py-2 text-xs transition-colors shrink-0 ${
                     isActive
-                      ? "bg-[var(--um-row-selected)] text-[var(--um-ink)] font-semibold shadow-xs hover:bg-[var(--um-row-selected)]"
-                      : "font-normal text-[var(--um-ink-emphasis)] hover:bg-[var(--um-border)]/60 hover:text-[var(--um-ink)]"
+                      ? "bg-[var(--um-nav-active)] text-[var(--um-ink)] font-semibold hover:bg-[var(--um-nav-active)]"
+                      : "font-normal text-[var(--um-ink-emphasis)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
                   }`}
                 >
                   <Icon
@@ -473,13 +473,13 @@ export function WebmailSettingsDrawer({
                     />
                     <label
                       data-testid="settings-mail-paper-light-toggle"
-                      className="flex items-center justify-between gap-3 rounded-md border border-input bg-background px-3 py-2.5 text-xs cursor-pointer"
+                      className="flex items-center justify-between gap-3 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)] px-3 py-2.5 text-xs cursor-pointer"
                     >
                       <div className="space-y-0.5">
-                        <div className="font-medium text-foreground">
+                        <div className="font-medium text-[var(--um-ink)]">
                           {t("webmail_next.mail_paper_light_guard")}
                         </div>
-                        <div className="text-[11px] text-muted-foreground">
+                        <div className="text-[11px] text-[var(--um-ink-muted)]">
                           {effectivePaperLight
                             ? t("webmail_next.mail_paper_light_short")
                             : t("webmail_next.mail_paper_dark_short")}
@@ -496,7 +496,7 @@ export function WebmailSettingsDrawer({
                     {colorModeLocked && (
                       <p
                         data-testid="color-mode-locked-hint"
-                        className="text-xs text-muted-foreground"
+                        className="text-xs text-[var(--um-ink-muted)]"
                       >
                         {t("webmail_next.appearance.color_mode_locked_hint", {
                           defaultValue:
@@ -507,9 +507,9 @@ export function WebmailSettingsDrawer({
                     {onHighContrastChange && (
                       <label
                         data-testid="settings-high-contrast-toggle"
-                        className="flex items-center justify-between gap-3 rounded-md border border-input bg-background px-3 py-2.5 text-xs cursor-pointer"
+                        className="flex items-center justify-between gap-3 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)] px-3 py-2.5 text-xs cursor-pointer"
                       >
-                        <div className="font-medium text-foreground">
+                        <div className="font-medium text-[var(--um-ink)]">
                           {t("appearance.high_contrast", {
                             defaultValue: "High Contrast",
                           })}
@@ -526,7 +526,7 @@ export function WebmailSettingsDrawer({
                       </label>
                     )}
                     {onReadMarkDelayChange && (
-                      <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
+                      <label className="grid min-w-0 gap-1 text-xs text-[var(--um-ink-muted)]">
                         {t("webmail_next.mark_read")}
                         <select
                           value={readMarkDelay}
@@ -535,7 +535,7 @@ export function WebmailSettingsDrawer({
                               e.target.value as ReadMarkDelay,
                             )
                           }
-                          className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="h-9 w-full min-w-0 rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] px-3 text-sm text-[var(--um-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                         >
                           <option value="5s">
                             {t("page.webmail.read_timer_5s")}

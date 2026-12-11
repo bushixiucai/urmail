@@ -4,19 +4,13 @@ import { Link, useInRouterContext } from "react-router-dom";
 import { Settings } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import {
   getMailboxAddress,
   mailboxRequest,
 } from "@/features/webmail/mailbox-api";
+import { vellumCard } from "@/features/workspace/components/vellum";
 import { cn } from "@/lib/utils";
 
 export function executeWorkspaceFrameAction(
@@ -740,18 +734,25 @@ export function WorkspaceAppFrame({
           className,
         )}
       >
-        <Card className="w-full max-w-md border-border">
-          <CardHeader>
-            <CardTitle className="text-base">{title ?? pluginId}</CardTitle>
-            <CardDescription>
+        <div className={cn(vellumCard, "w-full max-w-md p-5")}>
+          <div className="space-y-1.5">
+            <h2 className="text-base font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
+              {title ?? pluginId}
+            </h2>
+            <p className="text-sm text-[var(--um-ink-secondary)]">
               {t("workspace.apps.no_standalone_ui", {
                 defaultValue:
                   "This app does not provide a standalone workspace view. Configure it in plugin settings.",
               })}
-            </CardDescription>
-          </CardHeader>
-          <CardFooter className="justify-end">
-            <Button asChild size="sm" variant="outline">
+            </p>
+          </div>
+          <div className="mt-5 flex justify-end border-t border-[var(--um-border)] pt-4">
+            <Button
+              asChild
+              size="sm"
+              variant="outline"
+              className="h-[34px] rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3 text-[13px] font-medium text-[var(--um-ink)] hover:bg-[var(--um-surface-subtle)]"
+            >
               {inRouter ? (
                 <Link to={settingsHref}>
                   <Settings className="mr-1.5 h-4 w-4" />
@@ -768,8 +769,8 @@ export function WorkspaceAppFrame({
                 </a>
               )}
             </Button>
-          </CardFooter>
-        </Card>
+          </div>
+        </div>
       </div>
     );
   }
@@ -790,7 +791,7 @@ export function WorkspaceAppFrame({
           rel="noopener noreferrer"
           referrerPolicy="no-referrer"
           onClick={() => setOAuthLink(null)}
-          className="mb-3 inline-flex rounded border px-3 py-2 text-sm font-medium text-primary"
+          className="mb-3 inline-flex rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3 py-2 text-sm font-medium text-[var(--um-ink)] underline underline-offset-4"
         >
           {t("workspace.apps.continue_oauth", { host: oauthLink.url.host })}
         </a>
@@ -801,7 +802,7 @@ export function WorkspaceAppFrame({
           data-testid={`workspace-app-iframe-skeleton-${pluginId}`}
           className={cn(
             "absolute inset-0 h-full w-full",
-            borderless ? "rounded-none" : "rounded-lg",
+            borderless ? "rounded-none" : "rounded-xl",
           )}
         />
       )}
@@ -819,7 +820,7 @@ export function WorkspaceAppFrame({
           iframeReady ? "opacity-100" : "opacity-0",
           borderless
             ? "border-0 bg-transparent rounded-none"
-            : "rounded-lg border border-border bg-card",
+            : "rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]",
         )}
         data-testid={`workspace-app-iframe-${pluginId}`}
       />

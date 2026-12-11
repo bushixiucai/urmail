@@ -276,19 +276,22 @@ export function MailboxConnectedAppsSection({
 
   if (loading && plugins.length === 0 && links.length === 0) {
     return (
-      <p className="text-xs text-muted-foreground">{t("state.loading")}</p>
+      <p className="text-xs text-[var(--um-ink-muted)]">{t("state.loading")}</p>
     );
   }
 
   return (
     <div className="space-y-4">
       {error && (
-        <p role="alert" className="text-xs text-destructive">
+        <p
+          role="alert"
+          className="rounded-lg border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] px-3 py-2 text-xs text-[var(--um-danger-text)]"
+        >
           {error}
         </p>
       )}
 
-      <div className="rounded-lg border bg-card p-4 space-y-3">
+      <div className="space-y-3 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] p-5 shadow-[var(--um-shadow-card)]">
         <div
           className={
             hideHeader
@@ -297,8 +300,8 @@ export function MailboxConnectedAppsSection({
           }
         >
           {!hideHeader && (
-            <h3 className="text-sm font-medium flex items-center gap-1.5">
-              <Plug className="h-4 w-4 text-muted-foreground" />
+            <h3 className="flex items-center gap-1.5 text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
+              <Plug className="h-4 w-4 text-[var(--um-ink-muted)]" />
               {t("page.webmail.connected_apps.title")}
             </h3>
           )}
@@ -315,11 +318,11 @@ export function MailboxConnectedAppsSection({
         </div>
 
         {plugins.length === 0 && orphanLinks.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
+          <p className="py-4 text-center text-xs text-[var(--um-ink-muted)]">
             {t("page.webmail.connected_apps.empty")}
           </p>
         ) : (
-          <div className="space-y-3">
+          <div className="divide-y divide-[var(--um-border)]">
             {plugins.map((plugin) => {
               const pluginId = plugin.plugin_id ?? plugin.id ?? "";
               if (!pluginId) return null;
@@ -337,7 +340,10 @@ export function MailboxConnectedAppsSection({
               });
 
               return (
-                <div key={pluginId} className="rounded-md border p-3 space-y-3">
+                <div
+                  key={pluginId}
+                  className="space-y-3 py-4 first:pt-1 last:pb-1"
+                >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="space-y-1 min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -366,7 +372,7 @@ export function MailboxConnectedAppsSection({
                         )}
                       </div>
                       {localizedDesc && (
-                        <p className="text-xs text-muted-foreground">
+                        <p className="text-xs text-[var(--um-ink-muted)]">
                           {localizedDesc}
                         </p>
                       )}
@@ -387,10 +393,10 @@ export function MailboxConnectedAppsSection({
                     </Button>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--um-ink-muted)]">
                     <span>
                       {t("page.webmail.connected_apps.content_policy")}:{" "}
-                      <span className="font-medium text-foreground">
+                      <span className="font-medium text-[var(--um-ink)]">
                         {formatContentPolicy(plugin.content_policy)}
                       </span>
                     </span>
@@ -398,7 +404,7 @@ export function MailboxConnectedAppsSection({
 
                   {scopes.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs text-muted-foreground mr-1">
+                      <span className="text-xs text-[var(--um-ink-muted)] mr-1">
                         {t("page.webmail.connected_apps.delegated_scopes")}:
                       </span>
                       {scopes.map((scope) => (
@@ -414,14 +420,14 @@ export function MailboxConnectedAppsSection({
                   )}
 
                   {pluginLinks.length > 0 && (
-                    <div className="space-y-2 pt-2 border-t">
+                    <div className="space-y-2 pt-1">
                       {pluginLinks.map((link) => {
                         const unbindBusy = busyKey === `unbind:${link.id}`;
                         const linkScopes = link.delegated_scopes ?? [];
                         return (
                           <div
                             key={String(link.id)}
-                            className="rounded-md bg-muted/30 border px-3 py-2 space-y-1.5"
+                            className="space-y-1.5 rounded-lg bg-[var(--um-surface-subtle)] px-3 py-2"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -429,12 +435,12 @@ export function MailboxConnectedAppsSection({
                                   {t("page.webmail.connected_apps.bound")}
                                 </Badge>
                                 {link.external_subject && (
-                                  <span className="font-mono text-foreground">
+                                  <span className="font-mono text-[var(--um-ink)]">
                                     {link.external_subject}
                                   </span>
                                 )}
                                 {link.created_at && (
-                                  <span className="text-muted-foreground">
+                                  <span className="text-[var(--um-ink-muted)]">
                                     {t("page.webmail.connected_apps.linked_at")}
                                     : {formatH23DateTime(link.created_at)}
                                   </span>
@@ -444,7 +450,7 @@ export function MailboxConnectedAppsSection({
                                 type="button"
                                 size="sm"
                                 variant="outline"
-                                className="h-7 text-xs text-destructive"
+                                className="h-7 border-[var(--um-danger-border)] text-xs text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-text)]"
                                 disabled={busyKey !== null}
                                 onClick={() => void handleUnbind(link.id)}
                               >
@@ -475,8 +481,8 @@ export function MailboxConnectedAppsSection({
                   )}
 
                   {bindToken && (
-                    <div className="rounded-md border bg-muted/40 p-3 space-y-2 text-xs">
-                      <p className="text-muted-foreground">
+                    <div className="space-y-2 rounded-lg bg-[var(--um-surface-subtle)] p-3 text-xs">
+                      <p className="text-[var(--um-ink-muted)]">
                         {bindToken.instructions ||
                           t("page.webmail.connected_apps.bind_instructions")}
                       </p>
@@ -485,7 +491,7 @@ export function MailboxConnectedAppsSection({
                           href={bindToken.deep_link}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 font-medium text-primary hover:underline break-all"
+                          className="inline-flex items-center gap-1 font-medium text-[var(--um-ink)] underline underline-offset-4 break-all"
                         >
                           <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                           {bindToken.deep_link}
@@ -493,7 +499,7 @@ export function MailboxConnectedAppsSection({
                       )}
                       {copyValue && (
                         <div className="flex items-center gap-2">
-                          <code className="flex-1 rounded bg-background border px-2 py-1 font-mono text-xs select-all break-all">
+                          <code className="flex-1 rounded-md border border-[var(--um-border)] bg-[var(--um-surface)] px-2 py-1 font-mono text-xs select-all break-all">
                             {copyValue}
                           </code>
                           <Button
@@ -508,7 +514,7 @@ export function MailboxConnectedAppsSection({
                         </div>
                       )}
                       {bindToken.expires_at && (
-                        <p className="text-[11px] text-muted-foreground">
+                        <p className="text-[11px] text-[var(--um-ink-muted)]">
                           {t("page.webmail.connected_apps.expires_at")}:{" "}
                           {formatH23DateTime(bindToken.expires_at)}
                         </p>
@@ -520,8 +526,8 @@ export function MailboxConnectedAppsSection({
             })}
 
             {orphanLinks.length > 0 && (
-              <div className="rounded-md border p-3 space-y-2.5">
-                <h4 className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
+              <div className="space-y-2.5 pt-4">
+                <h4 className="text-xs font-medium text-[var(--um-ink-muted)] flex items-center gap-1.5">
                   <ShieldCheck className="h-3.5 w-3.5" />
                   {t("page.webmail.connected_apps.other_bound_title")}
                 </h4>
@@ -534,7 +540,7 @@ export function MailboxConnectedAppsSection({
                     return (
                       <div
                         key={String(link.id)}
-                        className="rounded-md bg-muted/30 border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--um-surface-subtle)] px-3 py-2 text-xs"
                       >
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-medium">{displayName}</span>
@@ -542,7 +548,7 @@ export function MailboxConnectedAppsSection({
                             {t("page.webmail.connected_apps.bound")}
                           </Badge>
                           {link.external_subject && (
-                            <span className="font-mono text-muted-foreground">
+                            <span className="font-mono text-[var(--um-ink-muted)]">
                               {link.external_subject}
                             </span>
                           )}
@@ -551,7 +557,7 @@ export function MailboxConnectedAppsSection({
                           type="button"
                           size="sm"
                           variant="outline"
-                          className="h-7 text-xs text-destructive"
+                          className="h-7 border-[var(--um-danger-border)] text-xs text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill-soft)] hover:text-[var(--um-danger-text)]"
                           disabled={busyKey !== null}
                           onClick={() => void handleUnbind(link.id)}
                         >

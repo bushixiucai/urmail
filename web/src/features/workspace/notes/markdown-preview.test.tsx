@@ -72,4 +72,15 @@ describe("MarkdownPreview", () => {
     expect(preview.querySelector("hr")).toBeTruthy();
     expect(preview.querySelector("pre")?.textContent).toContain("const x = 1;");
   });
+
+  it("renders pipe tables with a header row and body rows", () => {
+    const md = ["| Name | Qty |", "| --- | ---: |", "| Ink | **2** |"].join(
+      "\n",
+    );
+    render(<MarkdownPreview content={md} />);
+    const table = screen.getByTestId("markdown-preview").querySelector("table");
+    expect(table).toBeTruthy();
+    expect(table?.querySelectorAll("th")).toHaveLength(2);
+    expect(table?.querySelector("tbody td strong")?.textContent).toBe("2");
+  });
 });

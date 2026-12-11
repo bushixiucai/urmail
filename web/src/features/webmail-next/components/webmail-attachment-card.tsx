@@ -77,20 +77,20 @@ export function WebmailAttachmentCard({
     <>
       <div
         data-testid={`attachment-card-${attachment.part_id}`}
-        className="flex items-center justify-between p-2 bg-[var(--um-surface)] border border-[var(--um-border)] rounded-lg shadow-sm hover:border-[var(--um-ink-disabled)] transition-all group"
+        className="inline-flex max-w-full items-center justify-between gap-3 rounded-[10px] border border-[var(--um-border)] bg-[var(--um-ground)] py-1.5 pl-2.5 pr-1.5 text-[12.5px] text-[var(--um-ink-secondary)] hover:border-[var(--um-border-strong)] transition-colors group"
       >
-        <div className="flex items-center gap-2 min-w-0 pr-2">
-          <div className="w-8 h-8 rounded bg-[var(--um-surface-muted)] flex items-center justify-center shrink-0 text-[var(--um-ink-secondary)]">
+        <div className="flex items-center gap-2.5 min-w-0 pr-1">
+          <div className="w-7 h-7 rounded-md bg-[var(--um-surface-muted)] flex items-center justify-center shrink-0 text-[var(--um-ink-secondary)]">
             <Icon className="w-4 h-4" />
           </div>
           <div className="min-w-0">
             <div
-              className="text-xs font-medium text-[var(--um-ink)] truncate"
+              className="text-[12.5px] font-medium text-[var(--um-ink)] truncate max-w-[220px]"
               title={attachment.filename}
             >
               {attachment.filename}
             </div>
-            <div className="text-xs text-[var(--um-ink-secondary)] tabular-nums">
+            <div className="text-[11px] text-[var(--um-ink-muted)] tabular-nums">
               {formatSize(attachment.size)}
             </div>
           </div>

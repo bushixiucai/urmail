@@ -40,7 +40,7 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
             key={key}
             src={safeSrc}
             alt={match[2]}
-            className="my-2 max-h-72 rounded-md border border-border object-contain"
+            className="my-4 max-h-80 rounded-lg border border-[var(--um-border)] object-contain"
           />,
         );
       } else {
@@ -55,7 +55,7 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
             href={safeHref}
             target="_blank"
             rel="noopener noreferrer"
-            className="underline text-primary hover:opacity-80"
+            className="text-[var(--um-ink)] underline decoration-[var(--um-border-strong)] underline-offset-4 transition-colors hover:decoration-[var(--um-ink)]"
           >
             {match[4]}
           </a>,
@@ -67,14 +67,14 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
       nodes.push(
         <code
           key={key}
-          className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground"
+          className="rounded-md bg-[var(--um-surface-muted)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--um-ink)]"
         >
           {match[6]}
         </code>,
       );
     } else if (match[7] !== undefined) {
       nodes.push(
-        <strong key={key} className="font-semibold text-foreground">
+        <strong key={key} className="font-semibold text-[var(--um-ink)]">
           {match[7]}
         </strong>,
       );
@@ -96,6 +96,24 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
   return nodes;
 }
 
+function splitTableRow(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((cell) => cell.trim());
+}
+
+function isTableSeparator(line: string): boolean {
+  const trimmed = line.trim();
+  return (
+    trimmed.includes("-") &&
+    trimmed.includes("|") &&
+    /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/.test(trimmed)
+  );
+}
+
 export interface MarkdownPreviewProps {
   content: string;
   emptyText?: string;
@@ -104,7 +122,9 @@ export interface MarkdownPreviewProps {
 export function MarkdownPreview({ content, emptyText }: MarkdownPreviewProps) {
   if (!content.trim()) {
     return (
-      <p className="text-xs italic text-muted-foreground">{emptyText ?? ""}</p>
+      <p className="text-[13px] italic text-[var(--um-ink-muted)]">
+        {emptyText ?? ""}
+      </p>
     );
   }
 
@@ -127,7 +147,7 @@ export function MarkdownPreview({ content, emptyText }: MarkdownPreviewProps) {
       blocks.push(
         <pre
           key={`code-${blocks.length}`}
-          className="my-2 overflow-x-auto rounded-md border border-border bg-muted p-3 font-mono text-xs text-foreground"
+          className="my-4 overflow-x-auto rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-muted)] px-4 py-3.5 font-mono text-[13px] leading-[1.7] text-[var(--um-ink)]"
         >
           <code>{codeLines.join("\n")}</code>
         </pre>,
@@ -144,7 +164,10 @@ export function MarkdownPreview({ content, emptyText }: MarkdownPreviewProps) {
     // Horizontal rule
     if (/^---+$/.test(line.trim())) {
       blocks.push(
-        <hr key={`hr-${blocks.length}`} className="my-3 border-border" />,
+        <hr
+          key={`hr-${blocks.length}`}
+          className="my-7 border-0 border-t border-[var(--um-border-strong)]"
+        />,
       );
       i += 1;
       continue;
@@ -161,7 +184,7 @@ export function MarkdownPreview({ content, emptyText }: MarkdownPreviewProps) {
           blocks.push(
             <h1
               key={key}
-              className="mt-3 mb-1.5 text-lg font-bold text-foreground"
+              className="mb-3 mt-8 text-[22px] font-semibold leading-[1.3] tracking-[-0.02em] text-[var(--um-ink)] first:mt-0"
             >
               {renderInline(text, key)}
             </h1>,
@@ -170,7 +193,7 @@ export function MarkdownPreview({ content, emptyText }: MarkdownPreviewProps) {
           blocks.push(
             <h2
               key={key}
-              className="mt-2.5 mb-1 text-base font-semibold text-foreground"
+              className="mb-2.5 mt-7 text-[18px] font-semibold leading-[1.35] tracking-[-0.015em] text-[var(--um-ink)] first:mt-0"
             >
               {renderInline(text, key)}
             </h2>,
@@ -179,7 +202,7 @@ export function MarkdownPreview({ content, emptyText }: MarkdownPreviewProps) {
           blocks.push(
             <h3
               key={key}
-              className="mt-2 mb-1 text-sm font-semibold text-foreground"
+              className="mb-2 mt-6 text-[15px] font-semibold leading-[1.5] tracking-[-0.01em] text-[var(--um-ink)] first:mt-0"
             >
               {renderInline(text, key)}
             </h3>,
@@ -201,10 +224,62 @@ export function MarkdownPreview({ content, emptyText }: MarkdownPreviewProps) {
       blocks.push(
         <blockquote
           key={key}
-          className="my-2 border-l-2 border-border pl-3 text-sm italic text-muted-foreground"
+          className="my-4 border-l-2 border-[var(--um-border-strong)] pl-4 text-[15px] leading-[1.78] text-[var(--um-ink-secondary)]"
         >
           {renderInline(quoteLines.join(" "), key)}
         </blockquote>,
+      );
+      continue;
+    }
+
+    // Table (pipe syntax: header row + separator row)
+    if (
+      line.includes("|") &&
+      i + 1 < lines.length &&
+      isTableSeparator(lines[i + 1])
+    ) {
+      const header = splitTableRow(line);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
+        rows.push(splitTableRow(lines[i]));
+        i += 1;
+      }
+      const key = `tbl-${blocks.length}`;
+      blocks.push(
+        <div key={key} className="my-4 overflow-x-auto">
+          <table className="w-full border-collapse text-[14px] leading-[1.6]">
+            <thead>
+              <tr className="border-b border-[var(--um-border-strong)]">
+                {header.map((cell, ci) => (
+                  <th
+                    key={`${key}-h-${ci}`}
+                    className="px-3 py-2 text-left font-semibold text-[var(--um-ink)]"
+                  >
+                    {renderInline(cell, `${key}-h-${ci}`)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, ri) => (
+                <tr
+                  key={`${key}-r-${ri}`}
+                  className="border-b border-[var(--um-border)] last:border-b-0"
+                >
+                  {row.map((cell, ci) => (
+                    <td
+                      key={`${key}-r-${ri}-${ci}`}
+                      className="px-3 py-2 align-top text-[var(--um-ink)]"
+                    >
+                      {renderInline(cell, `${key}-r-${ri}-${ci}`)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
       );
       continue;
     }
@@ -220,7 +295,7 @@ export function MarkdownPreview({ content, emptyText }: MarkdownPreviewProps) {
       blocks.push(
         <ul
           key={key}
-          className="my-2 list-disc space-y-1 pl-5 text-sm leading-relaxed"
+          className="my-3 list-disc space-y-1.5 pl-6 text-[15px] leading-[1.78] text-[var(--um-ink)] marker:text-[var(--um-ink-muted)]"
         >
           {items.map((item, idx) => (
             <li key={`${key}-${idx}`}>{renderInline(item, `${key}-${idx}`)}</li>
@@ -241,7 +316,7 @@ export function MarkdownPreview({ content, emptyText }: MarkdownPreviewProps) {
       blocks.push(
         <ol
           key={key}
-          className="my-2 list-decimal space-y-1 pl-5 text-sm leading-relaxed"
+          className="my-3 list-decimal space-y-1.5 pl-6 text-[15px] leading-[1.78] text-[var(--um-ink)] marker:text-[var(--um-ink-muted)]"
         >
           {items.map((item, idx) => (
             <li key={`${key}-${idx}`}>{renderInline(item, `${key}-${idx}`)}</li>
@@ -263,14 +338,17 @@ export function MarkdownPreview({ content, emptyText }: MarkdownPreviewProps) {
     );
     const key = `p-${blocks.length}`;
     blocks.push(
-      <p key={key} className="my-1.5 text-sm leading-relaxed text-foreground">
+      <p
+        key={key}
+        className="my-3 text-[15px] leading-[1.78] text-[var(--um-ink)]"
+      >
         {renderInline(paraLines.join(" "), key)}
       </p>,
     );
   }
 
   return (
-    <div data-testid="markdown-preview" className="space-y-1">
+    <div data-testid="markdown-preview" className="break-words">
       {blocks}
     </div>
   );

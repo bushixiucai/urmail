@@ -8,7 +8,6 @@ import {
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ShieldCheck } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -23,8 +22,10 @@ import {
   getMailboxAddress,
   mailboxRequest,
 } from "@/features/webmail/mailbox-api";
+import { vellumTag } from "@/features/workspace/components/vellum";
 import { ApiRequestError, clearApiEtagCache } from "@/lib/api/client";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
+import { cn } from "@/lib/utils";
 
 export interface PluginConsentRequest {
   pluginId: string;
@@ -164,19 +165,25 @@ export function PluginConsentDialog({
         }
       }}
     >
-      <DialogContent data-testid="plugin-consent-dialog">
+      <DialogContent
+        data-testid="plugin-consent-dialog"
+        className="gap-4 rounded-xl border-[var(--um-border)] bg-[var(--um-surface)] p-6 shadow-[var(--um-shadow-card)] sm:rounded-xl"
+      >
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <ShieldCheck className="h-5 w-5 text-primary" />
+          <DialogTitle className="flex items-center gap-2 text-base font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
+            <ShieldCheck
+              className="h-5 w-5 text-[var(--um-ink-secondary)]"
+              aria-hidden="true"
+            />
             {t("workspace.apps.consent_title", { name: displayName })}
           </DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="text-[13px] text-[var(--um-ink-secondary)]">
             {t("workspace.apps.consent_desc", { name: displayName })}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-2 py-2">
-          <p className="text-xs font-medium text-muted-foreground">
+        <div className="space-y-2 border-t border-[var(--um-border)] pt-4">
+          <p className="text-xs text-[var(--um-ink-muted)]">
             {t("workspace.apps.consent_scopes_label")}
           </p>
           {scopes.length > 0 ? (
@@ -187,23 +194,24 @@ export function PluginConsentDialog({
                   ? String(t(i18nKey, { defaultValue: scope }))
                   : scope;
                 return (
-                  <Badge key={scope} variant="secondary">
+                  <span key={scope} className={cn(vellumTag, "text-xs")}>
                     {label}
-                  </Badge>
+                  </span>
                 );
               })}
             </div>
           ) : (
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-[var(--um-ink-muted)]">
               {t("workspace.apps.consent_no_scopes")}
             </p>
           )}
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="gap-2 sm:gap-0">
           <Button
             type="button"
             variant="outline"
+            className="h-[34px] rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3 text-[13px] font-medium text-[var(--um-ink)] hover:bg-[var(--um-surface-subtle)]"
             onClick={onClose}
             disabled={grantMutation.isPending}
           >
@@ -211,6 +219,7 @@ export function PluginConsentDialog({
           </Button>
           <Button
             type="button"
+            className="h-[34px] rounded-lg px-3 text-[13px] font-medium"
             onClick={() => request && grantMutation.mutate(request)}
             disabled={!request || grantMutation.isPending}
             data-testid="plugin-consent-confirm-btn"

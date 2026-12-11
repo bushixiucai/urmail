@@ -201,11 +201,13 @@ export function MailboxMessageTools({
           if (!open) setHeaders(null);
         }}
       >
-        <DialogContent className="max-w-3xl max-h-[85dvh] overflow-auto">
+        <DialogContent className="max-w-3xl max-h-[85dvh] overflow-auto rounded-xl border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)] shadow-[var(--elev-dock)]">
           <DialogHeader>
             <DialogTitle>{t("page.webmail.view_headers")}</DialogTitle>
           </DialogHeader>
-          <pre className="whitespace-pre-wrap break-all text-xs">{headers}</pre>
+          <pre className="whitespace-pre-wrap break-all rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)] p-3 font-mono text-xs text-[var(--um-ink-secondary)]">
+            {headers}
+          </pre>
         </DialogContent>
       </Dialog>
     </div>

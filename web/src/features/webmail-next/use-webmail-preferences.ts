@@ -146,7 +146,7 @@ export function useWebmailPreferences(options?: UseWebmailPreferencesOptions) {
   );
   const [listWidth, setListWidthState] = useState<number>(() => {
     const n = Number(readStorage(LIST_WIDTH_KEY));
-    return Number.isFinite(n) && n >= 280 && n <= 560 ? n : 360;
+    return Number.isFinite(n) && n >= 280 && n <= 560 ? n : 336;
   });
   const [readMarkDelay, setReadMarkDelayState] = useState<ReadMarkDelay>(() => {
     const stored = readStorage(READ_MARK_DELAY_KEY);

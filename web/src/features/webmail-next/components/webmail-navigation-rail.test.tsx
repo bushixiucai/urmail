@@ -150,7 +150,7 @@ describe("webmail navigation rail (P1-2 / P1-7)", () => {
     const target = screen.getByTestId("nav-folder-archive");
     fireEvent.dragOver(target, makeDragEvent([3, 4, 5]) as never);
     expect(target.style.getPropertyValue("background-color")).toContain(
-      "var(--um-row-active)",
+      "var(--um-nav-active)",
     );
     fireEvent.drop(target, makeDragEvent([3, 4, 5]) as never);
     await waitFor(() =>

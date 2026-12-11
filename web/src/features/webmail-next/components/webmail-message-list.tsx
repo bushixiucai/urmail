@@ -579,7 +579,7 @@ export function WebmailMessageList({
     !!snapshot || (keys.length > 0 && selectedRows.length === keys.length);
   const parentRef = useRef<HTMLDivElement>(null);
   const rowHeight =
-    density === "comfortable" ? 52 : density === "list_only" ? 32 : 40;
+    density === "comfortable" ? 80 : density === "list_only" ? 34 : 58;
   // B2-2 防闪：in-flight >300ms 才渲染骨架（<300ms 直接空→内容）。
   const showInitialSkeleton = useDelayedFlag(isInitialLoading, 300);
   // B2-2 场景三「全部已处理」：列表非空、全部已读、非搜索视图时在列表末尾提示。
@@ -1061,7 +1061,7 @@ export function WebmailMessageList({
   return (
     <div
       data-testid="webmail-message-list"
-      className="h-full flex flex-col bg-[var(--um-surface)] overflow-hidden select-none"
+      className="h-full flex flex-col bg-[var(--um-ground)] overflow-hidden select-none"
     >
       {catchupFailed && !nextPageFailed && items.length > 0 && (
         <div
@@ -1375,7 +1375,7 @@ export function WebmailMessageList({
           </div>
         </div>
       ) : (
-        <div className="@container/list-header min-h-10 px-3 py-1 gap-x-2 gap-y-1 border-b border-[var(--um-border)] bg-[var(--um-ground)]/70 flex flex-wrap items-center justify-between text-xs text-[var(--um-ink-secondary)] shrink-0">
+        <div className="@container/list-header min-h-[52px] px-4 py-3 gap-x-2 gap-y-1 border-b border-[var(--um-border)] bg-[var(--um-ground)] flex flex-wrap items-center justify-between text-xs text-[var(--um-ink-secondary)] shrink-0">
           <div className="flex flex-auto basis-max max-w-full flex-wrap items-center gap-x-2 gap-y-1">
             <Button
               data-testid="select-all-button"
@@ -1383,7 +1383,7 @@ export function WebmailMessageList({
               variant="ghost"
               size="icon"
               onClick={handleToggleSelectAll}
-              className="h-7 w-7 p-1.5 rounded hover:bg-[var(--um-border)] hover:text-[var(--um-ink)] transition-colors"
+              className="h-7 w-7 p-1.5 rounded-lg hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors"
               aria-label={
                 isAllSelected
                   ? t("webmail_next.deselect_all")
@@ -1391,14 +1391,14 @@ export function WebmailMessageList({
               }
             >
               {isAllSelected ? (
-                <CheckSquare className="w-3.5 h-3.5 text-[var(--um-cta)]" />
+                <CheckSquare className="w-3.5 h-3.5 text-[var(--um-ink)]" />
               ) : (
                 <Square className="w-3.5 h-3.5" />
               )}
             </Button>
             <span
               data-testid="folder-name-header"
-              className="max-w-full font-semibold text-[var(--um-ink)] [overflow-wrap:anywhere]"
+              className="max-w-full text-base font-semibold tracking-[-0.02em] text-[var(--um-ink)] [overflow-wrap:anywhere]"
             >
               {decodeFolderName(folderName)}
             </span>
@@ -1423,7 +1423,7 @@ export function WebmailMessageList({
                 size="icon"
                 data-testid="list-filter-button"
                 onClick={onOpenFilters}
-                className="h-6 w-6 rounded p-1 hover:bg-[var(--um-border)]"
+                className="h-7 w-7 rounded-lg p-1.5 hover:bg-[var(--um-row-hover)]"
                 aria-label={t("webmail_next.advanced_filter")}
                 title={t("webmail_next.advanced_filter")}
               >
@@ -1442,7 +1442,7 @@ export function WebmailMessageList({
                   direction as "asc" | "desc",
                 );
               }}
-              className="w-auto shrink-0 rounded bg-transparent py-1 text-xs whitespace-nowrap hover:bg-[var(--um-border)]"
+              className="w-auto shrink-0 rounded-full bg-[var(--um-surface)] px-2.5 py-1 text-xs whitespace-nowrap shadow-[0_1px_2px_rgba(28,25,23,0.06)] hover:bg-[var(--um-surface-muted)]"
             >
               {sortFields.map((field) =>
                 (["desc", "asc"] as const).map((direction) => (
@@ -1463,7 +1463,7 @@ export function WebmailMessageList({
                 size="icon"
                 onClick={onRefresh}
                 disabled={isRefreshing}
-                className={`h-7 w-7 touch-target p-1.5 rounded hover:bg-[var(--um-border)] hover:text-[var(--um-ink)] ${
+                className={`h-7 w-7 touch-target p-1.5 rounded-lg hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] ${
                   isRefreshing ? "animate-spin" : ""
                 }`}
                 aria-label={t("webmail_next.refresh")}
@@ -1576,6 +1576,7 @@ export function WebmailMessageList({
                     height: rowHeight,
                     transform: `translateY(${virtualRow.start}px)`,
                   }}
+                  className="box-border px-2 py-px"
                 >
                   {renderMessageRow(item)}
                 </div>
@@ -1592,10 +1593,7 @@ export function WebmailMessageList({
           </div>
         )}
         {allCaughtUp && (
-          <div
-            data-testid="list-all-caught-up"
-            className="py-8 border-t border-[var(--um-border)]"
-          >
+          <div data-testid="list-all-caught-up" className="py-8">
             <WebmailEmptyState
               icon={CheckCircle2}
               title={t("webmail_next.empty_all_done_title")}

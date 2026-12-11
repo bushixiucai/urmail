@@ -413,11 +413,11 @@ export function WebmailInlineReply({
           void handleSend();
         }
       }}
-      className="mt-4 rounded-xl border border-[var(--um-border-strong)] bg-[var(--um-surface)] shadow-sm overflow-hidden"
+      className="mt-4 rounded-[10px] border border-[var(--um-border-strong)] bg-[var(--um-surface)] overflow-hidden"
     >
       <div
         inert={submissionLocked || undefined}
-        className="px-4 py-2 border-b border-[var(--um-border)] flex items-center justify-between gap-2 bg-[var(--um-surface-muted)]"
+        className="px-4 py-2 border-b border-[var(--um-border)] flex items-center justify-between gap-2 bg-[var(--um-ground)]"
       >
         <div className="flex items-center gap-2 min-w-0">
           {identities.length > 0 && (
@@ -487,7 +487,7 @@ export function WebmailInlineReply({
       >
         <div className="relative">
           <WebmailRecipientChips
-            label="To"
+            label={t("page.webmail.compose_to")}
             recipients={to}
             onChange={setTo}
             testId="inline-reply-to-input"
@@ -519,7 +519,7 @@ export function WebmailInlineReply({
         </div>
         {showCc && (
           <WebmailRecipientChips
-            label="Cc"
+            label={t("page.webmail.compose_cc")}
             recipients={cc}
             onChange={setCc}
             testId="inline-reply-cc-input"
@@ -527,7 +527,7 @@ export function WebmailInlineReply({
         )}
         {showBcc && (
           <WebmailRecipientChips
-            label="Bcc"
+            label={t("page.webmail.compose_bcc")}
             recipients={bcc}
             onChange={setBcc}
             testId="inline-reply-bcc-input"
@@ -606,7 +606,7 @@ export function WebmailInlineReply({
               data-testid="inline-reply-send-button"
               disabled={sending || to.length === 0}
               onClick={() => void handleSend()}
-              className="h-auto flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] text-xs font-semibold disabled:opacity-50"
+              className="h-auto flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--um-cta)] hover:bg-[var(--um-cta-hover)] text-[var(--um-cta-foreground)] text-xs font-semibold disabled:opacity-50"
             >
               <Send className="w-3.5 h-3.5" />
               <span>

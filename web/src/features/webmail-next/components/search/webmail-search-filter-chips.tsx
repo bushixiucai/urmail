@@ -31,7 +31,7 @@ export function WebmailSearchFilterChips({
     chips.push({
       key: "from",
       label: t("search.chip_from", { value: params.from }),
-      icon: <User className="w-3 h-3 text-[var(--um-ink-secondary)]" />,
+      icon: <User className="w-3 h-3 text-[var(--um-ink-muted)]" />,
     });
   }
 
@@ -39,7 +39,7 @@ export function WebmailSearchFilterChips({
     chips.push({
       key: "to",
       label: t("search.chip_to", { value: params.to }),
-      icon: <User className="w-3 h-3 text-[var(--um-ink-secondary)]" />,
+      icon: <User className="w-3 h-3 text-[var(--um-ink-muted)]" />,
     });
   }
 
@@ -47,7 +47,7 @@ export function WebmailSearchFilterChips({
     chips.push({
       key: "subject",
       label: t("search.chip_subject", { value: params.subject }),
-      icon: <FileText className="w-3 h-3 text-[var(--um-ink-secondary)]" />,
+      icon: <FileText className="w-3 h-3 text-[var(--um-ink-muted)]" />,
     });
   }
 
@@ -80,7 +80,7 @@ export function WebmailSearchFilterChips({
       label: params.filenameExt
         ? `${t("search.chip_attachment", "Attachment")}: *${params.filenameExt}`
         : t("search.chip_has_attachment", "Has attachment"),
-      icon: <Paperclip className="w-3 h-3 text-[var(--um-ink-secondary)]" />,
+      icon: <Paperclip className="w-3 h-3 text-[var(--um-ink-muted)]" />,
     });
   }
 
@@ -90,7 +90,7 @@ export function WebmailSearchFilterChips({
       label: t("search.chip_folder", {
         value: getFolderDisplayName(params.folder, folders, t),
       }),
-      icon: <Folder className="w-3 h-3 text-[var(--um-ink-secondary)]" />,
+      icon: <Folder className="w-3 h-3 text-[var(--um-ink-muted)]" />,
     });
   }
 
@@ -102,7 +102,7 @@ export function WebmailSearchFilterChips({
     chips.push({
       key: "dateRange",
       label: `${t("search.date")} ${dateLabel}`,
-      icon: <Calendar className="w-3 h-3 text-[var(--um-ink-secondary)]" />,
+      icon: <Calendar className="w-3 h-3 text-[var(--um-ink-muted)]" />,
     });
   }
 
@@ -111,9 +111,9 @@ export function WebmailSearchFilterChips({
   return (
     <div
       data-testid="search-filter-chips-bar"
-      className="px-4 py-2 bg-[var(--um-surface-muted)]/80 border-b border-[var(--um-border)] flex flex-wrap items-center gap-1.5 text-xs z-10 shrink-0 select-none"
+      className="px-4 py-2 bg-[var(--um-surface)] border-b border-[var(--um-border)] flex flex-wrap items-center gap-1.5 text-xs z-10 shrink-0 select-none"
     >
-      <span className="text-xs text-[var(--um-ink-secondary)] font-semibold mr-1">
+      <span className="text-xs text-[var(--um-ink-muted)] font-medium mr-1">
         {t("search.active_filters", "Filters:")}
       </span>
 
@@ -121,7 +121,7 @@ export function WebmailSearchFilterChips({
         <div
           key={chip.key}
           data-testid={`filter-chip-${chip.key}`}
-          className="flex items-center gap-1 px-2 py-0.5 bg-[var(--um-surface)] border border-[var(--um-border)] text-[var(--um-ink)] rounded-full outline outline-1 outline-[var(--brand-primary)] text-xs font-medium shadow-2xs"
+          className="flex items-center gap-1 pl-2.5 pr-1 py-0.5 bg-[var(--um-surface-muted)] text-[var(--um-ink)] rounded-full text-xs"
         >
           {chip.icon}
           <span className="truncate max-w-[200px]">{chip.label}</span>
@@ -131,7 +131,7 @@ export function WebmailSearchFilterChips({
             variant="ghost"
             size="icon"
             onClick={() => onRemoveParam(chip.key)}
-            className="h-4 w-4 p-0.5 rounded-full hover:bg-[var(--um-border-subtle)] text-[var(--um-ink-secondary)]"
+            className="h-4 w-4 p-0.5 rounded-full hover:bg-[var(--um-border)] text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]"
             aria-label={t("search.remove_chip", { value: chip.label })}
           >
             <X className="w-3 h-3" />
@@ -144,7 +144,7 @@ export function WebmailSearchFilterChips({
         type="button"
         variant="link"
         onClick={onClearAll}
-        className="h-auto p-0 text-xs text-[var(--um-ink-secondary)] hover:text-[var(--um-danger-strong)] underline ml-2 cursor-pointer"
+        className="h-auto p-0 text-xs text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] underline underline-offset-4 ml-2 cursor-pointer"
       >
         {t("search.clear_all", "Clear all")}
       </Button>

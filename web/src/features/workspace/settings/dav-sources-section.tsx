@@ -15,6 +15,11 @@ import {
   type DAVSource,
   type DAVSourceKind,
 } from "../dav-sources";
+import { vellumInput } from "../components/vellum";
+
+const inputCls = vellumInput + " h-9 w-full text-sm";
+const alertDanger =
+  "rounded-lg border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] px-3 py-2 text-xs text-[var(--um-danger-text)]";
 
 type ProviderSource = {
   plugin_id: string;
@@ -111,12 +116,20 @@ export function DAVSourcesSection() {
 
   return (
     <section className="space-y-5">
-      {sources.isPending && <p role="status">{t("workspace.dav.loading")}</p>}
-      {sources.isError && <p role="alert">{t("workspace.dav.load_error")}</p>}
+      {sources.isPending && (
+        <p role="status" className="text-xs text-[var(--um-ink-muted)]">
+          {t("workspace.dav.loading")}
+        </p>
+      )}
+      {sources.isError && (
+        <p role="alert" className={alertDanger}>
+          {t("workspace.dav.load_error")}
+        </p>
+      )}
       {!sources.isPending && !sources.isError && boundSources.length === 0 && (
         <div
           data-testid="dav-sources-empty"
-          className="rounded-xl border border-border bg-card p-5"
+          className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-5"
         >
           <EmptyState
             icon={<Link2 className="h-5 w-5" />}
@@ -125,87 +138,98 @@ export function DAVSourcesSection() {
           />
         </div>
       )}
-      {boundSources.map((source) => (
-        <div
-          key={source.id}
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-5"
-        >
-          <div>
-            <p className="font-medium">{source.name}</p>
-            <p className="text-sm text-muted-foreground">
-              {source.kind === "calendar"
-                ? t("workspace.dav.caldav")
-                : t("workspace.dav.carddav")}
-              {source.last_synced_at &&
-                " · " +
-                  new Intl.DateTimeFormat(i18n.language, {
-                    dateStyle: "medium",
-                    timeStyle: "short",
-                  }).format(new Date(source.last_synced_at))}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {revoking === source.id ? (
-              <>
-                <span className="text-sm">
-                  {t("workspace.dav.revoke_description")}
-                </span>
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={manage.isPending}
-                  onClick={() =>
-                    manage.mutate({ id: source.id, action: "revoke" })
-                  }
-                >
-                  {t("workspace.dav.revoke")}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setRevoking(null)}
-                >
-                  {t("workspace.dav.cancel")}
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={
-                    manage.isPending ||
-                    (safeMode && source.endpoint.startsWith("provider://"))
-                  }
-                  onClick={() =>
-                    manage.mutate({ id: source.id, action: "refresh" })
-                  }
-                >
-                  {t("workspace.dav.refresh")}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={manage.isPending}
-                  onClick={() => setRevoking(source.id)}
-                >
-                  {t("workspace.dav.revoke")}
-                </Button>
-              </>
-            )}
-          </div>
+      {boundSources.length > 0 && (
+        <div className="divide-y divide-[var(--um-border)] overflow-hidden rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]">
+          {boundSources.map((source) => (
+            <div
+              key={source.id}
+              className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"
+            >
+              <div>
+                <p className="text-[13px] font-semibold text-[var(--um-ink)]">
+                  {source.name}
+                </p>
+                <p className="mt-0.5 text-xs text-[var(--um-ink-muted)]">
+                  {source.kind === "calendar"
+                    ? t("workspace.dav.caldav")
+                    : t("workspace.dav.carddav")}
+                  {source.last_synced_at &&
+                    " · " +
+                      new Intl.DateTimeFormat(i18n.language, {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      }).format(new Date(source.last_synced_at))}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {revoking === source.id ? (
+                  <>
+                    <span className="text-xs text-[var(--um-ink-secondary)]">
+                      {t("workspace.dav.revoke_description")}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="rounded-lg border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill)] hover:text-[var(--um-danger-text)]"
+                      disabled={manage.isPending}
+                      onClick={() =>
+                        manage.mutate({ id: source.id, action: "revoke" })
+                      }
+                    >
+                      {t("workspace.dav.revoke")}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setRevoking(null)}
+                    >
+                      {t("workspace.dav.cancel")}
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={
+                        manage.isPending ||
+                        (safeMode && source.endpoint.startsWith("provider://"))
+                      }
+                      onClick={() =>
+                        manage.mutate({ id: source.id, action: "refresh" })
+                      }
+                    >
+                      {t("workspace.dav.refresh")}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={manage.isPending}
+                      onClick={() => setRevoking(source.id)}
+                    >
+                      {t("workspace.dav.revoke")}
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+          ))}
         </div>
-      ))}
-      {manage.isError && <p role="alert">{t("workspace.dav.manage_error")}</p>}
+      )}
+      {manage.isError && (
+        <p role="alert" className={alertDanger}>
+          {t("workspace.dav.manage_error")}
+        </p>
+      )}
       <form
         onSubmit={(event) => void bindSource(event)}
-        className="space-y-4 rounded-xl border border-border bg-card p-5"
+        className="space-y-4 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-5"
       >
         <div className="grid gap-4 sm:grid-cols-2">
-          <label className="grid gap-2 text-sm font-medium">
+          <label className="grid gap-2 text-[13px] font-medium text-[var(--um-ink)]">
             {t("workspace.dav.kind")}
             <select
-              className="h-9 rounded-lg border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className={inputCls}
               value={selectedProvider ? selection : kind}
               onChange={(event) => setSelection(event.target.value)}
             >
@@ -224,13 +248,27 @@ export function DAVSourcesSection() {
             </select>
           </label>
           <div className="grid gap-2">
-            <Label htmlFor="dav-source-name">{t("workspace.dav.name")}</Label>
-            <Input name="name" id="dav-source-name" required maxLength={200} />
+            <Label
+              htmlFor="dav-source-name"
+              className="text-[13px] font-medium text-[var(--um-ink)]"
+            >
+              {t("workspace.dav.name")}
+            </Label>
+            <Input
+              name="name"
+              id="dav-source-name"
+              required
+              maxLength={200}
+              className={inputCls}
+            />
           </div>
           {!selectedProvider && (
             <>
               <div className="grid gap-2 sm:col-span-2">
-                <Label htmlFor="dav-source-endpoint">
+                <Label
+                  htmlFor="dav-source-endpoint"
+                  className="text-[13px] font-medium text-[var(--um-ink)]"
+                >
                   {t("workspace.dav.endpoint")}
                 </Label>
                 <Input
@@ -239,10 +277,14 @@ export function DAVSourcesSection() {
                   type="url"
                   required
                   maxLength={2048}
+                  className={inputCls}
                 />
               </div>
               <div className="grid gap-2">
-                <Label htmlFor="dav-source-username">
+                <Label
+                  htmlFor="dav-source-username"
+                  className="text-[13px] font-medium text-[var(--um-ink)]"
+                >
                   {t("workspace.dav.username")}
                 </Label>
                 <Input
@@ -250,10 +292,14 @@ export function DAVSourcesSection() {
                   id="dav-source-username"
                   autoComplete="off"
                   maxLength={512}
+                  className={inputCls}
                 />
               </div>
               <div className="grid gap-2">
-                <Label htmlFor="dav-source-password">
+                <Label
+                  htmlFor="dav-source-password"
+                  className="text-[13px] font-medium text-[var(--um-ink)]"
+                >
                   {t("workspace.dav.password")}
                 </Label>
                 <Input
@@ -262,15 +308,22 @@ export function DAVSourcesSection() {
                   type="password"
                   autoComplete="new-password"
                   maxLength={4096}
+                  className={inputCls}
                 />
               </div>
             </>
           )}
         </div>
         {bindStatus === "error" && (
-          <p role="alert">{t("workspace.dav.bind_error")}</p>
+          <p role="alert" className={alertDanger}>
+            {t("workspace.dav.bind_error")}
+          </p>
         )}
-        <Button type="submit" disabled={bindStatus === "pending"}>
+        <Button
+          type="submit"
+          disabled={bindStatus === "pending"}
+          className="h-9 rounded-lg px-4 text-[13px] font-semibold"
+        >
           {t("workspace.dav.bind")}
         </Button>
       </form>

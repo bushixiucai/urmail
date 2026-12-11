@@ -484,11 +484,9 @@ export const WebmailRecipientChips = forwardRef<
   return (
     <div
       ref={containerRef}
-      className="relative flex flex-wrap items-center gap-1.5 py-1 text-xs border-b border-[var(--um-row-hover)]"
+      className="relative flex flex-wrap items-center gap-1.5 py-1.5 text-[13px] border-b border-[var(--um-border)]"
     >
-      <span className="w-12 text-[var(--um-ink-secondary)] shrink-0 font-medium">
-        {label}:
-      </span>
+      <span className="w-12 text-[var(--um-ink-muted)] shrink-0">{label}:</span>
       <div className="flex-1 flex flex-wrap items-center gap-1 relative">
         {recipients.map((email) => {
           const valid = isValidRecipientEmail(email);
@@ -500,9 +498,9 @@ export const WebmailRecipientChips = forwardRef<
               title={
                 !valid ? t("webmail_next.invalid_email_format") : undefined
               }
-              className={`flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full text-xs font-medium border ${
+              className={`flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full text-xs border ${
                 valid
-                  ? "bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] border-[var(--um-border)]"
+                  ? "bg-[var(--um-surface-muted)] text-[var(--um-ink)] border-transparent"
                   : "bg-[var(--um-danger-fill-soft)] text-[var(--um-danger-text)] border-[var(--um-danger-border)]"
               }`}
             >
@@ -513,7 +511,7 @@ export const WebmailRecipientChips = forwardRef<
                 onClick={() => handleRemove(email)}
                 className={`p-0.5 rounded-full ${
                   valid
-                    ? "hover:bg-[var(--um-border-subtle)] text-[var(--um-ink-secondary)]"
+                    ? "hover:bg-[var(--um-border)] text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]"
                     : "hover:bg-[var(--um-danger-border)]/20 text-[var(--um-danger-text)]"
                 }`}
               >
@@ -541,14 +539,14 @@ export const WebmailRecipientChips = forwardRef<
               ? (placeholder ?? t("compose.recipient_placeholder"))
               : ""
           }
-          className="flex-1 min-w-[120px] bg-transparent outline-none text-xs text-[var(--um-ink)] py-0.5"
+          className="flex-1 min-w-[120px] bg-transparent outline-none text-[13px] text-[var(--um-ink)] placeholder:text-[var(--um-ink-muted)] py-0.5"
         />
 
         {/* Autocomplete Dropdown Card */}
         {isDropdownOpen && suggestions.length > 0 && (
           <div
             data-testid="corporate-autocomplete-dropdown"
-            className="absolute left-0 top-full mt-1 w-80 max-h-64 overflow-y-auto bg-[var(--um-surface)] border border-[var(--um-border)] rounded-lg shadow-xl z-50 py-1"
+            className="absolute left-0 top-full mt-1 w-80 max-h-64 overflow-y-auto bg-[var(--um-surface)] border border-[var(--um-border)] rounded-xl shadow-[var(--elev-dock)] z-50 p-1"
           >
             {suggestions.map((item, idx) => {
               const isSelected = idx === selectedIndex;
@@ -561,10 +559,10 @@ export const WebmailRecipientChips = forwardRef<
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => void selectSuggestion(item)}
                     onMouseEnter={() => setSelectedIndex(idx)}
-                    className={`px-3 py-2 cursor-pointer flex items-center gap-2 transition-colors ${
+                    className={`px-2.5 py-2 rounded-lg cursor-pointer flex items-center gap-2 transition-colors ${
                       isSelected
-                        ? "bg-[var(--um-row-selected)] text-[var(--um-ink)]"
-                        : "hover:bg-[var(--um-ground)] text-[var(--um-ink)]"
+                        ? "bg-[var(--um-nav-active)] text-[var(--um-ink)]"
+                        : "hover:bg-[var(--um-row-hover)] text-[var(--um-ink)]"
                     }`}
                   >
                     <div className="w-7 h-7 rounded-full bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)] flex items-center justify-center shrink-0">
@@ -600,10 +598,10 @@ export const WebmailRecipientChips = forwardRef<
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => void selectSuggestion(item)}
                   onMouseEnter={() => setSelectedIndex(idx)}
-                  className={`px-3 py-2 cursor-pointer flex items-center gap-2 transition-colors ${
+                  className={`px-2.5 py-2 rounded-lg cursor-pointer flex items-center gap-2 transition-colors ${
                     isSelected
-                      ? "bg-[var(--um-row-selected)] text-[var(--um-ink)]"
-                      : "hover:bg-[var(--um-ground)] text-[var(--um-ink)]"
+                      ? "bg-[var(--um-nav-active)] text-[var(--um-ink)]"
+                      : "hover:bg-[var(--um-row-hover)] text-[var(--um-ink)]"
                   }`}
                 >
                   <div className="w-7 h-7 rounded-full bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)] font-bold text-xs flex items-center justify-center shrink-0">

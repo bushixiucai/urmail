@@ -54,10 +54,10 @@ function ProviderWidgetCard({
   });
   const data = query.isError ? undefined : query.data;
   return (
-    <section className="rounded-lg border border-border bg-card p-4">
+    <section className="h-full px-5 py-4 text-[var(--um-ink)]">
       <header className="flex items-center gap-2">
         {data?.icon && <PluginIcon name={data.icon} />}
-        <h3 className="flex-1 font-semibold">
+        <h3 className="flex-1 truncate text-xs font-medium text-[var(--um-ink-muted)]">
           {data?.title || widget.name || widget.id}
         </h3>
         <Button
@@ -73,15 +73,20 @@ function ProviderWidgetCard({
       {query.isPending && <p role="status">{t("common.loading")}</p>}
       {query.isError && <p role="alert">{t("error.PLUGIN_REQUEST_FAILED")}</p>}
       {data?.count !== undefined && (
-        <p className="text-2xl font-semibold">{data.count}</p>
+        <p className="mt-1.5 text-2xl font-semibold leading-tight tracking-[-0.02em] tabular-nums">
+          {data.count}
+        </p>
       )}
       {!!data?.items?.length && (
-        <ul className="divide-y">
+        <ul className="mt-2 divide-y divide-[var(--um-border)]">
           {data.items.map((item, i) => (
-            <li key={i} className="flex items-center gap-2 py-1.5 text-sm">
+            <li key={i} className="flex items-center gap-2 py-1.5 text-[13px]">
               {item.icon && <PluginIcon name={item.icon} />}
               {item.link ? (
-                <Link className="flex-1 underline" to={item.link}>
+                <Link
+                  className="flex-1 underline underline-offset-4"
+                  to={item.link}
+                >
                   {item.title}
                 </Link>
               ) : (

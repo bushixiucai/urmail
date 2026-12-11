@@ -1,7 +1,9 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { vellumEyebrow } from "./vellum";
 
 export interface WorkspacePageHeaderProps {
+  eyebrow?: React.ReactNode;
   title: React.ReactNode;
   subtitle?: React.ReactNode;
   actions?: React.ReactNode;
@@ -11,6 +13,7 @@ export interface WorkspacePageHeaderProps {
 }
 
 export function WorkspacePageHeader({
+  eyebrow,
   title,
   subtitle,
   actions,
@@ -23,16 +26,22 @@ export function WorkspacePageHeader({
       className={cn(
         "flex flex-wrap items-center justify-between gap-3",
         compact ? "px-4 py-3 md:px-6" : "px-4 py-4 md:px-6",
-        !borderless && "border-b border-border/60",
+        !borderless && "border-b border-[var(--um-border)]",
         className,
       )}
     >
       <div className="min-w-0 space-y-0.5">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground truncate">
+        {eyebrow && <p className={vellumEyebrow}>{eyebrow}</p>}
+        <h1
+          className={cn(
+            "truncate font-semibold tracking-[-0.025em] text-[var(--um-ink)]",
+            compact ? "text-xl leading-tight" : "text-[26px] leading-[1.2]",
+          )}
+        >
           {title}
         </h1>
         {subtitle && (
-          <p className="text-sm text-muted-foreground">{subtitle}</p>
+          <p className="text-sm text-[var(--um-ink-secondary)]">{subtitle}</p>
         )}
       </div>
       {actions && (

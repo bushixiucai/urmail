@@ -74,6 +74,7 @@ it("renders dual tabs and marks an unread item while keeping the validated targe
   expect(
     (await screen.findByText("comment")).closest("a")?.getAttribute("href"),
   ).toBe("/workspace/notes?note=7&space=1");
+  expect(screen.getByTestId("notification-unread-dot-41")).toBeTruthy();
   fireEvent.click(
     screen.getByRole("button", { name: "workspace.notifications.mark" }),
   );

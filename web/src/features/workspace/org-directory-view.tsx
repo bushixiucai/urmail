@@ -12,11 +12,16 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import {
+  vellumCard,
+  vellumInput,
+  vellumNavItem,
+  vellumNavItemActive,
+  vellumTag,
+} from "@/features/workspace/components/vellum";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
 import { mailboxRequest } from "@/features/webmail/mailbox-api";
 import { cn } from "@/lib/utils";
@@ -257,16 +262,36 @@ export function OrgDirectoryView({
     }
   };
 
+  const sectionLabel =
+    "mb-1.5 flex items-center gap-2 px-2.5 text-[11px] tracking-[0.04em] text-[var(--um-ink-muted)]";
+  const countText =
+    "ml-2 shrink-0 text-[11px] tabular-nums text-[var(--um-ink-muted)]";
+  const secondaryAction =
+    "h-8 flex-1 rounded-lg border-[var(--um-border-strong)] bg-[var(--um-surface)] px-3 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-surface-subtle)] sm:flex-none";
+  const searchBox = (
+    <div className="relative w-full sm:w-72">
+      <Search className="pointer-events-none absolute left-2.5 top-[9px] h-4 w-4 text-[var(--um-ink-muted)]" />
+      <Input
+        value={searchQuery}
+        onChange={(e) => setSearchQuery(e.target.value)}
+        placeholder={t("workspace.directory.search_placeholder", {
+          defaultValue: "搜索姓名、邮箱、职位或部门...",
+        })}
+        className={cn(vellumInput, "pl-8")}
+      />
+    </div>
+  );
+
   return (
     <div
       data-testid="workspace-org-directory"
-      className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background lg:flex-row"
+      className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--um-ground)] lg:flex-row"
     >
       {/* Left panel: Department Tree + Group Filter */}
-      <aside className="max-h-60 w-full shrink-0 border-b border-border bg-muted/20 p-4 overflow-y-auto lg:max-h-none lg:w-72 lg:border-b-0 lg:border-r">
+      <aside className="max-h-60 w-full shrink-0 overflow-y-auto border-b border-[var(--um-border)] bg-[var(--um-ground)] p-3 lg:max-h-none lg:w-64 lg:border-b-0 lg:border-r lg:p-4">
         <div className="space-y-5">
           <div>
-            <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+            <div className={sectionLabel}>
               <FolderTree className="h-3.5 w-3.5" />
               <span>
                 {t("workspace.directory.departments", {
@@ -280,10 +305,10 @@ export function OrgDirectoryView({
                 data-testid="directory-dept-all"
                 onClick={() => handleSelectDept(null)}
                 className={cn(
-                  "flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-sm transition-colors",
-                  selectedDeptId === null && selectedGroupId === null
-                    ? "bg-primary/10 font-medium text-primary"
-                    : "text-foreground hover:bg-muted",
+                  vellumNavItem,
+                  selectedDeptId === null &&
+                    selectedGroupId === null &&
+                    vellumNavItemActive,
                 )}
               >
                 <span>
@@ -293,7 +318,7 @@ export function OrgDirectoryView({
                 </span>
               </button>
               {treeLoading ? (
-                <p className="px-2.5 py-2 text-xs text-muted-foreground">
+                <p className="px-2.5 py-2 text-xs text-[var(--um-ink-muted)]">
                   {t("common.loading", { defaultValue: "加载中..." })}
                 </p>
               ) : (
@@ -305,20 +330,22 @@ export function OrgDirectoryView({
                     onClick={() => handleSelectDept(dept.id)}
                     style={{ paddingLeft: `${10 + dept.depth * 14}px` }}
                     className={cn(
-                      "flex w-full items-center justify-between rounded-md pr-2.5 py-1.5 text-sm transition-colors",
-                      selectedDeptId === dept.id
-                        ? "bg-primary/10 font-medium text-primary"
-                        : "text-foreground hover:bg-muted",
+                      vellumNavItem,
+                      "relative pl-0",
+                      selectedDeptId === dept.id && vellumNavItemActive,
                     )}
                   >
+                    {Array.from({ length: dept.depth }, (_, level) => (
+                      <span
+                        key={level}
+                        aria-hidden="true"
+                        className="absolute inset-y-0 w-px bg-[var(--um-border)]"
+                        style={{ left: `${14 + level * 14}px` }}
+                      />
+                    ))}
                     <span className="truncate">{dept.name}</span>
                     {typeof dept.member_count === "number" && (
-                      <Badge
-                        variant="secondary"
-                        className="ml-2 text-[10px] tabular-nums"
-                      >
-                        {dept.member_count}
-                      </Badge>
+                      <span className={countText}>{dept.member_count}</span>
                     )}
                   </button>
                 ))
@@ -327,18 +354,18 @@ export function OrgDirectoryView({
           </div>
 
           <div>
-            <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+            <div className={sectionLabel}>
               <Users className="h-3.5 w-3.5" />
               <span>
                 {t("workspace.directory.groups", { defaultValue: "协作群组" })}
               </span>
             </div>
             {groupsLoading ? (
-              <p className="px-2.5 py-2 text-xs text-muted-foreground">
+              <p className="px-2.5 py-2 text-xs text-[var(--um-ink-muted)]">
                 {t("common.loading", { defaultValue: "加载中..." })}
               </p>
             ) : groups.length === 0 ? (
-              <p className="px-2.5 py-1 text-xs text-muted-foreground">
+              <p className="px-2.5 py-1 text-xs text-[var(--um-ink-muted)]">
                 {t("workspace.directory.no_groups", {
                   defaultValue: "暂无群组",
                 })}
@@ -352,20 +379,13 @@ export function OrgDirectoryView({
                     data-testid={`directory-group-${group.id}`}
                     onClick={() => handleSelectGroup(group.id)}
                     className={cn(
-                      "flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-sm transition-colors",
-                      selectedGroupId === group.id
-                        ? "bg-primary/10 font-medium text-primary"
-                        : "text-foreground hover:bg-muted",
+                      vellumNavItem,
+                      selectedGroupId === group.id && vellumNavItemActive,
                     )}
                   >
                     <span className="truncate">{group.name}</span>
                     {typeof group.member_count === "number" && (
-                      <Badge
-                        variant="secondary"
-                        className="ml-2 text-[10px] tabular-nums"
-                      >
-                        {group.member_count}
-                      </Badge>
+                      <span className={countText}>{group.member_count}</span>
                     )}
                   </button>
                 ))}
@@ -375,21 +395,11 @@ export function OrgDirectoryView({
         </div>
       </aside>
 
-      {/* Right panel: Search + Colleague Cards */}
+      {/* Right panel: Search + member list */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {hideHeader ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-4 py-3 md:px-6 shrink-0">
-            <div className="relative w-full sm:w-72">
-              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t("workspace.directory.search_placeholder", {
-                  defaultValue: "搜索姓名、邮箱、职位或部门...",
-                })}
-                className="pl-8"
-              />
-            </div>
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--um-border)] px-4 py-3 md:px-6">
+            {searchBox}
           </div>
         ) : (
           <WorkspacePageHeader
@@ -399,32 +409,17 @@ export function OrgDirectoryView({
             subtitle={t("workspace.directory.subtitle", {
               defaultValue: "按部门或群组查找同事，快速发信或指派任务。",
             })}
-            actions={
-              <div className="relative w-full sm:w-72">
-                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                <Input
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={t("workspace.directory.search_placeholder", {
-                    defaultValue: "搜索姓名、邮箱、职位或部门...",
-                  })}
-                  className="pl-8"
-                />
-              </div>
-            }
+            actions={searchBox}
           />
         )}
 
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 overflow-y-auto p-4 md:p-6">
           {activeMemberId !== undefined && (
             <div
               data-testid="directory-member-filter-chip"
               className="mb-4 flex flex-wrap items-center gap-2"
             >
-              <Badge
-                variant="secondary"
-                className="gap-1.5 py-1 pl-2.5 pr-1.5 text-xs"
-              >
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--um-border)] bg-[var(--um-surface)] py-1 pl-2.5 pr-1.5 text-xs font-medium text-[var(--um-ink)]">
                 <span>
                   {focusedMember?.display_name ||
                     focusedMember?.email ||
@@ -437,17 +432,17 @@ export function OrgDirectoryView({
                   onClick={handleClearMemberFilter}
                   aria-label={t("action.clear")}
                   title={t("action.clear")}
-                  className="inline-flex h-4 w-4 items-center justify-center rounded-full hover:bg-muted-foreground/20 transition-colors"
+                  className="inline-flex h-4 w-4 items-center justify-center rounded-full text-[var(--um-ink-muted)] transition-colors hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
                 >
                   <X className="h-3 w-3" />
                 </button>
-              </Badge>
+              </span>
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
                 onClick={handleClearMemberFilter}
-                className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                className="h-7 rounded-lg px-2 text-xs text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
               >
                 {t("workspace.directory.all_members", {
                   defaultValue: "全部同事",
@@ -458,6 +453,7 @@ export function OrgDirectoryView({
           {membersError ? (
             <EmptyState
               icon={<Building2 className="h-6 w-6" />}
+              className={directoryEmptyState}
               title={t("workspace.directory.load_error", {
                 defaultValue: "无法加载通讯录",
               })}
@@ -466,12 +462,13 @@ export function OrgDirectoryView({
               }
             />
           ) : membersLoading ? (
-            <div className="py-12 text-center text-sm text-muted-foreground">
+            <div className="py-12 text-center text-sm text-[var(--um-ink-muted)]">
               {t("common.loading", { defaultValue: "加载中..." })}
             </div>
           ) : filteredMembers.length === 0 ? (
             <EmptyState
               icon={<Users className="h-6 w-6" />}
+              className={directoryEmptyState}
               title={t("workspace.directory.empty_title", {
                 defaultValue: "未找到匹配的同事",
               })}
@@ -480,86 +477,84 @@ export function OrgDirectoryView({
               })}
             />
           ) : (
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <ul className={cn(vellumCard, "overflow-hidden")}>
               {filteredMembers.map((member) => {
                 const email = (member.email || member.address || "").trim();
                 const displayName = member.display_name || email;
                 const composeHref = `/workspace/mail/compose?to=${encodeURIComponent(email)}`;
                 const taskHref = `/workspace/tasks?new=1&assignee=${encodeURIComponent(email)}`;
                 return (
-                  <Card
+                  <li
                     key={member.mailbox_id || email}
                     data-testid={`colleague-card-${member.mailbox_id}`}
-                    className="border-border"
+                    className="flex flex-col gap-3 border-b border-[var(--um-border)] px-4 py-3 transition-colors last:border-b-0 hover:bg-[var(--um-row-hover)] sm:flex-row sm:items-center"
                   >
-                    <CardContent className="p-4 space-y-3">
-                      <div className="flex items-start gap-3">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-semibold text-primary">
-                          {initialsFor(member.display_name, email)}
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--um-ink)] text-xs font-semibold text-[var(--um-ground)]">
+                        {initialsFor(member.display_name, email)}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13.5px] font-semibold text-[var(--um-ink)]">
+                          {displayName}
                         </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate font-medium text-sm text-foreground">
-                            {displayName}
-                          </div>
-                          <div className="truncate text-xs text-muted-foreground">
-                            {email}
-                          </div>
+                        <div className="truncate text-xs text-[var(--um-ink-muted)]">
+                          {email}
+                        </div>
+                        {(member.title || member.department_name) && (
                           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                             {member.title && (
-                              <Badge
-                                variant="secondary"
-                                className="text-[11px]"
-                              >
-                                {member.title}
-                              </Badge>
+                              <span className={vellumTag}>{member.title}</span>
                             )}
                             {member.department_name && (
-                              <Badge variant="outline" className="text-[11px]">
+                              <span className={vellumTag}>
                                 {member.department_name}
-                              </Badge>
+                              </span>
                             )}
                           </div>
-                        </div>
+                        )}
                       </div>
+                    </div>
 
-                      <div className="flex items-center gap-2 pt-1">
+                    <div className="flex items-center gap-2 sm:shrink-0">
+                      <Button
+                        asChild
+                        variant="outline"
+                        size="sm"
+                        className={secondaryAction}
+                      >
+                        <Link to={composeHref}>
+                          <Mail className="mr-1.5 h-3.5 w-3.5" />
+                          {t("workspace.directory.send_mail", {
+                            defaultValue: "发邮件",
+                          })}
+                        </Link>
+                      </Button>
+                      {builtinAccess.tasks && (
                         <Button
                           asChild
                           variant="outline"
                           size="sm"
-                          className="flex-1"
+                          className={secondaryAction}
                         >
-                          <Link to={composeHref}>
-                            <Mail className="h-3.5 w-3.5 mr-1.5" />
-                            {t("workspace.directory.send_mail", {
-                              defaultValue: "发邮件",
+                          <Link to={taskHref}>
+                            <CheckSquare className="mr-1.5 h-3.5 w-3.5" />
+                            {t("workspace.directory.assign_task", {
+                              defaultValue: "派任务",
                             })}
                           </Link>
                         </Button>
-                        {builtinAccess.tasks && (
-                          <Button
-                            asChild
-                            variant="outline"
-                            size="sm"
-                            className="flex-1"
-                          >
-                            <Link to={taskHref}>
-                              <CheckSquare className="h-3.5 w-3.5 mr-1.5" />
-                              {t("workspace.directory.assign_task", {
-                                defaultValue: "派任务",
-                              })}
-                            </Link>
-                          </Button>
-                        )}
-                      </div>
-                    </CardContent>
-                  </Card>
+                      )}
+                    </div>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           )}
         </div>
       </div>
     </div>
   );
 }
+
+const directoryEmptyState =
+  "rounded-xl border-solid border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]";

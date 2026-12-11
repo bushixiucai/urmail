@@ -2,6 +2,15 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
+## [2.5.0] - 2026-12-11
+
+### 视觉重做（工作台全量对齐 Vellum Editorial 暖纸墨韵）
+- **工作台全部子页按 mockup 01 重做视觉与结构**：外壳（侧栏 `--um-sidebar` 信笺底、导航当前项墨纸胶囊、底栏三态主题 + 语言胶囊 + 用户行）、首页（单容器四段 KPI、7:5 纸卡双栏）、邮件三栏（白纸卡选中行 + 3px 阅读条、印刷信笺阅读窗格）、日历、联系人、任务、笔记（markdown 预览新增管道表格）、应用、通知中心、组织目录、设置 12 子页、命令面板、写信浮窗与编辑器、各类弹窗。功能、路由、API、i18n 键与 `data-testid` 均未改变。
+- **主操作墨色化**：主按钮统一为墨色实心；品牌蓝仅保留于未读点、3px 阅读指示条与焦点环。内置主题皮肤激活时 `--primary` 同步指向 `--um-cta`，不再回落品牌蓝。
+- **内置默认主题**：默认风格变体 `warm-paper` 升级为「暖纸墨韵 Vellum Editorial」（id 不变，无需迁移）；暗色采用暖炭墨 `#161513 / #1D1B18`，侧栏更深一档 `#12110F`。
+- **新增令牌**（已登记 `sdk/ui-contract.json`）：`--um-sidebar`、`--um-nav-active`、`--um-shadow-card`；列表选中令牌 `--um-row-selected` / `--um-row-active` 由蓝底改为中性纸色。
+- **首页编辑模式**：拖拽排序与 1x1 / 2x1 尺寸切换默认隐藏，点击「编辑首页」后显示；已保存的布局偏好继续生效。首次访问且宽度不小于 1280 时侧栏默认展开。
+
 ## [2.4.0] - 2026-12-11
 
 ### 新增与视觉升级（Vellum Editorial 暖纸墨韵 + 应用自定义 Icon）

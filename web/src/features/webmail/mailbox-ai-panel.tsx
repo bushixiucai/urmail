@@ -222,11 +222,11 @@ export function MailboxAIPanel({ message, draft, locked, onAdopt }: Props) {
   const shown = result && !(task === "summary" && saved.length > 0);
   return (
     <details
-      className="mb-2 rounded-md border border-border px-3 py-1 text-sm"
+      className="mb-2 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-3.5 py-1 text-[13px] text-[var(--um-ink)]"
       open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary className="cursor-pointer py-1 font-medium">
+      <summary className="cursor-pointer py-1.5 text-[13px] font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
         {t("workspace.ai.title")}
       </summary>
       {open && (
@@ -236,7 +236,7 @@ export function MailboxAIPanel({ message, draft, locked, onAdopt }: Props) {
               <label className="block">
                 {t("workspace.ai.task")}{" "}
                 <select
-                  className="rounded border bg-background px-2 py-1"
+                  className="rounded-lg border border-[var(--um-border-strong)] bg-[var(--um-ground)] px-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
                   value={task}
                   disabled={busy}
                   onChange={(e) => {
@@ -382,7 +382,10 @@ export function MailboxAIPanel({ message, draft, locked, onAdopt }: Props) {
           {!onAdopt &&
             (task === "summary" || !choices.length) &&
             saved.map((s) => (
-              <div className="border-t pt-2" key={s.operation_id}>
+              <div
+                className="border-t border-[var(--um-border)] pt-2"
+                key={s.operation_id}
+              >
                 {s.is_default && (
                   <p className="font-medium">{t("workspace.ai.default")}</p>
                 )}

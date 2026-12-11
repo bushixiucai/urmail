@@ -102,9 +102,9 @@ export function ContactsSidebar({
   };
 
   const navItemClass = (active: boolean) =>
-    `w-full px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between gap-2 transition-colors text-left ${
+    `w-full px-2.5 py-1.5 rounded-lg text-[13px] flex items-center justify-between gap-2 transition-colors text-left ${
       active
-        ? "bg-[var(--um-row-selected)] font-semibold text-[var(--um-ink)]"
+        ? "bg-[var(--um-nav-active)] font-semibold text-[var(--um-ink)] hover:bg-[var(--um-nav-active)]"
         : "text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
     }`;
 
@@ -113,7 +113,7 @@ export function ContactsSidebar({
       data-testid="contacts-sidebar"
       className={`${
         mobileOpen
-          ? "fixed inset-y-0 left-0 z-50 flex shadow-xl"
+          ? "fixed inset-y-0 left-0 z-50 flex shadow-[var(--um-shadow-card)]"
           : "hidden lg:static lg:flex"
       } w-[220px] shrink-0 flex-col border-r border-[var(--um-border)] bg-[var(--um-ground)] overflow-y-auto`}
     >
@@ -156,7 +156,7 @@ export function ContactsSidebar({
             onNewContact();
             onCloseMobile?.();
           }}
-          className="w-full h-8 px-3 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold gap-1.5 shadow-xs"
+          className="w-full h-9 rounded-lg px-3 bg-primary hover:bg-primary/90 text-primary-foreground text-[13px] font-medium gap-1.5 shadow-none"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>{t("webmail_next.contacts_add")}</span>
@@ -231,7 +231,7 @@ export function ContactsSidebar({
           {duplicateCount > 0 && (
             <span
               data-testid="duplicates-count-badge"
-              className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold tabular-nums bg-[var(--um-ai-accent-soft)] text-[var(--um-ai-accent-strong)] border border-[var(--um-warning-border)]"
+              className="px-1.5 py-0.5 rounded-md text-[10px] font-medium tabular-nums bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]"
             >
               {duplicateCount}
             </span>
@@ -263,7 +263,7 @@ export function ContactsSidebar({
       {/* Groups */}
       <div className="px-2 py-2 border-t border-[var(--um-border)] space-y-1.5">
         <div className="px-1 flex items-center justify-between">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--um-ink-muted)]">
+          <span className="text-[11px] font-medium tracking-[0.04em] text-[var(--um-ink-muted)]">
             {t("webmail_next.contacts_groups")}
           </span>
           <Button
@@ -293,7 +293,7 @@ export function ContactsSidebar({
               onChange={(e) => setNewGroupName(e.target.value)}
               placeholder={t("people.group_name")}
               autoFocus
-              className="h-7 px-2 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)]"
+              className="h-7 px-2 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
             />
             <div className="flex items-center justify-end gap-1">
               <Button
@@ -313,7 +313,7 @@ export function ContactsSidebar({
                 size="sm"
                 data-testid="btn-submit-create-group"
                 disabled={busy || !newGroupName.trim()}
-                className="h-auto px-2 py-0.5 text-[11px] font-semibold bg-primary hover:bg-primary/90 text-primary-foreground"
+                className="h-auto rounded-md px-2 py-0.5 text-[11px] font-medium bg-primary hover:bg-primary/90 text-primary-foreground"
               >
                 {t("action.create")}
               </Button>
@@ -341,7 +341,7 @@ export function ContactsSidebar({
                     onChange={(e) => setRenameValue(e.target.value)}
                     aria-label={t("webmail_next.contacts_group_rename")}
                     autoFocus
-                    className="flex-1 min-w-0 h-7 px-2 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)]"
+                    className="flex-1 min-w-0 h-7 px-2 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)] rounded-lg shadow-none"
                   />
                   <Button
                     type="submit"
@@ -372,7 +372,7 @@ export function ContactsSidebar({
                 <div
                   key={group.id}
                   data-testid={`confirm-delete-group-${group.id}`}
-                  className="mx-1 p-2 rounded-md border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] text-[11px] space-y-1.5"
+                  className="mx-1 p-2 rounded-lg border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] text-[11px] space-y-1.5"
                 >
                   <div className="font-medium text-[var(--um-danger-text)] truncate">
                     {group.name}
@@ -409,9 +409,9 @@ export function ContactsSidebar({
             return (
               <div
                 key={group.id}
-                className={`group flex items-center gap-1 rounded-md pr-1 ${
+                className={`group flex items-center gap-1 rounded-lg pr-1 ${
                   isActive
-                    ? "bg-[var(--um-row-selected)]"
+                    ? "bg-[var(--um-nav-active)]"
                     : "hover:bg-[var(--um-row-hover)]"
                 }`}
               >
@@ -424,7 +424,7 @@ export function ContactsSidebar({
                     onSelectView("group", group.id);
                     onCloseMobile?.();
                   }}
-                  className={`h-auto flex-1 min-w-0 px-2.5 py-1.5 text-xs flex items-center justify-between gap-1 text-left hover:bg-transparent ${
+                  className={`h-auto flex-1 min-w-0 px-2.5 py-1.5 text-[13px] flex items-center justify-between gap-1 text-left hover:bg-transparent ${
                     isActive
                       ? "font-semibold text-[var(--um-ink)]"
                       : "font-normal text-[var(--um-ink-secondary)] group-hover:text-[var(--um-ink)]"
@@ -488,7 +488,7 @@ export function ContactsSidebar({
 
       {/* Import & Export */}
       <div className="mt-auto p-2 border-t border-[var(--um-border)] space-y-1">
-        <div className="px-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--um-ink-muted)]">
+        <div className="px-1 text-[11px] font-medium tracking-[0.04em] text-[var(--um-ink-muted)]">
           {t("webmail_next.contacts_import_export")}
         </div>
         <Button
@@ -532,7 +532,7 @@ export function ContactsSidebar({
         {/* CardDAV Sync URL Card */}
         <div
           data-testid="contacts-carddav-card"
-          className="mt-2 p-2 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] space-y-1.5"
+          className="mt-2 p-2.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] space-y-1.5"
         >
           <div className="flex items-center justify-between gap-1">
             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--um-ink)]">
@@ -558,7 +558,7 @@ export function ContactsSidebar({
               <Copy className="w-3 h-3" />
             </Button>
           </div>
-          <div className="text-[10px] font-mono text-[var(--um-ink-secondary)] truncate select-all">
+          <div className="text-[10px] font-mono text-[var(--um-ink-muted)] truncate select-all">
             {typeof window !== "undefined"
               ? `${window.location.origin}/api/v1/carddav/`
               : "/api/v1/carddav/"}

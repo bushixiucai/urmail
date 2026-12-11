@@ -117,6 +117,12 @@ import {
   writeStorageValue,
   type SidebarMode,
 } from "./workspace-storage";
+import { cn } from "@/lib/utils";
+import {
+  vellumCard,
+  vellumNavItem,
+  vellumNavItemActive,
+} from "./components/vellum";
 import { WorkspaceRuntimeProvider } from "./workspace-runtime";
 import { useWorkspaceTheme } from "./workspace-theme-context";
 import { NotificationBell } from "./notifications-page";
@@ -491,7 +497,13 @@ function WorkspaceShellDefault() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [managePinnedOpen, setManagePinnedOpen] = useState(false);
   const [sidebarMode, setSidebarMode] = useState<SidebarMode>(
-    () => readStoredSidebarMode() ?? "rail",
+    () =>
+      readStoredSidebarMode() ??
+      // Vellum Editorial: first visit shows the full stationery sidebar on
+      // wide screens; stored / server preferences still win.
+      (typeof window !== "undefined" && window.innerWidth >= 1280
+        ? "expanded"
+        : "rail"),
   );
   const [pinnedAppIds, setPinnedAppIds] = useState<string[] | null>(() =>
     readStoredPinnedApps(),
@@ -913,24 +925,24 @@ function WorkspaceShellDefault() {
             data-testid="workspace-app-rail"
             data-sidebar-mode={sidebarMode}
             className={[
-              "hidden md:flex shrink-0 border-r border-border bg-muted/30 flex-col justify-between py-3 overflow-y-auto overflow-x-hidden select-none z-40 transition-[width] duration-200 ease-out",
+              "hidden md:flex shrink-0 border-r border-[var(--um-border)] bg-[var(--um-sidebar)] flex-col justify-between pt-4 pb-3.5 overflow-y-auto overflow-x-hidden select-none z-40 transition-[width] duration-200 ease-out",
               isExpanded
-                ? "w-[220px] items-stretch px-2"
+                ? "w-[224px] items-stretch px-3"
                 : "w-[68px] items-center px-1",
             ].join(" ")}
           >
             <div
               className={[
-                "flex flex-col gap-1 w-full",
-                isExpanded ? "items-stretch" : "items-center",
+                "flex flex-col w-full",
+                isExpanded ? "items-stretch gap-0.5" : "items-center gap-1",
               ].join(" ")}
             >
-              <div className="mb-1.5 w-full">
+              <div className={isExpanded ? "mb-2.5 w-full" : "mb-1.5 w-full"}>
                 <SidebarBrandHeader
+                  variant="vellum"
                   to="/workspace"
                   brandName={brandName}
                   logoUrl={logoUrl}
-                  brandBadgeContent={brandName.charAt(0)}
                   collapsed={!isExpanded}
                   onToggleCollapse={handleToggleSidebarMode}
                   collapseLabel={t("workspace.nav.collapse_sidebar", {
@@ -944,7 +956,7 @@ function WorkspaceShellDefault() {
               </div>
 
               {isExpanded ? (
-                <div className="mb-1.5 flex items-center gap-1">
+                <div className="mb-3 flex items-center gap-1">
                   <button
                     type="button"
                     data-testid="workspace-command-trigger"
@@ -952,17 +964,17 @@ function WorkspaceShellDefault() {
                     aria-label={t("workspace.command.trigger_label", {
                       defaultValue: "Search workspace (⌘K)",
                     })}
-                    className="flex h-8 min-w-0 flex-1 items-center justify-between gap-2 rounded-md border border-border/70 bg-background/80 px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                    className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] px-2.5 py-[7px] text-xs text-[var(--um-ink-muted)] transition-colors hover:border-[var(--um-border-strong)] hover:text-[var(--um-ink-secondary)]"
                   >
-                    <span className="flex items-center gap-2 truncate">
-                      <Search className="h-3.5 w-3.5 shrink-0" />
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <Search className="h-[13px] w-[13px] shrink-0" />
                       <span className="truncate">
                         {t("workspace.command.open", {
                           defaultValue: "Quick search",
                         })}
                       </span>
                     </span>
-                    <kbd className="rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-mono">
+                    <kbd className="shrink-0 font-sans text-[11px] text-[var(--um-ink-muted)]">
                       ⌘K
                     </kbd>
                   </button>
@@ -987,10 +999,10 @@ function WorkspaceShellDefault() {
                         aria-label={t("workspace.command.trigger_label", {
                           defaultValue: "Search workspace (⌘K)",
                         })}
-                        className="mb-1 flex h-7 w-full items-center justify-center gap-1 rounded-md border border-border/70 bg-background/80 px-1 text-[10px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                        className="mb-1 flex h-7 w-full items-center justify-center gap-1 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] px-1 text-[10px] text-[var(--um-ink-muted)] transition-colors hover:border-[var(--um-border-strong)] hover:text-[var(--um-ink-secondary)]"
                       >
                         <Search className="h-3 w-3 shrink-0" />
-                        <span className="font-mono">⌘K</span>
+                        <span>⌘K</span>
                       </button>
                     </TooltipTrigger>
                     <TooltipContent side="right">
@@ -1011,14 +1023,6 @@ function WorkspaceShellDefault() {
                 </>
               )}
 
-              {isExpanded && (
-                <div className="px-2 pt-1 pb-0.5 text-[11px] font-medium text-muted-foreground">
-                  {t("workspace.nav.section_workspace", {
-                    defaultValue: "Workspace",
-                  })}
-                </div>
-              )}
-
               {visibleNavItems.map((item) => {
                 const Icon = item.icon;
                 const label = t(item.labelKey);
@@ -1035,20 +1039,24 @@ function WorkspaceShellDefault() {
                       data-testid={`workspace-nav-${item.id}`}
                       aria-label={label}
                       className={() =>
-                        [
-                          "flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors",
-                          isItemActive
-                            ? "bg-accent text-accent-foreground shadow-sm"
-                            : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                        ].join(" ")
+                        cn(
+                          vellumNavItem,
+                          "gap-[9px] py-[7px]",
+                          isItemActive && vellumNavItemActive,
+                        )
                       }
                     >
-                      <Icon className="h-4 w-4 shrink-0" />
-                      <span className="flex-1 truncate">{label}</span>
+                      <span className="flex min-w-0 flex-1 items-center gap-[9px]">
+                        <Icon
+                          className="h-[15px] w-[15px] shrink-0"
+                          strokeWidth={1.9}
+                        />
+                        <span className="truncate">{label}</span>
+                      </span>
                       {showMailBadge && (
                         <span
                           data-testid="workspace-nav-mail-badge"
-                          className="text-xs font-medium leading-none text-muted-foreground tabular-nums"
+                          className="text-[11px] font-medium leading-none text-[var(--um-ink-muted)] tabular-nums"
                         >
                           {formatBadgeCount(unreadMailCount)}
                         </span>
@@ -1056,12 +1064,12 @@ function WorkspaceShellDefault() {
                       {showTasksBadge && (
                         <span
                           data-testid="workspace-nav-tasks-badge"
-                          className={[
-                            "text-xs font-medium leading-none tabular-nums",
+                          className={cn(
+                            "text-[11px] font-medium leading-none tabular-nums",
                             hasOverdueTasks
-                              ? "rounded-full bg-destructive px-1.5 py-0.5 text-[10px] font-semibold text-destructive-foreground"
-                              : "text-muted-foreground",
-                          ].join(" ")}
+                              ? "rounded-full bg-[var(--um-warning-fill)] px-1.5 py-0.5 text-[var(--um-warning-text)]"
+                              : "text-[var(--um-ink-muted)]",
+                          )}
                         >
                           {formatBadgeCount(openTasksCount)}
                         </span>
@@ -1078,20 +1086,20 @@ function WorkspaceShellDefault() {
                         data-testid={`workspace-nav-${item.id}`}
                         aria-label={label}
                         className={[
-                          "relative flex w-full flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-[11px] leading-tight font-medium transition-colors",
+                          "relative flex w-full flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] leading-tight transition-colors",
                           isItemActive
-                            ? "bg-accent text-accent-foreground shadow-sm"
-                            : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                            ? vellumNavItemActive
+                            : "font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]",
                         ].join(" ")}
                       >
-                        <Icon className="h-4 w-4 shrink-0" />
+                        <Icon className="h-4 w-4 shrink-0" strokeWidth={1.9} />
                         <span className="max-w-full truncate text-center">
                           {label}
                         </span>
                         {showMailBadge && (
                           <span
                             data-testid="workspace-nav-mail-badge"
-                            className="absolute right-1 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-none text-primary-foreground tabular-nums"
+                            className="absolute right-1 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--um-ink)] px-1 text-[10px] font-semibold leading-none text-[var(--um-ground)] tabular-nums"
                           >
                             {formatBadgeCount(unreadMailCount)}
                           </span>
@@ -1102,8 +1110,8 @@ function WorkspaceShellDefault() {
                             className={[
                               "absolute right-1 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none tabular-nums",
                               hasOverdueTasks
-                                ? "bg-destructive text-destructive-foreground"
-                                : "bg-muted-foreground/20 text-foreground",
+                                ? "bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]"
+                                : "bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]",
                             ].join(" ")}
                           >
                             {formatBadgeCount(openTasksCount)}
@@ -1120,9 +1128,9 @@ function WorkspaceShellDefault() {
                 (isExpanded && visibleApps.length > 0)) && (
                 <>
                   {isExpanded ? (
-                    <div className="relative mt-2 pt-2 border-t border-border">
-                      <div className="flex items-center justify-between px-2 pb-1">
-                        <span className="text-[11px] font-medium text-muted-foreground">
+                    <div className="relative mt-1">
+                      <div className="flex items-center justify-between px-2.5 pb-1.5 pt-4">
+                        <span className="text-[11px] tracking-[0.04em] text-[var(--um-ink-muted)]">
                           {t("workspace.nav.pinned_apps", {
                             defaultValue: "Pinned Apps",
                           })}
@@ -1140,7 +1148,7 @@ function WorkspaceShellDefault() {
                             title={t("workspace.nav.manage_pinned", {
                               defaultValue: "Manage Pinned",
                             })}
-                            className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                            className="flex h-5 w-5 items-center justify-center rounded text-[var(--um-ink-muted)] transition-colors hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
                           >
                             <SlidersHorizontal className="h-3 w-3" />
                           </button>
@@ -1155,15 +1163,18 @@ function WorkspaceShellDefault() {
                             defaultValue: "Manage Pinned",
                           })}
                           data-testid="workspace-manage-pinned-popover"
-                          className="absolute left-0 right-0 top-full z-50 mt-1 rounded-lg border border-border bg-popover p-2 text-popover-foreground shadow-lg"
+                          className={cn(
+                            vellumCard,
+                            "absolute left-0 right-0 top-full z-50 mt-1 p-2 text-[var(--um-ink)] shadow-lg",
+                          )}
                         >
                           <div className="mb-1.5 flex items-center justify-between px-1">
-                            <span className="text-[11px] font-semibold text-foreground">
+                            <span className="text-[11px] font-semibold text-[var(--um-ink)]">
                               {t("workspace.nav.manage_pinned", {
                                 defaultValue: "Manage Pinned",
                               })}
                             </span>
-                            <Pin className="h-3 w-3 text-muted-foreground" />
+                            <Pin className="h-3 w-3 text-[var(--um-ink-muted)]" />
                           </div>
                           <div className="max-h-52 space-y-1 overflow-y-auto">
                             {[
@@ -1181,7 +1192,7 @@ function WorkspaceShellDefault() {
                               return (
                                 <div
                                   key={app.plugin_id}
-                                  className="flex items-center gap-1 rounded px-1 py-1 text-xs hover:bg-muted/60"
+                                  className="flex items-center gap-1 rounded-md px-1 py-1 text-xs hover:bg-[var(--um-row-hover)]"
                                 >
                                   <button
                                     type="button"
@@ -1196,17 +1207,17 @@ function WorkspaceShellDefault() {
                                       className={[
                                         "flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border text-[9px]",
                                         isPinned
-                                          ? "border-primary bg-primary text-primary-foreground"
-                                          : "border-border bg-background",
+                                          ? "border-[var(--um-ink)] bg-[var(--um-ink)] text-[var(--um-ground)]"
+                                          : "border-[var(--um-border-strong)] bg-[var(--um-surface)]",
                                       ].join(" ")}
                                     >
                                       {isPinned ? "✓" : ""}
                                     </span>
                                     <PinnedAppIcon
                                       app={app}
-                                      className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                                      className="h-3.5 w-3.5 shrink-0 text-[var(--um-ink-muted)]"
                                     />
-                                    <span className="truncate text-foreground">
+                                    <span className="truncate text-[var(--um-ink)]">
                                       {appLabel}
                                     </span>
                                   </button>
@@ -1222,7 +1233,7 @@ function WorkspaceShellDefault() {
                                         aria-label={t("common.move_up", {
                                           defaultValue: "Move up",
                                         })}
-                                        className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                                        className="rounded p-0.5 text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] disabled:opacity-30"
                                       >
                                         <ArrowUp className="h-3 w-3" />
                                       </button>
@@ -1239,7 +1250,7 @@ function WorkspaceShellDefault() {
                                         aria-label={t("common.move_down", {
                                           defaultValue: "Move down",
                                         })}
-                                        className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                                        className="rounded p-0.5 text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] disabled:opacity-30"
                                       >
                                         <ArrowDown className="h-3 w-3" />
                                       </button>
@@ -1254,7 +1265,7 @@ function WorkspaceShellDefault() {
                     </div>
                   ) : (
                     <div
-                      className="my-1 h-px w-8 bg-border"
+                      className="my-1 h-px w-8 bg-[var(--um-border)]"
                       aria-hidden="true"
                     />
                   )}
@@ -1271,17 +1282,20 @@ function WorkspaceShellDefault() {
                         data-testid={`workspace-pinned-app-${app.plugin_id}`}
                         to={pinnedTo}
                         aria-label={appLabel}
-                        className={[
-                          "flex items-center rounded-md text-xs font-medium transition-colors",
+                        className={cn(
+                          "flex items-center rounded-lg text-[13px] transition-colors",
                           isExpanded
-                            ? "w-full gap-2.5 px-2.5 py-1.5"
+                            ? "w-full gap-[9px] px-2.5 py-[7px]"
                             : "h-8 w-8 justify-center",
                           isPinnedActive
-                            ? "bg-accent text-accent-foreground shadow-sm"
-                            : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                        ].join(" ")}
+                            ? vellumNavItemActive
+                            : "text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]",
+                        )}
                       >
-                        <PinnedAppIcon app={app} className="h-4 w-4 shrink-0" />
+                        <PinnedAppIcon
+                          app={app}
+                          className="h-3.5 w-3.5 shrink-0"
+                        />
                         {isExpanded && (
                           <span className="flex-1 truncate">{appLabel}</span>
                         )}
@@ -1306,102 +1320,12 @@ function WorkspaceShellDefault() {
             <div
               data-testid="workspace-sidebar-footer"
               className={[
-                "flex flex-col gap-1 w-full pt-2 pb-3 border-t border-border/60",
-                isExpanded ? "items-stretch" : "items-center px-0.5",
+                "flex w-full flex-col border-t border-[var(--um-border)] pt-3 pb-1",
+                isExpanded
+                  ? "items-stretch gap-2.5"
+                  : "items-center gap-1 px-0.5",
               ].join(" ")}
             >
-              {isAdmin &&
-                (isExpanded ? (
-                  <Link
-                    to="/console"
-                    onClick={handleConsoleLinkClick}
-                    data-testid="workspace-nav-console"
-                    aria-label={t("workspace.nav.console")}
-                    onMouseEnter={prefetchConsoleShell}
-                    onFocus={prefetchConsoleShell}
-                    className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                  >
-                    <Building2 className="h-4 w-4 shrink-0" />
-                    <span className="flex-1 truncate">
-                      {t("workspace.nav.console")}
-                    </span>
-                    <ArrowUpRight
-                      className="h-3.5 w-3.5 shrink-0 opacity-45"
-                      aria-hidden="true"
-                    />
-                  </Link>
-                ) : (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Link
-                        to="/console"
-                        onClick={handleConsoleLinkClick}
-                        data-testid="workspace-nav-console"
-                        aria-label={t("workspace.nav.console")}
-                        onMouseEnter={prefetchConsoleShell}
-                        onFocus={prefetchConsoleShell}
-                        className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                      >
-                        <Building2 className="h-4 w-4 shrink-0" />
-                      </Link>
-                    </TooltipTrigger>
-                    <TooltipContent side="right">
-                      {t("workspace.nav.console")}
-                    </TooltipContent>
-                  </Tooltip>
-                ))}
-
-              {isExpanded ? (
-                <NavLink
-                  to="/workspace/settings"
-                  data-testid="workspace-nav-settings"
-                  aria-label={t("workspace.nav.settings")}
-                  className={() =>
-                    [
-                      "flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors",
-                      isSettingsActive
-                        ? "bg-accent text-accent-foreground shadow-sm"
-                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                    ].join(" ")
-                  }
-                >
-                  <Settings className="h-4 w-4 shrink-0" />
-                  <span className="flex-1 truncate">
-                    {t("workspace.nav.settings")}
-                  </span>
-                </NavLink>
-              ) : (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Link
-                      to="/workspace/settings"
-                      data-testid="workspace-nav-settings"
-                      aria-label={t("workspace.nav.settings")}
-                      className={[
-                        "flex h-8 w-8 items-center justify-center rounded-md transition-colors",
-                        isSettingsActive
-                          ? "bg-accent text-accent-foreground shadow-sm"
-                          : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                      ].join(" ")}
-                    >
-                      <Settings className="h-4 w-4 shrink-0" />
-                    </Link>
-                  </TooltipTrigger>
-                  <TooltipContent side="right">
-                    {t("workspace.nav.settings")}
-                  </TooltipContent>
-                </Tooltip>
-              )}
-
-              <div
-                className={
-                  isExpanded
-                    ? "h-px bg-border/70 my-1.5"
-                    : "h-px w-8 bg-border/70 my-1"
-                }
-                aria-hidden="true"
-              />
-
               {isExpanded ? (
                 <div
                   data-testid="workspace-footer-quick-controls"
@@ -1414,7 +1338,7 @@ function WorkspaceShellDefault() {
                         defaultValue: "Appearance",
                       })}
                       data-testid="workspace-theme-segmented"
-                      className="inline-flex items-center rounded-lg bg-muted/70 p-0.5 gap-0.5"
+                      className="inline-flex items-center gap-0.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-subtle)] p-0.5"
                     >
                       {THEME_OPTIONS.map((opt) => {
                         const ModeIcon = opt.Icon;
@@ -1434,14 +1358,14 @@ function WorkspaceShellDefault() {
                             aria-label={modeLabel}
                             title={modeLabel}
                             className={[
-                              "inline-flex h-7 w-8 items-center justify-center rounded-md transition-colors",
+                              "inline-flex h-6 w-[26px] items-center justify-center rounded-md transition-colors",
                               active
-                                ? "bg-background text-foreground shadow-sm"
-                                : "text-muted-foreground hover:text-foreground",
+                                ? "bg-[var(--um-surface)] text-[var(--um-ink)] shadow-sm"
+                                : "text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]",
                             ].join(" ")}
                           >
                             <ModeIcon
-                              className="h-3.5 w-3.5 shrink-0"
+                              className="h-[13px] w-[13px] shrink-0"
                               data-icon={opt.iconName}
                               aria-hidden="true"
                             />
@@ -1457,14 +1381,10 @@ function WorkspaceShellDefault() {
                     aria-label={localeToggleAriaLabel}
                     title={localeToggleAriaLabel}
                     className={[
-                      "h-8 rounded-lg bg-muted/70 hover:bg-background px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 transition-colors whitespace-nowrap",
+                      "inline-flex h-6 items-center whitespace-nowrap rounded-[7px] border border-[var(--um-border)] bg-[var(--um-surface)] px-2 text-[11px] text-[var(--um-ink-secondary)] transition-colors hover:border-[var(--um-border-strong)] hover:text-[var(--um-ink)]",
                       colorModeLocked ? "ml-auto" : "",
                     ].join(" ")}
                   >
-                    <Globe
-                      className="h-3.5 w-3.5 shrink-0"
-                      aria-hidden="true"
-                    />
                     <span>{locale === "en" ? "EN" : "中文"}</span>
                   </button>
                 </div>
@@ -1483,7 +1403,7 @@ function WorkspaceShellDefault() {
                             applyAndPersistThemeMode(nextThemeMode)
                           }
                           aria-label={themeToggleAriaLabel}
-                          className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--um-ink-muted)] transition-colors hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
                         >
                           <ThemeModeIcon
                             className="h-4 w-4 shrink-0"
@@ -1504,7 +1424,7 @@ function WorkspaceShellDefault() {
                         data-testid="workspace-locale-toggle"
                         onClick={() => setLocale(nextLocale)}
                         aria-label={localeToggleAriaLabel}
-                        className="flex h-8 w-8 items-center justify-center rounded-md text-[11px] font-semibold text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[11px] font-semibold text-[var(--um-ink-muted)] transition-colors hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
                       >
                         {locale === "en" ? "EN" : "中文"}
                       </button>
@@ -1515,6 +1435,98 @@ function WorkspaceShellDefault() {
                   </Tooltip>
                 </div>
               )}
+
+              {isExpanded ? (
+                <NavLink
+                  to="/workspace/settings"
+                  data-testid="workspace-nav-settings"
+                  aria-label={t("workspace.nav.settings")}
+                  className={() =>
+                    cn(
+                      vellumNavItem,
+                      "gap-[9px] py-[7px]",
+                      isSettingsActive && vellumNavItemActive,
+                    )
+                  }
+                >
+                  <span className="flex min-w-0 flex-1 items-center gap-[9px]">
+                    <Settings
+                      className="h-[15px] w-[15px] shrink-0"
+                      strokeWidth={1.9}
+                    />
+                    <span className="truncate">
+                      {t("workspace.nav.settings")}
+                    </span>
+                  </span>
+                </NavLink>
+              ) : (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Link
+                      to="/workspace/settings"
+                      data-testid="workspace-nav-settings"
+                      aria-label={t("workspace.nav.settings")}
+                      className={[
+                        "flex h-8 w-8 items-center justify-center rounded-lg transition-colors",
+                        isSettingsActive
+                          ? vellumNavItemActive
+                          : "text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]",
+                      ].join(" ")}
+                    >
+                      <Settings
+                        className="h-4 w-4 shrink-0"
+                        strokeWidth={1.9}
+                      />
+                    </Link>
+                  </TooltipTrigger>
+                  <TooltipContent side="right">
+                    {t("workspace.nav.settings")}
+                  </TooltipContent>
+                </Tooltip>
+              )}
+
+              {isAdmin &&
+                (isExpanded ? (
+                  <Link
+                    to="/console"
+                    onClick={handleConsoleLinkClick}
+                    data-testid="workspace-nav-console"
+                    aria-label={t("workspace.nav.console")}
+                    onMouseEnter={prefetchConsoleShell}
+                    onFocus={prefetchConsoleShell}
+                    className="flex w-full items-center justify-between rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] px-2.5 py-[7px] text-xs text-[var(--um-ink-secondary)] transition-colors hover:border-[var(--um-border-strong)] hover:text-[var(--um-ink)]"
+                  >
+                    <span className="truncate">
+                      {t("workspace.nav.console")}
+                    </span>
+                    <ArrowUpRight
+                      className="h-3 w-3 shrink-0"
+                      aria-hidden="true"
+                    />
+                  </Link>
+                ) : (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Link
+                        to="/console"
+                        onClick={handleConsoleLinkClick}
+                        data-testid="workspace-nav-console"
+                        aria-label={t("workspace.nav.console")}
+                        onMouseEnter={prefetchConsoleShell}
+                        onFocus={prefetchConsoleShell}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--um-ink-muted)] transition-colors hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]"
+                      >
+                        <Building2
+                          className="h-4 w-4 shrink-0"
+                          strokeWidth={1.9}
+                        />
+                      </Link>
+                    </TooltipTrigger>
+                    <TooltipContent side="right">
+                      {t("workspace.nav.console")}
+                    </TooltipContent>
+                  </Tooltip>
+                ))}
 
               <div className={isExpanded ? "w-full" : "flex justify-center"}>
                 <DropdownMenu
@@ -1530,13 +1542,13 @@ function WorkspaceShellDefault() {
                           userEmail || t("workspace.nav.account_menu")
                         }
                         title={userEmail || t("workspace.nav.account_menu")}
-                        className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-muted transition-colors"
+                        className="flex w-full items-center gap-[9px] rounded-lg px-1 py-0.5 text-left transition-colors hover:bg-[var(--um-row-hover)]"
                       >
-                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary text-xs font-semibold">
+                        <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-[var(--um-ink)] text-xs font-semibold text-[var(--um-ground)]">
                           {userInitials(userEmail, userDisplayName)}
                         </span>
-                        <span className="min-w-0 flex-1 flex flex-col">
-                          <span className="truncate text-xs font-medium leading-tight text-foreground">
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className="truncate text-[13px] font-semibold leading-tight text-[var(--um-ink)]">
                             {userDisplayName ||
                               userEmail ||
                               t("workspace.nav.account_menu")}
@@ -1546,14 +1558,14 @@ function WorkspaceShellDefault() {
                             userDisplayName !== userEmail && (
                               <span
                                 data-testid="workspace-user-subtitle"
-                                className="truncate text-[11px] leading-tight text-muted-foreground"
+                                className="truncate text-[11px] leading-tight text-[var(--um-ink-muted)]"
                               >
                                 {userEmail}
                               </span>
                             )}
                         </span>
                         <ChevronsUpDown
-                          className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                          className="h-3.5 w-3.5 shrink-0 text-[var(--um-ink-muted)]"
                           aria-hidden="true"
                         />
                       </button>
@@ -1569,7 +1581,7 @@ function WorkspaceShellDefault() {
                               userEmail || t("workspace.nav.account_menu")
                             }
                             title={userEmail || t("workspace.nav.account_menu")}
-                            className="flex h-9 w-9 items-center justify-center rounded-full bg-primary/15 text-primary text-xs font-semibold hover:bg-primary/25 transition-colors"
+                            className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--um-ink)] text-xs font-semibold text-[var(--um-ground)] transition-opacity hover:opacity-85"
                           >
                             {userInitials(userEmail, userDisplayName)}
                           </button>
@@ -1616,7 +1628,7 @@ function WorkspaceShellDefault() {
 
           <header
             data-testid="workspace-mobile-header"
-            className="md:hidden flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/30 px-2 select-none z-40"
+            className="md:hidden flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--um-border)] bg-[var(--um-sidebar)] px-2 select-none z-40"
           >
             <div className="flex min-w-0 items-center gap-1.5">
               <button
@@ -1631,7 +1643,7 @@ function WorkspaceShellDefault() {
                 aria-haspopup="dialog"
                 aria-expanded={mobileMenuOpen}
                 aria-label={t("workspace.nav.account_menu")}
-                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)] transition-colors"
               >
                 <Menu className="h-5 w-5" aria-hidden="true" />
               </button>
@@ -1645,12 +1657,12 @@ function WorkspaceShellDefault() {
                 ) : (
                   <span
                     aria-hidden="true"
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary text-[11px] font-bold text-primary-foreground"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--um-ink)] text-[11px] font-bold text-[var(--um-ground)]"
                   >
                     {brandName.charAt(0).toUpperCase()}
                   </span>
                 )}
-                <span className="truncate text-sm font-semibold text-foreground">
+                <span className="truncate text-[15px] font-semibold tracking-[-0.02em] text-[var(--um-ink)]">
                   {brandName}
                 </span>
               </div>
@@ -1671,10 +1683,10 @@ function WorkspaceShellDefault() {
               <div
                 role="status"
                 data-testid="workspace-dns-pending-banner"
-                className="shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3"
+                className="shrink-0 border-b border-[var(--um-warning-border)] bg-[var(--um-warning-fill-soft)] px-4 py-2 text-xs text-[var(--um-warning-text)] flex items-center justify-between gap-3"
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--um-warning-text-strong)]" />
                   <span className="truncate">
                     {t("workspace.dns_pending_banner", {
                       domain:
@@ -1697,7 +1709,10 @@ function WorkspaceShellDefault() {
             {canOpenBuiltin(builtinAccess, location.pathname) ? (
               <Outlet />
             ) : (
-              <p role="status" className="p-6 text-sm text-muted-foreground">
+              <p
+                role="status"
+                className="p-6 text-sm text-[var(--um-ink-muted)]"
+              >
                 {t("workspace.apps.access_unavailable")}
               </p>
             )}
@@ -1707,7 +1722,7 @@ function WorkspaceShellDefault() {
           <nav
             data-testid="workspace-mobile-bar"
             aria-label={t("workspace.nav.mobile_nav", "Workspace navigation")}
-            className="md:hidden relative shrink-0 border-t border-border bg-muted/30 flex items-center justify-around px-1 pt-1 min-h-14 pb-[env(safe-area-inset-bottom)] select-none z-40"
+            className="md:hidden relative shrink-0 border-t border-[var(--um-border)] bg-[var(--um-sidebar)] flex items-center justify-around px-1 pt-1 min-h-14 pb-[env(safe-area-inset-bottom)] select-none z-40"
           >
             {visibleNavItems.slice(0, 5).map((item) => {
               const Icon = item.icon;
@@ -1723,19 +1738,19 @@ function WorkspaceShellDefault() {
                   aria-label={label}
                   className={() =>
                     [
-                      "relative flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1 text-[10px] leading-tight font-medium transition-colors",
+                      "relative flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 text-[10px] leading-tight transition-colors",
                       isItemActive
-                        ? "text-primary font-semibold"
-                        : "text-muted-foreground hover:text-foreground",
+                        ? vellumNavItemActive
+                        : "font-medium text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]",
                     ].join(" ")
                   }
                 >
-                  <Icon className="h-4 w-4 shrink-0" />
+                  <Icon className="h-4 w-4 shrink-0" strokeWidth={1.9} />
                   <span className="truncate max-w-full">{label}</span>
                   {showMailBadge && (
                     <span
                       data-testid="workspace-mobile-nav-mail-badge"
-                      className="absolute right-1.5 top-0.5 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-primary px-1 text-[9px] font-semibold leading-none text-primary-foreground tabular-nums"
+                      className="absolute right-1.5 top-0.5 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[var(--um-ink)] px-1 text-[9px] font-semibold leading-none text-[var(--um-ground)] tabular-nums"
                     >
                       {formatBadgeCount(unreadMailCount)}
                     </span>
@@ -1746,8 +1761,8 @@ function WorkspaceShellDefault() {
                       className={[
                         "absolute right-1.5 top-0.5 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-none tabular-nums",
                         hasOverdueTasks
-                          ? "bg-destructive text-destructive-foreground"
-                          : "bg-muted-foreground/20 text-foreground",
+                          ? "bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]"
+                          : "bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]",
                       ].join(" ")}
                     >
                       {formatBadgeCount(openTasksCount)}
@@ -1771,13 +1786,16 @@ function WorkspaceShellDefault() {
                 aria-expanded={mobileMenuOpen}
                 aria-label={t("workspace.nav.account_menu")}
                 className={[
-                  "flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-md px-2 py-1 text-[10px] leading-tight font-medium transition-colors",
+                  "flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-lg px-2 py-1 text-[10px] leading-tight transition-colors",
                   isMobileMoreActive
-                    ? "text-primary font-semibold"
-                    : "text-muted-foreground hover:text-foreground",
+                    ? vellumNavItemActive
+                    : "font-medium text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]",
                 ].join(" ")}
               >
-                <MoreHorizontal className="h-4 w-4 shrink-0" />
+                <MoreHorizontal
+                  className="h-4 w-4 shrink-0"
+                  strokeWidth={1.9}
+                />
                 <span className="truncate">
                   {t("workspace.nav.more", "More")}
                 </span>
@@ -1800,22 +1818,22 @@ function WorkspaceShellDefault() {
                 aria-label={t("workspace.nav.account_menu")}
                 data-testid="workspace-mobile-menu"
                 data-anchor={mobileMenuAnchor}
-                className="md:hidden fixed inset-x-0 bottom-0 z-50 rounded-t-2xl border-t border-border bg-card shadow-2xl max-h-[82dvh] overflow-y-auto pb-[max(1rem,env(safe-area-inset-bottom))]"
+                className="md:hidden fixed inset-x-0 bottom-0 z-50 rounded-t-2xl border-t border-[var(--um-border)] bg-[var(--um-surface)] shadow-2xl max-h-[82dvh] overflow-y-auto pb-[max(1rem,env(safe-area-inset-bottom))]"
               >
                 <div
-                  className="mx-auto my-2 h-1 w-10 rounded-full bg-muted-foreground/30"
+                  className="mx-auto my-2 h-1 w-10 rounded-full bg-[var(--um-border-strong)]"
                   aria-hidden="true"
                 />
 
                 <div className="space-y-3 px-4 pt-1 pb-2">
                   {/* Compact user profile summary row */}
-                  <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/40 px-3 py-2.5">
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-3 py-2.5">
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary text-xs font-semibold">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--um-ink)] text-xs font-semibold text-[var(--um-ground)]">
                         {userInitials(userEmail, userDisplayName)}
                       </span>
                       <div className="min-w-0">
-                        <div className="truncate text-sm font-medium leading-tight text-foreground">
+                        <div className="truncate text-sm font-semibold leading-tight text-[var(--um-ink)]">
                           {userDisplayName ||
                             userEmail ||
                             t("workspace.nav.account_menu")}
@@ -1823,7 +1841,7 @@ function WorkspaceShellDefault() {
                         {userDisplayName &&
                           userEmail &&
                           userDisplayName !== userEmail && (
-                            <div className="truncate text-xs leading-tight text-muted-foreground">
+                            <div className="truncate text-xs leading-tight text-[var(--um-ink-muted)]">
                               {userEmail}
                             </div>
                           )}
@@ -1851,7 +1869,7 @@ function WorkspaceShellDefault() {
                       setMobileMenuAnchor(null);
                       setCommandOpen(true);
                     }}
-                    className="flex h-10 w-full items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/40 px-3 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                    className="flex h-10 w-full items-center justify-between gap-2 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-3 text-xs text-[var(--um-ink-muted)] hover:border-[var(--um-border-strong)] hover:text-[var(--um-ink-secondary)] transition-colors"
                   >
                     <span className="flex items-center gap-2">
                       <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -1861,7 +1879,7 @@ function WorkspaceShellDefault() {
                         })}
                       </span>
                     </span>
-                    <kbd className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
+                    <kbd className="font-sans text-[11px] text-[var(--um-ink-muted)]">
                       ⌘K
                     </kbd>
                   </button>
@@ -1878,10 +1896,10 @@ function WorkspaceShellDefault() {
                           key={item.id}
                           to={item.to}
                           onClick={() => setMobileMenuAnchor(null)}
-                          className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted transition-colors"
+                          className="flex min-h-11 items-center gap-2.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
                         >
                           <Icon
-                            className="h-4 w-4 shrink-0 text-muted-foreground"
+                            className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"
                             aria-hidden="true"
                           />
                           <span className="truncate">{t(item.labelKey)}</span>
@@ -1895,10 +1913,10 @@ function WorkspaceShellDefault() {
                         <Link
                           to="/workspace/apps"
                           onClick={() => setMobileMenuAnchor(null)}
-                          className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted transition-colors"
+                          className="flex min-h-11 items-center gap-2.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
                         >
                           <Blocks
-                            className="h-4 w-4 shrink-0 text-muted-foreground"
+                            className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"
                             aria-hidden="true"
                           />
                           <span className="truncate">
@@ -1909,10 +1927,10 @@ function WorkspaceShellDefault() {
                     <Link
                       to="/workspace/settings"
                       onClick={() => setMobileMenuAnchor(null)}
-                      className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted transition-colors"
+                      className="flex min-h-11 items-center gap-2.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
                     >
                       <Settings
-                        className="h-4 w-4 shrink-0 text-muted-foreground"
+                        className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"
                         aria-hidden="true"
                       />
                       <span className="truncate">
@@ -1928,10 +1946,10 @@ function WorkspaceShellDefault() {
                         }}
                         onMouseEnter={prefetchConsoleShell}
                         onFocus={prefetchConsoleShell}
-                        className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted transition-colors"
+                        className="flex min-h-11 items-center gap-2.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
                       >
                         <Building2
-                          className="h-4 w-4 shrink-0 text-muted-foreground"
+                          className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"
                           aria-hidden="true"
                         />
                         <span className="flex-1 truncate">
@@ -1947,10 +1965,10 @@ function WorkspaceShellDefault() {
                       to="/guides/clients"
                       data-testid="workspace-mobile-help"
                       onClick={() => setMobileMenuAnchor(null)}
-                      className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted transition-colors"
+                      className="flex min-h-11 items-center gap-2.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
                     >
                       <HelpCircle
-                        className="h-4 w-4 shrink-0 text-muted-foreground"
+                        className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"
                         aria-hidden="true"
                       />
                       <span className="truncate">
@@ -1963,9 +1981,9 @@ function WorkspaceShellDefault() {
                   {pinnedApps.length > 0 && (
                     <div
                       data-testid="workspace-mobile-apps-section"
-                      className="space-y-2 pt-1 border-t border-border/70"
+                      className="space-y-2 pt-1 border-t border-[var(--um-border)]"
                     >
-                      <div className="px-0.5 text-[11px] font-medium text-muted-foreground">
+                      <div className="px-0.5 text-[11px] tracking-[0.04em] text-[var(--um-ink-muted)]">
                         {t("workspace.nav.pinned_apps", {
                           defaultValue: "Pinned Apps",
                         })}
@@ -1977,11 +1995,11 @@ function WorkspaceShellDefault() {
                             data-testid={`workspace-mobile-pinned-app-${app.plugin_id}`}
                             to={`/workspace/apps/${encodeURIComponent(app.plugin_id)}`}
                             onClick={() => setMobileMenuAnchor(null)}
-                            className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted transition-colors"
+                            className="flex min-h-11 items-center gap-2.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
                           >
                             <PinnedAppIcon
                               app={app}
-                              className="h-4 w-4 shrink-0 text-muted-foreground"
+                              className="h-4 w-4 shrink-0 text-[var(--um-ink-muted)]"
                             />
                             <span className="truncate">
                               {getAppLabel(app, t, i18n)}
@@ -1995,7 +2013,7 @@ function WorkspaceShellDefault() {
                   {/* Direction 02 Theme 3-state selector + Language pill on one horizontal row */}
                   <div
                     data-testid="workspace-mobile-quick-controls"
-                    className="flex items-center justify-between gap-2 pt-2 border-t border-border/70"
+                    className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--um-border)]"
                   >
                     {!colorModeLocked && (
                       <div
@@ -2004,7 +2022,7 @@ function WorkspaceShellDefault() {
                           defaultValue: "Appearance",
                         })}
                         data-testid="workspace-mobile-theme-segmented"
-                        className="inline-flex items-center rounded-lg bg-muted/70 p-0.5 gap-0.5"
+                        className="inline-flex items-center gap-0.5 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface-subtle)] p-0.5"
                       >
                         {THEME_OPTIONS.map((opt) => {
                           const ModeIcon = opt.Icon;
@@ -2026,8 +2044,8 @@ function WorkspaceShellDefault() {
                               className={[
                                 "inline-flex h-8 w-9 items-center justify-center rounded-md transition-colors",
                                 active
-                                  ? "bg-background text-foreground shadow-sm"
-                                  : "text-muted-foreground hover:text-foreground",
+                                  ? "bg-[var(--um-surface)] text-[var(--um-ink)] shadow-sm"
+                                  : "text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]",
                               ].join(" ")}
                             >
                               <ModeIcon
@@ -2047,7 +2065,7 @@ function WorkspaceShellDefault() {
                       aria-label={localeToggleAriaLabel}
                       title={localeToggleAriaLabel}
                       className={[
-                        "h-9 rounded-lg bg-muted/70 hover:bg-background px-3 text-xs font-medium text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 transition-colors whitespace-nowrap",
+                        "h-9 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] hover:border-[var(--um-border-strong)] px-3 text-xs text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap",
                         colorModeLocked ? "ml-auto" : "",
                       ].join(" ")}
                     >

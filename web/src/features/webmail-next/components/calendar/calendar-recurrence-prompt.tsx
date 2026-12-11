@@ -8,6 +8,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  calDialogContent,
+  calDialogFooter,
+  calDialogHeader,
+  calDialogTitle,
+  calGhostBtn,
+  calSecondaryBtn,
+} from "./calendar-styles";
 
 export type RecurrenceScope = "single" | "following" | "series";
 
@@ -37,11 +45,11 @@ export function CalendarRecurrencePrompt({
     >
       <DialogContent
         data-testid="calendar-recurrence-prompt"
-        className="sm:max-w-md border-[var(--um-border)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+        className={`sm:max-w-md ${calDialogContent}`}
       >
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-base">
-            <Repeat className="h-4 w-4 text-[var(--um-ai-accent-strong)]" />
+        <DialogHeader className={calDialogHeader}>
+          <DialogTitle className={`flex items-center gap-2 ${calDialogTitle}`}>
+            <Repeat className="h-4 w-4 text-[var(--um-ink-muted)]" />
             <span>
               {mode === "delete"
                 ? t("webmail_next.calendar_recurrence_delete_title")
@@ -50,17 +58,17 @@ export function CalendarRecurrencePrompt({
           </DialogTitle>
         </DialogHeader>
 
-        <p className="text-sm font-medium text-[var(--um-ink)] break-words">
+        <p className="break-words px-5 pt-4 text-[13px] font-medium text-[var(--um-ink)]">
           {summary}
         </p>
 
-        <div className="grid gap-2 py-1">
+        <div className="grid gap-2 px-5 py-4">
           <Button
             type="button"
             variant="outline"
             data-testid="btn-recurrence-single"
             onClick={() => onSelect("single")}
-            className="justify-start border-[var(--um-border)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] text-[var(--um-ink)]"
+            className={`justify-start ${calSecondaryBtn} h-9`}
           >
             {t("webmail_next.calendar_recurrence_single")}
           </Button>
@@ -69,7 +77,7 @@ export function CalendarRecurrencePrompt({
             variant="outline"
             data-testid="btn-recurrence-following"
             onClick={() => onSelect("following")}
-            className="justify-start border-[var(--um-border)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] text-[var(--um-ink)]"
+            className={`justify-start ${calSecondaryBtn} h-9`}
           >
             {t("webmail_next.calendar_recurrence_following")}
           </Button>
@@ -78,18 +86,18 @@ export function CalendarRecurrencePrompt({
             variant="outline"
             data-testid="btn-recurrence-series"
             onClick={() => onSelect("series")}
-            className="justify-start border-[var(--um-border)] bg-[var(--um-surface)] hover:bg-[var(--um-row-hover)] text-[var(--um-ink)]"
+            className={`justify-start ${calSecondaryBtn} h-9`}
           >
             {t("webmail_next.calendar_recurrence_series")}
           </Button>
         </div>
 
-        <DialogFooter>
+        <DialogFooter className={calDialogFooter}>
           <Button
             type="button"
             variant="ghost"
             onClick={onCancel}
-            className="text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)]"
+            className={calGhostBtn}
           >
             {t("action.cancel")}
           </Button>

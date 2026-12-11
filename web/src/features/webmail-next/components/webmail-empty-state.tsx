@@ -39,7 +39,7 @@ export function WebmailEmptyState({
           type="button"
           size="sm"
           onClick={onAction}
-          className="mt-4 h-8 px-3 rounded-md bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-xs font-medium hover:bg-[var(--um-cta-hover)] hover:opacity-90 transition-opacity"
+          className="mt-4 h-8 px-3 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] text-xs font-medium hover:bg-[var(--um-cta-hover)] hover:opacity-90 transition-opacity"
         >
           {actionLabel}
         </Button>

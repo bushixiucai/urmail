@@ -6,8 +6,8 @@ import {
   ContactsAppDataProvider,
   type AddressBookSourceItem,
 } from "@urmail/sdk";
-import { ConsoleTabs, type ConsoleTabItem } from "@/components/console";
 import { OrgDirectoryView } from "./org-directory-view";
+import { vellumPageTitle } from "./components/vellum";
 const WebmailContactsWorkspace = lazy(() =>
   import("@/features/webmail-next/components/contacts/webmail-contacts-workspace").then(
     (m) => ({ default: m.WebmailContactsWorkspace }),
@@ -59,7 +59,11 @@ function WorkspaceContactsPageDefault({
     );
   };
 
-  const tabs: ConsoleTabItem<ContactsPageTab>[] = useMemo(
+  const tabs: {
+    id: ContactsPageTab;
+    label: string;
+    icon: typeof Building2;
+  }[] = useMemo(
     () => [
       {
         id: "org",
@@ -96,19 +100,39 @@ function WorkspaceContactsPageDefault({
     >
       <div
         data-testid="workspace-contacts-page"
-        className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background"
+        className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--um-ground)] text-[var(--um-ink)]"
       >
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-border bg-card px-4 md:px-6 shrink-0">
-          <h1 className="py-2.5 text-base font-semibold tracking-tight text-foreground">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-[var(--um-border)] px-4 py-3 md:px-6">
+          <h1 className={`${vellumPageTitle} !text-[20px] md:!text-[22px]`}>
             {t("workspace.nav.contacts")}
           </h1>
-          <ConsoleTabs
-            tabs={tabs}
-            value={activeTab}
-            onChange={setTab}
-            ariaLabel={t("workspace.nav.contacts")}
-            className="border-b-0"
-          />
+          <div
+            role="tablist"
+            aria-label={t("workspace.nav.contacts")}
+            className="inline-flex items-center gap-0.5 rounded-full border border-[var(--um-border)] bg-[var(--um-surface-muted)] p-0.5"
+          >
+            {tabs.map((tab) => {
+              const active = tab.id === activeTab;
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setTab(tab.id)}
+                  className={`inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] ${
+                    active
+                      ? "bg-[var(--um-surface)] font-medium text-[var(--um-ink)] shadow-[var(--um-shadow-card)]"
+                      : "text-[var(--um-ink-muted)] hover:text-[var(--um-ink)]"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">

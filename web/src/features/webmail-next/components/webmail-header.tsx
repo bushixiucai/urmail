@@ -124,7 +124,7 @@ export function WebmailHeader({
     <header
       data-testid="webmail-header"
       data-um-topbar=""
-      className="um-topbar h-12 border-b border-[var(--um-border)] bg-[var(--um-surface)] px-4 max-md:px-2 flex items-center justify-between select-none z-30 shrink-0"
+      className="um-topbar h-12 border-b border-[var(--um-border)] bg-[var(--um-ground)] px-4 max-md:px-2 flex items-center justify-between select-none z-30 shrink-0"
     >
       <div
         className={`flex items-center gap-3 ${

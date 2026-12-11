@@ -477,6 +477,43 @@ describe("WorkspaceHomePage", () => {
       "quick-task-add-btn",
     ) as HTMLButtonElement;
     expect(addBtn.disabled).toBe(true);
-    expect(addBtn.className).toContain("disabled:bg-muted");
+    expect(addBtn.className).toContain("disabled:opacity-50");
+  });
+  it("hides drag handles and size toggles until the header Edit home button is used", async () => {
+    renderHome();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("section-recent-mail")).toBeTruthy();
+    });
+
+    // Default: no editing affordances are mounted.
+    expect(screen.queryByTestId(/^widget-drag-handle-/)).toBeNull();
+    expect(screen.queryByTestId(/^widget-size-toggle-/)).toBeNull();
+    expect(screen.queryByTestId("home-widgets-edit-bar")).toBeNull();
+
+    const editBtn = screen.getByTestId("customize-home-widgets-btn");
+    expect(editBtn.textContent).toContain("workspace.home.edit_layout");
+    fireEvent.click(editBtn);
+
+    // Edit mode: handles and size toggles appear; header button becomes "done".
+    expect(
+      screen.getByTestId("widget-drag-handle-core:unread-mail"),
+    ).toBeTruthy();
+    expect(
+      screen.getByTestId("widget-size-toggle-core:unread-mail"),
+    ).toBeTruthy();
+    expect(screen.getByTestId("home-widgets-edit-bar")).toBeTruthy();
+    expect(screen.queryByTestId("customize-home-widgets-btn")).toBeNull();
+    const doneBtn = screen.getByTestId("save-home-widgets-btn");
+    expect(doneBtn.textContent).toContain("workspace.home.done_editing");
+
+    fireEvent.click(doneBtn);
+
+    await waitFor(() => {
+      expect(screen.queryByTestId(/^widget-drag-handle-/)).toBeNull();
+    });
+    expect(screen.queryByTestId(/^widget-size-toggle-/)).toBeNull();
+    expect(screen.queryByTestId("home-widgets-edit-bar")).toBeNull();
+    expect(screen.getByTestId("customize-home-widgets-btn")).toBeTruthy();
   });
 });

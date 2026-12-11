@@ -209,11 +209,11 @@ export function AccountSecuritySection({
       {/* Change Password */}
       <div
         data-testid="mailbox-password-card"
-        className="rounded-xl border border-border bg-card p-5 space-y-4 max-w-xl"
+        className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-5 space-y-4"
       >
         <div className="flex items-center gap-2">
           <KeyRound className="w-4 h-4 text-[var(--um-ink-secondary)]" />
-          <h4 className="text-xs font-semibold text-[var(--um-ink)]">
+          <h4 className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
             {t("page.mailboxes.change_password", "Change password")}
           </h4>
         </div>
@@ -258,7 +258,7 @@ export function AccountSecuritySection({
                   value={oldPassword}
                   onChange={(e) => setOldPassword(e.target.value)}
                   required
-                  className="h-9 px-3 pr-9 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+                  className="h-9 px-3 pr-9 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
                 />
                 <Button
                   type="button"
@@ -296,7 +296,7 @@ export function AccountSecuritySection({
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   required
-                  className="h-9 px-3 pr-9 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+                  className="h-9 px-3 pr-9 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
                 />
                 <Button
                   type="button"
@@ -371,7 +371,7 @@ export function AccountSecuritySection({
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 required
-                className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+                className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
               />
             </div>
 
@@ -396,12 +396,12 @@ export function AccountSecuritySection({
       {/* Two-Factor Authentication (TOTP) */}
       <div
         data-testid="mailbox-mfa-card"
-        className="rounded-xl border border-border bg-card p-5 space-y-3 max-w-xl"
+        className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-5 space-y-3"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Smartphone className="w-4 h-4 text-[var(--um-ink-secondary)]" />
-            <h4 className="text-xs font-semibold text-[var(--um-ink)]">
+            <h4 className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
               {t(
                 "settings.security.mfa_title",
                 "Two-Factor Authentication (TOTP)",
@@ -429,13 +429,13 @@ export function AccountSecuritySection({
         </p>
 
         {mfaError && (
-          <div className="p-2.5 bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded text-[var(--um-danger-text)] text-xs">
+          <div className="px-3 py-2.5 bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded-lg text-[var(--um-danger-text)] text-xs">
             {mfaError}
           </div>
         )}
 
         {mfaRecoveryCodes.length > 0 && (
-          <div className="p-3 rounded-lg border border-[var(--um-warning-border)] bg-[var(--um-warning-fill)]/30 space-y-2">
+          <div className="p-3 rounded-lg border border-[var(--um-warning-border)] bg-[var(--um-warning-fill-soft)] space-y-2">
             <p className="text-xs font-semibold text-[var(--um-ink)]">
               {t(
                 "settings.security.mfa_recovery_save",
@@ -446,7 +446,7 @@ export function AccountSecuritySection({
               {mfaRecoveryCodes.map((code) => (
                 <code
                   key={code}
-                  className="px-2 py-1 rounded bg-[var(--um-surface)]"
+                  className="px-2 py-1 rounded-md bg-[var(--um-ground)]"
                 >
                   {code}
                 </code>
@@ -486,7 +486,7 @@ export function AccountSecuritySection({
                 setMfaBusy(false);
               }
             }}
-            className="h-8 px-3 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold"
+            className="h-8 px-3 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold"
           >
             {t("settings.security.mfa_enroll_btn", "Enable 2FA")}
           </Button>
@@ -494,7 +494,7 @@ export function AccountSecuritySection({
 
         {!mfaEnabled && mfaEnrollSecret && (
           <div className="space-y-2.5 pt-1">
-            <div className="p-2.5 rounded bg-[var(--um-surface)] border border-[var(--um-border)] text-xs space-y-1">
+            <div className="p-3 rounded-lg bg-[var(--um-ground)] border border-[var(--um-border)] text-xs space-y-1">
               <div className="font-semibold text-[var(--um-ink)]">
                 {t("settings.security.mfa_setup_key", "Setup Key")}
               </div>
@@ -515,7 +515,7 @@ export function AccountSecuritySection({
                 value={mfaVerifyCode}
                 onChange={(e) => setMfaVerifyCode(e.target.value)}
                 placeholder="123456"
-                className="w-32 h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] tabular-nums"
+                className="w-32 h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg tabular-nums"
               />
               <Button
                 type="button"
@@ -542,7 +542,7 @@ export function AccountSecuritySection({
                     setMfaBusy(false);
                   }
                 }}
-                className="px-3 h-8 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold"
+                className="px-3 h-8 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold"
               >
                 {t("settings.security.mfa_verify_btn", "Verify & Activate")}
               </Button>
@@ -570,7 +570,7 @@ export function AccountSecuritySection({
                   "settings.security.mfa_disable_ph",
                   "6-digit code or recovery code",
                 )}
-                className="flex-1 max-w-xs h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] tabular-nums"
+                className="flex-1 max-w-xs h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg tabular-nums"
               />
               <Button
                 type="button"
@@ -606,11 +606,11 @@ export function AccountSecuritySection({
       {/* Client App Passwords */}
       <div
         data-testid="mailbox-app-passwords-card"
-        className="rounded-xl border border-border bg-card p-5 space-y-3 max-w-xl"
+        className="rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)] p-5 space-y-3"
       >
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <h4 className="text-xs font-semibold text-[var(--um-ink)]">
+            <h4 className="text-sm font-semibold tracking-[-0.01em] text-[var(--um-ink)]">
               {t("settings.security.app_pw_title", "Client App Passwords")}
             </h4>
             <p className="text-xs text-[var(--um-ink-secondary)] mt-0.5">
@@ -624,7 +624,7 @@ export function AccountSecuritySection({
             <Link
               to="/guides/clients"
               data-testid="link-client-guides"
-              className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline shrink-0"
+              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--um-ink)] underline underline-offset-4 shrink-0"
             >
               <span>{t("webmail_next.client_guides", "Client Guides")}</span>
               <ExternalLink className="w-3 h-3" />
@@ -633,7 +633,7 @@ export function AccountSecuritySection({
             <a
               href="/guides/clients"
               data-testid="link-client-guides"
-              className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline shrink-0"
+              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--um-ink)] underline underline-offset-4 shrink-0"
             >
               <span>{t("webmail_next.client_guides", "Client Guides")}</span>
               <ExternalLink className="w-3 h-3" />
@@ -642,7 +642,7 @@ export function AccountSecuritySection({
         </div>
 
         {appError && (
-          <div className="p-2.5 bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded text-[var(--um-danger-text)] text-xs">
+          <div className="px-3 py-2.5 bg-[var(--um-danger-fill-soft)] border border-[var(--um-danger-border)] rounded-lg text-[var(--um-danger-text)] text-xs">
             {appError}
           </div>
         )}
@@ -656,7 +656,7 @@ export function AccountSecuritySection({
               )}
             </div>
             <div className="flex items-center gap-2">
-              <code className="flex-1 px-2 py-1 rounded bg-[var(--um-surface)] font-mono text-xs select-all break-all">
+              <code className="flex-1 px-2 py-1 rounded-md bg-[var(--um-ground)] font-mono text-xs select-all break-all">
                 {newAppSecret}
               </code>
               <Button
@@ -705,14 +705,14 @@ export function AccountSecuritySection({
               "settings.security.app_pw_name_ph",
               "Device name (e.g. Mac Mail)",
             )}
-            className="flex-1 h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+            className="flex-1 h-8 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] rounded-lg"
           />
           <Button
             data-testid="btn-create-app-password"
             type="submit"
             size="sm"
             disabled={appBusy || !appName.trim()}
-            className="px-3 h-8 bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold gap-1"
+            className="px-3 h-8 rounded-lg bg-[var(--um-cta)] text-[var(--um-cta-foreground)] hover:bg-[var(--um-cta-hover)] text-xs font-semibold gap-1"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{t("settings.security.app_pw_create", "Generate")}</span>
@@ -720,11 +720,11 @@ export function AccountSecuritySection({
         </form>
 
         {appPasswords.length > 0 && (
-          <div className="space-y-1.5 pt-1">
+          <div className="divide-y divide-[var(--um-border)] border-t border-[var(--um-border)]">
             {appPasswords.map((ap) => (
               <div
                 key={ap.id}
-                className="px-3 py-2 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] flex items-center justify-between gap-2 text-xs"
+                className="flex items-center justify-between gap-2 py-2.5 text-xs"
               >
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex items-center gap-2">
