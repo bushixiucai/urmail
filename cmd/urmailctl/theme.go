@@ -268,10 +268,10 @@ func newThemeCLIService(store theme.Store) *theme.Service {
 func resolveThemeCoreVersion() string {
 	coreVer := strings.TrimPrefix(strings.TrimSpace(os.Getenv("URMAIL_CORE_VERSION")), "v")
 	if coreVer == "" || strings.EqualFold(coreVer, "dev") {
-		return "1.0.0"
+		return contracts.NormalizeCoreVersion("")
 	}
 	if _, err := contracts.ParseSemVer(coreVer); err != nil {
-		return "1.0.0"
+		return contracts.NormalizeCoreVersion("")
 	}
 	return coreVer
 }
