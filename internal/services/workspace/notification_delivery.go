@@ -212,11 +212,10 @@ func (s Notifications) deliver(ctx context.Context, caller NotificationCaller, d
 	var enabled bool
 	err = s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM workspace.notifications n
 	JOIN public.mailboxes m ON m.id=n.mailbox_id AND m.tenant_id=n.tenant_id AND m.status='active'
-	JOIN workspace.notification_preferences p ON (p.tenant_id,p.mailbox_id,p.source_app,p.type_id)=(n.tenant_id,n.mailbox_id,n.source_app,n.type_id)
-	JOIN integration.plugin_account_links l ON l.id=$3 AND l.revoked_at IS NULL
+	JOIN integration.plugin_account_links l ON l.id=$2 AND l.revoked_at IS NULL
 	JOIN integration.mailbox_plugin_grants g ON (g.tenant_id,g.mailbox_id,g.plugin_id)=(l.tenant_id,l.mailbox_id,l.plugin_id)
 		AND g.revoked_at IS NULL AND g.added_to_workspace
-	WHERE ($4::text='' OR ($4=ANY(l.delegated_scopes) AND $4=ANY(g.granted_scopes))) AND n.id=$1 AND p.channel=$2 AND p.enabled AND (n.expires_at IS NULL OR n.expires_at>now()))`, n.ID, d.channel, d.binding, requiredScope).Scan(&enabled)
+	WHERE ($3::text='' OR ($3=ANY(l.delegated_scopes) AND $3=ANY(g.granted_scopes))) AND n.id=$1 AND (n.expires_at IS NULL OR n.expires_at>now()))`, n.ID, d.binding, requiredScope).Scan(&enabled)
 	if err != nil || !enabled {
 		return false, err
 	}

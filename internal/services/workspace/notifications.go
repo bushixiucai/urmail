@@ -257,34 +257,8 @@ func (s Notifications) MarkRead(ctx context.Context, tenantID, mailboxID, id int
 	})
 }
 
-func humanizeChannelToken(s string) string {
-	parts := strings.FieldsFunc(strings.TrimSpace(s), func(r rune) bool {
-		return r == '-' || r == '_' || r == '/' || r == ':' || r == '.' || r == ' '
-	})
-	for i, p := range parts {
-		if len(p) > 0 {
-			parts[i] = strings.ToUpper(p[:1]) + p[1:]
-		}
-	}
-	return strings.Join(parts, " ")
-}
-
-func resolveChannelLabel(pluginID, manifestName, channelID string, channelCount int) string {
-	name := strings.TrimSpace(manifestName)
-	ch := humanizeChannelToken(channelID)
-	if name != "" {
-		if channelCount > 1 && ch != "" && !strings.EqualFold(name, ch) {
-			return name + " · " + ch
-		}
-		return name
-	}
-	if ch != "" {
-		return ch
-	}
-	return humanizeChannelToken(pluginID)
-}
-
-// Preferences lists the notification types and channels available to a mailbox.
+// Preferences lists the in-app notification choices of a mailbox. External
+// channels such as chat plugins are controlled by the channel plugin itself.
 func (s Notifications) Preferences(ctx context.Context, tenantID, mailboxID int64) ([]NotificationPreference, error) {
 	result := []NotificationPreference{}
 	if s.Pool == nil || s.Pool.Pool == nil {
@@ -294,11 +268,6 @@ func (s Notifications) Preferences(ctx context.Context, tenantID, mailboxID int6
 	if err != nil {
 		return nil, err
 	}
-	type boundChannel struct {
-		name  string
-		label string
-	}
-	var channels []boundChannel
 	for _, rec := range records {
 		if !rec.ApprovedByOperator || rec.Manifest.Providers == nil {
 			continue
@@ -317,20 +286,6 @@ func (s Notifications) Preferences(ctx context.Context, tenantID, mailboxID int6
 				return nil, err
 			}
 		}
-		channelCount := len(rec.Manifest.Providers.NotificationChannels)
-		for _, decl := range rec.Manifest.Providers.NotificationChannels {
-			name := source + "/" + decl.ID
-			bound, err := s.channelAllowed(ctx, tenantID, mailboxID, name, 0)
-			if err != nil {
-				return nil, err
-			}
-			if bound {
-				channels = append(channels, boundChannel{
-					name:  name,
-					label: resolveChannelLabel(rec.ID, rec.Manifest.Name, decl.ID, channelCount),
-				})
-			}
-		}
 	}
 	var rows []store.WorkspaceNotificationPreferencesRow
 	err = db.WithServiceTenantTx(ctx, s.Pool, tenantID, 0, mailboxID, func(tx pgx.Tx) error {
@@ -340,10 +295,6 @@ func (s Notifications) Preferences(ctx context.Context, tenantID, mailboxID int6
 	})
 	if err != nil {
 		return nil, err
-	}
-	values := map[[3]string]bool{}
-	for _, row := range rows {
-		values[[3]string{row.SourceApp, row.TypeID, row.Channel}] = row.Enabled
 	}
 	for _, r := range rows {
 		if r.Channel != "inapp" || r.SourceApp == "core:mail" {
@@ -363,15 +314,6 @@ func (s Notifications) Preferences(ctx context.Context, tenantID, mailboxID int6
 			Enabled:   r.Enabled,
 			Mandatory: r.Mandatory,
 		})
-		for _, channel := range channels {
-			result = append(result, NotificationPreference{
-				SourceApp:    r.SourceApp,
-				TypeID:       r.TypeID,
-				Channel:      channel.name,
-				ChannelLabel: channel.label,
-				Enabled:      values[[3]string{r.SourceApp, r.TypeID, channel.name}],
-			})
-		}
 	}
 	return result, nil
 }
@@ -388,35 +330,8 @@ func (s Notifications) SetPreference(ctx context.Context, tenantID, mailboxID in
 	if !ok {
 		return ErrForbidden
 	}
-	if channel != "inapp" && enabled {
-		on, err := s.channelAllowed(ctx, tenantID, mailboxID, channel, 0)
-		if err != nil {
-			return err
-		}
-		if !on {
-			return ErrForbidden
-		}
-		if source == "core:mail" {
-			pluginID, _, ok := channelParts(channel)
-			if !ok {
-				return ErrForbidden
-			}
-			var granted bool
-			err = s.Pool.QueryRow(ctx, `SELECT EXISTS(
-				SELECT 1 FROM integration.plugin_account_links l
-				JOIN integration.mailbox_plugin_grants g
-				  ON (g.tenant_id,g.mailbox_id,g.plugin_id)=(l.tenant_id,l.mailbox_id,l.plugin_id)
-				WHERE l.tenant_id=$1 AND l.mailbox_id=$2 AND l.plugin_id=$3
-				  AND l.revoked_at IS NULL AND g.revoked_at IS NULL AND g.added_to_workspace
-				  AND 'mail:read'=ANY(l.delegated_scopes) AND 'mail:read'=ANY(g.granted_scopes))`,
-				tenantID, mailboxID, pluginID).Scan(&granted)
-			if err != nil {
-				return err
-			}
-			if !granted {
-				return ErrForbidden
-			}
-		}
+	if channel != "inapp" {
+		return ErrInvalidInput
 	}
 	return db.WithServiceTenantTx(ctx, s.Pool, tenantID, 0, mailboxID, func(tx pgx.Tx) error {
 		n, err := store.New(tx).WorkspaceSetNotificationPreference(ctx, store.WorkspaceSetNotificationPreferenceParams{TenantID: tenantID, MailboxID: mailboxID, SourceApp: source, TypeID: typeID, Channel: channel, Enabled: enabled})

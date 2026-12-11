@@ -28,7 +28,7 @@ func TestWorkspaceMemberNotificationsPG(t *testing.T) {
 	ctx := t.Context()
 	dsn := testdb.New(t)
 	testdb.MigrateTo(t, dsn, 178)
-	testdb.MigrateTo(t, dsn, 214)
+	testdb.MigrateTo(t, dsn, 221)
 	pool, err := db.OpenPlatform(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -97,27 +97,6 @@ func TestWorkspaceMemberNotificationsPG(t *testing.T) {
 
 }
 
-func TestResolveChannelLabel(t *testing.T) {
-	cases := []struct {
-		pluginID     string
-		manifestName string
-		channelID    string
-		channelCount int
-		want         string
-	}{
-		{"chat-bot", "Chat Bot", "chat", 1, "Chat Bot"},
-		{"chat-bot", "Chat Bot", "alerts", 2, "Chat Bot · Alerts"},
-		{"chat-bot", "Chat", "chat", 2, "Chat"},
-		{"chat-bot", "", "direct-message", 1, "Direct Message"},
-		{"chat-bot", "", "", 1, "Chat Bot"},
-	}
-	for _, tc := range cases {
-		if got := resolveChannelLabel(tc.pluginID, tc.manifestName, tc.channelID, tc.channelCount); got != tc.want {
-			t.Fatalf("resolveChannelLabel(%q, %q, %q, %d) = %q, want %q", tc.pluginID, tc.manifestName, tc.channelID, tc.channelCount, got, tc.want)
-		}
-	}
-}
-
 func TestWorkspaceSearchPartialResults(t *testing.T) {
 	item := SearchItem{ID: "1", Type: "note", Title: "Example", Link: "/workspace/notes?note=1"}
 	sources := []SearchSource{
@@ -150,8 +129,8 @@ func exerciseNotificationQueue(t *testing.T, s Notifications) {
 	t.Helper()
 	ctx := t.Context()
 	ch := "plugin:channel/chat"
-	if err := s.SetPreference(ctx, 1, 1, "core:mail", "mail.received", ch, true); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("missing binding: %v", err)
+	if err := s.SetPreference(ctx, 1, 1, "core:mail", "mail.received", ch, true); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("plugin channels are controlled by the plugin: %v", err)
 	}
 	_, err := s.Pool.Exec(ctx, `INSERT INTO integration.plugins(id,version,image_digest,manifest,approved_by_operator,enabled,status)
 	VALUES ('channel','1.0.0','test','{"schema_version":5,"name":"Chat Bridge","providers":{"notification_channels":[{"id":"chat","label_key":"chat","binding_schema":{}}],"notification_sources":[{"type":"custom","label_key":"new","default_channels":["inapp"]}]}}',true,true,'running');
@@ -164,20 +143,13 @@ func exerciseNotificationQueue(t *testing.T, s Notifications) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var sawChannelLabel bool
 	for _, p := range prefs {
 		if p.SourceApp == "core:mail" || p.TypeID == "mail.received" {
 			t.Fatalf("core:mail should be excluded from preferences: %+v", p)
 		}
-		if p.Channel == ch {
-			if p.ChannelLabel != "Chat Bridge" {
-				t.Fatalf("channel label = %q, want %q", p.ChannelLabel, "Chat Bridge")
-			}
-			sawChannelLabel = true
+		if p.Channel != "inapp" {
+			t.Fatalf("external channels must not be member preferences: %+v", p)
 		}
-	}
-	if !sawChannelLabel {
-		t.Fatalf("expected bound external channel %q in preferences: %+v", ch, prefs)
 	}
 	custom := NewNotification{TypeID: "custom", TitleKey: "new", EventKey: "test"}
 	if _, err = s.CreateFromPlugin(ctx, "channel", 1, custom); err != nil {
@@ -186,9 +158,6 @@ func exerciseNotificationQueue(t *testing.T, s Notifications) {
 	custom.TypeID = "security.alert"
 	if _, err = s.CreateFromPlugin(ctx, "channel", 1, custom); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("undeclared type: %v", err)
-	}
-	if err = s.SetPreference(ctx, 1, 1, "core:mail", "mail.received", ch, true); err != nil {
-		t.Fatal(err)
 	}
 	event := NewNotification{SourceApp: "core:mail", TypeID: "mail.received", EventKey: "1", TitleKey: "new"}
 	enq := func(key string) {
@@ -224,13 +193,11 @@ func exerciseNotificationQueue(t *testing.T, s Notifications) {
 	if len(channel.calls) != 2 || channel.calls[0].RequestID != channel.calls[1].RequestID {
 		t.Fatalf("different retry identities: %+v", channel.calls)
 	}
+	// No member preference is needed: the plugin decides what to forward.
 	enq("two")
-	if err = s.SetPreference(ctx, 1, 1, "core:mail", "mail.received", ch, false); err != nil {
-		t.Fatal(err)
-	}
 	dispatch(false)
-	if err = s.SetPreference(ctx, 1, 1, "core:mail", "mail.received", ch, true); err != nil {
-		t.Fatal(err)
+	if len(channel.calls) != 3 {
+		t.Fatalf("provider calls after plugin-controlled fan-out = %d", len(channel.calls))
 	}
 	enq("three")
 	exec("UPDATE integration.plugin_account_links SET revoked_at=now()")
@@ -239,7 +206,7 @@ func exerciseNotificationQueue(t *testing.T, s Notifications) {
 	enq("four")
 	exec("UPDATE integration.mailbox_plugin_grants SET revoked_at=now()")
 	dispatch(false)
-	if len(channel.calls) != 2 {
+	if len(channel.calls) != 3 {
 		t.Fatalf("delivery after revocation: %v", channel.calls)
 	}
 }
