@@ -420,21 +420,18 @@ function WorkspaceHomePageDefault() {
             data-testid="kpi-unread-mail"
             className="group flex h-full flex-col justify-center gap-1 px-4 py-3 transition-colors duration-150 hover:bg-accent/50 focus:outline-none focus-visible:bg-accent/50"
           >
-            <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Inbox className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate">
-                {t("workspace.home.kpi_unread_mail")}
-              </span>
+            <div className="text-xs font-medium text-muted-foreground truncate">
+              {t("workspace.home.kpi_unread_mail")}
             </div>
             {foldersQuery.isLoading ? (
-              <Skeleton className="h-6 w-10" />
+              <Skeleton className="h-7 w-10" />
             ) : foldersQuery.isError ? (
               <span className="text-sm text-destructive">—</span>
             ) : (
               <div className="flex items-center gap-1.5">
                 <p
                   className={cn(
-                    "text-lg font-semibold leading-tight tabular-nums",
+                    "text-2xl font-semibold leading-tight tracking-tight tabular-nums",
                     unreadMailCount > 0
                       ? "text-foreground"
                       : "text-muted-foreground",
@@ -464,22 +461,19 @@ function WorkspaceHomePageDefault() {
           <Link
             to="/workspace/calendar"
             data-testid="kpi-today-events"
-            className="group flex h-full flex-col justify-center gap-1 px-4 py-3 transition-colors duration-150 hover:bg-accent/50 focus:outline-none focus-visible:bg-accent/50"
+            className="group flex h-full flex-col justify-center gap-1.5 px-5 py-3.5 transition-colors duration-150 hover:bg-accent/50 focus:outline-none focus-visible:bg-accent/50"
           >
-            <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Calendar className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate">
-                {t("workspace.home.kpi_today_events")}
-              </span>
+            <div className="text-xs font-medium text-muted-foreground truncate">
+              {t("workspace.home.kpi_today_events")}
             </div>
             {eventsQuery.isLoading ? (
-              <Skeleton className="h-6 w-10" />
+              <Skeleton className="h-7 w-10" />
             ) : eventsQuery.isError ? (
               <span className="text-sm text-destructive">—</span>
             ) : (
               <p
                 className={cn(
-                  "text-lg font-semibold leading-tight tabular-nums",
+                  "text-2xl font-semibold leading-tight tracking-tight tabular-nums",
                   todayEventsCount > 0
                     ? "text-foreground"
                     : "text-muted-foreground",
@@ -502,23 +496,20 @@ function WorkspaceHomePageDefault() {
           <Link
             to="/workspace/tasks"
             data-testid="kpi-open-tasks"
-            className="group flex h-full flex-col justify-center gap-1 px-4 py-3 transition-colors duration-150 hover:bg-accent/50 focus:outline-none focus-visible:bg-accent/50"
+            className="group flex h-full flex-col justify-center gap-1.5 px-5 py-3.5 transition-colors duration-150 hover:bg-accent/50 focus:outline-none focus-visible:bg-accent/50"
           >
-            <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <CheckSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate">
-                {t("workspace.home.kpi_open_tasks")}
-              </span>
+            <div className="text-xs font-medium text-muted-foreground truncate">
+              {t("workspace.home.kpi_open_tasks")}
             </div>
             {tasksQuery.isLoading ? (
-              <Skeleton className="h-6 w-14" />
+              <Skeleton className="h-7 w-14" />
             ) : tasksQuery.isError ? (
               <span className="text-sm text-destructive">—</span>
             ) : (
               <div className="flex items-center gap-2">
                 <p
                   className={cn(
-                    "text-lg font-semibold leading-tight tabular-nums",
+                    "text-2xl font-semibold leading-tight tracking-tight tabular-nums",
                     openTasksCount > 0
                       ? "text-foreground"
                       : "text-muted-foreground",
@@ -553,48 +544,69 @@ function WorkspaceHomePageDefault() {
           <Link
             to="/workspace/settings?tab=quota"
             data-testid="kpi-storage"
-            className="group flex h-full min-w-0 flex-col justify-center gap-1 px-4 py-3 transition-colors duration-150 hover:bg-accent/50 focus:outline-none focus-visible:bg-accent/50"
+            className="group flex h-full min-w-0 flex-col justify-center gap-1.5 px-5 py-3.5 transition-colors duration-150 hover:bg-accent/50 focus:outline-none focus-visible:bg-accent/50"
           >
-            <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <HardDrive className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate">
-                {t("workspace.home.kpi_storage")}
-              </span>
+            <div className="text-xs font-medium text-muted-foreground truncate">
+              {t("workspace.home.kpi_storage")}
             </div>
             {quotaQuery.isLoading ? (
-              <Skeleton className="h-6 w-20" />
+              <Skeleton className="h-7 w-20" />
             ) : quotaQuery.isError ? (
               <span className="text-sm text-destructive">—</span>
             ) : quotaQuery.data && quotaQuery.data.quota_bytes > 0 ? (
-              <div className="flex min-w-0 items-baseline gap-1.5">
-                <p
-                  className={cn(
-                    "shrink-0 text-lg font-semibold leading-tight tabular-nums",
-                    quotaQuery.data.used_bytes > 0
-                      ? "text-foreground"
-                      : "text-muted-foreground",
-                  )}
-                >
-                  {Math.min(
-                    100,
-                    Math.round(
-                      (quotaQuery.data.used_bytes /
-                        quotaQuery.data.quota_bytes) *
+              <div className="space-y-1.5">
+                <div className="flex min-w-0 items-baseline justify-between gap-1.5">
+                  <div className="flex min-w-0 items-baseline gap-1.5">
+                    <p
+                      className={cn(
+                        "shrink-0 text-2xl font-semibold leading-tight tracking-tight tabular-nums",
+                        quotaQuery.data.used_bytes > 0
+                          ? "text-foreground"
+                          : "text-muted-foreground",
+                      )}
+                    >
+                      {formatBytes(quotaQuery.data.used_bytes)}
+                    </p>
+                    <span className="truncate text-xs tabular-nums text-muted-foreground">
+                      / {formatBytes(quotaQuery.data.quota_bytes)}
+                    </span>
+                  </div>
+                  <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                    {Math.min(
+                      100,
+                      Math.round(
+                        (quotaQuery.data.used_bytes /
+                          quotaQuery.data.quota_bytes) *
+                          100,
+                      ),
+                    )}
+                    %
+                  </span>
+                </div>
+                <div className="h-1 w-full overflow-hidden rounded-full bg-muted">
+                  <div
+                    className="h-full rounded-full bg-foreground/60 transition-all"
+                    style={{
+                      width: `${Math.min(
                         100,
-                    ),
-                  )}
-                  %
-                </p>
-                <span className="truncate text-xs tabular-nums text-muted-foreground">
-                  {formatBytes(quotaQuery.data.used_bytes)} /{" "}
-                  {formatBytes(quotaQuery.data.quota_bytes)}
-                </span>
+                        Math.max(
+                          4,
+                          Math.round(
+                            (quotaQuery.data.used_bytes /
+                              quotaQuery.data.quota_bytes) *
+                              100,
+                          ),
+                        ),
+                      )}%`,
+                    }}
+                  />
+                </div>
               </div>
             ) : quotaQuery.data ? (
               <div className="flex min-w-0 items-baseline gap-1.5">
                 <p
                   className={cn(
-                    "shrink-0 text-lg font-semibold leading-tight tabular-nums",
+                    "shrink-0 text-2xl font-semibold leading-tight tracking-tight tabular-nums",
                     quotaQuery.data.used_bytes > 0
                       ? "text-foreground"
                       : "text-muted-foreground",
@@ -607,7 +619,7 @@ function WorkspaceHomePageDefault() {
                 </span>
               </div>
             ) : (
-              <p className="truncate text-lg font-semibold leading-tight text-muted-foreground">
+              <p className="truncate text-2xl font-semibold leading-tight tracking-tight text-muted-foreground">
                 {t("workspace.home.kpi_storage_unlimited")}
               </p>
             )}
@@ -828,16 +840,21 @@ function WorkspaceHomePageDefault() {
                         <Link
                           to={`/workspace/calendar?event=${ev.id}&date=${ev.starts_at.slice(0, 10)}`}
                           data-testid={`schedule-event-item-${ev.id}`}
-                          className="-mx-2 block rounded-md px-2 py-2.5 transition-colors hover:bg-accent/50"
+                          className="-mx-2 flex items-baseline gap-3 rounded-md px-2 py-2.5 transition-colors hover:bg-accent/50"
                         >
-                          <p className="truncate text-sm font-medium text-foreground">
-                            {ev.summary}
-                          </p>
-                          <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
-                            {formatEventDayLabel(ev.starts_at)} ·{" "}
-                            {formatH23TimeShort(ev.starts_at)} –{" "}
-                            {formatH23TimeShort(ev.ends_at)}
-                          </p>
+                          <span className="w-24 shrink-0 text-xs tabular-nums text-muted-foreground">
+                            {formatEventDayLabel(ev.starts_at)}{" "}
+                            {formatH23TimeShort(ev.starts_at)}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium text-foreground">
+                              {ev.summary}
+                            </p>
+                            <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
+                              {formatH23TimeShort(ev.starts_at)} –{" "}
+                              {formatH23TimeShort(ev.ends_at)}
+                            </p>
+                          </div>
                         </Link>
                       </li>
                     ))}
@@ -1213,17 +1230,17 @@ function WorkspaceHomePageDefault() {
       className="mx-auto w-full max-w-[1160px] space-y-6 px-4 py-6 sm:px-6 lg:px-8"
     >
       {/* Header */}
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 duration-200">
+      <header className="flex flex-col gap-4 border-b border-border/70 pb-5 sm:flex-row sm:items-end sm:justify-between motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 duration-200">
         <div className="space-y-1">
+          <p className="text-xs text-muted-foreground tabular-nums">
+            {formattedToday}
+          </p>
           <h1
             data-testid="workspace-home-greeting"
-            className="text-2xl font-semibold tracking-tight text-foreground"
+            className="text-[26px] font-semibold leading-tight tracking-tight text-foreground"
           >
             {greetingText}
           </h1>
-          <p className="text-[13.5px] text-muted-foreground tabular-nums">
-            {formattedToday}
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

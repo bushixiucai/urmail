@@ -1048,7 +1048,7 @@ function WorkspaceShellDefault() {
                       {showMailBadge && (
                         <span
                           data-testid="workspace-nav-mail-badge"
-                          className="inline-flex h-4 min-w-[18px] items-center justify-center rounded-full bg-primary px-1.5 text-[10px] font-semibold leading-none text-primary-foreground tabular-nums"
+                          className="text-xs font-medium leading-none text-muted-foreground tabular-nums"
                         >
                           {formatBadgeCount(unreadMailCount)}
                         </span>
@@ -1057,10 +1057,10 @@ function WorkspaceShellDefault() {
                         <span
                           data-testid="workspace-nav-tasks-badge"
                           className={[
-                            "inline-flex h-4 min-w-[18px] items-center justify-center rounded-full px-1.5 text-[10px] font-semibold leading-none tabular-nums",
+                            "text-xs font-medium leading-none tabular-nums",
                             hasOverdueTasks
-                              ? "bg-destructive text-destructive-foreground"
-                              : "bg-muted-foreground/20 text-foreground",
+                              ? "rounded-full bg-destructive px-1.5 py-0.5 text-[10px] font-semibold text-destructive-foreground"
+                              : "text-muted-foreground",
                           ].join(" ")}
                         >
                           {formatBadgeCount(openTasksCount)}
