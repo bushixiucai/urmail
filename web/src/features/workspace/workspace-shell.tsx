@@ -22,27 +22,46 @@ import {
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
+  AppWindow,
   ArrowDown,
   ArrowUp,
+  Bell,
   Blocks,
   BookUser,
+  Bot,
+  Brain,
   Building2,
   Calendar,
   CheckSquare,
   FileText,
+  Folder,
   Globe,
   HelpCircle,
   Home,
+  Inbox,
+  Layers,
   LogOut,
   Mail,
+  MailPlus,
+  Menu,
+  MessageSquare,
   Monitor,
   Moon,
   MoreHorizontal,
   Pin,
+  Puzzle,
+  RefreshCw,
   Search,
+  Send,
   Settings,
+  Shield,
   SlidersHorizontal,
+  Sparkles,
   Sun,
+  Users,
+  Wand2,
+  Zap,
+  type LucideIcon,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
@@ -92,7 +111,6 @@ import {
   type NormalizedWorkspaceAppItem,
   type WorkspaceAppsResponse,
 } from "@/features/workspace/apps/workspace-apps-page";
-import { PluginIcon } from "@/features/workspace/components/plugin-icon";
 import { WorkspaceCommandPalette } from "@/features/workspace/components/workspace-command-palette";
 import { listTasks } from "@/features/workspace/tasks/api";
 import {
@@ -183,12 +201,167 @@ function formatBadgeCount(count: number): string {
   return count > 99 ? "99+" : String(count);
 }
 
-function getAppIconName(app: NormalizedWorkspaceAppItem): string | undefined {
-  const withIcon = app as NormalizedWorkspaceAppItem & { icon?: string };
-  if (typeof withIcon.icon === "string" && withIcon.icon.trim()) {
-    return withIcon.icon.trim();
+const APP_ICON_MAP: Record<string, { key: string; Icon: LucideIcon }> = {
+  mail: { key: "mail", Icon: Mail },
+  email: { key: "mail", Icon: Mail },
+  envelope: { key: "mail", Icon: Mail },
+  "mail-plus": { key: "mail-plus", Icon: MailPlus },
+  inbox: { key: "inbox", Icon: Inbox },
+  send: { key: "send", Icon: Send },
+  "paper-plane": { key: "send", Icon: Send },
+  bot: { key: "bot", Icon: Bot },
+  robot: { key: "bot", Icon: Bot },
+  sparkles: { key: "sparkles", Icon: Sparkles },
+  sparkle: { key: "sparkles", Icon: Sparkles },
+  ai: { key: "sparkles", Icon: Sparkles },
+  wand: { key: "wand", Icon: Wand2 },
+  "wand-2": { key: "wand", Icon: Wand2 },
+  wand2: { key: "wand", Icon: Wand2 },
+  magic: { key: "wand", Icon: Wand2 },
+  brain: { key: "brain", Icon: Brain },
+  refresh: { key: "refresh", Icon: RefreshCw },
+  "refresh-cw": { key: "refresh", Icon: RefreshCw },
+  sync: { key: "refresh", Icon: RefreshCw },
+  message: { key: "message", Icon: MessageSquare },
+  "message-square": { key: "message", Icon: MessageSquare },
+  chat: { key: "message", Icon: MessageSquare },
+  bell: { key: "bell", Icon: Bell },
+  notification: { key: "bell", Icon: Bell },
+  notifications: { key: "bell", Icon: Bell },
+  notify: { key: "bell", Icon: Bell },
+  globe: { key: "globe", Icon: Globe },
+  web: { key: "globe", Icon: Globe },
+  calendar: { key: "calendar", Icon: Calendar },
+  users: { key: "users", Icon: Users },
+  contacts: { key: "users", Icon: Users },
+  folder: { key: "folder", Icon: Folder },
+  shield: { key: "shield", Icon: Shield },
+  security: { key: "shield", Icon: Shield },
+  zap: { key: "zap", Icon: Zap },
+  automation: { key: "zap", Icon: Zap },
+  layers: { key: "layers", Icon: Layers },
+  "check-square": { key: "tasks", Icon: CheckSquare },
+  tasks: { key: "tasks", Icon: CheckSquare },
+  "file-text": { key: "notes", Icon: FileText },
+  notes: { key: "notes", Icon: FileText },
+  blocks: { key: "blocks", Icon: Blocks },
+  search: { key: "search", Icon: Search },
+  settings: { key: "settings", Icon: Settings },
+  "app-window": { key: "app-window", Icon: AppWindow },
+  puzzle: { key: "puzzle", Icon: Puzzle },
+};
+
+function normalizeIconToken(raw?: string | null): string {
+  if (typeof raw !== "string") return "";
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[_\s]+/g, "-");
+}
+
+function resolveAppIconFromToken(
+  raw?: string | null,
+): { key: string; Icon: LucideIcon } | undefined {
+  const token = normalizeIconToken(raw);
+  if (!token) return undefined;
+  return APP_ICON_MAP[token];
+}
+
+function resolveAppIconFromCapabilities(
+  app: NormalizedWorkspaceAppItem,
+): { key: string; Icon: LucideIcon } | undefined {
+  const capabilities = [
+    ...(Array.isArray(app.provides) ? app.provides : []),
+    ...(Array.isArray(app.delegated_scopes) ? app.delegated_scopes : []),
+    ...(Array.isArray(app.granted_scopes) ? app.granted_scopes : []),
+  ].map((entry) => entry.trim().toLowerCase());
+
+  for (const cap of capabilities) {
+    if (
+      cap.startsWith("ai.") ||
+      cap.startsWith("ai:") ||
+      cap.startsWith("summary@") ||
+      cap.includes("assistant")
+    ) {
+      return { key: "sparkles", Icon: Sparkles };
+    }
+    if (
+      cap.startsWith("mail.source") ||
+      cap.startsWith("source.mail") ||
+      cap.includes("sync")
+    ) {
+      return { key: "refresh", Icon: RefreshCw };
+    }
+    if (cap.startsWith("notify.") || cap.startsWith("notification")) {
+      return { key: "bell", Icon: Bell };
+    }
+    if (cap.startsWith("bot.")) {
+      return { key: "bot", Icon: Bot };
+    }
+    if (cap.startsWith("messaging.") || cap.startsWith("chat.")) {
+      return { key: "message", Icon: MessageSquare };
+    }
+    if (
+      cap.startsWith("auth.") ||
+      cap.startsWith("auth:") ||
+      cap.startsWith("security.")
+    ) {
+      return { key: "shield", Icon: Shield };
+    }
+    if (cap.startsWith("mail.") || cap.startsWith("mail:")) {
+      return { key: "inbox", Icon: Inbox };
+    }
+    if (cap.startsWith("calendar.") || cap.startsWith("calendar:")) {
+      return { key: "calendar", Icon: Calendar };
+    }
+    if (cap.startsWith("contacts.") || cap.startsWith("contacts:")) {
+      return { key: "users", Icon: Users };
+    }
+    if (cap.startsWith("tasks.") || cap.startsWith("tasks:")) {
+      return { key: "tasks", Icon: CheckSquare };
+    }
+    if (cap.startsWith("notes.") || cap.startsWith("notes:")) {
+      return { key: "notes", Icon: FileText };
+    }
+    if (cap.startsWith("storage.") || cap.startsWith("files.")) {
+      return { key: "folder", Icon: Folder };
+    }
+    if (cap.startsWith("webhook.") || cap.startsWith("workflow.")) {
+      return { key: "zap", Icon: Zap };
+    }
   }
   return undefined;
+}
+
+function resolvePinnedAppIcon(app: NormalizedWorkspaceAppItem): {
+  key: string;
+  Icon: LucideIcon;
+} {
+  const withMeta = app as NormalizedWorkspaceAppItem & {
+    icon?: string;
+    category?: string;
+    nav?: { icon?: string };
+  };
+  return (
+    resolveAppIconFromToken(withMeta.icon) ??
+    resolveAppIconFromToken(withMeta.nav?.icon) ??
+    resolveAppIconFromToken(withMeta.category) ??
+    resolveAppIconFromCapabilities(app) ?? {
+      key: "app-window",
+      Icon: AppWindow,
+    }
+  );
+}
+
+function PinnedAppIcon({
+  app,
+  className = "h-4 w-4 shrink-0",
+}: {
+  app: NormalizedWorkspaceAppItem;
+  className?: string;
+}) {
+  const { key, Icon } = resolvePinnedAppIcon(app);
+  return <Icon className={className} data-icon={key} aria-hidden="true" />;
 }
 
 function getAppLabel(
@@ -297,6 +470,7 @@ function WorkspaceShellDefault() {
   }, [adminDomainsData]);
   const mobileMenuRef = useRef<HTMLDivElement>(null);
   const mobileMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const mobileHeaderMenuBtnRef = useRef<HTMLButtonElement>(null);
   const managePinnedRef = useRef<HTMLDivElement>(null);
   const managePinnedBtnRef = useRef<HTMLButtonElement>(null);
   const userToggledSidebarRef = useRef(false);
@@ -346,7 +520,8 @@ function WorkspaceShellDefault() {
       if (
         target &&
         !mobileMenuRef.current?.contains(target) &&
-        !mobileMenuBtnRef.current?.contains(target)
+        !mobileMenuBtnRef.current?.contains(target) &&
+        !mobileHeaderMenuBtnRef.current?.contains(target)
       ) {
         setMobileMenuOpen(false);
       }
@@ -664,49 +839,71 @@ function WorkspaceShellDefault() {
               </div>
 
               {isExpanded ? (
-                <button
-                  type="button"
-                  data-testid="workspace-command-trigger"
-                  onClick={() => setCommandOpen(true)}
-                  aria-label={t("workspace.command.trigger_label", {
-                    defaultValue: "Search workspace (⌘K)",
-                  })}
-                  className="mb-1.5 flex h-8 w-full items-center justify-between gap-2 rounded-md border border-border/70 bg-background/80 px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                >
-                  <span className="flex items-center gap-2 truncate">
-                    <Search className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">
-                      {t("workspace.command.open", {
-                        defaultValue: "Quick search",
-                      })}
-                    </span>
-                  </span>
-                  <kbd className="rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-mono">
-                    ⌘K
-                  </kbd>
-                </button>
-              ) : (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      data-testid="workspace-command-trigger"
-                      onClick={() => setCommandOpen(true)}
-                      aria-label={t("workspace.command.trigger_label", {
-                        defaultValue: "Search workspace (⌘K)",
-                      })}
-                      className="mb-1 flex h-7 w-full items-center justify-center gap-1 rounded-md border border-border/70 bg-background/80 px-1 text-[10px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                    >
-                      <Search className="h-3 w-3 shrink-0" />
-                      <span className="font-mono">⌘K</span>
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="right">
-                    {t("workspace.command.trigger_label", {
+                <div className="mb-1.5 flex items-center gap-1">
+                  <button
+                    type="button"
+                    data-testid="workspace-command-trigger"
+                    onClick={() => setCommandOpen(true)}
+                    aria-label={t("workspace.command.trigger_label", {
                       defaultValue: "Search workspace (⌘K)",
                     })}
-                  </TooltipContent>
-                </Tooltip>
+                    className="flex h-8 min-w-0 flex-1 items-center justify-between gap-2 rounded-md border border-border/70 bg-background/80 px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                  >
+                    <span className="flex items-center gap-2 truncate">
+                      <Search className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">
+                        {t("workspace.command.open", {
+                          defaultValue: "Quick search",
+                        })}
+                      </span>
+                    </span>
+                    <kbd className="rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-mono">
+                      ⌘K
+                    </kbd>
+                  </button>
+                  <div
+                    data-testid="workspace-sidebar-notifications"
+                    className="shrink-0"
+                  >
+                    <NotificationBell
+                      scope={mailboxScope}
+                      enabled={queriesEnabled}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        data-testid="workspace-command-trigger"
+                        onClick={() => setCommandOpen(true)}
+                        aria-label={t("workspace.command.trigger_label", {
+                          defaultValue: "Search workspace (⌘K)",
+                        })}
+                        className="mb-1 flex h-7 w-full items-center justify-center gap-1 rounded-md border border-border/70 bg-background/80 px-1 text-[10px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                      >
+                        <Search className="h-3 w-3 shrink-0" />
+                        <span className="font-mono">⌘K</span>
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="right">
+                      {t("workspace.command.trigger_label", {
+                        defaultValue: "Search workspace (⌘K)",
+                      })}
+                    </TooltipContent>
+                  </Tooltip>
+                  <div
+                    data-testid="workspace-sidebar-notifications"
+                    className="mb-1 flex justify-center"
+                  >
+                    <NotificationBell
+                      scope={mailboxScope}
+                      enabled={queriesEnabled}
+                    />
+                  </div>
+                </>
               )}
 
               {isExpanded && (
@@ -900,8 +1097,8 @@ function WorkspaceShellDefault() {
                                     >
                                       {isPinned ? "✓" : ""}
                                     </span>
-                                    <PluginIcon
-                                      name={getAppIconName(app)}
+                                    <PinnedAppIcon
+                                      app={app}
                                       className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
                                     />
                                     <span className="truncate text-foreground">
@@ -970,10 +1167,7 @@ function WorkspaceShellDefault() {
                         }`
                       }
                     >
-                      <PluginIcon
-                        name={getAppIconName(app)}
-                        className="h-4 w-4 shrink-0"
-                      />
+                      <PinnedAppIcon app={app} className="h-4 w-4 shrink-0" />
                       {isExpanded && (
                         <span className="flex-1 truncate">
                           {getAppLabel(app, t, i18n)}
@@ -986,8 +1180,9 @@ function WorkspaceShellDefault() {
             </div>
 
             <div
+              data-testid="workspace-sidebar-footer"
               className={[
-                "flex flex-col gap-1 w-full pt-2 border-t border-border/60",
+                "flex flex-col gap-1 w-full pt-2 pb-3 border-t border-border/60",
                 isExpanded ? "items-stretch" : "items-center px-0.5",
               ].join(" ")}
             >
@@ -1216,13 +1411,55 @@ function WorkspaceShellDefault() {
             </div>
           </aside>
 
+          <header
+            data-testid="workspace-mobile-header"
+            className="md:hidden flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/30 px-3 select-none z-40"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <button
+                ref={mobileHeaderMenuBtnRef}
+                type="button"
+                data-testid="workspace-mobile-header-menu-btn"
+                onClick={() => setMobileMenuOpen((prev) => !prev)}
+                aria-haspopup="menu"
+                aria-expanded={mobileMenuOpen}
+                aria-label={t("workspace.nav.account_menu")}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+              >
+                <Menu className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <div className="flex min-w-0 items-center gap-2">
+                {logoUrl ? (
+                  <img
+                    src={logoUrl}
+                    alt={brandName}
+                    className="h-6 max-w-[104px] shrink-0 object-contain"
+                  />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary text-[11px] font-bold text-primary-foreground"
+                  >
+                    {brandName.charAt(0).toUpperCase()}
+                  </span>
+                )}
+                <span className="truncate text-sm font-semibold text-foreground">
+                  {brandName}
+                </span>
+              </div>
+            </div>
+            <div
+              data-testid="workspace-mobile-notifications"
+              className="shrink-0"
+            >
+              <NotificationBell scope={mailboxScope} enabled={queriesEnabled} />
+            </div>
+          </header>
+
           <main
             ref={mainRef}
             className="flex min-w-0 min-h-0 flex-1 flex-col overflow-auto animate-in fade-in duration-150"
           >
-            <div className="flex shrink-0 items-center justify-end border-b border-border/60 px-3 py-1">
-              <NotificationBell scope={mailboxScope} enabled={queriesEnabled} />
-            </div>
             {pendingDnsDomain && (
               <div
                 role="status"
@@ -1413,8 +1650,8 @@ function WorkspaceShellDefault() {
                           onClick={() => setMobileMenuOpen(false)}
                           className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
                         >
-                          <PluginIcon
-                            name={getAppIconName(app)}
+                          <PinnedAppIcon
+                            app={app}
                             className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
                           />
                           <span className="truncate">

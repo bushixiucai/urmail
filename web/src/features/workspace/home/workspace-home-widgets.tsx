@@ -107,43 +107,6 @@ export interface ResolvedHomeWidget {
   config: Record<string, unknown>;
 }
 
-function useMasonryColumns(): number {
-  const getCols = () => {
-    if (
-      typeof window === "undefined" ||
-      typeof window.matchMedia !== "function"
-    ) {
-      return 3;
-    }
-    if (window.matchMedia("(min-width: 1024px)").matches) return 3;
-    if (window.matchMedia("(min-width: 640px)").matches) return 2;
-    return 1;
-  };
-
-  const [cols, setCols] = useState<number>(getCols);
-
-  useEffect(() => {
-    if (
-      typeof window === "undefined" ||
-      typeof window.matchMedia !== "function"
-    ) {
-      return;
-    }
-    const lg = window.matchMedia("(min-width: 1024px)");
-    const sm = window.matchMedia("(min-width: 640px)");
-    const update = () => setCols(getCols());
-    update();
-    lg.addEventListener?.("change", update);
-    sm.addEventListener?.("change", update);
-    return () => {
-      lg.removeEventListener?.("change", update);
-      sm.removeEventListener?.("change", update);
-    };
-  }, []);
-
-  return cols;
-}
-
 interface SchemaPropertyDef {
   type?: string;
   title?: string;
@@ -344,6 +307,7 @@ function SortableWidgetWrapper({
   editing,
   hasConfigSchema,
   onConfigure,
+  onToggleSize,
   onHide,
   children,
 }: {
@@ -351,6 +315,7 @@ function SortableWidgetWrapper({
   editing: boolean;
   hasConfigSchema: boolean;
   onConfigure: (prefId: string) => void;
+  onToggleSize?: (prefId: string) => void;
   onHide: (prefId: string) => void;
   children: ReactNode;
 }) {
@@ -379,8 +344,10 @@ function SortableWidgetWrapper({
       data-testid={`sortable-widget-${widget.pref_id}`}
       className={cn(
         "relative min-w-0",
-        widget.slot === "kpi" && "h-[92px]",
-        editing && "rounded-xl ring-1 ring-primary/30",
+        editing &&
+          (widget.slot === "kpi"
+            ? "ring-1 ring-inset ring-primary/30"
+            : "rounded-xl ring-1 ring-primary/30"),
         isDragging && "z-30 opacity-40",
       )}
     >
@@ -403,6 +370,19 @@ function SortableWidgetWrapper({
           >
             <GripVertical className="h-3.5 w-3.5" />
           </Button>
+          {widget.slot !== "kpi" && onToggleSize && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-6 px-1.5 text-[10px] font-medium tabular-nums text-muted-foreground hover:text-foreground"
+              aria-label={widget.size === "2x1" ? "1x1" : "2x1"}
+              data-testid={`widget-size-toggle-${widget.pref_id}`}
+              onClick={() => onToggleSize(widget.pref_id)}
+            >
+              {widget.size}
+            </Button>
+          )}
           {hasConfigSchema && (
             <Button
               type="button"
@@ -447,7 +427,6 @@ export function WorkspaceHomeWidgets({
 }: WorkspaceHomeWidgetsProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const masonryCols = useMasonryColumns();
   const [editing, setEditing] = useState(false);
   const [draftWidgets, setDraftWidgets] = useState<ResolvedHomeWidget[]>([]);
   const [draftReset, setDraftReset] = useState(false);
@@ -646,6 +625,17 @@ export function WorkspaceHomeWidgets({
     );
   };
 
+  const handleToggleDraftSize = (prefId: string) => {
+    setDraftReset(false);
+    setDraftWidgets((prev) =>
+      prev.map((w) =>
+        w.pref_id === prefId
+          ? { ...w, size: w.size === "2x1" ? "1x1" : "2x1" }
+          : w,
+      ),
+    );
+  };
+
   const handleSaveDraftConfig = (
     prefId: string,
     nextConfig: Record<string, unknown>,
@@ -688,7 +678,15 @@ export function WorkspaceHomeWidgets({
     const newIndex = zoneVisible.findIndex((w) => w.pref_id === over.id);
     if (oldIndex === -1 || newIndex === -1) return;
 
-    const reorderedZone = arrayMove(zoneVisible, oldIndex, newIndex);
+    const moved = arrayMove(zoneVisible, oldIndex, newIndex);
+    const reorderedZone =
+      zone === "overview"
+        ? moved.map((w) =>
+            w.pref_id === active.id
+              ? { ...w, size: zoneVisible[newIndex].size }
+              : w,
+          )
+        : moved;
     const otherZoneVisible =
       zone === "kpi" ? visibleOverviewWidgets : visibleKpiWidgets;
     setDraftReset(false);
@@ -700,7 +698,10 @@ export function WorkspaceHomeWidgets({
   };
 
   const renderWidgetBody = (widget: ResolvedHomeWidget) => (
-    <div data-testid={`home-widget-${widget.pref_id}`} className="min-w-0">
+    <div
+      data-testid={`home-widget-${widget.pref_id}`}
+      className={cn("min-w-0", widget.slot === "kpi" && "h-full")}
+    >
       {widget.core_def.render({
         size: widget.size,
         config: widget.config,
@@ -728,18 +729,14 @@ export function WorkspaceHomeWidgets({
     );
   };
 
-  const masonryColumns = Array.from(
-    { length: masonryCols },
-    () => [] as ResolvedHomeWidget[],
+  const primaryOverviewWidgets = visibleOverviewWidgets.filter(
+    (w) => w.size === "2x1",
   );
-  visibleOverviewWidgets.forEach((widget, idx) => {
-    masonryColumns[idx % masonryCols].push(widget);
-  });
+  const secondaryOverviewWidgets = visibleOverviewWidgets.filter(
+    (w) => w.size !== "2x1",
+  );
 
-  const hasOverviewWidgets = overviewWidgets.length > 0;
-  const sectionTitle = hasOverviewWidgets
-    ? t("workspace.home.dashboard_title")
-    : t("workspace.home.dashboard_title");
+  const sectionTitle = t("workspace.home.dashboard_title");
 
   return (
     <section
@@ -917,7 +914,7 @@ export function WorkspaceHomeWidgets({
               >
                 <div
                   data-testid="home-kpi-widgets-grid"
-                  className="grid auto-rows-[92px] grid-cols-2 gap-3 lg:grid-cols-4"
+                  className="grid grid-cols-2 divide-y divide-border overflow-hidden rounded-xl border border-border bg-card lg:grid-cols-4 lg:divide-x lg:divide-y-0"
                 >
                   {visibleKpiWidgets.map((widget) => {
                     const hasConfigSchema =
@@ -962,7 +959,7 @@ export function WorkspaceHomeWidgets({
         </div>
       )}
 
-      {/* Overview Waterfall / Masonry Zone */}
+      {/* Overview Asymmetric 7:5 2-Column Zone */}
       {editing && visibleWidgets.length === 0 ? (
         <div
           data-testid="home-widgets-empty-canvas"
@@ -987,15 +984,19 @@ export function WorkspaceHomeWidgets({
           >
             <div
               data-testid="home-widgets-grid"
-              className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:grid-cols-3"
+              className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12"
             >
-              {masonryColumns.map((colWidgets, colIdx) => (
+              {primaryOverviewWidgets.length > 0 && (
                 <div
-                  key={colIdx}
-                  data-testid={`home-widgets-col-${colIdx}`}
-                  className="flex min-w-0 flex-col gap-4"
+                  data-testid="home-widgets-col-0"
+                  className={cn(
+                    "min-w-0 space-y-5",
+                    secondaryOverviewWidgets.length > 0
+                      ? "lg:col-span-7"
+                      : "lg:col-span-12",
+                  )}
                 >
-                  {colWidgets.map((widget) => {
+                  {primaryOverviewWidgets.map((widget) => {
                     const hasConfigSchema =
                       getSchemaProperties(widget.config_schema).length > 0;
                     return (
@@ -1005,6 +1006,7 @@ export function WorkspaceHomeWidgets({
                         editing={editing}
                         hasConfigSchema={hasConfigSchema}
                         onConfigure={(id) => setConfiguringId(id)}
+                        onToggleSize={handleToggleDraftSize}
                         onHide={handleHideDraftWidget}
                       >
                         {renderWidgetBody(widget)}
@@ -1012,7 +1014,40 @@ export function WorkspaceHomeWidgets({
                     );
                   })}
                 </div>
-              ))}
+              )}
+              {secondaryOverviewWidgets.length > 0 && (
+                <div
+                  data-testid={
+                    primaryOverviewWidgets.length > 0
+                      ? "home-widgets-col-1"
+                      : "home-widgets-col-0"
+                  }
+                  className={cn(
+                    "min-w-0 space-y-5",
+                    primaryOverviewWidgets.length > 0
+                      ? "lg:col-span-5"
+                      : "lg:col-span-12",
+                  )}
+                >
+                  {secondaryOverviewWidgets.map((widget) => {
+                    const hasConfigSchema =
+                      getSchemaProperties(widget.config_schema).length > 0;
+                    return (
+                      <SortableWidgetWrapper
+                        key={widget.pref_id}
+                        widget={widget}
+                        editing={editing}
+                        hasConfigSchema={hasConfigSchema}
+                        onConfigure={(id) => setConfiguringId(id)}
+                        onToggleSize={handleToggleDraftSize}
+                        onHide={handleHideDraftWidget}
+                      >
+                        {renderWidgetBody(widget)}
+                      </SortableWidgetWrapper>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </SortableContext>
 

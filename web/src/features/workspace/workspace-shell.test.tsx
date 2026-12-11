@@ -839,4 +839,140 @@ describe("WorkspaceShell", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("places desktop notification bell in sidebar without empty desktop topbar, keeps mobile header, and pads sidebar footer", () => {
+    const { container } = renderWithQuery(
+      <MemoryRouter initialEntries={["/workspace/mail"]}>
+        <Routes>
+          <Route path="/workspace" element={<WorkspaceShell />}>
+            <Route path="mail" element={<div>Mail App View</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const aside = screen.getByTestId("workspace-app-rail");
+    const sidebarBellWrap = screen.getByTestId(
+      "workspace-sidebar-notifications",
+    );
+    expect(aside.contains(sidebarBellWrap)).toBe(true);
+    const sidebarBellLink = sidebarBellWrap.querySelector(
+      'a[href="/workspace/notifications"]',
+    );
+    expect(sidebarBellLink).toBeTruthy();
+    expect(sidebarBellLink?.getAttribute("aria-label")).toBe(
+      "workspace.notifications.title",
+    );
+
+    // Main content should not contain a full-width notification topbar strip
+    const main = container.querySelector("main");
+    expect(
+      main?.querySelector('a[href="/workspace/notifications"]'),
+    ).toBeNull();
+
+    // Mobile-only compact header holds menu toggle + brand + notification bell
+    const mobileHeader = screen.getByTestId("workspace-mobile-header");
+    expect(mobileHeader.className).toContain("md:hidden");
+    expect(
+      mobileHeader.contains(
+        screen.getByTestId("workspace-mobile-header-menu-btn"),
+      ),
+    ).toBe(true);
+    expect(
+      mobileHeader.querySelector('a[href="/workspace/notifications"]'),
+    ).toBeTruthy();
+
+    // Sidebar footer has bottom breathing room
+    const footer = screen.getByTestId("workspace-sidebar-footer");
+    expect(footer.className).toContain("pb-3");
+  });
+
+  it("maps pinned app icons from icon tokens, capabilities, and generic fallback", async () => {
+    window.localStorage.setItem(
+      "urmail.workspace.pinned_apps",
+      JSON.stringify([
+        "alpha-app",
+        "beta-app",
+        "gamma-app",
+        "delta-app",
+        "epsilon-app",
+      ]),
+    );
+    vi.mocked(mailboxApi.mailboxRequest).mockResolvedValue({
+      apps: [
+        {
+          plugin_id: "alpha-app",
+          name: "Alpha",
+          connected: true,
+          icon: "brain",
+        },
+        {
+          plugin_id: "beta-app",
+          name: "Beta",
+          connected: true,
+          nav: { icon: "send" },
+        },
+        {
+          plugin_id: "gamma-app",
+          name: "Gamma",
+          connected: true,
+          provides: ["ai.summary@1"],
+        },
+        {
+          plugin_id: "delta-app",
+          name: "Delta",
+          connected: true,
+          provides: ["mail.source@1"],
+        },
+        {
+          plugin_id: "epsilon-app",
+          name: "Epsilon",
+          connected: true,
+        },
+      ],
+    });
+
+    renderWithQuery(
+      <MemoryRouter initialEntries={["/workspace"]}>
+        <Routes>
+          <Route path="/workspace" element={<WorkspaceShell />}>
+            <Route index element={<div>Home View</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("workspace-pinned-app-alpha-app")
+          .querySelector("svg")
+          ?.getAttribute("data-icon"),
+      ).toBe("brain");
+    });
+    expect(
+      screen
+        .getByTestId("workspace-pinned-app-beta-app")
+        .querySelector("svg")
+        ?.getAttribute("data-icon"),
+    ).toBe("send");
+    expect(
+      screen
+        .getByTestId("workspace-pinned-app-gamma-app")
+        .querySelector("svg")
+        ?.getAttribute("data-icon"),
+    ).toBe("sparkles");
+    expect(
+      screen
+        .getByTestId("workspace-pinned-app-delta-app")
+        .querySelector("svg")
+        ?.getAttribute("data-icon"),
+    ).toBe("refresh");
+    expect(
+      screen
+        .getByTestId("workspace-pinned-app-epsilon-app")
+        .querySelector("svg")
+        ?.getAttribute("data-icon"),
+    ).toBe("app-window");
+  });
 });

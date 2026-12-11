@@ -310,10 +310,15 @@ describe("WorkspaceHomePage", () => {
 
     const firstMail = screen.getByTestId("recent-mail-item-101");
     expect(firstMail.textContent).toContain("Q4 Planning");
-    expect(firstMail.textContent).toContain("Bob <bob@acme.test>");
+    expect(firstMail.textContent).toContain("Bob");
+    expect(firstMail.textContent).not.toContain("<bob@acme.test>");
     expect(firstMail.getAttribute("href")).toBe(
       "/workspace/mail/read?folder=INBOX&uid=101",
     );
+
+    const secondMail = screen.getByTestId("recent-mail-item-102");
+    expect(secondMail.textContent).toContain("Read Receipt");
+    expect(secondMail.textContent).toContain("carol@acme.test");
   });
 
   it("creates a quick task and completes an existing task via checkbox", async () => {
@@ -449,5 +454,29 @@ describe("WorkspaceHomePage", () => {
     });
     expect(checkbox.getAttribute("aria-checked")).toBe("false");
     expect(checkbox.disabled).toBe(false);
+  });
+
+  it("renders calm empty schedule state with direct new event CTA and clear disabled add button", async () => {
+    vi.mocked(mailboxApi.listEvents).mockResolvedValue({ events: [] });
+
+    renderHome();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("empty-schedule-new-event-btn")).toBeTruthy();
+    });
+
+    const newEventLink = screen.getByTestId("empty-schedule-new-event-btn");
+    expect(newEventLink.getAttribute("href")).toBe("/workspace/calendar?new=1");
+    expect(
+      screen
+        .getByTestId("section-schedule")
+        .innerHTML.includes("border-dashed"),
+    ).toBe(false);
+
+    const addBtn = screen.getByTestId(
+      "quick-task-add-btn",
+    ) as HTMLButtonElement;
+    expect(addBtn.disabled).toBe(true);
+    expect(addBtn.className).toContain("disabled:bg-muted");
   });
 });

@@ -141,7 +141,7 @@ describe("WorkspaceHomeWidgets", () => {
     expect(attempts).toBe(2);
   });
 
-  it("renders core widgets in KPI strip and masonry, supports config_schema form and reset layout", async () => {
+  it("renders core widgets in KPI strip and 7:5 2-column layout, supports size toggle, config_schema form and reset layout", async () => {
     renderWithProviders(
       <WorkspaceHomeWidgets
         coreWidgets={CORE_WIDGETS}
@@ -154,14 +154,19 @@ describe("WorkspaceHomeWidgets", () => {
       expect(screen.getByTestId("core-mail-card").textContent).toBe("limit:5");
     });
 
-    // Masonry columns & KPI grid are both rendered, and size toggle is removed
+    // Single-container KPI strip & overview column are rendered
     expect(screen.getByTestId("home-kpi-widgets-grid")).toBeTruthy();
     expect(screen.getByTestId("home-widgets-col-0")).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("customize-home-widgets-btn"));
+    const sizeToggle = screen.getByTestId(
+      "widget-size-toggle-core:unread-mail",
+    );
+    expect(sizeToggle.textContent).toBe("2x1");
+    fireEvent.click(sizeToggle);
     expect(
-      screen.queryByTestId("widget-size-toggle-core:unread-mail"),
-    ).toBeNull();
+      screen.getByTestId("widget-size-toggle-core:unread-mail").textContent,
+    ).toBe("1x1");
 
     // Open the widget config form and save config
     fireEvent.click(screen.getByTestId("widget-configure-core:unread-mail"));
