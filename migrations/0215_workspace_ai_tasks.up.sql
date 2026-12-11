@@ -156,6 +156,11 @@ BEGIN
       tenant_id=nullif(current_setting(''urmail.tenant_id'',true),'''')::bigint
       AND mailbox_id=nullif(current_setting(''urmail.mailbox_id'',true),'''')::bigint)',tbl);
   END LOOP;
+  ALTER TABLE workspace.ai_budget_policies ENABLE ROW LEVEL SECURITY;
+  CREATE POLICY mailbox_or_default ON workspace.ai_budget_policies USING (
+    tenant_id = nullif(current_setting('urmail.tenant_id', true), '')::bigint
+    AND mailbox_id IN (0, nullif(current_setting('urmail.mailbox_id', true), '')::bigint)
+  );
   FOREACH role_name IN ARRAY ARRAY['urmail_app','urmail_platform','urmail_svc_workspace'] LOOP
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname=role_name) THEN
       EXECUTE format('GRANT USAGE ON SCHEMA workspace TO %I',role_name);
@@ -191,4 +196,12 @@ BEGIN
     EXECUTE format('DROP TABLE urmail_ai_0215_rollback.%I',tbl);
   END LOOP;
   DROP SCHEMA urmail_ai_0215_rollback;
+END $$;
+
+DO $$
+DECLARE tbl text;
+BEGIN
+  FOREACH tbl IN ARRAY ARRAY['ai_cloud_consents','ai_daily_usage','ai_summary_messages','ai_operations','ai_task_results','ai_imported_risk'] LOOP
+    EXECUTE format('ALTER TABLE workspace.%I FORCE ROW LEVEL SECURITY',tbl);
+  END LOOP;
 END $$;

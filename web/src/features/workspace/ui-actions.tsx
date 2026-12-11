@@ -6,6 +6,7 @@ import {
   useQuery,
 } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { useInRouterContext, useNavigate } from "react-router-dom";
 import { loadTextdomain } from "@urmail/i18n";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,7 +20,10 @@ import {
   getMailboxAddress,
   mailboxRequest,
 } from "@/features/webmail/mailbox-api";
-import { WorkspaceAppFrame } from "./apps/workspace-app-frame";
+import {
+  executeWorkspaceFrameAction,
+  WorkspaceAppFrame,
+} from "./apps/workspace-app-frame";
 import { useWorkspaceTheme } from "./workspace-theme-context";
 
 export interface WorkspaceUIAction {
@@ -91,13 +95,14 @@ export function invokeWorkspaceUIAction(
   );
 }
 
-export function WorkspaceActionPanel({
+function WorkspaceActionPanelWithRouter({
   action,
   context,
 }: {
   action: WorkspaceUIAction;
   context: object;
 }) {
+  const navigate = useNavigate();
   return (
     <WorkspaceAppFrame
       pluginId={action.plugin_id}
@@ -105,6 +110,36 @@ export function WorkspaceActionPanel({
       actionContext={context}
       grantedScopes={action.granted_scopes}
       title={action.label}
+      onAction={(type, payload) =>
+        executeWorkspaceFrameAction(type, payload, navigate)
+      }
+    />
+  );
+}
+
+export function WorkspaceActionPanel({
+  action,
+  context,
+}: {
+  action: WorkspaceUIAction;
+  context: object;
+}) {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return <WorkspaceActionPanelWithRouter action={action} context={context} />;
+  }
+  return (
+    <WorkspaceAppFrame
+      pluginId={action.plugin_id}
+      entry={action.page}
+      actionContext={context}
+      grantedScopes={action.granted_scopes}
+      title={action.label}
+      onAction={(type, payload) =>
+        executeWorkspaceFrameAction(type, payload, (to) => {
+          window.location.assign(to);
+        })
+      }
     />
   );
 }

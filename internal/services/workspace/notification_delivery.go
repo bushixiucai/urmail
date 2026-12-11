@@ -114,6 +114,32 @@ func (s Notifications) CreateFromPlugin(ctx context.Context, pluginID string, ma
 	if !rec.ApprovedByOperator || rec.Manifest.Providers == nil {
 		return 0, ErrForbidden
 	}
+	if len(rec.Manifest.DelegatedScopes) > 0 {
+		for _, sc := range rec.Manifest.DelegatedScopes {
+			if !slices.Contains(rec.ApprovedScopes, sc) {
+				return 0, ErrForbidden
+			}
+		}
+		granted, err := s.Access.HasDelegatedScopes(ctx, tenant, mailboxID, pluginID, rec.Manifest.DelegatedScopes)
+		if err != nil {
+			return 0, err
+		}
+		if !granted {
+			return 0, ErrForbidden
+		}
+	} else {
+		var activeGrant bool
+		err = s.Pool.QueryRow(ctx, `SELECT EXISTS(
+			SELECT 1 FROM integration.mailbox_plugin_grants
+			WHERE tenant_id=$1 AND mailbox_id=$2 AND plugin_id=$3
+			  AND revoked_at IS NULL AND added_to_workspace)`, tenant, mailboxID, pluginID).Scan(&activeGrant)
+		if err != nil {
+			return 0, err
+		}
+		if !activeGrant {
+			return 0, ErrForbidden
+		}
+	}
 	for _, source := range rec.Manifest.Providers.NotificationSources {
 		if source.Type != n.TypeID {
 			continue
@@ -185,6 +211,7 @@ func (s Notifications) deliver(ctx context.Context, caller NotificationCaller, d
 	}
 	var enabled bool
 	err = s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM workspace.notifications n
+	JOIN public.mailboxes m ON m.id=n.mailbox_id AND m.tenant_id=n.tenant_id AND m.status='active'
 	JOIN workspace.notification_preferences p ON (p.tenant_id,p.mailbox_id,p.source_app,p.type_id)=(n.tenant_id,n.mailbox_id,n.source_app,n.type_id)
 	JOIN integration.plugin_account_links l ON l.id=$3 AND l.revoked_at IS NULL
 	JOIN integration.mailbox_plugin_grants g ON (g.tenant_id,g.mailbox_id,g.plugin_id)=(l.tenant_id,l.mailbox_id,l.plugin_id)

@@ -481,7 +481,7 @@ func New(opts Options) *gin.Engine {
 	// DAV-001 CardDAV adapter. It authenticates mailbox Bearer sessions
 	// itself (same lookup as RequireMailboxAuth) and needs the WebDAV methods
 	// PROPFIND/REPORT, which gin's Any() does not cover.
-	davSources := davsource.Service{Pool: opts.PlatformPool, Secrets: opts.Secrets, Provider: plugin.ProviderClient{
+	davSources := davsource.Service{Pool: opts.PlatformPool, Secrets: opts.Secrets, Client: davsource.NewClient(), Provider: plugin.ProviderClient{
 		BaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"), ControlSecret: pluginHostControlSecret(opts),
 	}}
 	reconcileDAV := handlers.ReconcileDAVGrants(davSources)

@@ -90,3 +90,48 @@ func TestWorkspacePlatformSearchConsentAndPrivacyPG(t *testing.T) {
 		t.Fatalf("unexpected query audit or access logging")
 	}
 }
+
+func TestWorkspacePlatformCapabilitiesETag(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := WorkspacePlatformHandler{Access: &workspaceSearchAccess{}}
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 9, Address: "member@example.test"})
+		c.Next()
+	})
+	h.RegisterMemberRoutes(r.Group("/api/v1"))
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/capabilities?safe_mode=1", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("initial status = %d, want 200", w.Code)
+	}
+	etag := w.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("missing ETag header")
+	}
+
+	cases := []struct {
+		name        string
+		ifNoneMatch string
+		wantStatus  int
+	}{
+		{"exact", etag, http.StatusNotModified},
+		{"weak prefix", "W/" + etag, http.StatusNotModified},
+		{"comma separated list", `"other", W/` + etag + `, "another"`, http.StatusNotModified},
+		{"wildcard", "*", http.StatusNotModified},
+		{"mismatch", `"deadbeef"`, http.StatusOK},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/capabilities?safe_mode=1", nil)
+			req.Header.Set("If-None-Match", tc.ifNoneMatch)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if w.Code != tc.wantStatus {
+				t.Fatalf("If-None-Match=%q: status = %d, want %d", tc.ifNoneMatch, w.Code, tc.wantStatus)
+			}
+		})
+	}
+}

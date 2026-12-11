@@ -326,6 +326,10 @@ func (h MailboxCalendarHandler) CreateCalendar(c *gin.Context) {
 		Timezone:  tz,
 		Color:     color,
 	})
+	if appcollab.IsReadOnlySource(err) {
+		authError(c, http.StatusForbidden, "READ_ONLY_SOURCE")
+		return
+	}
 	if appcollab.IsConflict(err) {
 		authError(c, http.StatusConflict, "CALENDAR_CONFLICT")
 		return
@@ -393,6 +397,10 @@ func (h MailboxCalendarHandler) UpdateCalendar(c *gin.Context) {
 		authError(c, http.StatusNotFound, "CALENDAR_NOT_FOUND")
 		return
 	}
+	if appcollab.IsReadOnlySource(err) {
+		authError(c, http.StatusForbidden, "READ_ONLY_SOURCE")
+		return
+	}
 	if appcollab.IsConflict(err) {
 		authError(c, http.StatusConflict, "CALENDAR_CONFLICT")
 		return
@@ -457,9 +465,15 @@ func deleteCalendarWithStore(ctx context.Context, cs calendarStore, p appcollab.
 		return http.StatusNotFound, "CALENDAR_NOT_FOUND"
 	}
 	if err = cs.PlatformSoftDeleteEventsByCalendar(ctx, store.PlatformSoftDeleteEventsByCalendarParams{TenantID: p.TenantID, MailboxID: p.MailboxID, CalendarID: id}); err != nil {
+		if appcollab.IsReadOnlySource(err) {
+			return http.StatusForbidden, "READ_ONLY_SOURCE"
+		}
 		return http.StatusBadGateway, "CALENDAR_UNAVAILABLE"
 	}
 	if _, err = cs.PlatformSoftDeleteCalendar(ctx, store.PlatformSoftDeleteCalendarParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: id, ExpectedVersion: version}); err != nil {
+		if appcollab.IsReadOnlySource(err) {
+			return http.StatusForbidden, "READ_ONLY_SOURCE"
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			if version > 0 {
 				if _, getErr := cs.PlatformGetCalendarByID(ctx, store.PlatformGetCalendarByIDParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: id}); getErr == nil {
@@ -795,6 +809,10 @@ func (h MailboxCalendarHandler) CreateEvent(c *gin.Context) {
 		return
 	}
 	row, err := h.Service.CreateEvent(ctx, p, cal.ID, req.UID, event)
+	if appcollab.IsReadOnlySource(err) {
+		authError(c, http.StatusForbidden, "READ_ONLY_SOURCE")
+		return
+	}
 	if errors.Is(err, collab.ErrInvalidEvent) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
@@ -1020,6 +1038,10 @@ func (h MailboxCalendarHandler) UpdateEvent(c *gin.Context) {
 }
 
 func (h MailboxCalendarHandler) writeUpdateEventError(c *gin.Context, err error) {
+	if appcollab.IsReadOnlySource(err) {
+		authError(c, http.StatusForbidden, "READ_ONLY_SOURCE")
+		return
+	}
 	if errors.Is(err, collab.ErrInvalidEvent) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
@@ -1053,6 +1075,10 @@ func (h MailboxCalendarHandler) DeleteEvent(c *gin.Context) {
 		return
 	}
 	if _, err = h.Service.Q.PlatformDeleteEvent(platformCtx(c), store.PlatformDeleteEventParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: id, Version: version}); err != nil {
+		if appcollab.IsReadOnlySource(err) {
+			authError(c, http.StatusForbidden, "READ_ONLY_SOURCE")
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			authError(c, http.StatusConflict, "EVENT_CONFLICT")
 			return
@@ -1251,6 +1277,10 @@ func (h MailboxCalendarHandler) ImportEvent(c *gin.Context) {
 		return
 	}
 	row, err := h.Service.CreateEvent(ctx, p, cal.ID, "", event)
+	if appcollab.IsReadOnlySource(err) {
+		authError(c, http.StatusForbidden, "READ_ONLY_SOURCE")
+		return
+	}
 	if err != nil {
 		authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
 		return
@@ -1351,6 +1381,10 @@ func (h MailboxCalendarHandler) ImportEventsCSV(c *gin.Context) {
 	}
 	for _, event := range events {
 		if _, err = h.Service.CreateEvent(ctx, p, cal.ID, "", event); err != nil {
+			if appcollab.IsReadOnlySource(err) {
+				authError(c, http.StatusForbidden, "READ_ONLY_SOURCE")
+				return
+			}
 			authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
 			return
 		}

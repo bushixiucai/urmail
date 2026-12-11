@@ -140,6 +140,13 @@ func (h *WorkspaceAIHandler) readSource(c *gin.Context, r aiMessageRef) (*aitask
 
 // Run executes a task on authorized mailbox content.
 func (h *WorkspaceAIHandler) Run(c *gin.Context) {
+	if _, ok := requireWorkspaceMailboxSession(c); !ok {
+		return
+	}
+	if h.Platform != nil && h.Platform.externalRecovery(c) {
+		authError(c, http.StatusForbidden, "APP_DISABLED")
+		return
+	}
 	who, ok := h.member(c)
 	if !ok {
 		return
@@ -186,6 +193,13 @@ func (h *WorkspaceAIHandler) Run(c *gin.Context) {
 
 // Available lists the tasks available to the current mailbox.
 func (h *WorkspaceAIHandler) Available(c *gin.Context) {
+	if _, ok := requireWorkspaceMailboxSession(c); !ok {
+		return
+	}
+	if h.Platform != nil && h.Platform.externalRecovery(c) {
+		c.JSON(http.StatusOK, gin.H{"tasks": []gin.H{}})
+		return
+	}
 	who, ok := h.member(c)
 	if !ok {
 		return

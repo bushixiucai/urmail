@@ -2163,6 +2163,7 @@
   "workspace.apps.denied_audience": "Explicitly disabled for",
   "workspace.apps.deny_all": "Disable for everyone",
   "error.APP_DISABLED": "This app is disabled for your mailbox.",
+  "error.READ_ONLY_SOURCE": "This external source is read-only and cannot be modified.",
   "error.APP_ALWAYS_ENABLED": "This app is always enabled.",
   "error.APP_ACCESS_UNAVAILABLE": "App access could not be verified.",
   "page.open_platform.plugins.visibility_title": "Workspace Visibility",

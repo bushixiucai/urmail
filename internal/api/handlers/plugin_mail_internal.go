@@ -23,6 +23,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	domainMail "github.com/bushixiucai/urmail/internal/domain/mail"
 	"github.com/bushixiucai/urmail/internal/imageproxy"
+	"github.com/bushixiucai/urmail/internal/services/workspace/aitask"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
@@ -708,7 +709,18 @@ func (h *PluginMailInternalHandler) ApplyMessageActions(c *gin.Context) {
 		case "delete":
 			trash := pluginFindSpecialFolder(c.Request.Context(), client, `\Trash`, "Trash")
 			if strings.EqualFold(folder, trash) {
+				uidValidity, vErr := client.FolderUIDValidity(c.Request.Context(), folder)
 				actErr = client.DeleteMessages(c.Request.Context(), folder, cleanUIDs, true)
+				if actErr == nil && vErr == nil && uidValidity > 0 && h.PlatformPool != nil && h.PlatformPool.Pool != nil {
+					svc := aitask.New(h.PlatformPool, nil, nil)
+					owner := aitask.Owner{TenantID: 1, MailboxID: mbID}
+					for _, uid := range cleanUIDs {
+						if err := svc.PurgeMessage(c.Request.Context(), owner, aitask.NativeMessage(folder, uid, uidValidity)); err != nil {
+							c.JSON(http.StatusServiceUnavailable, gin.H{"error": "AI_CLEANUP_PENDING"})
+							return
+						}
+					}
+				}
 			} else {
 				_, actErr = client.MoveMessages(c.Request.Context(), folder, cleanUIDs, trash)
 			}

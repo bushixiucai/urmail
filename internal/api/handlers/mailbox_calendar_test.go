@@ -890,3 +890,87 @@ func TestCalendarRSVPEvent(t *testing.T) {
 		t.Fatalf("expected 404 for missing event, got %d", wMissing.Code)
 	}
 }
+
+type readOnlyCalendarStore struct {
+	*fakeCalendarStore
+}
+
+func readOnlySourceErr() error {
+	return &pgconn.PgError{Code: "42501", ConstraintName: "dav_sources_readonly"}
+}
+
+func (s *readOnlyCalendarStore) PlatformUpdateCalendar(context.Context, store.PlatformUpdateCalendarParams) (store.MailboxCalendars, error) {
+	return store.MailboxCalendars{}, readOnlySourceErr()
+}
+func (s *readOnlyCalendarStore) PlatformSoftDeleteEventsByCalendar(context.Context, store.PlatformSoftDeleteEventsByCalendarParams) error {
+	return readOnlySourceErr()
+}
+func (s *readOnlyCalendarStore) PlatformInsertEvent(context.Context, store.PlatformInsertEventParams) (store.PlatformInsertEventRow, error) {
+	return store.PlatformInsertEventRow{}, readOnlySourceErr()
+}
+func (s *readOnlyCalendarStore) PlatformUpdateEvent(context.Context, store.PlatformUpdateEventParams) (store.PlatformUpdateEventRow, error) {
+	return store.PlatformUpdateEventRow{}, readOnlySourceErr()
+}
+func (s *readOnlyCalendarStore) PlatformDeleteEvent(context.Context, store.PlatformDeleteEventParams) (store.PlatformDeleteEventRow, error) {
+	return store.PlatformDeleteEventRow{}, readOnlySourceErr()
+}
+
+func TestCalendarReadOnlySourceReturns403(t *testing.T) {
+	base := &fakeCalendarStore{}
+	cal1, _ := base.PlatformInsertCalendar(context.Background(), store.PlatformInsertCalendarParams{TenantID: 7, MailboxID: 9, Name: "Default", Timezone: "UTC", Color: "#3b82f6"})
+	cal2, _ := base.PlatformInsertCalendar(context.Background(), store.PlatformInsertCalendarParams{TenantID: 7, MailboxID: 9, Name: "Mirrored", Timezone: "UTC", Color: "#10b981"})
+	ev, _ := base.PlatformInsertEvent(context.Background(), store.PlatformInsertEventParams{
+		TenantID: 7, MailboxID: 9, CalendarID: cal2.ID, Uid: "ro-1", Summary: "Synced",
+		StartsAt: timeutil.Micro(time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)),
+		EndsAt:   timeutil.Micro(time.Date(2026, 6, 1, 11, 0, 0, 0, time.UTC)),
+		Timezone: "UTC", Status: "confirmed", Attendees: []byte("[]"), RecurrenceOverrides: []byte("[]"),
+	})
+
+	ro := &readOnlyCalendarStore{fakeCalendarStore: base}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	h := MailboxCalendarHandler{Service: appcollab.Service{Q: ro}}
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 7, MailboxID: 9, Address: "owner@example.test"})
+		c.Next()
+	})
+	r.PUT("/calendars/:id", h.UpdateCalendar)
+	r.DELETE("/calendars/:id", h.DeleteCalendar)
+	r.POST("/calendars/events", h.CreateEvent)
+	r.PUT("/calendars/events/:id", h.UpdateEvent)
+	r.DELETE("/calendars/events/:id", h.DeleteEvent)
+	r.POST("/calendars/events/:id/rsvp", h.RSVPEvent)
+	r.POST("/calendars/events/import", h.ImportEvent)
+	r.POST("/calendars/events/import.csv", h.ImportEventsCSV)
+	_ = cal1
+
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   string
+	}{
+		{"UpdateCalendar", http.MethodPut, fmt.Sprintf("/calendars/%d", cal2.ID), `{"name":"Renamed","timezone":"UTC","color":"#10b981","version":1}`},
+		{"DeleteCalendar", http.MethodDelete, fmt.Sprintf("/calendars/%d?version=1", cal2.ID), ""},
+		{"CreateEvent", http.MethodPost, "/calendars/events", fmt.Sprintf(`{"calendar_id":%d,"summary":"New","starts_at":"2026-06-01T10:00:00Z","ends_at":"2026-06-01T11:00:00Z","timezone":"UTC"}`, cal2.ID)},
+		{"UpdateEvent", http.MethodPut, fmt.Sprintf("/calendars/events/%d", ev.ID), `{"version":1,"summary":"Edit","starts_at":"2026-06-01T10:00:00Z","ends_at":"2026-06-01T11:00:00Z","timezone":"UTC"}`},
+		{"DeleteEvent", http.MethodDelete, fmt.Sprintf("/calendars/events/%d?version=1", ev.ID), ""},
+		{"RSVPEvent", http.MethodPost, fmt.Sprintf("/calendars/events/%d/rsvp", ev.ID), `{"partstat":"accepted"}`},
+		{"ImportEvent", http.MethodPost, "/calendars/events/import", "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:imp-1\r\nDTSTART:20260601T100000Z\r\nDTEND:20260601T110000Z\r\nSUMMARY:Imp\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"},
+		{"ImportEventsCSV", http.MethodPost, "/calendars/events/import.csv", "summary,starts_at,ends_at\nImp,2026-06-01T10:00:00Z,2026-06-01T11:00:00Z\n"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(context.Background(), tc.method, tc.path, strings.NewReader(tc.body))
+			if strings.HasPrefix(tc.body, "{") {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			r.ServeHTTP(w, req)
+			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "READ_ONLY_SOURCE") {
+				t.Fatalf("%s: expected 403 READ_ONLY_SOURCE, got %d body=%s", tc.name, w.Code, w.Body.String())
+			}
+		})
+	}
+}

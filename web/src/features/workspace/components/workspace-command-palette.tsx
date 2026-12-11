@@ -19,6 +19,7 @@ import {
   searchWorkspace,
   type WorkspaceSearchGroup,
 } from "../workspace-search";
+import { useWorkspaceTheme } from "../workspace-theme-context";
 import { useTranslation } from "react-i18next";
 import {
   ArrowRight,
@@ -97,6 +98,7 @@ export function WorkspaceCommandPalette({
   const { t } = useTranslation();
   const builtinAccess = useBuiltinAccess();
   const navigate = useNavigate();
+  const safeMode = Boolean(useWorkspaceTheme()?.safeMode?.active);
   const actions = useWorkspaceUIActionList("command.actions");
   const [panelKey, setPanelKey] = useState<string>();
   const panel = actions.find((a) => a.plugin_id + "/" + a.id === panelKey);
@@ -115,13 +117,18 @@ export function WorkspaceCommandPalette({
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setSearch({ term, groups: [], pending: true, failed: false });
-      void searchWorkspace(term, controller.signal, (group) => {
-        if (!controller.signal.aborted)
-          setSearch((current) => ({
-            ...current,
-            groups: [...current.groups, group],
-          }));
-      })
+      void searchWorkspace(
+        term,
+        controller.signal,
+        (group) => {
+          if (!controller.signal.aborted)
+            setSearch((current) => ({
+              ...current,
+              groups: [...current.groups, group],
+            }));
+        },
+        safeMode,
+      )
         .then(() => {
           if (!controller.signal.aborted)
             setSearch((current) => ({ ...current, pending: false }));
@@ -139,7 +146,7 @@ export function WorkspaceCommandPalette({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [query, open]);
+  }, [query, open, safeMode]);
   const currentSearch =
     search.term === query.trim() && open ? search : undefined;
 

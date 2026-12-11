@@ -44,3 +44,24 @@ it("sends the term only in the POST body and publishes the first complete batch 
   await result;
   expect(received[1].status).toBe("timeout");
 });
+
+it("forwards safe_mode=1 when safeMode is enabled", async () => {
+  const received: WorkspaceSearchGroup[] = [];
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.close();
+    },
+  });
+  const fetcher = vi.fn().mockResolvedValue(new Response(stream));
+  vi.stubGlobal("fetch", fetcher);
+  await searchWorkspace(
+    "hello",
+    new AbortController().signal,
+    (group) => received.push(group),
+    true,
+  );
+  const [path, req] = fetcher.mock.calls[0];
+  expect(path).toBe("/api/v1/workspace/search?safe_mode=1");
+  expect(req.method).toBe("POST");
+  expect(JSON.parse(req.body)).toEqual({ query: "hello" });
+});

@@ -244,7 +244,7 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 	startBackgroundWorker(ctx, cfg, func(ctx context.Context) { notificationWorker.Run(ctx, logger) })
 	reminderWorker := appcollab.ReminderWorker{Pool: backgroundPool, Logger: logger}
 	startPeriodicWorker(ctx, cfg, time.Minute, "calendar reminder pass failed", reminderWorker.RunOnce, logger)
-	davSourceWorker := davsource.Service{Pool: backgroundPool, Secrets: secretBox, Provider: plugin.ProviderClient{
+	davSourceWorker := davsource.Service{Pool: backgroundPool, Secrets: secretBox, Client: davsource.NewClient(), Provider: plugin.ProviderClient{
 		BaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"), ControlSecret: pluginsecret.HostControl(os.Getenv, nil),
 	}}
 	startPeriodicWorker(ctx, cfg, 30*time.Second, "external DAV refresh failed", davSourceWorker.RefreshDue, logger)

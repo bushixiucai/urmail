@@ -143,3 +143,14 @@ func TestDAVMirrorLifecyclePG(t *testing.T) {
 		t.Fatalf("fresh upstream snapshot after re-upgrade: %d, %v", tombstones, err)
 	}
 }
+
+func TestNewClientSharesDefaultHTTPClient(t *testing.T) {
+	c1 := NewClient()
+	c2 := NewClient()
+	if c1.HTTP == nil || c2.HTTP == nil {
+		t.Fatal("expected NewClient to initialize HTTP client")
+	}
+	if c1.HTTP != c2.HTTP || c1.HTTP != defaultClient() {
+		t.Fatal("expected NewClient and defaultClient to share the same *http.Client instance")
+	}
+}

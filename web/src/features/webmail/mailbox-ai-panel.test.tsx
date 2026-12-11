@@ -7,10 +7,13 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { MailboxAIPanel } from "./mailbox-ai-panel";
-const state = vi.hoisted(() => ({ request: vi.fn() }));
+const state = vi.hoisted(() => ({ request: vi.fn(), safeMode: false }));
 vi.mock("./mailbox-api", async (original) => ({
   ...(await original<typeof import("./mailbox-api")>()),
   mailboxRequest: state.request,
+}));
+vi.mock("@/features/workspace/workspace-theme-context", () => ({
+  useWorkspaceTheme: () => ({ safeMode: { active: state.safeMode } }),
 }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -22,6 +25,7 @@ vi.mock("@/lib/api/use-api-error-message", () => ({
   useApiErrorMessage: () => String,
 }));
 afterEach(() => {
+  state.safeMode = false;
   cleanup();
   vi.clearAllMocks();
 });
@@ -112,4 +116,44 @@ it("requires explicit adoption and protects edits made after requesting a sugges
   view.rerender(<MailboxAIPanel draft="First draft" onAdopt={apply} />);
   fireEvent.click(adopt);
   expect(apply).toHaveBeenCalledWith("Reviewed suggestion", undefined);
+});
+it("skips task fetches and hides generation buttons in safe mode while keeping saved summaries manageable", async () => {
+  state.safeMode = true;
+  let deleted = false;
+  state.request.mockImplementation(
+    async (path: string, opts?: { method?: string }) => {
+      if (path.endsWith("/summaries"))
+        return {
+          summaries: deleted
+            ? []
+            : [
+                {
+                  operation_id: "op-safe",
+                  result: { bullets: ["Saved in safe mode"] },
+                  is_default: true,
+                },
+              ],
+        };
+      if (path.endsWith("/summaries/op-safe") && opts?.method === "DELETE") {
+        deleted = true;
+        return;
+      }
+      throw new Error("unexpected request " + path);
+    },
+  );
+  render(
+    <MailboxAIPanel message={{ folder: "INBOX", uid: 9, uid_validity: 3 }} />,
+  );
+  await expand();
+  await screen.findByText("Saved in safe mode");
+  expect(screen.queryByText("workspace.ai.run")).toBeNull();
+  expect(screen.queryByText("workspace.ai.regenerate")).toBeNull();
+  expect(
+    state.request.mock.calls.some(([path]) => String(path).endsWith("/tasks")),
+  ).toBe(false);
+  fireEvent.click(screen.getByText("workspace.ai.delete"));
+  await waitFor(() =>
+    expect(screen.queryByText("Saved in safe mode")).toBeNull(),
+  );
+  expect(deleted).toBe(true);
 });

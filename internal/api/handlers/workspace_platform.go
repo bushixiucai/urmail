@@ -293,7 +293,7 @@ func (h *WorkspacePlatformHandler) Capabilities(c *gin.Context) {
 	etag := `"` + hex.EncodeToString(hash[:]) + `"`
 	c.Header("Cache-Control", "private, no-cache")
 	c.Header("ETag", etag)
-	if c.GetHeader("If-None-Match") == etag {
+	if etagMatches(c.GetHeader("If-None-Match"), etag) {
 		c.Status(304)
 		return
 	}

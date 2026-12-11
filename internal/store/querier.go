@@ -20,6 +20,7 @@ type Querier interface {
 	AIDeleteMessageResults(ctx context.Context, arg AIDeleteMessageResultsParams) error
 	AIDeleteSummary(ctx context.Context, arg AIDeleteSummaryParams) (int64, error)
 	AIDispatch(ctx context.Context, arg AIDispatchParams) (int64, error)
+	// sqllint:ignore-tenant
 	AIDueForRecovery(ctx context.Context) ([]AIDueForRecoveryRow, error)
 	AIEffectiveBudget(ctx context.Context, arg AIEffectiveBudgetParams) (AIEffectiveBudgetRow, error)
 	AIEnsureMessage(ctx context.Context, arg AIEnsureMessageParams) error

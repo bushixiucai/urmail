@@ -320,6 +320,27 @@ func (s Notifications) SetPreference(ctx context.Context, tenantID, mailboxID in
 		if !on {
 			return ErrForbidden
 		}
+		if source == "core:mail" {
+			pluginID, _, ok := channelParts(channel)
+			if !ok {
+				return ErrForbidden
+			}
+			var granted bool
+			err = s.Pool.QueryRow(ctx, `SELECT EXISTS(
+				SELECT 1 FROM integration.plugin_account_links l
+				JOIN integration.mailbox_plugin_grants g
+				  ON (g.tenant_id,g.mailbox_id,g.plugin_id)=(l.tenant_id,l.mailbox_id,l.plugin_id)
+				WHERE l.tenant_id=$1 AND l.mailbox_id=$2 AND l.plugin_id=$3
+				  AND l.revoked_at IS NULL AND g.revoked_at IS NULL AND g.added_to_workspace
+				  AND 'mail:read'=ANY(l.delegated_scopes) AND 'mail:read'=ANY(g.granted_scopes))`,
+				tenantID, mailboxID, pluginID).Scan(&granted)
+			if err != nil {
+				return err
+			}
+			if !granted {
+				return ErrForbidden
+			}
+		}
 	}
 	return db.WithServiceTenantTx(ctx, s.Pool, tenantID, 0, mailboxID, func(tx pgx.Tx) error {
 		n, err := store.New(tx).WorkspaceSetNotificationPreference(ctx, store.WorkspaceSetNotificationPreferenceParams{TenantID: tenantID, MailboxID: mailboxID, SourceApp: source, TypeID: typeID, Channel: channel, Enabled: enabled})

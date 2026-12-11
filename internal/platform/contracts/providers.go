@@ -64,6 +64,17 @@ type WidgetProvider struct {
 	RefreshSeconds int    `json:"refresh_seconds,omitempty"`
 }
 
+// SettingsSectionProvider declares a declarative settings section (settings.section@1).
+// Packages may also realize settings declaratively through top-level config_schema
+// and user_settings_schema without declaring settings_sections entries.
+type SettingsSectionProvider struct {
+	ID       string `json:"id"`
+	LabelKey string `json:"label_key"`
+	Scope    string `json:"scope,omitempty"`
+	Page     string `json:"page,omitempty"`
+	Order    int    `json:"order,omitempty"`
+}
+
 // SearchProvider declares the result types offered to workspace search.
 type SearchProvider struct {
 	ID       string   `json:"id"`
@@ -171,6 +182,7 @@ func (p *Providers) AccessEntries(events []string) []string {
 type Providers struct {
 	Navigation           []NavigationProvider          `json:"nav,omitempty"`
 	Widgets              []WidgetProvider              `json:"dashboard_widgets,omitempty"`
+	SettingsSections     []SettingsSectionProvider     `json:"settings_sections,omitempty"`
 	Search               []SearchProvider              `json:"search,omitempty"`
 	NotificationSources  []NotificationSourceProvider  `json:"notification_sources,omitempty"`
 	NotificationChannels []NotificationChannelProvider `json:"notification_channels,omitempty"`

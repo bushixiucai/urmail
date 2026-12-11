@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/domain/collab"
@@ -64,6 +65,23 @@ type Client struct {
 	HTTP *http.Client
 }
 
+var (
+	defaultHTTPOnce   sync.Once
+	defaultHTTPClient *http.Client
+)
+
+func defaultClient() *http.Client {
+	defaultHTTPOnce.Do(func() {
+		defaultHTTPClient = (&ssrf.Guard{}).NewHTTPClient(25 * time.Second)
+	})
+	return defaultHTTPClient
+}
+
+// NewClient constructs a DAV client backed by a shared SSRF-guarded HTTP client.
+func NewClient() Client {
+	return Client{HTTP: defaultClient()}
+}
+
 // Fetch retrieves a complete collection snapshot, or returns an error without
 // yielding a partial list that a caller could mistake for upstream deletions.
 func collectionURL(source Collection) (*url.URL, error) {
@@ -107,7 +125,7 @@ func (c Client) Fetch(ctx context.Context, source Collection) ([]Item, error) {
 	req.Header.Set("Content-Type", "application/xml; charset=utf-8")
 	client := c.HTTP
 	if client == nil {
-		client = (&ssrf.Guard{}).NewHTTPClient(25 * time.Second)
+		client = defaultClient()
 	}
 	bounded := *client
 	bounded.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

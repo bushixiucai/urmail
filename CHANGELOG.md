@@ -2,7 +2,14 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
-## [Unreleased]
+## [2.0.1] - 2026-12-11
+
+### 安全与修复
+- **安全模式（Safe Mode）端到端收口**：安全模式下停止拉取工作台 AI 任务与扩展应用列表、隐藏新建 AI 任务操作（保留已保存摘要的查看与删除），并在工作台全局搜索请求中透传 `?safe_mode=1`。
+- **操作面板与登录页隔离修复**：为 `WorkspaceActionPanel` 接线 `WorkspaceAppFrame` 的 `onAction` 动作处理（`navigate` / `openCompose` / `open_url` / `toast`）；登录页挂载时无条件清理残留的工作台主题 DOM（`#urmail-theme-tokens`、`data-urmail-skin`、`link[data-urmail-theme-css="1"]`）。
+- **文档与版本契约同步**：对齐 UI 契约变量覆盖层级（核心默认 → 主题 → 管理员 → 用户），清理应急手册中已退役的 `esm-revoke` 命令与 `esm_authorized*` 字段引用，更新发版手册 `URMAILCTL_REF` 至 `v2.0.1`。
+
+## [2.0.0] - 2026-12-10
 
 ### 应用平台 2.0
 
@@ -69,7 +76,7 @@
 ## [1.1.0] - 2026-12-09
 
 ### 新增与架构升级
-- **WordPress 风格完整主题单一模型与工作台多视图外观预览**：移除 `skin`/`app` 双模式，统一为完整主题（支持 `assets/*.css` 与包内自管 `i18n/*.json`）；自定义外观右侧预览区升级为完整 Workspace 导航壳，支持首页 / 邮件 / 写信 / 日历 / 任务 / 笔记 / 通讯录 / 登录页 8 视图实时预览；外观路由统一接入 `appearance:*` RBAC。
+- **完整主题单一模型与工作台多视图外观预览**：移除 `skin`/`app` 双模式，统一为完整主题（支持 `assets/*.css` 与包内自管 `i18n/*.json`）；自定义外观右侧预览区升级为完整 Workspace 导航壳，支持首页 / 邮件 / 写信 / 日历 / 任务 / 笔记 / 通讯录 / 登录页 8 视图实时预览；外观路由统一接入 `appearance:*` RBAC。
 - **核心与插件彻底解耦**：移除全部核心硬编码 AI 与外部邮箱 UI/RPC 及 `excludeCapabilities` 抑制；拆分 `/api/v1/mailbox/theme/bootstrap` 与 `/api/v1/mailbox/plugins/runtime`，托管 `/_plugin-sdk/plugin-ui-sdk.js` 并支持自动主题变量注入；新增 WASM 可选生命周期钩子（`on_activate`、`on_deactivate`、`on_uninstall`）；新增统一通用 OAuth 回调接收器。
 - **工作台首页画布拖拽编辑与富结构化插件小组件**：引入 `@dnd-kit` 支持卡片画布直接拖拽排序、右上角快捷尺寸/配置弹窗/隐藏按钮、隐藏组件一键恢复与草稿态统一保存；扩展插件无关的富结构化声明式小组件协议（状态列表、快捷操作、空态引导与全量 `*_key` 多语言）。
 - **插件与主题多语言元数据自管理**：`manifest.json` 与目录索引支持 `i18n`（`name` / `description` / `readme`），市场未安装条目、已安装列表、详情页与搜索均按当前语言自动本地化，彻底清除核心词典中残留的插件文案。

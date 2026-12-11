@@ -116,7 +116,20 @@ func (h *WorkspacePlatformHandler) RegisterDAVSourceRoutes(r gin.IRouter, svc da
 			writeDAVSourceError(c, davsource.ErrInvalid)
 			return
 		}
-		if err := svc.RefreshMember(platformRequestContext(c), collab.Principal{TenantID: sess.TenantID, MailboxID: sess.MailboxID}, id, h.externalRecovery(c)); err != nil {
+		ctx := platformRequestContext(c)
+		owner := collab.Principal{TenantID: sess.TenantID, MailboxID: sess.MailboxID}
+		safeMode := h.externalRecovery(c)
+		if err := svc.RefreshMember(ctx, owner, id, safeMode); err != nil {
+			if safeMode && errors.Is(err, pgx.ErrNoRows) {
+				if sources, listErr := svc.List(ctx, owner); listErr == nil {
+					for _, src := range sources {
+						if src.ID == id && strings.HasPrefix(src.Endpoint, "provider://") {
+							authError(c, http.StatusForbidden, "APP_DISABLED")
+							return
+						}
+					}
+				}
+			}
 			writeDAVSourceError(c, err)
 			return
 		}

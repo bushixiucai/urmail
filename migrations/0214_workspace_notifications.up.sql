@@ -110,7 +110,8 @@ BEGIN
   END LOOP;
 END $resume$;
 
-CREATE FUNCTION workspace.enqueue_notification_channels() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION workspace.enqueue_notification_channels() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
 BEGIN
     INSERT INTO workspace.notification_deliveries(notification_id, channel, binding_id)
     SELECT NEW.id, p.channel, l.id
@@ -124,6 +125,9 @@ BEGIN
 END $$;
 CREATE TRIGGER enqueue_notification_channels AFTER INSERT ON workspace.notifications
     FOR EACH ROW EXECUTE FUNCTION workspace.enqueue_notification_channels();
+
+ALTER TABLE workspace.notification_deliveries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workspace.notification_deliveries FORCE ROW LEVEL SECURITY;
 
 DO $$
 BEGIN

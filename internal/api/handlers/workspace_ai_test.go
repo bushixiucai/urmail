@@ -146,3 +146,33 @@ func TestWorkspaceAISummaryAPIPG(t *testing.T) {
 	do("PUT", "budgets/999999", limits, 404)
 	do("PUT", "budgets/0", `{"calls":0,"tokens":0,"cost_micros":0}`, 204)
 }
+
+func TestWorkspaceAISafeMode(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	f := &aiAPIFixture{enabled: true, grant: true}
+	h := WorkspaceAIHandler{Platform: &WorkspacePlatformHandler{Access: f, Provider: f}}
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 42, Address: "member@fixture.test"})
+		c.Next()
+	})
+	h.RegisterMemberRoutes(r)
+
+	reqAvail := httptest.NewRequestWithContext(context.Background(), "GET", "/workspace/ai/tasks?safe_mode=1", nil)
+	wAvail := httptest.NewRecorder()
+	r.ServeHTTP(wAvail, reqAvail)
+	if wAvail.Code != 200 || strings.TrimSpace(wAvail.Body.String()) != `{"tasks":[]}` {
+		t.Fatalf("safe mode Available = %d %s, want 200 {\"tasks\":[]}", wAvail.Code, wAvail.Body.String())
+	}
+
+	reqRun := httptest.NewRequestWithContext(context.Background(), "POST", "/workspace/ai/tasks/summary@1?safe_mode=1", strings.NewReader(`{"draft":"hello"}`))
+	reqRun.Header.Set("Content-Type", "application/json")
+	wRun := httptest.NewRecorder()
+	r.ServeHTTP(wRun, reqRun)
+	if wRun.Code != 403 || !strings.Contains(wRun.Body.String(), "APP_DISABLED") {
+		t.Fatalf("safe mode Run = %d %s, want 403 APP_DISABLED", wRun.Code, wRun.Body.String())
+	}
+	if f.executed != 0 {
+		t.Fatalf("safe mode executed provider %d times", f.executed)
+	}
+}

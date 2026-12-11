@@ -171,6 +171,10 @@ func handleContactTxError(c *gin.Context, err error) {
 		authError(c, httpErr.status, httpErr.code)
 		return
 	}
+	if appcollab.IsReadOnlySource(err) {
+		authError(c, http.StatusForbidden, "READ_ONLY_SOURCE")
+		return
+	}
 	authError(c, http.StatusBadGateway, "CONTACTS_UNAVAILABLE")
 }
 
@@ -471,6 +475,9 @@ func (h MailboxContactsHandler) CreateContact(c *gin.Context) {
 			}
 		}
 		row, err := deps.svc.CreateContact(ctx, p, book.ID, contactFrom(req))
+		if appcollab.IsReadOnlySource(err) {
+			return &contactHTTPError{status: http.StatusForbidden, code: "READ_ONLY_SOURCE"}
+		}
 		if errors.Is(err, collab.ErrInvalidContact) {
 			return &contactHTTPError{status: http.StatusBadRequest, code: "INVALID_PARAMS"}
 		}
@@ -559,6 +566,9 @@ func (h MailboxContactsHandler) UpdateContact(c *gin.Context) {
 		}
 
 		row, err := deps.svc.UpdateContact(ctx, p, id, req.Version, contactFrom(req))
+		if appcollab.IsReadOnlySource(err) {
+			return &contactHTTPError{status: http.StatusForbidden, code: "READ_ONLY_SOURCE"}
+		}
 		if errors.Is(err, collab.ErrInvalidContact) {
 			return &contactHTTPError{status: http.StatusBadRequest, code: "INVALID_PARAMS"}
 		}
@@ -678,6 +688,10 @@ func (h MailboxContactsHandler) DeleteContact(c *gin.Context) {
 	}
 	deps := h.defaultDeps()
 	if _, err = deps.svc.Q.PlatformDeleteContact(c.Request.Context(), store.PlatformDeleteContactParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: id, Version: version}); err != nil {
+		if appcollab.IsReadOnlySource(err) {
+			authError(c, http.StatusForbidden, "READ_ONLY_SOURCE")
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			authError(c, http.StatusConflict, "CONTACT_CONFLICT")
 			return
@@ -798,6 +812,10 @@ func (h MailboxContactsHandler) ImportContact(c *gin.Context) {
 		return
 	}
 	row, err := h.Service.CreateContact(c.Request.Context(), p, book.ID, contact)
+	if appcollab.IsReadOnlySource(err) {
+		authError(c, http.StatusForbidden, "READ_ONLY_SOURCE")
+		return
+	}
 	if err != nil {
 		authError(c, http.StatusBadGateway, "CONTACTS_UNAVAILABLE")
 		return
@@ -847,6 +865,10 @@ func (h MailboxContactsHandler) ImportContactsCSV(c *gin.Context) {
 	}
 	for _, contact := range contacts {
 		if _, err = h.Service.CreateContact(c.Request.Context(), p, book.ID, contact); err != nil {
+			if appcollab.IsReadOnlySource(err) {
+				authError(c, http.StatusForbidden, "READ_ONLY_SOURCE")
+				return
+			}
 			authError(c, http.StatusBadGateway, "CONTACTS_UNAVAILABLE")
 			return
 		}
@@ -1098,6 +1120,9 @@ func (h MailboxContactsHandler) BulkContacts(c *gin.Context) {
 					ver = existing.Version
 				}
 				if _, err := deps.svc.Q.PlatformDeleteContact(ctx, store.PlatformDeleteContactParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: cid, Version: ver}); err != nil {
+					if appcollab.IsReadOnlySource(err) {
+						return &contactHTTPError{status: http.StatusForbidden, code: "READ_ONLY_SOURCE"}
+					}
 					if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
 						return &contactHTTPError{status: http.StatusConflict, code: "CONTACT_CONFLICT"}
 					}
@@ -1385,6 +1410,9 @@ func (h MailboxContactsHandler) MergeContacts(c *gin.Context) {
 		}
 
 		updatedRow, err := deps.svc.UpdateContact(ctx, p, primaryRow.ID, primaryRow.Version, merged)
+		if appcollab.IsReadOnlySource(err) {
+			return &contactHTTPError{status: http.StatusForbidden, code: "READ_ONLY_SOURCE"}
+		}
 		if errors.Is(err, collab.ErrInvalidContact) {
 			return &contactHTTPError{status: http.StatusBadRequest, code: "INVALID_PARAMS"}
 		}
@@ -1426,6 +1454,9 @@ func (h MailboxContactsHandler) MergeContacts(c *gin.Context) {
 				ID:        sec.ID,
 				Version:   sec.Version,
 			}); err != nil {
+				if appcollab.IsReadOnlySource(err) {
+					return &contactHTTPError{status: http.StatusForbidden, code: "READ_ONLY_SOURCE"}
+				}
 				if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
 					return &contactHTTPError{status: http.StatusConflict, code: "CONTACT_CONFLICT"}
 				}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"time"
 
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
@@ -68,7 +69,7 @@ func (m *HostManager) CallProvider(ctx context.Context, pluginID string, req plu
 		return plugingo.ProviderResponse{}, err
 	}
 	ctx = WithFailureScope(ctx, "provider:"+req.Contract)
-	out, err := rt.Call(ctx, export, raw, min(rt.callTimeout, contracts.ProviderTimeout(req.Contract)))
+	out, err := rt.Call(ctx, export, raw, providerCallTimeout(rt, req.Contract))
 	if err != nil {
 		return plugingo.ProviderResponse{}, err
 	}
@@ -80,6 +81,21 @@ func (m *HostManager) CallProvider(ctx context.Context, pluginID string, req plu
 		return plugingo.ProviderResponse{}, fmt.Errorf("pluginhost: %s returned neither success nor an error code", req.Contract)
 	}
 	return resp, nil
+}
+
+// providerCallTimeout computes the effective timeout for a provider invocation.
+// When wasm.call_timeout_ms is omitted (leaving rt.callTimeout at the generic
+// 5s default), contracts with a larger budget such as ai.task@1 receive their
+// full contract timeout; an explicit manifest call_timeout_ms still caps it.
+func providerCallTimeout(rt *PluginRuntime, contract string) time.Duration {
+	contractTimeout := contracts.ProviderTimeout(contract)
+	if rt.manifest.Wasm.CallTimeoutMS > 0 {
+		return min(rt.callTimeout, contractTimeout)
+	}
+	if rt.callTimeout > 0 && rt.callTimeout != defaultCallTimeout {
+		return min(rt.callTimeout, contractTimeout)
+	}
+	return contractTimeout
 }
 
 func (s *Server) handleProviderCall(w http.ResponseWriter, r *http.Request) {

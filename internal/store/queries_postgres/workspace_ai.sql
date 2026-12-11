@@ -142,6 +142,7 @@ DELETE FROM workspace.ai_imported_risk WHERE tenant_id=$1 AND mailbox_id=$2
  AND source_validity=$3 AND source_uid=$4;
 
 -- name: AIDueForRecovery :many
+-- sqllint:ignore-tenant
 SELECT tenant_id,mailbox_id,operation_id FROM workspace.ai_operations
 WHERE status IN ('reserved','uncertain') AND updated_at < floor(extract(epoch FROM now()))::bigint - 120
 ORDER BY updated_at,operation_id LIMIT 32;

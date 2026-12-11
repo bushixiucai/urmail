@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// AppearanceStore defines persistence for WordPress-style appearance settings,
+// AppearanceStore defines persistence for appearance settings,
 // per-theme options, safe binary assets, and legacy brand migration reports.
 type AppearanceStore interface {
 	GetAppearanceSettings(ctx context.Context, scope string, domainID *int64) (AppearanceSettingsRecord, error)

@@ -440,7 +440,7 @@ function WorkspaceShellDefault() {
     },
     staleTime: 30_000,
     retry: 1,
-    enabled: queriesEnabled,
+    enabled: queriesEnabled && !workspace?.safeMode?.active,
   });
 
   const unreadMailCount = useMemo(() => {

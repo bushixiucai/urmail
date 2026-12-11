@@ -264,6 +264,7 @@ export function WorkspaceAppsPage() {
       );
       return normalizeWorkspaceApps(res);
     },
+    enabled: !workspaceTheme?.safeMode?.active,
   });
 
   const apps = useMemo(

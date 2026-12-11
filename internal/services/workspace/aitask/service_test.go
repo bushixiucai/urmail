@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bushixiucai/urmail/internal/db"
+	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/testdb"
 )
 
@@ -282,5 +283,88 @@ func TestMigrationPreservesLimitsAndConsent(t *testing.T) {
 	if err = c.QueryRow(ctx, `SELECT suppressed FROM workspace.ai_summary_messages WHERE mailbox_id=$1 AND message_key='removed'`, mailboxID).Scan(&suppressed); err != nil || !suppressed {
 		t.Fatal(suppressed, err)
 	}
+}
 
+func TestValidCompletedReceiptCostCap(t *testing.T) {
+	baseOp := store.WorkspaceAiOperations{
+		TaskType:       Summary,
+		Dispatched:     true,
+		HeldTokens:     100,
+		HeldCostMicros: 50,
+	}
+	validRes := json.RawMessage(`{"bullets":["ok"]}`)
+
+	if !validCompletedReceipt(baseOp, Receipt{Status: "completed", Result: validRes, Tokens: 10, CostMicros: 50}) {
+		t.Fatal("expected exact HeldCostMicros to be valid")
+	}
+	if validCompletedReceipt(baseOp, Receipt{Status: "completed", Result: validRes, Tokens: 10, CostMicros: 51}) {
+		t.Fatal("expected CostMicros > HeldCostMicros to be rejected")
+	}
+	zeroCapOp := baseOp
+	zeroCapOp.HeldCostMicros = 0
+	if !validCompletedReceipt(zeroCapOp, Receipt{Status: "completed", Result: validRes, Tokens: 10, CostMicros: 25}) {
+		t.Fatal("expected HeldCostMicros == 0 to allow reported CostMicros within maxAmount")
+	}
+}
+
+func TestSummaryReleasedRecoveryAndCostCapPG(t *testing.T) {
+	ctx := context.Background()
+	dsn := testdb.New(t)
+	testdb.MigrateTo(t, dsn, 178)
+	testdb.MigrateTo(t, dsn, 215)
+	pool, err := db.OpenPlatform(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err = pool.Exec(ctx, `INSERT INTO brands(slug,name) VALUES('fixture','Fixture'); INSERT INTO tenants(brand_id,name,slug,status) VALUES(1,'Fixture','fixture','active')`); err != nil {
+		t.Fatal(err)
+	}
+	var mailboxID int64
+	err = pool.QueryRow(ctx, `WITH domain AS (INSERT INTO public.domains(tenant_id,fqdn,mode,status,verification_token,verified_at) VALUES(1,'ai.example','delegated','active','t',now()) RETURNING id)
+	INSERT INTO public.mailboxes(tenant_id,domain_id,local_part,address,password_hash) SELECT 1,id,'member','member@ai.example','x' FROM domain RETURNING id`).Scan(&mailboxID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	who := Owner{TenantID: 1, MailboxID: mailboxID}
+	p := &testProvider{
+		res:   Resolution{Locality: Local, Payer: Company, ConfigRevision: "rev1", MaxTokens: 10, MaxCostMicros: 5, CostKnown: true},
+		reply: Receipt{Status: "completed", Result: json.RawMessage(`{"bullets":["recovered"]}`), Tokens: 4, CostMicros: 3},
+	}
+	s := New(pool, p, func(context.Context, Owner, string, string, *Message) (bool, error) { return true, nil })
+	if err = s.SetDefaultProvider(ctx, Summary, "test-provider"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetBudget(ctx, who, Budget{Calls: 5, Tokens: 100, CostMicros: 50}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Case 1: default summary@1 recovers cleanly after a previous released operation.
+	msg := Message{Source: "imap", Account: "native", Folder: "INBOX", NativeID: "77", Version: "100"}
+	req := RunRequest{Owner: who, Task: Summary, Message: &msg, Input: Input{Body: "mail body"}}
+	key, opID, hash, err := req.identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `INSERT INTO workspace.ai_summary_messages(tenant_id,mailbox_id,message_key,source_folder,source_uid,source_validity) VALUES(1,$1,$2,'INBOX','77','100');
+		INSERT INTO workspace.ai_operations(tenant_id,mailbox_id,operation_id,request_hash,task_type,app_id,config_revision,locality,payer,usage_day,held_tokens,held_cost_micros,status,message_key,generation,result_kind)
+		VALUES(1,$1,$3,$4,'summary@1','test-provider','rev1','local','company',(now() AT TIME ZONE 'UTC')::date,10,5,'released',$2,0,'default')`,
+		mailboxID, key, opID, hash); err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.Run(ctx, req)
+	if err != nil {
+		t.Fatalf("expected recovery from released default summary, got err=%v", err)
+	}
+	if out.Status != "completed" || p.calls.Load() != 1 {
+		t.Fatalf("unexpected outcome after released recovery: %+v calls=%d", out, p.calls.Load())
+	}
+
+	// Case 2: finish rejects receipt whose CostMicros exceeds HeldCostMicros.
+	p.reply = Receipt{Status: "completed", Result: json.RawMessage(`{"bullets":["overcost"]}`), Tokens: 4, CostMicros: 6}
+	req2 := RunRequest{Owner: who, Task: Summary, Message: &msg, Input: Input{Body: "mail body", Instruction: "short"}, Regenerate: true, RequestID: "over-cost-1"}
+	out2, err := s.Run(ctx, req2)
+	if !errors.Is(err, ErrProvider) || out2.Status != "uncertain" {
+		t.Fatalf("expected ErrProvider + uncertain for CostMicros > HeldCostMicros, got out=%+v err=%v", out2, err)
+	}
 }

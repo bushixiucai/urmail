@@ -186,17 +186,14 @@ export function LoginPage() {
 
   useEffect(() => {
     if (typeof document === "undefined") return;
+    document.getElementById("urmail-theme-tokens")?.remove();
+    document.documentElement.removeAttribute("data-urmail-skin");
     document
-      .querySelectorAll('link[data-urmail-ext-css="1"]')
+      .querySelectorAll(
+        'link[data-urmail-ext-css="1"], link[data-urmail-theme-css="1"]',
+      )
       .forEach((el) => el.remove());
-    if (isSafeMode) {
-      document.getElementById("urmail-theme-tokens")?.remove();
-      document.documentElement.removeAttribute("data-urmail-skin");
-      document
-        .querySelectorAll('link[data-urmail-theme-css="1"]')
-        .forEach((el) => el.remove());
-    }
-  }, [isSafeMode]);
+  }, []);
 
   useEffect(() => {
     if (isSafeMode || typeof fetch !== "function") return;

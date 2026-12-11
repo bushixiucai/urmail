@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiRequestError } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { PluginConsentDialog } from "@/features/workspace/apps/plugin-consent-dialog";
+import { useWorkspaceTheme } from "@/features/workspace/workspace-theme-context";
 import { mailboxRequest } from "./mailbox-api";
 
 export function plainToHTML(value: string) {
@@ -65,15 +66,23 @@ export function MailboxAIPanel({ message, draft, locked, onAdopt }: Props) {
   const [refresh, setRefresh] = useState(0);
   const [inputAtRun, setInputAtRun] = useState<string | undefined>();
   const attempt = useRef<{ args: string; id: string } | null>(null);
-  const visible = onAdopt
-    ? ["improve", "draft"]
-    : ["summary", "translate", "classify", "risk"];
-  const choices = tasks.filter((x) => visible.includes(x.task.split("@")[0]));
+  const safeMode = Boolean(useWorkspaceTheme()?.safeMode?.active);
+  const choices = useMemo(() => {
+    if (safeMode) return [];
+    const visible = onAdopt
+      ? ["improve", "draft"]
+      : ["summary", "translate", "classify", "risk"];
+    return tasks.filter((x) => visible.includes(x.task.split("@")[0]));
+  }, [safeMode, onAdopt, tasks]);
   const selected = choices.find((x) => x.task === task + "@1");
   const folder = message?.folder,
     uid = message?.uid,
     validity = message?.uid_validity;
   useEffect(() => {
+    if (safeMode) {
+      setTasks([]);
+      return;
+    }
     const ac = new AbortController();
     mailboxRequest<{ tasks: Grant[] }>(root + "/tasks", { signal: ac.signal })
       .then((v) => {
@@ -81,7 +90,7 @@ export function MailboxAIPanel({ message, draft, locked, onAdopt }: Props) {
       })
       .catch(() => {});
     return () => ac.abort();
-  }, [refresh]);
+  }, [refresh, safeMode]);
   useEffect(() => {
     if (!open || onAdopt || !folder || !uid || !validity) return;
     const ac = new AbortController();
@@ -103,7 +112,7 @@ export function MailboxAIPanel({ message, draft, locked, onAdopt }: Props) {
       setTask(choices[0].task.split("@")[0] as Task);
   }, [choices, selected]);
   async function run(regenerate = false) {
-    if (!selected || busy) return;
+    if (safeMode || !selected || busy) return;
     if (!selected.delegated) {
       setGrantApp(selected.app);
       return;

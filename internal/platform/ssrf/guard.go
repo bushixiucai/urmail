@@ -71,7 +71,7 @@ func (g *Guard) IsBlockedIP(ip net.IP) bool {
 		return true
 	}
 
-	if v4 := ip.To4(); v4 != nil && v4.Equal(net.IPv4bcast) {
+	if v4 := ip.To4(); v4 != nil && (v4[0] == 0 || v4.Equal(net.IPv4bcast)) {
 		return true
 	}
 

@@ -88,7 +88,7 @@ type CompatibilityManifest struct {
 	UIContract int `json:"ui_contract,omitempty"`
 }
 
-// BackendHookManifest declares a WordPress-style filter or action bound to a
+// BackendHookManifest declares a legacy filter or action bound to a
 // named core hook (backend_hooks[]). Only the hook names registered in
 // contracts.CoreContracts.Hooks with a matching dispatch mode are accepted.
 type BackendHookManifest struct {

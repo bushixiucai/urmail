@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
@@ -74,6 +75,62 @@ func main() {}
 					string(result.Data) != `{"items":[]}` {
 					t.Fatalf("unexpected result %+v, err %v", result, err)
 				}
+			}
+		})
+	}
+}
+
+func TestProviderCallTimeout(t *testing.T) {
+	cases := []struct {
+		name     string
+		rt       *PluginRuntime
+		contract string
+		want     time.Duration
+	}{
+		{
+			name:     "ai task with default call timeout gets 60s",
+			rt:       &PluginRuntime{callTimeout: defaultCallTimeout},
+			contract: plugingo.ProviderAITask,
+			want:     60 * time.Second,
+		},
+		{
+			name:     "search with default call timeout gets 800ms",
+			rt:       &PluginRuntime{callTimeout: defaultCallTimeout},
+			contract: plugingo.ProviderSearch,
+			want:     800 * time.Millisecond,
+		},
+		{
+			name: "ai task with explicit lower manifest timeout is capped",
+			rt: &PluginRuntime{
+				manifest:    ManifestV2{Wasm: WasmConfig{CallTimeoutMS: 5000}},
+				callTimeout: 5 * time.Second,
+			},
+			contract: plugingo.ProviderAITask,
+			want:     5 * time.Second,
+		},
+		{
+			name: "ai task with explicit 60s manifest timeout gets 60s",
+			rt: &PluginRuntime{
+				manifest:    ManifestV2{Wasm: WasmConfig{CallTimeoutMS: 60000}},
+				callTimeout: 60 * time.Second,
+			},
+			contract: plugingo.ProviderAITask,
+			want:     60 * time.Second,
+		},
+		{
+			name: "search with explicit 60s manifest timeout is capped at 800ms",
+			rt: &PluginRuntime{
+				manifest:    ManifestV2{Wasm: WasmConfig{CallTimeoutMS: 60000}},
+				callTimeout: 60 * time.Second,
+			},
+			contract: plugingo.ProviderSearch,
+			want:     800 * time.Millisecond,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := providerCallTimeout(tc.rt, tc.contract); got != tc.want {
+				t.Fatalf("providerCallTimeout = %v, want %v", got, tc.want)
 			}
 		})
 	}

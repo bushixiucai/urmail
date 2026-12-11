@@ -27,7 +27,7 @@
 | **可自定义首页与零卡顿体验** | 首页支持 `@dnd-kit` 画布拖拽排序、`1x1` / `2x1` 尺寸切换、独立配置弹窗与草稿批量保存；内置缓存式 `zh-CN` / `en` 语言切换与零卡顿亮暗色模式一键切换。 |
 | **单平台多域名控制台（`/console`）** | 统一管理多个自有域名，内置 5 套预设角色模板与 15 个功能域细粒度 RBAC（含 `appearance:*`、`plugins:*`）、按域名范围隔离、PostgreSQL RLS、Caddy 站点与 ACME DNS-01 及内置 SSO/LDAP。 |
 | **WASM 插件生态（`.urplug`）** | 运行于独立 `urmail-plugin-host`（`wazero`），与核心零耦合，支持可选生命周期钩子（`on_activate`、`on_deactivate`、`on_uninstall`）、托管 `/_plugin-sdk/plugin-ui-sdk.js`、不透明源 `<iframe>` 插槽、通用 OAuth 回调与自管理多语言元数据。 |
-| **WordPress 风格完整主题（`.urtheme`）** | 单一完整主题模型（`assets/*.css` + 包内自管 `i18n/*.json`），提供覆盖首页 / 邮件 / 写信 / 日历 / 任务 / 笔记 / 通讯录 / 登录页的 8 视图实时外观定制器与 Ed25519 签名官方目录。 |
+| **完整主题（`.urtheme`）** | 单一完整主题模型（`assets/*.css` + 包内自管 `i18n/*.json`），提供覆盖首页 / 邮件 / 写信 / 日历 / 任务 / 笔记 / 通讯录 / 登录页的 8 视图实时外观定制器与 Ed25519 签名官方目录。 |
 | **Open API 与加密异地备份** | 提供 `/api/open/v1` REST API（`urk_` API Key、`urp_` PAT、OAuth 2.1、Standard Webhooks）、`age` 加密四件套 S3 备份（`pg_dump`、配置、Maildir、Postfix 队列）及可选 Prometheus + Grafana 监控栈。 |
 
 ## 系统架构

@@ -30,7 +30,7 @@ BEGIN
     END LOOP;
 END $restore$;
 ALTER TABLE integration.plugins DROP COLUMN legacy_esm_snapshot;
-ALTER TABLE integration.themes ADD COLUMN theme_type text DEFAULT 'theme';
+ALTER TABLE integration.themes ADD COLUMN theme_type text NOT NULL DEFAULT 'theme' CHECK (theme_type IN ('theme'));
 UPDATE integration.themes SET theme_type=legacy_esm_snapshot->>'theme_type'
-WHERE legacy_esm_snapshot ? 'theme_type';
+WHERE legacy_esm_snapshot->>'theme_type' IS NOT NULL;
 ALTER TABLE integration.themes DROP COLUMN legacy_esm_snapshot;

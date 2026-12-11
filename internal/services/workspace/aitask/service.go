@@ -24,7 +24,7 @@ func New(pool *db.Pool, provider Provider, access Access) *Service {
 	return &Service{pool: pool, provider: provider, access: access}
 }
 
-func (s *Service) tx(ctx context.Context, who Owner, fn func(*store.Queries) error) error {
+func (s *Service) txPG(ctx context.Context, who Owner, fn func(pgx.Tx, *store.Queries) error) error {
 	if s == nil || s.pool == nil || who.TenantID <= 0 || who.MailboxID <= 0 {
 		return ErrDenied
 	}
@@ -37,10 +37,14 @@ func (s *Service) tx(ctx context.Context, who Owner, fn func(*store.Queries) err
 	if err = q.AILockMailbox(ctx, store.AILockMailboxParams{TenantID: who.TenantID, MailboxID: who.MailboxID}); err != nil {
 		return err
 	}
-	if err = fn(q); err != nil {
+	if err = fn(tx, q); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func (s *Service) tx(ctx context.Context, who Owner, fn func(*store.Queries) error) error {
+	return s.txPG(ctx, who, func(_ pgx.Tx, q *store.Queries) error { return fn(q) })
 }
 
 func (s *Service) authorize(ctx context.Context, who Owner, app, task string, msg *Message) error {
@@ -181,6 +185,9 @@ func inspect(ctx context.Context, q *store.Queries, r RunRequest, key, opID, has
 	if op.RequestHash != hash {
 		return msg, nil, ErrConflict
 	}
+	if r.Task == Summary && !r.Regenerate && op.Status == "released" {
+		return msg, nil, nil
+	}
 	out, err := snapshot(ctx, q, op)
 	return msg, &out, err
 }
@@ -227,7 +234,7 @@ func (s *Service) Run(ctx context.Context, r RunRequest) (Outcome, error) {
 	if !res.valid() {
 		return Outcome{}, ErrProvider
 	}
-	err = s.tx(ctx, r.Owner, func(q *store.Queries) error {
+	err = s.txPG(ctx, r.Owner, func(tx pgx.Tx, q *store.Queries) error {
 		msg, found, e := inspect(ctx, q, r, key, opID, hash)
 		existing = found
 		if e != nil || found != nil {
@@ -235,6 +242,11 @@ func (s *Service) Run(ctx context.Context, r RunRequest) (Outcome, error) {
 		}
 		if e = checkConsent(ctx, q, r.Owner, app, res.Locality); e != nil {
 			return e
+		}
+		if r.Task == Summary && !r.Regenerate {
+			if _, e = tx.Exec(ctx, `DELETE FROM workspace.ai_operations WHERE tenant_id=$1 AND mailbox_id=$2 AND operation_id=$3 AND status='released'`, r.Owner.TenantID, r.Owner.MailboxID, opID); e != nil {
+				return e
+			}
 		}
 		return reserve(ctx, q, r, key, opID, hash, app, res, msg.Generation)
 	})
@@ -333,6 +345,22 @@ func (s *Service) durableFinish(ctx context.Context, who Owner, id string, r Rec
 	return s.finish(saveCtx, who, id, r, false)
 }
 
+func validCompletedReceipt(op store.WorkspaceAiOperations, r Receipt) bool {
+	if !op.Dispatched || !validateResult(op.TaskType, r.Result) {
+		return false
+	}
+	if r.Tokens < 0 || r.Tokens > op.HeldTokens {
+		return false
+	}
+	if r.CostMicros < 0 || r.CostMicros > maxAmount {
+		return false
+	}
+	if op.HeldCostMicros > 0 && r.CostMicros > op.HeldCostMicros {
+		return false
+	}
+	return true
+}
+
 func (s *Service) finish(ctx context.Context, who Owner, id string, r Receipt, requireUnsent bool) (Outcome, error) {
 	var out Outcome
 	var invalid bool
@@ -348,7 +376,7 @@ func (s *Service) finish(ctx context.Context, who Owner, id string, r Receipt, r
 		}
 		// Invalid/missing receipts must not release funds or invite a repeat.
 		if (r.Status != "completed" && r.Status != "released" && r.Status != "uncertain") ||
-			(r.Status == "completed" && (!op.Dispatched || !validateResult(op.TaskType, r.Result) || r.Tokens < 0 || r.Tokens > op.HeldTokens || r.CostMicros < 0 || r.CostMicros > maxAmount)) ||
+			(r.Status == "completed" && !validCompletedReceipt(op, r)) ||
 			(r.Status != "completed" && (r.Tokens != 0 || r.CostMicros != 0)) {
 			invalid = true
 			r = Receipt{Status: "uncertain"}

@@ -92,11 +92,14 @@ BEGIN
         EXECUTE format('CREATE POLICY dav_source_owner ON workspace.%I USING (
             tenant_id = nullif(current_setting(''urmail.tenant_id'', true), '''')::bigint AND
             mailbox_id = nullif(current_setting(''urmail.mailbox_id'', true), '''')::bigint)', t);
-        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON workspace.%I TO urmail_platform', t);
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'urmail_platform') THEN
+            EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON workspace.%I TO urmail_platform', t);
+        END IF;
     END LOOP;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'urmail_platform') THEN
+        GRANT USAGE, SELECT ON SEQUENCE workspace.dav_sources_id_seq TO urmail_platform;
+    END IF;
 END $$;
-
-GRANT USAGE, SELECT ON SEQUENCE workspace.dav_sources_id_seq TO urmail_platform;
 
 DO $$
 DECLARE

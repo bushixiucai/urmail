@@ -73,6 +73,24 @@ func validateProviderManifest(m *Manifest) error {
 			return fmt.Errorf("%w: invalid widget size or refresh interval for %q", ErrInvalidManifest, item.ID)
 		}
 	}
+	for i, item := range p.SettingsSections {
+		if strings.TrimSpace(item.LabelKey) == "" {
+			return fmt.Errorf("%w: settings section %q requires label_key", ErrInvalidManifest, item.ID)
+		}
+		if err := register(plugingo.ProviderSettings, item.ID, item.LabelKey); err != nil {
+			return err
+		}
+		if item.Scope != "" && item.Scope != "user" && item.Scope != "platform" {
+			return fmt.Errorf("%w: settings section %q has invalid scope %q", ErrInvalidManifest, item.ID, item.Scope)
+		}
+		if item.Page != "" {
+			page, err := pagePath(item.Page)
+			if err != nil {
+				return err
+			}
+			p.SettingsSections[i].Page = page
+		}
+	}
 	for _, item := range p.Search {
 		if err := register(plugingo.ProviderSearch, item.ID, item.LabelKey); err != nil {
 			return err
@@ -82,8 +100,23 @@ func validateProviderManifest(m *Manifest) error {
 		}
 	}
 	for _, item := range p.NotificationSources {
+		if strings.TrimSpace(item.LabelKey) == "" {
+			return fmt.Errorf("%w: notification source %q requires label_key", ErrInvalidManifest, item.Type)
+		}
 		if err := register(plugingo.ProviderNotificationSource, item.Type, item.LabelKey); err != nil {
 			return err
+		}
+		seenChannels := make(map[string]struct{}, len(item.DefaultChannels))
+		for _, ch := range item.DefaultChannels {
+			switch ch {
+			case "inapp", "email", "external":
+			default:
+				return fmt.Errorf("%w: notification source %q has invalid default channel %q", ErrInvalidManifest, item.Type, ch)
+			}
+			if _, dup := seenChannels[ch]; dup {
+				return fmt.Errorf("%w: notification source %q has duplicate default channel %q", ErrInvalidManifest, item.Type, ch)
+			}
+			seenChannels[ch] = struct{}{}
 		}
 	}
 	for _, item := range p.NotificationChannels {
@@ -110,6 +143,10 @@ func validateProviderManifest(m *Manifest) error {
 		}
 		if err := register(contract, item.ID, ""); err != nil {
 			return err
+		}
+		requiredScope := "source." + item.Kind + ":read"
+		if !slices.Contains(m.DelegatedScopes, requiredScope) {
+			return fmt.Errorf("%w: source %q (%s) requires delegated scope %q", ErrInvalidManifest, item.ID, item.Kind, requiredScope)
 		}
 	}
 	for i, item := range p.UIActions {

@@ -698,3 +698,75 @@ func TestContactsReviewFixes(t *testing.T) {
 		t.Fatalf("unexpected decoded attendees: emails=%v status=%v", emails, status)
 	}
 }
+
+type readOnlyContactStore struct {
+	*fakeContactStore
+}
+
+func (s *readOnlyContactStore) PlatformInsertContact(context.Context, store.PlatformInsertContactParams) (store.PlatformInsertContactRow, error) {
+	return store.PlatformInsertContactRow{}, &pgconn.PgError{Code: "42501", ConstraintName: "dav_sources_readonly"}
+}
+func (s *readOnlyContactStore) PlatformInsertContactEnhanced(context.Context, store.PlatformInsertContactEnhancedParams) (store.PlatformInsertContactEnhancedRow, error) {
+	return store.PlatformInsertContactEnhancedRow{}, &pgconn.PgError{Code: "42501", ConstraintName: "dav_sources_readonly"}
+}
+func (s *readOnlyContactStore) PlatformUpdateContact(context.Context, store.PlatformUpdateContactParams) (store.PlatformUpdateContactRow, error) {
+	return store.PlatformUpdateContactRow{}, &pgconn.PgError{Code: "42501", ConstraintName: "dav_sources_readonly"}
+}
+func (s *readOnlyContactStore) PlatformUpdateContactEnhanced(context.Context, store.PlatformUpdateContactEnhancedParams) (store.PlatformUpdateContactEnhancedRow, error) {
+	return store.PlatformUpdateContactEnhancedRow{}, &pgconn.PgError{Code: "42501", ConstraintName: "dav_sources_readonly"}
+}
+func (s *readOnlyContactStore) PlatformDeleteContact(context.Context, store.PlatformDeleteContactParams) (store.PlatformDeleteContactRow, error) {
+	return store.PlatformDeleteContactRow{}, &pgconn.PgError{Code: "42501", ConstraintName: "dav_sources_readonly"}
+}
+
+func TestContactsReadOnlySourceReturns403(t *testing.T) {
+	base := &fakeContactStore{}
+	book, _ := base.PlatformEnsureAddressbook(context.Background(), store.PlatformEnsureAddressbookParams{TenantID: 7, MailboxID: 9, Name: "Contacts"})
+	c1, _ := base.insertRow(7, 9, book.ID, "Alice", "", "", []byte(`[{"address":"alice@example.test"}]`), []byte("[]"), "", "", "", "", []byte("[]"), "", "", []byte("{}"))
+	c2, _ := base.insertRow(7, 9, book.ID, "Bob", "", "", []byte(`[{"address":"bob@example.test"}]`), []byte("[]"), "", "", "", "", []byte("[]"), "", "", []byte("{}"))
+
+	ro := &readOnlyContactStore{fakeContactStore: base}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	h := MailboxContactsHandler{Service: appcollab.Service{Q: ro}, GroupStore: ro, Groups: ro}
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 7, MailboxID: 9, Address: "owner@example.test"})
+		c.Next()
+	})
+	r.POST("/contacts", h.CreateContact)
+	r.PUT("/contacts/:id", h.UpdateContact)
+	r.DELETE("/contacts/:id", h.DeleteContact)
+	r.POST("/contacts/import", h.ImportContact)
+	r.POST("/contacts/import.csv", h.ImportContactsCSV)
+	r.POST("/contacts/bulk", h.BulkContacts)
+	r.POST("/contacts/merge", h.MergeContacts)
+
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   string
+	}{
+		{"CreateContact", http.MethodPost, "/contacts", `{"display_name":"Carol","emails":[{"address":"carol@example.test"}]}`},
+		{"UpdateContact", http.MethodPut, "/contacts/" + strconv.FormatInt(c1.ID, 10), `{"version":1,"display_name":"Alice2","emails":[{"address":"alice@example.test"}]}`},
+		{"DeleteContact", http.MethodDelete, "/contacts/" + strconv.FormatInt(c1.ID, 10) + "?version=1", ""},
+		{"ImportContact", http.MethodPost, "/contacts/import", "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Carol\r\nEMAIL:carol@example.test\r\nEND:VCARD\r\n"},
+		{"ImportContactsCSV", http.MethodPost, "/contacts/import.csv", "display_name,email\nCarol,carol@example.test\n"},
+		{"BulkContacts", http.MethodPost, "/contacts/bulk", `{"action":"delete","contact_ids":[` + strconv.FormatInt(c1.ID, 10) + `]}`},
+		{"MergeContacts", http.MethodPost, "/contacts/merge", `{"primary_id":` + strconv.FormatInt(c1.ID, 10) + `,"secondary_ids":[` + strconv.FormatInt(c2.ID, 10) + `]}`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(context.Background(), tc.method, tc.path, strings.NewReader(tc.body))
+			if strings.HasPrefix(tc.body, "{") {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			r.ServeHTTP(w, req)
+			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "READ_ONLY_SOURCE") {
+				t.Fatalf("%s: expected 403 READ_ONLY_SOURCE, got %d body=%s", tc.name, w.Code, w.Body.String())
+			}
+		})
+	}
+}

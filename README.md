@@ -27,7 +27,7 @@
 | **Customizable Home & Instant UX** | Canvas drag-and-drop home widgets (`@dnd-kit`) with `1x1` / `2x1` sizing, per-widget config modals, cached `zh-CN` / `en` switching, and zero-lag Light / Dark / System mode toggles. |
 | **Multi-Domain Console (`/console`)** | Single-platform management for multiple owned domains, 5 preset admin roles + custom RBAC across 15 domains (`appearance:*`, `plugins:*`), optional per-domain scoping, PostgreSQL RLS, Caddy Web Sites + ACME DNS-01, and built-in SSO/LDAP. |
 | **WASM Plugins (`.urplug`)** | Sandboxed in `urmail-plugin-host` (`wazero`) with zero core coupling, optional lifecycle hooks (`on_activate`, `on_deactivate`, `on_uninstall`), hosted `/_plugin-sdk/plugin-ui-sdk.js`, opaque-origin `<iframe>` slots + `postMessage` bridge, and self-contained `i18n`. |
-| **Complete Themes (`.urtheme`)** | WordPress-style single complete-theme model (`assets/*.css` + self-contained `i18n/*.json`), live 8-view Workspace Customizer (Home, Mail, Compose, Calendar, Tasks, Notes, Contacts, Login), and Ed25519-signed catalog updates. |
+| **Complete Themes (`.urtheme`)** | Single complete-theme model (`assets/*.css` + self-contained `i18n/*.json`), live 8-view Workspace Customizer (Home, Mail, Compose, Calendar, Tasks, Notes, Contacts, Login), and Ed25519-signed catalog updates. |
 | **Open API & Encrypted Backups** | `/api/open/v1` REST API (`urk_` API keys, `urp_` PATs, OAuth 2.1, Standard Webhooks), `age`-encrypted 4-artifact S3 backups (`pg_dump`, config, Maildir, Postfix queue), and optional Prometheus + Grafana observability. |
 
 ## Architecture

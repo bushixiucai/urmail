@@ -24,7 +24,7 @@ var buildVersion = "1.0.0"
 const (
 	// HookModeStage hooks run through the synchronous stage pipeline (hooks[].stage).
 	HookModeStage = "stage"
-	// HookModeFilter hooks are WordPress-style filters that plugins may bind to
+	// HookModeFilter hooks are legacy filter hooks that v4 plugins bound to
 	// through backend_hooks[] with type "filter".
 	HookModeFilter = "filter"
 	// HookModeAction hooks are fire-and-forget actions bound through

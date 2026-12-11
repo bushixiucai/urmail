@@ -43,7 +43,7 @@ func NewLocalStepUpVerifier() func(ctx context.Context, r *http.Request, stepUpT
 	}
 }
 
-// AppearanceHandler serves WordPress-style appearance settings, drafts, publishing,
+// AppearanceHandler serves appearance settings, drafts, publishing,
 // safe asset uploads, and legacy brand migration reports.
 type AppearanceHandler struct {
 	PlatformPool   *db.Pool

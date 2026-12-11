@@ -244,6 +244,7 @@ type AIDueForRecoveryRow struct {
 	OperationID string `json:"operation_id"`
 }
 
+// sqllint:ignore-tenant
 func (q *Queries) AIDueForRecovery(ctx context.Context) ([]AIDueForRecoveryRow, error) {
 	rows, err := q.db.Query(ctx, aIDueForRecovery)
 	if err != nil {

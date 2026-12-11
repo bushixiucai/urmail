@@ -2163,6 +2163,7 @@
   "workspace.apps.denied_audience": "明确停用范围",
   "workspace.apps.deny_all": "对所有成员停用",
   "error.APP_DISABLED": "此邮箱已停用该应用。",
+  "error.READ_ONLY_SOURCE": "此外部数据源为只读镜像，无法修改。",
   "error.APP_ALWAYS_ENABLED": "该应用始终启用。",
   "error.APP_ACCESS_UNAVAILABLE": "暂时无法验证此邮箱的应用权限。",
   "page.open_platform.plugins.visibility_title": "工作台可见范围",

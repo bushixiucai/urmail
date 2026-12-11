@@ -98,7 +98,7 @@ func TestProxyPluginUI(t *testing.T) {
 		if capturedURL != "http://plugin-host.invalid/_plugin-ui/ui-demo" {
 			t.Fatalf("unexpected upstream url: %q", capturedURL)
 		}
-		wantCSP := "sandbox allow-scripts allow-forms; default-src 'none'; script-src https://mail.example.test/_plugin-ui/ui-demo/ https://mail.example.test/_plugin-sdk/ 'unsafe-inline'; style-src https://mail.example.test/_plugin-ui/ui-demo/ https://mail.example.test/_plugin-sdk/ 'unsafe-inline'; img-src https://mail.example.test/_plugin-ui/ui-demo/ data:; font-src https://mail.example.test/_plugin-ui/ui-demo/ data:; connect-src 'none'; frame-src 'self' about: data: blob:; child-src 'self' about: data: blob:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+		wantCSP := "sandbox allow-scripts allow-forms; default-src 'none'; script-src https://mail.example.test/_plugin-ui/ui-demo/ https://mail.example.test/_plugin-sdk/ 'unsafe-inline'; style-src https://mail.example.test/_plugin-ui/ui-demo/ https://mail.example.test/_plugin-sdk/ 'unsafe-inline'; img-src https://mail.example.test/_plugin-ui/ui-demo/ data:; font-src https://mail.example.test/_plugin-ui/ui-demo/ data:; connect-src 'none'; frame-src 'none'; child-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
 		if got := w.Header().Get("Content-Security-Policy"); got != wantCSP {
 			t.Fatalf("CSP = %q, want %q", got, wantCSP)
 		}

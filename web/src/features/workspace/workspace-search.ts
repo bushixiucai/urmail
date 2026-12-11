@@ -11,6 +11,7 @@ export async function searchWorkspace(
   query: string,
   signal: AbortSignal,
   receive: (group: WorkspaceSearchGroup) => void,
+  safeMode = false,
 ) {
   const headers = new Headers({
     Accept: "application/x-ndjson",
@@ -20,7 +21,10 @@ export async function searchWorkspace(
   const csrf = getCSRFToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (csrf) headers.set("X-CSRF-Token", csrf);
-  const response = await fetch("/api/v1/workspace/search", {
+  const url = safeMode
+    ? "/api/v1/workspace/search?safe_mode=1"
+    : "/api/v1/workspace/search";
+  const response = await fetch(url, {
     method: "POST",
     credentials: "include",
     headers,

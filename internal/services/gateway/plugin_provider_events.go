@@ -82,7 +82,22 @@ func (s *pgPluginDeliveryStore) authorizeProviderEvent(ctx context.Context, deli
 			return false, err
 		}
 	}
-	return access.HasDelegatedScopes(ctx, delivery.TenantID, meta.MailboxID, delivery.PluginID, []string{scope})
+	granted, err := access.HasDelegatedScopes(ctx, delivery.TenantID, meta.MailboxID, delivery.PluginID, []string{scope})
+	if err != nil || !granted {
+		return false, err
+	}
+	if record.Manifest.AccountLinking != nil && *record.Manifest.AccountLinking {
+		var linked bool
+		err = s.pool.QueryRow(ctx, `SELECT EXISTS(
+			SELECT 1 FROM integration.plugin_account_links
+			WHERE tenant_id=$1 AND mailbox_id=$2 AND plugin_id=$3
+			  AND revoked_at IS NULL AND $4=ANY(delegated_scopes))`,
+			delivery.TenantID, meta.MailboxID, delivery.PluginID, scope).Scan(&linked)
+		if err != nil || !linked {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func providerEventMailboxScope(event string) (scope, builtinApp string) {

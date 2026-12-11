@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
+	"github.com/bushixiucai/urmail/internal/services/workspace/aitask"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -527,6 +528,16 @@ func (h *mailboxSelections) applyGroup(c *gin.Context, client webmail.Client, ow
 			defer release()
 			if op.Action == "expunge" {
 				err = client.DeleteMessages(ctx, group.folder, targets, true)
+				if err == nil && h.Pool != nil && h.Pool.Pool != nil {
+					svc := aitask.New(h.Pool, nil, nil)
+					aiOwner := aitask.Owner{TenantID: owner.TenantID, MailboxID: owner.MailboxID}
+					for _, uid := range targets {
+						if purgeErr := svc.PurgeMessage(ctx, aiOwner, aitask.NativeMessage(group.folder, uid, group.validity)); purgeErr != nil {
+							authError(c, http.StatusServiceUnavailable, "AI_CLEANUP_PENDING")
+							return false
+						}
+					}
+				}
 			} else {
 				var receipt webmail.TransferResult
 				receipt, err = manager.TransferMessages(ctx, group.folder, targets, destination, true)
