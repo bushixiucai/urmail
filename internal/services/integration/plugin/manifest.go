@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -65,6 +66,7 @@ var (
 	publisherPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
 	versionPattern       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
 	tokenPattern         = regexp.MustCompile(`^[A-Za-z0-9._:/-]+$`)
+	iconTokenPattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 	contractTokenPattern = regexp.MustCompile(`^[A-Za-z0-9._:/@-]+$`)
 	hostPattern          = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:[0-9]{1,5})?$`)
 	wildcardHostPattern  = regexp.MustCompile(`^\*\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:[0-9]{1,5})?$`)
@@ -186,6 +188,7 @@ type Manifest struct {
 	Version              string                 `json:"version"`
 	Publisher            string                 `json:"publisher,omitempty"`
 	Description          string                 `json:"description,omitempty"`
+	Icon                 string                 `json:"icon,omitempty"`
 	I18nConfig           *I18nManifest          `json:"-"`
 	Author               string                 `json:"author,omitempty"`
 	License              string                 `json:"license,omitempty"`
@@ -869,7 +872,41 @@ func validateManifestV4(m *Manifest) error {
 		}
 	}
 
+	if strings.TrimSpace(m.Icon) != "" {
+		normalized, err := validatePluginIcon(m.Icon)
+		if err != nil {
+			return fmt.Errorf("%w: icon %q: %w", ErrInvalidManifest, m.Icon, err)
+		}
+		m.Icon = normalized
+	}
+
 	return nil
+}
+
+func validatePluginIcon(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil
+	}
+	if strings.Contains(s, "://") || strings.ContainsRune(s, '\\') || strings.HasPrefix(s, "/") || strings.Contains(s, "..") {
+		return "", errors.New("icon must be an icon name or safe relative asset path")
+	}
+	if strings.Contains(s, "/") || strings.Contains(s, ".") {
+		cleaned, err := sanitizePluginRelPath(s)
+		if err != nil {
+			return "", err
+		}
+		switch strings.ToLower(path.Ext(cleaned)) {
+		case ".svg", ".png", ".webp", ".jpg", ".jpeg":
+			return cleaned, nil
+		default:
+			return "", errors.New("icon asset must be .svg, .png, .webp, .jpg, or .jpeg")
+		}
+	}
+	if !iconTokenPattern.MatchString(s) {
+		return "", errors.New("invalid icon name")
+	}
+	return s, nil
 }
 
 func sanitizePluginRelPath(raw string) (string, error) {

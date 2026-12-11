@@ -185,6 +185,8 @@ function NotesPageDefault() {
   );
   const [deleteNoteTarget, setDeleteNoteTarget] =
     useState<WorkspaceNote | null>(null);
+  const [deleteCommentTarget, setDeleteCommentTarget] =
+    useState<NoteComment | null>(null);
   const [pendingSwitch, setPendingSwitch] = useState<
     | { type: "note"; note: WorkspaceNote }
     | { type: "space"; spaceId: number }
@@ -669,11 +671,13 @@ function NotesPageDefault() {
     }
   };
 
-  const handleDeleteComment = async (commentId: number) => {
-    if (!selectedNote) return;
+  const handleDeleteComment = async () => {
+    const target = deleteCommentTarget;
+    if (!selectedNote || !target) return;
     try {
-      await deleteNoteComment(selectedNote.id, commentId);
-      setComments((prev) => prev.filter((c) => c.id !== commentId));
+      await deleteNoteComment(selectedNote.id, target.id);
+      setComments((prev) => prev.filter((c) => c.id !== target.id));
+      setDeleteCommentTarget(null);
     } catch (err) {
       toast({ variant: "destructive", title: formatApiError(err) });
     }
@@ -1336,7 +1340,7 @@ function NotesPageDefault() {
                 <div className="flex min-h-0 flex-1 overflow-hidden">
                   {(editorMode === "edit" || editorMode === "split") && (
                     <div
-                      className={`flex min-h-0 flex-1 flex-col ${
+                      className={`flex min-h-0 flex-1 flex-col overflow-auto bg-card ${
                         editorMode === "split" ? "border-r border-border" : ""
                       }`}
                     >
@@ -1346,7 +1350,7 @@ function NotesPageDefault() {
                         value={draftContent}
                         onChange={(e) => setDraftContent(e.target.value)}
                         placeholder={t("workspace.notes.editor_placeholder")}
-                        className="h-full w-full flex-1 resize-none rounded-none border-0 bg-background p-4 font-mono text-sm leading-relaxed text-foreground shadow-none placeholder:text-muted-foreground focus-visible:ring-0"
+                        className="mx-auto h-full w-full max-w-[72ch] flex-1 resize-none rounded-none border-0 bg-transparent px-6 py-5 text-[15px] leading-[1.7] text-foreground shadow-none placeholder:text-muted-foreground focus-visible:ring-0"
                       />
                     </div>
                   )}
@@ -1354,12 +1358,14 @@ function NotesPageDefault() {
                   {(editorMode === "preview" || editorMode === "split") && (
                     <div
                       data-testid="note-preview-pane"
-                      className="min-h-0 flex-1 overflow-auto bg-card/40 p-4"
+                      className="min-h-0 flex-1 overflow-auto bg-card/40 px-6 py-5"
                     >
-                      <MarkdownPreview
-                        content={draftContent}
-                        emptyText={t("workspace.notes.preview_empty")}
-                      />
+                      <div className="mx-auto max-w-[72ch] text-[15px] leading-[1.7]">
+                        <MarkdownPreview
+                          content={draftContent}
+                          emptyText={t("workspace.notes.preview_empty")}
+                        />
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1473,9 +1479,7 @@ function NotesPageDefault() {
                                 variant="ghost"
                                 data-testid={`note-comment-delete-${comment.id}`}
                                 aria-label={t("action.delete")}
-                                onClick={() =>
-                                  void handleDeleteComment(comment.id)
-                                }
+                                onClick={() => setDeleteCommentTarget(comment)}
                                 className="h-6 w-6 text-muted-foreground hover:text-destructive"
                               >
                                 <Trash2 className="h-3 w-3" />
@@ -1686,6 +1690,19 @@ function NotesPageDefault() {
           confirmLabel={t("action.delete")}
           destructive
           onConfirm={() => void handleDeleteNote()}
+        />
+
+        {/* Delete Comment Confirm */}
+        <ConfirmDialog
+          open={deleteCommentTarget !== null}
+          onOpenChange={(open) => {
+            if (!open) setDeleteCommentTarget(null);
+          }}
+          title={t("action.delete")}
+          description={deleteCommentTarget?.body ?? ""}
+          confirmLabel={t("action.delete")}
+          destructive
+          onConfirm={() => void handleDeleteComment()}
         />
 
         {/* Unsaved Changes Confirm */}

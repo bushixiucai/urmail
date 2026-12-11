@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   Bell,
@@ -30,6 +31,7 @@ import {
   Wand2,
   Zap,
 } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 const PLUGIN_ICON_MAP: Record<string, LucideIcon> = {
   bell: Bell,
@@ -65,20 +67,57 @@ const PLUGIN_ICON_MAP: Record<string, LucideIcon> = {
   zap: Zap,
 };
 
+export function isSafePluginIconUrl(url?: string | null): url is string {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed.startsWith("/_ext/plugins/")) return false;
+  if (
+    trimmed.includes("..") ||
+    trimmed.includes("\\") ||
+    trimmed.includes("//") ||
+    /[\s\r\n]/.test(trimmed)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export interface PluginIconProps {
   name?: string | null;
+  iconUrl?: string | null;
   className?: string;
   "aria-hidden"?: boolean;
 }
 
 /**
- * Renders a Lucide icon for a plugin manifest icon name, defaulting to Puzzle.
+ * Renders a custom plugin icon image from a same-origin /_ext/plugins/ asset URL,
+ * falling back to a Lucide icon for a plugin manifest icon name or Puzzle.
  */
 export function PluginIcon({
   name,
+  iconUrl,
   className = "h-4 w-4 shrink-0",
   "aria-hidden": ariaHidden = true,
 }: PluginIconProps) {
+  const safeUrl = isSafePluginIconUrl(iconUrl) ? iconUrl.trim() : null;
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [safeUrl]);
+
+  if (safeUrl && !imgFailed) {
+    return (
+      <img
+        src={safeUrl}
+        alt=""
+        aria-hidden={ariaHidden}
+        className={cn(className, "object-contain")}
+        onError={() => setImgFailed(true)}
+      />
+    );
+  }
+
   const normalized = typeof name === "string" ? name.trim().toLowerCase() : "";
   const IconComponent = PLUGIN_ICON_MAP[normalized] ?? Puzzle;
   return <IconComponent className={className} aria-hidden={ariaHidden} />;

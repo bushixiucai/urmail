@@ -75,6 +75,7 @@ interface CommandItem {
   groupLabel: string;
   icon?: ComponentType<{ className?: string }>;
   iconName?: string;
+  iconUrl?: string;
   keywords?: string;
   action?: WorkspaceUIAction;
 }
@@ -337,7 +338,8 @@ export function WorkspaceCommandPalette({
         group: "apps",
         groupLabel: appsGroupLabel,
         iconName: app.icon,
-        icon: app.icon ? undefined : Blocks,
+        iconUrl: app.icon_url,
+        icon: app.icon || app.icon_url ? undefined : Blocks,
         keywords: [app.plugin_id, app.name, app.publisher, app.description]
           .filter(Boolean)
           .join(" "),
@@ -582,6 +584,7 @@ export function WorkspaceCommandPalette({
                           ) : (
                             <PluginIcon
                               name={item.iconName}
+                              iconUrl={item.iconUrl}
                               className="h-4 w-4 text-muted-foreground shrink-0"
                             />
                           )}

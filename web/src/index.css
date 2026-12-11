@@ -135,6 +135,17 @@
   }
 }
 
+@keyframes vellum-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -144,9 +155,30 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+
+  .vellum-enter,
+  .vellum-press,
+  .vellum-press:active {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
 }
 
 @layer utilities {
+  /* Vellum Editorial motion utilities: crisp fade+rise entry & subtle press feedback */
+  .vellum-enter {
+    animation: vellum-enter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .vellum-press {
+    transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .vellum-press:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
   /* REVIEW-UIUX-009: expand the interactive hit area of dense inline
      controls to ≥44px without changing their visual footprint. */
   .touch-target {

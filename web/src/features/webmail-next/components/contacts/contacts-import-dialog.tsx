@@ -230,41 +230,57 @@ export function ContactsImportDialog({
               <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
                 {t("settings.import.format")}
               </label>
-              <select
-                data-testid="contacts-import-format"
+              <Select
                 disabled={busy}
                 value={format}
-                onChange={(e) => {
-                  setFormat(e.target.value as "vcf" | "csv");
+                onValueChange={(val) => {
+                  setFormat(val as "vcf" | "csv");
                   setPreview(null);
                   setConfirmed(false);
                   setDone(null);
                 }}
-                className="w-full h-8 px-2 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
               >
-                <option value="vcf">vCard (.vcf)</option>
-                <option value="csv">CSV (.csv)</option>
-              </select>
+                <SelectTrigger
+                  data-testid="contacts-import-format"
+                  className="h-8 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="vcf">vCard (.vcf)</SelectItem>
+                  <SelectItem value="csv">CSV (.csv)</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
             <div>
               <label className="block font-medium text-[var(--um-ink-emphasis)] mb-1">
                 {t("settings.import.duplicate_mode")}
               </label>
-              <select
-                data-testid="contacts-import-mode"
+              <Select
                 disabled={busy}
                 value={mode}
-                onChange={(e) => {
-                  setMode(e.target.value as "skip" | "keep_both");
+                onValueChange={(val) => {
+                  setMode(val as "skip" | "keep_both");
                   setPreview(null);
                   setConfirmed(false);
                   setDone(null);
                 }}
-                className="w-full h-8 px-2 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
               >
-                <option value="skip">{t("people.skip_duplicates")}</option>
-                <option value="keep_both">{t("people.keep_both")}</option>
-              </select>
+                <SelectTrigger
+                  data-testid="contacts-import-mode"
+                  className="h-8 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="skip">
+                    {t("people.skip_duplicates")}
+                  </SelectItem>
+                  <SelectItem value="keep_both">
+                    {t("people.keep_both")}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
 

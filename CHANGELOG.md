@@ -2,6 +2,13 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
+## [2.4.0] - 2026-12-11
+
+### 新增与视觉升级（Vellum Editorial 暖纸墨韵 + 应用自定义 Icon）
+- **应用自定义 SVG/图片 Icon 全链路**：`manifest.json` 支持声明 `icon`（安全相对图片路径 `.svg`/`.png`/`.webp`/`.jpg`/`.jpeg` 或 Lucide 图标名），`/api/v1/mailbox/workspace/apps` 自动解析并返回带包 digest 的 `/_ext/plugins/...` 安全 `icon_url`；前端 `PluginIcon` 支持自定义图片及失败回退，覆盖侧栏固定应用、`/workspace/apps`、命令面板与设置侧栏；官方三款应用（`external-mail`、`telegram-bot`、`urmail-ai`）同步配齐专属 SVG 图标。
+- **工作台 Vellum Editorial 暖纸墨韵视觉体系**：固化亮色暖宣纸（`#F9F7F3` / `#FFFFFF` / `rgba(28,25,23,0.08)`）与暗色暖炭墨（`#151413` / `#1E1D1B`）表面令牌及三处纸墨微动效（遵守 `prefers-reduced-motion`）。
+- **邮件印刷信笺与全站精修**：收口邮件阅读窗格单行不换行工具栏（高频 6 项 + `··· 更多` 下拉菜单）与 `15px/1.7` 印刷信笺排版；工作台首页对齐 `max-w-[1160px]` 与纸墨轻出场；联系人/日历/签名/DAV 设置替换原生 `<select>`/`checkbox` 为 shadcn 控件，补充 DAV 空态、签名卡片与笔记评论删除确认。
+
 ## [2.3.1] - 2026-12-11
 
 ### 优化与修复（工作台 UX 第二批）

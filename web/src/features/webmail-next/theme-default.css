@@ -6,34 +6,33 @@
    后缀只表达同 role 内的档位关系，不引入新 role；新 role 走单点注册。 */
 
 :root {
-  /* 方向 A：Classic Paper & Ink (羊皮纸墨) 基底 */
-  --um-ground: #faf9f5;
+  /* 方向 01：Vellum Editorial (暖纸墨韵) 基底 */
+  --um-ground: #f9f7f3;
   --um-surface: #ffffff;
-  --um-surface-muted: #f6f4ee;
-  --um-surface-subtle: var(--um-surface-muted);
-  --um-border: #ebe8e0;
-  --um-border-subtle: #f3f1ec;
-  --um-ink: #18181b;
-  --um-ink-secondary: #52525b;
-  --um-ink-tertiary: #52525b;
+  --um-surface-muted: #f2efe9;
+  --um-surface-subtle: #f5f2ec;
+  --um-border: rgba(28, 25, 23, 0.08);
+  --um-border-subtle: rgba(28, 25, 23, 0.05);
+  --um-ink: #1c1917;
+  --um-ink-secondary: #57534e;
+  --um-ink-tertiary: #57534e;
   --um-ink-read: var(--um-ink-secondary);
   --um-ink-disabled: #d6d3d1;
-  --um-ink-hover: #27272c;
+  --um-ink-hover: #292524;
   /* settings 目录令牌迁移（A3，v0.6.20）新增：值取自迁移前 settings 硬编码色；
      ink-emphasis/danger-ring 为 UIUX 复核裁定命名（2026-11-10），单点注册。 */
-  --um-border-strong: #d4d4d8;
-  --um-border-inset: #e5e7eb;
-  --um-surface-inset: #f3f4f6;
-  --um-ink-emphasis: #3f3f46;
-  --um-ink-muted: #6b7280;
+  --um-border-strong: rgba(28, 25, 23, 0.16);
+  --um-border-inset: rgba(28, 25, 23, 0.1);
+  --um-surface-inset: #f2efe9;
+  --um-ink-emphasis: #292524;
+  --um-ink-muted: #8a837b;
   --um-danger-border-strong: #fca5a5;
   --um-danger-ring: #f87171;
   --um-success-text-strong: #15803d;
   --um-warning-fill-soft: #fffbeb;
   --um-warning-text-deep: #78350f;
-  /* 行悬停值按批次 2 规格 2.1 注确认为 #f3f1ec（原 #f8f7f2）。 */
-  --um-row-hover: #f3f1ec;
-  --um-row-selected: #f3f1ec;
+  --um-row-hover: rgba(28, 25, 23, 0.04);
+  --um-row-selected: #eef4ff;
   --um-row-active: #eff6ff;
   --um-star: #b45309;
 
@@ -41,11 +40,11 @@
   --um-radius-md: 6px;
   --um-radius-lg: 8px;
 
-  --elev-dock: 0 12px 40px rgba(24, 24, 27, 0.16);
+  --elev-dock: 0 12px 40px rgba(28, 25, 23, 0.14);
 
   /* 状态颜色 */
-  --um-color-success: #166534;
-  --um-color-warning: #d97706;
+  --um-color-success: #15803d;
+  --um-color-warning: #b45309;
   --um-color-danger: #dc2626;
   --um-color-starred: var(--um-star);
 
@@ -90,26 +89,26 @@
    shadcn 体系页面（auth/console 登录面）的作用域覆写，冷灰→纸面；
    primary/ring 语义维持。dark 不新增（决策①b，v1 light-only）。 */
 .um-shell {
-  --background: #faf9f5; /* um-ground */
-  --foreground: #18181b; /* um-ink */
+  --background: #f9f7f3; /* um-ground */
+  --foreground: #1c1917; /* um-ink */
   --card: #ffffff; /* um-surface */
-  --card-foreground: #18181b;
+  --card-foreground: #1c1917;
   --popover: #ffffff;
-  --popover-foreground: #18181b;
-  --muted: #f6f4ee; /* um-surface-muted */
-  --muted-foreground: #52525b; /* um-ink-secondary */
-  --accent: #f3f1ec; /* um-border-subtle */
-  --accent-foreground: #18181b;
-  --border: #ebe8e0; /* um-border */
-  --input: #ebe8e0;
-  --primary: #18181b;
+  --popover-foreground: #1c1917;
+  --muted: #f2efe9; /* um-surface-muted */
+  --muted-foreground: #57534e; /* um-ink-secondary */
+  --accent: rgba(28, 25, 23, 0.04); /* um-row-hover */
+  --accent-foreground: #1c1917;
+  --border: rgba(28, 25, 23, 0.08); /* um-border */
+  --input: rgba(28, 25, 23, 0.12);
+  --primary: #1c1917;
   --primary-foreground: #ffffff;
-  --secondary: #f3f1ec;
-  --secondary-foreground: #18181b;
-  --ring: #52525b;
-  --console-sidebar: #f6f4ee;
-  --console-sidebar-border: #ebe8e0;
-  --console-brand-accent: #18181b;
+  --secondary: #f2efe9;
+  --secondary-foreground: #1c1917;
+  --ring: #57534e;
+  --console-sidebar: #f5f2ec; /* um-surface-subtle */
+  --console-sidebar-border: rgba(28, 25, 23, 0.08);
+  --console-brand-accent: #1c1917;
   --console-brand-accent-foreground: #ffffff;
 }
 
@@ -406,35 +405,35 @@
 :root.dark,
 .dark {
   color-scheme: dark;
-  --um-ground: #121214;
-  --um-surface: #18181b;
-  --um-surface-muted: #1f1f23;
+  --um-ground: #151413;
+  --um-surface: #1e1d1b;
+  --um-surface-muted: #272522;
   --um-surface-subtle: var(--um-surface-muted);
-  --um-surface-inset: #27272a;
-  --um-border: rgba(255, 255, 255, 0.09);
-  --um-border-subtle: rgba(255, 255, 255, 0.05);
-  --um-border-strong: rgba(255, 255, 255, 0.18);
-  --um-border-inset: rgba(255, 255, 255, 0.12);
-  --um-ink: #f4f4f5;
-  --um-ink-secondary: #a1a1aa;
-  --um-ink-tertiary: #a1a1aa;
+  --um-surface-inset: #2c2a27;
+  --um-border: rgba(245, 244, 240, 0.09);
+  --um-border-subtle: rgba(245, 244, 240, 0.05);
+  --um-border-strong: rgba(245, 244, 240, 0.18);
+  --um-border-inset: rgba(245, 244, 240, 0.12);
+  --um-ink: #f5f4f0;
+  --um-ink-secondary: #b8b2a9;
+  --um-ink-tertiary: #b8b2a9;
   --um-ink-read: var(--um-ink-secondary);
-  --um-ink-emphasis: #e4e4e7;
-  --um-ink-muted: #71717a;
-  --um-ink-disabled: #52525b;
-  --um-ink-hover: #e4e4e7;
-  --um-row-hover: rgba(255, 255, 255, 0.05);
-  --um-row-selected: rgba(255, 255, 255, 0.07);
+  --um-ink-emphasis: #e7e4de;
+  --um-ink-muted: #827c74;
+  --um-ink-disabled: #5c5751;
+  --um-ink-hover: #e7e4de;
+  --um-row-hover: rgba(245, 244, 240, 0.05);
+  --um-row-selected: rgba(59, 130, 246, 0.14);
   --um-row-active: rgba(59, 130, 246, 0.14);
   --um-star: #fbbf24;
   --elev-dock: 0 12px 40px rgba(0, 0, 0, 0.55);
-  --brand-primary: #60a5fa;
+  --brand-primary: #3b82f6;
   --um-brand-strong: #93c5fd;
   --um-brand-soft: rgba(59, 130, 246, 0.16);
   --um-brand-border: rgba(59, 130, 246, 0.32);
   --um-cta: var(--um-ink);
   --um-cta-hover: var(--um-ink-hover);
-  --um-cta-foreground: #18181b;
+  --um-cta-foreground: #151413;
   --um-ai-accent: #f59e0b;
   --um-ai-accent-strong: #fbbf24;
   --um-ai-accent-soft: #231f1a;
@@ -460,27 +459,27 @@
 
 :root.dark .um-shell,
 .dark .um-shell {
-  --background: #121214;
-  --foreground: #f4f4f5;
-  --card: #18181b;
-  --card-foreground: #f4f4f5;
-  --popover: #18181b;
-  --popover-foreground: #f4f4f5;
-  --muted: #1f1f23;
-  --muted-foreground: #a1a1aa;
-  --accent: #27272a;
-  --accent-foreground: #f4f4f5;
-  --border: rgba(255, 255, 255, 0.11);
-  --input: rgba(255, 255, 255, 0.14);
-  --primary: #f4f4f5;
-  --primary-foreground: #18181b;
-  --secondary: #1f1f23;
-  --secondary-foreground: #f4f4f5;
-  --ring: #a1a1aa;
-  --console-sidebar: #161618;
-  --console-sidebar-border: rgba(255, 255, 255, 0.09);
-  --console-brand-accent: #f4f4f5;
-  --console-brand-accent-foreground: #18181b;
+  --background: #151413;
+  --foreground: #f5f4f0;
+  --card: #1e1d1b;
+  --card-foreground: #f5f4f0;
+  --popover: #1e1d1b;
+  --popover-foreground: #f5f4f0;
+  --muted: #272522;
+  --muted-foreground: #b8b2a9;
+  --accent: rgba(245, 244, 240, 0.05);
+  --accent-foreground: #f5f4f0;
+  --border: rgba(245, 244, 240, 0.09);
+  --input: rgba(245, 244, 240, 0.13);
+  --primary: #f5f4f0;
+  --primary-foreground: #151413;
+  --secondary: #272522;
+  --secondary-foreground: #f5f4f0;
+  --ring: #b8b2a9;
+  --console-sidebar: #181715;
+  --console-sidebar-border: rgba(245, 244, 240, 0.09);
+  --console-brand-accent: #f5f4f0;
+  --console-brand-accent-foreground: #151413;
 }
 
 /* When an active skin is applied on <html>, let .um-shell inherit skin tokens

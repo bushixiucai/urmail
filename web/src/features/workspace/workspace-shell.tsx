@@ -105,6 +105,7 @@ import {
   type NormalizedWorkspaceAppItem,
   type WorkspaceAppsResponse,
 } from "@/features/workspace/apps/workspace-apps-page";
+import { isSafePluginIconUrl } from "@/features/workspace/components/plugin-icon";
 import { WorkspaceCommandPalette } from "@/features/workspace/components/workspace-command-palette";
 import { listTasks } from "@/features/workspace/tasks/api";
 import {
@@ -376,6 +377,28 @@ function PinnedAppIcon({
   app: NormalizedWorkspaceAppItem;
   className?: string;
 }) {
+  const safeUrl = isSafePluginIconUrl(app.icon_url)
+    ? app.icon_url.trim()
+    : null;
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [safeUrl]);
+
+  if (safeUrl && !imgFailed) {
+    return (
+      <img
+        src={safeUrl}
+        alt=""
+        aria-hidden="true"
+        data-icon="custom"
+        className={[className, "object-contain"].filter(Boolean).join(" ")}
+        onError={() => setImgFailed(true)}
+      />
+    );
+  }
+
   const { key, Icon } = resolvePinnedAppIcon(app);
   return <Icon className={className} data-icon={key} aria-hidden="true" />;
 }

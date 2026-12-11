@@ -4,6 +4,7 @@ import { Bell, Download, Repeat, Send, Trash2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import {
   Select,
   SelectContent,
@@ -514,10 +515,7 @@ export function CalendarEventModal({
               )}
 
               <label className="flex h-9 items-center gap-2 text-xs font-medium text-[var(--um-ink)] cursor-pointer">
-                <Checkbox
-                  checked={allDay}
-                  onCheckedChange={(checked) => toggleAllDay(checked === true)}
-                />
+                <Switch checked={allDay} onCheckedChange={toggleAllDay} />
                 <span>{t("people.all_day")}</span>
               </label>
             </div>
@@ -638,7 +636,7 @@ export function CalendarEventModal({
                           isCustom: freq === "CUSTOM",
                         }));
                       }}
-                      className="h-8 rounded-md border border-[var(--um-border)] bg-[var(--um-surface)] px-2 text-xs"
+                      className="h-9 rounded-lg border border-input bg-background px-3 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <option value="">{t("people.no_repeat")}</option>
                       {(["DAILY", "WEEKLY", "MONTHLY", "YEARLY"] as const).map(

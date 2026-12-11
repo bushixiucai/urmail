@@ -29,7 +29,7 @@ describe("theme-default tokens", () => {
       "--um-brand-strong": "#1d4ed8",
       "--um-brand-soft": "#eff6ff",
       "--um-ink-disabled": "#d6d3d1",
-      "--um-surface-muted": "#f6f4ee",
+      "--um-surface-muted": "#f2efe9",
       "--um-warning-strong": "#d97706",
       "--um-ai-accent": "#d97706",
       "--um-ai-accent-strong": "#b45309",
@@ -74,11 +74,11 @@ describe("theme-default tokens", () => {
   it("bridges shadcn surfaces via the .um-shell scope (D3)", () => {
     const block = css.slice(css.indexOf(".um-shell"));
     const spec = {
-      "--background": "--background: #faf9f5;",
+      "--background": "--background: #f9f7f3;",
       "--card": "--card: #ffffff;",
-      "--muted": "--muted: #f6f4ee;",
-      "--border": "--border: #ebe8e0;",
-      "--primary": "--primary: #18181b;",
+      "--muted": "--muted: #f2efe9;",
+      "--border": "--border: rgba(28, 25, 23, 0.08);",
+      "--primary": "--primary: #1c1917;",
     };
     for (const [token, needle] of Object.entries(spec)) {
       expect(block, `um-shell missing ${token}`).toContain(needle);
@@ -92,8 +92,10 @@ describe("theme-default tokens", () => {
     );
     // --um-color-info 已删除（无消费方，归并 warning/danger）。
     expect(rootBlock).not.toMatch(/--um-color-info/);
-    // 行悬停值按规格 2.1 注确认为 #f3f1ec（原 #f8f7f2）。
-    expect(rootBlock).toMatch(/--um-row-hover:\s*#f3f1ec\s*;/i);
+    // Vellum Editorial 暖纸行悬停值
+    expect(rootBlock).toMatch(
+      /--um-row-hover:\s*rgba\(28,\s*25,\s*23,\s*0\.04\)\s*;/i,
+    );
     // #3F3F46 归并 ink-secondary（ink-read 不再独立取色）。
     expect(rootBlock).toMatch(
       /--um-ink-read:\s*var\(--um-ink-secondary\)\s*;/i,

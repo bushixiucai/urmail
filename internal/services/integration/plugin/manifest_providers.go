@@ -64,6 +64,13 @@ func validateProviderManifest(m *Manifest) error {
 			return err
 		}
 		p.Navigation[i].Page = page
+		if strings.TrimSpace(item.Icon) != "" {
+			icon, err := validatePluginIcon(item.Icon)
+			if err != nil {
+				return fmt.Errorf("%w: nav %q icon %q: %w", ErrInvalidManifest, item.ID, item.Icon, err)
+			}
+			p.Navigation[i].Icon = icon
+		}
 	}
 	for _, item := range p.Widgets {
 		if err := register(plugingo.ProviderWidget, item.ID, ""); err != nil {

@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -390,6 +391,11 @@ describe("NotesPage", () => {
     });
 
     fireEvent.click(screen.getByTestId("note-comment-delete-70"));
+    const confirmDialog = await screen.findByRole("dialog");
+    expect(confirmDialog.textContent).toContain("Looks good!");
+    fireEvent.click(
+      within(confirmDialog).getByRole("button", { name: "action.delete" }),
+    );
     await waitFor(() => {
       expect(screen.queryByTestId("note-comment-70")).toBeNull();
     });

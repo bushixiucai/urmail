@@ -418,7 +418,7 @@ function WorkspaceHomePageDefault() {
           <Link
             to="/workspace/mail"
             data-testid="kpi-unread-mail"
-            className="group flex h-full flex-col justify-center gap-1 px-4 py-3 transition-colors hover:bg-accent/40 focus:outline-none focus-visible:bg-accent/40"
+            className="group flex h-full flex-col justify-center gap-1 px-4 py-3 transition-colors duration-150 hover:bg-accent/50 focus:outline-none focus-visible:bg-accent/50"
           >
             <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
               <Inbox className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -464,7 +464,7 @@ function WorkspaceHomePageDefault() {
           <Link
             to="/workspace/calendar"
             data-testid="kpi-today-events"
-            className="group flex h-full flex-col justify-center gap-1 px-4 py-3 transition-colors hover:bg-accent/40 focus:outline-none focus-visible:bg-accent/40"
+            className="group flex h-full flex-col justify-center gap-1 px-4 py-3 transition-colors duration-150 hover:bg-accent/50 focus:outline-none focus-visible:bg-accent/50"
           >
             <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
               <Calendar className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -502,7 +502,7 @@ function WorkspaceHomePageDefault() {
           <Link
             to="/workspace/tasks"
             data-testid="kpi-open-tasks"
-            className="group flex h-full flex-col justify-center gap-1 px-4 py-3 transition-colors hover:bg-accent/40 focus:outline-none focus-visible:bg-accent/40"
+            className="group flex h-full flex-col justify-center gap-1 px-4 py-3 transition-colors duration-150 hover:bg-accent/50 focus:outline-none focus-visible:bg-accent/50"
           >
             <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
               <CheckSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -553,7 +553,7 @@ function WorkspaceHomePageDefault() {
           <Link
             to="/workspace/settings?tab=quota"
             data-testid="kpi-storage"
-            className="group flex h-full min-w-0 flex-col justify-center gap-1 px-4 py-3 transition-colors hover:bg-accent/40 focus:outline-none focus-visible:bg-accent/40"
+            className="group flex h-full min-w-0 flex-col justify-center gap-1 px-4 py-3 transition-colors duration-150 hover:bg-accent/50 focus:outline-none focus-visible:bg-accent/50"
           >
             <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
               <HardDrive className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -652,9 +652,12 @@ function WorkspaceHomePageDefault() {
           ).slice(0, limit);
 
           return (
-            <Card data-testid="section-recent-mail">
+            <Card
+              data-testid="section-recent-mail"
+              className="rounded-xl border-border bg-card shadow-none"
+            >
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-                <CardTitle className="text-base font-semibold">
+                <CardTitle className="text-[15px] font-semibold tracking-tight">
                   {t("workspace.home.section_recent_mail")}
                 </CardTitle>
                 <Link
@@ -779,9 +782,12 @@ function WorkspaceHomePageDefault() {
             .slice(0, limit);
 
           return (
-            <Card data-testid="section-schedule">
+            <Card
+              data-testid="section-schedule"
+              className="rounded-xl border-border bg-card shadow-none"
+            >
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-                <CardTitle className="text-base font-semibold">
+                <CardTitle className="text-[15px] font-semibold tracking-tight">
                   {t("workspace.home.section_schedule")}
                 </CardTitle>
                 <Link
@@ -869,9 +875,12 @@ function WorkspaceHomePageDefault() {
           const items = topTasks.slice(0, limit);
 
           return (
-            <Card data-testid="section-my-tasks">
+            <Card
+              data-testid="section-my-tasks"
+              className="rounded-xl border-border bg-card shadow-none"
+            >
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-                <CardTitle className="text-base font-semibold">
+                <CardTitle className="text-[15px] font-semibold tracking-tight">
                   {t("workspace.home.section_my_tasks")}
                 </CardTitle>
                 <Link
@@ -1010,9 +1019,12 @@ function WorkspaceHomePageDefault() {
           const items = (notesQuery.data ?? []).slice(0, limit);
 
           return (
-            <Card data-testid="section-recent-notes">
+            <Card
+              data-testid="section-recent-notes"
+              className="rounded-xl border-border bg-card shadow-none"
+            >
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-                <CardTitle className="text-base font-semibold">
+                <CardTitle className="text-[15px] font-semibold tracking-tight">
                   {t("workspace.home.section_recent_notes")}
                 </CardTitle>
                 <Link
@@ -1087,9 +1099,12 @@ function WorkspaceHomePageDefault() {
         defaultSize: "1x1",
         defaultEnabled: false,
         render: () => (
-          <Card data-testid="section-storage-quota">
+          <Card
+            data-testid="section-storage-quota"
+            className="rounded-xl border-border bg-card shadow-none"
+          >
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-              <CardTitle className="text-base font-semibold">
+              <CardTitle className="text-[15px] font-semibold tracking-tight">
                 {t("workspace.home.widget_storage_title")}
               </CardTitle>
               <Link
@@ -1195,10 +1210,10 @@ function WorkspaceHomePageDefault() {
   return (
     <div
       data-testid="workspace-home-page"
-      className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 sm:px-6 lg:px-8"
+      className="mx-auto w-full max-w-[1160px] space-y-6 px-4 py-6 sm:px-6 lg:px-8"
     >
       {/* Header */}
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 duration-200">
         <div className="space-y-1">
           <h1
             data-testid="workspace-home-greeting"
@@ -1206,11 +1221,18 @@ function WorkspaceHomePageDefault() {
           >
             {greetingText}
           </h1>
-          <p className="text-sm text-muted-foreground">{formattedToday}</p>
+          <p className="text-[13.5px] text-muted-foreground tabular-nums">
+            {formattedToday}
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button asChild size="sm" data-testid="quick-action-compose">
+          <Button
+            asChild
+            size="sm"
+            data-testid="quick-action-compose"
+            className="transition-transform active:scale-[0.97]"
+          >
             <Link to="/workspace/mail/compose">
               <PenSquare className="mr-1.5 h-4 w-4" />
               {t("workspace.home.quick_compose")}
@@ -1222,6 +1244,7 @@ function WorkspaceHomePageDefault() {
               variant="outline"
               size="sm"
               data-testid="quick-action-task"
+              className="bg-card transition-transform active:scale-[0.97]"
             >
               <Link to="/workspace/tasks?new=1">
                 <CheckSquare className="mr-1.5 h-4 w-4" />
@@ -1235,6 +1258,7 @@ function WorkspaceHomePageDefault() {
               variant="outline"
               size="sm"
               data-testid="quick-action-note"
+              className="bg-card transition-transform active:scale-[0.97]"
             >
               <Link to="/workspace/notes?new=1">
                 <FileText className="mr-1.5 h-4 w-4" />
@@ -1247,6 +1271,7 @@ function WorkspaceHomePageDefault() {
             variant="outline"
             size="sm"
             data-testid="quick-action-event"
+            className="bg-card transition-transform active:scale-[0.97]"
           >
             <Link to="/workspace/calendar?new=1">
               <Calendar className="mr-1.5 h-4 w-4" />
@@ -1257,16 +1282,18 @@ function WorkspaceHomePageDefault() {
       </header>
 
       {/* Sortable core home widgets (KPI strip + masonry overview). */}
-      <WorkspaceHomeWidgets
-        coreWidgets={coreWidgets.filter(
-          (widget) =>
-            (builtinAccess.tasks ||
-              (widget.id !== "core:kpi-open-tasks" &&
-                widget.id !== "core:my-tasks")) &&
-            (builtinAccess.notes || widget.id !== "core:recent-notes"),
-        )}
-        mailboxScope={mailboxScope}
-      />
+      <div className="motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 duration-200 delay-75 fill-mode-both">
+        <WorkspaceHomeWidgets
+          coreWidgets={coreWidgets.filter(
+            (widget) =>
+              (builtinAccess.tasks ||
+                (widget.id !== "core:kpi-open-tasks" &&
+                  widget.id !== "core:my-tasks")) &&
+              (builtinAccess.notes || widget.id !== "core:recent-notes"),
+          )}
+          mailboxScope={mailboxScope}
+        />
+      </div>
     </div>
   );
 }

@@ -220,10 +220,11 @@ describe("WebmailReadingPane", () => {
 
     // Heading is localised, never hardcoded English.
     expect(screen.getByText("webmail_next.attachments_count")).toBeTruthy();
-    // Plain-text body meets the reading floor: 14px / 22px, selectable.
+    // Plain-text body uses Vellum Editorial stationery rhythm: 15px / 1.7 / 72ch, selectable.
     const pre = screen.getByTestId("mail-body-container").querySelector("pre");
-    expect(pre?.className).toContain("text-sm");
-    expect(pre?.className).toContain("leading-[22px]");
+    expect(pre?.className).toContain("text-[15px]");
+    expect(pre?.className).toContain("leading-[1.7]");
+    expect(pre?.className).toContain("max-w-[72ch]");
     expect(screen.getByTestId("mail-body-container").className).toContain(
       "select-text",
     );
@@ -947,5 +948,54 @@ describe("stack callback wiring (same-uid cross-box, #122)", () => {
     expect(popover.className).toContain("absolute");
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByTestId("security-details-popover")).toBeNull();
+  });
+
+  it("renders a single non-wrapping toolbar with secondary actions consolidated in the More menu", async () => {
+    const onCreateRule = vi.fn();
+    const onReportSpam = vi.fn();
+    const onTogglePaper = vi.fn();
+    render(
+      <WebmailReadingPane
+        message={mockMessage}
+        folderEnc="INBOX"
+        onReply={vi.fn()}
+        onReplyAll={vi.fn()}
+        onForward={vi.fn()}
+        onArchive={vi.fn()}
+        onMarkUnread={vi.fn()}
+        onDelete={vi.fn()}
+        onToggleStar={vi.fn()}
+        onBack={vi.fn()}
+        onCreateRuleFromMessage={onCreateRule}
+        onReportSpam={onReportSpam}
+        onToggleMailPaperLight={onTogglePaper}
+      />,
+    );
+
+    const toolbar = screen.getByTestId("reading-toolbar");
+    expect(toolbar.className).toContain("flex-nowrap");
+    expect(screen.getByTestId("reading-reply-button")).toBeTruthy();
+    expect(screen.getByTestId("reading-archive-button")).toBeTruthy();
+    expect(screen.getByTestId("reading-mark-unread-button")).toBeTruthy();
+    expect(screen.getByTestId("reading-close-button")).toBeTruthy();
+
+    // Secondary actions live inside the More dropdown, not cluttering the bar.
+    expect(screen.queryByTestId("reading-create-rule-button")).toBeNull();
+    expect(screen.queryByTestId("reading-print-button")).toBeNull();
+    expect(screen.queryByTestId("toggle-mail-paper-light")).toBeNull();
+
+    const moreTrigger = screen.getByTestId("reading-more-actions-button");
+    fireEvent.keyDown(moreTrigger, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("reading-create-rule-button")).toBeTruthy();
+      expect(screen.getByTestId("reading-create-event-button")).toBeTruthy();
+      expect(screen.getByTestId("toggle-mail-paper-light")).toBeTruthy();
+      expect(screen.getByTestId("reading-print-button")).toBeTruthy();
+      expect(screen.getByTestId("reading-spam-button")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("reading-create-rule-button"));
+    expect(onCreateRule).toHaveBeenCalledWith(mockMessage);
   });
 });

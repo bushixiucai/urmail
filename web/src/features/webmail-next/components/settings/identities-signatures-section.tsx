@@ -3,6 +3,13 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   listMailboxIdentities,
   getMailboxSettings,
   saveMailboxSettings,
@@ -239,184 +246,194 @@ export function IdentitiesSignaturesSection({
             </div>
           )}
 
-          {/* Identity Address Dropdown */}
-          <div>
-            <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1 flex items-center gap-1.5">
-              <Users className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
-              <span>
-                {t("settings.identities.select_identity", "Sending Identity")}
-              </span>
-            </label>
-            <select
-              data-testid="select-identity"
-              value={currentAddress}
-              onChange={(e) => handleSelectIdentity(e.target.value)}
-              className="w-full max-w-sm h-9 px-3 text-xs rounded-md border border-[var(--um-border-strong)] bg-[var(--um-surface)] focus:outline-none focus:border-[var(--brand-primary)]"
-            >
-              {identities.map((id) => (
-                <option key={id.address} value={id.address}>
-                  {id.address}{" "}
-                  {id.primary ? `(${t("common.primary", "Primary")})` : ""}
-                </option>
-              ))}
-            </select>
-          </div>
+          <div className="rounded-xl border border-border bg-card p-5 space-y-5">
+            {/* Identity Address Dropdown */}
+            <div>
+              <label className="text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1 flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
+                <span>
+                  {t("settings.identities.select_identity", "Sending Identity")}
+                </span>
+              </label>
+              <Select
+                value={currentAddress}
+                onValueChange={handleSelectIdentity}
+              >
+                <SelectTrigger
+                  data-testid="select-identity"
+                  className="w-full max-w-sm h-9 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {identities.map((id) => (
+                    <SelectItem key={id.address} value={id.address}>
+                      {id.address}
+                      {id.primary ? ` (${t("common.primary", "Primary")})` : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
 
-          {/* Display Name */}
-          <div>
-            <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
-              {t("settings.identities.display_name", "Display Name")}
-            </label>
-            <Input
-              data-testid="input-display-name"
-              type="text"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              placeholder={t("webmail_next.settings.identities.name_ph")}
-              className="max-w-sm h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-2xl">
+            {/* Display Name */}
             <div>
               <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
-                {t("settings.identities.reply_to", "Reply-To Address")}
+                {t("settings.identities.display_name", "Display Name")}
               </label>
               <Input
-                data-testid="input-identity-reply-to"
-                type="email"
-                value={replyTo}
-                onChange={(e) => setReplyTo(e.target.value)}
-                placeholder={t(
-                  "settings.identities.reply_to_placeholder",
-                  "Optional Reply-To address",
-                )}
-                className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+                data-testid="input-display-name"
+                type="text"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                placeholder={t("webmail_next.settings.identities.name_ph")}
+                className="max-w-sm h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
-                {t("settings.identities.auto_bcc", "Auto-BCC Address")}
-              </label>
-              <Input
-                data-testid="input-identity-auto-bcc"
-                type="email"
-                value={autoBcc}
-                onChange={(e) => setAutoBcc(e.target.value)}
-                placeholder={t(
-                  "settings.identities.auto_bcc_placeholder",
-                  "Optional Auto-BCC address",
-                )}
-                className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
-              />
-            </div>
-          </div>
-
-          {/* Signature Editor */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-[var(--um-ink-emphasis)]">
-                {t("settings.identities.signature_editor", "Email Signature")}
-              </label>
-
-              {/* Editor Tabs: Visual / HTML Source */}
-              <div className="flex items-center gap-1 text-xs bg-[var(--um-border)] p-0.5 rounded">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setEditorMode("visual")}
-                  className={`h-auto px-2 py-0.5 text-xs rounded transition-colors ${
-                    editorMode === "visual"
-                      ? "bg-[var(--um-surface)] text-[var(--um-ink)] font-semibold shadow-xs hover:bg-[var(--um-surface)]"
-                      : "font-normal text-[var(--um-ink-secondary)] hover:bg-transparent hover:text-[var(--um-ink)]"
-                  }`}
-                >
-                  <Type className="w-3 h-3 inline mr-1" />
-                  {t("settings.identities.mode_visual", "Visual / Plain")}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setEditorMode("html")}
-                  className={`h-auto px-2 py-0.5 text-xs rounded transition-colors ${
-                    editorMode === "html"
-                      ? "bg-[var(--um-surface)] text-[var(--um-ink)] font-semibold shadow-xs hover:bg-[var(--um-surface)]"
-                      : "font-normal text-[var(--um-ink-secondary)] hover:bg-transparent hover:text-[var(--um-ink)]"
-                  }`}
-                >
-                  <Code className="w-3 h-3 inline mr-1" />
-                  {t("settings.identities.mode_html", "HTML Code")}
-                </Button>
-              </div>
-            </div>
-
-            {/* Quick formatting toolbar */}
-            <div className="flex items-center gap-1 p-1 bg-[var(--um-surface-muted)] border border-[var(--um-border)] rounded-t-md text-xs">
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                onClick={() => handleFormatText("<b>", "</b>")}
-                className="h-6 w-6 p-1 hover:bg-[var(--um-border)] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
-                title={t("webmail_next.settings.identities.bold")}
-              >
-                <Bold className="w-3.5 h-3.5" />
-              </Button>
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                onClick={() => handleFormatText("<i>", "</i>")}
-                className="h-6 w-6 p-1 hover:bg-[var(--um-border)] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
-                title={t("webmail_next.settings.identities.italic")}
-              >
-                <Italic className="w-3.5 h-3.5" />
-              </Button>
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                onClick={() => handleFormatText('<a href="https://">', "</a>")}
-                className="h-6 w-6 p-1 hover:bg-[var(--um-border)] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
-                title={t("webmail_next.settings.identities.insert_link")}
-              >
-                <LinkIcon className="w-3.5 h-3.5" />
-              </Button>
-            </div>
-
-            {editorMode === "visual" ? (
-              <div className="space-y-3">
-                <textarea
-                  data-testid="textarea-signature-html"
-                  value={signatureHtml}
-                  onChange={(e) => {
-                    setSignatureHtml(e.target.value);
-                    setSignatureText(e.target.value.replace(/<[^>]+>/g, ""));
-                  }}
-                  rows={4}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-2xl">
+              <div>
+                <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
+                  {t("settings.identities.reply_to", "Reply-To Address")}
+                </label>
+                <Input
+                  data-testid="input-identity-reply-to"
+                  type="email"
+                  value={replyTo}
+                  onChange={(e) => setReplyTo(e.target.value)}
                   placeholder={t(
-                    "settings.identities.signature_placeholder",
-                    "Best regards,\nAlex Example\nEmail: alex@example.com",
+                    "settings.identities.reply_to_placeholder",
+                    "Optional Reply-To address",
                   )}
-                  className="w-full p-3 text-xs rounded-b-md border border-t-0 border-[var(--um-border-strong)] bg-[var(--um-surface)] focus:outline-none focus:border-[var(--brand-primary)] font-sans"
+                  className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
                 />
               </div>
-            ) : (
-              <textarea
-                data-testid="textarea-signature-html-raw"
-                value={signatureHtml}
-                onChange={(e) => setSignatureHtml(e.target.value)}
-                rows={5}
-                className="w-full p-3 text-xs rounded-b-md border border-t-0 border-[var(--um-border-strong)] bg-[var(--um-surface)] font-mono text-[var(--um-ink)] focus:outline-none focus:border-[var(--brand-primary)]"
-              />
-            )}
+
+              <div>
+                <label className="block text-xs font-semibold text-[var(--um-ink-emphasis)] mb-1">
+                  {t("settings.identities.auto_bcc", "Auto-BCC Address")}
+                </label>
+                <Input
+                  data-testid="input-identity-auto-bcc"
+                  type="email"
+                  value={autoBcc}
+                  onChange={(e) => setAutoBcc(e.target.value)}
+                  placeholder={t(
+                    "settings.identities.auto_bcc_placeholder",
+                    "Optional Auto-BCC address",
+                  )}
+                  className="h-9 px-3 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)]"
+                />
+              </div>
+            </div>
+
+            {/* Signature Editor */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-[var(--um-ink-emphasis)]">
+                  {t("settings.identities.signature_editor", "Email Signature")}
+                </label>
+
+                {/* Editor Tabs: Visual / HTML Source */}
+                <div className="flex items-center gap-1 text-xs bg-[var(--um-border)] p-0.5 rounded">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setEditorMode("visual")}
+                    className={`h-auto px-2 py-0.5 text-xs rounded transition-colors ${
+                      editorMode === "visual"
+                        ? "bg-[var(--um-surface)] text-[var(--um-ink)] font-semibold shadow-xs hover:bg-[var(--um-surface)]"
+                        : "font-normal text-[var(--um-ink-secondary)] hover:bg-transparent hover:text-[var(--um-ink)]"
+                    }`}
+                  >
+                    <Type className="w-3 h-3 inline mr-1" />
+                    {t("settings.identities.mode_visual", "Visual / Plain")}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setEditorMode("html")}
+                    className={`h-auto px-2 py-0.5 text-xs rounded transition-colors ${
+                      editorMode === "html"
+                        ? "bg-[var(--um-surface)] text-[var(--um-ink)] font-semibold shadow-xs hover:bg-[var(--um-surface)]"
+                        : "font-normal text-[var(--um-ink-secondary)] hover:bg-transparent hover:text-[var(--um-ink)]"
+                    }`}
+                  >
+                    <Code className="w-3 h-3 inline mr-1" />
+                    {t("settings.identities.mode_html", "HTML Code")}
+                  </Button>
+                </div>
+              </div>
+
+              {/* Quick formatting toolbar */}
+              <div className="flex items-center gap-1 p-1 bg-[var(--um-surface-muted)] border border-[var(--um-border)] rounded-t-md text-xs">
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  onClick={() => handleFormatText("<b>", "</b>")}
+                  className="h-6 w-6 p-1 hover:bg-[var(--um-border)] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+                  title={t("webmail_next.settings.identities.bold")}
+                >
+                  <Bold className="w-3.5 h-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  onClick={() => handleFormatText("<i>", "</i>")}
+                  className="h-6 w-6 p-1 hover:bg-[var(--um-border)] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+                  title={t("webmail_next.settings.identities.italic")}
+                >
+                  <Italic className="w-3.5 h-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  onClick={() =>
+                    handleFormatText('<a href="https://">', "</a>")
+                  }
+                  className="h-6 w-6 p-1 hover:bg-[var(--um-border)] text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)]"
+                  title={t("webmail_next.settings.identities.insert_link")}
+                >
+                  <LinkIcon className="w-3.5 h-3.5" />
+                </Button>
+              </div>
+
+              {editorMode === "visual" ? (
+                <div className="space-y-3">
+                  <textarea
+                    data-testid="textarea-signature-html"
+                    value={signatureHtml}
+                    onChange={(e) => {
+                      setSignatureHtml(e.target.value);
+                      setSignatureText(e.target.value.replace(/<[^>]+>/g, ""));
+                    }}
+                    rows={4}
+                    placeholder={t(
+                      "settings.identities.signature_placeholder",
+                      "Best regards,\nAlex Example\nEmail: alex@example.com",
+                    )}
+                    className="w-full p-3 text-xs rounded-b-md border border-t-0 border-[var(--um-border-strong)] bg-[var(--um-surface)] focus:outline-none focus:border-[var(--brand-primary)] font-sans"
+                  />
+                </div>
+              ) : (
+                <textarea
+                  data-testid="textarea-signature-html-raw"
+                  value={signatureHtml}
+                  onChange={(e) => setSignatureHtml(e.target.value)}
+                  rows={5}
+                  className="w-full p-3 text-xs rounded-b-md border border-t-0 border-[var(--um-border-strong)] bg-[var(--um-surface)] font-mono text-[var(--um-ink)] focus:outline-none focus:border-[var(--brand-primary)]"
+                />
+              )}
+            </div>
           </div>
 
           {/* Live Signature Bottom Preview Box */}
-          <div className="p-4 bg-[var(--um-ground)] border border-[var(--um-border)] rounded-xl space-y-2">
+          <div className="rounded-xl border border-border bg-card p-5 space-y-3">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--um-ink-emphasis)]">
               <Eye className="w-3.5 h-3.5 text-[var(--um-ink-secondary)]" />
               <span>

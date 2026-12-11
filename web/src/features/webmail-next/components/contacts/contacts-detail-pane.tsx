@@ -24,6 +24,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import type { CorporateContact } from "@/features/webmail/mailbox-api";
 import type {
@@ -446,28 +453,32 @@ export function ContactsDetailPane({
             </div>
             {draft.emails.map((item, idx) => (
               <div key={idx} className="flex items-center gap-2">
-                <select
+                <Select
                   value={item.label || "work"}
-                  onChange={(e) =>
+                  onValueChange={(val) =>
                     onChangeDraft((prev) => ({
                       ...prev,
                       emails: prev.emails.map((em, i) =>
-                        i === idx ? { ...em, label: e.target.value } : em,
+                        i === idx ? { ...em, label: val } : em,
                       ),
                     }))
                   }
-                  className="h-8 px-2 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
                 >
-                  <option value="work">
-                    {t("webmail_next.contacts_label_work")}
-                  </option>
-                  <option value="home">
-                    {t("webmail_next.contacts_label_home")}
-                  </option>
-                  <option value="other">
-                    {t("webmail_next.contacts_label_other")}
-                  </option>
-                </select>
+                  <SelectTrigger className="h-8 w-24 shrink-0 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="work">
+                      {t("webmail_next.contacts_label_work")}
+                    </SelectItem>
+                    <SelectItem value="home">
+                      {t("webmail_next.contacts_label_home")}
+                    </SelectItem>
+                    <SelectItem value="other">
+                      {t("webmail_next.contacts_label_other")}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
                 <Input
                   data-testid={`input-contact-email-${idx}`}
                   type="email"
@@ -527,31 +538,35 @@ export function ContactsDetailPane({
             </div>
             {draft.phones.map((item, idx) => (
               <div key={idx} className="flex items-center gap-2">
-                <select
+                <Select
                   value={item.label || "mobile"}
-                  onChange={(e) =>
+                  onValueChange={(val) =>
                     onChangeDraft((prev) => ({
                       ...prev,
                       phones: prev.phones.map((ph, i) =>
-                        i === idx ? { ...ph, label: e.target.value } : ph,
+                        i === idx ? { ...ph, label: val } : ph,
                       ),
                     }))
                   }
-                  className="h-8 px-2 rounded-md border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
                 >
-                  <option value="mobile">
-                    {t("webmail_next.contacts_label_mobile")}
-                  </option>
-                  <option value="work">
-                    {t("webmail_next.contacts_label_work")}
-                  </option>
-                  <option value="home">
-                    {t("webmail_next.contacts_label_home")}
-                  </option>
-                  <option value="other">
-                    {t("webmail_next.contacts_label_other")}
-                  </option>
-                </select>
+                  <SelectTrigger className="h-8 w-24 shrink-0 px-2.5 text-xs border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="mobile">
+                      {t("webmail_next.contacts_label_mobile")}
+                    </SelectItem>
+                    <SelectItem value="work">
+                      {t("webmail_next.contacts_label_work")}
+                    </SelectItem>
+                    <SelectItem value="home">
+                      {t("webmail_next.contacts_label_home")}
+                    </SelectItem>
+                    <SelectItem value="other">
+                      {t("webmail_next.contacts_label_other")}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
                 <Input
                   data-testid={`input-contact-phone-${idx}`}
                   type="tel"
@@ -624,28 +639,32 @@ export function ContactsDetailPane({
                 className="p-3 rounded-lg border border-[var(--um-border)] bg-[var(--um-ground)] space-y-2"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <select
+                  <Select
                     value={addr.label || "work"}
-                    onChange={(e) =>
+                    onValueChange={(val) =>
                       onChangeDraft((prev) => ({
                         ...prev,
                         addresses: (prev.addresses || []).map((a, i) =>
-                          i === idx ? { ...a, label: e.target.value } : a,
+                          i === idx ? { ...a, label: val } : a,
                         ),
                       }))
                     }
-                    className="h-7 px-2 rounded border border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)]"
                   >
-                    <option value="work">
-                      {t("webmail_next.contacts_label_work")}
-                    </option>
-                    <option value="home">
-                      {t("webmail_next.contacts_label_home")}
-                    </option>
-                    <option value="other">
-                      {t("webmail_next.contacts_label_other")}
-                    </option>
-                  </select>
+                    <SelectTrigger className="h-7 w-24 px-2 text-xs border-[var(--um-border-strong)] bg-[var(--um-surface)] text-[var(--um-ink)]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="work">
+                        {t("webmail_next.contacts_label_work")}
+                      </SelectItem>
+                      <SelectItem value="home">
+                        {t("webmail_next.contacts_label_home")}
+                      </SelectItem>
+                      <SelectItem value="other">
+                        {t("webmail_next.contacts_label_other")}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
                   <Button
                     type="button"
                     size="icon"
@@ -758,11 +777,10 @@ export function ContactsDetailPane({
                           : "border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink-secondary)]"
                       }`}
                     >
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         checked={checked}
-                        onChange={(e) => {
-                          const on = e.target.checked;
+                        onCheckedChange={(nextChecked) => {
+                          const on = nextChecked === true;
                           onChangeDraft((prev) => {
                             const current = prev.group_ids || [];
                             return {
@@ -773,7 +791,7 @@ export function ContactsDetailPane({
                             };
                           });
                         }}
-                        className="sr-only"
+                        className="h-3.5 w-3.5"
                       />
                       <span>{g.name}</span>
                     </label>

@@ -14,6 +14,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/api/middleware"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
@@ -604,5 +605,152 @@ func TestWorkspaceAppsExposesManifestExtensions(t *testing.T) {
 	app := resp.Apps[0]
 	if len(app.UserSettingsSchema) == 0 || len(app.ConsoleMenus) != 1 {
 		t.Fatalf("expected user_settings_schema and console_menus in WorkspaceAppItem, got %+v", app)
+	}
+}
+
+func TestWorkspaceAppsIconResolution(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	const wantTag = "0123456789abcdef"
+
+	catalog := &stubWorkspacePluginCatalogStore{
+		mailboxDomain: 10,
+		plugins: map[string]plugin.PluginRecord{
+			"app-svg": {
+				ID:            "app-svg",
+				Version:       "1.2.0",
+				ActiveVersion: "1.1.0",
+				ImageDigest:   digest,
+				Enabled:       true,
+				Status:        plugin.StatusRunning,
+				Manifest: plugin.Manifest{
+					ID:   "app-svg",
+					Name: "SVG App",
+					Icon: "assets/logo.svg",
+					Providers: &contracts.Providers{
+						Navigation: []contracts.NavigationProvider{
+							{ID: "main", LabelKey: "k.main", Icon: "sparkles", Page: "ui/index.html"},
+						},
+					},
+				},
+			},
+			"app-nav-png": {
+				ID:          "app-nav-png",
+				Version:     "2.0.0",
+				ImageDigest: digest,
+				Enabled:     true,
+				Status:      plugin.StatusRunning,
+				Manifest: plugin.Manifest{
+					ID:   "app-nav-png",
+					Name: "Nav PNG App",
+					Providers: &contracts.Providers{
+						Navigation: []contracts.NavigationProvider{
+							{ID: "main", LabelKey: "k.main", Icon: "dist/icon.png", Page: "ui/index.html"},
+						},
+					},
+				},
+			},
+			"app-token": {
+				ID:          "app-token",
+				Version:     "1.0.0",
+				ImageDigest: digest,
+				Enabled:     true,
+				Status:      plugin.StatusRunning,
+				Manifest: plugin.Manifest{
+					ID:   "app-token",
+					Name: "Token App",
+					Icon: "mail-plus",
+				},
+			},
+			"app-traversal": {
+				ID:          "app-traversal",
+				Version:     "1.0.0",
+				ImageDigest: digest,
+				Enabled:     true,
+				Status:      plugin.StatusRunning,
+				Manifest: plugin.Manifest{
+					ID:   "app-traversal",
+					Name: "Traversal App",
+					Icon: "../secret.svg",
+				},
+			},
+			"app-abs": {
+				ID:          "app-abs",
+				Version:     "1.0.0",
+				ImageDigest: digest,
+				Enabled:     true,
+				Status:      plugin.StatusRunning,
+				Manifest: plugin.Manifest{
+					ID:   "app-abs",
+					Name: "Abs App",
+					Icon: "/etc/icon.webp",
+				},
+			},
+			"app-remote": {
+				ID:          "app-remote",
+				Version:     "1.0.0",
+				ImageDigest: digest,
+				Enabled:     true,
+				Status:      plugin.StatusRunning,
+				Manifest: plugin.Manifest{
+					ID:   "app-remote",
+					Name: "Remote App",
+					Icon: "https://evil.example/icon.svg",
+				},
+			},
+			"app-no-digest": {
+				ID:      "app-no-digest",
+				Version: "1.0.0",
+				Enabled: true,
+				Status:  plugin.StatusRunning,
+				Manifest: plugin.Manifest{
+					ID:   "app-no-digest",
+					Name: "No Digest App",
+					Icon: "assets/icon.webp",
+				},
+			},
+		},
+	}
+
+	h := &WorkspacePluginsHandler{
+		PluginStore: catalog,
+		AccessStore: newStubWorkspaceAccessStore(),
+	}
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set(middleware.ContextMailboxSession, webmail.Session{TenantID: 1, MailboxID: 101, Address: "u@example.com"})
+		c.Next()
+	})
+	h.RegisterMailboxRoutes(r)
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/workspace/apps", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Apps []WorkspaceAppItem `json:"apps"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	byID := make(map[string]WorkspaceAppItem, len(resp.Apps))
+	for _, app := range resp.Apps {
+		byID[app.ID] = app
+	}
+
+	if got := byID["app-svg"]; got.IconURL != "/_ext/plugins/app-svg/1.1.0/"+wantTag+"/assets/logo.svg" || got.Icon != "sparkles" {
+		t.Fatalf("app-svg mismatch: got icon=%q icon_url=%q", got.Icon, got.IconURL)
+	}
+	if got := byID["app-nav-png"]; got.IconURL != "/_ext/plugins/app-nav-png/2.0.0/"+wantTag+"/dist/icon.png" || got.Icon != "" {
+		t.Fatalf("app-nav-png mismatch: got icon=%q icon_url=%q", got.Icon, got.IconURL)
+	}
+	if got := byID["app-token"]; got.Icon != "mail-plus" || got.IconURL != "" {
+		t.Fatalf("app-token mismatch: got icon=%q icon_url=%q", got.Icon, got.IconURL)
+	}
+	for _, id := range []string{"app-traversal", "app-abs", "app-remote", "app-no-digest"} {
+		if got := byID[id]; got.IconURL != "" || got.Icon != "" {
+			t.Fatalf("%s should reject unsafe/unresolvable icon, got icon=%q icon_url=%q", id, got.Icon, got.IconURL)
+		}
 	}
 }

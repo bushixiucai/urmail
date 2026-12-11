@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"path"
 	"slices"
 	"strings"
 
@@ -35,6 +36,8 @@ type WorkspaceAppItem struct {
 	Publisher          string                       `json:"publisher,omitempty"`
 	Description        string                       `json:"description,omitempty"`
 	Version            string                       `json:"version"`
+	Icon               string                       `json:"icon,omitempty"`
+	IconURL            string                       `json:"icon_url,omitempty"`
 	Connected          bool                         `json:"connected"`
 	AddedToWorkspace   bool                         `json:"added_to_workspace"`
 	Provides           []string                     `json:"provides"`
@@ -372,6 +375,7 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 			entry = rec.Manifest.Providers.Navigation[0].Page
 			renderMode = "iframe"
 		}
+		icon, iconURL := resolveWorkspaceAppIcon(rec)
 		apps = append(apps, WorkspaceAppItem{
 			PluginID:           rec.ID,
 			ID:                 rec.ID,
@@ -379,6 +383,8 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 			Publisher:          rec.Manifest.Publisher,
 			Description:        rec.Manifest.Description,
 			Version:            rec.Version,
+			Icon:               icon,
+			IconURL:            iconURL,
 			Connected:          activeGrant,
 			AddedToWorkspace:   activeGrant,
 			Provides:           provides,
@@ -550,4 +556,74 @@ func isPluginRunningAndEnabled(rec plugin.PluginRecord) bool {
 		return true
 	}
 	return rec.Status == plugin.StatusRunning || (rec.Status == plugin.StatusPendingReapproval && rec.ActiveVersion != "" && rec.ApprovedByOperator)
+}
+
+func resolveWorkspaceAppIcon(rec plugin.PluginRecord) (icon string, iconURL string) {
+	candidates := make([]string, 0, 2)
+	if v := strings.TrimSpace(rec.Manifest.Icon); v != "" {
+		candidates = append(candidates, v)
+	}
+	if rec.Manifest.Providers != nil && len(rec.Manifest.Providers.Navigation) > 0 {
+		if v := strings.TrimSpace(rec.Manifest.Providers.Navigation[0].Icon); v != "" {
+			candidates = append(candidates, v)
+		}
+	}
+
+	version := strings.TrimSpace(rec.ActiveVersion)
+	if version == "" {
+		version = strings.TrimSpace(rec.Version)
+	}
+	digestTag := extDigestTag(rec.ImageDigest, nil)
+	canBuildURL := pluginSlugPattern.MatchString(rec.ID) && isValidExtVersion(version) && isValidExtDigestTag(digestTag)
+
+	for _, raw := range candidates {
+		if cleanPath, ok := cleanWorkspaceIconAssetPath(raw); ok {
+			if iconURL == "" && canBuildURL {
+				iconURL = "/_ext/plugins/" + rec.ID + "/" + version + "/" + digestTag + "/" + cleanPath
+			}
+			continue
+		}
+		if icon == "" && isWorkspaceIconToken(raw) {
+			icon = raw
+		}
+	}
+	return icon, iconURL
+}
+
+func cleanWorkspaceIconAssetPath(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.Contains(s, "://") || strings.ContainsRune(s, '\\') || strings.ContainsRune(s, '\x00') || strings.HasPrefix(s, "/") {
+		return "", false
+	}
+	for _, seg := range strings.Split(s, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", false
+		}
+	}
+	switch strings.ToLower(path.Ext(s)) {
+	case ".svg", ".png", ".webp", ".jpg", ".jpeg":
+	default:
+		return "", false
+	}
+	return sanitizeExtAssetPath(s)
+}
+
+func isWorkspaceIconToken(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for i, r := range s {
+		isAlphaNum := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+		if i == 0 {
+			if !isAlphaNum {
+				return false
+			}
+			continue
+		}
+		if !isAlphaNum && r != '-' && r != '_' {
+			return false
+		}
+	}
+	return true
 }

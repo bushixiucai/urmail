@@ -43,6 +43,7 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { PluginIcon } from "@/features/workspace/components/plugin-icon";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
 import {
   getMailboxAddress,
@@ -123,6 +124,8 @@ interface NavItemDef {
   id: string;
   label: string;
   icon: typeof KeyRound;
+  pluginIcon?: string;
+  pluginIconUrl?: string;
 }
 
 export function WorkspaceSettingsPage() {
@@ -285,6 +288,8 @@ export function WorkspaceSettingsPage() {
     id: `plugin:${app.plugin_id}`,
     label: getLocalizedAppName(app, t),
     icon: Blocks,
+    pluginIcon: app.icon,
+    pluginIconUrl: app.icon_url,
   }));
 
   const actionCountByPlugin = new Map<string, number>();
@@ -317,6 +322,8 @@ export function WorkspaceSettingsPage() {
         id: actionTab(action),
         label,
         icon: Blocks,
+        pluginIcon: app?.icon,
+        pluginIconUrl: app?.icon_url,
       };
     }),
   );
@@ -601,7 +608,15 @@ export function WorkspaceSettingsPage() {
                           : "text-muted-foreground hover:bg-muted hover:text-foreground",
                       )}
                     >
-                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      {item.pluginIconUrl || item.pluginIcon ? (
+                        <PluginIcon
+                          name={item.pluginIcon}
+                          iconUrl={item.pluginIconUrl}
+                          className="h-3.5 w-3.5 shrink-0"
+                        />
+                      ) : (
+                        <Icon className="h-3.5 w-3.5 shrink-0" />
+                      )}
                       <span className="truncate">{item.label}</span>
                     </button>
                   );

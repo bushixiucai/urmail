@@ -55,7 +55,11 @@ function renderSettings() {
 
 it("binds a selected source without forwarding DAV credentials", async () => {
   renderSettings();
-  await screen.findByRole("option", { name: /Directory/ });
+  const providerOption = await screen.findByRole("option", {
+    name: /Directory/,
+  });
+  expect(providerOption.textContent).not.toContain("people");
+  expect(screen.getByTestId("dav-sources-empty")).toBeTruthy();
   fireEvent.change(screen.getByLabelText("workspace.dav.password"), {
     target: { value: "never-forward" },
   });

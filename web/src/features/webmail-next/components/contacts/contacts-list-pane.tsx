@@ -377,7 +377,7 @@ export function ContactsListPane({
                   value={bulkGroupTarget}
                   onChange={(e) => setBulkGroupTarget(e.target.value)}
                   aria-label={t("people.choose_group")}
-                  className="flex-1 h-7 px-2 text-[11px] rounded border border-[var(--um-border-strong)] bg-[var(--um-ground)] text-[var(--um-ink)]"
+                  className="flex-1 h-8 rounded-lg border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <option value="">{t("people.choose_group")}</option>
                   {groups.map((g) => (

@@ -1,8 +1,10 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { Link2 } from "lucide-react";
 import { useWorkspaceTheme } from "../workspace-theme-context";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { mailboxRequest } from "@/features/webmail/mailbox-api";
@@ -105,14 +107,28 @@ export function DAVSourcesSection() {
     }
   }
 
+  const boundSources = sources.data?.sources ?? [];
+
   return (
     <section className="space-y-5">
       {sources.isPending && <p role="status">{t("workspace.dav.loading")}</p>}
       {sources.isError && <p role="alert">{t("workspace.dav.load_error")}</p>}
-      {sources.data?.sources.map((source) => (
+      {!sources.isPending && !sources.isError && boundSources.length === 0 && (
+        <div
+          data-testid="dav-sources-empty"
+          className="rounded-xl border border-border bg-card p-5"
+        >
+          <EmptyState
+            icon={<Link2 className="h-5 w-5" />}
+            title={t("workspace.dav.title")}
+            description={t("workspace.dav.description")}
+          />
+        </div>
+      )}
+      {boundSources.map((source) => (
         <div
           key={source.id}
-          className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-5"
         >
           <div>
             <p className="font-medium">{source.name}</p>
@@ -183,13 +199,13 @@ export function DAVSourcesSection() {
       {manage.isError && <p role="alert">{t("workspace.dav.manage_error")}</p>}
       <form
         onSubmit={(event) => void bindSource(event)}
-        className="space-y-4 rounded-md border p-4"
+        className="space-y-4 rounded-xl border border-border bg-card p-5"
       >
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="grid gap-2 text-sm font-medium">
             {t("workspace.dav.kind")}
             <select
-              className="h-9 rounded-md border bg-background px-3"
+              className="h-9 rounded-lg border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               value={selectedProvider ? selection : kind}
               onChange={(event) => setSelection(event.target.value)}
             >
@@ -197,7 +213,7 @@ export function DAVSourcesSection() {
               <option value="contacts">{t("workspace.dav.carddav")}</option>
               {available.map((item) => (
                 <option key={providerKey(item)} value={providerKey(item)}>
-                  {item.name || item.plugin_id} · {item.id} ·{" "}
+                  {item.name || `${item.plugin_id} · ${item.id}`} ·{" "}
                   {t(
                     item.kind === "calendar"
                       ? "workspace.dav.caldav"

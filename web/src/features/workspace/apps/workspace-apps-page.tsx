@@ -65,6 +65,7 @@ export interface WorkspaceAppItem {
   description?: string;
   version?: string;
   icon?: string;
+  icon_url?: string;
   provides?: string[];
   delegated_scopes?: string[];
   granted_scopes?: string[];
@@ -152,6 +153,8 @@ export function normalizeWorkspaceApps(
         publisher: item.publisher?.trim() || undefined,
         description: item.description?.trim() || undefined,
         version: item.version?.trim() || undefined,
+        icon: item.icon?.trim() || undefined,
+        icon_url: item.icon_url?.trim() || undefined,
       };
     })
     .filter((item): item is NormalizedWorkspaceAppItem => item !== null);
@@ -420,6 +423,13 @@ export function WorkspaceAppsPage() {
               <ArrowLeft className="mr-1.5 h-4 w-4" />
               {t("workspace.apps.back_to_apps")}
             </Button>
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <PluginIcon
+                name={activeApp?.icon}
+                iconUrl={activeApp?.icon_url}
+                className="h-5 w-5"
+              />
+            </div>
             <div>
               <h1 className="text-lg font-semibold text-foreground">
                 {displayName}
@@ -737,7 +747,11 @@ export function WorkspaceAppsPage() {
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex min-w-0 items-start gap-2.5">
                         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                          <PluginIcon name={app.icon} className="h-4 w-4" />
+                          <PluginIcon
+                            name={app.icon}
+                            iconUrl={app.icon_url}
+                            className="h-4 w-4"
+                          />
                         </div>
                         <div className="min-w-0 space-y-1">
                           <CardTitle className="truncate text-base">
