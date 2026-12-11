@@ -1,5 +1,13 @@
 import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { TasksAppDataProvider } from "@urmail/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
@@ -49,9 +57,13 @@ import {
   updateTask,
 } from "./api";
 import { TaskDialog, type TaskFormValues } from "./task-dialog";
+import { TaskStatusSelect, type TaskStatusOption } from "./task-status-select";
 import type { TaskPriority, TaskStatus, WorkspaceTask } from "./types";
 
 type ViewMode = "list" | "board";
+
+/** 超过该条数才对屏外行启用 content-visibility（小列表保持像素级不变）。 */
+const LONG_LIST_THRESHOLD = 60;
 
 const BOARD_COLUMNS: TaskStatus[] = ["todo", "in_progress", "done", "archived"];
 
@@ -96,8 +108,13 @@ function isOverdue(dueLabel: string | null, status: TaskStatus): boolean {
 }
 
 /** urgent = terracotta, high = amber, others = neutral soft tag. */
-function PriorityTag({ priority }: { priority: TaskPriority }) {
-  const { t } = useTranslation();
+function PriorityTag({
+  priority,
+  t,
+}: {
+  priority: TaskPriority;
+  t: ReturnType<typeof useTranslation>["t"];
+}) {
   const cls =
     priority === "urgent"
       ? vellumTagTerracotta
@@ -148,6 +165,264 @@ function SourceTag({
     </span>
   );
 }
+
+type TFn = ReturnType<typeof useTranslation>["t"];
+
+interface TaskItemProps {
+  task: WorkspaceTask;
+  t: TFn;
+  statusOptions: TaskStatusOption[];
+  onOpen: (task: WorkspaceTask) => void;
+  onDelete: (task: WorkspaceTask) => void;
+  onStatusChange: (task: WorkspaceTask, status: TaskStatus) => void;
+  /** 长列表时启用 content-visibility，屏外行跳过样式 / 布局 / 绘制。 */
+  skipOffscreen?: boolean;
+}
+
+/** 列表行：memo + 稳定回调，筛选/输入时只重渲染真正变化的行。 */
+const TaskListRow = memo(function TaskListRow({
+  task,
+  t,
+  statusOptions,
+  onOpen,
+  onDelete,
+  onStatusChange,
+  skipOffscreen,
+}: TaskItemProps) {
+  const dueLabel = formatDueDate(task.due_at);
+  const isDone = task.status === "done";
+  const overdue = isOverdue(dueLabel, task.status);
+  return (
+    <div
+      data-testid={`task-row-${task.id}`}
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--um-border)] px-3 py-3 transition-colors last:border-b-0 hover:bg-[var(--um-row-hover)]",
+        skipOffscreen &&
+          "[contain-intrinsic-size:auto_72px] [content-visibility:auto]",
+      )}
+    >
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={isDone}
+          data-testid={`task-toggle-${task.id}`}
+          aria-label={t("workspace.tasks.action.toggle_done")}
+          onClick={() => onStatusChange(task, isDone ? "todo" : "done")}
+          className={cn(TASK_CB, "mt-0.5", isDone && TASK_CB_DONE)}
+        >
+          {isDone && <Check className="h-3 w-3" strokeWidth={3} />}
+        </button>
+
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <button
+              type="button"
+              data-testid={`task-title-${task.id}`}
+              onClick={() => onOpen(task)}
+              className={cn(
+                "rounded-sm text-left text-[13.5px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] hover:underline underline-offset-4",
+                isDone
+                  ? "text-[var(--um-ink-muted)] line-through"
+                  : "text-[var(--um-ink)]",
+              )}
+            >
+              {task.title}
+            </button>
+
+            <PriorityTag priority={task.priority} t={t} />
+
+            <span className={vellumTag}>
+              {t(`workspace.tasks.scope.${task.scope_type}`)}
+            </span>
+
+            <SourceTag task={task} />
+          </div>
+
+          {task.description && (
+            <p className="line-clamp-1 text-xs text-[var(--um-ink-muted)]">
+              {task.description}
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--um-ink-muted)]">
+            {task.assignee_email && (
+              <span className="inline-flex items-center gap-1">
+                <User className="h-3 w-3" />
+                {task.assignee_email}
+              </span>
+            )}
+            {dueLabel && (
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 tabular-nums",
+                  overdue && vellumTagTerracotta,
+                )}
+              >
+                <Calendar className="h-3 w-3" />
+                {dueLabel}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1.5 max-md:w-full max-md:pl-7">
+        <WorkspaceUIActions
+          point="tasks.item.actions"
+          context={{ task_id: task.id }}
+        />
+        <TaskStatusSelect
+          value={task.status}
+          options={statusOptions}
+          onValueChange={(v) => onStatusChange(task, v as TaskStatus)}
+          testId={`task-row-status-${task.id}`}
+          triggerClassName={cn(QUIET_SELECT, "h-8 w-[118px]")}
+          contentClassName={SELECT_CONTENT}
+        />
+
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          data-testid={`task-edit-${task.id}`}
+          aria-label={t("action.edit")}
+          onClick={() => onOpen(task)}
+          className={ICON_BTN}
+        >
+          <Edit3 className="h-3.5 w-3.5" />
+        </Button>
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          data-testid={`task-delete-${task.id}`}
+          aria-label={t("action.delete")}
+          onClick={() => onDelete(task)}
+          className={cn(ICON_BTN, "hover:text-[var(--um-danger-strong)]")}
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </Button>
+      </div>
+    </div>
+  );
+});
+
+/** 看板卡片：同上。 */
+const TaskBoardCard = memo(function TaskBoardCard({
+  task,
+  t,
+  statusOptions,
+  onOpen,
+  onDelete,
+  onStatusChange,
+  skipOffscreen,
+}: TaskItemProps) {
+  const dueLabel = formatDueDate(task.due_at);
+  const isDone = task.status === "done";
+  const overdue = isOverdue(dueLabel, task.status);
+  return (
+    <div
+      data-testid={`task-card-${task.id}`}
+      className={cn(
+        "space-y-2 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] p-3",
+        skipOffscreen &&
+          "[contain-intrinsic-size:auto_150px] [content-visibility:auto]",
+      )}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <button
+          type="button"
+          data-testid={`task-card-title-${task.id}`}
+          onClick={() => onOpen(task)}
+          className={cn(
+            "rounded-sm text-left text-[13.5px] font-medium leading-snug underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
+            isDone
+              ? "text-[var(--um-ink-muted)] line-through"
+              : "text-[var(--um-ink)]",
+          )}
+        >
+          {task.title}
+        </button>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <WorkspaceUIActions
+            point="tasks.item.actions"
+            context={{ task_id: task.id }}
+          />
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            data-testid={`task-card-edit-${task.id}`}
+            aria-label={t("action.edit")}
+            onClick={() => onOpen(task)}
+            className={cn(ICON_BTN, "h-6 w-6")}
+          >
+            <Edit3 className="h-3 w-3" />
+          </Button>
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            data-testid={`task-card-delete-${task.id}`}
+            aria-label={t("action.delete")}
+            onClick={() => onDelete(task)}
+            className={cn(
+              ICON_BTN,
+              "h-6 w-6 hover:text-[var(--um-danger-strong)]",
+            )}
+          >
+            <Trash2 className="h-3 w-3" />
+          </Button>
+        </div>
+      </div>
+
+      {task.description && (
+        <p className="line-clamp-2 text-xs text-[var(--um-ink-muted)]">
+          {task.description}
+        </p>
+      )}
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <PriorityTag priority={task.priority} t={t} />
+        <span className={vellumTag}>
+          {t(`workspace.tasks.scope.${task.scope_type}`)}
+        </span>
+        <SourceTag task={task} compact />
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--um-border)] pt-2 text-[11px] text-[var(--um-ink-muted)]">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {task.assignee_email && (
+            <span className="inline-flex max-w-[140px] items-center gap-1 truncate">
+              <User className="h-3 w-3 shrink-0" />
+              {task.assignee_email}
+            </span>
+          )}
+          {dueLabel && (
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 tabular-nums",
+                overdue && vellumTagTerracotta,
+              )}
+            >
+              <Calendar className="h-3 w-3 shrink-0" />
+              {dueLabel}
+            </span>
+          )}
+        </div>
+
+        <TaskStatusSelect
+          value={task.status}
+          options={statusOptions}
+          onValueChange={(v) => onStatusChange(task, v as TaskStatus)}
+          triggerClassName={cn(QUIET_SELECT, "h-6 w-[105px] px-2 text-[11px]")}
+          contentClassName={SELECT_CONTENT}
+        />
+      </div>
+    </div>
+  );
+});
 
 export function TasksPageDefault() {
   const { t } = useTranslation();
@@ -378,6 +653,33 @@ export function TasksPageDefault() {
     }
   };
 
+  // 行组件 memo 化：回调保持引用稳定，始终转发给最新的 handler。
+  const handleStatusChangeRef = useRef(handleStatusChange);
+  handleStatusChangeRef.current = handleStatusChange;
+  const onRowStatusChange = useCallback(
+    (task: WorkspaceTask, nextStatus: TaskStatus) =>
+      void handleStatusChangeRef.current(task, nextStatus),
+    [],
+  );
+  const requestDeleteTask = useCallback(
+    (task: WorkspaceTask) => setDeleteTarget(task),
+    [],
+  );
+  const openEditDialogRef = useRef(openEditDialog);
+  openEditDialogRef.current = openEditDialog;
+  const openEditFromRow = useCallback(
+    (task: WorkspaceTask) => openEditDialogRef.current(task),
+    [],
+  );
+  const statusOptions = useMemo<TaskStatusOption[]>(
+    () =>
+      BOARD_COLUMNS.map((col) => ({
+        value: col,
+        label: t(`workspace.tasks.status.${col}`),
+      })),
+    [t],
+  );
+
   const handleConfirmDeleteTask = async () => {
     if (!deleteTarget) return;
     const target = deleteTarget;
@@ -400,8 +702,10 @@ export function TasksPageDefault() {
     }
   };
 
+  // 输入框立即响应，300+ 行的过滤/重渲染用低优先级延后。
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const filteredTasks = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     const assigneeQ = assigneeFilter.trim().toLowerCase();
     return tasks.filter((task) => {
       if (
@@ -431,7 +735,14 @@ export function TasksPageDefault() {
       }
       return true;
     });
-  }, [tasks, viewMode, statusFilter, scopeFilter, assigneeFilter, searchQuery]);
+  }, [
+    tasks,
+    viewMode,
+    statusFilter,
+    scopeFilter,
+    assigneeFilter,
+    deferredSearchQuery,
+  ]);
 
   const tasksByStatus = useMemo(() => {
     const map: Record<TaskStatus, WorkspaceTask[]> = {
@@ -445,6 +756,8 @@ export function TasksPageDefault() {
     }
     return map;
   }, [filteredTasks]);
+
+  const skipOffscreen = filteredTasks.length > LONG_LIST_THRESHOLD;
 
   const hasActiveFilters = Boolean(
     searchQuery.trim() ||
@@ -700,148 +1013,18 @@ export function TasksPageDefault() {
                 data-testid="tasks-list-view"
                 className={cn(vellumCard, "flex flex-col overflow-hidden px-1")}
               >
-                {filteredTasks.map((task) => {
-                  const dueLabel = formatDueDate(task.due_at);
-                  const isDone = task.status === "done";
-                  const overdue = isOverdue(dueLabel, task.status);
-                  return (
-                    <div
-                      key={task.id}
-                      data-testid={`task-row-${task.id}`}
-                      className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--um-border)] px-3 py-3 transition-colors last:border-b-0 hover:bg-[var(--um-row-hover)]"
-                    >
-                      <div className="flex min-w-0 flex-1 items-start gap-3">
-                        <button
-                          type="button"
-                          role="checkbox"
-                          aria-checked={isDone}
-                          data-testid={`task-toggle-${task.id}`}
-                          aria-label={t("workspace.tasks.action.toggle_done")}
-                          onClick={() =>
-                            void handleStatusChange(
-                              task,
-                              isDone ? "todo" : "done",
-                            )
-                          }
-                          className={cn(
-                            TASK_CB,
-                            "mt-0.5",
-                            isDone && TASK_CB_DONE,
-                          )}
-                        >
-                          {isDone && (
-                            <Check className="h-3 w-3" strokeWidth={3} />
-                          )}
-                        </button>
-
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <button
-                              type="button"
-                              data-testid={`task-title-${task.id}`}
-                              onClick={() => openEditDialog(task)}
-                              className={cn(
-                                "rounded-sm text-left text-[13.5px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] hover:underline underline-offset-4",
-                                isDone
-                                  ? "text-[var(--um-ink-muted)] line-through"
-                                  : "text-[var(--um-ink)]",
-                              )}
-                            >
-                              {task.title}
-                            </button>
-
-                            <PriorityTag priority={task.priority} />
-
-                            <span className={vellumTag}>
-                              {t(`workspace.tasks.scope.${task.scope_type}`)}
-                            </span>
-
-                            <SourceTag task={task} />
-                          </div>
-
-                          {task.description && (
-                            <p className="line-clamp-1 text-xs text-[var(--um-ink-muted)]">
-                              {task.description}
-                            </p>
-                          )}
-
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--um-ink-muted)]">
-                            {task.assignee_email && (
-                              <span className="inline-flex items-center gap-1">
-                                <User className="h-3 w-3" />
-                                {task.assignee_email}
-                              </span>
-                            )}
-                            {dueLabel && (
-                              <span
-                                className={cn(
-                                  "inline-flex items-center gap-1 tabular-nums",
-                                  overdue && vellumTagTerracotta,
-                                )}
-                              >
-                                <Calendar className="h-3 w-3" />
-                                {dueLabel}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-1.5 max-md:w-full max-md:pl-7">
-                        <WorkspaceUIActions
-                          point="tasks.item.actions"
-                          context={{ task_id: task.id }}
-                        />
-                        <Select
-                          value={task.status}
-                          onValueChange={(v) =>
-                            void handleStatusChange(task, v as TaskStatus)
-                          }
-                        >
-                          <SelectTrigger
-                            data-testid={`task-row-status-${task.id}`}
-                            className={cn(QUIET_SELECT, "h-8 w-[118px]")}
-                          >
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent className={SELECT_CONTENT}>
-                            {BOARD_COLUMNS.map((col) => (
-                              <SelectItem key={col} value={col}>
-                                {t(`workspace.tasks.status.${col}`)}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="ghost"
-                          data-testid={`task-edit-${task.id}`}
-                          aria-label={t("action.edit")}
-                          onClick={() => openEditDialog(task)}
-                          className={ICON_BTN}
-                        >
-                          <Edit3 className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="ghost"
-                          data-testid={`task-delete-${task.id}`}
-                          aria-label={t("action.delete")}
-                          onClick={() => setDeleteTarget(task)}
-                          className={cn(
-                            ICON_BTN,
-                            "hover:text-[var(--um-danger-strong)]",
-                          )}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    </div>
-                  );
-                })}
+                {filteredTasks.map((task) => (
+                  <TaskListRow
+                    key={task.id}
+                    task={task}
+                    t={t}
+                    statusOptions={statusOptions}
+                    onOpen={openEditFromRow}
+                    onDelete={requestDeleteTask}
+                    onStatusChange={onRowStatusChange}
+                    skipOffscreen={skipOffscreen}
+                  />
+                ))}
               </div>
             </div>
           ) : (
@@ -874,129 +1057,18 @@ export function TasksPageDefault() {
                           {t("workspace.tasks.board.empty_column")}
                         </div>
                       ) : (
-                        colTasks.map((task) => {
-                          const dueLabel = formatDueDate(task.due_at);
-                          const isDone = task.status === "done";
-                          const overdue = isOverdue(dueLabel, task.status);
-                          return (
-                            <div
-                              key={task.id}
-                              data-testid={`task-card-${task.id}`}
-                              className="space-y-2 rounded-lg border border-[var(--um-border)] bg-[var(--um-surface)] p-3"
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <button
-                                  type="button"
-                                  data-testid={`task-card-title-${task.id}`}
-                                  onClick={() => openEditDialog(task)}
-                                  className={cn(
-                                    "rounded-sm text-left text-[13.5px] font-medium leading-snug underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
-                                    isDone
-                                      ? "text-[var(--um-ink-muted)] line-through"
-                                      : "text-[var(--um-ink)]",
-                                  )}
-                                >
-                                  {task.title}
-                                </button>
-                                <div className="flex shrink-0 items-center gap-0.5">
-                                  <WorkspaceUIActions
-                                    point="tasks.item.actions"
-                                    context={{ task_id: task.id }}
-                                  />
-                                  <Button
-                                    type="button"
-                                    size="icon"
-                                    variant="ghost"
-                                    data-testid={`task-card-edit-${task.id}`}
-                                    aria-label={t("action.edit")}
-                                    onClick={() => openEditDialog(task)}
-                                    className={cn(ICON_BTN, "h-6 w-6")}
-                                  >
-                                    <Edit3 className="h-3 w-3" />
-                                  </Button>
-                                  <Button
-                                    type="button"
-                                    size="icon"
-                                    variant="ghost"
-                                    data-testid={`task-card-delete-${task.id}`}
-                                    aria-label={t("action.delete")}
-                                    onClick={() => setDeleteTarget(task)}
-                                    className={cn(
-                                      ICON_BTN,
-                                      "h-6 w-6 hover:text-[var(--um-danger-strong)]",
-                                    )}
-                                  >
-                                    <Trash2 className="h-3 w-3" />
-                                  </Button>
-                                </div>
-                              </div>
-
-                              {task.description && (
-                                <p className="line-clamp-2 text-xs text-[var(--um-ink-muted)]">
-                                  {task.description}
-                                </p>
-                              )}
-
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <PriorityTag priority={task.priority} />
-                                <span className={vellumTag}>
-                                  {t(
-                                    `workspace.tasks.scope.${task.scope_type}`,
-                                  )}
-                                </span>
-                                <SourceTag task={task} compact />
-                              </div>
-
-                              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--um-border)] pt-2 text-[11px] text-[var(--um-ink-muted)]">
-                                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                  {task.assignee_email && (
-                                    <span className="inline-flex max-w-[140px] items-center gap-1 truncate">
-                                      <User className="h-3 w-3 shrink-0" />
-                                      {task.assignee_email}
-                                    </span>
-                                  )}
-                                  {dueLabel && (
-                                    <span
-                                      className={cn(
-                                        "inline-flex items-center gap-1 tabular-nums",
-                                        overdue && vellumTagTerracotta,
-                                      )}
-                                    >
-                                      <Calendar className="h-3 w-3 shrink-0" />
-                                      {dueLabel}
-                                    </span>
-                                  )}
-                                </div>
-
-                                <Select
-                                  value={task.status}
-                                  onValueChange={(v) =>
-                                    void handleStatusChange(
-                                      task,
-                                      v as TaskStatus,
-                                    )
-                                  }
-                                >
-                                  <SelectTrigger
-                                    className={cn(
-                                      QUIET_SELECT,
-                                      "h-6 w-[105px] px-2 text-[11px]",
-                                    )}
-                                  >
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent className={SELECT_CONTENT}>
-                                    {BOARD_COLUMNS.map((col) => (
-                                      <SelectItem key={col} value={col}>
-                                        {t(`workspace.tasks.status.${col}`)}
-                                      </SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                            </div>
-                          );
-                        })
+                        colTasks.map((task) => (
+                          <TaskBoardCard
+                            key={task.id}
+                            task={task}
+                            t={t}
+                            statusOptions={statusOptions}
+                            onOpen={openEditFromRow}
+                            onDelete={requestDeleteTask}
+                            onStatusChange={onRowStatusChange}
+                            skipOffscreen={skipOffscreen}
+                          />
+                        ))
                       )}
                     </div>
                   </section>

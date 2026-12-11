@@ -1,6 +1,14 @@
 import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
 import { useBuiltinAccess } from "../builtin-access";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { NotesAppDataProvider } from "@urmail/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
@@ -106,8 +114,59 @@ const DIALOG_TITLE =
   "text-[17px] font-semibold leading-snug tracking-[-0.015em] text-[var(--um-ink)]";
 const DIALOG_DESC = "text-[13px] text-[var(--um-ink-muted)]";
 
+const PREVIEW_DEFER_MIN_CHARS = 8000;
+/** 笔记数超过该值才对屏外条目启用 content-visibility。 */
+const NOTE_LIST_SKIP_OFFSCREEN_MIN = 60;
+
 type EditorMode = "split" | "edit" | "preview";
 type SidePanel = "none" | "revisions" | "comments";
+
+interface NoteListItemProps {
+  note: WorkspaceNote;
+  active: boolean;
+  untitledLabel: string;
+  onSelect: (note: WorkspaceNote) => void;
+  /** 长列表时屏外条目跳过样式 / 布局 / 绘制（小列表保持像素级不变）。 */
+  skipOffscreen: boolean;
+}
+
+/** 笔记列表项：memo 化，编辑正文 / 标题时不会重渲染几百个条目。 */
+const NoteListItem = memo(function NoteListItem({
+  note,
+  active,
+  untitledLabel,
+  onSelect,
+  skipOffscreen,
+}: NoteListItemProps) {
+  return (
+    <button
+      type="button"
+      data-testid={`note-item-${note.id}`}
+      aria-current={active ? "true" : undefined}
+      onClick={() => onSelect(note)}
+      className={cn(
+        "flex w-full flex-col gap-0.5 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
+        active
+          ? "border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]"
+          : "border-transparent hover:bg-[var(--um-row-hover)]",
+        skipOffscreen &&
+          "[contain-intrinsic-size:auto_62px] [content-visibility:auto]",
+      )}
+    >
+      <span
+        className={cn(
+          "truncate text-[13.5px] text-[var(--um-ink)]",
+          active ? "font-semibold" : "font-medium",
+        )}
+      >
+        {note.title || untitledLabel}
+      </span>
+      <span className="truncate text-[11.5px] tabular-nums text-[var(--um-ink-muted)]">
+        {formatH23Date(note.updated_at)}
+      </span>
+    </button>
+  );
+});
 
 function NotesPageDefault() {
   const builtinAccess = useBuiltinAccess();
@@ -174,6 +233,15 @@ function NotesPageDefault() {
   // Draft state for selected note
   const [draftTitle, setDraftTitle] = useState("");
   const [draftContent, setDraftContent] = useState("");
+  // 预览解析可能很重（长笔记）：用低优先级值，保证打字时输入框先响应。
+  const deferredDraftContent = useDeferredValue(draftContent);
+  const deferredNoteId = useDeferredValue(selectedNoteId);
+  // 仅在同一篇长笔记里连续输入时才延后预览；切换笔记 / 短笔记始终同步。
+  const previewContent =
+    draftContent.length > PREVIEW_DEFER_MIN_CHARS &&
+    deferredNoteId === selectedNoteId
+      ? deferredDraftContent
+      : draftContent;
   const [draftTaskIds, setDraftTaskIds] = useState<number[]>([]);
   const [draftMessageRefs, setDraftMessageRefs] = useState<LinkedMessageRef[]>(
     [],
@@ -356,6 +424,14 @@ function NotesPageDefault() {
     }
     applySelectNote(note);
   };
+
+  const handleSelectNoteRef = useRef(handleSelectNote);
+  handleSelectNoteRef.current = handleSelectNote;
+  const onSelectNoteFromList = useCallback(
+    (note: WorkspaceNote) => handleSelectNoteRef.current(note),
+    [],
+  );
+  const untitledLabel = t("workspace.notes.untitled");
 
   const handleSelectSpace = (spaceId: number) => {
     if (spaceId === selectedSpaceId) return;
@@ -858,36 +934,16 @@ function NotesPageDefault() {
             {t("workspace.notes.empty_notes")}
           </p>
         ) : (
-          notes.map((note) => {
-            const active = note.id === selectedNoteId;
-            return (
-              <button
-                key={note.id}
-                type="button"
-                data-testid={`note-item-${note.id}`}
-                aria-current={active ? "true" : undefined}
-                onClick={() => handleSelectNote(note)}
-                className={cn(
-                  "flex w-full flex-col gap-0.5 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]",
-                  active
-                    ? "border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]"
-                    : "border-transparent hover:bg-[var(--um-row-hover)]",
-                )}
-              >
-                <span
-                  className={cn(
-                    "truncate text-[13.5px] text-[var(--um-ink)]",
-                    active ? "font-semibold" : "font-medium",
-                  )}
-                >
-                  {note.title || t("workspace.notes.untitled")}
-                </span>
-                <span className="truncate text-[11.5px] tabular-nums text-[var(--um-ink-muted)]">
-                  {formatH23Date(note.updated_at)}
-                </span>
-              </button>
-            );
-          })
+          notes.map((note) => (
+            <NoteListItem
+              key={note.id}
+              note={note}
+              active={note.id === selectedNoteId}
+              untitledLabel={untitledLabel}
+              onSelect={onSelectNoteFromList}
+              skipOffscreen={notes.length > NOTE_LIST_SKIP_OFFSCREEN_MIN}
+            />
+          ))
         )}
       </div>
     </>
@@ -1443,7 +1499,7 @@ function NotesPageDefault() {
                       >
                         <div className={columnCls}>
                           <MarkdownPreview
-                            content={draftContent}
+                            content={previewContent}
                             emptyText={t("workspace.notes.preview_empty")}
                           />
                         </div>

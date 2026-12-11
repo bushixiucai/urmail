@@ -677,7 +677,7 @@ function WorkspaceHomePageDefault() {
                     aria-hidden="true"
                   >
                     <div
-                      className="h-full rounded-full bg-[var(--um-ink-secondary)] transition-all"
+                      className="h-full rounded-full bg-[var(--um-ink-secondary)] transition-[width]"
                       style={{
                         width: `${Math.max(usedPercent, quota.used_bytes > 0 ? 3 : 0)}%`,
                       }}
@@ -1209,7 +1209,7 @@ function WorkspaceHomePageDefault() {
                   </div>
                   <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--um-surface-subtle)]">
                     <div
-                      className="h-full rounded-full bg-[var(--um-ink-secondary)] transition-all"
+                      className="h-full rounded-full bg-[var(--um-ink-secondary)] transition-[width]"
                       style={{
                         width: `${Math.min(
                           100,

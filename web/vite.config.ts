@@ -76,6 +76,14 @@ export default defineConfig({
           if (pkg === "i18next" || pkg === "react-i18next") {
             return "vendor-i18n";
           }
+          // lucide ships one module per icon; left to Rollup they became ~100
+          // sub-1KB chunks fetched as a waterfall on every first page visit
+          // (cold /workspace: 89 tiny requests, LCP ~2.7s @4x CPU/60ms RTT).
+          // One shared ~77KB (14KB gzip) chunk is already needed by the entry
+          // (App.tsx imports lucide) and by every surface.
+          if (pkg === "lucide-react") {
+            return "vendor-icons";
+          }
           return undefined;
         },
       },

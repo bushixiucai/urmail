@@ -5,7 +5,6 @@ import {
   sendSourceMail,
   sourceAccountKey,
 } from "./mail-sources";
-import { MailSourceView } from "./components/mail-source-view";
 import {
   lazy,
   Suspense,
@@ -47,7 +46,6 @@ import {
 import { WebmailMessageList } from "./components/webmail-message-list";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import { WebmailReadingPane } from "./components/webmail-reading-pane";
-import { WebmailShortcutHelp } from "./components/webmail-shortcut-help";
 import { WebmailMoveNotice } from "./components/webmail-move-notice";
 import { useMailboxShortcuts } from "./hooks/use-mailbox-shortcuts";
 import { useThreadMembers } from "./hooks/use-thread-members";
@@ -80,15 +78,12 @@ import type { SettingsTab } from "./components/settings/webmail-settings-drawer"
 import { REMOTE_IMAGES_PREFERENCE_CHANGED_EVENT } from "./components/settings/remote-images-section";
 import type { AdvancedSearchParams } from "./components/search/webmail-advanced-search-popover";
 import { WebmailSearchFilterChips } from "./components/search/webmail-search-filter-chips";
-import { WebmailCalendarWorkspace } from "./components/calendar/webmail-calendar-workspace";
 import { WebmailErrorBoundary } from "./components/webmail-error-boundary";
 import {
   WebmailAppRail,
   type AppSuiteModule,
 } from "./components/webmail-app-rail";
-import { WebmailReauthModal } from "./components/webmail-reauth-modal";
 import type { InlineReplyDraftTransfer } from "./components/webmail-inline-reply";
-import { WebmailCommandPalette } from "./components/search/webmail-command-palette";
 import {
   HIGH_CONTRAST_SUPPLEMENT_ID,
   useWebmailPreferences,
@@ -156,6 +151,11 @@ import type {
   ThemeUserChoice,
 } from "./theme-tokens";
 import "./theme-default.css";
+import {
+  fetchMailListPage,
+  mailListQueryKey,
+  nextMailListPageParam,
+} from "./prefetch";
 const WebmailComposeDock = lazy(() =>
   import("./components/webmail-compose-dock").then((m) => ({
     default: m.WebmailComposeDock,
@@ -164,6 +164,35 @@ const WebmailComposeDock = lazy(() =>
 const WebmailSettingsDrawer = lazy(() =>
   import("./components/settings/webmail-settings-drawer").then((m) => ({
     default: m.WebmailSettingsDrawer,
+  })),
+);
+// Only the standalone /webmail/calendar module renders this inside the
+// workbench (the workspace route uses calendar-entry), so keep the ~5k-line
+// calendar tree out of the mail chunk's eager evaluation.
+const WebmailCalendarWorkspace = lazy(() =>
+  import("./components/calendar/webmail-calendar-workspace").then((m) => ({
+    default: m.WebmailCalendarWorkspace,
+  })),
+);
+// Rarely-needed surfaces: loaded on first use instead of with the mail chunk.
+const MailSourceView = lazy(() =>
+  import("./components/mail-source-view").then((m) => ({
+    default: m.MailSourceView,
+  })),
+);
+const WebmailCommandPalette = lazy(() =>
+  import("./components/search/webmail-command-palette").then((m) => ({
+    default: m.WebmailCommandPalette,
+  })),
+);
+const WebmailShortcutHelp = lazy(() =>
+  import("./components/webmail-shortcut-help").then((m) => ({
+    default: m.WebmailShortcutHelp,
+  })),
+);
+const WebmailReauthModal = lazy(() =>
+  import("./components/webmail-reauth-modal").then((m) => ({
+    default: m.WebmailReauthModal,
   })),
 );
 const WebmailContactsWorkspace = lazy(() =>
@@ -438,6 +467,12 @@ function WebmailNextWorkbenchDefault({
     useState<typeof expiredSession>(null);
   const isReauthOpen = !!expiredSession && expiredSession !== dismissedSession;
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  // The palette / shortcut help are lazy chunks mounted on first open and then
+  // kept mounted (their local state, e.g. the palette query, survives a close).
+  const [paletteSeen, setPaletteSeen] = useState(false);
+  if (isCommandPaletteOpen && !paletteSeen) setPaletteSeen(true);
+  const [helpSeen, setHelpSeen] = useState(initialOpenGuides);
+  if (isHelpOpen && !helpSeen) setHelpSeen(true);
   const [inlineReply, setInlineReply] =
     useState<InlineReplyDraftTransfer | null>(null);
   const [minimizedDrafts, setMinimizedDrafts] = useState<
@@ -987,16 +1022,15 @@ function WebmailNextWorkbenchDefault({
       !Object.values(debouncedParams).some(Boolean)),
   );
   const messageListKey = useMemo(
-    () => [
-      "webmail",
-      "messages",
-      isCrossFolder ? "cross-folder" : activeFolder,
-      sortKey,
-      sortOrder,
-      activeQuery,
-      isCrossFolder,
-      mailboxScope,
-    ],
+    () =>
+      mailListQueryKey({
+        folder: activeFolder,
+        sortKey,
+        sortOrder,
+        query: activeQuery,
+        isCrossFolder,
+        mailboxScope,
+      }),
     [
       isCrossFolder,
       activeFolder,
@@ -1067,20 +1101,13 @@ function WebmailNextWorkbenchDefault({
           cursor_reset: false,
         };
       }
-      const baseQuery = {
-        limit: 50,
-        cursor:
-          typeof pageParam === "number" && pageParam > 0
-            ? pageParam
-            : undefined,
-        ...(typeof pageParam === "string" && { pageToken: pageParam }),
-        conversations: true,
-        sort: sortKey,
-        order: sortOrder,
-        q: activeQuery,
-        thread: true,
-      };
-      return listMessages(activeFolder, baseQuery, signal);
+      return fetchMailListPage(activeFolder, {
+        pageParam,
+        sortKey,
+        sortOrder,
+        query: activeQuery,
+        signal,
+      });
     },
     refetchInterval: (query) =>
       !folderAccessLost(query.state.error) &&
@@ -1089,10 +1116,7 @@ function WebmailNextWorkbenchDefault({
       (query.state.data?.pages.length ?? 0) <= 1
         ? 30_000
         : false,
-    getNextPageParam: (last, _pages, _param, params) => {
-      const next = last.next_page_token || last.next_cursor;
-      return next && !params.includes(next) ? next : undefined;
-    },
+    getNextPageParam: nextMailListPageParam,
   });
 
   const folderUnavailable = !isCrossFolder && folderAccessLost(listError);
@@ -3651,10 +3675,12 @@ function WebmailNextWorkbenchDefault({
             />
           )}
           {activeModule === "calendar" ? (
-            <WebmailCalendarWorkspace
-              onBackToMail={() => setActiveModule("mail")}
-              hideBackToMail={embeddedInWorkspace}
-            />
+            <Suspense fallback={null}>
+              <WebmailCalendarWorkspace
+                onBackToMail={() => setActiveModule("mail")}
+                hideBackToMail={embeddedInWorkspace}
+              />
+            </Suspense>
           ) : activeModule === "contacts" ? (
             <Suspense fallback={null}>
               <WebmailContactsWorkspace
@@ -3784,32 +3810,34 @@ function WebmailNextWorkbenchDefault({
               </div>
 
               {sourceView ? (
-                <MailSourceView
-                  key={activeFolder + mailboxScope}
-                  accounts={sourceAccounts}
-                  activeFolder={activeFolder}
-                  mailbox={mailboxScope}
-                  q={activeQuery}
-                  density={effectiveDensity}
-                  layout={desktopLayout}
-                  listWidth={listWidth}
-                  onOpenFolders={() => setMobileFoldersOpen(true)}
-                  onRefreshingChange={setIsSourceRefreshing}
-                  onComposeExternal={(req) =>
-                    openCompose(
-                      req.to ?? [],
-                      req.subject ?? "",
-                      req.cc ?? [],
-                      req.html ?? "",
-                      req.text ?? "",
-                      req.inReplyTo,
-                      [],
-                      undefined,
-                      undefined,
-                      sourceAccountKey(req.account),
-                    )
-                  }
-                />
+                <Suspense fallback={null}>
+                  <MailSourceView
+                    key={activeFolder + mailboxScope}
+                    accounts={sourceAccounts}
+                    activeFolder={activeFolder}
+                    mailbox={mailboxScope}
+                    q={activeQuery}
+                    density={effectiveDensity}
+                    layout={desktopLayout}
+                    listWidth={listWidth}
+                    onOpenFolders={() => setMobileFoldersOpen(true)}
+                    onRefreshingChange={setIsSourceRefreshing}
+                    onComposeExternal={(req) =>
+                      openCompose(
+                        req.to ?? [],
+                        req.subject ?? "",
+                        req.cc ?? [],
+                        req.html ?? "",
+                        req.text ?? "",
+                        req.inReplyTo,
+                        [],
+                        undefined,
+                        undefined,
+                        sourceAccountKey(req.account),
+                      )
+                    }
+                  />
+                </Suspense>
               ) : (
                 <>
                   {/* Pane 2: Message List (resizable in split mode; full width in list mode or mobile) */}
@@ -4637,42 +4665,52 @@ function WebmailNextWorkbenchDefault({
             />
           </Suspense>
         )}
-        <WebmailCommandPalette
-          open={isCommandPaletteOpen}
-          onClose={() => setIsCommandPaletteOpen(false)}
-          labels={labels}
-          isDark={themeMode === "dark"}
-          onApplySearch={(q) => {
-            setSearchDraft(q);
-            setSearchText(q);
-            setDebouncedText(q);
-            setSearchPhase("pending");
-          }}
-          onCompose={openDefaultCompose}
-          onNavigateFolder={(f) => {
-            exitSearch();
-            setActiveFolder(f);
-            clearReading();
-          }}
-          onToggleTheme={() =>
-            setThemeMode(themeMode === "dark" ? "light" : "dark")
-          }
-          onOpenSettings={() => openSettingsTab("account")}
-          onOpenCitationMessage={(fEnc, uid) => {
-            openMessage(uid, fEnc, false, false, true);
-          }}
-        />
-        {isReauthOpen && (
-          <WebmailReauthModal
-            open={isReauthOpen}
-            address={expiredSession.address}
-            onDismiss={() => setDismissedSession(expiredSession)}
-          />
+        {paletteSeen && (
+          <Suspense fallback={null}>
+            <WebmailCommandPalette
+              open={isCommandPaletteOpen}
+              onClose={() => setIsCommandPaletteOpen(false)}
+              labels={labels}
+              isDark={themeMode === "dark"}
+              onApplySearch={(q) => {
+                setSearchDraft(q);
+                setSearchText(q);
+                setDebouncedText(q);
+                setSearchPhase("pending");
+              }}
+              onCompose={openDefaultCompose}
+              onNavigateFolder={(f) => {
+                exitSearch();
+                setActiveFolder(f);
+                clearReading();
+              }}
+              onToggleTheme={() =>
+                setThemeMode(themeMode === "dark" ? "light" : "dark")
+              }
+              onOpenSettings={() => openSettingsTab("account")}
+              onOpenCitationMessage={(fEnc, uid) => {
+                openMessage(uid, fEnc, false, false, true);
+              }}
+            />
+          </Suspense>
         )}
-        <WebmailShortcutHelp
-          isOpen={isHelpOpen}
-          onClose={() => setIsHelpOpen(false)}
-        />
+        {isReauthOpen && (
+          <Suspense fallback={null}>
+            <WebmailReauthModal
+              open={isReauthOpen}
+              address={expiredSession.address}
+              onDismiss={() => setDismissedSession(expiredSession)}
+            />
+          </Suspense>
+        )}
+        {helpSeen && (
+          <Suspense fallback={null}>
+            <WebmailShortcutHelp
+              isOpen={isHelpOpen}
+              onClose={() => setIsHelpOpen(false)}
+            />
+          </Suspense>
+        )}
         <WebmailMoveNotice
           message={moveNotice}
           token={moveNoticeToken}

@@ -1512,7 +1512,8 @@ describe("same-uid cross-box interactions (#122 release gate)", () => {
     renderWorkbench();
     await screen.findByTestId("mail-row-148");
     fireEvent.click(screen.getByTestId("btn-open-advanced-search"));
-    fireEvent.change(screen.getByTestId("search-select-folder"), {
+    // The popover is a lazy chunk: wait for it instead of reading it sync.
+    fireEvent.change(await screen.findByTestId("search-select-folder"), {
       target: { value: "INBOX" },
     });
     fireEvent.change(screen.getByTestId("search-input-subject"), {

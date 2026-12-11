@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   CheckSquare,
@@ -73,6 +73,110 @@ interface ContactsListPaneProps {
   busy: boolean;
 }
 
+interface ContactRowProps {
+  contact: PeopleContact;
+  isActive: boolean;
+  isChecked: boolean;
+  unnamedLabel: string;
+  selectLabel: string;
+  onSelect: (contact: PeopleContact) => void;
+  onToggleChecked: (id: number) => void;
+  /** 长列表时屏外行跳过样式 / 布局 / 绘制（小列表保持像素级不变）。 */
+  skipOffscreen: boolean;
+}
+
+/** 个人联系人列表的窗口化渲染：先渲染前 N 行，滚近底部再追加（上千联系人时避免一次性挂载）。 */
+const LIST_WINDOW_INITIAL = 120;
+const LIST_WINDOW_STEP = 120;
+/** 联系人数超过该值才对屏外行启用 content-visibility。 */
+const LIST_SKIP_OFFSCREEN_MIN = 60;
+/** 未渲染部分的占位行高估计（与 ContactRow 的 contain-intrinsic-size 一致）。 */
+const LIST_ROW_ESTIMATE = 56;
+
+const ContactRow = memo(function ContactRow({
+  contact,
+  isActive,
+  isChecked,
+  unnamedLabel,
+  selectLabel,
+  onSelect,
+  onToggleChecked,
+  skipOffscreen,
+}: ContactRowProps) {
+  const title = getContactTitle(contact, unnamedLabel);
+  const primaryEmail = contact.emails?.[0]?.address || "";
+  const orgSubtitle = [contact.organization, contact.job_title]
+    .filter(Boolean)
+    .join(" · ");
+  const subtitle = primaryEmail || orgSubtitle;
+
+  return (
+    <div
+      data-testid={`contact-row-${contact.id}`}
+      data-active={isActive ? "true" : undefined}
+      className={`mx-2 my-0.5 px-3 py-2 flex items-center gap-2.5 rounded-xl transition-colors cursor-pointer ${
+        skipOffscreen
+          ? "[contain-intrinsic-size:auto_52px] [content-visibility:auto]"
+          : ""
+      } ${
+        isActive
+          ? "bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]"
+          : "hover:bg-[var(--um-row-hover)]"
+      }`}
+      onClick={() => onSelect(contact)}
+    >
+      <Button
+        type="button"
+        size="icon"
+        variant="ghost"
+        data-testid={`contact-checkbox-${contact.id}`}
+        aria-label={selectLabel}
+        aria-pressed={isChecked}
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleChecked(contact.id);
+        }}
+        className="h-5 w-5 p-0.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] shrink-0"
+      >
+        {isChecked ? (
+          <CheckSquare className="w-4 h-4 text-[var(--um-ink)]" />
+        ) : (
+          <Square className="w-4 h-4" />
+        )}
+      </Button>
+
+      {contact.photo ? (
+        <img
+          src={contact.photo}
+          alt={title}
+          className="w-8 h-8 rounded-full object-cover border border-[var(--um-border)] shrink-0"
+        />
+      ) : (
+        <div
+          className={`w-8 h-8 rounded-full font-semibold text-xs flex items-center justify-center shrink-0 ${
+            isActive
+              ? "bg-[var(--um-ink)] text-[var(--um-ground)]"
+              : "bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]"
+          }`}
+        >
+          {avatarInitial(contact.display_name, primaryEmail)}
+        </div>
+      )}
+
+      <div className="min-w-0 flex-1">
+        <div className="text-[13px] font-semibold text-[var(--um-ink)] truncate">
+          {title}
+        </div>
+        {subtitle && (
+          <div className="text-xs text-[var(--um-ink-muted)] truncate">
+            {subtitle}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
+
 export function ContactsListPane({
   view,
   selectedGroupId,
@@ -140,84 +244,128 @@ export function ContactsListPane({
     return ALPHABET.filter((l) => (groupedByLetter[l]?.length ?? 0) > 0);
   }, [groupedByLetter]);
 
+  // 窗口化：视图 / 分组 / 排序 / 搜索词变化时回到初始窗口。
+  const windowKey = `${view}|${selectedGroupId ?? ""}|${sortBy}|${searchInput.trim()}`;
+  const [windowState, setWindowState] = useState({
+    key: windowKey,
+    limit: LIST_WINDOW_INITIAL,
+  });
+  const windowLimit =
+    windowState.key === windowKey ? windowState.limit : LIST_WINDOW_INITIAL;
+  const growWindow = useCallback(
+    (minLimit = 0) =>
+      setWindowState((prev) => {
+        const base = prev.key === windowKey ? prev.limit : LIST_WINDOW_INITIAL;
+        return {
+          key: windowKey,
+          limit: Math.max(base + LIST_WINDOW_STEP, minLimit),
+        };
+      }),
+    [windowKey],
+  );
+  const totalPersonalRows = sortedContacts.length;
+  const remainingRows = Math.max(0, totalPersonalRows - windowLimit);
+  const windowSentinelRef = useRef<HTMLDivElement | null>(null);
+  const hasWindowSentinel = remainingRows > 0;
+  useEffect(() => {
+    const node = windowSentinelRef.current;
+    if (!hasWindowSentinel || !node) return;
+    if (typeof IntersectionObserver === "undefined") {
+      growWindow(totalPersonalRows);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) growWindow();
+      },
+      { rootMargin: "800px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasWindowSentinel, windowLimit, growWindow, totalPersonalRows]);
+
+  // 字母分组模式下，每个字母段在「按字母顺序展平」后的起始偏移。
+  const letterOffsets = useMemo(() => {
+    const offsets: Record<string, number> = {};
+    let acc = 0;
+    for (const letter of orderedLetters) {
+      offsets[letter] = acc;
+      acc += groupedByLetter[letter].length;
+    }
+    return offsets;
+  }, [orderedLetters, groupedByLetter]);
+  const pendingLetterRef = useRef<string | null>(null);
+  const jumpToLetter = useCallback(
+    (letter: string) => {
+      const el = sectionRefs.current[letter];
+      if (el) {
+        if (typeof el.scrollIntoView === "function") {
+          el.scrollIntoView({ block: "start" });
+        }
+        return;
+      }
+      // 目标字母段尚未渲染：扩大窗口后在下一次渲染里滚动过去。
+      const offset = letterOffsets[letter];
+      if (offset === undefined) return;
+      pendingLetterRef.current = letter;
+      growWindow(offset + LIST_WINDOW_STEP);
+    },
+    [letterOffsets, growWindow],
+  );
+  useEffect(() => {
+    const letter = pendingLetterRef.current;
+    if (!letter) return;
+    const el = sectionRefs.current[letter];
+    if (!el) return;
+    pendingLetterRef.current = null;
+    if (typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ block: "start" });
+    }
+  });
+
   const allVisibleChecked =
     isPersonalList &&
     contacts.length > 0 &&
     contacts.every((c) => checkedIds.has(c.id));
 
-  const renderContactRow = (contact: PeopleContact) => {
-    const isActive = selectedContactId === contact.id;
-    const isChecked = checkedIds.has(contact.id);
-    const title = getContactTitle(contact, t("contacts.unnamed"));
-    const primaryEmail = contact.emails?.[0]?.address || "";
-    const orgSubtitle = [contact.organization, contact.job_title]
-      .filter(Boolean)
-      .join(" · ");
-    const subtitle = primaryEmail || orgSubtitle;
+  // 行组件 memo 化：回调转发到最新 props，引用保持稳定，
+  // 输入搜索 / 勾选时只重渲染真正变化的行。
+  const onSelectContactRef = useRef(onSelectContact);
+  onSelectContactRef.current = onSelectContact;
+  const onToggleCheckedRef = useRef(onToggleChecked);
+  onToggleCheckedRef.current = onToggleChecked;
+  const handleSelectContact = useCallback(
+    (contact: PeopleContact) => onSelectContactRef.current(contact),
+    [],
+  );
+  const handleToggleChecked = useCallback(
+    (id: number) => onToggleCheckedRef.current(id),
+    [],
+  );
+  const unnamedLabel = t("contacts.unnamed");
+  const selectContactLabel = t("webmail_next.contacts_select_contact");
 
-    return (
-      <div
-        key={contact.id}
-        data-testid={`contact-row-${contact.id}`}
-        data-active={isActive ? "true" : undefined}
-        className={`mx-2 my-0.5 px-3 py-2 flex items-center gap-2.5 rounded-xl transition-colors cursor-pointer ${
-          isActive
-            ? "bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]"
-            : "hover:bg-[var(--um-row-hover)]"
-        }`}
-        onClick={() => onSelectContact(contact)}
-      >
-        <Button
-          type="button"
-          size="icon"
-          variant="ghost"
-          data-testid={`contact-checkbox-${contact.id}`}
-          aria-label={t("webmail_next.contacts_select_contact")}
-          aria-pressed={isChecked}
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleChecked(contact.id);
-          }}
-          className="h-5 w-5 p-0.5 text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] shrink-0"
-        >
-          {isChecked ? (
-            <CheckSquare className="w-4 h-4 text-[var(--um-ink)]" />
-          ) : (
-            <Square className="w-4 h-4" />
-          )}
-        </Button>
+  const renderContactRow = (contact: PeopleContact) => (
+    <ContactRow
+      key={contact.id}
+      contact={contact}
+      isActive={selectedContactId === contact.id}
+      isChecked={checkedIds.has(contact.id)}
+      unnamedLabel={unnamedLabel}
+      selectLabel={selectContactLabel}
+      onSelect={handleSelectContact}
+      onToggleChecked={handleToggleChecked}
+      skipOffscreen={contacts.length > LIST_SKIP_OFFSCREEN_MIN}
+    />
+  );
 
-        {contact.photo ? (
-          <img
-            src={contact.photo}
-            alt={title}
-            className="w-8 h-8 rounded-full object-cover border border-[var(--um-border)] shrink-0"
-          />
-        ) : (
-          <div
-            className={`w-8 h-8 rounded-full font-semibold text-xs flex items-center justify-center shrink-0 ${
-              isActive
-                ? "bg-[var(--um-ink)] text-[var(--um-ground)]"
-                : "bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]"
-            }`}
-          >
-            {avatarInitial(contact.display_name, primaryEmail)}
-          </div>
-        )}
-
-        <div className="min-w-0 flex-1">
-          <div className="text-[13px] font-semibold text-[var(--um-ink)] truncate">
-            {title}
-          </div>
-          {subtitle && (
-            <div className="text-xs text-[var(--um-ink-muted)] truncate">
-              {subtitle}
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  };
+  const windowSentinel = hasWindowSentinel ? (
+    <div
+      ref={windowSentinelRef}
+      aria-hidden="true"
+      style={{ height: remainingRows * LIST_ROW_ESTIMATE }}
+    />
+  ) : null;
 
   return (
     <section
@@ -479,23 +627,41 @@ export function ContactsListPane({
               </div>
             ) : showAlphabetRail ? (
               <div>
-                {orderedLetters.map((letter) => (
-                  <div
-                    key={letter}
-                    ref={(el) => {
-                      sectionRefs.current[letter] = el;
-                    }}
-                    data-testid={`contact-letter-${letter}`}
-                  >
-                    <div className="sticky top-0 z-20 isolate px-4 py-1 text-[11px] font-medium leading-4 tracking-[0.04em] bg-[var(--um-ground)] text-[var(--um-ink-muted)] shadow-[0_1px_0_0_var(--um-ground)]">
-                      {letter}
+                {orderedLetters.map((letter) => {
+                  const bucket = groupedByLetter[letter];
+                  const visibleCount = Math.min(
+                    bucket.length,
+                    windowLimit - letterOffsets[letter],
+                  );
+                  if (visibleCount <= 0) return null;
+                  return (
+                    <div
+                      key={letter}
+                      ref={(el) => {
+                        sectionRefs.current[letter] = el;
+                      }}
+                      data-testid={`contact-letter-${letter}`}
+                    >
+                      <div className="sticky top-0 z-20 isolate px-4 py-1 text-[11px] font-medium leading-4 tracking-[0.04em] bg-[var(--um-ground)] text-[var(--um-ink-muted)] shadow-[0_1px_0_0_var(--um-ground)]">
+                        {letter}
+                      </div>
+                      {(visibleCount === bucket.length
+                        ? bucket
+                        : bucket.slice(0, visibleCount)
+                      ).map(renderContactRow)}
                     </div>
-                    {groupedByLetter[letter].map(renderContactRow)}
-                  </div>
-                ))}
+                  );
+                })}
+                {windowSentinel}
               </div>
             ) : (
-              <div>{sortedContacts.map(renderContactRow)}</div>
+              <div>
+                {(remainingRows > 0
+                  ? sortedContacts.slice(0, windowLimit)
+                  : sortedContacts
+                ).map(renderContactRow)}
+                {windowSentinel}
+              </div>
             )
           ) : view === "recent" ? (
             recentRecipients.length === 0 ? (
@@ -658,12 +824,7 @@ export function ContactsListPane({
                   size="icon"
                   variant="ghost"
                   disabled={!hasBucket}
-                  onClick={() => {
-                    const el = sectionRefs.current[letter];
-                    if (el && typeof el.scrollIntoView === "function") {
-                      el.scrollIntoView({ block: "start" });
-                    }
-                  }}
+                  onClick={() => jumpToLetter(letter)}
                   className={`w-4 h-4 p-0 text-[10px] font-medium rounded flex items-center justify-center ${
                     hasBucket
                       ? "text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] hover:bg-[var(--um-row-hover)]"

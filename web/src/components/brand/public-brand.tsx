@@ -29,18 +29,60 @@ export function safeBrandURL(
   return undefined;
 }
 
+// Branding is public, tiny and nearly static, but usePublicBrand() is mounted by
+// the shell *and* by several pages (home, mail header/workbench, ...), so every
+// route change used to re-issue GET /api/v1/branding and flash a brand-less
+// first render. Keep a short-lived module cache (stale-while-revalidate) and
+// share one in-flight request between concurrent mounts. Disabled under
+// vitest so each test controls its own mocked response.
+const BRAND_CACHE_TTL_MS = 30_000;
+const brandCacheEnabled = import.meta.env.MODE !== "test";
+const brandCache = new Map<string, { brand: PublicBrand; at: number }>();
+const brandInflight = new Map<string, Promise<PublicBrand>>();
+
+function loadPublicBrand(slug: string | null): Promise<PublicBrand> {
+  const key = slug ?? "";
+  const pending = brandInflight.get(key);
+  if (pending) return pending;
+  const p = request<{ brand: PublicBrand }>(
+    "/api/v1/branding" + (slug ? `?brand=${encodeURIComponent(slug)}` : ""),
+  )
+    .then((data) => {
+      brandCache.set(key, { brand: data.brand, at: Date.now() });
+      return data.brand;
+    })
+    .finally(() => {
+      brandInflight.delete(key);
+    });
+  brandInflight.set(key, p);
+  return p;
+}
+
+function currentBrandSlug(): string | null {
+  return new URLSearchParams(window.location.search).get("brand");
+}
+
 export function usePublicBrand() {
-  const [brand, setBrand] = useState<PublicBrand | null>(null);
+  const [brand, setBrand] = useState<PublicBrand | null>(() =>
+    brandCacheEnabled
+      ? (brandCache.get(currentBrandSlug() ?? "")?.brand ?? null)
+      : null,
+  );
   useEffect(() => {
-    const controller = new AbortController();
-    const slug = new URLSearchParams(window.location.search).get("brand");
-    request<{ brand: PublicBrand }>(
-      "/api/v1/branding" + (slug ? `?brand=${encodeURIComponent(slug)}` : ""),
-      { signal: controller.signal },
-    )
-      .then((data) => !controller.signal.aborted && setBrand(data.brand))
-      .catch(() => {});
-    return () => controller.abort();
+    const slug = currentBrandSlug();
+    const cached = brandCacheEnabled ? brandCache.get(slug ?? "") : undefined;
+    if (cached && Date.now() - cached.at < BRAND_CACHE_TTL_MS) return;
+    let active = true;
+    const run = brandCacheEnabled
+      ? loadPublicBrand(slug)
+      : request<{ brand: PublicBrand }>(
+          "/api/v1/branding" +
+            (slug ? `?brand=${encodeURIComponent(slug)}` : ""),
+        ).then((data) => data.brand);
+    run.then((next) => active && setBrand(next)).catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
   return brand;
 }

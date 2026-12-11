@@ -63,7 +63,7 @@ import {
   hasUserSettingsSchema,
   normalizeWorkspaceApps,
   type WorkspaceAppsResponse,
-} from "../apps/workspace-apps-page";
+} from "../apps/workspace-apps-model";
 import { PluginSchemaSettings } from "./plugin-schema-settings";
 import { DAVSourcesSection } from "./dav-sources-section";
 import { useWorkspaceTheme } from "../workspace-shell";

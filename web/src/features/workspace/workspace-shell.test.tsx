@@ -135,10 +135,16 @@ describe("WorkspaceShell", () => {
     );
 
     const footer = screen.getByTestId("workspace-sidebar-footer");
-    const settingsLink = footer.querySelector(
-      '[data-testid="workspace-nav-settings"]',
-    );
-    expect(settingsLink?.getAttribute("href")).toBe("/workspace/settings");
+    const settingsLink = screen.getByTestId("workspace-nav-settings");
+    expect(settingsLink.getAttribute("href")).toBe("/workspace/settings");
+    // Settings is a persistent nav entry directly below Apps, not in the footer.
+    expect(footer.contains(settingsLink)).toBe(false);
+    expect(
+      screen
+        .getByTestId("workspace-nav-apps")
+        .compareDocumentPosition(settingsLink) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(
       footer.querySelector('[data-testid="workspace-footer-quick-controls"]'),
     ).toBeTruthy();
@@ -1015,17 +1021,18 @@ describe("WorkspaceShell", () => {
     const accountBtn = screen.getByTestId("workspace-user-menu-btn");
 
     expect(footer.contains(consoleLink)).toBe(true);
-    expect(footer.contains(settingsLink)).toBe(true);
+    expect(footer.contains(settingsLink)).toBe(false);
     expect(footer.contains(quickControls)).toBe(true);
     expect(footer.contains(accountBtn)).toBe(true);
 
-    // Vertical order (Vellum mockup): Quick Theme/Locale -> Settings -> Console -> User Profile
+    // Settings sits right below Apps in the nav (above the footer); footer
+    // order stays Quick Theme/Locale -> Console -> User Profile.
     expect(
-      quickControls.compareDocumentPosition(settingsLink) &
+      settingsLink.compareDocumentPosition(quickControls) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      settingsLink.compareDocumentPosition(consoleLink) &
+      quickControls.compareDocumentPosition(consoleLink) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(

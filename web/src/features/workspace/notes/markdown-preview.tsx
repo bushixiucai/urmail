@@ -119,7 +119,10 @@ export interface MarkdownPreviewProps {
   emptyText?: string;
 }
 
-export function MarkdownPreview({ content, emptyText }: MarkdownPreviewProps) {
+export const MarkdownPreview = React.memo(function MarkdownPreview({
+  content,
+  emptyText,
+}: MarkdownPreviewProps) {
   if (!content.trim()) {
     return (
       <p className="text-[13px] italic text-[var(--um-ink-muted)]">
@@ -352,4 +355,4 @@ export function MarkdownPreview({ content, emptyText }: MarkdownPreviewProps) {
       {blocks}
     </div>
   );
-}
+});

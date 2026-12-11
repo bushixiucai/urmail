@@ -67,7 +67,13 @@ import {
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
+import { useWorkspaceDocumentMarker } from "./use-workspace-document-marker";
 import { prefetchConsoleShell } from "@/app/surface-prefetch";
+import {
+  scheduleWorkspaceIdlePrefetch,
+  workspacePrefetchHandlers,
+  workspaceRouteIdForPath,
+} from "@/app/workspace-route-prefetch";
 import { SidebarBrandHeader } from "@/components/sidebar-brand-header";
 import { useI18nLocale } from "@/app/providers";
 import { useOptionalThemeMode, type ThemeMode } from "@/app/theme-provider";
@@ -104,7 +110,7 @@ import {
   normalizeWorkspaceApps,
   type NormalizedWorkspaceAppItem,
   type WorkspaceAppsResponse,
-} from "@/features/workspace/apps/workspace-apps-page";
+} from "@/features/workspace/apps/workspace-apps-model";
 import { isSafePluginIconUrl } from "@/features/workspace/components/plugin-icon";
 import { WorkspaceCommandPalette } from "@/features/workspace/components/workspace-command-palette";
 import { listTasks } from "@/features/workspace/tasks/api";
@@ -125,7 +131,7 @@ import {
 } from "./components/vellum";
 import { WorkspaceRuntimeProvider } from "./workspace-runtime";
 import { useWorkspaceTheme } from "./workspace-theme-context";
-import { NotificationBell } from "./notifications-page";
+import { NotificationBell } from "./notification-bell";
 
 export {
   useWorkspaceTheme,
@@ -467,6 +473,7 @@ const THEME_OPTIONS: ReadonlyArray<{
 const noopPatchUserPreferences = () => {};
 
 function WorkspaceShellDefault() {
+  useWorkspaceDocumentMarker();
   const builtinAccess = useBuiltinAccess();
   const { t, i18n } = useTranslation();
   const { locale, setLocale } = useI18nLocale();
@@ -582,6 +589,15 @@ function WorkspaceShellDefault() {
       mainRef.current.scrollTop = 0;
     }
   }, [location.pathname, dismissToasts]);
+
+  // Warm the other workspace route chunks during idle time so the first click
+  // on mail/calendar/... does not pay the chunk download + parse waterfall.
+  useEffect(() => {
+    if (import.meta.env.MODE === "test") return;
+    return scheduleWorkspaceIdlePrefetch(
+      workspaceRouteIdForPath(window.location.pathname),
+    );
+  }, []);
 
   useEffect(() => {
     if (!mobileMenuAnchor) return;
@@ -1036,6 +1052,7 @@ function WorkspaceShellDefault() {
                     <NavLink
                       key={item.id}
                       to={item.to}
+                      {...workspacePrefetchHandlers(item.to)}
                       data-testid={`workspace-nav-${item.id}`}
                       aria-label={label}
                       className={() =>
@@ -1083,6 +1100,7 @@ function WorkspaceShellDefault() {
                     <TooltipTrigger asChild>
                       <NavLink
                         to={item.to}
+                        {...workspacePrefetchHandlers(item.to)}
                         data-testid={`workspace-nav-${item.id}`}
                         aria-label={label}
                         className={[
@@ -1123,6 +1141,60 @@ function WorkspaceShellDefault() {
                   </Tooltip>
                 );
               })}
+
+              {isExpanded ? (
+                <NavLink
+                  to="/workspace/settings"
+                  {...workspacePrefetchHandlers("/workspace/settings")}
+                  data-testid="workspace-nav-settings"
+                  aria-label={t("workspace.nav.settings")}
+                  className={() =>
+                    cn(
+                      vellumNavItem,
+                      "gap-[9px] py-[7px]",
+                      isSettingsActive && vellumNavItemActive,
+                    )
+                  }
+                >
+                  <span className="flex min-w-0 flex-1 items-center gap-[9px]">
+                    <Settings
+                      className="h-[15px] w-[15px] shrink-0"
+                      strokeWidth={1.9}
+                    />
+                    <span className="truncate">
+                      {t("workspace.nav.settings")}
+                    </span>
+                  </span>
+                </NavLink>
+              ) : (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Link
+                      to="/workspace/settings"
+                      {...workspacePrefetchHandlers("/workspace/settings")}
+                      data-testid="workspace-nav-settings"
+                      aria-label={t("workspace.nav.settings")}
+                      className={[
+                        "relative flex w-full flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] leading-tight transition-colors",
+                        isSettingsActive
+                          ? vellumNavItemActive
+                          : "font-medium text-[var(--um-ink-secondary)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]",
+                      ].join(" ")}
+                    >
+                      <Settings
+                        className="h-4 w-4 shrink-0"
+                        strokeWidth={1.9}
+                      />
+                      <span className="max-w-full truncate text-center">
+                        {t("workspace.nav.settings")}
+                      </span>
+                    </Link>
+                  </TooltipTrigger>
+                  <TooltipContent side="right">
+                    {t("workspace.nav.settings")}
+                  </TooltipContent>
+                </Tooltip>
+              )}
 
               {(pinnedApps.length > 0 ||
                 (isExpanded && visibleApps.length > 0)) && (
@@ -1281,6 +1353,7 @@ function WorkspaceShellDefault() {
                         key={app.plugin_id}
                         data-testid={`workspace-pinned-app-${app.plugin_id}`}
                         to={pinnedTo}
+                        {...workspacePrefetchHandlers("/workspace/apps")}
                         aria-label={appLabel}
                         className={cn(
                           "flex items-center rounded-lg text-[13px] transition-colors",
@@ -1434,55 +1507,6 @@ function WorkspaceShellDefault() {
                     </TooltipContent>
                   </Tooltip>
                 </div>
-              )}
-
-              {isExpanded ? (
-                <NavLink
-                  to="/workspace/settings"
-                  data-testid="workspace-nav-settings"
-                  aria-label={t("workspace.nav.settings")}
-                  className={() =>
-                    cn(
-                      vellumNavItem,
-                      "gap-[9px] py-[7px]",
-                      isSettingsActive && vellumNavItemActive,
-                    )
-                  }
-                >
-                  <span className="flex min-w-0 flex-1 items-center gap-[9px]">
-                    <Settings
-                      className="h-[15px] w-[15px] shrink-0"
-                      strokeWidth={1.9}
-                    />
-                    <span className="truncate">
-                      {t("workspace.nav.settings")}
-                    </span>
-                  </span>
-                </NavLink>
-              ) : (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Link
-                      to="/workspace/settings"
-                      data-testid="workspace-nav-settings"
-                      aria-label={t("workspace.nav.settings")}
-                      className={[
-                        "flex h-8 w-8 items-center justify-center rounded-lg transition-colors",
-                        isSettingsActive
-                          ? vellumNavItemActive
-                          : "text-[var(--um-ink-muted)] hover:bg-[var(--um-row-hover)] hover:text-[var(--um-ink)]",
-                      ].join(" ")}
-                    >
-                      <Settings
-                        className="h-4 w-4 shrink-0"
-                        strokeWidth={1.9}
-                      />
-                    </Link>
-                  </TooltipTrigger>
-                  <TooltipContent side="right">
-                    {t("workspace.nav.settings")}
-                  </TooltipContent>
-                </Tooltip>
               )}
 
               {isAdmin &&
@@ -1734,6 +1758,7 @@ function WorkspaceShellDefault() {
                 <NavLink
                   key={item.id}
                   to={item.to}
+                  {...workspacePrefetchHandlers(item.to)}
                   data-testid={`workspace-mobile-nav-${item.id}`}
                   aria-label={label}
                   className={() =>
@@ -1895,6 +1920,7 @@ function WorkspaceShellDefault() {
                         <Link
                           key={item.id}
                           to={item.to}
+                          {...workspacePrefetchHandlers(item.to)}
                           onClick={() => setMobileMenuAnchor(null)}
                           className="flex min-h-11 items-center gap-2.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
                         >
@@ -1912,6 +1938,7 @@ function WorkspaceShellDefault() {
                         .some((item) => item.id === "apps") && (
                         <Link
                           to="/workspace/apps"
+                          {...workspacePrefetchHandlers("/workspace/apps")}
                           onClick={() => setMobileMenuAnchor(null)}
                           className="flex min-h-11 items-center gap-2.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
                         >
@@ -1926,6 +1953,7 @@ function WorkspaceShellDefault() {
                       )}
                     <Link
                       to="/workspace/settings"
+                      {...workspacePrefetchHandlers("/workspace/settings")}
                       onClick={() => setMobileMenuAnchor(null)}
                       className="flex min-h-11 items-center gap-2.5 rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] px-3 py-2 text-xs font-medium text-[var(--um-ink)] hover:bg-[var(--um-row-hover)] transition-colors"
                     >

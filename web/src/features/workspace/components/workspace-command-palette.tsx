@@ -56,7 +56,7 @@ import {
   getLocalizedAppName,
   isSettingsOnlyWorkspaceApp,
   type NormalizedWorkspaceAppItem,
-} from "@/features/workspace/apps/workspace-apps-page";
+} from "@/features/workspace/apps/workspace-apps-model";
 import { PluginIcon } from "@/features/workspace/components/plugin-icon";
 import { cn } from "@/lib/utils";
 

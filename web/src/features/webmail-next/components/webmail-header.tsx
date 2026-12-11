@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { usePublicBrand } from "@/components/brand/public-brand";
 import {
@@ -24,10 +24,7 @@ import type { DesktopLayoutMode } from "../use-webmail-preferences";
 import type { ThemeMode } from "@/app/theme-provider";
 import { useIsMobileViewport } from "../hooks/use-is-mobile-viewport";
 import { useDismissable } from "../hooks/use-dismissable";
-import {
-  WebmailAdvancedSearchPopover,
-  type AdvancedSearchParams,
-} from "./search/webmail-advanced-search-popover";
+import type { AdvancedSearchParams } from "./search/webmail-advanced-search-popover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type {
@@ -35,6 +32,19 @@ import type {
   MailboxLabel,
 } from "@/features/webmail/mailbox-api";
 import { WebmailReminderBell } from "@/features/webmail/mailbox-reminders";
+
+// Opened on demand (filter button): keep it out of the mail chunk's first eval.
+const loadAdvancedSearchPopover = () =>
+  import("./search/webmail-advanced-search-popover");
+const WebmailAdvancedSearchPopover = lazy(() =>
+  loadAdvancedSearchPopover().then((m) => ({
+    default: m.WebmailAdvancedSearchPopover,
+  })),
+);
+/** Warm the chunk on intent so the first click opens without a gap. */
+const warmAdvancedSearchPopover = () => {
+  void loadAdvancedSearchPopover();
+};
 
 interface WebmailHeaderProps {
   onToggleRail: () => void;
@@ -202,6 +212,8 @@ export function WebmailHeader({
               data-testid="btn-open-advanced-search"
               type="button"
               onClick={onOpenAdvancedSearch}
+              onPointerEnter={warmAdvancedSearchPopover}
+              onFocus={warmAdvancedSearchPopover}
               className="absolute right-0.5 top-1/2 -translate-y-1/2 flex h-8 w-8 md:h-11 md:w-11 items-center justify-center text-[var(--um-ink-secondary)] hover:text-[var(--um-ink)] rounded"
               aria-label={t("webmail_next.advanced_filter")}
               title={t("webmail_next.advanced_filter")}
@@ -214,16 +226,18 @@ export function WebmailHeader({
           {isAdvancedSearchOpen &&
             onCloseAdvancedSearch &&
             onApplyAdvancedSearch && (
-              <WebmailAdvancedSearchPopover
-                isOpen={isAdvancedSearchOpen}
-                onClose={onCloseAdvancedSearch}
-                triggerRef={advSearchButtonRef}
-                folders={folders}
-                labels={labels}
-                initialParams={searchParams}
-                defaultFolder={defaultFilterFolder}
-                onApplySearch={onApplyAdvancedSearch}
-              />
+              <Suspense fallback={null}>
+                <WebmailAdvancedSearchPopover
+                  isOpen={isAdvancedSearchOpen}
+                  onClose={onCloseAdvancedSearch}
+                  triggerRef={advSearchButtonRef}
+                  folders={folders}
+                  labels={labels}
+                  initialParams={searchParams}
+                  defaultFolder={defaultFilterFolder}
+                  onApplySearch={onApplyAdvancedSearch}
+                />
+              </Suspense>
             )}
         </div>
       </div>

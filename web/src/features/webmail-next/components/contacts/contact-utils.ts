@@ -22,14 +22,35 @@ const PINYIN_BOUNDARY = [
   0x584c, 0x6316, 0x6614, 0x538b, 0x531d,
 ].map((code) => String.fromCharCode(code));
 
+// String#localeCompare(locale, options) 每次调用都会重新构造 Collator，
+// 排序 1000 个联系人时是主要开销；这里复用同一个实例。
+let pinyinCollator: Intl.Collator | null = null;
+let pinyinBaseCollator: Intl.Collator | null = null;
+function getPinyinCollator(): Intl.Collator {
+  return (pinyinCollator ??= new Intl.Collator("zh-CN-u-co-pinyin"));
+}
+function getPinyinBaseCollator(): Intl.Collator {
+  return (pinyinBaseCollator ??= new Intl.Collator("zh-CN-u-co-pinyin", {
+    sensitivity: "base",
+  }));
+}
+
+const pinyinInitialCache = new Map<string, string>();
+
 function getPinyinInitial(ch: string): string | null {
   if (!/[\u4e00-\u9fff]/.test(ch)) return null;
+  const cached = pinyinInitialCache.get(ch);
+  if (cached) return cached;
+  const collator = getPinyinCollator();
+  let initial = "A";
   for (let i = PINYIN_BOUNDARY.length - 1; i >= 0; i--) {
-    if (ch.localeCompare(PINYIN_BOUNDARY[i], "zh-CN-u-co-pinyin") >= 0) {
-      return PINYIN_LETTERS[i];
+    if (collator.compare(ch, PINYIN_BOUNDARY[i]) >= 0) {
+      initial = PINYIN_LETTERS[i];
+      break;
     }
   }
-  return "A";
+  pinyinInitialCache.set(ch, initial);
+  return initial;
 }
 
 export const MAX_AVATAR_BYTES = 48 * 1024;
@@ -71,43 +92,60 @@ export function getAlphabetBucket(c: PeopleContact): string {
   return getPinyinInitial(rawFirst) ?? "#";
 }
 
+// 工作台与列表窗格对同一份 contacts 各排一次序；单项缓存避免重复排序。
+let lastSort: {
+  contacts: PeopleContact[];
+  sortBy: ContactsSortBy;
+  result: PeopleContact[];
+} | null = null;
+
 export function sortContacts(
   contacts: PeopleContact[],
   sortBy: ContactsSortBy,
 ): PeopleContact[] {
-  const copy = [...contacts];
-  if (sortBy === "company") {
-    return copy.sort((a, b) => {
-      const orgA = (a.organization || "").trim();
-      const orgB = (b.organization || "").trim();
-      if (orgA && !orgB) return -1;
-      if (!orgA && orgB) return 1;
-      const orgCmp = orgA.localeCompare(orgB, "zh-CN-u-co-pinyin", {
-        sensitivity: "base",
-      });
-      if (orgCmp !== 0) return orgCmp;
-      return getContactTitle(a, "").localeCompare(
-        getContactTitle(b, ""),
-        "zh-CN-u-co-pinyin",
-        { sensitivity: "base" },
-      );
-    });
+  if (
+    lastSort &&
+    lastSort.contacts === contacts &&
+    lastSort.sortBy === sortBy
+  ) {
+    return lastSort.result;
   }
+  const result = sortContactsUncached(contacts, sortBy);
+  lastSort = { contacts, sortBy, result };
+  return result;
+}
+
+function sortContactsUncached(
+  contacts: PeopleContact[],
+  sortBy: ContactsSortBy,
+): PeopleContact[] {
   if (sortBy === "updated") {
-    return copy.sort((a, b) => {
+    return [...contacts].sort((a, b) => {
       const timeA = Date.parse(a.updated_at || a.created_at || "") || 0;
       const timeB = Date.parse(b.updated_at || b.created_at || "") || 0;
       if (timeB !== timeA) return timeB - timeA;
       return b.id - a.id;
     });
   }
-  return copy.sort((a, b) =>
-    getContactTitle(a, "").localeCompare(
-      getContactTitle(b, ""),
-      "zh-CN-u-co-pinyin",
-      { sensitivity: "base" },
-    ),
-  );
+  const collator = getPinyinBaseCollator();
+  // 先算好排序键（trim / 标题只算一次），再排序。
+  const keyed = contacts.map((contact) => ({
+    contact,
+    org: (contact.organization || "").trim(),
+    title: getContactTitle(contact, ""),
+  }));
+  if (sortBy === "company") {
+    keyed.sort((a, b) => {
+      if (a.org && !b.org) return -1;
+      if (!a.org && b.org) return 1;
+      const orgCmp = collator.compare(a.org, b.org);
+      if (orgCmp !== 0) return orgCmp;
+      return collator.compare(a.title, b.title);
+    });
+  } else {
+    keyed.sort((a, b) => collator.compare(a.title, b.title));
+  }
+  return keyed.map((entry) => entry.contact);
 }
 
 function escapeVCardValue(val: string): string {

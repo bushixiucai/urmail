@@ -616,16 +616,19 @@
 }
 
 /* ------------------------------------------------------------------
-   Vellum 工作台表单控件统一（仅 /workspace：body:has([data-um-workspace])）
-   - data-um-workspace 只出现在 WorkspaceShell 与 WebmailNextWorkbench 根节点，
-     /console、/login、公开首页不会命中；Radix 弹窗 portal 到 body 下，
-     :has() 挂在 body 上才能让弹窗内表单一并生效。
+   Vellum 工作台表单控件统一（仅 /workspace：html[data-ws-surface]）
+   - html[data-ws-surface] 由 WorkspaceShell 挂载时设置（卸载时移除，
+     见 features/workspace/use-workspace-document-marker.ts），/console、/login、
+     公开首页不会命中；Radix 弹窗 portal 到 body 下，挂在 html 上同样能覆盖弹窗内表单。
+     不用 body:has(...)：:has() 挂在 body 上会让任何 DOM 变更都触发大范围样式失效
+     （4x CPU 节流下 40 轮 × 200 节点插入的样式重算 ~1000ms，改属性选择器后 ~130ms）。
    - theme-default.css 为未分层样式，优先级高于 Tailwind 的 @layer utilities，
      因此用「必须自带 border 类、排除 rounded-full / appearance-none」的选择器
      避开显式覆盖（搜索胶囊、compose 无边框行内输入等）。
+   - 显式 border-transparent 的控件（任务行内「安静」状态选择器等）不参与：它们靠 hover 才露出边线。
    - 阴影通过覆写 --tw-shadow 去除，保留 box-shadow 里的焦点环（ring）。
    ------------------------------------------------------------------ */
-body:has([data-um-workspace])
+html[data-ws-surface]
   :is(
     input:not(
       [type="checkbox"],
@@ -644,13 +647,13 @@ body:has([data-um-workspace])
     button[role="combobox"]
   )[class~="border"]:not([class*="rounded-full"]):not(
     [class*="appearance-none"]
-  ) {
+  ):not([class*="border-transparent"]) {
   --tw-shadow: 0 0 #0000;
   background-color: var(--um-surface);
 }
 
 /* 边线色：聚焦时让位给控件自身的焦点样式（ring / focus:border-*）。 */
-body:has([data-um-workspace])
+html[data-ws-surface]
   :is(
     input:not(
       [type="checkbox"],
@@ -669,12 +672,12 @@ body:has([data-um-workspace])
     button[role="combobox"]
   )[class~="border"]:not([class*="rounded-full"]):not(
     [class*="appearance-none"]
-  ):not(:focus) {
+  ):not([class*="border-transparent"]):not(:focus) {
   border-color: var(--um-border-strong);
 }
 
 /* 原生 select：去掉系统箭头，统一为自绘 chevron（两段渐变线，颜色取 currentColor）。 */
-body:has([data-um-workspace]) select:not([class*="appearance-none"]) {
+html[data-ws-surface] select:not([class*="appearance-none"]) {
   appearance: none;
   -webkit-appearance: none;
   padding-right: 2rem;
@@ -703,7 +706,7 @@ body:has([data-um-workspace]) select:not([class*="appearance-none"]) {
 }
 
 /* 禁用态墨色实心主按钮：纸面灰底 + 次级墨色文字，且不再叠加 opacity。 */
-body:has([data-um-workspace])
+html[data-ws-surface]
   :is(button, a, [role="button"]):is(:disabled, [aria-disabled="true"]):is(
     [class~="bg-primary"],
     [class~="bg-[var(--um-cta)]"]

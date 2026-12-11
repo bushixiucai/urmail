@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import { getMailboxToken } from "@/features/webmail/mailbox-session";
 import { useWorkspaceTheme } from "@/features/workspace/workspace-shell";
 import { WebmailNextWorkbench } from "./webmail-next-workbench";
+import { prefetchMailList } from "./prefetch";
 import { WebmailErrorBoundary } from "./components/webmail-error-boundary";
 import { WebmailSessionExpiredBanner } from "./components/webmail-session-expired-banner";
 import type { AppSuiteModule } from "./components/webmail-app-rail";
@@ -57,6 +59,23 @@ export function WebmailNextEntry() {
       : location.pathname.endsWith("/contacts") || moduleParam === "contacts"
         ? "contacts"
         : "mail";
+
+  // Start the default INBOX list request now, from the entry's first render,
+  // instead of from the workbench's query effect: React runs child effects
+  // first, so by then ~8 secondary requests (settings/quota/labels/rules/...)
+  // are already queued ahead of the list on a 6-connection HTTP/1.1 pool. The
+  // workbench subscribes to the same query key and joins this in-flight fetch.
+  const queryClient = useQueryClient();
+  useState(() => {
+    if (
+      initialModule === "mail" &&
+      folder === "INBOX" &&
+      !searchParams.get("q")
+    ) {
+      void prefetchMailList(queryClient);
+    }
+    return null;
+  });
 
   const settingsParam = searchParams.get("settings") as SettingsTab | null;
   const initialSettingsTab =

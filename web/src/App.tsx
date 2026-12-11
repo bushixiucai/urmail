@@ -37,6 +37,7 @@ import {
   hasMailboxSession,
 } from "@/features/webmail/mailbox-session";
 import { loadConsoleLayout, loadWorkspaceShell } from "@/app/surface-prefetch";
+import { workspaceRouteLoaders } from "@/app/workspace-route-prefetch";
 import {
   RouteProgressBar,
   RouteProgressFallback,
@@ -217,27 +218,27 @@ const MemberNotificationsPage = lazyWithRetry(() =>
   })),
 );
 const WorkspaceHomePage = lazyWithRetry(() =>
-  import("@/features/workspace/home/workspace-home-page").then((m) => ({
+  workspaceRouteLoaders.home().then((m) => ({
     default: m.WorkspaceHomePage,
   })),
 );
 const WorkspaceTasksPage = lazyWithRetry(() =>
-  import("@/features/workspace/tasks/tasks-page").then((m) => ({
+  workspaceRouteLoaders.tasks().then((m) => ({
     default: m.TasksPage,
   })),
 );
 const WorkspaceNotesPage = lazyWithRetry(() =>
-  import("@/features/workspace/notes/notes-page").then((m) => ({
+  workspaceRouteLoaders.notes().then((m) => ({
     default: m.NotesPage,
   })),
 );
 const WorkspaceContactsPage = lazyWithRetry(() =>
-  import("@/features/workspace/workspace-contacts-page").then((m) => ({
+  workspaceRouteLoaders.contacts().then((m) => ({
     default: m.WorkspaceContactsPage,
   })),
 );
 const WorkspaceSettingsPage = lazyWithRetry(() =>
-  import("@/features/workspace/settings/workspace-settings-page").then((m) => ({
+  workspaceRouteLoaders.settings().then((m) => ({
     default: m.WorkspaceSettingsPage,
   })),
 );
@@ -247,17 +248,17 @@ const OrganizationPage = lazyWithRetry(() =>
   })),
 );
 const WorkspaceAppsPage = lazyWithRetry(() =>
-  import("@/features/workspace/apps/workspace-apps-page").then((m) => ({
+  workspaceRouteLoaders.apps().then((m) => ({
     default: m.WorkspaceAppsPage,
   })),
 );
 const WebmailNextEntry = lazyWithRetry(() =>
-  import("@/features/webmail-next/webmail-next-entry").then((m) => ({
+  workspaceRouteLoaders.mail().then((m) => ({
     default: m.WebmailNextEntry,
   })),
 );
 const CalendarEntry = lazyWithRetry(() =>
-  import("@/features/webmail-next/calendar-entry").then((m) => ({
+  workspaceRouteLoaders.calendar().then((m) => ({
     default: m.CalendarEntry,
   })),
 );
