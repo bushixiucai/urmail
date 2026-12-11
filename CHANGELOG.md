@@ -2,6 +2,12 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
+## [2.0.2] - 2026-12-11
+
+### 修复
+- **修复入站邮件监听轮询停用域名导致 Dovecot 认证拥堵与 Bot 邮件列表超时**：`internal/services/integration/watcher` 轮询邮箱时补齐 `tenants.status = 'active'`、`domains.status = 'active'` 与 `urmail_domain_mail_ready(...)` 过滤（与 Dovecot `db.conf` 对齐），避免对已停用/未就绪域名的邮箱反复发起必败 Master-User IMAP 登录。
+- **修复 `urmailctl theme install` 默认核心版本判断**：缺省 `URMAIL_CORE_VERSION` 时回退为编译期写入的核心版本号。
+
 ## [2.0.1] - 2026-12-11
 
 ### 安全与修复

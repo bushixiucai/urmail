@@ -102,13 +102,19 @@ func (w *Watcher) PollOnce(ctx context.Context) {
 func (w *Watcher) listWatchedMailboxes(ctx context.Context) ([]watchedMailbox, error) {
 	rows, err := w.PlatformPool.Pool.Query(ctx, `
 	SELECT m.tenant_id,m.id,m.address,COALESCE(link.secret,''),link.id IS NULL
-	FROM public.mailboxes m LEFT JOIN LATERAL (
+	FROM public.mailboxes m
+	JOIN public.tenants t ON t.id=m.tenant_id AND t.status='active'
+	JOIN public.domains d ON d.id=m.domain_id AND d.tenant_id=m.tenant_id AND d.status='active'
+	LEFT JOIN LATERAL (
 		SELECT l.id,l.preferences->>'sealed_mail_secret' AS secret FROM integration.plugin_account_links l
 		JOIN integration.plugins p ON p.id=l.plugin_id AND p.enabled
 		WHERE l.tenant_id=m.tenant_id AND l.mailbox_id=m.id AND l.revoked_at IS NULL
 		ORDER BY l.is_active_selection DESC,l.id LIMIT 1
 	) link ON true
-	WHERE m.status='active' AND ($1 OR link.id IS NOT NULL) ORDER BY m.tenant_id,m.id`, w.DialMailbox != nil || strings.TrimSpace(w.MasterSecret) != "")
+	WHERE m.status='active'
+	  AND urmail_domain_mail_ready(m.tenant_id,m.domain_id)
+	  AND ($1 OR link.id IS NOT NULL)
+	ORDER BY m.tenant_id,m.id`, w.DialMailbox != nil || strings.TrimSpace(w.MasterSecret) != "")
 	if err != nil {
 		return nil, err
 	}
