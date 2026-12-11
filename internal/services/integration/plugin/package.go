@@ -47,6 +47,7 @@ type PackageArchive struct {
 	StaticFiles map[string][]byte // relative paths under static/ (e.g. "index.html")
 	UIFiles     map[string][]byte // relative paths under ui/ (e.g. "index.html")
 	DistFiles   map[string][]byte // relative paths under dist/ (e.g. "index.mjs")
+	AssetFiles  map[string][]byte // relative paths under assets/ (e.g. "icon.svg")
 	I18nFiles   map[string][]byte // relative paths under i18n/ (e.g. "en.json")
 	Signature   string            // base64-encoded Ed25519 signature over Digest
 	Digest      string            // canonical "sha256:<hex>" tree digest
@@ -78,7 +79,7 @@ func PackArchive(pkg PackageArchive, privKey ed25519.PrivateKey) (archiveBytes [
 		return nil, "", "", fmt.Errorf("%w: plugin.wasm is empty", ErrInvalidPackage)
 	}
 
-	entries := make(map[string][]byte, 2+len(pkg.StaticFiles)+len(pkg.UIFiles)+len(pkg.DistFiles)+len(pkg.I18nFiles))
+	entries := make(map[string][]byte, 2+len(pkg.StaticFiles)+len(pkg.UIFiles)+len(pkg.DistFiles)+len(pkg.AssetFiles)+len(pkg.I18nFiles))
 	entries["manifest.json"] = manifestRaw
 	entries["plugin.wasm"] = pkg.WasmBytes
 
@@ -102,6 +103,13 @@ func PackArchive(pkg PackageArchive, privKey ed25519.PrivateKey) (archiveBytes [
 			return nil, "", "", fmt.Errorf("%w: dist path %q: %w", ErrInvalidPackage, rel, err)
 		}
 		entries["dist/"+cleanRel] = data
+	}
+	for rel, data := range pkg.AssetFiles {
+		cleanRel, err := sanitizeArchiveRelPath(rel)
+		if err != nil {
+			return nil, "", "", fmt.Errorf("%w: assets path %q: %w", ErrInvalidPackage, rel, err)
+		}
+		entries["assets/"+cleanRel] = data
 	}
 	for rel, data := range pkg.I18nFiles {
 		cleanRel, err := sanitizeArchiveRelPath(rel)
@@ -220,6 +228,7 @@ func UnpackArchive(raw []byte) (PackageArchive, error) {
 		case strings.HasPrefix(cleanName, "static/") && len(cleanName) > len("static/"):
 		case strings.HasPrefix(cleanName, "ui/") && len(cleanName) > len("ui/"):
 		case strings.HasPrefix(cleanName, "dist/") && len(cleanName) > len("dist/"):
+		case strings.HasPrefix(cleanName, "assets/") && len(cleanName) > len("assets/"):
 		case strings.HasPrefix(cleanName, "i18n/") && strings.HasSuffix(cleanName, ".json") && len(cleanName) > len("i18n/.json"):
 		default:
 			return PackageArchive{}, fmt.Errorf("%w: unexpected entry %q", ErrInvalidPackage, cleanName)
@@ -256,6 +265,7 @@ func UnpackArchive(raw []byte) (PackageArchive, error) {
 		StaticFiles: make(map[string][]byte),
 		UIFiles:     make(map[string][]byte),
 		DistFiles:   make(map[string][]byte),
+		AssetFiles:  make(map[string][]byte),
 		I18nFiles:   make(map[string][]byte),
 		Signature:   sig,
 		Digest:      digest,
@@ -268,6 +278,8 @@ func UnpackArchive(raw []byte) (PackageArchive, error) {
 			out.UIFiles[strings.TrimPrefix(k, "ui/")] = v
 		case strings.HasPrefix(k, "dist/"):
 			out.DistFiles[strings.TrimPrefix(k, "dist/")] = v
+		case strings.HasPrefix(k, "assets/"):
+			out.AssetFiles[strings.TrimPrefix(k, "assets/")] = v
 		case strings.HasPrefix(k, "i18n/"):
 			out.I18nFiles[strings.TrimPrefix(k, "i18n/")] = v
 		}

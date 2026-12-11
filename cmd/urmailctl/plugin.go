@@ -198,6 +198,10 @@ func runPluginPack(args []string, out io.Writer) error {
 		}
 		distFiles[k] = v
 	}
+	assetFiles, err := collectSubdirFiles(filepath.Join(srcDir, "assets"), false)
+	if err != nil {
+		return fmt.Errorf("collect assets/: %w", err)
+	}
 	i18nFiles, err := collectSubdirFiles(filepath.Join(srcDir, "i18n"), true)
 	if err != nil {
 		return fmt.Errorf("collect i18n/: %w", err)
@@ -218,6 +222,7 @@ func runPluginPack(args []string, out io.Writer) error {
 		StaticFiles: staticFiles,
 		UIFiles:     uiFiles,
 		DistFiles:   distFiles,
+		AssetFiles:  assetFiles,
 		I18nFiles:   i18nFiles,
 	}, privKey)
 	if err != nil {
