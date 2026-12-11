@@ -12,7 +12,6 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 	"github.com/bushixiucai/urmail/internal/testdb"
 )
 
@@ -67,11 +66,11 @@ func TestPGExtAssetStore_DigestAndPackageSeparation(t *testing.T) {
 	mustExec(`INSERT INTO integration.plugins
 	            (id, version, active_version, image_digest, manifest, publisher, enabled, status)
 	          VALUES ('demo-plugin', '1.0.0', '1.0.0', $1, '{}'::jsonb, $2, true, 'running')`,
-		digest, theme.OfficialPublisher)
+		digest, plugin.OfficialPublisher)
 	mustExec(`INSERT INTO integration.plugin_packages
 	            (plugin_id, version, digest, package_bytes, signature, publisher, manifest)
 	          VALUES ('demo-plugin', '1.0.0', $1, $2, 'sig', $3, '{}'::jsonb)`,
-		digest, payload, theme.OfficialPublisher)
+		digest, payload, plugin.OfficialPublisher)
 
 	info, err := store.GetExtPluginAsset(ctx, "demo-plugin", "1.0.0")
 	if err != nil {

@@ -7,7 +7,31 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// PGStore implements AppearanceStore against PostgreSQL integration.appearance_settings,
+// integration.theme_options, integration.appearance_assets, and
+// integration.appearance_migration_reports.
+type PGStore struct {
+	pool *pgxpool.Pool
+}
+
+// NewPGStore returns a PostgreSQL-backed AppearanceStore.
+func NewPGStore(pool *pgxpool.Pool) *PGStore {
+	return &PGStore{pool: pool}
+}
+
+func (s *PGStore) checkPool() error {
+	if s == nil || s.pool == nil {
+		return ErrNilStore
+	}
+	return nil
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
 
 // AppearanceStore defines persistence for appearance settings,
 // per-theme options, safe binary assets, and legacy brand migration reports.
@@ -258,16 +282,6 @@ func (s *PGStore) PublishAppearance(ctx context.Context, scope string, domainID 
 	}
 	if err != nil {
 		return AppearanceSettingsRecord{}, err
-	}
-
-	if rec.ThemeID != "" {
-		if _, err := tx.Exec(ctx,
-			`UPDATE integration.themes
-			 SET status = 'running', updated_at = now()
-			 WHERE id = $1 AND status = 'stopped'`,
-			rec.ThemeID); err != nil {
-			return AppearanceSettingsRecord{}, err
-		}
 	}
 
 	// Promote all theme_options drafts for this scope/domain.

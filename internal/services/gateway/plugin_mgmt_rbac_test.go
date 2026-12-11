@@ -11,7 +11,6 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
 // M8: plugin lifecycle mutations that change what code or permissions run on the
@@ -62,15 +61,12 @@ func TestPluginLifecycleRequiresSuperAdmin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
-	tStore := newMemThemeCompatStore()
-	themeSvc := theme.NewService(tStore)
 
 	var active *principal.Principal
 	svc, err := New(Options{
 		CoreVersion: "1.0.0",
 		OpenAPI: &OpenAPIDeps{
 			Plugins: pluginSvc,
-			Themes:  themeSvc,
 			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
 				return active, nil
 			},
@@ -167,35 +163,26 @@ func TestPluginLifecycleRequiresSuperAdmin(t *testing.T) {
 }
 
 // M10a: isSelectedDomainAdmin is the single definition of "domain-restricted" used by
-// every domain-scoped handler and by themeAssignAllowed. A Role=super_admin principal
+// every domain-scoped handler. A Role=super_admin principal
 // (even without the IsSuperAdmin flag) is never restricted; an empty DomainScope means all domains.
-func TestDomainScopeAuthzUnifiesWithThemeAssign(t *testing.T) {
+func TestDomainScopeAuthz(t *testing.T) {
 	cases := []struct {
 		name       string
 		p          principal.Principal
 		wantSelect bool
-		wantAssign bool
 	}{
-		{"flag super admin", principal.Principal{IsSuperAdmin: true, DomainScope: "selected", AllowedDomainIDs: []int64{1}}, false, true},
-		{"role super_admin", principal.Principal{Role: "super_admin", DomainScope: "selected", AllowedDomainIDs: []int64{1}}, false, true},
-		{"empty domain scope = all", principal.Principal{Role: "platform_admin", DomainScope: ""}, false, true},
-		{"explicit all", principal.Principal{Role: "platform_admin", DomainScope: "all"}, false, true},
-		{"selected with allow-list", principal.Principal{Role: "platform_admin", DomainScope: "selected", AllowedDomainIDs: []int64{7}}, true, true},
-		{"unknown scope fails closed", principal.Principal{Role: "platform_admin", DomainScope: "weird", AllowedDomainIDs: []int64{7}}, true, true},
-		{"selected without the domain", principal.Principal{Role: "platform_admin", DomainScope: "selected", AllowedDomainIDs: []int64{1}}, true, false},
+		{"flag super admin", principal.Principal{IsSuperAdmin: true, DomainScope: "selected", AllowedDomainIDs: []int64{1}}, false},
+		{"role super_admin", principal.Principal{Role: "super_admin", DomainScope: "selected", AllowedDomainIDs: []int64{1}}, false},
+		{"empty domain scope = all", principal.Principal{Role: "platform_admin", DomainScope: ""}, false},
+		{"explicit all", principal.Principal{Role: "platform_admin", DomainScope: "all"}, false},
+		{"selected with allow-list", principal.Principal{Role: "platform_admin", DomainScope: "selected", AllowedDomainIDs: []int64{7}}, true},
+		{"unknown scope fails closed", principal.Principal{Role: "platform_admin", DomainScope: "weird", AllowedDomainIDs: []int64{7}}, true},
+		{"selected without the domain", principal.Principal{Role: "platform_admin", DomainScope: "selected", AllowedDomainIDs: []int64{1}}, true},
 	}
-	domainID := int64(7)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := isSelectedDomainAdmin(tc.p); got != tc.wantSelect {
 				t.Fatalf("isSelectedDomainAdmin = %v, want %v", got, tc.wantSelect)
-			}
-			if got := themeAssignAllowed(tc.p, theme.ScopeDomain, &domainID); got != tc.wantAssign {
-				t.Fatalf("themeAssignAllowed = %v, want %v", got, tc.wantAssign)
-			}
-			// Platform scope is never available to a domain-restricted principal.
-			if isSelectedDomainAdmin(tc.p) && themeAssignAllowed(tc.p, theme.ScopePlatform, nil) {
-				t.Fatal("a domain-restricted principal must not assign at platform scope")
 			}
 		})
 	}

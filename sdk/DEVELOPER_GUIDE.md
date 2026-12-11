@@ -60,18 +60,12 @@ bin/urmailctl plugin pack --dir ./path/to/app --out /tmp/sample.urplug
 - AI Provider 实现配置解析、执行和回执查询。任务路由、云端同意、付费方、用量和默认摘要由核心管理。业务日志和错误载荷应省去邮件正文、提示词、密钥及模型输出。
 - 保留邮件阶段钩子 `hooks[]`、登录审批 `approval.channel@1` 和公开 HTTP `handle_http`。阶段钩子须声明超时和故障策略。
 
-## 前端与主题
+## 前端
 
 首页小组件声明 `id`、`size`（`1x1` 或 `2x1`）及可选 `refresh_seconds`。`on_widget` 收到 `operation: "read"` 后返回 `WidgetData`，包括纯文本标题、可选计数和图标，以及带工作台链接的条目。每个小组件独立刷新和重试。[WidgetData](plugin-go/widget.go)
 
 声明式 UI 操作的 `point` 必须列在 UI 契约中。有 `page` 的操作由宿主打开 iframe，页面通过 `getContext().action_context` 获取所选对象 ID。其余操作调用 `on_ui_action`，`operation` 为 `invoke`。宿主设置 `mailbox_id` 并重新核对成员权限，传入上下文只含选中的文件夹、邮件 UID / UIDVALIDITY、任务或笔记 ID。
 
 声明式扩展点见 [UI 契约](UI_CONTRACT.md)。应用面板由核心页面以不透明源 iframe 承载，浏览器脚本只在 iframe 内运行。宿主按窗口、操作和上下文校验 Bridge 请求。需要兼容已登记公开地址的交互应用，在清单中声明 `kind: "sandbox"` 路由，配套的 `bridge_path` 使用该应用下的公开 HTTP API。
-
-主题包 `.urtheme` 使用 Theme Manifest v3。使用 `class: "base"` 声明互斥的基础主题，使用 `class: "supplement"` 声明可叠加主题。主题由有作用域的 CSS、Token、i18n、样式变体和可选配置表单构成。
-
-```bash
-bin/urmailctl theme pack --dir ./path/to/theme --out /tmp/sample.urtheme
-```
 
 准备发版时验证登录、控制台、已获准的内置应用、应用旧地址、权限撤销、全局安全模式，以及该包在没有其他插件时的行为。

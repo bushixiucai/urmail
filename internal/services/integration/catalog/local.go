@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
 // ExtractLocalizedMeta collects the plugin.<id>.{name,description,readme} or
@@ -54,7 +53,7 @@ func ExtractLocalizedMeta(kind, id string, i18nFiles map[string][]byte) map[stri
 	return out
 }
 
-// ScanLocalBundledDir scans dir for bundled *.urplug and *.urtheme packages,
+// ScanLocalBundledDir scans dir for bundled *.urplug packages,
 // unpacks their manifests and digests without mutating the database, and builds
 // an offline catalog Index with LocalPath populated on each ReleaseEntry.
 // If dir does not exist, an empty Index and nil error are returned.
@@ -76,16 +75,13 @@ func ScanLocalBundledDir(dir string) (*Index, error) {
 	}
 
 	pluginIdx := make(map[string]int)
-	themeIdx := make(map[string]int)
 
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
 		}
 		name := entry.Name()
-		isPlug := strings.HasSuffix(name, ".urplug")
-		isTheme := strings.HasSuffix(name, ".urtheme")
-		if !isPlug && !isTheme {
+		if !strings.HasSuffix(name, ".urplug") {
 			continue
 		}
 		if filepath.Base(name) != name {
@@ -96,52 +92,6 @@ func ScanLocalBundledDir(dir string) (*Index, error) {
 		raw, err := os.ReadFile(fullPath) // #nosec G304 -- path is constructed from validated os.ReadDir entry name
 		if err != nil {
 			return nil, fmt.Errorf("catalog: read bundled package %q: %w", fullPath, err)
-		}
-
-		if isTheme {
-			tpkg, err := theme.UnpackThemeArchive(raw)
-			if err != nil {
-				return nil, fmt.Errorf("catalog: unpack bundled theme %q: %w", fullPath, err)
-			}
-			itemName := tpkg.Manifest.Name
-			if itemName == "" {
-				itemName = tpkg.Manifest.ID
-			}
-			eff := tpkg.Manifest.EffectiveCompatibility()
-			rel := ReleaseEntry{
-				Version:        tpkg.Manifest.Version,
-				ManifestSchema: tpkg.Manifest.SchemaVersion,
-				Digest:         tpkg.Digest,
-				LocalPath:      fullPath,
-				Signature:      tpkg.Signature,
-				Compatibility: &CatalogCompatibility{
-					CoreSDK:       eff.CoreSDK,
-					WebmailAPI:    eff.WebmailAPI,
-					ThemeSDK:      eff.ThemeSDK,
-					UrmailVersion: eff.UrmailVersion,
-					TestedUpTo:    eff.TestedUpTo,
-					UIContract:    eff.UIContract,
-				},
-			}
-			itemI18n := ExtractLocalizedMeta(KindTheme, tpkg.Manifest.ID, tpkg.I18nFiles)
-			if idx, ok := themeIdx[tpkg.Manifest.ID]; ok {
-				out.Themes[idx].Releases = append(out.Themes[idx].Releases, rel)
-				if len(out.Themes[idx].I18n) == 0 && len(itemI18n) > 0 {
-					out.Themes[idx].I18n = itemI18n
-				}
-			} else {
-				themeIdx[tpkg.Manifest.ID] = len(out.Themes)
-				out.Themes = append(out.Themes, CatalogItem{
-					ID:          tpkg.Manifest.ID,
-					Name:        itemName,
-					Kind:        KindTheme,
-					Publisher:   tpkg.Manifest.Publisher,
-					Description: tpkg.Manifest.Description,
-					I18n:        itemI18n,
-					Releases:    []ReleaseEntry{rel},
-				})
-			}
-			continue
 		}
 
 		pkg, err := plugin.UnpackArchive(raw)

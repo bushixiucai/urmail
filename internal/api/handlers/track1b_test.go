@@ -326,7 +326,6 @@ func TestMailboxAppearancePrefsWorkspaceShellFields(t *testing.T) {
 	settingsStore := newStubMailboxSelfSettingsStore()
 	h := &MailboxAppearancePrefsHandler{
 		SettingsStore: settingsStore,
-		CoreVersion:   "1.0.0",
 	}
 
 	r := gin.New()

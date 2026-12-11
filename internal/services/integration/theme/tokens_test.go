@@ -143,8 +143,8 @@ func TestParseThemeTokens_InvalidStructures(t *testing.T) {
 		[]byte(`{"dark": {"--vellum-ground": 42}}`),
 	}
 	for _, raw := range invalid {
-		if _, err := ParseThemeTokens(raw); !errors.Is(err, ErrInvalidPackage) {
-			t.Fatalf("expected ErrInvalidPackage for %q, got %v", string(raw), err)
+		if _, err := ParseThemeTokens(raw); !errors.Is(err, ErrInvalidTokens) {
+			t.Fatalf("expected ErrInvalidTokens for %q, got %v", string(raw), err)
 		}
 	}
 }

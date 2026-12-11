@@ -37,6 +37,9 @@ func findBestCompatibleUpdateWithSource(
 	if kind == "" {
 		kind = KindPlugin
 	}
+	if kind != KindPlugin {
+		return nil, ""
+	}
 
 	curVer, curErr := contracts.ParseSemVer(currentVersion)
 	hasValidCurrent := curErr == nil
@@ -50,9 +53,6 @@ func findBestCompatibleUpdateWithSource(
 			continue
 		}
 		items := ni.index.Plugins
-		if kind == KindTheme {
-			items = ni.index.Themes
-		}
 
 		for _, item := range items {
 			if item.ID != id {
@@ -93,22 +93,12 @@ func findBestCompatibleUpdateWithSource(
 
 // IsReleaseCompatible reports whether a catalog release satisfies the given core contracts.
 func IsReleaseCompatible(kind string, rel ReleaseEntry, core contracts.CoreContracts) bool {
+	if kind != "" && kind != KindPlugin {
+		return false
+	}
 	var compat CatalogCompatibility
 	if rel.Compatibility != nil {
 		compat = *rel.Compatibility
-	}
-
-	if kind == KindTheme {
-		in := contracts.ThemeCompatInput{
-			ManifestSchema: rel.ManifestSchema,
-			CoreSDK:        compat.CoreSDK,
-			WebmailAPI:     compat.WebmailAPI,
-			ThemeSDK:       compat.ThemeSDK,
-			UrmailVersion:  compat.UrmailVersion,
-			TestedUpTo:     compat.TestedUpTo,
-			UIContract:     compat.UIContract,
-		}
-		return contracts.EvaluateTheme(core, in).Compatible
 	}
 
 	in := contracts.PluginCompatInput{

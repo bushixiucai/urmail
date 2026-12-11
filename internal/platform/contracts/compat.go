@@ -8,7 +8,7 @@ import (
 )
 
 // RequiresAppPlatform reports whether an explicitly versioned core requires
-// v5 application packages and v3 themes.
+// v5 application packages.
 func RequiresAppPlatform(coreVersion string) bool {
 	current, err := ParseSemVer(coreVersion)
 	return err == nil && current.Major >= 2
@@ -31,7 +31,7 @@ type FailedContract struct {
 	Actual   string `json:"actual"`
 }
 
-// CompatibilityReport summarizes the result of evaluating a plugin or theme
+// CompatibilityReport summarizes the result of evaluating a plugin
 // against a CoreContracts snapshot.
 type CompatibilityReport struct {
 	Compatible      bool             `json:"compatible"`
@@ -86,20 +86,6 @@ type PluginCompatInput struct {
 	Provides         []string          `json:"provides,omitempty"`
 	Events           []string          `json:"events,omitempty"`
 	HostCapabilities []string          `json:"host_capabilities,omitempty"`
-}
-
-// ThemeCompatInput holds the contract requirements declared by a theme manifest.
-type ThemeCompatInput struct {
-	ManifestSchema int      `json:"-"`
-	WebmailAPI     string   `json:"webmail_api,omitempty"`
-	ThemeSDK       string   `json:"theme_sdk,omitempty"`
-	CoreSDK        string   `json:"core_sdk,omitempty"`
-	UrmailVersion  string   `json:"urmail_version"`
-	TestedUpTo     string   `json:"tested_up_to,omitempty"`
-	Regions        []string `json:"regions,omitempty"`
-	// UIContract is the minimum UI contract version the theme requires
-	// (compatibility.ui_contract). Zero means undeclared and is treated as 1.
-	UIContract int `json:"ui_contract,omitempty"`
 }
 
 // EvaluatePlugin checks whether a plugin's declared requirements are satisfied by core.
@@ -180,34 +166,6 @@ func checkBackendHookRefs(failed *[]FailedContract, registry map[string]Contract
 				Actual:   "mode " + entry.Mode,
 			})
 		}
-	}
-}
-
-// EvaluateTheme checks whether a theme's declared requirements are satisfied by core.
-// theme_sdk and core_sdk are optional and checked when declared.
-func EvaluateTheme(core CoreContracts, in ThemeCompatInput) CompatibilityReport {
-	var failed []FailedContract
-	checkAppPlatformSchema(&failed, core.UrmailVersion, in.ManifestSchema, AppPlatformThemeManifestVersion)
-
-	hasCoreSDK := strings.TrimSpace(in.CoreSDK) != ""
-	if hasCoreSDK {
-		checkVersionConstraint(&failed, "core_sdk", "core_sdk", in.CoreSDK, core.CoreSDK)
-	}
-	if !hasCoreSDK || strings.TrimSpace(in.WebmailAPI) != "" {
-		checkVersionConstraint(&failed, "webmail_api", "webmail_api", in.WebmailAPI, core.WebmailAPI)
-	}
-	if strings.TrimSpace(in.ThemeSDK) != "" {
-		checkVersionConstraint(&failed, "theme_sdk", "theme_sdk", in.ThemeSDK, core.ThemeSDK)
-	}
-	checkVersionConstraint(&failed, "urmail_version", "urmail_version", in.UrmailVersion, core.UrmailVersion)
-	checkUIContract(&failed, in.UIContract)
-
-	return CompatibilityReport{
-		Compatible:      len(failed) == 0,
-		WarningUntested: isUntested(core.UrmailVersion, in.TestedUpTo),
-		FailedContracts: failed,
-		CheckedCoreVer:  core.UrmailVersion,
-		CheckedAt:       time.Now().UTC(),
 	}
 }
 

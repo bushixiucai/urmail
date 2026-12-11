@@ -163,7 +163,7 @@ describe("ConsoleLayout", () => {
     expect(header?.textContent).not.toContain("admins.preset_mail_admin");
   });
 
-  it("renders simplified navigation groups without overview header and accordion appearance/plugins menus for super_admin", () => {
+  it("renders simplified navigation groups with direct appearance link and expandable plugins menu for super_admin", () => {
     authState.admin = {
       role_preset: "super_admin",
       is_super_admin: true,
@@ -183,29 +183,18 @@ describe("ConsoleLayout", () => {
     expect(screen.getByText("基础设施")).toBeTruthy();
     expect(screen.getByText("开发者与安全")).toBeTruthy();
 
-    const appearanceToggle = screen.getByRole("button", { name: "外观" });
-    const pluginsToggle = screen.getByRole("button", { name: "插件" });
-    expect(appearanceToggle.getAttribute("aria-expanded")).toBe("false");
-    expect(pluginsToggle.getAttribute("aria-expanded")).toBe("false");
-
-    // Neither is expanded on /console by default
+    const appearanceLink = screen.getByRole("link", { name: "外观" });
+    expect(appearanceLink.getAttribute("href")).toBe("/console/appearance");
     expect(screen.queryByText("主题库")).toBeNull();
+    expect(screen.queryByText("主题市场")).toBeNull();
+
+    const pluginsToggle = screen.getByRole("button", { name: "插件" });
+    expect(pluginsToggle.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText("已安装插件")).toBeNull();
 
-    // Expand 外观
-    fireEvent.click(appearanceToggle);
-    expect(appearanceToggle.getAttribute("aria-expanded")).toBe("true");
-    expect(pluginsToggle.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.getByText("主题库")).toBeTruthy();
-    expect(screen.getByText("主题市场")).toBeTruthy();
-    expect(screen.getByText("自定义外观")).toBeTruthy();
-    expect(screen.queryByText("UI 插槽")).toBeNull();
-
-    // Clicking 插件 collapses 外观 (accordion)
+    // Expand 插件
     fireEvent.click(pluginsToggle);
-    expect(appearanceToggle.getAttribute("aria-expanded")).toBe("false");
     expect(pluginsToggle.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.queryByText("主题库")).toBeNull();
     expect(screen.getByText("已安装插件")).toBeTruthy();
     expect(screen.getByText("插件市场")).toBeTruthy();
     expect(screen.getByText("目录源与治理")).toBeTruthy();
@@ -224,7 +213,7 @@ describe("ConsoleLayout", () => {
     expect(workspaceLink.getAttribute("href")).toBe("/workspace");
   });
 
-  it("auto-expands only active section and highlights 目录源与治理 on governance route", () => {
+  it("auto-expands plugins section and highlights 目录源与治理 on governance route", () => {
     authState.admin = {
       role_preset: "super_admin",
       is_super_admin: true,
@@ -235,9 +224,7 @@ describe("ConsoleLayout", () => {
 
     renderConsole("/console/plugins/governance");
 
-    const appearanceToggle = screen.getByRole("button", { name: "外观" });
     const pluginsToggle = screen.getByRole("button", { name: "插件" });
-    expect(appearanceToggle.getAttribute("aria-expanded")).toBe("false");
     expect(pluginsToggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.queryByText("主题库")).toBeNull();
 

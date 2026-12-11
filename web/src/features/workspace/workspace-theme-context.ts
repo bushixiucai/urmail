@@ -8,7 +8,6 @@ import type { UserAppearanceSyncPayload } from "@/features/webmail-next/use-webm
 
 export interface ThemeBootstrapRecord {
   tokens?: unknown;
-  stylesheets?: string[];
   options?: ThemeBootstrapOptions;
   identity?: ThemeBootstrapIdentity;
 }
@@ -35,7 +34,6 @@ export interface WorkspaceSafeModeState {
 export interface WorkspaceThemeContextValue {
   themeOptions?: ThemeBootstrapOptions;
   themeIdentity?: ThemeBootstrapIdentity;
-  themeStylesheets?: string[];
   themePreview?: ThemeBootstrapPreview;
   userChoice?: ThemeUserChoice;
   userPreferences?: UserAppearanceSyncPayload;
@@ -46,7 +44,7 @@ export interface WorkspaceThemeContextValue {
   bootstrapVersion?: number;
   /** Optimistically merges a preference patch into `userPreferences`. */
   patchUserPreferences?: (patch: Partial<UserAppearanceSyncPayload>) => void;
-  /** Safe mode disables external app contributions and theme stylesheets. */
+  /** Safe mode disables external app contributions and custom theme tokens. */
   safeMode?: WorkspaceSafeModeState;
 }
 

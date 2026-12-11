@@ -173,7 +173,6 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
   const [expandedParents, setExpandedParents] = useState<
     Record<string, boolean>
   >(() => ({
-    appearance: location.pathname.startsWith("/console/appearance"),
     plugins: location.pathname.startsWith("/console/plugins"),
   }));
   const mainRef = useRef<HTMLElement>(null);
@@ -186,24 +185,13 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
   }, [location.pathname]);
 
   useEffect(() => {
-    if (location.pathname.startsWith("/console/appearance")) {
-      setExpandedParents({ appearance: true, plugins: false });
-    } else if (location.pathname.startsWith("/console/plugins")) {
-      setExpandedParents({ appearance: false, plugins: true });
+    if (location.pathname.startsWith("/console/plugins")) {
+      setExpandedParents({ plugins: true });
     }
   }, [location.pathname]);
 
   const toggleParentExpanded = (id: string) => {
-    setExpandedParents((prev) => {
-      const nextOpen = !prev[id];
-      if (!nextOpen) {
-        return { ...prev, [id]: false };
-      }
-      return {
-        appearance: id === "appearance",
-        plugins: id === "plugins",
-      };
-    });
+    setExpandedParents((prev) => ({ ...prev, [id]: !prev[id] }));
   };
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
@@ -361,28 +349,10 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
           {
             id: "appearance",
             name: t("nav.group_appearance", { defaultValue: "外观" }),
-            href: "/console/appearance/themes",
+            href: "/console/appearance",
             icon: Palette,
             permissions: ["appearance:read", "appearance:write"],
             matchPrefix: true,
-            children: [
-              {
-                name: t("nav.appearance_themes", { defaultValue: "主题库" }),
-                href: "/console/appearance/themes",
-              },
-              {
-                name: t("nav.appearance_catalog", {
-                  defaultValue: "主题市场",
-                }),
-                href: "/console/appearance/catalog",
-              },
-              {
-                name: t("nav.appearance_customize", {
-                  defaultValue: "自定义外观",
-                }),
-                href: "/console/appearance/customize",
-              },
-            ],
           },
           {
             id: "plugins",

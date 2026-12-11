@@ -4,32 +4,28 @@
 > 机器可读的权威清单：[`sdk/ui-contract.json`](ui-contract.json)。本文是它的说明版；两者与代码的一致性由
 > `web/packages/sdk/ui-contract.test.ts`（对照核心源码，含 `plugin_sdk_assets.go`、内置主题与 token 白名单）与 `web/scripts/check-ui-contract.mjs`（对照扩展源码）持续校验。
 
-UI 契约是核心向官方应用面板与主题提供的**稳定 UI 表面**：`data-um-*` 属性、`--um-*` / `--brand-*` CSS 变量与声明式 UI 扩展点。
+UI 契约是核心向官方应用 iframe 页面与内置主题提供的**稳定 UI 表面**：`data-um-*` 属性、`--um-*` / `--brand-*` CSS 变量与声明式 UI 扩展点。
 扩展只依赖本清单里标记为 **stable** 的条目，核心内部实现（DOM 层级、`[data-slot]`、Tailwind/shadcn 类名、`.um-*` 内部类、`mail-row-item` 等）随时可能变化，**不属于契约**。
 
 ## 版本规则
 
 - 扩展在 manifest 的 `compatibility.ui_contract`（整数）声明自己所依赖的**最小契约版本**；省略等价于 `1`。
-- 核心校验 `compatibility.ui_contract`。超过当前版本的扩展会报告不兼容，主题回退到内置默认主题。
+- 核心校验 `compatibility.ui_contract`。超过当前版本的扩展会报告不兼容。
 - 同一版本内核心**只增不删**。删除条目、改变语义或把条目降级为 internal 都必须提升 `CurrentUIContract`。
 - 新增条目写入 `ui-contract.json` 时记录 `since`（引入版本）。
-
-## 作用域
-
-主题样式表的所有选择器（含逗号分隔的每一段）必须以 `[data-urmail-skin="active"]` 开头（服务端 CSS 净化器强制，见 [官方应用开发指南](DEVELOPER_GUIDE.md)）。暗色变量写在 `:root[data-urmail-skin="active"].dark` 或 `[data-urmail-skin="active"] .dark` 下。
 
 ## `data-um-*` 属性
 
 | 属性                      | 稳定性       | 位置                                | 说明                                                           |
 | ------------------------- | ------------ | ----------------------------------- | -------------------------------------------------------------- |
-| `data-um-workspace`       | stable       | 邮件工作台与 workspace 外壳的根元素 | 布局级主题化的锚点                                             |
+| `data-um-workspace`       | stable       | 邮件工作台与 workspace 外壳的根元素 | 布局级样式锚点                                                 |
 | `data-um-topbar`          | stable       | 邮件工作台顶栏                      |                                                                |
 | `data-um-sidebar`         | stable       | 邮件导航栏                          | 同一元素带 `data-collapsed="true"\|"false"`                    |
 | `data-um-mail-row`        | stable       | 邮件列表的一行                      | 同一元素带 `data-selected`、`data-active`（`"true"\|"false"`） |
 | `data-um-reading-pane`    | stable       | 阅读窗格容器                        |                                                                |
-| `data-um-login-shell`     | stable       | 登录页外壳                          | 安全模式下不输出，第三方皮肤无法改写登录页                     |
-| `data-layout-sidebar`     | stable       | `data-um-workspace` 根元素上        | 侧栏布局：`full`（默认）/`rail`/`floating`；主题可按取值重写 `[data-um-sidebar]` |
-| `data-layout-list-row`    | **internal** | `data-um-workspace` 根元素上        | 列表行密度：`compact`/`two_line`/`card`（默认主题内部开关）    |
+| `data-um-login-shell`     | stable       | 登录页外壳                          | 与工作台样式隔离                                               |
+| `data-layout-sidebar`     | stable       | `data-um-workspace` 根元素上        | 侧栏布局：`full`（默认）/`rail`/`floating`                     |
+| `data-layout-list-row`    | **internal** | `data-um-workspace` 根元素上        | 列表行密度：`compact`/`two_line`/`card`（内置主题内部开关）    |
 | `data-layout-reading-pane`| **internal** | `data-um-workspace` 根元素上        | 阅读窗格：`flat`/`card`                                        |
 | `data-layout-topbar`      | **internal** | `data-um-workspace` 根元素上        | 顶栏：`standalone`/`merged`                                    |
 | `data-layout-compose`     | **internal** | `data-um-workspace` 根元素上        | 写信面：`dock`/`modal`/`fullscreen`                            |
@@ -39,7 +35,7 @@ UI 契约是核心向官方应用面板与主题提供的**稳定 UI 表面**：
 
 ## CSS 变量
 
-扩展可读取、主题可覆盖以下变量（值由「核心默认 → 主题 → 管理员 → 用户」四层合并，Token 名必须匹配 `^--(um|brand)-[a-z0-9-]+$`）。
+官方应用 iframe 页面可读取桥接变量，内置主题与控制台外观微调可覆盖以下变量（值由「内置默认 → 管理员品牌与外观微调 → 用户偏好」三层合并，Token 名必须匹配 `^--(um|brand)-[a-z0-9-]+$`）。
 
 | 分组         | 变量                                                                                                                                                                              |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -59,10 +55,10 @@ UI 契约是核心向官方应用面板与主题提供的**稳定 UI 表面**：
 
 清单中每个变量都带 `scopes` 与 `definedIn`。变量只在**定义它的文档**里存在，两类文档互不继承：
 
-- `workspace`：主工作台文档（核心 UI 和主题样式）。定义于 `web/src/features/webmail-next/theme-default.css`。
+- `workspace`：主工作台文档（核心 UI 与内置主题样式）。定义于 `web/src/features/webmail-next/theme-default.css`。
 - `plugin-page`：以 iframe 加载的插件页面。基础样式由 `internal/api/handlers/plugin_sdk_assets.go`（`/_plugin-sdk` 注入）提供；工作台只会把固定的一组 token 经 `web/src/features/workspace/apps/workspace-app-frame.tsx` 桥接成其中的 `--um-radius-*`、`--um-font-family` 等，**不会**把 `--um-ground`、`--um-ink` 等主文档变量带进去。
 
-服务端 token 白名单 `internal/services/integration/theme/tokens.go` 只约束名字（`^--(um|brand)-[a-z0-9-]+$`）；`internal/services/integration/theme/builtin/**` 目前只有预览图，不定义变量。
+服务端 token 白名单 `internal/services/integration/theme/tokens.go` 只约束名字（`^--(um|brand)-[a-z0-9-]+$`）。
 
 **两个文档都有**（`scopes: [workspace, plugin-page]`，`definedIn` 含两个文件）：`--um-surface` `--um-surface-muted` `--um-border` `--um-brand-soft` `--um-brand-border` `--um-radius-sm` `--um-radius-md` `--um-radius-lg` `--um-font-family`。
 
@@ -82,13 +78,13 @@ UI 契约是核心向官方应用面板与主题提供的**稳定 UI 表面**：
 
 `--um-accent`、`--um-sidebar-width` 以及任何运行时拼接的 `--um-…` 在核心中**没有定义**，不属于契约；`--um-accent` 仅被桥接脚本作为候选名读取。
 
-校验脚本据此区分：在 `workspace` 文档（主题样式）里使用仅 `plugin-page` 的变量会报 `wrong_scope`，反之亦然。
+校验脚本据此区分：在 `workspace` 文档（工作台与内置主题样式）里使用仅 `plugin-page` 的变量会报 `wrong_scope`，反之亦然。
 
 语义后缀词表：`strong` = 同 role 内更强的一档；`deep` = 更深的文本色；`muted` = 仅用于说明性辅助文字（不得用于主内容）。
 
 ### internal（不属于契约）
 
-`--um-ai-accent`、`--um-ai-accent-strong`、`--um-ai-accent-soft`（核心内部的 AI 风格强调色，计划移除）以及 `--um-label-0..7`、`--um-label-bg-0..7`（邮件标签色板，按标签序号分配）存在于默认主题，但**不是**主题化接口；扩展使用它们会被 `check-ui-contract` 判为违规。
+`--um-ai-accent`、`--um-ai-accent-strong`、`--um-ai-accent-soft`（核心内部的 AI 风格强调色，计划移除）以及 `--um-label-0..7`、`--um-label-bg-0..7`（邮件标签色板，按标签序号分配）存在于默认主题，但**不是**对外 UI 契约；扩展使用它们会被 `check-ui-contract` 判为违规。
 
 ### 扩展自有命名空间
 
@@ -101,16 +97,16 @@ UI 契约是核心向官方应用面板与主题提供的**稳定 UI 表面**：
 ## 校验
 
 ```bash
-# 扫描官方插件 UI 与主题资源（默认目录，见下）
+# 扫描官方插件 UI 资源（默认目录，见下）
 cd web && npm run check:ui-contract
 
 # 扫描指定目录 / 文件；--allow 放行已评审的例外（支持前缀 *）
-node web/scripts/check-ui-contract.mjs path/to/theme/assets
-node web/scripts/check-ui-contract.mjs --allow --um-glass-blur,--um-shadow-* path/to/assets
-node web/scripts/check-ui-contract.mjs --json path/to/assets
+node web/scripts/check-ui-contract.mjs path/to/plugin/ui
+node web/scripts/check-ui-contract.mjs --allow --um-glass-blur,--um-shadow-* path/to/plugin/ui
+node web/scripts/check-ui-contract.mjs --json path/to/plugin/ui
 ```
 
-默认扫描目录（相对仓库根，即 `web/` 的上一级）：`../plugins/*/ui`、`../themes/*/assets`。`plugins/<id>/ui/**` 按 `plugin-page` 范围检查，其余按 `workspace`；可用 `--context workspace|plugin-page` 强制指定。
+默认扫描目录（相对仓库根，即 `web/` 的上一级）：`../plugins/*/ui`。`plugins/<id>/ui/**` 按 `plugin-page` 范围检查，其余按 `workspace`；可用 `--context workspace|plugin-page` 强制指定。
 
 脚本对每个 `data-um-*` / `--um-*` / `--brand-*` 引用做分类：
 

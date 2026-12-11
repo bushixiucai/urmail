@@ -14,7 +14,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
 func extGetFrom(r *gin.Engine, remoteIP, target string) *httptest.ResponseRecorder {
@@ -65,23 +64,6 @@ func TestExtAssets_DigestMismatchNeverReadsPackage(t *testing.T) {
 	}
 	if _, pkgReads := st.counts(); pkgReads != 0 {
 		t.Fatalf("package bytes were read %d times for non-matching URLs", pkgReads)
-	}
-
-	// Same guarantee for themes.
-	themeSt := &fakeExtAssetStore{themes: map[string]ExtThemeAssetInfo{"frost@3.0.0": {
-		ID: "frost", Version: "3.0.0", Digest: testExtDigest, Active: true, Status: theme.StatusRunning,
-		SignatureVerified: true, Manifest: themeExtManifest(1), ManifestOK: true,
-	}}, themePkg: []byte("never-read")}
-	th := &ExtAssetsHandler{Store: themeSt, CoreVersion: "1.0.0", Recovery: staticRecoveryProvider(false)}
-	th.misses.perMinute = 100000
-	tr := newExtPluginRouter(th)
-	for i := 0; i < 20; i++ {
-		if w := extGet(tr, fmt.Sprintf("/_ext/themes/frost/3.0.0/%016x/assets/theme.css", 0xbeef0000+i)); w.Code != http.StatusNotFound {
-			t.Fatalf("theme random digest: %d", w.Code)
-		}
-	}
-	if _, pkgReads := themeSt.counts(); pkgReads != 0 {
-		t.Fatalf("theme package bytes were read %d times for non-matching URLs", pkgReads)
 	}
 }
 
@@ -150,34 +132,6 @@ func TestExtAssets_RevocationIsImmediateDespiteCache(t *testing.T) {
 	}
 	if _, pkg := st.counts(); pkg != 1 {
 		t.Fatalf("revocation round-trips must reuse the cached package, reads=%d", pkg)
-	}
-
-	// Theme: unassigning (Active=false) is immediate as well, and so is a CSS verdict
-	// that is memoized with the package.
-	themeBytes := buildTestTarGz(t, map[string][]byte{
-		"manifest.json":    []byte(`{"schema_version":2,"kind":"theme","id":"frost","name":"Frost","version":"3.0.0","compatibility":{"webmail_api":"^1.0.0"},"stylesheets":["assets/theme.css"]}`),
-		"assets/theme.css": []byte(`[data-urmail-skin="active"] { --um-bg-ground: #fff; }`),
-	})
-	good := ExtThemeAssetInfo{ID: "frost", Version: "3.0.0", Digest: testExtDigest, Active: true, Status: theme.StatusRunning,
-		SignatureVerified: true, Manifest: themeExtManifest(1), ManifestOK: true}
-	tst := &fakeExtAssetStore{themes: map[string]ExtThemeAssetInfo{"frost@3.0.0": good}, themePkg: themeBytes}
-	tr := newExtPluginRouter(&ExtAssetsHandler{Store: tst, CoreVersion: "1.0.0", Recovery: staticRecoveryProvider(false)})
-	cssURL := "/_ext/themes/frost/3.0.0/" + testExtDigestTag + "/assets/theme.css"
-	if w := extGet(tr, cssURL); w.Code != http.StatusOK {
-		t.Fatalf("theme warm-up: %d %s", w.Code, w.Body.String())
-	}
-	unassigned := good
-	unassigned.Active = false
-	tst.themes["frost@3.0.0"] = unassigned
-	if w := extGet(tr, cssURL); w.Code != http.StatusForbidden {
-		t.Fatalf("unassigned theme must be refused immediately, got %d", w.Code)
-	}
-	tst.themes["frost@3.0.0"] = good
-	if w := extGet(tr, cssURL); w.Code != http.StatusOK {
-		t.Fatalf("reassigned theme must serve again, got %d", w.Code)
-	}
-	if _, pkg := tst.counts(); pkg != 1 {
-		t.Fatalf("theme package must be loaded once, reads=%d", pkg)
 	}
 }
 
@@ -407,18 +361,6 @@ func TestBuildExtFiles_ResolutionOrder(t *testing.T) {
 	for _, path := range []string{"dist/data.wasm", "manifest.json", "nope.js"} {
 		if _, ok := f.lookup(path); ok {
 			t.Errorf("%q must not be servable", path)
-		}
-	}
-
-	tpkg := buildTestTarGz(t, map[string][]byte{
-		"manifest.json":    []byte(`{"schema_version":2,"kind":"theme","id":"frost","name":"Frost","version":"3.0.0","compatibility":{"webmail_api":"^1.0.0"}}`),
-		"assets/theme.css": []byte(`[data-urmail-skin="active"] { color: red }`),
-		"dist/theme.mjs":   []byte("export default {}"),
-	})
-	tf := buildThemeExtFiles(tpkg)
-	for _, path := range []string{"assets/theme.css"} {
-		if _, ok := tf.lookup(path); !ok {
-			t.Errorf("theme lookup %q failed", path)
 		}
 	}
 }

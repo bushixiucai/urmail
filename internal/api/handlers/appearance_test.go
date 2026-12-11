@@ -296,7 +296,6 @@ func newAppearanceTestRouter(h *AppearanceHandler, access *middleware.AdminAcces
 	})
 	v1 := r.Group("/api/v1")
 	v1.GET("/appearance/assets/:sha256", h.GetAsset)
-	v1.GET("/console/appearance/themes", h.ListThemes)
 	v1.GET("/console/appearance/settings", h.GetSettings)
 	v1.PUT("/console/appearance/draft", h.SaveDraft)
 	v1.POST("/console/appearance/publish", h.Publish)
@@ -309,34 +308,12 @@ func newAppearanceTestRouter(h *AppearanceHandler, access *middleware.AdminAcces
 	return r
 }
 
-func newAppearanceTestHandler(t *testing.T) (*AppearanceHandler, *mockAppearanceStore, *stubThemeMemStore) {
+func newAppearanceTestHandler(t *testing.T) (*AppearanceHandler, *mockAppearanceStore) {
 	t.Helper()
 	aStore := newMockAppearanceStore()
-	tStore := newStubThemeMemStore()
-	tSvc := theme.NewService(tStore)
-	if err := tSvc.EnsureBuiltinThemes(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	// Seed an app theme and a custom skin theme.
-	tStore.themes["nordic-skin"] = theme.ThemeRecord{
-		ID:            "nordic-skin",
-		ActiveVersion: "1.0.0",
-		Status:        theme.StatusRunning,
-		IsBuiltin:     true,
-		Manifest:      theme.ThemeManifest{ID: "nordic-skin", Version: "1.0.0"},
-	}
-	tStore.themes["complete-theme"] = theme.ThemeRecord{
-		ID:            "complete-theme",
-		ActiveVersion: "1.0.0",
-		Status:        theme.StatusRunning,
-		IsBuiltin:     true,
-		Manifest:      theme.ThemeManifest{ID: "complete-theme", Version: "1.0.0"},
-	}
 
 	h := &AppearanceHandler{
-		Themes:     tSvc,
-		Store:      aStore,
-		ThemeStore: tStore,
+		Store: aStore,
 		StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
 			if tok == "valid-step-up" {
 				return "totp", nil
@@ -344,11 +321,11 @@ func newAppearanceTestHandler(t *testing.T) (*AppearanceHandler, *mockAppearance
 			return "", errors.New("invalid step-up")
 		},
 	}
-	return h, aStore, tStore
+	return h, aStore
 }
 
 func TestAppearanceSettingsDraftPublishAndConflict(t *testing.T) {
-	h, _, _ := newAppearanceTestHandler(t)
+	h, _ := newAppearanceTestHandler(t)
 	r := newAppearanceTestRouter(h, &middleware.AdminAccess{
 		IsSuperAdmin: true,
 		DomainScope:  rbac.DomainScopeAll,
@@ -363,14 +340,14 @@ func TestAppearanceSettingsDraftPublishAndConflict(t *testing.T) {
 		t.Fatalf("GET settings = %d: %s", w.Code, w.Body.String())
 	}
 
-	// 2. PUT draft with identity + options + skin theme.
+	// 2. PUT draft with identity + options + builtin theme.
 	draftBody := `{
 		"scope": "platform",
-		"theme_id": "nordic-skin",
+		"theme_id": "builtin-default",
 		"identity_draft": {"site_name": "Acme Mail", "primary_color_light": "#1e40af"},
 		"options_draft": {"radius": "rounded", "layout": {"sidebar": "rail"}},
 		"user_choice_enabled": true,
-		"user_choice_theme_ids": ["builtin-default", "nordic-skin"]
+		"user_choice_theme_ids": ["builtin-default", "builtin-high-contrast"]
 	}`
 	w = httptest.NewRecorder()
 	req = httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/v1/console/appearance/draft", strings.NewReader(draftBody))
@@ -380,13 +357,13 @@ func TestAppearanceSettingsDraftPublishAndConflict(t *testing.T) {
 		t.Fatalf("PUT draft = %d: %s", w.Code, w.Body.String())
 	}
 
-	// 3. Publish skin theme without step-up -> succeeds.
+	// 3. Publish built-in theme without step-up -> succeeds.
 	w = httptest.NewRecorder()
 	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/console/appearance/publish", strings.NewReader(`{"scope":"platform","expected_revision":1}`))
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
-		t.Fatalf("POST publish skin = %d: %s", w.Code, w.Body.String())
+		t.Fatalf("POST publish = %d: %s", w.Code, w.Body.String())
 	}
 	var pubResp struct {
 		Settings theme.AppearanceSettingsRecord `json:"settings"`
@@ -394,7 +371,7 @@ func TestAppearanceSettingsDraftPublishAndConflict(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &pubResp); err != nil {
 		t.Fatal(err)
 	}
-	if pubResp.Settings.ThemeID != "nordic-skin" || pubResp.Settings.Identity.SiteName != "Acme Mail" || pubResp.Settings.Revision != 2 {
+	if pubResp.Settings.ThemeID != theme.BuiltinDefaultID || pubResp.Settings.Identity.SiteName != "Acme Mail" || pubResp.Settings.Revision != 2 {
 		t.Fatalf("unexpected published settings: %+v", pubResp.Settings)
 	}
 
@@ -408,35 +385,8 @@ func TestAppearanceSettingsDraftPublishAndConflict(t *testing.T) {
 	}
 }
 
-func TestAppearanceCompleteThemeUserChoiceAndPublish(t *testing.T) {
-	h, _, _ := newAppearanceTestHandler(t)
-	r := newAppearanceTestRouter(h, &middleware.AdminAccess{
-		IsSuperAdmin: true,
-		DomainScope:  rbac.DomainScopeAll,
-		Permissions:  []string{rbac.PermAppearanceRead, rbac.PermAppearanceWrite},
-	})
-
-	// Save draft selecting a complete theme and including it in user_choice_theme_ids.
-	w := httptest.NewRecorder()
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/v1/console/appearance/draft", strings.NewReader(`{"scope":"platform","theme_id":"complete-theme","user_choice_theme_ids":["builtin-default","complete-theme"]}`))
-	req.Header.Set("Content-Type", "application/json")
-	r.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("PUT draft = %d: %s", w.Code, w.Body.String())
-	}
-
-	// Publish succeeds without app-specific step-up.
-	w = httptest.NewRecorder()
-	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/console/appearance/publish", strings.NewReader(`{"scope":"platform","expected_revision":1}`))
-	req.Header.Set("Content-Type", "application/json")
-	r.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200 without step-up, got %d: %s", w.Code, w.Body.String())
-	}
-}
-
 func TestAppearanceDomainScopeAuthorizationAndReset(t *testing.T) {
-	h, _, _ := newAppearanceTestHandler(t)
+	h, _ := newAppearanceTestHandler(t)
 	restricted := &middleware.AdminAccess{
 		IsSuperAdmin:     false,
 		DomainScope:      rbac.DomainScopeSelected,
@@ -497,7 +447,7 @@ func TestAppearanceDomainScopeAuthorizationAndReset(t *testing.T) {
 }
 
 func TestAppearanceAssetsSVGRejectedPNGServedWithSandboxHeaders(t *testing.T) {
-	h, _, _ := newAppearanceTestHandler(t)
+	h, _ := newAppearanceTestHandler(t)
 	r := newAppearanceTestRouter(h, &middleware.AdminAccess{
 		IsSuperAdmin: true,
 		DomainScope:  rbac.DomainScopeAll,
@@ -576,7 +526,7 @@ func TestAppearanceAssetsSVGRejectedPNGServedWithSandboxHeaders(t *testing.T) {
 }
 
 func TestAppearanceDismissMigrationReports(t *testing.T) {
-	h, aStore, _ := newAppearanceTestHandler(t)
+	h, aStore := newAppearanceTestHandler(t)
 	aStore.reports = []theme.AppearanceMigrationReport{
 		{ID: 1, BrandSlug: "urmail", BrandName: "urMail", Reason: "no_matching_domain"},
 		{ID: 2, BrandSlug: "corp", BrandName: "Corp", Reason: "ambiguous_multiple_domains"},
@@ -613,26 +563,12 @@ func TestAppearanceDismissMigrationReports(t *testing.T) {
 }
 
 func TestAppearanceGetSettingsThemeIDQueryAndTokens(t *testing.T) {
-	h, aStore, tStore := newAppearanceTestHandler(t)
-	// Add a custom skin with manifest default_options.
-	tStore.themes["nordic-skin"] = theme.ThemeRecord{
-		ID:            "nordic-skin",
-		ActiveVersion: "1.0.0",
-		Status:        theme.StatusRunning,
-		Manifest: theme.ThemeManifest{
-			SchemaVersion: 2,
-			Kind:          "theme",
-			ID:            "nordic-skin",
-			Version:       "1.0.0",
-			DefaultOptions: map[string]any{
-				"color_mode_default": "light",
-				"radius":             "rounded",
-			},
-		},
-	}
+	h, aStore := newAppearanceTestHandler(t)
 	_, _ = aStore.SaveAppearanceDraft(context.Background(), theme.ScopePlatform, nil, nil, nil, nil, nil, false)
-	_, _ = aStore.SaveThemeOptionsDraft(context.Background(), theme.ScopePlatform, nil, "nordic-skin", theme.ThemeOptionsPayload{
-		FontStack: "sans",
+	_, _ = aStore.SaveThemeOptionsDraft(context.Background(), theme.ScopePlatform, nil, theme.BuiltinDefaultID, theme.ThemeOptionsPayload{
+		ColorModeDefault: "light",
+		Radius:           "rounded",
+		FontStack:        "sans",
 	})
 	_, _ = aStore.PublishAppearance(context.Background(), theme.ScopePlatform, nil, 0, 1)
 
@@ -642,9 +578,9 @@ func TestAppearanceGetSettingsThemeIDQueryAndTokens(t *testing.T) {
 		Permissions:  []string{rbac.PermAppearanceRead},
 	})
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/console/appearance/settings?scope=platform&theme_id=nordic-skin", nil))
+	r.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/console/appearance/settings?scope=platform", nil))
 	if w.Code != http.StatusOK {
-		t.Fatalf("GET settings?theme_id=nordic-skin = %d: %s", w.Code, w.Body.String())
+		t.Fatalf("GET settings = %d: %s", w.Code, w.Body.String())
 	}
 	var resp struct {
 		Tokens    json.RawMessage `json:"tokens"`
@@ -657,11 +593,11 @@ func TestAppearanceGetSettingsThemeIDQueryAndTokens(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if resp.Effective.ThemeID != "nordic-skin" {
-		t.Fatalf("expected effective.theme_id=nordic-skin, got %q", resp.Effective.ThemeID)
+	if resp.Effective.ThemeID != theme.BuiltinDefaultID {
+		t.Fatalf("expected effective.theme_id=%s, got %q", theme.BuiltinDefaultID, resp.Effective.ThemeID)
 	}
 	if resp.Effective.Options.ColorModeDefault != "light" || resp.Effective.Options.Radius != "rounded" || resp.Effective.Options.FontStack != "sans" {
-		t.Fatalf("expected manifest default_options merged with platform options, got %+v", resp.Effective.Options)
+		t.Fatalf("expected built-in default options merged with platform options, got %+v", resp.Effective.Options)
 	}
 	if len(resp.Tokens) == 0 || len(resp.Effective.Tokens) == 0 {
 		t.Fatalf("expected normalized tokens in response, got top=%s eff=%s", string(resp.Tokens), string(resp.Effective.Tokens))

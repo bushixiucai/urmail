@@ -359,6 +359,24 @@ export const ADMIN_SESSION_EXPIRED_EVENT = "urmail:admin-session-expired";
 /** Error code of both the console (403) and Open API (401) step-up challenge. */
 const STEP_UP_REQUIRED_CODE = "STEP_UP_REQUIRED";
 
+/** Error codes returned by /api/v1/auth/step-up when verification fails (session still valid). */
+const STEP_UP_CREDENTIAL_ERROR_CODES = new Set([
+  "INVALID_CREDENTIALS",
+  "MFA_INVALID_CODE",
+]);
+
+function isStepUpCredentialFailure(
+  path: string,
+  code: string | undefined,
+): boolean {
+  const pathname = path.split("?")[0];
+  return (
+    pathname === "/api/v1/auth/step-up" &&
+    typeof code === "string" &&
+    STEP_UP_CREDENTIAL_ERROR_CODES.has(code)
+  );
+}
+
 function isSessionExpiryExcludedPath(path: string): boolean {
   const pathname = path.split("?")[0];
   return (
@@ -434,6 +452,7 @@ export async function request<T>(
       if (
         response.status === 401 &&
         parsed?.error.code !== STEP_UP_REQUIRED_CODE &&
+        !isStepUpCredentialFailure(path, parsed?.error.code) &&
         typeof window !== "undefined" &&
         !isSessionExpiryExcludedPath(path)
       ) {

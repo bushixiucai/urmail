@@ -1,9 +1,7 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -18,7 +16,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/domain/rbac"
-	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
@@ -47,11 +44,8 @@ func NewLocalStepUpVerifier() func(ctx context.Context, r *http.Request, stepUpT
 // safe asset uploads, and legacy brand migration reports.
 type AppearanceHandler struct {
 	PlatformPool   *db.Pool
-	Themes         *theme.Service
 	Store          theme.AppearanceStore
-	ThemeStore     theme.Store
 	StepUpVerifier func(ctx context.Context, r *http.Request, stepUpToken string) (string, error)
-	CoreVersion    string
 }
 
 func (h *AppearanceHandler) appearanceStore() theme.AppearanceStore {
@@ -65,24 +59,6 @@ func (h *AppearanceHandler) appearanceStore() theme.AppearanceStore {
 		return theme.NewPGStore(h.PlatformPool.Pool)
 	}
 	return nil
-}
-
-func (h *AppearanceHandler) themeServiceAndStore() (*theme.Service, theme.Store) {
-	if h == nil {
-		return nil, nil
-	}
-	tStore := h.ThemeStore
-	if tStore == nil && h.PlatformPool != nil && h.PlatformPool.Pool != nil {
-		tStore = theme.NewPGStore(h.PlatformPool.Pool)
-	}
-	tSvc := h.Themes
-	if tSvc == nil && tStore != nil {
-		tSvc = theme.NewService(tStore)
-		if strings.TrimSpace(h.CoreVersion) != "" {
-			tSvc.SetCoreVersion(h.CoreVersion)
-		}
-	}
-	return tSvc, tStore
 }
 
 func (h *AppearanceHandler) platformCtx(c *gin.Context) context.Context {
@@ -134,79 +110,6 @@ func adminHasPlatformAppearanceAccess(access *middleware.AdminAccess) bool {
 		return true
 	}
 	return access.DomainScope == "" || access.DomainScope == rbac.DomainScopeAll
-}
-
-// themeSelectableForAppearance reports whether a theme may be chosen as a
-// draft/user-choice theme: not disabled (incompatible or corrupt) and
-// compatible with the running core contracts.
-func themeSelectableForAppearance(tSvc *theme.Service, rec theme.ThemeRecord, requireCompatibilityBlock bool) bool {
-	if rec.Status == theme.StatusDisabledIncompatible || rec.Status == theme.StatusDisabledCorrupt {
-		return false
-	}
-	if !rec.IsBuiltin && tSvc != nil && (!requireCompatibilityBlock || rec.Manifest.Compatibility != nil) {
-		return contracts.EvaluateTheme(tSvc.CoreContracts(), rec.Manifest.EffectiveCompatibility()).Compatible
-	}
-	return true
-}
-
-func (h *AppearanceHandler) lookupTheme(ctx context.Context, tSvc *theme.Service, tStore theme.Store, themeID string) (theme.ThemeRecord, error) {
-	if tSvc != nil {
-		return tSvc.GetTheme(ctx, themeID)
-	}
-	if tStore != nil {
-		return tStore.GetTheme(ctx, themeID)
-	}
-	if b, ok := theme.GetBuiltinTheme(themeID); ok {
-		return theme.ThemeRecord{
-			ID:            b.ID,
-			ActiveVersion: b.Manifest.Version,
-			Publisher:     b.Manifest.Publisher,
-			Manifest:      b.Manifest,
-			IsBuiltin:     true,
-			Status:        theme.StatusRunning,
-		}, nil
-	}
-	return theme.ThemeRecord{}, theme.ErrThemeNotFound
-}
-
-// ListThemes handles GET /api/v1/console/appearance/themes.
-func (h *AppearanceHandler) ListThemes(c *gin.Context) {
-	ctx := h.platformCtx(c)
-	tSvc, tStore := h.themeServiceAndStore()
-	if tSvc == nil && tStore == nil {
-		authError(c, http.StatusServiceUnavailable, "APPEARANCE_STORE_UNAVAILABLE")
-		return
-	}
-
-	var (
-		themes []theme.ThemeRecord
-		err    error
-	)
-	if tSvc != nil {
-		_ = tSvc.EnsureBuiltinThemes(ctx)
-		themes, err = tSvc.ListThemes(ctx)
-	} else {
-		themes, err = tStore.ListThemes(ctx)
-	}
-	if err != nil {
-		authError(c, http.StatusInternalServerError, "DB_ERROR")
-		return
-	}
-	if themes == nil {
-		themes = []theme.ThemeRecord{}
-	}
-
-	assignments := []theme.ThemeAssignmentRecord{}
-	if tStore != nil {
-		if listed, listErr := tStore.ListThemeAssignments(ctx); listErr == nil && listed != nil {
-			assignments = listed
-		}
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"themes":      themes,
-		"assignments": assignments,
-	})
 }
 
 // GetSettings handles GET /api/v1/console/appearance/settings.
@@ -264,14 +167,7 @@ func (h *AppearanceHandler) GetSettings(c *gin.Context) {
 		}
 	}
 
-	platformThemeID := effectiveSettingsThemeID(platformBaseline, theme.BuiltinDefaultID)
-	targetThemeID := platformThemeID
-	if scope == theme.ScopeDomain {
-		targetThemeID = effectiveSettingsThemeID(settings, platformThemeID)
-	}
-	if requestedThemeID := strings.TrimSpace(c.Query("theme_id")); requestedThemeID != "" {
-		targetThemeID = requestedThemeID
-	}
+	targetThemeID := theme.BuiltinDefaultID
 
 	platformOptions, err := aStore.GetThemeOptions(ctx, theme.ScopePlatform, nil, targetThemeID)
 	if err != nil {
@@ -287,30 +183,22 @@ func (h *AppearanceHandler) GetSettings(c *gin.Context) {
 		}
 	}
 
-	var builtinOpts, manifestOpts theme.ThemeOptionsPayload
-	var resolvedManifest theme.ThemeManifest
+	builtinOpts := theme.BuiltinDefaultOptions()
+	variations := theme.BuiltinDefaultStyleVariations()
+	var baseTokens []byte
 	if b, ok := theme.GetBuiltinTheme(targetThemeID); ok {
-		resolvedManifest = b.Manifest
-		if len(b.DefaultOptions) > 0 {
-			_ = json.Unmarshal(b.DefaultOptions, &builtinOpts)
-		}
+		baseTokens = theme.NormalizeThemeTokensJSON(b.TokensJSON)
+	} else {
+		baseTokens = theme.NormalizeThemeTokensJSON(nil)
 	}
-	tSvc, tStore := h.themeServiceAndStore()
-	if rec, lookupErr := h.lookupTheme(ctx, tSvc, tStore, targetThemeID); lookupErr == nil {
-		manifestOpts = rec.Manifest.DefaultOptionsPayload()
-		if len(resolvedManifest.ID) == 0 {
-			resolvedManifest = rec.Manifest
-		}
-	}
-	baseTokens := resolveThemeTokensJSON(ctx, tSvc, tStore, targetThemeID)
 
 	effIdentity := platformBaseline.Identity
-	effOptions := theme.MergeThemeOptions(builtinOpts, manifestOpts, platformOptions.Options)
+	effOptions := theme.MergeThemeOptions(builtinOpts, platformOptions.Options)
 	if scope == theme.ScopeDomain {
 		effIdentity = theme.MergeSiteIdentity(platformBaseline.Identity, settings.Identity)
-		effOptions = theme.MergeThemeOptions(builtinOpts, manifestOpts, platformOptions.Options, themeOptions.Options)
+		effOptions = theme.MergeThemeOptions(builtinOpts, platformOptions.Options, themeOptions.Options)
 	}
-	resolvedTokens, activeVariation := theme.MergeAndResolveTokens(baseTokens, resolvedManifest, effOptions, effIdentity)
+	resolvedTokens, activeVariation := theme.MergeAndResolveTokens(baseTokens, variations, effOptions, effIdentity)
 
 	c.JSON(http.StatusOK, gin.H{
 		"settings":               settings,
@@ -318,34 +206,17 @@ func (h *AppearanceHandler) GetSettings(c *gin.Context) {
 		"theme_options":          themeOptions,
 		"platform_options":       platformOptions,
 		"tokens":                 resolvedTokens,
-		"style_variations":       resolvedManifest.StyleVariations,
-		"token_bindings":         resolvedManifest.TokenBindings,
+		"style_variations":       variations,
 		"active_style_variation": activeVariation,
 		"effective": gin.H{
 			"theme_id":               targetThemeID,
 			"identity":               effIdentity,
 			"options":                effOptions,
 			"tokens":                 resolvedTokens,
-			"style_variations":       resolvedManifest.StyleVariations,
-			"token_bindings":         resolvedManifest.TokenBindings,
+			"style_variations":       variations,
 			"active_style_variation": activeVariation,
 		},
 	})
-}
-
-func resolveThemeTokensJSON(ctx context.Context, tSvc *theme.Service, tStore theme.Store, themeID string) json.RawMessage {
-	if b, ok := theme.GetBuiltinTheme(themeID); ok {
-		return theme.NormalizeThemeTokensJSON(b.TokensJSON)
-	}
-	if tSvc == nil && tStore != nil {
-		tSvc = theme.NewService(tStore)
-	}
-	if tSvc != nil {
-		if tokens, err := tSvc.LoadThemeTokensJSON(ctx, themeID, ""); err == nil && len(bytes.TrimSpace(tokens)) > 0 {
-			return theme.NormalizeThemeTokensJSON(tokens)
-		}
-	}
-	return theme.NormalizeThemeTokensJSON(nil)
 }
 
 func effectiveSettingsThemeID(rec theme.AppearanceSettingsRecord, fallback string) string {
@@ -392,29 +263,20 @@ func (h *AppearanceHandler) SaveDraft(c *gin.Context) {
 	}
 
 	ctx := h.platformCtx(c)
-	tSvc, tStore := h.themeServiceAndStore()
 
 	var draftThemeID *string
-	var draftThemeRec *theme.ThemeRecord
 	if req.ThemeID != nil {
-		// Theme ids are only trimmed: the retired builtin-vellum alias was migrated in the database (0210).
 		trimmed := theme.NormalizeThemeID(strings.TrimSpace(*req.ThemeID))
 		if trimmed != "" {
-			rec, err := h.lookupTheme(ctx, tSvc, tStore, trimmed)
-			if errors.Is(err, theme.ErrThemeNotFound) {
-				authError(c, http.StatusBadRequest, "THEME_NOT_FOUND")
-				return
-			}
-			if err != nil {
-				authError(c, http.StatusInternalServerError, "DB_ERROR")
-				return
-			}
-			if rec.Manifest.Class == theme.ThemeClassSupplement || !themeSelectableForAppearance(tSvc, rec, false) {
+			if trimmed == theme.BuiltinHighContrastID {
 				authError(c, http.StatusConflict, "THEME_INCOMPATIBLE")
 				return
 			}
+			if trimmed != theme.BuiltinDefaultID {
+				authError(c, http.StatusBadRequest, "THEME_NOT_FOUND")
+				return
+			}
 			draftThemeID = &trimmed
-			draftThemeRec = &rec
 		}
 	}
 
@@ -425,18 +287,7 @@ func (h *AppearanceHandler) SaveDraft(c *gin.Context) {
 			if tid == "" {
 				continue
 			}
-			if tid == highContrastSupplementID {
-				if !slices.Contains(cleaned, tid) {
-					cleaned = append(cleaned, tid)
-				}
-				continue
-			}
-			rec, err := h.lookupTheme(ctx, tSvc, tStore, tid)
-			if err != nil {
-				authError(c, http.StatusBadRequest, "INVALID_USER_CHOICE_THEME")
-				return
-			}
-			if !themeSelectableForAppearance(tSvc, rec, true) {
+			if !theme.IsBuiltinThemeID(tid) {
 				authError(c, http.StatusBadRequest, "INVALID_USER_CHOICE_THEME")
 				return
 			}
@@ -461,29 +312,7 @@ func (h *AppearanceHandler) SaveDraft(c *gin.Context) {
 	if req.OptionsDraft != nil {
 		// Retired pre-v3 layout controls never enter a newly saved appearance draft.
 		req.OptionsDraft.Layout = theme.ThemeLayoutOptions{}
-		// Validate against the manifest of the theme the options will belong to
-		// (config_schema type checks, size cap, URL schemes).
-		optsManifestRec := draftThemeRec
-		if optsManifestRec == nil {
-			existing, getErr := aStore.GetAppearanceSettings(ctx, scope, domainID)
-			if getErr != nil && !errors.Is(getErr, theme.ErrThemeNotFound) {
-				authError(c, http.StatusInternalServerError, "DB_ERROR")
-				return
-			}
-			optThemeID := effectiveSettingsThemeID(existing, theme.BuiltinDefaultID)
-			if rec, lookupErr := h.lookupTheme(ctx, tSvc, tStore, optThemeID); lookupErr == nil {
-				optsManifestRec = &rec
-			}
-		}
-		var (
-			cleanOpts theme.ThemeOptionsPayload
-			err       error
-		)
-		if optsManifestRec != nil {
-			cleanOpts, err = theme.ValidateThemeOptionsForManifest(*req.OptionsDraft, optsManifestRec.Manifest)
-		} else {
-			cleanOpts, err = theme.ValidateThemeOptions(*req.OptionsDraft)
-		}
+		cleanOpts, err := theme.ValidateThemeOptions(*req.OptionsDraft)
 		if err != nil {
 			authError(c, http.StatusBadRequest, "INVALID_APPEARANCE")
 			return
@@ -548,42 +377,14 @@ func (h *AppearanceHandler) Publish(c *gin.Context) {
 	}
 
 	ctx := h.platformCtx(c)
-	current, err := aStore.GetAppearanceSettings(ctx, scope, domainID)
-	if err != nil && !errors.Is(err, theme.ErrThemeNotFound) {
-		authError(c, http.StatusInternalServerError, "DB_ERROR")
-		return
-	}
-
-	// Legacy code-bearing assignments still require Step-Up during recovery.
-	// Any explicitly supplied token is verified for every theme.
-	tSvc, tStore := h.themeServiceAndStore()
-	//
-	// Fail closed: when the theme about to be published cannot be inspected the
-	// request is never waved through without Step-Up. A missing theme row is
-	// treated as "code-bearing" (Step-Up required); any other lookup failure
-	// aborts the publish with a 5xx.
-	stepUpRequired := false
-	if pubThemeID := effectiveSettingsThemeID(current, ""); pubThemeID != "" {
-		rec, lookupErr := h.lookupTheme(ctx, tSvc, tStore, pubThemeID)
-		switch {
-		case lookupErr == nil:
-			stepUpRequired = themeIsCodeBearing(rec)
-		case errors.Is(lookupErr, theme.ErrThemeNotFound):
-			stepUpRequired = true
-		default:
-			authError(c, http.StatusServiceUnavailable, "THEME_LOOKUP_FAILED")
-			return
-		}
-	}
 	actorUserID, _ := middleware.GetUserID(c)
-	if stepUpRequired || h.stepUpSupplied(c, req.StepUpToken) {
+	if h.stepUpSupplied(c, req.StepUpToken) {
 		if !h.verifyStepUp(c, actorUserID, req.StepUpToken) {
 			return
 		}
 	}
 
-	actorID, _ := middleware.GetUserID(c)
-	published, err := aStore.PublishAppearance(ctx, scope, domainID, req.ExpectedRevision, actorID)
+	published, err := aStore.PublishAppearance(ctx, scope, domainID, req.ExpectedRevision, actorUserID)
 	if errors.Is(err, theme.ErrRevisionConflict) {
 		authError(c, http.StatusConflict, "APPEARANCE_REVISION_CONFLICT")
 		return
@@ -598,15 +399,6 @@ func (h *AppearanceHandler) Publish(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"settings": published})
-}
-
-// themeIsCodeBearing reports whether a theme ships executable frontend code
-// (anything beyond CSS and design tokens).
-func themeIsCodeBearing(rec theme.ThemeRecord) bool {
-	if rec.IsBuiltin {
-		return false
-	}
-	return rec.Manifest.Frontend != nil && strings.TrimSpace(rec.Manifest.Frontend.Entry) != ""
 }
 
 func (h *AppearanceHandler) stepUpSupplied(c *gin.Context, bodyToken string) bool {

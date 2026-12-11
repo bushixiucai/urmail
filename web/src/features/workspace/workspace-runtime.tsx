@@ -42,9 +42,6 @@ function removeThemeArtifacts(): void {
   if (typeof document === "undefined") return;
   document.getElementById("urmail-theme-tokens")?.remove();
   document.documentElement.removeAttribute("data-urmail-skin");
-  document
-    .querySelectorAll('link[data-urmail-theme-css="1"]')
-    .forEach((el) => el.remove());
 }
 
 function exitSafeModeAndReload(): void {
@@ -184,7 +181,6 @@ export function WorkspaceRuntimeProvider({
   const [themeIdentity, setThemeIdentity] = useState<
     ThemeBootstrapIdentity | undefined
   >(undefined);
-  const [themeStylesheets, setThemeStylesheets] = useState<string[]>([]);
   const [themePreview, setThemePreview] = useState<
     ThemeBootstrapPreview | undefined
   >(undefined);
@@ -256,30 +252,6 @@ export function WorkspaceRuntimeProvider({
   }, [safeMode.active]);
 
   useEffect(() => {
-    if (typeof document === "undefined") return;
-    if (safeMode.active) return;
-    const mountedLinks: HTMLLinkElement[] = [];
-    document
-      .querySelectorAll('link[data-urmail-theme-css="1"]')
-      .forEach((el) => el.remove());
-
-    for (const url of themeStylesheets) {
-      const link = document.createElement("link");
-      link.rel = "stylesheet";
-      link.setAttribute("data-urmail-theme-css", "1");
-      link.href = url;
-      document.head.appendChild(link);
-      mountedLinks.push(link);
-    }
-
-    return () => {
-      for (const link of mountedLinks) {
-        link.remove();
-      }
-    };
-  }, [themeStylesheets, safeMode.active]);
-
-  useEffect(() => {
     if (typeof fetch !== "function" || typeof document === "undefined") {
       return;
     }
@@ -316,19 +288,8 @@ export function WorkspaceRuntimeProvider({
               }
             : undefined;
         const nextIdentity = data.identity ?? theme.identity;
-        const rawStylesheets = Array.isArray(theme.stylesheets)
-          ? theme.stylesheets
-          : Array.isArray(data.stylesheets)
-            ? data.stylesheets
-            : [];
-        const nextStylesheets = rawStylesheets.filter(
-          (url): url is string =>
-            typeof url === "string" && url.trim().length > 0,
-        );
         const inSafeMode = data.safe_mode === true || querySafeMode;
         setServerSafeMode(!querySafeMode && data.safe_mode === true);
-        // Safe mode never mounts third-party theme CSS or tokens.
-        setThemeStylesheets(inSafeMode ? [] : nextStylesheets);
         setThemeOptions(
           nextOptions && typeof nextOptions === "object"
             ? nextOptions
@@ -423,7 +384,6 @@ export function WorkspaceRuntimeProvider({
     () => ({
       themeOptions,
       themeIdentity,
-      themeStylesheets,
       themePreview,
       userChoice,
       userPreferences,
@@ -437,7 +397,6 @@ export function WorkspaceRuntimeProvider({
     [
       themeOptions,
       themeIdentity,
-      themeStylesheets,
       themePreview,
       userChoice,
       userPreferences,

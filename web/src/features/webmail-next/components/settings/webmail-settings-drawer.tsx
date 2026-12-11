@@ -29,7 +29,6 @@ import type { ReadMarkDelay } from "../../use-webmail-preferences";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import type { ThemeMode } from "@/app/theme-provider";
-import type { ThemeUserChoice } from "../../theme-tokens";
 import { AppearanceControls } from "@/components/appearance-controls";
 import type {
   ExtensionIconName,
@@ -129,9 +128,8 @@ interface WebmailSettingsDrawerProps {
   activeExtensions?: WebmailExtension[];
   colorModeLocked?: boolean;
   colorModeDefault?: ThemeMode;
-  userChoice?: ThemeUserChoice;
-  selectedThemeId?: string | null;
-  onSelectTheme?: (themeId: string | null) => void;
+  highContrast?: boolean;
+  onHighContrastChange?: (next: boolean) => void;
   mailPaperLight?: boolean;
   onMailPaperLightChange?: (next: boolean) => void;
 }
@@ -150,9 +148,8 @@ export function WebmailSettingsDrawer({
   activeExtensions: propExtensions,
   colorModeLocked = false,
   colorModeDefault,
-  userChoice,
-  selectedThemeId,
-  onSelectTheme,
+  highContrast = false,
+  onHighContrastChange,
   mailPaperLight,
   onMailPaperLightChange,
 }: WebmailSettingsDrawerProps) {
@@ -507,85 +504,27 @@ export function WebmailSettingsDrawer({
                         })}
                       </p>
                     )}
-                    {userChoice?.enabled &&
-                      (userChoice.allowed_themes?.length ?? 0) > 0 &&
-                      (() => {
-                        const effectiveThemeId =
-                          selectedThemeId ??
-                          userChoice.selected_theme_id ??
-                          null;
-                        const allowedThemes = userChoice.allowed_themes ?? [];
-                        if (allowedThemes.length === 0) return null;
-                        return (
-                          <div
-                            data-testid="webmail-theme-selector"
-                            className="space-y-2"
-                          >
-                            <div className="text-xs font-medium text-muted-foreground">
-                              {t("webmail_next.appearance.webmail_theme", {
-                                defaultValue: "Webmail Theme",
-                              })}
-                            </div>
-                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                              <Button
-                                type="button"
-                                variant="outline"
-                                data-testid="theme-option-default"
-                                aria-pressed={!effectiveThemeId}
-                                onClick={() => onSelectTheme?.(null)}
-                                className={`h-auto flex-col items-start justify-start gap-0.5 px-3 py-2 text-left text-xs transition-colors ${
-                                  !effectiveThemeId
-                                    ? "border-[var(--um-ink)] bg-[var(--um-row-hover)] font-medium text-[var(--um-ink)]"
-                                    : "border-input bg-background font-normal text-foreground hover:bg-muted/50"
-                                }`}
-                              >
-                                <span>
-                                  {t(
-                                    "webmail_next.appearance.organization_default",
-                                    {
-                                      defaultValue: "Organization Default",
-                                    },
-                                  )}
-                                </span>
-                              </Button>
-                              {allowedThemes.map((themeItem) => {
-                                const isActive =
-                                  effectiveThemeId === themeItem.id;
-                                return (
-                                  <Button
-                                    key={themeItem.id}
-                                    type="button"
-                                    variant="outline"
-                                    data-testid={`theme-option-${themeItem.id}`}
-                                    aria-pressed={isActive}
-                                    onClick={() =>
-                                      onSelectTheme?.(themeItem.id)
-                                    }
-                                    className={`h-auto items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors ${
-                                      isActive
-                                        ? "border-[var(--um-ink)] bg-[var(--um-row-hover)] font-medium text-[var(--um-ink)]"
-                                        : "border-input bg-background font-normal text-foreground hover:bg-muted/50"
-                                    }`}
-                                  >
-                                    <span className="truncate">
-                                      {themeItem.name || themeItem.id}
-                                    </span>
-                                    {themeItem.primary_color_light && (
-                                      <span
-                                        className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/10"
-                                        style={{
-                                          backgroundColor:
-                                            themeItem.primary_color_light,
-                                        }}
-                                      />
-                                    )}
-                                  </Button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        );
-                      })()}
+                    {onHighContrastChange && (
+                      <label
+                        data-testid="settings-high-contrast-toggle"
+                        className="flex items-center justify-between gap-3 rounded-md border border-input bg-background px-3 py-2.5 text-xs cursor-pointer"
+                      >
+                        <div className="font-medium text-foreground">
+                          {t("appearance.high_contrast", {
+                            defaultValue: "High Contrast",
+                          })}
+                        </div>
+                        <Checkbox
+                          checked={highContrast}
+                          onCheckedChange={(checked) =>
+                            onHighContrastChange(checked === true)
+                          }
+                          aria-label={t("appearance.high_contrast", {
+                            defaultValue: "High Contrast",
+                          })}
+                        />
+                      </label>
+                    )}
                     {onReadMarkDelayChange && (
                       <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
                         {t("webmail_next.mark_read")}

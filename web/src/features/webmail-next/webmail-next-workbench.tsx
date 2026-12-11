@@ -85,6 +85,7 @@ import { WebmailReauthModal } from "./components/webmail-reauth-modal";
 import type { InlineReplyDraftTransfer } from "./components/webmail-inline-reply";
 import { WebmailCommandPalette } from "./components/search/webmail-command-palette";
 import {
+  HIGH_CONTRAST_SUPPLEMENT_ID,
   useWebmailPreferences,
   type UserAppearanceSyncPayload,
 } from "./use-webmail-preferences";
@@ -533,21 +534,21 @@ function WebmailNextWorkbenchDefault({
     readMarkDelay,
     setReadMarkDelay,
     undoSendDelay,
-    selectedThemeId,
-    setSelectedThemeId,
+    highContrast,
+    setHighContrast,
   } = useWebmailPreferences({
     serverPreferences: userPreferences,
     colorModeLocked: themeOptions?.color_mode_locked,
     colorModeDefault: themeOptions?.color_mode_default,
   });
 
-  const handleSelectTheme = useCallback(
-    (themeId: string | null) => {
-      void setSelectedThemeId(themeId).finally(() => {
+  const handleHighContrastChange = useCallback(
+    (enabled: boolean) => {
+      void setHighContrast(enabled).finally(() => {
         reloadThemeBootstrap?.();
       });
     },
-    [setSelectedThemeId, reloadThemeBootstrap],
+    [setHighContrast, reloadThemeBootstrap],
   );
 
   useEffect(() => {
@@ -4652,11 +4653,15 @@ function WebmailNextWorkbenchDefault({
                 onVacationUpdated={refetchRules}
                 colorModeLocked={themeOptions?.color_mode_locked}
                 colorModeDefault={themeOptions?.color_mode_default}
-                userChoice={userChoice}
-                selectedThemeId={
-                  selectedThemeId ?? userChoice?.selected_theme_id ?? null
+                highContrast={
+                  highContrast ||
+                  Boolean(
+                    userChoice?.selected_supplement_ids?.includes(
+                      HIGH_CONTRAST_SUPPLEMENT_ID,
+                    ),
+                  )
                 }
-                onSelectTheme={handleSelectTheme}
+                onHighContrastChange={handleHighContrastChange}
               />
             </Suspense>
           </WebmailErrorBoundary>

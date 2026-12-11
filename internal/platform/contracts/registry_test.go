@@ -10,7 +10,6 @@ func TestCurrentCoreContracts(t *testing.T) {
 	if c.PluginHostABI != CurrentPluginHostABI ||
 		c.PluginHostAPI != CurrentPluginHostAPI ||
 		c.WebmailAPI != CurrentWebmailAPI ||
-		c.ThemeSDK != CurrentThemeSDK ||
 		c.CoreSDK != CurrentCoreSDK {
 		t.Fatalf("unexpected core version constants: %+v", c)
 	}

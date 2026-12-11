@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import {
   ArrowLeft,
   Calendar,
@@ -38,7 +38,6 @@ import {
 } from "@/app/console-context";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -49,7 +48,6 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
-import { JsonSchemaForm } from "@/features/openplatform/json-schema-form";
 import {
   isStepUpCancelled,
   useStepUpRetry,
@@ -59,13 +57,12 @@ import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import {
   discardAppearanceDraft,
   getAppearanceSettings,
-  listAppearanceThemes,
   publishAppearance,
   resetDomainInheritance,
   saveAppearanceDraft,
   uploadAppearanceAsset,
 } from "./api";
-import { BUILTIN_DEFAULT_THEME_ID, normalizeThemeId } from "./builtin-theme";
+import { BUILTIN_DEFAULT_THEME_ID } from "./builtin-theme";
 import {
   DEFAULT_PRIMARY_COLOR_DARK,
   DEFAULT_PRIMARY_COLOR_LIGHT,
@@ -74,7 +71,6 @@ import {
   type AppearanceScope,
   AppearanceSettingsRecord,
   AppearanceSettingsResponse,
-  AppearanceThemeSummary,
   ColorModeDefault,
   DensityDefault,
   FontStackPreset,
@@ -307,9 +303,6 @@ export function CustomizerPage() {
 
   const canManagePlatform = isSuperAdmin || domainScope === "all";
   const userOverrodeScopeRef = useRef(false);
-  const [searchParams] = useSearchParams();
-  const themeQueryParam = searchParams.get("theme")?.trim() || "";
-
   const [scope, setScope] = useState<AppearanceScope>(() => {
     if (consoleDomain?.selectedDomainId) return "domain";
     return canManagePlatform ? "platform" : "domain";
@@ -327,21 +320,14 @@ export function CustomizerPage() {
     }
   }, [consoleDomain?.selectedDomainId]);
 
-  const [themes, setThemes] = useState<AppearanceThemeSummary[]>([]);
   const [settingsRes, setSettingsRes] =
     useState<AppearanceSettingsResponse | null>(null);
 
-  const [draftThemeId, setDraftThemeId] = useState<string>(
-    normalizeThemeId(themeQueryParam) || BUILTIN_DEFAULT_THEME_ID,
-  );
-  const [themeTokensById, setThemeTokensById] = useState<
-    Record<string, Record<string, unknown>>
-  >({});
+  const [activeThemeTokens, setActiveThemeTokens] = useState<
+    Record<string, unknown> | undefined
+  >(undefined);
   const [identityDraft, setIdentityDraft] = useState<SiteIdentity>({});
   const [optionsDraft, setOptionsDraft] = useState<ThemeOptionsPayload>({});
-  const [userChoiceEnabled, setUserChoiceEnabled] = useState<boolean>(false);
-  const [inheritUserChoice, setInheritUserChoice] = useState(false);
-  const [userChoiceThemeIds, setUserChoiceThemeIds] = useState<string[]>([]);
 
   const [isDirty, setIsDirty] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -355,8 +341,6 @@ export function CustomizerPage() {
     theme: true,
     typography: false,
     login: false,
-    custom: false,
-    user_choice: false,
   });
 
   // Preview toolbar state
@@ -380,22 +364,18 @@ export function CustomizerPage() {
     });
   }, []);
 
-  // Fetch domains & themes on mount
+  // Fetch domains on mount
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
-        const [themesData, domainsData] = await Promise.all([
-          listAppearanceThemes(),
-          request<{ domains: DomainSummary[] }>(
-            "/api/v1/domains?page_size=100",
-            {
-              cache: "no-store",
-            },
-          ),
-        ]);
+        const domainsData = await request<{ domains: DomainSummary[] }>(
+          "/api/v1/domains?page_size=100",
+          {
+            cache: "no-store",
+          },
+        );
         if (cancelled) return;
-        setThemes(themesData.themes ?? []);
         const rawDomains = domainsData.domains ?? [];
         const filteredDomains =
           domainScope === "selected"
@@ -425,21 +405,8 @@ export function CustomizerPage() {
       setLoading(true);
       setLoadError(null);
       try {
-        const res = await getAppearanceSettings(
-          targetScope,
-          domainId,
-          themeQueryParam || undefined,
-        );
+        const res = await getAppearanceSettings(targetScope, domainId);
         setSettingsRes(res);
-        const serverThemeId = normalizeThemeId(
-          res.settings.draft_theme_id ||
-            res.settings.theme_id ||
-            res.effective.theme_id ||
-            BUILTIN_DEFAULT_THEME_ID,
-        );
-        const activeThemeId =
-          normalizeThemeId(themeQueryParam) || serverThemeId;
-        setDraftThemeId(activeThemeId);
         setIdentityDraft(
           res.settings.identity_draft ?? res.settings.identity ?? {},
         );
@@ -452,96 +419,23 @@ export function CustomizerPage() {
           typeof loadedTokens === "object" &&
           !Array.isArray(loadedTokens)
         ) {
-          setThemeTokensById((prev) => ({
-            ...prev,
-            [activeThemeId]: loadedTokens,
-          }));
+          setActiveThemeTokens(loadedTokens);
+        } else {
+          setActiveThemeTokens(undefined);
         }
-        const inherited = res.settings.user_choice_inherited === true;
-        const choice = inherited ? res.platform_baseline : res.settings;
-        setInheritUserChoice(inherited);
-        setUserChoiceEnabled(Boolean(choice?.user_choice_enabled));
-        setUserChoiceThemeIds(choice?.user_choice_theme_ids ?? []);
-        setIsDirty(Boolean(themeQueryParam && activeThemeId !== serverThemeId));
+        setIsDirty(false);
       } catch (err) {
         setLoadError(errorMessageRef.current(err));
       } finally {
         setLoading(false);
       }
     },
-    [themeQueryParam],
+    [],
   );
 
   useEffect(() => {
     void loadSettings(scope, selectedDomainId);
   }, [loadSettings, scope, selectedDomainId]);
-
-  const selectedTheme = useMemo(
-    () => themes.find((item) => item.id === draftThemeId),
-    [themes, draftThemeId],
-  );
-
-  const inlineThemeTokens = useMemo(() => {
-    const raw =
-      (selectedTheme as { tokens?: Record<string, unknown> } | undefined)
-        ?.tokens ??
-      (
-        selectedTheme?.manifest as
-          { tokens?: Record<string, unknown> } | undefined
-      )?.tokens;
-    return raw && typeof raw === "object" && !Array.isArray(raw)
-      ? raw
-      : undefined;
-  }, [selectedTheme]);
-
-  const activeThemeTokens = inlineThemeTokens ?? themeTokensById[draftThemeId];
-
-  const handleThemeChange = async (nextThemeId: string) => {
-    setDraftThemeId(nextThemeId);
-    setIsDirty(true);
-    if (scope === "domain" && !selectedDomainId) return;
-    try {
-      const res = await getAppearanceSettings(
-        scope,
-        selectedDomainId,
-        nextThemeId,
-      );
-      setOptionsDraft(
-        res.theme_options?.options_draft ??
-          res.theme_options?.options ??
-          res.effective?.options ??
-          {},
-      );
-      setSettingsRes((prev) =>
-        prev
-          ? {
-              ...prev,
-              theme_options: res.theme_options,
-              platform_options: res.platform_options,
-            }
-          : res,
-      );
-      const loadedTokens = res.tokens ?? res.theme_tokens;
-      if (
-        loadedTokens &&
-        typeof loadedTokens === "object" &&
-        !Array.isArray(loadedTokens)
-      ) {
-        setThemeTokensById((prev) => ({
-          ...prev,
-          [nextThemeId]: loadedTokens,
-        }));
-      }
-    } catch (err) {
-      toast({
-        variant: "destructive",
-        title: t("appearance.customizer.load_theme_failed", {
-          defaultValue: "Failed to load theme options",
-        }),
-        description: errorMessage(err),
-      });
-    }
-  };
 
   const effectiveIdentity = useMemo(() => {
     if (scope === "domain") {
@@ -561,19 +455,13 @@ export function CustomizerPage() {
   }, [optionsDraft, scope, settingsRes]);
 
   const styleVariations = useMemo(
-    () =>
-      selectedTheme?.manifest?.style_variations ??
-      settingsRes?.style_variations ??
-      [],
-    [selectedTheme, settingsRes?.style_variations],
+    () => settingsRes?.style_variations ?? [],
+    [settingsRes?.style_variations],
   );
 
   const tokenBindings = useMemo(
-    () =>
-      selectedTheme?.manifest?.token_bindings ??
-      settingsRes?.token_bindings ??
-      undefined,
-    [selectedTheme, settingsRes?.token_bindings],
+    () => settingsRes?.token_bindings ?? undefined,
+    [settingsRes?.token_bindings],
   );
 
   const previewSnapshot: PreviewFrameSnapshot = useMemo(
@@ -582,7 +470,7 @@ export function CustomizerPage() {
       view: previewView,
       colorMode: previewColorMode,
       viewport: previewViewport,
-      themeId: draftThemeId,
+      themeId: BUILTIN_DEFAULT_THEME_ID,
       tokens: activeThemeTokens,
       styleVariations,
       tokenBindings,
@@ -591,7 +479,6 @@ export function CustomizerPage() {
     }),
     [
       activeThemeTokens,
-      draftThemeId,
       effectiveIdentity,
       effectiveOptions,
       previewColorMode,
@@ -705,15 +592,9 @@ export function CustomizerPage() {
       const savedRes = await saveAppearanceDraft({
         scope,
         domain_id: scope === "domain" ? selectedDomainId : null,
-        theme_id: draftThemeId,
+        theme_id: BUILTIN_DEFAULT_THEME_ID,
         identity_draft: identityDraft,
         options_draft: currentOptions(optionsDraft),
-        ...(scope === "domain" && inheritUserChoice
-          ? { inherit_user_choice: true }
-          : {
-              user_choice_enabled: userChoiceEnabled,
-              user_choice_theme_ids: userChoiceThemeIds,
-            }),
       });
       const savedSettings =
         savedRes &&
@@ -946,12 +827,12 @@ export function CustomizerPage() {
         >
           <div className="flex items-center justify-between gap-2">
             <Link
-              to="/console/appearance/themes"
+              to="/console"
               className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors shrink-0"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>
-                {t("appearance.customizer.back_to_themes", {
+                {t("common.back", {
                   defaultValue: "返回",
                 })}
               </span>
@@ -1464,61 +1345,6 @@ export function CustomizerPage() {
               isOpen={openSections.theme}
               onToggle={toggleSection}
             >
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium">
-                    {t("appearance.customizer.active_theme", {
-                      defaultValue: "Active Theme",
-                    })}
-                  </label>
-                  <InheritanceBadge
-                    show={scope === "domain"}
-                    inherited={
-                      draftThemeId ===
-                      normalizeThemeId(
-                        settingsRes?.platform_baseline?.theme_id ??
-                          BUILTIN_DEFAULT_THEME_ID,
-                      )
-                    }
-                    onReset={() =>
-                      void handleThemeChange(
-                        normalizeThemeId(
-                          settingsRes?.platform_baseline?.theme_id ??
-                            BUILTIN_DEFAULT_THEME_ID,
-                        ),
-                      )
-                    }
-                    inheritedLabel={inheritedLabel}
-                    resetLabel={resetLabel}
-                  />
-                </div>
-                <Select
-                  value={draftThemeId}
-                  onValueChange={(val) => {
-                    void handleThemeChange(val);
-                  }}
-                >
-                  <SelectTrigger
-                    aria-label={t("appearance.customizer.active_theme", {
-                      defaultValue: "Active Theme",
-                    })}
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {themes
-                      .filter((theme) => theme.manifest?.class !== "supplement")
-                      .map((theme) => (
-                        <SelectItem key={theme.id} value={theme.id}>
-                          {t(`theme.${theme.id}.name`, {
-                            defaultValue: theme.manifest?.name || theme.id,
-                          })}
-                        </SelectItem>
-                      ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
               {styleVariations.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
@@ -1577,14 +1403,7 @@ export function CustomizerPage() {
                             ))}
                           </div>
                           <span className="text-xs font-medium truncate w-full">
-                            {selectedTheme
-                              ? t(
-                                  `theme.${selectedTheme.id}.style.${variation.id}`,
-                                  {
-                                    defaultValue: variation.name,
-                                  },
-                                )
-                              : variation.name}
+                            {variation.name}
                           </span>
                         </button>
                       );
@@ -2054,140 +1873,6 @@ export function CustomizerPage() {
                   }
                 />
               </div>
-            </AccordionSection>
-
-            {/* 6. Theme Custom Options */}
-            {selectedTheme?.manifest?.config_schema && (
-              <AccordionSection
-                id="custom"
-                title={t("appearance.customizer.section.custom", {
-                  defaultValue: "Theme Custom Options",
-                })}
-                isOpen={openSections.custom}
-                onToggle={toggleSection}
-              >
-                {scope === "domain" && (
-                  <div className="flex justify-end">
-                    <InheritanceBadge
-                      show
-                      inherited={isOptionInherited("custom")}
-                      onReset={() => handleResetOptionField("custom")}
-                      inheritedLabel={inheritedLabel}
-                      resetLabel={resetLabel}
-                    />
-                  </div>
-                )}
-                <JsonSchemaForm
-                  schema={selectedTheme.manifest.config_schema}
-                  value={effectiveOptions.custom ?? {}}
-                  onChange={(next) => updateOptionsField("custom", next)}
-                />
-              </AccordionSection>
-            )}
-
-            {/* 7. User Self-Selection */}
-            <AccordionSection
-              id="user_choice"
-              title={t("appearance.customizer.section.user_choice", {
-                defaultValue: "User Self-Selection",
-              })}
-              isOpen={openSections.user_choice}
-              onToggle={toggleSection}
-            >
-              <div className="flex items-center justify-between rounded-md border p-2.5">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-xs font-medium">
-                    {t("appearance.customizer.user_choice_enabled", {
-                      defaultValue: "Allow users to choose skin",
-                    })}
-                  </span>
-                  <InheritanceBadge
-                    show={scope === "domain"}
-                    inherited={inheritUserChoice}
-                    onReset={() => {
-                      setInheritUserChoice(true);
-                      setUserChoiceEnabled(
-                        Boolean(
-                          settingsRes?.platform_baseline?.user_choice_enabled,
-                        ),
-                      );
-                      setUserChoiceThemeIds(
-                        settingsRes?.platform_baseline?.user_choice_theme_ids ??
-                          [],
-                      );
-                      setIsDirty(true);
-                    }}
-                    inheritedLabel={inheritedLabel}
-                    resetLabel={resetLabel}
-                  />
-                </div>
-                <Switch
-                  checked={userChoiceEnabled}
-                  onCheckedChange={(checked) => {
-                    setInheritUserChoice(false);
-                    setUserChoiceEnabled(checked);
-                    setIsDirty(true);
-                  }}
-                />
-              </div>
-
-              {(["base", "supplement"] as const).map((kind) => {
-                const choices = themes.filter(
-                  (item) => (item.manifest?.class ?? "base") === kind,
-                );
-                if (
-                  kind === "supplement" &&
-                  !choices.some((item) => item.id === "builtin-high-contrast")
-                ) {
-                  choices.push({
-                    id: "builtin-high-contrast",
-                    active_version: "",
-                    is_builtin: true,
-                    auto_update: false,
-                    status: "builtin",
-                    manifest: {
-                      class: "supplement",
-                      name: t("appearance.high_contrast"),
-                    },
-                  });
-                }
-                if (kind === "base" && !userChoiceEnabled) return null;
-                return (
-                  <fieldset key={kind} className="space-y-2">
-                    <legend className="text-xs font-medium text-muted-foreground">
-                      {t(
-                        kind === "base"
-                          ? "appearance.customizer.user_choice_allowlist"
-                          : "appearance.supplemental_themes",
-                      )}
-                    </legend>
-                    {choices.map((item) => (
-                      <label
-                        key={item.id}
-                        className="flex items-center gap-2 text-xs cursor-pointer"
-                      >
-                        <Checkbox
-                          checked={userChoiceThemeIds.includes(item.id)}
-                          onCheckedChange={(next) => {
-                            setInheritUserChoice(false);
-                            setUserChoiceThemeIds((prev) =>
-                              next === true
-                                ? Array.from(new Set([...prev, item.id]))
-                                : prev.filter((id) => id !== item.id),
-                            );
-                            setIsDirty(true);
-                          }}
-                        />
-                        <span>
-                          {t(`theme.${item.id}.name`, {
-                            defaultValue: item.manifest?.name || item.id,
-                          })}
-                        </span>
-                      </label>
-                    ))}
-                  </fieldset>
-                );
-              })}
             </AccordionSection>
           </div>
         </div>

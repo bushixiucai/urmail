@@ -13,7 +13,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
 type stubUpgradeCatalogUpdater struct {
@@ -223,110 +222,4 @@ func TestUpgradeCheckHandler_Post(t *testing.T) {
 			t.Fatalf("expected catalog update 2.1.0, got %+v", rep.AvailableUpdates)
 		}
 	})
-}
-
-type stubUpgradeThemeLister struct {
-	themes   []theme.ThemeRecord
-	packages map[string][]theme.ThemePackageRecord
-}
-
-func (s *stubUpgradeThemeLister) ListThemes(_ context.Context) ([]theme.ThemeRecord, error) {
-	return s.themes, nil
-}
-
-func (s *stubUpgradeThemeLister) ListThemePackages(_ context.Context, themeID string) ([]theme.ThemePackageRecord, error) {
-	return s.packages[themeID], nil
-}
-
-func TestUpgradeCheckHandler_ThemesAndCatalog(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	pLister := &stubUpgradePluginLister{}
-	tLister := &stubUpgradeThemeLister{
-		themes: []theme.ThemeRecord{
-			{
-				ID:            "builtin-default",
-				IsBuiltin:     true,
-				ActiveVersion: "1.0.0",
-				Status:        theme.StatusRunning,
-				Manifest:      theme.BuiltinDefaultManifest(),
-			},
-			{
-				ID:            "compat-skin",
-				ActiveVersion: "1.0.0",
-				Status:        theme.StatusRunning,
-				Manifest: theme.ThemeManifest{
-					SchemaVersion: 3,
-					Kind:          "theme",
-					Class:         "base",
-					ID:            "compat-skin",
-					Version:       "1.0.0",
-					Compatibility: &theme.ThemeCompatibilityManifest{
-						WebmailAPI:    ">=1.0.0 <3.0.0",
-						UrmailVersion: ">=1.0.0 <3.0.0",
-					},
-				},
-			},
-			{
-				ID:            "old-skin",
-				ActiveVersion: "1.0.0",
-				Status:        theme.StatusRunning,
-				Manifest: theme.ThemeManifest{
-					SchemaVersion: 2,
-					Kind:          "theme",
-					ID:            "old-skin",
-					Version:       "1.0.0",
-					Compatibility: &theme.ThemeCompatibilityManifest{
-						WebmailAPI:    ">=1.0.0 <2.0.0",
-						UrmailVersion: ">=1.0.0 <2.0.0",
-					},
-				},
-			},
-		},
-	}
-	catStub := &stubUpgradeCatalogUpdater{
-		updates: []catalog.AvailableUpdate{{
-			ID:             "old-skin",
-			Kind:           catalog.KindTheme,
-			CurrentVersion: "1.0.0",
-			Release:        catalog.ReleaseEntry{Version: "2.0.0"},
-			SourceName:     "official",
-		}},
-	}
-
-	h := &UpgradeCheckHandler{
-		Plugins: pLister,
-		Themes:  tLister,
-		Catalog: catStub,
-	}
-	r := gin.New()
-	r.POST("/api/v1/console/system/upgrade-check", h.Post)
-
-	override := contracts.CurrentCoreContracts("2.0.0")
-	override.WebmailAPI = "2.0.0"
-	payload, _ := json.Marshal(map[string]any{
-		"target_version":     "2.0.0",
-		"contracts_override": override,
-	})
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/console/system/upgrade-check", bytes.NewReader(payload))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
-	}
-	var rep plugin.UpgradePreflightReport
-	if err := json.Unmarshal(w.Body.Bytes(), &rep); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if len(rep.ThemeCompatible) != 1 || rep.ThemeCompatible[0].ThemeID != "compat-skin" {
-		t.Fatalf("unexpected theme_compatible: %+v", rep.ThemeCompatible)
-	}
-	if len(rep.ThemeWillDisable) != 1 || rep.ThemeWillDisable[0].ThemeID != "old-skin" {
-		t.Fatalf("unexpected theme_will_disable: %+v", rep.ThemeWillDisable)
-	}
-	if len(rep.ThemeAvailableUpdates) != 1 || rep.ThemeAvailableUpdates[0].AvailableVersion != "2.0.0" {
-		t.Fatalf("unexpected theme_available_updates: %+v", rep.ThemeAvailableUpdates)
-	}
 }

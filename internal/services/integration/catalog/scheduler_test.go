@@ -19,9 +19,7 @@ import (
 
 	"go.uber.org/zap/zaptest"
 
-	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
 var _ plugin.V2Store = (*schedulerPluginStore)(nil)
@@ -229,151 +227,6 @@ func (s *schedulerPluginStore) DeleteAccountLinksByPlugin(_ context.Context, _ s
 	return nil
 }
 
-type schedulerThemeStore struct {
-	mu         sync.Mutex
-	themes     map[string]theme.ThemeRecord
-	packages   map[string]map[string]theme.ThemePackageRecord
-	publishers map[string]theme.TrustedPublisherRecord
-}
-
-func newSchedulerThemeStore() *schedulerThemeStore {
-	return &schedulerThemeStore{
-		themes:     make(map[string]theme.ThemeRecord),
-		packages:   make(map[string]map[string]theme.ThemePackageRecord),
-		publishers: make(map[string]theme.TrustedPublisherRecord),
-	}
-}
-
-func (s *schedulerThemeStore) EnsureBuiltinTheme(_ context.Context, rec theme.ThemeRecord) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rec.IsBuiltin = true
-	rec.InstallSource = "builtin"
-	s.themes[rec.ID] = rec
-	return nil
-}
-
-func (s *schedulerThemeStore) SaveThemePackage(_ context.Context, pkg theme.ThemePackageRecord, checkedCoreVersion string) (theme.ThemePackageRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.packages[pkg.ThemeID] == nil {
-		s.packages[pkg.ThemeID] = make(map[string]theme.ThemePackageRecord)
-	}
-	s.packages[pkg.ThemeID][pkg.Version] = pkg
-
-	rec, exists := s.themes[pkg.ThemeID]
-	if !exists {
-		rec = theme.ThemeRecord{
-			ID:         pkg.ThemeID,
-			AutoUpdate: pkg.Publisher == theme.OfficialPublisher,
-			Status:     theme.StatusStopped,
-		}
-	}
-	rec.ActiveVersion = pkg.Version
-	rec.Publisher = pkg.Publisher
-	rec.Manifest = pkg.Manifest
-	rec.CheckedCoreVersion = checkedCoreVersion
-	rec.InstallSource = pkg.InstallSource
-	if rec.InstallSource == "" {
-		rec.InstallSource = "unknown"
-	}
-	s.themes[pkg.ThemeID] = rec
-	return pkg, nil
-}
-
-func (s *schedulerThemeStore) GetThemePackage(_ context.Context, themeID, version string) (theme.ThemePackageRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p, ok := s.packages[themeID][version]
-	if !ok {
-		return theme.ThemePackageRecord{}, theme.ErrPackageNotFound
-	}
-	return p, nil
-}
-
-func (s *schedulerThemeStore) ListThemePackages(_ context.Context, themeID string) ([]theme.ThemePackageRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]theme.ThemePackageRecord, 0, len(s.packages[themeID]))
-	for _, p := range s.packages[themeID] {
-		out = append(out, p)
-	}
-	return out, nil
-}
-
-func (s *schedulerThemeStore) GetTheme(_ context.Context, themeID string) (theme.ThemeRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rec, ok := s.themes[themeID]
-	if !ok {
-		return theme.ThemeRecord{}, theme.ErrThemeNotFound
-	}
-	return rec, nil
-}
-
-func (s *schedulerThemeStore) ListThemes(_ context.Context) ([]theme.ThemeRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]theme.ThemeRecord, 0, len(s.themes))
-	for _, rec := range s.themes {
-		out = append(out, rec)
-	}
-	return out, nil
-}
-
-func (s *schedulerThemeStore) DeleteTheme(_ context.Context, themeID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.themes, themeID)
-	return nil
-}
-
-func (s *schedulerThemeStore) SetThemeCompatState(_ context.Context, themeID, status string, incompatibleReason *contracts.CompatibilityReport, checkedCoreVersion string, wasActiveBeforeIncompat bool) (theme.ThemeRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rec, ok := s.themes[themeID]
-	if !ok {
-		return theme.ThemeRecord{}, theme.ErrThemeNotFound
-	}
-	rec.Status = status
-	rec.IncompatibleReason = incompatibleReason
-	rec.CheckedCoreVersion = checkedCoreVersion
-	rec.WasActiveBeforeIncompat = wasActiveBeforeIncompat
-	s.themes[themeID] = rec
-	return rec, nil
-}
-
-func (s *schedulerThemeStore) SetThemeAutoUpdate(_ context.Context, themeID string, autoUpdate bool) (theme.ThemeRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rec, ok := s.themes[themeID]
-	if !ok {
-		return theme.ThemeRecord{}, theme.ErrThemeNotFound
-	}
-	rec.AutoUpdate = autoUpdate
-	s.themes[themeID] = rec
-	return rec, nil
-}
-
-func (s *schedulerThemeStore) AssignTheme(_ context.Context, _ string, _ *int64, _ string) error {
-	return nil
-}
-func (s *schedulerThemeStore) GetThemeAssignment(_ context.Context, _ string, _ *int64) (theme.ThemeAssignmentRecord, error) {
-	return theme.ThemeAssignmentRecord{}, nil
-}
-func (s *schedulerThemeStore) ListThemeAssignments(_ context.Context) ([]theme.ThemeAssignmentRecord, error) {
-	return nil, nil
-}
-func (s *schedulerThemeStore) GetTrustedPublisher(_ context.Context, publisher string) (theme.TrustedPublisherRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tp, ok := s.publishers[publisher]
-	if !ok {
-		return theme.TrustedPublisherRecord{}, theme.ErrUntrustedPublisher
-	}
-	return tp, nil
-}
-
 type recordedAudit struct {
 	action string
 	target string
@@ -428,36 +281,6 @@ func buildSignedPluginZip(t *testing.T, priv ed25519.PrivateKey, id, version, pu
 	return archiveBytes, "sha256:" + hex.EncodeToString(sum[:])
 }
 
-func buildSignedThemeZip(t *testing.T, priv ed25519.PrivateKey, id, version, publisher string) ([]byte, string) {
-	t.Helper()
-	m := theme.ThemeManifest{
-		SchemaVersion: theme.SupportedSchemaVersion,
-		Kind:          "theme",
-		ID:            id,
-		Name:          id,
-		Version:       version,
-		Publisher:     publisher,
-		Compatibility: &theme.ThemeCompatibilityManifest{
-			WebmailAPI:    ">=1.0.0",
-			ThemeSDK:      ">=1.0.0",
-			UrmailVersion: ">=1.0.0",
-		},
-	}
-	manifestRaw, err := json.Marshal(m)
-	if err != nil {
-		t.Fatalf("marshal theme manifest: %v", err)
-	}
-	archiveBytes, _, _, err := theme.PackThemeArchive(theme.ThemeArchive{
-		ManifestRaw: manifestRaw,
-		TokensJSON:  []byte(`{"light":{"--um-ground":"#111111"},"dark":{}}`),
-	}, priv)
-	if err != nil {
-		t.Fatalf("pack theme archive: %v", err)
-	}
-	sum := sha256.Sum256(archiveBytes)
-	return archiveBytes, "sha256:" + hex.EncodeToString(sum[:])
-}
-
 func TestNewSchedulerDefaultsAndEnvOverride(t *testing.T) {
 	s1 := NewScheduler(SchedulerConfig{})
 	if s1.InitialDelay != DefaultInitialDelay {
@@ -494,10 +317,6 @@ func TestSchedulerSyncAndAutoUpdate(t *testing.T) {
 	majorArchive, majorDigest := buildSignedPluginZip(t, priv, "major-plugin", "2.0.0", publisher, []string{"mail:read"})
 	// 4. manual-plugin: 1.0.0 -> 1.1.0 (AutoUpdate=false -> MUST NOT auto-update)
 	manualArchive, manualDigest := buildSignedPluginZip(t, priv, "manual-plugin", "1.1.0", publisher, []string{"mail:read"})
-	// 5. safe-theme: 1.0.0 -> 1.0.1 (same major -> SHOULD auto-update)
-	themeArchive, themeDigest := buildSignedThemeZip(t, priv, "safe-theme", "1.0.1", publisher)
-	// 6. major-theme: 1.0.0 -> 2.0.0 (major bump -> MUST NOT auto-update)
-	majorThemeArchive, majorThemeDigest := buildSignedThemeZip(t, priv, "major-theme", "2.0.0", publisher)
 
 	idx := Index{
 		SchemaVersion: 1,
@@ -537,22 +356,6 @@ func TestSchedulerSyncAndAutoUpdate(t *testing.T) {
 				}},
 			},
 		},
-		Themes: []CatalogItem{
-			{
-				ID: "safe-theme", Name: "Safe Theme", Kind: KindTheme, Publisher: publisher,
-				Releases: []ReleaseEntry{{
-					Version: "1.0.1", Digest: themeDigest, DownloadURL: "http://catalog.local/safe-theme-1.0.1.urtheme",
-					Compatibility: &CatalogCompatibility{WebmailAPI: ">=1.0.0", ThemeSDK: ">=1.0.0", UrmailVersion: ">=1.0.0"},
-				}},
-			},
-			{
-				ID: "major-theme", Name: "Major Theme", Kind: KindTheme, Publisher: publisher,
-				Releases: []ReleaseEntry{{
-					Version: "2.0.0", Digest: majorThemeDigest, DownloadURL: "http://catalog.local/major-theme-2.0.0.urtheme",
-					Compatibility: &CatalogCompatibility{WebmailAPI: ">=1.0.0", ThemeSDK: ">=1.0.0", UrmailVersion: ">=1.0.0"},
-				}},
-			},
-		},
 	}
 	idxBytes, err := json.Marshal(idx)
 	if err != nil {
@@ -579,10 +382,6 @@ func TestSchedulerSyncAndAutoUpdate(t *testing.T) {
 				body = majorArchive
 			case "http://catalog.local/manual-1.1.0.urplug":
 				body = manualArchive
-			case "http://catalog.local/safe-theme-1.0.1.urtheme":
-				body = themeArchive
-			case "http://catalog.local/major-theme-2.0.0.urtheme":
-				body = majorThemeArchive
 			default:
 				return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("not found"))}, nil
 			}
@@ -632,21 +431,10 @@ func TestSchedulerSyncAndAutoUpdate(t *testing.T) {
 		t.Fatalf("plugin.NewService: %v", err)
 	}
 
-	thStore := newSchedulerThemeStore()
-	thStore.publishers[publisher] = theme.TrustedPublisherRecord{Publisher: publisher, PublicKeyB64: pubB64}
-	thStore.themes["safe-theme"] = theme.ThemeRecord{
-		ID: "safe-theme", ActiveVersion: "1.0.0", Publisher: publisher, AutoUpdate: true,
-	}
-	thStore.themes["major-theme"] = theme.ThemeRecord{
-		ID: "major-theme", ActiveVersion: "1.0.0", Publisher: publisher, AutoUpdate: true,
-	}
-	thSvc := theme.NewService(thStore)
-
 	auditor := &memAuditor{}
 	sched := NewScheduler(SchedulerConfig{
 		Catalog:     catSvc,
 		Plugins:     plugSvc,
-		Themes:      thSvc,
 		Auditor:     auditor,
 		CoreVersion: "1.0.0",
 		BundledDir:  t.TempDir(),
@@ -669,18 +457,8 @@ func TestSchedulerSyncAndAutoUpdate(t *testing.T) {
 			t.Fatalf("%s version = %q, want 1.0.0 (should not auto-update)", id, pl.Version)
 		}
 	}
-	// Verify safe-theme updated to 1.0.1 with InstallSource=catalog
-	safeTh, _ := thStore.GetTheme(ctx, "safe-theme")
-	if safeTh.ActiveVersion != "1.0.1" || safeTh.InstallSource != "catalog" {
-		t.Fatalf("safe-theme = %+v, want version 1.0.1 and install_source=catalog", safeTh)
-	}
-	// Verify major-theme stayed at 1.0.0
-	majorTh, _ := thStore.GetTheme(ctx, "major-theme")
-	if majorTh.ActiveVersion != "1.0.0" {
-		t.Fatalf("major-theme version = %q, want 1.0.0", majorTh.ActiveVersion)
-	}
 	// Verify audit logs
-	if len(auditor.entries) != 2 {
-		t.Fatalf("expected 2 audit entries, got %+v", auditor.entries)
+	if len(auditor.entries) != 1 {
+		t.Fatalf("expected 1 audit entry, got %+v", auditor.entries)
 	}
 }

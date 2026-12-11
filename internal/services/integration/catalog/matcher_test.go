@@ -79,40 +79,6 @@ func TestFindBestCompatibleUpdate(t *testing.T) {
 	}
 }
 
-func TestFindBestCompatibleUpdateTheme(t *testing.T) {
-	core := contracts.CurrentCoreContracts("2.1.0")
-	idx := &Index{
-		SchemaVersion: 1,
-		Themes: []CatalogItem{
-			{
-				ID:   "vellum-dark",
-				Kind: KindTheme,
-				Releases: []ReleaseEntry{
-					{
-						ManifestSchema: 3, Version: "1.1.0",
-						Compatibility: &CatalogCompatibility{
-							WebmailAPI:    "^1.0.0",
-							UrmailVersion: ">=2.0.0",
-						},
-					},
-					{
-						ManifestSchema: 3, Version: "2.0.0",
-						Compatibility: &CatalogCompatibility{
-							WebmailAPI:    "^2.0.0",
-							UrmailVersion: ">=2.0.0",
-						},
-					},
-				},
-			},
-		},
-	}
-
-	got := FindBestCompatibleUpdate([]*Index{idx}, KindTheme, "vellum-dark", "1.0.0", false, core)
-	if got == nil || got.Version != "1.1.0" {
-		t.Fatalf("expected theme 1.1.0, got %+v", got)
-	}
-}
-
 func TestScanLocalBundledDir(t *testing.T) {
 	// Non-existent dir returns empty Index without error.
 	emptyIdx, err := ScanLocalBundledDir(filepath.Join(t.TempDir(), "does-not-exist"))
@@ -182,16 +148,6 @@ func TestScanLocalBundledDir(t *testing.T) {
 
 func TestIsReleaseCompatibleCoreSDKV4AndV2(t *testing.T) {
 	core := contracts.CurrentCoreContracts("1.2.0")
-	themeRel := ReleaseEntry{
-		Version: "3.0.0",
-		Compatibility: &CatalogCompatibility{
-			CoreSDK:       "^2.0.0",
-			UrmailVersion: "*",
-		},
-	}
-	if !IsReleaseCompatible(KindTheme, themeRel, core) {
-		t.Fatal("expected Theme Manifest v2 release with core_sdk ^2.0.0 to be compatible")
-	}
 
 	pluginRel := ReleaseEntry{
 		Version: "3.0.0",

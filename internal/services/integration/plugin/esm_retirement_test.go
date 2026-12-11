@@ -8,7 +8,6 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 	"github.com/bushixiucai/urmail/internal/testdb"
 )
 
@@ -59,25 +58,12 @@ func TestESMAuthorizationRetirementRoundTripPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertSchema(p)
-	th, err := theme.NewPGStore(pool.Pool).GetTheme(ctx, "old-studio")
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertSchema(th)
 	plugins := plugin.NewPGStore(pool.Pool)
-	themes := theme.NewPGStore(pool.Pool)
 	for _, v := range []string{"1.0.0", "1.1.0"} {
 		if _, err := plugins.SavePackage(ctx, plugin.PackageRecord{PluginID: "current-plugin", Version: v, Digest: v, PackageBytes: []byte(v), Publisher: "old-studio",
 			Manifest: plugin.Manifest{ID: "current-plugin", Version: v, SchemaVersion: 5}}); err != nil {
 			t.Fatalf("save v5 plugin %s: %v", v, err)
 		}
-		if _, err := themes.SaveThemePackage(ctx, theme.ThemePackageRecord{ThemeID: "current-theme", Version: v, Digest: v, PackageBytes: []byte(v), Publisher: "old-studio",
-			Manifest: theme.ThemeManifest{ID: "current-theme", Version: v, SchemaVersion: 3}}, "2.0.0"); err != nil {
-			t.Fatalf("save v3 theme %s: %v", v, err)
-		}
-	}
-	if rec, err := themes.RollbackTheme(ctx, "current-theme", "1.0.0"); err != nil || rec.ActiveVersion != "1.0.0" {
-		t.Fatalf("theme rollback: %s, %v", rec.ActiveVersion, err)
 	}
 	for _, rel := range []string{"plugins", "themes"} {
 		var archived int

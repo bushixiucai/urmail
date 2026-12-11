@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,11 +19,9 @@ import (
 
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
-	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
 type compatMemPluginStore struct {
@@ -1147,546 +1144,6 @@ func TestDomainScopeAndCapabilityRoutes(t *testing.T) {
 	}
 }
 
-type memThemeCompatStore struct {
-	themes      map[string]theme.ThemeRecord
-	packages    map[string][]theme.ThemePackageRecord
-	assignments map[string]theme.ThemeAssignmentRecord
-	publishers  map[string]theme.TrustedPublisherRecord
-	nextPkgID   int64
-}
-
-func newMemThemeCompatStore() *memThemeCompatStore {
-	return &memThemeCompatStore{
-		themes:      make(map[string]theme.ThemeRecord),
-		packages:    make(map[string][]theme.ThemePackageRecord),
-		assignments: make(map[string]theme.ThemeAssignmentRecord),
-		publishers:  make(map[string]theme.TrustedPublisherRecord),
-		nextPkgID:   1,
-	}
-}
-
-func (m *memThemeCompatStore) EnsureBuiltinTheme(_ context.Context, rec theme.ThemeRecord) error {
-	now := time.Now().UTC()
-	rec.IsBuiltin = true
-	rec.Status = theme.StatusRunning
-	if rec.InstalledAt.IsZero() {
-		rec.InstalledAt = now
-	}
-	rec.UpdatedAt = now
-	m.themes[rec.ID] = rec
-	return nil
-}
-
-func (m *memThemeCompatStore) SaveThemePackage(_ context.Context, pkg theme.ThemePackageRecord, checkedCoreVersion string) (theme.ThemePackageRecord, error) {
-	now := time.Now().UTC()
-	if pkg.InstalledAt.IsZero() {
-		pkg.InstalledAt = now
-	}
-	pkg.ID = m.nextPkgID
-	m.nextPkgID++
-	m.packages[pkg.ThemeID] = append([]theme.ThemePackageRecord{pkg}, m.packages[pkg.ThemeID]...)
-	m.themes[pkg.ThemeID] = theme.ThemeRecord{
-		ID:                 pkg.ThemeID,
-		ActiveVersion:      pkg.Version,
-		Publisher:          pkg.Publisher,
-		Manifest:           pkg.Manifest,
-		Status:             theme.StatusStopped,
-		CheckedCoreVersion: checkedCoreVersion,
-		InstalledAt:        now,
-		UpdatedAt:          now,
-	}
-	return pkg, nil
-}
-
-func (m *memThemeCompatStore) GetThemePackage(_ context.Context, themeID, version string) (theme.ThemePackageRecord, error) {
-	for _, pkg := range m.packages[themeID] {
-		if pkg.Version == version {
-			return pkg, nil
-		}
-	}
-	return theme.ThemePackageRecord{}, theme.ErrPackageNotFound
-}
-
-func (m *memThemeCompatStore) ListThemePackages(_ context.Context, themeID string) ([]theme.ThemePackageRecord, error) {
-	return slices.Clone(m.packages[themeID]), nil
-}
-
-func (m *memThemeCompatStore) GetTheme(_ context.Context, themeID string) (theme.ThemeRecord, error) {
-	rec, ok := m.themes[themeID]
-	if !ok {
-		return theme.ThemeRecord{}, theme.ErrThemeNotFound
-	}
-	return rec, nil
-}
-
-func (m *memThemeCompatStore) ListThemes(_ context.Context) ([]theme.ThemeRecord, error) {
-	out := make([]theme.ThemeRecord, 0, len(m.themes))
-	for _, rec := range m.themes {
-		out = append(out, rec)
-	}
-	return out, nil
-}
-
-func (m *memThemeCompatStore) DeleteTheme(_ context.Context, themeID string) error {
-	if themeID == theme.BuiltinDefaultID {
-		return theme.ErrBuiltinThemeImmutable
-	}
-	if _, ok := m.themes[themeID]; !ok {
-		return theme.ErrThemeNotFound
-	}
-	delete(m.themes, themeID)
-	delete(m.packages, themeID)
-	for k, a := range m.assignments {
-		if a.ThemeID == themeID {
-			delete(m.assignments, k)
-		}
-	}
-	return nil
-}
-
-func (m *memThemeCompatStore) RollbackTheme(_ context.Context, themeID, targetVersion string) (theme.ThemeRecord, error) {
-	rec, ok := m.themes[themeID]
-	if !ok {
-		return theme.ThemeRecord{}, theme.ErrThemeNotFound
-	}
-	for _, pkg := range m.packages[themeID] {
-		if pkg.Version == targetVersion {
-			rec.ActiveVersion = pkg.Version
-			rec.Publisher = pkg.Publisher
-			rec.Manifest = pkg.Manifest
-			m.themes[themeID] = rec
-			return rec, nil
-		}
-	}
-	return theme.ThemeRecord{}, theme.ErrPackageNotFound
-}
-
-func (m *memThemeCompatStore) SetThemeCompatState(_ context.Context, themeID, status string, incompatibleReason *contracts.CompatibilityReport, checkedCoreVersion string, wasActiveBeforeIncompat bool) (theme.ThemeRecord, error) {
-	rec, ok := m.themes[themeID]
-	if !ok {
-		return theme.ThemeRecord{}, theme.ErrThemeNotFound
-	}
-	rec.Status = status
-	rec.IncompatibleReason = incompatibleReason
-	rec.CheckedCoreVersion = checkedCoreVersion
-	rec.WasActiveBeforeIncompat = wasActiveBeforeIncompat
-	m.themes[themeID] = rec
-	return rec, nil
-}
-
-func (m *memThemeCompatStore) SetThemeAutoUpdate(_ context.Context, themeID string, autoUpdate bool) (theme.ThemeRecord, error) {
-	rec, ok := m.themes[themeID]
-	if !ok {
-		return theme.ThemeRecord{}, theme.ErrThemeNotFound
-	}
-	rec.AutoUpdate = autoUpdate
-	m.themes[themeID] = rec
-	return rec, nil
-}
-
-func themeAssignKey(scope string, domainID *int64) string {
-	if scope == theme.ScopePlatform || domainID == nil {
-		return theme.ScopePlatform
-	}
-	return fmt.Sprintf("%s:%d", theme.ScopeDomain, *domainID)
-}
-
-func (m *memThemeCompatStore) AssignTheme(_ context.Context, scope string, domainID *int64, themeID string) error {
-	if _, ok := m.themes[themeID]; !ok {
-		return theme.ErrThemeNotFound
-	}
-	m.assignments[themeAssignKey(scope, domainID)] = theme.ThemeAssignmentRecord{
-		Scope:    scope,
-		DomainID: domainID,
-		ThemeID:  themeID,
-	}
-	rec := m.themes[themeID]
-	if rec.Status == theme.StatusStopped {
-		rec.Status = theme.StatusRunning
-		m.themes[themeID] = rec
-	}
-	return nil
-}
-
-func (m *memThemeCompatStore) GetThemeAssignment(_ context.Context, scope string, domainID *int64) (theme.ThemeAssignmentRecord, error) {
-	rec, ok := m.assignments[themeAssignKey(scope, domainID)]
-	if !ok {
-		return theme.ThemeAssignmentRecord{}, theme.ErrThemeNotFound
-	}
-	return rec, nil
-}
-
-func (m *memThemeCompatStore) ListThemeAssignments(_ context.Context) ([]theme.ThemeAssignmentRecord, error) {
-	out := make([]theme.ThemeAssignmentRecord, 0, len(m.assignments))
-	for _, rec := range m.assignments {
-		out = append(out, rec)
-	}
-	return out, nil
-}
-
-func (m *memThemeCompatStore) GetTrustedPublisher(_ context.Context, publisher string) (theme.TrustedPublisherRecord, error) {
-	rec, ok := m.publishers[publisher]
-	if !ok || rec.RevokedAt != nil {
-		return theme.TrustedPublisherRecord{}, theme.ErrUntrustedPublisher
-	}
-	return rec, nil
-}
-
-func buildCompatThemeArchive(t *testing.T, manifest theme.ThemeManifest, priv ed25519.PrivateKey) []byte {
-	t.Helper()
-	b, _, _, err := theme.PackThemeArchive(theme.ThemeArchive{
-		Manifest:   manifest,
-		TokensJSON: []byte(`{"light":{"--vellum-ground":"#123456"}}`),
-		DistFiles: map[string][]byte{
-			"theme.css": []byte(`[data-urmail-skin="active"] { --vellum-ground: #123456; }`),
-		},
-	}, priv)
-	if err != nil {
-		t.Fatalf("PackThemeArchive: %v", err)
-	}
-	return b
-}
-
-func TestThemeOpenAPIRoutesAndBootCompat(t *testing.T) {
-	pubB64, priv, err := theme.GeneratePublisherKeypair()
-	if err != nil {
-		t.Fatalf("GeneratePublisherKeypair: %v", err)
-	}
-
-	tStore := newMemThemeCompatStore()
-	tStore.publishers["acme-themes"] = theme.TrustedPublisherRecord{
-		Publisher:    "acme-themes",
-		PublicKeyB64: pubB64,
-	}
-	themeSvc := theme.NewService(tStore)
-	if err := themeSvc.EnsureBuiltinDefault(context.Background()); err != nil {
-		t.Fatalf("EnsureBuiltinDefault: %v", err)
-	}
-
-	svc, err := New(Options{
-		CoreVersion: "1.0.0",
-		OpenAPI: &OpenAPIDeps{
-			Themes:     themeSvc,
-			ThemeStore: tStore,
-			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
-				return &principal.Principal{
-					UserID:       1,
-					TenantID:     1,
-					Role:         "platform_admin",
-					IsSuperAdmin: true,
-					AuthType:     principal.AuthTypeSession,
-					Scopes:       []string{"plugins:read", "appearance:read", "appearance:write"},
-				}, nil
-			},
-			StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
-				if tok == "valid-step-up" {
-					return "totp", nil
-				}
-				return "", errors.New("invalid step-up")
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("gateway.New: %v", err)
-	}
-
-	t.Run("GET /themes lists installed themes", func(t *testing.T) {
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/themes", nil)
-		req.Header.Set("Authorization", "Bearer session-tok")
-		w := httptest.NewRecorder()
-		svc.Router().ServeHTTP(w, req)
-		if w.Code != http.StatusOK {
-			t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
-		}
-		var body struct {
-			Themes []theme.ThemeRecord `json:"themes"`
-		}
-		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
-			t.Fatalf("unmarshal: %v", err)
-		}
-		if len(body.Themes) != 1 || body.Themes[0].ID != theme.BuiltinDefaultID {
-			t.Fatalf("expected only builtin-vellum in list, got %+v", body.Themes)
-		}
-	})
-
-	t.Run("POST /themes rejects allow_unsigned with 403", func(t *testing.T) {
-		archive := buildCompatThemeArchive(t, theme.ThemeManifest{
-			SchemaVersion: 2,
-			Kind:          "theme",
-			ID:            "unsigned-skin",
-			Version:       "1.0.0",
-			Publisher:     "acme-themes",
-			Compatibility: &theme.ThemeCompatibilityManifest{
-				WebmailAPI: "^1.0.0",
-			},
-		}, nil)
-		payload, _ := json.Marshal(map[string]any{
-			"package_b64":    base64.StdEncoding.EncodeToString(archive),
-			"allow_unsigned": true,
-		})
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/themes", bytes.NewReader(payload))
-		req.Header.Set("Authorization", "Bearer session-tok")
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
-		w := httptest.NewRecorder()
-		svc.Router().ServeHTTP(w, req)
-		if w.Code != http.StatusForbidden {
-			t.Fatalf("expected 403 for allow_unsigned, got %d: %s", w.Code, w.Body.String())
-		}
-	})
-
-	t.Run("POST /themes returns 422 THEME_INCOMPATIBLE for incompatible signed archive", func(t *testing.T) {
-		archive := buildCompatThemeArchive(t, theme.ThemeManifest{
-			SchemaVersion: 2,
-			Kind:          "theme",
-			ID:            "future-skin",
-			Version:       "1.0.0",
-			Publisher:     "acme-themes",
-			Compatibility: &theme.ThemeCompatibilityManifest{
-				WebmailAPI:    ">=99.0.0",
-				UrmailVersion: "^1.0.0",
-			},
-		}, priv)
-		payload, _ := json.Marshal(map[string]any{
-			"package_b64": base64.StdEncoding.EncodeToString(archive),
-		})
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/themes", bytes.NewReader(payload))
-		req.Header.Set("Authorization", "Bearer session-tok")
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
-		w := httptest.NewRecorder()
-		svc.Router().ServeHTTP(w, req)
-		if w.Code != http.StatusUnprocessableEntity {
-			t.Fatalf("expected 422, got %d: %s", w.Code, w.Body.String())
-		}
-		var prob map[string]any
-		if err := json.Unmarshal(w.Body.Bytes(), &prob); err != nil {
-			t.Fatalf("unmarshal problem: %v", err)
-		}
-		if prob["code"] != "THEME_INCOMPATIBLE" {
-			t.Fatalf("expected code THEME_INCOMPATIBLE, got %v", prob["code"])
-		}
-	})
-
-	t.Run("POST /themes install, assign, assignments, auto-update, and delete protection", func(t *testing.T) {
-		archive := buildCompatThemeArchive(t, theme.ThemeManifest{
-			SchemaVersion: 2,
-			Kind:          "theme",
-			ID:            "nordic-skin",
-			Version:       "1.0.0",
-			Publisher:     "acme-themes",
-			Compatibility: &theme.ThemeCompatibilityManifest{
-				WebmailAPI:    "^1.0.0",
-				UrmailVersion: "^1.0.0",
-			},
-		}, priv)
-		payload, _ := json.Marshal(map[string]any{
-			"package_b64": base64.StdEncoding.EncodeToString(archive),
-		})
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/themes", bytes.NewReader(payload))
-		req.Header.Set("Authorization", "Bearer session-tok")
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
-		w := httptest.NewRecorder()
-		svc.Router().ServeHTTP(w, req)
-		if w.Code != http.StatusCreated {
-			t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
-		}
-
-		// Assign to domain 7.
-		reqAssign := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/themes/nordic-skin/assign",
-			bytes.NewBufferString(`{"scope":"domain","domain_id":7}`))
-		reqAssign.Header.Set("Authorization", "Bearer session-tok")
-		reqAssign.Header.Set("Content-Type", "application/json")
-		reqAssign.Header.Set("X-UrMail-Step-Up", "valid-step-up")
-		wAssign := httptest.NewRecorder()
-		svc.Router().ServeHTTP(wAssign, reqAssign)
-		if wAssign.Code != http.StatusOK {
-			t.Fatalf("expected 200 on assign, got %d: %s", wAssign.Code, wAssign.Body.String())
-		}
-
-		// List assignments.
-		reqList := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/themes/assignments", nil)
-		reqList.Header.Set("Authorization", "Bearer session-tok")
-		wList := httptest.NewRecorder()
-		svc.Router().ServeHTTP(wList, reqList)
-		if wList.Code != http.StatusOK {
-			t.Fatalf("expected 200 on assignments, got %d: %s", wList.Code, wList.Body.String())
-		}
-		var assignResp struct {
-			Assignments []theme.ThemeAssignmentRecord `json:"assignments"`
-		}
-		if err := json.Unmarshal(wList.Body.Bytes(), &assignResp); err != nil {
-			t.Fatalf("unmarshal assignments: %v", err)
-		}
-		if len(assignResp.Assignments) != 1 || assignResp.Assignments[0].ThemeID != "nordic-skin" {
-			t.Fatalf("unexpected assignments: %+v", assignResp.Assignments)
-		}
-
-		// Toggle auto-update.
-		reqAuto := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/themes/nordic-skin/auto-update",
-			bytes.NewBufferString(`{"auto_update":true}`))
-		reqAuto.Header.Set("Authorization", "Bearer session-tok")
-		reqAuto.Header.Set("Content-Type", "application/json")
-		reqAuto.Header.Set("X-UrMail-Step-Up", "valid-step-up")
-		wAuto := httptest.NewRecorder()
-		svc.Router().ServeHTTP(wAuto, reqAuto)
-		if wAuto.Code != http.StatusOK {
-			t.Fatalf("expected 200 on auto-update, got %d: %s", wAuto.Code, wAuto.Body.String())
-		}
-		if !tStore.themes["nordic-skin"].AutoUpdate {
-			t.Fatal("expected AutoUpdate=true after toggle")
-		}
-
-		// Forbid deleting builtin-vellum.
-		reqDelBuiltin := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/open/v1/themes/builtin-default", nil)
-		reqDelBuiltin.Header.Set("Authorization", "Bearer session-tok")
-		reqDelBuiltin.Header.Set("X-UrMail-Step-Up", "valid-step-up")
-		wDelBuiltin := httptest.NewRecorder()
-		svc.Router().ServeHTTP(wDelBuiltin, reqDelBuiltin)
-		if wDelBuiltin.Code != http.StatusForbidden {
-			t.Fatalf("expected 403 deleting builtin-vellum, got %d: %s", wDelBuiltin.Code, wDelBuiltin.Body.String())
-		}
-
-		// Delete non-builtin theme succeeds.
-		reqDel := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/open/v1/themes/nordic-skin", nil)
-		reqDel.Header.Set("Authorization", "Bearer session-tok")
-		reqDel.Header.Set("X-UrMail-Step-Up", "valid-step-up")
-		wDel := httptest.NewRecorder()
-		svc.Router().ServeHTTP(wDel, reqDel)
-		if wDel.Code != http.StatusNoContent {
-			t.Fatalf("expected 204 deleting nordic-skin, got %d: %s", wDel.Code, wDel.Body.String())
-		}
-	})
-
-	t.Run("RunBootCompatibilityCheck reconciles incompatible themes", func(t *testing.T) {
-		dom9 := int64(9)
-		tStore.themes["legacy-skin"] = theme.ThemeRecord{
-			ID:     "legacy-skin",
-			Status: theme.StatusRunning,
-			Manifest: theme.ThemeManifest{
-				SchemaVersion: 2,
-				Kind:          "theme",
-				ID:            "legacy-skin",
-				Version:       "1.0.0",
-				Compatibility: &theme.ThemeCompatibilityManifest{
-					WebmailAPI:    "<1.0.0",
-					UrmailVersion: "^1.0.0",
-				},
-			},
-		}
-		tStore.assignments[themeAssignKey(theme.ScopeDomain, &dom9)] = theme.ThemeAssignmentRecord{
-			Scope:    theme.ScopeDomain,
-			DomainID: &dom9,
-			ThemeID:  "legacy-skin",
-		}
-
-		if err := svc.RunBootCompatibilityCheck(context.Background(), nil); err != nil {
-			t.Fatalf("RunBootCompatibilityCheck: %v", err)
-		}
-		if tStore.themes["legacy-skin"].Status != theme.StatusDisabledIncompatible {
-			t.Fatalf("expected legacy-skin disabled_incompatible, got %q", tStore.themes["legacy-skin"].Status)
-		}
-		if tStore.assignments[themeAssignKey(theme.ScopeDomain, &dom9)].ThemeID != theme.BuiltinDefaultID {
-			t.Fatalf("expected domain 9 fallback to builtin-vellum, got %+v", tStore.assignments[themeAssignKey(theme.ScopeDomain, &dom9)])
-		}
-	})
-}
-
-func TestThemeOpenAPIRBACAndDomainScope(t *testing.T) {
-	tStore := newMemThemeCompatStore()
-	themeSvc := theme.NewService(tStore)
-	if err := themeSvc.EnsureBuiltinDefault(context.Background()); err != nil {
-		t.Fatalf("EnsureBuiltinDefault: %v", err)
-	}
-
-	var activePrincipal *principal.Principal
-	svc, err := New(Options{
-		CoreVersion: "1.0.0",
-		OpenAPI: &OpenAPIDeps{
-			Themes:     themeSvc,
-			ThemeStore: tStore,
-			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
-				return activePrincipal, nil
-			},
-			StepUpVerifier: func(_ context.Context, _ *http.Request, tok string) (string, error) {
-				if tok == "valid-step-up" {
-					return "totp", nil
-				}
-				return "", errors.New("invalid step-up")
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("gateway.New: %v", err)
-	}
-
-	// 1. Principal with only plugins:read/write is rejected on appearance-scoped theme routes.
-	activePrincipal = &principal.Principal{
-		UserID:       1,
-		TenantID:     1,
-		Role:         "platform_admin",
-		IsSuperAdmin: true,
-		AuthType:     principal.AuthTypeSession,
-		Scopes:       []string{"plugins:read", "plugins:write"},
-	}
-	for _, tc := range []struct {
-		method string
-		path   string
-		body   string
-	}{
-		{http.MethodPost, "/api/open/v1/themes", `{"package_b64":"e30="}`},
-		{http.MethodDelete, "/api/open/v1/themes/builtin-default", ""},
-		{http.MethodGet, "/api/open/v1/themes/assignments", ""},
-		{http.MethodPost, "/api/open/v1/themes/builtin-default/assign", `{"scope":"platform"}`},
-		{http.MethodPost, "/api/open/v1/themes/builtin-default/auto-update", `{"auto_update":true}`},
-	} {
-		req := httptest.NewRequestWithContext(context.Background(), tc.method, tc.path, bytes.NewBufferString(tc.body))
-		req.Header.Set("Authorization", "Bearer tok")
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
-		w := httptest.NewRecorder()
-		svc.Router().ServeHTTP(w, req)
-		if w.Code != http.StatusForbidden {
-			t.Fatalf("%s %s with plugins:* expected 403, got %d: %s", tc.method, tc.path, w.Code, w.Body.String())
-		}
-	}
-
-	// 2. Selected-domain admin with appearance:write can assign only to allowed domains.
-	activePrincipal = &principal.Principal{
-		UserID:           2,
-		TenantID:         1,
-		Role:             "platform_admin",
-		IsSuperAdmin:     false,
-		DomainScope:      "selected",
-		AllowedDomainIDs: []int64{10},
-		AuthType:         principal.AuthTypeSession,
-		Scopes:           []string{"appearance:read", "appearance:write"},
-	}
-
-	for _, tc := range []struct {
-		name     string
-		body     string
-		wantCode int
-	}{
-		{"platform scope forbidden", `{"scope":"platform"}`, http.StatusForbidden},
-		{"unowned domain forbidden", `{"scope":"domain","domain_id":99}`, http.StatusForbidden},
-		{"allowed domain succeeds", `{"scope":"domain","domain_id":10}`, http.StatusOK},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/themes/builtin-default/assign", bytes.NewBufferString(tc.body))
-			req.Header.Set("Authorization", "Bearer tok")
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
-			w := httptest.NewRecorder()
-			svc.Router().ServeHTTP(w, req)
-			if w.Code != tc.wantCode {
-				t.Fatalf("%s: expected %d, got %d: %s", tc.name, tc.wantCode, w.Code, w.Body.String())
-			}
-		})
-	}
-}
-
 func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -1710,22 +1167,6 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 	}, []byte("\x00asm\x01\x00\x00\x00"), priv)
 	plugSum := sha256.Sum256(plugBytes)
 	plugDigest := "sha256:" + hex.EncodeToString(plugSum[:])
-
-	themeBytes := buildCompatThemeArchive(t, theme.ThemeManifest{
-		SchemaVersion: 2,
-		Kind:          "theme",
-		ID:            "catalog-frost",
-		Name:          "Catalog Frost",
-		Version:       "1.1.0",
-		Publisher:     "partner-pub",
-		Compatibility: &theme.ThemeCompatibilityManifest{
-			WebmailAPI:    ">=1.0.0 <2.0.0",
-			ThemeSDK:      ">=1.0.0 <2.0.0",
-			UrmailVersion: ">=1.0.0",
-		},
-	}, priv)
-	themeSum := sha256.Sum256(themeBytes)
-	themeDigest := "sha256:" + hex.EncodeToString(themeSum[:])
 
 	srvURL := "https://catalog.example.test"
 	indexBytes, _ := json.Marshal(catalog.Index{
@@ -1753,24 +1194,6 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 				},
 			}},
 		}},
-		Themes: []catalog.CatalogItem{{
-			ID:          "catalog-frost",
-			Name:        "Catalog Frost",
-			Kind:        catalog.KindTheme,
-			Publisher:   "partner-pub",
-			Description: "Official frost theme",
-			Releases: []catalog.ReleaseEntry{{
-				Version:     "1.1.0",
-				Digest:      themeDigest,
-				DownloadURL: srvURL + "/catalog-frost-1.1.0.urtheme",
-				PublishedAt: time.Now().UTC(),
-				Compatibility: &catalog.CatalogCompatibility{
-					WebmailAPI:    ">=1.0.0 <2.0.0",
-					ThemeSDK:      ">=1.0.0 <2.0.0",
-					UrmailVersion: ">=1.0.0",
-				},
-			}},
-		}},
 	})
 	indexSig, err := catalog.SignIndex(indexBytes, priv)
 	if err != nil {
@@ -1787,8 +1210,6 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 				_, _ = rec.WriteString(indexSig)
 			case "/catalog-bot-1.2.0.urplug":
 				_, _ = rec.Write(plugBytes)
-			case "/catalog-frost-1.1.0.urtheme":
-				_, _ = rec.Write(themeBytes)
 			default:
 				rec.WriteHeader(http.StatusNotFound)
 			}
@@ -1812,13 +1233,6 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 		t.Fatalf("plugin.NewService: %v", err)
 	}
 
-	tStore := newMemThemeCompatStore()
-	tStore.publishers["partner-pub"] = theme.TrustedPublisherRecord{
-		Publisher:    "partner-pub",
-		PublicKeyB64: pubB64,
-	}
-	themeSvc := theme.NewService(tStore)
-
 	catStore := newMemCatalogStore()
 	catalogSvc := catalog.NewService(catStore, httpClient)
 	src, err := catalogSvc.AddSource(context.Background(), catalog.SourceRecord{
@@ -1836,7 +1250,6 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 		CoreVersion: "1.0.0",
 		OpenAPI: &OpenAPIDeps{
 			Plugins: pluginSvc,
-			Themes:  themeSvc,
 			Catalog: catalogSvc,
 			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
 				return &principal.Principal{
@@ -1883,8 +1296,8 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &browseResp); err != nil {
 		t.Fatalf("unmarshal browseResp: %v", err)
 	}
-	if len(browseResp.Entries) != 2 {
-		t.Fatalf("expected 2 entries, got %d: %+v", len(browseResp.Entries), browseResp.Entries)
+	if len(browseResp.Entries) != 1 {
+		t.Fatalf("expected 1 entry, got %d: %+v", len(browseResp.Entries), browseResp.Entries)
 	}
 	if browseResp.Entries[0].SourceID != src.ID || browseResp.Entries[0].SourceName != "official" || !browseResp.Entries[0].Compatible || browseResp.Entries[0].Installed {
 		t.Fatalf("unexpected first entry: %+v", browseResp.Entries[0])
@@ -1908,40 +1321,6 @@ func TestCatalogBrowseAndVerifiedInstallRoutes(t *testing.T) {
 	if pStore.plugins["catalog-bot"].Version != "1.2.0" {
 		t.Fatalf("expected catalog-bot v1.2.0 installed, got %+v", pStore.plugins["catalog-bot"])
 	}
-
-	// 3. Install theme from catalog.
-	themeInstallBody, _ := json.Marshal(map[string]any{
-		"source_id": src.ID,
-		"id":        "catalog-frost",
-		"version":   "1.1.0",
-	})
-	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/open/v1/themes/install-from-catalog", bytes.NewReader(themeInstallBody))
-	req.Header.Set("Authorization", "Bearer session-tok")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-UrMail-Step-Up", "valid-step-up")
-	w = httptest.NewRecorder()
-	svc.Router().ServeHTTP(w, req)
-	if w.Code != http.StatusCreated {
-		t.Fatalf("POST /themes/install-from-catalog expected 201, got %d: %s", w.Code, w.Body.String())
-	}
-	if tStore.themes["catalog-frost"].ActiveVersion != "1.1.0" {
-		t.Fatalf("expected catalog-frost v1.1.0 installed, got %+v", tStore.themes["catalog-frost"])
-	}
-
-	// 4. Browse themes only reflects installed state.
-	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/open/v1/catalog/entries?kind=theme", nil)
-	req.Header.Set("Authorization", "Bearer session-tok")
-	w = httptest.NewRecorder()
-	svc.Router().ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("GET /catalog/entries?kind=theme expected 200, got %d: %s", w.Code, w.Body.String())
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &browseResp); err != nil {
-		t.Fatalf("unmarshal theme browseResp: %v", err)
-	}
-	if len(browseResp.Entries) != 1 || !browseResp.Entries[0].Installed || browseResp.Entries[0].InstalledVersion != "1.1.0" || browseResp.Entries[0].UpdateAvailable {
-		t.Fatalf("unexpected theme entry after install: %+v", browseResp.Entries)
-	}
 }
 
 func TestOpenAPIStepUpFailClosedAndPluginMutationsRequireStepUp(t *testing.T) {
@@ -1951,14 +1330,12 @@ func TestOpenAPIStepUpFailClosedAndPluginMutationsRequireStepUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("plugin.NewService: %v", err)
 	}
-	themeSvc := theme.NewService(newMemThemeCompatStore())
 
 	t.Run("nil StepUpVerifier fails closed with 503", func(t *testing.T) {
 		svc, err := New(Options{
 			PrincipalSecret: "test-principal-secret-32-bytes-ok",
 			OpenAPI: &OpenAPIDeps{
 				Plugins: pluginSvc,
-				Themes:  themeSvc,
 				SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
 					return &principal.Principal{
 						TenantID:     1,
@@ -1990,7 +1367,6 @@ func TestOpenAPIStepUpFailClosedAndPluginMutationsRequireStepUp(t *testing.T) {
 			PrincipalSecret: "test-principal-secret-32-bytes-ok",
 			OpenAPI: &OpenAPIDeps{
 				Plugins: pluginSvc,
-				Themes:  themeSvc,
 				SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
 					return &principal.Principal{
 						TenantID:     1,
@@ -2017,7 +1393,6 @@ func TestOpenAPIStepUpFailClosedAndPluginMutationsRequireStepUp(t *testing.T) {
 			path   string
 		}{
 			{http.MethodPost, "/api/open/v1/plugins/install-from-catalog"},
-			{http.MethodPost, "/api/open/v1/themes/install-from-catalog"},
 			{http.MethodPost, "/api/open/v1/plugins/demo/auto-update"},
 			{http.MethodPost, "/api/open/v1/plugins/demo/upgrade-from-catalog"},
 			{http.MethodPut, "/api/open/v1/plugins/demo/domain-scope"},
@@ -2093,9 +1468,7 @@ func TestPluginAndThemeSuperAdminOnlyAndRestoreDelegatedScopes(t *testing.T) {
 		path   string
 	}{
 		{http.MethodPost, "/api/open/v1/plugins"},
-		{http.MethodPost, "/api/open/v1/themes"},
 		{http.MethodPost, "/api/open/v1/plugins/install-from-catalog"},
-		{http.MethodPost, "/api/open/v1/themes/install-from-catalog"},
 		{http.MethodPost, "/api/open/v1/plugins/tg-bot/upgrade-from-catalog"},
 		{http.MethodPost, "/api/open/v1/plugins/trusted-publishers"},
 		{http.MethodPost, "/api/open/v1/plugins/trusted-publishers/acme/revoke"},
@@ -2151,13 +1524,6 @@ func TestCatalogSyncAllAndDowngradeGuard(t *testing.T) {
 		t.Fatalf("plugin.NewService: %v", err)
 	}
 
-	tStore := newMemThemeCompatStore()
-	tStore.publishers["partner-pub"] = theme.TrustedPublisherRecord{
-		Publisher:    "partner-pub",
-		PublicKeyB64: pubB64,
-	}
-	themeSvc := theme.NewService(tStore)
-
 	plugBytesV1 := buildCompatTestArchive(t, plugin.Manifest{
 		SchemaVersion: 4, ID: "cat-plug", Name: "Cat Plug", Version: "1.0.0", Publisher: "partner-pub",
 		Compatibility: &plugin.CompatibilityManifest{CoreSDK: "^2.0.0", HostABI: ">=2.0.0 <3.0.0", HostAPI: ">=1.0.0 <2.0.0", UrmailVersion: ">=1.0.0"},
@@ -2174,13 +1540,6 @@ func TestCatalogSyncAllAndDowngradeGuard(t *testing.T) {
 	plugSumV2 := sha256.Sum256(plugBytesV2)
 	plugDigestV2 := "sha256:" + hex.EncodeToString(plugSumV2[:])
 
-	themeBytesV1 := buildCompatThemeArchive(t, theme.ThemeManifest{
-		SchemaVersion: 2, Kind: "theme", ID: "cat-theme", Name: "Cat Theme", Version: "1.0.0", Publisher: "partner-pub",
-		Compatibility: &theme.ThemeCompatibilityManifest{WebmailAPI: ">=1.0.0 <2.0.0", ThemeSDK: ">=1.0.0 <2.0.0", UrmailVersion: ">=1.0.0"},
-	}, priv)
-	themeSumV1 := sha256.Sum256(themeBytesV1)
-	themeDigestV1 := "sha256:" + hex.EncodeToString(themeSumV1[:])
-
 	srvURL := "https://catalog-sync-test.example"
 	idx := catalog.Index{
 		SchemaVersion: 2,
@@ -2193,12 +1552,6 @@ func TestCatalogSyncAllAndDowngradeGuard(t *testing.T) {
 			Releases: []catalog.ReleaseEntry{
 				{Version: "1.0.0", Digest: plugDigestV1, DownloadURL: srvURL + "/cat-plug-1.0.0.urplug", Compatibility: &catalog.CatalogCompatibility{CoreSDK: "^2.0.0", HostABI: ">=2.0.0 <3.0.0", UrmailVersion: ">=1.0.0"}},
 				{Version: "2.0.0", Digest: plugDigestV2, DownloadURL: srvURL + "/cat-plug-2.0.0.urplug", Compatibility: &catalog.CatalogCompatibility{CoreSDK: "^2.0.0", HostABI: ">=2.0.0 <3.0.0", UrmailVersion: ">=1.0.0"}},
-			},
-		}},
-		Themes: []catalog.CatalogItem{{
-			ID: "cat-theme", Name: "Cat Theme", Kind: catalog.KindTheme, Publisher: "partner-pub",
-			Releases: []catalog.ReleaseEntry{
-				{Version: "1.0.0", Digest: themeDigestV1, DownloadURL: srvURL + "/cat-theme-1.0.0.urtheme", Compatibility: &catalog.CatalogCompatibility{ThemeSDK: ">=1.0.0 <2.0.0", UrmailVersion: ">=1.0.0"}},
 			},
 		}},
 	}
@@ -2217,8 +1570,6 @@ func TestCatalogSyncAllAndDowngradeGuard(t *testing.T) {
 				_, _ = rec.Write(plugBytesV1)
 			case "/cat-plug-2.0.0.urplug":
 				_, _ = rec.Write(plugBytesV2)
-			case "/cat-theme-1.0.0.urtheme":
-				_, _ = rec.Write(themeBytesV1)
 			default:
 				rec.WriteHeader(http.StatusNotFound)
 			}
@@ -2249,7 +1600,6 @@ func TestCatalogSyncAllAndDowngradeGuard(t *testing.T) {
 		CoreVersion: "1.0.0",
 		OpenAPI: &OpenAPIDeps{
 			Plugins: pluginSvc,
-			Themes:  themeSvc,
 			Catalog: catalogSvc,
 			SessionResolver: func(_ context.Context, _ *http.Request) (*principal.Principal, error) {
 				return &principal.Principal{
@@ -2353,11 +1703,6 @@ func TestExtensionInspectAutoEnableRollbackAndPurgeRoutes(t *testing.T) {
 	}
 	pSvc.SetCoreVersion("1.0.0")
 
-	tStore := newMemThemeCompatStore()
-	tStore.publishers["acme"] = theme.TrustedPublisherRecord{Publisher: "acme", PublicKeyB64: pubB64}
-	tSvc := theme.NewService(tStore)
-	tSvc.SetCoreVersion("1.0.0")
-
 	plugBytes, _, _, err := plugin.PackArchive(plugin.PackageArchive{
 		Manifest: plugin.Manifest{
 			SchemaVersion: 4,
@@ -2381,35 +1726,6 @@ func TestExtensionInspectAutoEnableRollbackAndPurgeRoutes(t *testing.T) {
 		t.Fatalf("PackArchive plugin: %v", err)
 	}
 
-	themeV1 := buildCompatThemeArchive(t, theme.ThemeManifest{
-		SchemaVersion: 2,
-		Kind:          "theme",
-		ID:            "inspect-theme",
-		Name:          "Inspect Theme",
-		Version:       "1.0.0",
-		Publisher:     "acme",
-		Stylesheets:   []string{"theme.css"},
-		Compatibility: &theme.ThemeCompatibilityManifest{
-			UrmailVersion: "^1.0.0",
-			WebmailAPI:    "^1.0.0",
-			ThemeSDK:      "^1.0.0",
-		},
-	}, privKey)
-	themeV2 := buildCompatThemeArchive(t, theme.ThemeManifest{
-		SchemaVersion: 2,
-		Kind:          "theme",
-		ID:            "inspect-theme",
-		Name:          "Inspect Theme",
-		Version:       "2.0.0",
-		Publisher:     "acme",
-		Stylesheets:   []string{"theme.css"},
-		Compatibility: &theme.ThemeCompatibilityManifest{
-			UrmailVersion: "^1.0.0",
-			WebmailAPI:    "^1.0.0",
-			ThemeSDK:      "^1.0.0",
-		},
-	}, privKey)
-
 	svc, err := New(Options{
 		CoreVersion: "1.0.0",
 		OpenAPI: &OpenAPIDeps{
@@ -2429,9 +1745,7 @@ func TestExtensionInspectAutoEnableRollbackAndPurgeRoutes(t *testing.T) {
 				}
 				return "", errors.New("invalid step-up")
 			},
-			Plugins:    pSvc,
-			Themes:     tSvc,
-			ThemeStore: tStore,
+			Plugins: pSvc,
 		},
 	})
 	if err != nil {
@@ -2459,25 +1773,7 @@ func TestExtensionInspectAutoEnableRollbackAndPurgeRoutes(t *testing.T) {
 		t.Fatalf("expected high_risk_scopes populated, got %+v", pInsp.HighRiskScopes)
 	}
 
-	// 2. POST /themes/inspect (no Step-Up required)
-	tInspBody, _ := json.Marshal(map[string]any{"package_b64": base64.StdEncoding.EncodeToString(themeV1)})
-	req = httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/themes/inspect", bytes.NewReader(tInspBody))
-	req.Header.Set("Authorization", "Bearer tok")
-	req.Header.Set("Content-Type", "application/json")
-	w = httptest.NewRecorder()
-	svc.Router().ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("POST /themes/inspect = %d: %s", w.Code, w.Body.String())
-	}
-	var tInsp theme.InspectResult
-	if err := json.Unmarshal(w.Body.Bytes(), &tInsp); err != nil {
-		t.Fatalf("unmarshal theme inspect: %v", err)
-	}
-	if !tInsp.SignatureValid || !tInsp.PublisherTrusted || !tInsp.Compatibility.Compatible || tInsp.Manifest.ID != "inspect-theme" {
-		t.Fatalf("unexpected theme inspect result: %+v", tInsp)
-	}
-
-	// 3. POST /plugins with auto_enable: true (single Step-Up)
+	// 2. POST /plugins with auto_enable: true (single Step-Up)
 	uploadAutoBody, _ := json.Marshal(map[string]any{
 		"package_b64":     base64.StdEncoding.EncodeToString(plugBytes),
 		"auto_enable":     true,
@@ -2504,42 +1800,7 @@ func TestExtensionInspectAutoEnableRollbackAndPurgeRoutes(t *testing.T) {
 		t.Fatalf("expected plugin auto-enabled, got %+v", uploadResp)
 	}
 
-	// 4. Upload two theme versions, list packages, and rollback
-	for _, b := range [][]byte{themeV1, themeV2} {
-		tb, _ := json.Marshal(map[string]any{"package_b64": base64.StdEncoding.EncodeToString(b)})
-		req = httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/themes", bytes.NewReader(tb))
-		req.Header.Set("Authorization", "Bearer tok")
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-UrMail-Step-Up", "valid")
-		w = httptest.NewRecorder()
-		svc.Router().ServeHTTP(w, req)
-		if w.Code != http.StatusCreated {
-			t.Fatalf("POST /themes = %d: %s", w.Code, w.Body.String())
-		}
-	}
-	req = httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/open/v1/themes/inspect-theme/packages", nil)
-	req.Header.Set("Authorization", "Bearer tok")
-	w = httptest.NewRecorder()
-	svc.Router().ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("GET /themes/inspect-theme/packages = %d: %s", w.Code, w.Body.String())
-	}
-
-	rbBody, _ := json.Marshal(map[string]any{"version": "1.0.0"})
-	req = httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/open/v1/themes/inspect-theme/rollback", bytes.NewReader(rbBody))
-	req.Header.Set("Authorization", "Bearer tok")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-UrMail-Step-Up", "valid")
-	w = httptest.NewRecorder()
-	svc.Router().ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("POST /themes/inspect-theme/rollback = %d: %s", w.Code, w.Body.String())
-	}
-	if tStore.themes["inspect-theme"].ActiveVersion != "1.0.0" {
-		t.Fatalf("expected rolled back version 1.0.0, got %s", tStore.themes["inspect-theme"].ActiveVersion)
-	}
-
-	// 5. DELETE with purge_data=true
+	// 3. DELETE with purge_data=true
 	req = httptest.NewRequestWithContext(ctx, http.MethodDelete, "/api/open/v1/plugins/inspect-plug?purge_data=true", nil)
 	req.Header.Set("Authorization", "Bearer tok")
 	req.Header.Set("X-UrMail-Step-Up", "valid")
@@ -2547,14 +1808,5 @@ func TestExtensionInspectAutoEnableRollbackAndPurgeRoutes(t *testing.T) {
 	svc.Router().ServeHTTP(w, req)
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("DELETE /plugins/inspect-plug?purge_data=true = %d: %s", w.Code, w.Body.String())
-	}
-
-	req = httptest.NewRequestWithContext(ctx, http.MethodDelete, "/api/open/v1/themes/inspect-theme?purge_data=true", nil)
-	req.Header.Set("Authorization", "Bearer tok")
-	req.Header.Set("X-UrMail-Step-Up", "valid")
-	w = httptest.NewRecorder()
-	svc.Router().ServeHTTP(w, req)
-	if w.Code != http.StatusNoContent {
-		t.Fatalf("DELETE /themes/inspect-theme?purge_data=true = %d: %s", w.Code, w.Body.String())
 	}
 }

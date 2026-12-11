@@ -13,7 +13,6 @@ import { request } from "@/lib/api/client";
 import type {
   AppearanceSettingsRecord,
   AppearanceSettingsResponse,
-  AppearanceThemeSummary,
 } from "./types";
 
 const authMock = vi.hoisted(() => ({
@@ -82,7 +81,6 @@ vi.mock("@/features/openplatform/step-up-dialog", () => ({
 }));
 
 vi.mock("./api", () => ({
-  listAppearanceThemes: vi.fn(),
   getAppearanceSettings: vi.fn(),
   saveAppearanceDraft: vi.fn(),
   publishAppearance: vi.fn(),
@@ -91,36 +89,8 @@ vi.mock("./api", () => ({
   uploadAppearanceAsset: vi.fn(),
 }));
 
-const MOCK_THEMES: AppearanceThemeSummary[] = [
-  {
-    id: "builtin-default",
-    active_version: "1.0.0",
-    is_builtin: true,
-    auto_update: false,
-    status: "active",
-    manifest: { name: "Default" },
-  },
-  {
-    id: "frost",
-    active_version: "1.0.0",
-    is_builtin: false,
-    auto_update: false,
-    status: "active",
-    manifest: { name: "Frost" },
-  },
-  {
-    id: "custom-app",
-    active_version: "2.0.0",
-    is_builtin: false,
-    auto_update: false,
-    status: "active",
-    manifest: { name: "Custom App Theme" },
-  },
-];
-
-function makeSettingsResponse(
-  themeId = "builtin-default",
-): AppearanceSettingsResponse {
+function makeSettingsResponse(): AppearanceSettingsResponse {
+  const themeId = "builtin-default";
   const baseSettings: AppearanceSettingsRecord = {
     id: 1,
     scope: "platform",
@@ -133,8 +103,6 @@ function makeSettingsResponse(
       primary_color_dark: "#60a5fa",
     },
     identity_draft: null,
-    user_choice_enabled: false,
-    user_choice_theme_ids: [],
     revision: 3,
     updated_at: "2026-12-07T00:00:00Z",
   };
@@ -185,22 +153,18 @@ describe("CustomizerPage", () => {
     vi.mocked(request).mockResolvedValue({
       domains: [{ id: 10, name: "example.com" }],
     });
-    vi.mocked(appearanceApi.listAppearanceThemes).mockResolvedValue({
-      themes: MOCK_THEMES,
-      assignments: [],
-    });
     vi.mocked(appearanceApi.getAppearanceSettings).mockResolvedValue(
-      makeSettingsResponse("builtin-default"),
+      makeSettingsResponse(),
     );
     vi.mocked(appearanceApi.saveAppearanceDraft).mockResolvedValue({
       settings: {
-        ...makeSettingsResponse("builtin-default").settings,
+        ...makeSettingsResponse().settings,
         revision: 4,
       },
-      theme_options: makeSettingsResponse("builtin-default").theme_options,
+      theme_options: makeSettingsResponse().theme_options,
     });
     vi.mocked(appearanceApi.publishAppearance).mockResolvedValue({
-      ...makeSettingsResponse("builtin-default").settings,
+      ...makeSettingsResponse().settings,
       revision: 5,
     });
   });
@@ -250,40 +214,7 @@ describe("CustomizerPage", () => {
     expect(saved?.options_draft).not.toHaveProperty("layout");
   });
 
-  it("edits supplements while preserving the disabled base-choice allowlist", async () => {
-    const current = makeSettingsResponse();
-    current.settings.user_choice_theme_ids = ["frost"];
-    vi.mocked(appearanceApi.getAppearanceSettings).mockResolvedValue(current);
-    render(
-      <MemoryRouter>
-        <CustomizerPage />
-      </MemoryRouter>,
-    );
-    await waitFor(() =>
-      expect(
-        (screen.getByLabelText("Site Name") as HTMLInputElement).value,
-      ).toBe("Initial Mail"),
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "User Self-Selection" }),
-    );
-    const supplement = screen.getByRole("checkbox", {
-      name: "appearance.high_contrast",
-    });
-    expect(screen.queryByRole("checkbox", { name: "Frost" })).toBeNull();
-    fireEvent.click(supplement);
-    fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
-    await waitFor(() =>
-      expect(appearanceApi.saveAppearanceDraft).toHaveBeenCalledWith(
-        expect.objectContaining({
-          user_choice_enabled: false,
-          user_choice_theme_ids: ["frost", "builtin-high-contrast"],
-        }),
-      ),
-    );
-  });
-
-  it("publishes a skin theme without requiring step-up verification", async () => {
+  it("publishes appearance settings without requiring step-up verification", async () => {
     render(
       <MemoryRouter>
         <CustomizerPage />
@@ -295,6 +226,11 @@ describe("CustomizerPage", () => {
         (screen.getByLabelText("Site Name") as HTMLInputElement).value,
       ).toBe("Initial Mail");
     });
+
+    expect(
+      screen.queryByRole("button", { name: "User Self-Selection" }),
+    ).toBeNull();
+    expect(screen.queryByLabelText("Active Theme")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Publish" }));
 
@@ -310,9 +246,6 @@ describe("CustomizerPage", () => {
   });
 
   it("re-verifies and retries the publish once when the backend requires step-up", async () => {
-    vi.mocked(appearanceApi.getAppearanceSettings).mockResolvedValue(
-      makeSettingsResponse("custom-app"),
-    );
     const stepUpRequired = Object.assign(new Error("step-up required"), {
       code: "STEP_UP_REQUIRED",
       status: 403,
@@ -320,7 +253,7 @@ describe("CustomizerPage", () => {
     vi.mocked(appearanceApi.publishAppearance)
       .mockRejectedValueOnce(stepUpRequired)
       .mockResolvedValueOnce({
-        ...makeSettingsResponse("custom-app").settings,
+        ...makeSettingsResponse().settings,
         revision: 5,
       });
 
@@ -378,52 +311,20 @@ describe("CustomizerPage", () => {
     expect(appearanceApi.publishAppearance).toHaveBeenCalledTimes(1);
   });
 
-  it("publishes any theme directly without step-up verification", async () => {
-    vi.mocked(appearanceApi.getAppearanceSettings).mockResolvedValue(
-      makeSettingsResponse("custom-app"),
-    );
-
-    render(
-      <MemoryRouter>
-        <CustomizerPage />
-      </MemoryRouter>,
-    );
-
-    await waitFor(() => {
-      expect(
-        (screen.getByLabelText("Site Name") as HTMLInputElement).value,
-      ).toBe("Initial Mail");
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
-
-    await waitFor(() => {
-      expect(appearanceApi.publishAppearance).toHaveBeenCalledWith({
-        scope: "platform",
-        domain_id: null,
-        expected_revision: 3,
-        step_up_token: undefined,
-      });
-    });
-    expect(screen.queryByTestId("step-up-dialog")).toBeNull();
-  });
-
-  it("selects theme from ?theme= query param and passes fetched skin tokens to preview", async () => {
-    const frostTokens = {
+  it("passes fetched tokens to preview frame with builtin-default themeId", async () => {
+    const builtinTokens = {
       light: { "--um-ground": "#f4f7fb", "--brand-primary": "#0284c7" },
       dark: { "--um-ground": "#0b111e", "--brand-primary": "#38bdf8" },
     };
     vi.mocked(appearanceApi.getAppearanceSettings).mockResolvedValue({
-      ...makeSettingsResponse("frost"),
-      tokens: frostTokens,
+      ...makeSettingsResponse(),
+      tokens: builtinTokens,
     });
 
     const postMessageSpy = vi.fn();
 
     render(
-      <MemoryRouter
-        initialEntries={["/console/appearance/customize?theme=frost"]}
-      >
+      <MemoryRouter initialEntries={["/console/appearance"]}>
         <CustomizerPage />
       </MemoryRouter>,
     );
@@ -438,19 +339,10 @@ describe("CustomizerPage", () => {
       expect(postMessageSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           type: "urmail:appearance-preview",
-          themeId: "frost",
-          tokens: frostTokens,
+          themeId: "builtin-default",
+          tokens: builtinTokens,
         }),
         window.location.origin,
-      );
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
-    await waitFor(() => {
-      expect(appearanceApi.saveAppearanceDraft).toHaveBeenCalledWith(
-        expect.objectContaining({
-          theme_id: "frost",
-        }),
       );
     });
   });

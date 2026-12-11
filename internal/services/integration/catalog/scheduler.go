@@ -10,7 +10,6 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
 const (
@@ -33,7 +32,6 @@ type SchedulerConfig struct {
 	Interval     time.Duration
 	Catalog      *Service
 	Plugins      *plugin.Service
-	Themes       *theme.Service
 	Auditor      ActionAuditor
 	CoreVersion  string
 	BundledDir   string
@@ -41,13 +39,12 @@ type SchedulerConfig struct {
 }
 
 // Scheduler periodically syncs enabled catalog sources and applies safe auto-updates
-// for installed plugins and themes with AutoUpdate enabled.
+// for installed plugins with AutoUpdate enabled.
 type Scheduler struct {
 	InitialDelay time.Duration
 	Interval     time.Duration
 	Catalog      *Service
 	Plugins      *plugin.Service
-	Themes       *theme.Service
 	Auditor      ActionAuditor
 	CoreVersion  string
 	BundledDir   string
@@ -77,7 +74,6 @@ func NewScheduler(cfg SchedulerConfig) *Scheduler {
 		Interval:     interval,
 		Catalog:      cfg.Catalog,
 		Plugins:      cfg.Plugins,
-		Themes:       cfg.Themes,
 		Auditor:      cfg.Auditor,
 		CoreVersion:  cfg.CoreVersion,
 		BundledDir:   bundledDir,
@@ -184,8 +180,7 @@ func (s *Scheduler) SyncAndAutoUpdate(ctx context.Context) error {
 		if !isSafeAutoUpdateVersion(upd.CurrentVersion, upd.Release.Version) {
 			continue
 		}
-		switch upd.Kind {
-		case KindPlugin:
+		if upd.Kind == KindPlugin {
 			if s.Plugins == nil {
 				continue
 			}
@@ -207,11 +202,6 @@ func (s *Scheduler) SyncAndAutoUpdate(ctx context.Context) error {
 				continue
 			}
 			s.applyPluginAutoUpdate(ctx, upd, logger)
-		case KindTheme:
-			if s.Themes == nil {
-				continue
-			}
-			s.applyThemeAutoUpdate(ctx, upd, logger)
 		}
 	}
 	return nil
@@ -246,24 +236,6 @@ func (s *Scheduler) collectAutoUpdateCandidates(ctx context.Context) ([]Installe
 		}
 	}
 
-	if s.Themes != nil {
-		themes, err := s.Themes.ListThemes(ctx)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, th := range themes {
-			if !th.AutoUpdate || th.IsBuiltin {
-				continue
-			}
-			installed = append(installed, InstalledSummary{
-				ID:           th.ID,
-				Kind:         KindTheme,
-				Version:      th.ActiveVersion,
-				Incompatible: th.Status == theme.StatusDisabledIncompatible,
-			})
-		}
-	}
-
 	return installed, pluginSnaps, nil
 }
 
@@ -292,34 +264,6 @@ func (s *Scheduler) applyPluginAutoUpdate(ctx context.Context, upd AvailableUpda
 	}
 	if s.Auditor != nil {
 		s.Auditor.LogPluginAction(ctx, 0, 1, "plugin_auto_update", pkg.PluginID, pkg.Digest, "system:catalog-scheduler", pkg.Version)
-	}
-}
-
-func (s *Scheduler) applyThemeAutoUpdate(ctx context.Context, upd AvailableUpdate, logger *zap.Logger) {
-	archiveBytes, err := s.Catalog.DownloadRelease(ctx, upd.Release)
-	if err != nil {
-		logger.Warn("failed to download theme auto-update",
-			zap.String("theme_id", upd.ID),
-			zap.String("version", upd.Release.Version),
-			zap.Error(err),
-		)
-		return
-	}
-	pkg, err := s.Themes.InstallPackageWithOptions(ctx, archiveBytes, theme.InstallPackageOptions{
-		AllowUnsigned:   false,
-		InstallSource:   "catalog",
-		RejectDowngrade: true,
-	})
-	if err != nil {
-		logger.Warn("failed to install theme auto-update",
-			zap.String("theme_id", upd.ID),
-			zap.String("version", upd.Release.Version),
-			zap.Error(err),
-		)
-		return
-	}
-	if s.Auditor != nil {
-		s.Auditor.LogPluginAction(ctx, 0, 1, "theme_auto_update", pkg.ThemeID, pkg.Digest, "system:catalog-scheduler", pkg.Version)
 	}
 }
 

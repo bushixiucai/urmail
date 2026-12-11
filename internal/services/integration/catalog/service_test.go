@@ -20,7 +20,6 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
 type memStore struct {
@@ -476,55 +475,6 @@ func TestSyncSourceRejectsRevokedPublisher(t *testing.T) {
 	}
 	if _, err := svc.SyncSource(ctx, src.ID); !errors.Is(err, ErrPublisherRevoked) {
 		t.Fatalf("expected ErrPublisherRevoked, got %v", err)
-	}
-}
-
-func TestDownloadReleaseThemeDigestAndBundledDir(t *testing.T) {
-	_, priv, err := theme.GeneratePublisherKeypair()
-	if err != nil {
-		t.Fatalf("GeneratePublisherKeypair: %v", err)
-	}
-	themeBytes, themeDigest, _, err := theme.PackThemeArchive(theme.ThemeArchive{
-		Manifest: theme.ThemeManifest{
-			SchemaVersion: theme.SupportedSchemaVersion,
-			Kind:          "theme",
-			ID:            "bundled-skin",
-			Name:          "Bundled Skin",
-			Version:       "1.0.0",
-			Publisher:     "acme-themes",
-			Compatibility: &theme.ThemeCompatibilityManifest{
-				WebmailAPI: "^1.0.0",
-			},
-		},
-		DistFiles: map[string][]byte{
-			"theme.css": []byte(`:root[data-urmail-skin="active"] { --bg: #fff; }`),
-		},
-	}, priv)
-	if err != nil {
-		t.Fatalf("PackThemeArchive: %v", err)
-	}
-
-	dir := t.TempDir()
-	themePath := filepath.Join(dir, "bundled-skin.urtheme")
-	if err := os.WriteFile(themePath, themeBytes, 0o644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-
-	idx, err := ScanLocalBundledDir(dir)
-	if err != nil {
-		t.Fatalf("ScanLocalBundledDir: %v", err)
-	}
-	if len(idx.Themes) != 1 || idx.Themes[0].ID != "bundled-skin" || len(idx.Themes[0].Releases) != 1 {
-		t.Fatalf("unexpected bundled themes: %+v", idx.Themes)
-	}
-
-	svc := NewService(newMemStore(), nil)
-	got, err := svc.DownloadRelease(context.Background(), idx.Themes[0].Releases[0])
-	if err != nil {
-		t.Fatalf("DownloadRelease bundled theme: %v", err)
-	}
-	if !bytes.Equal(got, themeBytes) || idx.Themes[0].Releases[0].Digest != themeDigest {
-		t.Fatalf("bundled theme digest/bytes mismatch")
 	}
 }
 

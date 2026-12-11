@@ -33,7 +33,7 @@ func ParseThemeTokens(raw []byte) (ThemeTokens, error) {
 
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(trimmed, &top); err != nil || top == nil {
-		return ThemeTokens{}, fmt.Errorf("%w: tokens.json must be a valid JSON object", ErrInvalidPackage)
+		return ThemeTokens{}, fmt.Errorf("%w: tokens.json must be a valid JSON object", ErrInvalidTokens)
 	}
 
 	_, hasLight := top["light"]
@@ -48,7 +48,7 @@ func ParseThemeTokens(raw []byte) (ThemeTokens, error) {
 			if len(lt) > 0 && !bytes.Equal(lt, []byte("null")) {
 				var m map[string]string
 				if err := json.Unmarshal(lt, &m); err != nil || m == nil {
-					return ThemeTokens{}, fmt.Errorf("%w: tokens.light must be a JSON string map", ErrInvalidPackage)
+					return ThemeTokens{}, fmt.Errorf("%w: tokens.light must be a JSON string map", ErrInvalidTokens)
 				}
 				out.Light = m
 			}
@@ -58,7 +58,7 @@ func ParseThemeTokens(raw []byte) (ThemeTokens, error) {
 			if len(dk) > 0 && !bytes.Equal(dk, []byte("null")) {
 				var m map[string]string
 				if err := json.Unmarshal(dk, &m); err != nil || m == nil {
-					return ThemeTokens{}, fmt.Errorf("%w: tokens.dark must be a JSON string map", ErrInvalidPackage)
+					return ThemeTokens{}, fmt.Errorf("%w: tokens.dark must be a JSON string map", ErrInvalidTokens)
 				}
 				out.Dark = m
 			}
@@ -66,7 +66,7 @@ func ParseThemeTokens(raw []byte) (ThemeTokens, error) {
 		return SanitizeThemeTokens(out), nil
 	}
 
-	return ThemeTokens{}, fmt.Errorf("%w: tokens.json must be an object with \"light\" and/or \"dark\" token maps", ErrInvalidPackage)
+	return ThemeTokens{}, fmt.Errorf("%w: tokens.json must be an object with \"light\" and/or \"dark\" token maps", ErrInvalidTokens)
 }
 
 // SanitizeThemeTokens filters Light and Dark maps to only whitelisted token names
@@ -158,9 +158,9 @@ func NormalizeThemeTokensJSON(raw []byte) json.RawMessage {
 }
 
 // MergeAndResolveTokens merges theme CSS tokens in precedence order:
-// base tokens.json -> plugin layer tokens -> active style_variation tokens -> token_bindings derived from options.custom -> identity.primary_color_*.
+// base tokens -> plugin layer tokens -> active style_variation tokens -> identity.primary_color_*.
 // It returns the canonical {"light":{...},"dark":{...}} JSON and the resolved active style variation ID.
-func MergeAndResolveTokens(baseTokensJSON []byte, manifest ThemeManifest, options ThemeOptionsPayload, identity SiteIdentity, pluginTokens ...ThemeTokens) (json.RawMessage, string) {
+func MergeAndResolveTokens(baseTokensJSON []byte, variations []StyleVariation, options ThemeOptionsPayload, identity SiteIdentity, pluginTokens ...ThemeTokens) (json.RawMessage, string) {
 	merged, err := ParseThemeTokens(baseTokensJSON)
 	if err != nil {
 		merged = ThemeTokens{
@@ -183,11 +183,11 @@ func MergeAndResolveTokens(baseTokensJSON []byte, manifest ThemeManifest, option
 	}
 
 	activeVariation := strings.TrimSpace(options.StyleVariation)
-	if activeVariation == "" && len(manifest.StyleVariations) > 0 {
-		activeVariation = manifest.StyleVariations[0].ID
+	if activeVariation == "" && len(variations) > 0 {
+		activeVariation = variations[0].ID
 	}
 	if activeVariation != "" {
-		for _, v := range manifest.StyleVariations {
+		for _, v := range variations {
 			if v.ID != activeVariation {
 				continue
 			}
@@ -199,36 +199,6 @@ func MergeAndResolveTokens(baseTokensJSON []byte, manifest ThemeManifest, option
 				merged.Dark[k] = val
 			}
 			break
-		}
-	}
-
-	if len(manifest.TokenBindings) > 0 && len(options.Custom) > 0 {
-		for customKey, binding := range manifest.TokenBindings {
-			rawVal, ok := options.Custom[customKey]
-			if !ok || rawVal == nil {
-				continue
-			}
-			strVal := fmt.Sprint(rawVal)
-			if binding.Unit != "" {
-				switch rawVal.(type) {
-				case int, int64, float64:
-					strVal += binding.Unit
-				}
-			}
-			safeVal, valid := sanitizeTokenValue(strVal)
-			if !valid {
-				continue
-			}
-			if binding.CSSVar != "" && tokenNamePattern.MatchString(binding.CSSVar) {
-				merged.Light[binding.CSSVar] = safeVal
-				merged.Dark[binding.CSSVar] = safeVal
-			}
-			if binding.Light != "" && tokenNamePattern.MatchString(binding.Light) {
-				merged.Light[binding.Light] = safeVal
-			}
-			if binding.Dark != "" && tokenNamePattern.MatchString(binding.Dark) {
-				merged.Dark[binding.Dark] = safeVal
-			}
 		}
 	}
 

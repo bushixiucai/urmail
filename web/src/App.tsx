@@ -956,27 +956,11 @@ export function App() {
                   />
                   <Route
                     path="appearance/themes"
-                    element={
-                      <PermissionGate
-                        anyOf={["appearance:read", "appearance:write"]}
-                      >
-                        <LazyPage>
-                          <AppearancePage />
-                        </LazyPage>
-                      </PermissionGate>
-                    }
+                    element={<Navigate to="/console/appearance" replace />}
                   />
                   <Route
                     path="appearance/catalog"
-                    element={
-                      <PermissionGate
-                        anyOf={["appearance:read", "appearance:write"]}
-                      >
-                        <LazyPage>
-                          <AppearancePage />
-                        </LazyPage>
-                      </PermissionGate>
-                    }
+                    element={<Navigate to="/console/appearance" replace />}
                   />
                   <Route
                     path="appearance/customize"

@@ -254,7 +254,7 @@ describe("WorkspaceShell", () => {
     }
   });
 
-  it("mounts theme stylesheets for complete themes and cleans them up on unmount", async () => {
+  it("applies bootstrap tokens without mounting external theme stylesheets and cleans up on unmount", async () => {
     const fetchMock = vi
       .fn()
       .mockImplementation(async (input: RequestInfo | URL) => {
@@ -302,23 +302,22 @@ describe("WorkspaceShell", () => {
       );
 
       await waitFor(() => {
-        const links = Array.from(
-          document.querySelectorAll('link[data-urmail-theme-css="1"]'),
-        ) as HTMLLinkElement[];
-        expect(links.length).toBe(2);
-        expect(links[0].getAttribute("href")).toBe("/themes/obsidian/main.css");
-        expect(links[1].getAttribute("href")).toBe(
-          "/themes/obsidian/tokens.css",
-        );
         expect(document.documentElement.getAttribute("data-urmail-skin")).toBe(
           "active",
         );
+        expect(
+          document.getElementById("urmail-theme-tokens")?.textContent,
+        ).toContain("--um-surface: #f4f4f5");
       });
-
-      unmount();
       expect(
         document.querySelectorAll('link[data-urmail-theme-css="1"]').length,
       ).toBe(0);
+
+      unmount();
+      expect(document.getElementById("urmail-theme-tokens")).toBeNull();
+      expect(
+        document.documentElement.getAttribute("data-urmail-skin"),
+      ).toBeNull();
     } finally {
       vi.unstubAllGlobals();
     }

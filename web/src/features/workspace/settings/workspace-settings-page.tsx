@@ -4,7 +4,7 @@ import {
   WorkspaceUIActions,
 } from "../ui-actions";
 import { lazy, Suspense, useCallback, useMemo } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -43,6 +43,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
 import {
   getMailboxAddress,
@@ -50,9 +51,11 @@ import {
 } from "@/features/webmail/mailbox-api";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import {
+  HIGH_CONTRAST_SUPPLEMENT_ID,
   useWebmailPreferences,
   type ReadMarkDelay,
 } from "@/features/webmail-next/use-webmail-preferences";
+import type { DensityMode } from "@/features/webmail-next/types";
 import { executeWorkspaceFrameAction } from "../apps/workspace-app-frame";
 import {
   getLocalizedAppDescription,
@@ -158,8 +161,10 @@ export function WorkspaceSettingsPage() {
   const {
     readMarkDelay,
     setReadMarkDelay,
-    selectedThemeId,
-    setSelectedThemeId,
+    density,
+    setDensity,
+    highContrast,
+    setHighContrast,
   } = useWebmailPreferences({
     serverPreferences: workspaceTheme?.userPreferences,
     colorModeLocked: workspaceTheme?.themeOptions?.color_mode_locked,
@@ -167,22 +172,22 @@ export function WorkspaceSettingsPage() {
     fetchOnMount: !workspaceTheme,
   });
 
-  const handleSelectTheme = useCallback(
-    (themeId: string | null) => {
-      void setSelectedThemeId(themeId).finally(() => {
+  const effectiveHighContrast =
+    highContrast ||
+    Boolean(
+      workspaceTheme?.userChoice?.selected_supplement_ids?.includes(
+        HIGH_CONTRAST_SUPPLEMENT_ID,
+      ),
+    );
+
+  const handleToggleHighContrast = useCallback(
+    (enabled: boolean) => {
+      void setHighContrast(enabled).finally(() => {
         workspaceTheme?.reloadThemeBootstrap();
       });
     },
-    [setSelectedThemeId, workspaceTheme],
+    [setHighContrast, workspaceTheme],
   );
-  const saveThemeSupplements = useMutation({
-    mutationFn: (ids: string[]) =>
-      mailboxRequest("/api/v1/mailbox/preferences/appearance", {
-        method: "PATCH",
-        body: { supplement_theme_ids: ids },
-      }),
-    onSuccess: () => workspaceTheme?.reloadThemeBootstrap(),
-  });
 
   const mailboxScope = (getMailboxAddress() || "").toLowerCase();
   const appsQuery = useQuery({
@@ -389,7 +394,6 @@ export function WorkspaceSettingsPage() {
     }
   }, [activePluginApp, activePluginId, activeTab, t]);
 
-  const userChoice = workspaceTheme?.userChoice;
   const colorModeLocked = Boolean(
     workspaceTheme?.themeOptions?.color_mode_locked,
   );
@@ -596,120 +600,56 @@ export function WorkspaceSettingsPage() {
                     </p>
                   )}
 
-                  {userChoice?.enabled &&
-                    (userChoice.allowed_themes?.length ?? 0) > 0 &&
-                    (() => {
-                      const effectiveThemeId =
-                        selectedThemeId ?? userChoice.selected_theme_id ?? null;
-                      const selectableThemes = userChoice.allowed_themes ?? [];
-                      if (selectableThemes.length === 0) return null;
-                      return (
-                        <div
-                          data-testid="webmail-theme-selector"
-                          className="space-y-2"
-                        >
-                          <div className="text-xs font-medium text-muted-foreground">
-                            {t("webmail_next.appearance.webmail_theme", {
-                              defaultValue: "Webmail Theme",
-                            })}
-                          </div>
-                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                            <button
-                              type="button"
-                              data-testid="theme-option-default"
-                              aria-pressed={!effectiveThemeId}
-                              onClick={() => handleSelectTheme(null)}
-                              className={cn(
-                                "flex flex-col items-start gap-0.5 rounded-md border px-3 py-2 text-left text-xs transition-colors",
-                                !effectiveThemeId
-                                  ? "border-primary bg-accent font-medium text-accent-foreground"
-                                  : "border-input bg-background text-foreground hover:bg-muted/50",
-                              )}
-                            >
-                              <span>
-                                {t(
-                                  "webmail_next.appearance.organization_default",
-                                  { defaultValue: "Organization Default" },
-                                )}
-                              </span>
-                            </button>
-                            {selectableThemes.map((themeItem) => {
-                              const isActive =
-                                effectiveThemeId === themeItem.id;
-                              return (
-                                <button
-                                  key={themeItem.id}
-                                  type="button"
-                                  data-testid={`theme-option-${themeItem.id}`}
-                                  aria-pressed={isActive}
-                                  onClick={() =>
-                                    handleSelectTheme(themeItem.id)
-                                  }
-                                  className={cn(
-                                    "flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-left text-xs transition-colors",
-                                    isActive
-                                      ? "border-primary bg-accent font-medium text-accent-foreground"
-                                      : "border-input bg-background text-foreground hover:bg-muted/50",
-                                  )}
-                                >
-                                  <span className="truncate">
-                                    {themeItem.name || themeItem.id}
-                                  </span>
-                                  {themeItem.primary_color_light && (
-                                    <span
-                                      className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/10"
-                                      style={{
-                                        backgroundColor:
-                                          themeItem.primary_color_light,
-                                      }}
-                                    />
-                                  )}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })()}
-
-                  {(userChoice?.allowed_supplements?.length ?? 0) > 0 && (
-                    <fieldset className="space-y-2">
-                      <legend className="mb-1 text-xs font-medium">
-                        {t("appearance.supplemental_themes")}
-                      </legend>
-                      {userChoice?.allowed_supplements?.map((item) => {
-                        const selected =
-                          userChoice.selected_supplement_ids ?? [];
-                        const active = selected.includes(item.id);
-                        return (
-                          <Button
-                            key={item.id}
-                            type="button"
-                            size="sm"
-                            variant={active ? "secondary" : "outline"}
-                            aria-pressed={active}
-                            disabled={saveThemeSupplements.isPending}
-                            onClick={() =>
-                              saveThemeSupplements.mutate(
-                                active
-                                  ? selected.filter((id) => id !== item.id)
-                                  : [...selected, item.id],
-                              )
-                            }
-                          >
-                            {item.id === "builtin-high-contrast"
-                              ? t("appearance.high_contrast")
-                              : item.name || item.id}
-                          </Button>
-                        );
+                  <div
+                    data-testid="settings-high-contrast-toggle"
+                    className="flex items-center justify-between gap-3 rounded-md border border-input bg-background px-3 py-2.5"
+                  >
+                    <Label
+                      htmlFor="workspace-settings-high-contrast"
+                      className="text-xs font-medium text-foreground cursor-pointer"
+                    >
+                      {t("appearance.high_contrast", {
+                        defaultValue: "High Contrast",
                       })}
-                      {saveThemeSupplements.isError && (
-                        <p role="alert" className="text-xs text-destructive">
-                          {t("appearance.supplemental_themes_save_failed")}
-                        </p>
-                      )}
-                    </fieldset>
-                  )}
+                    </Label>
+                    <Switch
+                      id="workspace-settings-high-contrast"
+                      checked={effectiveHighContrast}
+                      onCheckedChange={handleToggleHighContrast}
+                      aria-label={t("appearance.high_contrast", {
+                        defaultValue: "High Contrast",
+                      })}
+                    />
+                  </div>
+
+                  <div className="grid min-w-0 gap-1.5">
+                    <Label className="text-xs text-muted-foreground">
+                      {t("webmail_next.density_menu", {
+                        defaultValue: "Display Density",
+                      })}
+                    </Label>
+                    <Select
+                      value={density}
+                      onValueChange={(value) =>
+                        setDensity(value as DensityMode)
+                      }
+                    >
+                      <SelectTrigger className="h-9 w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="compact">
+                          {t("webmail_next.density_compact")}
+                        </SelectItem>
+                        <SelectItem value="comfortable">
+                          {t("webmail_next.density_comfortable")}
+                        </SelectItem>
+                        <SelectItem value="list_only">
+                          {t("webmail_next.density_list_only")}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
 
                   <div className="grid min-w-0 gap-1.5">
                     <Label className="text-xs text-muted-foreground">

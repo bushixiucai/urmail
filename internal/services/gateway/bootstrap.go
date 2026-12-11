@@ -42,7 +42,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/integration/marketplace"
 	"github.com/bushixiucai/urmail/internal/services/integration/outbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 	"github.com/bushixiucai/urmail/internal/services/integration/webhook"
 	"github.com/bushixiucai/urmail/internal/services/mailbox/openmail"
 	"github.com/bushixiucai/urmail/internal/services/messaging/send"
@@ -189,9 +188,6 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 	pluginSvc.SetConfigPepper(pepper)
 	coreVer := normalizeCoreVersion(opts.CoreVersion)
 	pluginSvc.SetCoreVersion(coreVer)
-	themeStore := theme.NewPGStore(platformPool)
-	themeSvc := theme.NewService(themeStore)
-	themeSvc.SetCoreVersion(coreVer)
 	bundledDir := strings.TrimSpace(opts.BundledPluginsDir)
 	if bundledDir == "" {
 		bundledDir = strings.TrimSpace(os.Getenv("URMAIL_BUILTIN_PLUGINS_DIR"))
@@ -323,8 +319,6 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		Webhooks:          webhookDispatcher,
 		pluginEvents:      pluginDispatcher,
 		Plugins:           pluginSvc,
-		Themes:            themeSvc,
-		ThemeStore:        themeStore,
 		Catalog:           catalogSvc,
 		BundledPluginsDir: bundledDir,
 		Marketplace:       marketplaceSvc,
@@ -1530,10 +1524,6 @@ const (
 	bootAutoUpgradePerPluginTimeout = 30 * time.Second
 	// bootAutoUpgradeTotalTimeout bounds the whole background auto-upgrade pass.
 	bootAutoUpgradeTotalTimeout = 5 * time.Minute
-	// bootThemeFetchTimeout bounds a single theme catalog fetch on the boot path.
-	bootThemeFetchTimeout = 5 * time.Second
-	// bootThemeFetchBudget is the total network time themes may spend during boot.
-	bootThemeFetchBudget = 20 * time.Second
 )
 
 // PluginSubsystemDegraded reports whether the boot compatibility check hit a failure it
@@ -1574,7 +1564,6 @@ func (s *Service) RunBootCompatibilityCheck(ctx context.Context, onChanged func(
 	core := contracts.CurrentCoreContracts(coreVer)
 
 	s.runPluginBootCheck(ctx, core, coreVer, onChanged)
-	s.runThemeBootCheck(ctx, core, coreVer)
 	return nil
 }
 
@@ -1659,56 +1648,6 @@ func (s *Service) startBackgroundAutoUpgrade(ctx context.Context, core contracts
 	}()
 }
 
-func (s *Service) runThemeBootCheck(ctx context.Context, core contracts.CoreContracts, coreVer string) {
-	themeSvc := s.Themes
-	if themeSvc == nil && s.openAPI != nil {
-		themeSvc = s.openAPI.Themes
-	}
-	if themeSvc == nil {
-		return
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			s.markPluginSubsystemDegraded("panic in theme boot reconcile", fmt.Errorf("%v", r))
-		}
-	}()
-	var thHooks theme.CompatReconcileHooks
-	if s.openAPI != nil {
-		bundledDir := strings.TrimSpace(s.openAPI.BundledPluginsDir)
-		if bundledDir == "" {
-			bundledDir = catalog.DefaultBundledDir
-		}
-		thHooks = &themeBootCompatHooks{
-			bootCompatHooks: &bootCompatHooks{
-				pool:       s.platformPool,
-				auditor:    s.openAPI.PluginAuditor,
-				catalog:    s.openAPI.Catalog,
-				bundledDir: bundledDir,
-				logger:     s.logger,
-			},
-			fetchBudgetUntil: time.Now().Add(bootThemeFetchBudget),
-		}
-	}
-	tres, err := themeSvc.ReconcileThemes(ctx, core, thHooks)
-	if err != nil {
-		s.markPluginSubsystemDegraded("theme boot reconcile failed", err)
-		return
-	}
-	if len(tres.Errors) > 0 {
-		s.markPluginSubsystemDegraded("theme boot reconcile tolerated failures",
-			fmt.Errorf("%d error(s)", len(tres.Errors)))
-	}
-	if s.logger != nil && (len(tres.DisabledIDs) > 0 || len(tres.RestoredIDs) > 0 || len(tres.AutoUpgraded) > 0) {
-		s.logger.Info("boot theme compatibility check completed",
-			zap.String("core_version", coreVer),
-			zap.Int("checked", tres.CheckedCount),
-			zap.Strings("disabled", tres.DisabledIDs),
-			zap.Strings("restored", tres.RestoredIDs),
-			zap.Strings("auto_upgraded", tres.AutoUpgraded),
-		)
-	}
-}
-
 type bootCompatHooks struct {
 	pool       *pgxpool.Pool
 	auditor    PluginAuditor
@@ -1732,50 +1671,6 @@ func (h *bootCompatHooks) FindAndFetchCompatibleUpdate(ctx context.Context, pl p
 		ID:           pl.ID,
 		Kind:         catalog.KindPlugin,
 		Version:      pl.Version,
-		Incompatible: true,
-	}}, core, bundledDir)
-	if err != nil {
-		return nil, "", false, err
-	}
-	if len(updates) == 0 {
-		return nil, "", false, nil
-	}
-	upd := updates[0]
-	archiveBytes, err := h.catalog.DownloadRelease(ctx, upd.Release)
-	if err != nil {
-		return nil, "", false, err
-	}
-	return archiveBytes, upd.Release.Version, true, nil
-}
-
-type themeBootCompatHooks struct {
-	*bootCompatHooks
-	// fetchBudgetUntil caps the total time boot may spend on theme catalog fetches.
-	fetchBudgetUntil time.Time
-}
-
-var _ theme.CompatAutoUpdateHooks = (*themeBootCompatHooks)(nil)
-
-func (h *themeBootCompatHooks) FindAndFetchCompatibleUpdate(ctx context.Context, t theme.ThemeRecord, core contracts.CoreContracts) ([]byte, string, bool, error) {
-	if h == nil || h.bootCompatHooks == nil || h.catalog == nil {
-		return nil, "", false, nil
-	}
-	// Themes are reconciled synchronously during boot, so catalog access is strictly
-	// bounded: a per-fetch timeout plus an overall budget; beyond it nothing is fetched.
-	if !h.fetchBudgetUntil.IsZero() && !time.Now().Before(h.fetchBudgetUntil) {
-		return nil, "", false, nil
-	}
-	fetchCtx, cancel := context.WithTimeout(ctx, bootThemeFetchTimeout)
-	defer cancel()
-	ctx = fetchCtx
-	bundledDir := strings.TrimSpace(h.bundledDir)
-	if bundledDir == "" {
-		bundledDir = catalog.DefaultBundledDir
-	}
-	updates, err := h.catalog.AvailableUpdates(ctx, []catalog.InstalledSummary{{
-		ID:           t.ID,
-		Kind:         catalog.KindTheme,
-		Version:      t.ActiveVersion,
 		Incompatible: true,
 	}}, core, bundledDir)
 	if err != nil {

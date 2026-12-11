@@ -14,9 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
 func buildTestTarGz(t *testing.T, files map[string][]byte) []byte {
@@ -50,10 +48,8 @@ func buildTestTarGz(t *testing.T, files map[string][]byte) []byte {
 // requests whose digest does not match never read package bytes.
 type fakeExtAssetStore struct {
 	plugins map[string]ExtPluginAssetInfo
-	themes  map[string]ExtThemeAssetInfo
-	// pkg / themePkg are the bytes returned for any package read.
-	pkg      []byte
-	themePkg []byte
+	// pkg is the bytes returned for any package read.
+	pkg []byte
 	// pkgErr, when set, is returned by the package reads.
 	pkgErr error
 
@@ -80,31 +76,12 @@ func (f *fakeExtAssetStore) GetExtPluginAsset(_ context.Context, pluginID, versi
 	return info, nil
 }
 
-func (f *fakeExtAssetStore) GetExtThemeAsset(_ context.Context, themeID, version string) (ExtThemeAssetInfo, error) {
-	f.mu.Lock()
-	f.metaReads++
-	f.mu.Unlock()
-	info, ok := f.themes[themeID+"@"+version]
-	if !ok {
-		return ExtThemeAssetInfo{}, theme.ErrThemeNotFound
-	}
-	return info, nil
-}
-
 func (f *fakeExtAssetStore) GetExtPluginPackage(_ context.Context, _, _, digest string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pkgReads++
 	f.lastDigest = digest
 	return f.pkg, f.pkgErr
-}
-
-func (f *fakeExtAssetStore) GetExtThemePackage(_ context.Context, _, _, digest string) ([]byte, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.pkgReads++
-	f.lastDigest = digest
-	return f.themePkg, f.pkgErr
 }
 
 const (
@@ -116,7 +93,6 @@ func newExtPluginRouter(h *ExtAssetsHandler) *gin.Engine {
 	r := gin.New()
 	_ = r.SetTrustedProxies(nil) // client IP = RemoteAddr
 	r.GET("/_ext/plugins/:plugin_id/:version/:digest/*filepath", h.GetPluginAsset)
-	r.GET("/_ext/themes/:theme_id/:version/:digest/*filepath", h.GetThemeAsset)
 	return r
 }
 
@@ -260,7 +236,6 @@ func TestExtAssetsHandler_RecoveryModeBlocksEverything(t *testing.T) {
 	r := newExtPluginRouter(h)
 	for _, target := range []string{
 		"/_ext/plugins/my-plugin/1.2.0/" + testExtDigestTag + "/dist/style.css",
-		"/_ext/themes/frost/3.0.0/" + testExtDigestTag + "/assets/theme.css",
 	} {
 		w := extGet(r, target)
 		if w.Code != http.StatusForbidden || w.Header().Get("Cache-Control") != "no-store" {
@@ -271,115 +246,6 @@ func TestExtAssetsHandler_RecoveryModeBlocksEverything(t *testing.T) {
 	h.Recovery = staticRecoveryProvider(false)
 	if w := extGet(newExtPluginRouter(h), "/_ext/plugins/my-plugin/1.2.0/"+testExtDigestTag+"/dist/style.css"); w.Code != http.StatusOK {
 		t.Fatalf("expected 200 once recovery is off, got %d", w.Code)
-	}
-}
-
-func themeExtManifest(uiContract int) theme.ThemeManifest {
-	return theme.ThemeManifest{
-		SchemaVersion: 2, Kind: "theme", ID: "frost", Version: "3.0.0", Publisher: "studio",
-		Compatibility: &theme.ThemeCompatibilityManifest{WebmailAPI: "^1.0.0", UrmailVersion: "*", UIContract: uiContract},
-		Frontend:      &theme.ThemeFrontendManifest{Entry: "dist/theme.mjs"},
-		Stylesheets:   []string{"assets/theme.css"},
-	}
-}
-
-func TestExtAssetsHandler_ThemeStaticChecks(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	themeBytes := buildTestTarGz(t, map[string][]byte{
-		"manifest.json": []byte(`{
-			"schema_version": 2,
-			"kind": "theme",
-			"id": "frost",
-			"name": "Frost",
-			"version": "3.0.0",
-			"compatibility": { "webmail_api": "^1.0.0" },
-			"frontend": { "entry": "dist/theme.mjs" },
-			"stylesheets": ["assets/theme.css"]
-		}`),
-		"tokens.json":      []byte(`{"light":{"--um-bg-ground":"#ffffff"}}`),
-		"assets/theme.css": []byte(`[data-urmail-skin="active"] { --um-bg-ground: #ffffff; }`),
-		"dist/theme.mjs":   []byte("export default { id: 'frost' };"),
-	})
-
-	mk := func(mut func(*ExtThemeAssetInfo)) ExtThemeAssetInfo {
-		info := ExtThemeAssetInfo{
-			ID: "frost", Version: "3.0.0", Digest: testExtDigest,
-			Active: true, Status: theme.StatusRunning, SignatureVerified: true,
-			Manifest: themeExtManifest(1), ManifestOK: true,
-		}
-		if mut != nil {
-			mut(&info)
-		}
-		return info
-	}
-	st := &fakeExtAssetStore{themes: map[string]ExtThemeAssetInfo{"frost@3.0.0": mk(nil)}, themePkg: themeBytes}
-
-	h := &ExtAssetsHandler{Store: st, CoreVersion: "1.0.0"}
-	r := newExtPluginRouter(h)
-	cssURL := "/_ext/themes/frost/3.0.0/" + testExtDigestTag + "/assets/theme.css"
-	esmURL := "/_ext/themes/frost/3.0.0/" + testExtDigestTag + "/dist/theme.mjs"
-
-	// Active theme CSS is deliverable.
-	wCSS := extGet(r, cssURL)
-	if wCSS.Code != http.StatusOK {
-		t.Fatalf("expected 200 for theme CSS, got %d body=%s", wCSS.Code, wCSS.Body.String())
-	}
-	if ct := wCSS.Header().Get("Content-Type"); ct != "text/css; charset=utf-8" {
-		t.Fatalf("unexpected CSS Content-Type: %q", ct)
-	}
-
-	if w := extGet(r, esmURL); w.Code != http.StatusForbidden {
-		t.Fatalf("executable theme asset must be denied, got %d", w.Code)
-	}
-
-	cases := map[string]func(*ExtThemeAssetInfo){
-		"unassigned (inactive)": func(i *ExtThemeAssetInfo) { i.Active = false },
-		"disabled_incompatible": func(i *ExtThemeAssetInfo) { i.Status = theme.StatusDisabledIncompatible },
-		"disabled_corrupt":      func(i *ExtThemeAssetInfo) { i.Status = theme.StatusDisabledCorrupt },
-		"newer ui_contract": func(i *ExtThemeAssetInfo) {
-			i.Manifest = themeExtManifest(contracts.CurrentUIContract + 1)
-		},
-		"undecodable manifest": func(i *ExtThemeAssetInfo) { i.ManifestOK = false },
-		"publisher revoked":    func(i *ExtThemeAssetInfo) { i.PublisherRevoked = true },
-		"unsigned":             func(i *ExtThemeAssetInfo) { i.SignatureVerified = false },
-	}
-	for name, mut := range cases {
-		st.themes["frost@3.0.0"] = mk(mut)
-		targets := []string{cssURL, esmURL}
-		for _, target := range targets {
-			w := extGet(r, target)
-			if w.Code != http.StatusForbidden {
-				t.Errorf("%s: %s expected 403, got %d", name, target, w.Code)
-			}
-			if w.Header().Get("Cache-Control") != "no-store" {
-				t.Errorf("%s: %s must be no-store, got %q", name, target, w.Header().Get("Cache-Control"))
-			}
-		}
-	}
-
-	// Digest mismatch is a 404 even for an otherwise valid request.
-	st.themes["frost@3.0.0"] = mk(nil)
-	if w := extGet(r, "/_ext/themes/frost/3.0.0/ffffffffffffffff/assets/theme.css"); w.Code != http.StatusNotFound {
-		t.Fatalf("expected 404 for digest mismatch, got %d", w.Code)
-	}
-}
-
-func TestExtAssetsHandler_ThemeCSSRevalidatedAtServeTime(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	// A package stored before the scoped-CSS rule: the stylesheet is not scoped.
-	themeBytes := buildTestTarGz(t, map[string][]byte{
-		"manifest.json":    []byte(`{"schema_version":2,"kind":"theme","id":"frost","name":"Frost","version":"3.0.0","compatibility":{"webmail_api":"^1.0.0"},"stylesheets":["assets/theme.css"]}`),
-		"assets/theme.css": []byte(`header { display: none }`),
-	})
-	st := &fakeExtAssetStore{themes: map[string]ExtThemeAssetInfo{"frost@3.0.0": {
-		ID: "frost", Version: "3.0.0", Digest: testExtDigest, Active: true, Status: theme.StatusRunning,
-		SignatureVerified: true, Manifest: themeExtManifest(1), ManifestOK: true,
-	}}, themePkg: themeBytes}
-	r := newExtPluginRouter(&ExtAssetsHandler{Store: st, CoreVersion: "1.0.0"})
-	w := extGet(r, "/_ext/themes/frost/3.0.0/"+testExtDigestTag+"/assets/theme.css")
-	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "EXT_CSS_REJECTED") {
-		t.Fatalf("unscoped stored CSS must be rejected at serve time, got %d %s", w.Code, w.Body.String())
 	}
 }
 

@@ -44,10 +44,7 @@ export interface AllowedSkinTheme {
 }
 
 export interface ThemeUserChoice {
-  enabled: boolean;
-  theme_ids?: string[];
-  allowed_themes?: AllowedSkinTheme[];
-  selected_theme_id?: string | null;
+  enabled?: boolean;
   allowed_supplements?: AllowedSkinTheme[];
   selected_supplement_ids?: string[];
 }

@@ -25,26 +25,3 @@ func TestEvaluateUIContract(t *testing.T) {
 		})
 	}
 }
-
-func TestEvaluateThemeUIContract(t *testing.T) {
-	core := CoreContracts{UrmailVersion: "1.0.0", WebmailAPI: "1.0.0", ThemeSDK: "1.0.0"}
-	ok := EvaluateTheme(core, ThemeCompatInput{UrmailVersion: "*", WebmailAPI: "*", UIContract: CurrentUIContract})
-	for _, f := range ok.FailedContracts {
-		if f.Kind == "ui_contract" {
-			t.Fatalf("unexpected ui_contract failure: %+v", f)
-		}
-	}
-	bad := EvaluateTheme(core, ThemeCompatInput{UrmailVersion: "*", WebmailAPI: "*", UIContract: CurrentUIContract + 1})
-	if bad.Compatible {
-		t.Fatal("theme requiring a newer ui_contract must be incompatible")
-	}
-	found := false
-	for _, f := range bad.FailedContracts {
-		if f.Kind == "ui_contract" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("expected ui_contract failure, got %+v", bad.FailedContracts)
-	}
-}

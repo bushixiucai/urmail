@@ -11,8 +11,6 @@ import (
 const (
 	// AppPlatformManifestVersion identifies packages using Provider contracts.
 	AppPlatformManifestVersion = 5
-	// AppPlatformThemeManifestVersion identifies declarative base and supplementary themes.
-	AppPlatformThemeManifestVersion = 3
 )
 
 // ProviderExport returns the WASM entry point for a callable contract.

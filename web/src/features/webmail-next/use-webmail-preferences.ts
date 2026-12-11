@@ -12,8 +12,9 @@ export type DesktopLayoutMode = "split" | "list";
 export type ReadMarkDelay = "5s" | "instant" | "manual";
 export type UndoSendDelay = 0 | 5 | 10 | 30;
 
+export const HIGH_CONTRAST_SUPPLEMENT_ID = "builtin-high-contrast";
+
 export interface UserAppearanceSyncPayload {
-  theme_id?: string | null;
   supplement_theme_ids?: string[];
   theme_mode?: ThemeMode;
   density?: DensityMode;
@@ -37,7 +38,7 @@ export interface UseWebmailPreferencesOptions {
 const APPEARANCE_ENDPOINT = "/api/v1/mailbox/preferences/appearance";
 const SYNC_DEBOUNCE_MS = 300;
 
-const THEME_ID_KEY = "urmail.webmail.theme_id";
+const HIGH_CONTRAST_KEY = "urmail.webmail.high_contrast";
 const DENSITY_KEY = "urmail.webmail.density";
 const SPLIT_MODE_KEY = "urmail.webmail.split_mode";
 const PAPER_LIGHT_KEY = "urmail.webmail.paper_light";
@@ -62,21 +63,6 @@ function writeStorage(key: string, value: string): void {
   } catch {
     // ignore storage quota errors
   }
-}
-
-function removeStorage(key: string): void {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.removeItem(key);
-  } catch {
-    // ignore storage errors
-  }
-}
-
-function normalizeThemeId(value: string | null | undefined): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
 }
 
 function isDensityMode(value: unknown): value is DensityMode {
@@ -133,8 +119,8 @@ export function useWebmailPreferences(options?: UseWebmailPreferencesOptions) {
   const isAuthenticated =
     options?.authenticated ?? Boolean(getMailboxToken() || getMailboxAddress());
 
-  const [selectedThemeId, setSelectedThemeIdState] = useState<string | null>(
-    () => normalizeThemeId(readStorage(THEME_ID_KEY)),
+  const [highContrast, setHighContrastState] = useState<boolean>(
+    () => readStorage(HIGH_CONTRAST_KEY) === "1",
   );
   const [density, setDensityState] = useState<DensityMode>(() => {
     const raw = readStorage(DENSITY_KEY);
@@ -174,14 +160,14 @@ export function useWebmailPreferences(options?: UseWebmailPreferencesOptions) {
   const [dirtyVersion, setDirtyVersion] = useState(0);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestRef = useRef({
-    selectedThemeId,
+    highContrast,
     themeMode,
     density,
     splitMode,
     mailPaperLight,
   });
   latestRef.current = {
-    selectedThemeId,
+    highContrast,
     themeMode,
     density,
     splitMode,
@@ -202,15 +188,13 @@ export function useWebmailPreferences(options?: UseWebmailPreferencesOptions) {
     (prefs: UserAppearanceSyncPayload | null | undefined) => {
       if (!prefs || typeof prefs !== "object") return;
 
-      if ("theme_id" in prefs) {
-        const nextThemeId = normalizeThemeId(prefs.theme_id);
-        setSelectedThemeIdState(nextThemeId);
-        latestRef.current.selectedThemeId = nextThemeId;
-        if (nextThemeId) {
-          writeStorage(THEME_ID_KEY, nextThemeId);
-        } else {
-          removeStorage(THEME_ID_KEY);
-        }
+      if (Array.isArray(prefs.supplement_theme_ids)) {
+        const nextHighContrast = prefs.supplement_theme_ids.includes(
+          HIGH_CONTRAST_SUPPLEMENT_ID,
+        );
+        setHighContrastState(nextHighContrast);
+        latestRef.current.highContrast = nextHighContrast;
+        writeStorage(HIGH_CONTRAST_KEY, nextHighContrast ? "1" : "0");
       }
 
       if (!colorModeLocked && isThemeMode(prefs.theme_mode)) {
@@ -301,7 +285,9 @@ export function useWebmailPreferences(options?: UseWebmailPreferencesOptions) {
       debounceTimerRef.current = null;
       const cur = latestRef.current;
       void sendAppearancePut({
-        theme_id: cur.selectedThemeId ?? "",
+        supplement_theme_ids: cur.highContrast
+          ? [HIGH_CONTRAST_SUPPLEMENT_ID]
+          : [],
         theme_mode: cur.themeMode,
         density: cur.density,
         split_mode: cur.splitMode,
@@ -348,16 +334,11 @@ export function useWebmailPreferences(options?: UseWebmailPreferencesOptions) {
     setDirtyVersion((v) => v + 1);
   }, []);
 
-  const setSelectedThemeId = useCallback(
-    async (themeId: string | null): Promise<void> => {
-      const normalized = normalizeThemeId(themeId);
-      setSelectedThemeIdState(normalized);
-      latestRef.current.selectedThemeId = normalized;
-      if (normalized) {
-        writeStorage(THEME_ID_KEY, normalized);
-      } else {
-        removeStorage(THEME_ID_KEY);
-      }
+  const setHighContrast = useCallback(
+    async (enabled: boolean): Promise<void> => {
+      setHighContrastState(enabled);
+      latestRef.current.highContrast = enabled;
+      writeStorage(HIGH_CONTRAST_KEY, enabled ? "1" : "0");
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
@@ -365,7 +346,7 @@ export function useWebmailPreferences(options?: UseWebmailPreferencesOptions) {
       if (!isAuthenticated) return;
       const cur = latestRef.current;
       await sendAppearancePut({
-        theme_id: normalized ?? "",
+        supplement_theme_ids: enabled ? [HIGH_CONTRAST_SUPPLEMENT_ID] : [],
         theme_mode: cur.themeMode,
         density: cur.density,
         split_mode: cur.splitMode,
@@ -421,8 +402,8 @@ export function useWebmailPreferences(options?: UseWebmailPreferencesOptions) {
   }, [density]);
 
   return {
-    selectedThemeId,
-    setSelectedThemeId,
+    highContrast,
+    setHighContrast,
     hydrateFromServer,
     density,
     setDensity,

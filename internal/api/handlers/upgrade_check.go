@@ -13,7 +13,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/platform/problem"
 	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
 // UpgradeCheckPluginLister abstracts installed plugin and package lookups for upgrade preflight checks.
@@ -22,22 +21,15 @@ type UpgradeCheckPluginLister interface {
 	ListPackages(ctx context.Context, pluginID string) ([]plugin.PackageRecord, error)
 }
 
-// UpgradeCheckThemeLister abstracts installed theme and package lookups for upgrade preflight checks.
-type UpgradeCheckThemeLister interface {
-	ListThemes(ctx context.Context) ([]theme.ThemeRecord, error)
-	ListThemePackages(ctx context.Context, themeID string) ([]theme.ThemePackageRecord, error)
-}
-
 // UpgradeCheckCatalogUpdater abstracts signed catalog source and bundled directory update discovery.
 type UpgradeCheckCatalogUpdater interface {
 	AvailableUpdates(ctx context.Context, installed []catalog.InstalledSummary, core contracts.CoreContracts, bundledDir string) ([]catalog.AvailableUpdate, error)
 }
 
-// UpgradeCheckHandler evaluates installed plugins and themes against a target urMail core version.
+// UpgradeCheckHandler evaluates installed plugins against a target urMail core version.
 type UpgradeCheckHandler struct {
 	PlatformPool      *db.Pool
 	Plugins           UpgradeCheckPluginLister
-	Themes            UpgradeCheckThemeLister
 	Catalog           UpgradeCheckCatalogUpdater
 	CatalogBundledDir string
 }
@@ -78,11 +70,6 @@ func (h *UpgradeCheckHandler) Post(c *gin.Context) {
 		return
 	}
 
-	themeLister := h.Themes
-	if themeLister == nil && h.PlatformPool != nil && h.PlatformPool.Pool != nil {
-		themeLister = theme.NewPGStore(h.PlatformPool.Pool)
-	}
-
 	cat := h.Catalog
 	if cat == nil && h.PlatformPool != nil && h.PlatformPool.Pool != nil {
 		cat = catalog.NewService(catalog.NewPGStore(h.PlatformPool.Pool), nil)
@@ -95,7 +82,7 @@ func (h *UpgradeCheckHandler) Post(c *gin.Context) {
 		bundledDir = catalog.DefaultBundledDir
 	}
 
-	report, err := RunUpgradePreflightWithCatalogAndThemes(c.Request.Context(), lister, themeLister, cat, bundledDir, targetCore)
+	report, err := RunUpgradePreflightWithCatalog(c.Request.Context(), lister, cat, bundledDir, targetCore)
 	if err != nil {
 		problem.Write(c, problem.InternalError("UPGRADE_CHECK_FAILED", "Internal Server Error", err.Error()))
 		return
@@ -106,7 +93,7 @@ func (h *UpgradeCheckHandler) Post(c *gin.Context) {
 // RunUpgradePreflight evaluates all installed plugins against targetCore and discovers
 // compatible stored package updates for any plugins that would be disabled.
 func RunUpgradePreflight(ctx context.Context, lister UpgradeCheckPluginLister, targetCore contracts.CoreContracts) (plugin.UpgradePreflightReport, error) {
-	return RunUpgradePreflightWithCatalogAndThemes(ctx, lister, nil, nil, "", targetCore)
+	return RunUpgradePreflightWithCatalog(ctx, lister, nil, "", targetCore)
 }
 
 // RunUpgradePreflightWithCatalog evaluates all installed plugins against targetCore and
@@ -114,19 +101,6 @@ func RunUpgradePreflight(ctx context.Context, lister UpgradeCheckPluginLister, t
 func RunUpgradePreflightWithCatalog(
 	ctx context.Context,
 	lister UpgradeCheckPluginLister,
-	cat UpgradeCheckCatalogUpdater,
-	bundledDir string,
-	targetCore contracts.CoreContracts,
-) (plugin.UpgradePreflightReport, error) {
-	return RunUpgradePreflightWithCatalogAndThemes(ctx, lister, nil, cat, bundledDir, targetCore)
-}
-
-// RunUpgradePreflightWithCatalogAndThemes evaluates all installed plugins and themes against
-// targetCore and discovers compatible updates from stored packages, signed catalog sources, and bundledDir.
-func RunUpgradePreflightWithCatalogAndThemes(
-	ctx context.Context,
-	lister UpgradeCheckPluginLister,
-	themeLister UpgradeCheckThemeLister,
 	cat UpgradeCheckCatalogUpdater,
 	bundledDir string,
 	targetCore contracts.CoreContracts,
@@ -194,59 +168,6 @@ func RunUpgradePreflightWithCatalogAndThemes(
 		}
 	}
 
-	if themeLister != nil {
-		themes, err := themeLister.ListThemes(ctx)
-		if err != nil {
-			return plugin.UpgradePreflightReport{}, err
-		}
-		for _, t := range themes {
-			if t.IsBuiltin || theme.IsBuiltinThemeID(t.ID) {
-				continue
-			}
-			compatIn := t.Manifest.EffectiveCompatibility()
-			rep := contracts.EvaluateTheme(targetCore, compatIn)
-			item := plugin.UpgradePreflightItem{
-				Kind:          catalog.KindTheme,
-				ThemeID:       t.ID,
-				Version:       t.ActiveVersion,
-				CurrentStatus: t.Status,
-				Report:        rep,
-			}
-			if rep.Compatible {
-				out.ThemeCompatible = append(out.ThemeCompatible, item)
-				continue
-			}
-
-			out.ThemeWillDisable = append(out.ThemeWillDisable, item)
-			willDisableItems[catalog.KindTheme+":"+t.ID] = item
-
-			var foundLocal bool
-			pkgs, err := themeLister.ListThemePackages(ctx, t.ID)
-			if err == nil {
-				for _, pkg := range pkgs {
-					if pkg.Version == t.ActiveVersion {
-						continue
-					}
-					if contracts.EvaluateTheme(targetCore, pkg.Manifest.EffectiveCompatibility()).Compatible {
-						item.AvailableVersion = pkg.Version
-						out.ThemeAvailableUpdates = append(out.ThemeAvailableUpdates, item)
-						foundUpdateIDs[catalog.KindTheme+":"+t.ID] = true
-						foundLocal = true
-						break
-					}
-				}
-			}
-			if !foundLocal && cat != nil {
-				catalogQueries = append(catalogQueries, catalog.InstalledSummary{
-					ID:           t.ID,
-					Kind:         catalog.KindTheme,
-					Version:      t.ActiveVersion,
-					Incompatible: true,
-				})
-			}
-		}
-	}
-
 	if cat != nil && len(catalogQueries) > 0 {
 		updates, err := cat.AvailableUpdates(ctx, catalogQueries, targetCore, bundledDir)
 		if err == nil {
@@ -264,11 +185,7 @@ func RunUpgradePreflightWithCatalogAndThemes(
 					continue
 				}
 				item.AvailableVersion = upd.Release.Version
-				if kind == catalog.KindTheme {
-					out.ThemeAvailableUpdates = append(out.ThemeAvailableUpdates, item)
-				} else {
-					out.AvailableUpdates = append(out.AvailableUpdates, item)
-				}
+				out.AvailableUpdates = append(out.AvailableUpdates, item)
 				foundUpdateIDs[key] = true
 			}
 		}

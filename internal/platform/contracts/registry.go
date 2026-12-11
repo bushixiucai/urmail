@@ -12,7 +12,6 @@ const (
 	CurrentPluginHostABI = "3.0.0"
 	CurrentPluginHostAPI = "1.0.0"
 	CurrentWebmailAPI    = "1.2.0"
-	CurrentThemeSDK      = "1.0.0"
 	CurrentCoreSDK       = "3.0.0"
 )
 
@@ -66,7 +65,6 @@ type CoreContracts struct {
 	PluginHostABI    string                   `json:"plugin_host_abi"`
 	PluginHostAPI    string                   `json:"plugin_host_api"`
 	WebmailAPI       string                   `json:"webmail_api"`
-	ThemeSDK         string                   `json:"theme_sdk"`
 	CoreSDK          string                   `json:"core_sdk"`
 	Hooks            map[string]ContractEntry `json:"hooks"`
 	Capabilities     map[string]ContractEntry `json:"capabilities"`
@@ -107,7 +105,6 @@ func CurrentCoreContracts(urmailVersion string) CoreContracts {
 		PluginHostABI: hostABI,
 		PluginHostAPI: CurrentPluginHostAPI,
 		WebmailAPI:    CurrentWebmailAPI,
-		ThemeSDK:      CurrentThemeSDK,
 		CoreSDK:       coreSDK,
 		Hooks: map[string]ContractEntry{
 			"smtp.inbound@1":    hookEntry("smtp.inbound@1", HookModeStage, ""),

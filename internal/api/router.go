@@ -262,23 +262,10 @@ func New(opts Options) *gin.Engine {
 		workspaceAccess = plugin.NewPGWorkspaceAccessStore(opts.PlatformPool.Pool)
 	}
 
-	themePreviewKey := []byte(firstNonEmptyEnv("URMAIL_PLUGIN_INTERNAL_SECRET"))
-	if len(themePreviewKey) == 0 {
-		themePreviewKey = []byte(strings.TrimSpace(opts.PluginInternalSecret))
-	}
-	if len(themePreviewKey) == 0 {
-		themePreviewKey = opts.WebmailRenderKey
-	}
-	if len(themePreviewKey) == 0 {
-		themePreviewKey = []byte(strings.TrimSpace(opts.QuoteHMACKey))
-	}
-
 	themeBootstrapHandler := &handlers.ThemeBootstrapHandler{
 		PlatformPool: opts.PlatformPool,
 		AppName:      opts.AppName,
 		PrimaryHost:  opts.MyHostname,
-		CoreVersion:  opts.Version,
-		SigningKey:   themePreviewKey,
 	}
 	pluginRuntimeBootstrapHandler := &handlers.PluginRuntimeBootstrapHandler{
 		PlatformPool:      opts.PlatformPool,
@@ -289,19 +276,12 @@ func New(opts Options) *gin.Engine {
 	engine.GET("/_plugin-sdk/plugin-ui-sdk.js", handlers.GetPluginSDKUIJS)
 
 	extAssetsHandler := &handlers.ExtAssetsHandler{PlatformPool: opts.PlatformPool, CoreVersion: opts.Version}
-	// URL contract: /_ext/{plugins|themes}/:id/:version/:digest/*filepath, digest = first 16 hex of the package digest.
+	// URL contract: /_ext/plugins/:id/:version/:digest/*filepath, digest = first 16 hex of the package digest.
 	engine.GET("/_ext/plugins/:plugin_id/:version/:digest/*filepath", extAssetsHandler.GetPluginAsset)
-	engine.GET("/_ext/themes/:theme_id/:version/:digest/*filepath", extAssetsHandler.GetThemeAsset)
 
-	themeServeHandler := &handlers.ThemeServeHandler{
-		PlatformPool: opts.PlatformPool,
-		SigningKey:   themePreviewKey,
-		CoreVersion:  opts.Version,
-	}
 	appearanceHandler := &handlers.AppearanceHandler{
 		PlatformPool:   opts.PlatformPool,
 		StepUpVerifier: handlers.NewLocalStepUpVerifier(),
-		CoreVersion:    opts.Version,
 	}
 
 	// Authentication runs against the platform pool: users, sessions and
@@ -734,7 +714,6 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/theme/bootstrap", themeBootstrapHandler.GetMailboxBootstrap)
 			mailboxAppearancePrefsHandler := &handlers.MailboxAppearancePrefsHandler{
 				PlatformPool: opts.PlatformPool,
-				CoreVersion:  opts.Version,
 			}
 			mailboxAuthed.GET("/preferences/appearance", mailboxAppearancePrefsHandler.Get)
 			mailboxAuthed.PUT("/preferences/appearance", mailboxAppearancePrefsHandler.Put)
@@ -773,7 +752,6 @@ func New(opts Options) *gin.Engine {
 		v1.POST("/mailbox/sieve/logout", sieveBridge.Logout)
 		v1.GET("/branding", brandingHandler.Public)
 		v1.GET("/themes/public/login-skin", themeBootstrapHandler.GetPublicLoginSkin)
-		v1.GET("/themes/:id/assets/*filepath", themeBootstrapHandler.GetThemeAsset)
 		v1.GET("/appearance/assets/:sha256", appearanceHandler.GetAsset)
 		v1.GET("/i18n/:locale", i18nCatalog(opts))
 		i18nDomainHandler := &handlers.I18nDomainHandler{
@@ -785,7 +763,6 @@ func New(opts Options) *gin.Engine {
 		}
 		v1.GET("/i18n/core/:locale", i18nDomainHandler.GetCoreI18n)
 		v1.GET("/i18n/plugins/:plugin_id/:locale", i18nDomainHandler.GetPluginI18n)
-		v1.GET("/i18n/themes/:theme_id/:locale", i18nDomainHandler.GetThemeI18n)
 		v1.GET("/oauth/plugin/:plugin_id/callback", handlers.HandleGenericPluginOAuthCallback)
 
 		// Cold-start setup & unified auth
@@ -1015,10 +992,7 @@ func New(opts Options) *gin.Engine {
 		platformOps.Use(middleware.AttachAdminAccess(adminAccessStore))
 		platformOps.Use(middleware.RequireConsoleMFA(enforceConsoleMFA, nil))
 		platformOps.Use(middleware.RequireCSRF())
-		platformOps.GET("/console/themes/:id/preview.png", middleware.RequirePermission(rbac.PermAppearanceRead), themeServeHandler.GetThemePreviewPNG)
-		platformOps.POST("/console/themes/:id/preview-session", middleware.RequirePermission(rbac.PermAppearanceWrite), themeServeHandler.CreatePreviewSession)
 
-		platformOps.GET("/console/appearance/themes", middleware.RequirePermission(rbac.PermAppearanceRead), appearanceHandler.ListThemes)
 		platformOps.GET("/console/appearance/settings", middleware.RequirePermission(rbac.PermAppearanceRead), appearanceHandler.GetSettings)
 		platformOps.PUT("/console/appearance/draft", middleware.RequirePermission(rbac.PermAppearanceWrite), appearanceHandler.SaveDraft)
 		platformOps.POST("/console/appearance/publish", middleware.RequirePermission(rbac.PermAppearanceWrite), appearanceHandler.Publish)
@@ -1178,7 +1152,7 @@ func New(opts Options) *gin.Engine {
 	}
 
 	// Workspace SPA entrypoint (/workspace and /workspace/*filepath).
-	workspaceSPA := themeServeHandler.WrapWebmail(web.ServeIndex)
+	workspaceSPA := web.ServeIndex
 	engine.GET("/workspace", workspaceSPA)
 	engine.HEAD("/workspace", workspaceSPA)
 	engine.GET("/workspace/*filepath", workspaceSPA)

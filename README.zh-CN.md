@@ -16,7 +16,7 @@
 
 ---
 
-**urMail** 将企业级多域名邮件系统（**Postfix** + **Dovecot** + **Caddy**）与现代团队协作工作台（**邮件**、**日历**、**组织通讯录**、**任务**、**笔记**）及彻底解耦的 **WASM 插件与完整主题生态**融为一体，基于 **PostgreSQL 16 + Docker Compose** 单栈交付与运行。
+**urMail** 将企业级多域名邮件系统（**Postfix** + **Dovecot** + **Caddy**）与现代团队协作工作台（**邮件**、**日历**、**组织通讯录**、**任务**、**笔记**）及彻底解耦的 **WASM 插件生态**融为一体，基于 **PostgreSQL 16 + Docker Compose** 单栈交付与运行。
 
 ## 核心特性
 
@@ -27,7 +27,7 @@
 | **可自定义首页与零卡顿体验** | 首页支持 `@dnd-kit` 画布拖拽排序、`1x1` / `2x1` 尺寸切换、独立配置弹窗与草稿批量保存；内置缓存式 `zh-CN` / `en` 语言切换与零卡顿亮暗色模式一键切换。 |
 | **单平台多域名控制台（`/console`）** | 统一管理多个自有域名，内置 5 套预设角色模板与 15 个功能域细粒度 RBAC（含 `appearance:*`、`plugins:*`）、按域名范围隔离、PostgreSQL RLS、Caddy 站点与 ACME DNS-01 及内置 SSO/LDAP。 |
 | **WASM 插件生态（`.urplug`）** | 运行于独立 `urmail-plugin-host`（`wazero`），与核心零耦合，支持可选生命周期钩子（`on_activate`、`on_deactivate`、`on_uninstall`）、托管 `/_plugin-sdk/plugin-ui-sdk.js`、不透明源 `<iframe>` 插槽、通用 OAuth 回调与自管理多语言元数据。 |
-| **完整主题（`.urtheme`）** | 单一完整主题模型（`assets/*.css` + 包内自管 `i18n/*.json`），提供覆盖首页 / 邮件 / 写信 / 日历 / 任务 / 笔记 / 通讯录 / 登录页的 8 视图实时外观定制器与 Ed25519 签名官方目录。 |
+| **内置主题与品牌外观** | 单一内置亮/暗主题与高对比补充项，配套控制台实时品牌与外观微调器，支持平台级与按域名覆盖。 |
 | **Open API 与加密异地备份** | 提供 `/api/open/v1` REST API（`urk_` API Key、`urp_` PAT、OAuth 2.1、Standard Webhooks）、`age` 加密四件套 S3 备份（`pg_dump`、配置、Maildir、Postfix 队列）及可选 Prometheus + Grafana 监控栈。 |
 
 ## 系统架构
@@ -48,11 +48,10 @@ flowchart LR
 
 | 仓库 | ID | 类型 | 说明 |
 | --- | --- | --- | --- |
-| [urApps-app/urmail-theme-frost](https://github.com/urApps-app/urmail-theme-frost) | `frost` | 完整主题 | 冬日磨砂玻璃质感主题，内置 3 套风格变体，完整适配工作台与邮件界面 |
 | [urApps-app/urmail-plugin-external-mail](https://github.com/urApps-app/urmail-plugin-external-mail) | `external-mail` | WASM 插件 | 外部邮箱聚合同步，支持 Gmail API、Microsoft Graph API 与通用 IMAP/SMTP |
 | [urApps-app/urmail-plugin-ai](https://github.com/urApps-app/urmail-plugin-ai) | `urmail-ai` | WASM 插件 | 隐私优先的 AI 邮件助手，支持阅读摘要、辅助撰写与钓鱼风险分析 |
 | [urApps-app/urmail-plugin-telegram-bot](https://github.com/urApps-app/urmail-plugin-telegram-bot) | `telegram-bot` | WASM 插件 | 实时邮件通知、Push 2FA 审批、Telegram Mini App 与运维状态告警 |
-| [urApps-app/urmail-catalog](https://github.com/urApps-app/urmail-catalog) | `urmail-official-catalog` | 官方签名目录 | 基于 Ed25519 签名的官方插件与主题目录索引 |
+| [urApps-app/urmail-catalog](https://github.com/urApps-app/urmail-catalog) | `urmail-official-catalog` | 官方签名目录 | 基于 Ed25519 签名的官方插件目录索引 |
 
 ## 快速部署（全新 Linux 服务器）
 
@@ -113,6 +112,6 @@ sudo ./upgrade.sh
 
 ## 文档、安全与开源协议
 
-- [更新日志](CHANGELOG.md) · [插件与主题开发指南](sdk/DEVELOPER_GUIDE.md) · [贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md)
+- [更新日志](CHANGELOG.md) · [官方应用开发指南](sdk/DEVELOPER_GUIDE.md) · [贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md)
 - 如发现安全漏洞，请遵循 [SECURITY.md](SECURITY.md) 私密上报。
 - 本项目基于 [AGPL-3.0](LICENSE) 协议开源。

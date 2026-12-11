@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
@@ -18,7 +17,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
 // ExtPluginAssetInfo holds the metadata needed to authorize /_ext/plugins/*
@@ -35,47 +33,28 @@ type ExtPluginAssetInfo struct {
 	PublisherRevoked  bool
 }
 
-// ExtThemeAssetInfo holds the metadata needed to authorize /_ext/themes/* requests
-// (no package bytes, see ExtPluginAssetInfo).
-type ExtThemeAssetInfo struct {
-	ID                string
-	Version           string
-	Digest            string // stored package digest ("sha256:<hex>")
-	Active            bool
-	Status            string
-	SignatureVerified bool
-	PublisherRevoked  bool
-	// Manifest is the stored manifest of the requested package version; it is
-	// used to re-evaluate core compatibility at delivery time. ManifestOK is
-	// false when it could not be decoded (the theme is then not delivered).
-	Manifest   theme.ThemeManifest
-	ManifestOK bool
-}
-
-// ExtAssetStore abstracts loading installed, signature-verified plugin and theme packages.
+// ExtAssetStore abstracts loading installed, signature-verified plugin packages.
 //
-// GetExtPluginAsset / GetExtThemeAsset are the cheap metadata queries run on every
-// request: they must not read package bytes. GetExtPluginPackage / GetExtThemePackage
-// load the bytes of exactly the package whose resolved digest equals digest (the value
-// returned in the metadata), and return the matching *NotFound error otherwise.
+// GetExtPluginAsset is the cheap metadata query run on every request: it must
+// not read package bytes. GetExtPluginPackage loads the bytes of exactly the
+// package whose resolved digest equals digest (the value returned in the
+// metadata), and returns plugin.ErrPluginNotFound otherwise.
 type ExtAssetStore interface {
 	GetExtPluginAsset(ctx context.Context, pluginID, version string) (ExtPluginAssetInfo, error)
-	GetExtThemeAsset(ctx context.Context, themeID, version string) (ExtThemeAssetInfo, error)
 	GetExtPluginPackage(ctx context.Context, pluginID, version, digest string) ([]byte, error)
-	GetExtThemePackage(ctx context.Context, themeID, version, digest string) ([]byte, error)
 }
 
-// ExtAssetsHandler serves static assets under /_ext/plugins/<id>/<version>/<digest>/* and
-// /_ext/themes/<id>/<version>/<digest>/*. The digest segment is validated against the
-// stored package; every request re-checks enablement, signature,
-// publisher trust and recovery mode, so revocation takes effect immediately even though
-// the (digest-addressed) bytes themselves are immutable.
+// ExtAssetsHandler serves static assets under /_ext/plugins/<id>/<version>/<digest>/*.
+// The digest segment is validated against the stored package; every request
+// re-checks enablement, signature, publisher trust and recovery mode, so
+// revocation takes effect immediately even though the (digest-addressed) bytes
+// themselves are immutable.
 type ExtAssetsHandler struct {
 	PlatformPool *db.Pool
 	Store        ExtAssetStore
 	// Recovery overrides the PostgreSQL-backed global recovery state (tests).
 	Recovery ExtRecoveryProvider
-	// CoreVersion is the running core version used to re-evaluate theme compatibility.
+	// CoreVersion is retained for compatibility with router wiring.
 	CoreVersion string
 
 	recovery recoveryHolder
@@ -183,7 +162,7 @@ func (h *ExtAssetsHandler) packageFiles(c *gin.Context, key extPkgKey, loadBytes
 		return build(pkg), nil
 	})
 	if err != nil {
-		if errors.Is(err, plugin.ErrPluginNotFound) || errors.Is(err, theme.ErrThemeNotFound) || errors.Is(err, theme.ErrPackageNotFound) {
+		if errors.Is(err, plugin.ErrPluginNotFound) {
 			// The package changed or disappeared between the metadata and package reads.
 			h.missed(c, "EXT_DIGEST_MISMATCH")
 			return nil, false
@@ -261,95 +240,6 @@ func (h *ExtAssetsHandler) GetPluginAsset(c *gin.Context) {
 		return
 	}
 	serveImmutableExtAsset(c, req.contentType, data)
-}
-
-// GetThemeAsset handles GET /_ext/themes/:theme_id/:version/:digest/*filepath.
-// It follows the same cheap-first order as GetPluginAsset.
-func (h *ExtAssetsHandler) GetThemeAsset(c *gin.Context) {
-	req, ok := parseExtRequest(c, "theme_id", pluginSlugPattern, "INVALID_THEME_ID")
-	if !ok {
-		return
-	}
-	if h.clientBlocked(c) {
-		return
-	}
-	if rec := h.recoveryProvider(); rec != nil && rec.RecoveryActive(c.Request.Context()) {
-		extError(c, http.StatusForbidden, "EXT_RECOVERY_MODE")
-		return
-	}
-
-	st := h.store()
-	if st == nil {
-		extError(c, http.StatusServiceUnavailable, "EXT_STORE_UNAVAILABLE")
-		return
-	}
-
-	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
-	info, err := st.GetExtThemeAsset(ctx, req.id, req.version)
-	if err != nil {
-		if errors.Is(err, theme.ErrThemeNotFound) || errors.Is(err, theme.ErrPackageNotFound) {
-			h.missed(c, "THEME_NOT_FOUND")
-			return
-		}
-		extError(c, http.StatusServiceUnavailable, "EXT_STORE_UNAVAILABLE")
-		return
-	}
-	if info.Version != "" && info.Version != req.version {
-		h.missed(c, "THEME_VERSION_MISMATCH")
-		return
-	}
-	if extDigestTag(info.Digest, nil) != req.digest {
-		h.missed(c, "EXT_DIGEST_MISMATCH")
-		return
-	}
-	if !info.Active || !h.themeDeliverable(info) {
-		extError(c, http.StatusForbidden, "EXT_DISABLED")
-		return
-	}
-	if !info.SignatureVerified {
-		extError(c, http.StatusForbidden, "EXT_SIGNATURE_REQUIRED")
-		return
-	}
-	if info.PublisherRevoked {
-		extError(c, http.StatusForbidden, "EXT_PUBLISHER_REVOKED")
-		return
-	}
-	files, ok := h.packageFiles(c, extPkgKey{kind: "theme", id: req.id, version: req.version, digest: req.digest},
-		func() ([]byte, error) { return st.GetExtThemePackage(ctx, req.id, req.version, info.Digest) },
-		buildThemeExtFiles)
-	if !ok {
-		return
-	}
-	data, found := files.lookup(req.relPath)
-	if !found {
-		extError(c, http.StatusNotFound, "EXT_ASSET_NOT_FOUND")
-		return
-	}
-	if strings.EqualFold(path.Ext(req.relPath), ".css") {
-		// Same gatekeeper as at install time: the stored bytes may predate it.
-		// The verdict is memoized with the cached package content (it depends
-		// only on the immutable bytes and theme id, never on authorization).
-		themeID := req.id
-		if !files.cssAccepted(req.relPath, data, func(b []byte) error { return theme.SanitizeThemeCSSForTheme(b, themeID) }) {
-			extError(c, http.StatusForbidden, "EXT_CSS_REJECTED")
-			return
-		}
-	}
-	serveImmutableExtAsset(c, req.contentType, data)
-}
-
-// themeDeliverable re-evaluates whether a stored theme may be delivered:
-// not disabled (incompatible/corrupt) and compatible with the running core
-// (including the UI contract).
-func (h *ExtAssetsHandler) themeDeliverable(info ExtThemeAssetInfo) bool {
-	if !info.ManifestOK {
-		return false
-	}
-	svc := theme.NewService(nil)
-	if h != nil && strings.TrimSpace(h.CoreVersion) != "" {
-		svc.SetCoreVersion(h.CoreVersion)
-	}
-	return svc.ThemeDeliverable(theme.ThemeRecord{ID: info.ID, Status: info.Status, Manifest: info.Manifest})
 }
 
 // serveImmutableExtAsset writes a 200 for a digest-addressed asset. Only these
@@ -477,71 +367,6 @@ func (s *pgExtAssetStore) GetExtPluginPackage(ctx context.Context, pluginID, ver
 	).Scan(&pkg)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, plugin.ErrPluginNotFound
-	}
-	return pkg, err
-}
-
-// GetExtThemeAsset is the metadata-only query: it never selects package_bytes.
-func (s *pgExtAssetStore) GetExtThemeAsset(ctx context.Context, themeID, version string) (ExtThemeAssetInfo, error) {
-	var info ExtThemeAssetInfo
-	var sig string
-	var signatureVerified bool
-	var manifestBytes []byte
-	// is_active only reflects themes that are actually published (platform/domain
-	// assignment) or selectable by users; a stale status='running' flag from an
-	// earlier assignment must not keep the theme fetchable after it was unassigned.
-	err := s.pool.QueryRow(ctx,
-		`SELECT t.id,
-		        t.active_version,
-		        `+extPackageDigestSQL("pkg")+`,
-		        COALESCE(t.status, ''),
-		        `+extPublisherRevokedSQL("COALESCE(t.publisher, '')")+` AS publisher_revoked,
-		        COALESCE(pkg.signature, ''),
-		        COALESCE(pkg.signature_verified, false),
-		        pkg.manifest,
-		        EXISTS (
-		            SELECT 1 FROM integration.appearance_settings a
-		             WHERE a.theme_id = t.id
-		                OR (a.user_choice_enabled AND t.id = ANY(a.user_choice_theme_ids))
-			                OR (pkg.manifest->>'class' = 'supplement' AND t.id = ANY(a.user_choice_theme_ids))
-		        ) AS is_active
-		   FROM integration.themes t
-		   JOIN integration.theme_packages pkg
-		     ON pkg.theme_id = t.id
-		    AND pkg.version = $2
-		  WHERE t.id = $1`,
-		themeID, version,
-	).Scan(&info.ID, &info.Version, &info.Digest, &info.Status, &info.PublisherRevoked, &sig, &signatureVerified, &manifestBytes,
-		&info.Active)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ExtThemeAssetInfo{}, theme.ErrThemeNotFound
-	}
-	if err != nil {
-		return ExtThemeAssetInfo{}, err
-	}
-	if len(manifestBytes) > 0 {
-		if json.Unmarshal(manifestBytes, &info.Manifest) == nil {
-			info.ManifestOK = true
-		}
-	}
-	info.SignatureVerified = signatureVerified && strings.TrimSpace(sig) != ""
-	return info, nil
-}
-
-// GetExtThemePackage loads the package bytes of (themeID, version) iff its
-// resolved digest equals digest.
-func (s *pgExtAssetStore) GetExtThemePackage(ctx context.Context, themeID, version, digest string) ([]byte, error) {
-	var pkg []byte
-	err := s.pool.QueryRow(ctx,
-		`SELECT pkg.package_bytes
-		   FROM integration.theme_packages pkg
-		  WHERE pkg.theme_id = $1
-		    AND pkg.version = $2
-		    AND `+extPackageDigestSQL("pkg")+` = $3`,
-		themeID, version, digest,
-	).Scan(&pkg)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, theme.ErrThemeNotFound
 	}
 	return pkg, err
 }

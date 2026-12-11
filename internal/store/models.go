@@ -1069,41 +1069,10 @@ type IntegrationThemeOptions struct {
 	LegacyExtensionLayout []byte      `json:"legacy_extension_layout"`
 }
 
-type IntegrationThemePackages struct {
-	ID                int64  `json:"id"`
-	ThemeID           string `json:"theme_id"`
-	Version           string `json:"version"`
-	Digest            string `json:"digest"`
-	PackageBytes      []byte `json:"package_bytes"`
-	Signature         string `json:"signature"`
-	Publisher         string `json:"publisher"`
-	Manifest          []byte `json:"manifest"`
-	InstalledAt       int64  `json:"installed_at"`
-	SignatureVerified bool   `json:"signature_verified"`
-}
-
 type IntegrationThemePreservedOptions struct {
 	ThemeID     string `json:"theme_id"`
 	OptionsJson []byte `json:"options_json"`
 	SavedAt     int64  `json:"saved_at"`
-}
-
-type IntegrationThemes struct {
-	ID                      string `json:"id"`
-	ActiveVersion           string `json:"active_version"`
-	Publisher               string `json:"publisher"`
-	Manifest                []byte `json:"manifest"`
-	IsBuiltin               bool   `json:"is_builtin"`
-	AutoUpdate              bool   `json:"auto_update"`
-	Status                  string `json:"status"`
-	IncompatibleReason      []byte `json:"incompatible_reason"`
-	CheckedCoreVersion      string `json:"checked_core_version"`
-	WasActiveBeforeIncompat bool   `json:"was_active_before_incompat"`
-	ConfigEncrypted         string `json:"config_encrypted"`
-	InstalledAt             int64  `json:"installed_at"`
-	UpdatedAt               int64  `json:"updated_at"`
-	InstallSource           string `json:"install_source"`
-	LegacyEsmSnapshot       []byte `json:"legacy_esm_snapshot"`
 }
 
 type IntegrationWebhookDeliveries struct {

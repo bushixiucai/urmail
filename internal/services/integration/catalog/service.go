@@ -22,7 +22,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/ssrf"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
 const (
@@ -251,9 +250,7 @@ func (s *Service) DownloadRelease(ctx context.Context, rel ReleaseEntry) ([]byte
 	if strings.TrimSpace(rel.Digest) == "" {
 		return nil, fmt.Errorf("%w: %w: release %s", ErrDigestMissing, ErrDigestMismatch, rel.Version)
 	}
-	isTheme := strings.HasSuffix(strings.ToLower(rel.LocalPath), ".urtheme") ||
-		strings.HasSuffix(strings.ToLower(rel.DownloadURL), ".urtheme")
-	if err := verifyReleaseDigest(data, rel.Digest, isTheme); err != nil {
+	if err := verifyReleaseDigest(data, rel.Digest); err != nil {
 		return nil, err
 	}
 	return data, nil
@@ -295,7 +292,7 @@ func (s *Service) AvailableUpdates(
 		if err != nil {
 			return nil, err
 		}
-		if len(localIdx.Plugins) > 0 || len(localIdx.Themes) > 0 {
+		if len(localIdx.Plugins) > 0 {
 			named = append(named, namedIndex{
 				sourceName: "bundled",
 				index:      localIdx,
@@ -357,26 +354,14 @@ func (s *Service) fetchBounded(ctx context.Context, targetURL string, maxBytes i
 	return data, nil
 }
 
-func verifyReleaseDigest(data []byte, expected string, isTheme bool) error {
+func verifyReleaseDigest(data []byte, expected string) error {
 	sum := sha256.Sum256(data)
 	rawDigest := "sha256:" + hex.EncodeToString(sum[:])
 	if rawDigest == expected {
 		return nil
 	}
-	if isTheme {
-		if tpkg, err := theme.UnpackThemeArchive(data); err == nil && tpkg.Digest == expected {
-			return nil
-		}
-		if pkg, err := plugin.UnpackArchive(data); err == nil && pkg.Digest == expected {
-			return nil
-		}
-	} else {
-		if pkg, err := plugin.UnpackArchive(data); err == nil && pkg.Digest == expected {
-			return nil
-		}
-		if tpkg, err := theme.UnpackThemeArchive(data); err == nil && tpkg.Digest == expected {
-			return nil
-		}
+	if pkg, err := plugin.UnpackArchive(data); err == nil && pkg.Digest == expected {
+		return nil
 	}
 	return fmt.Errorf("%w: expected %s, got %s", ErrDigestMismatch, expected, rawDigest)
 }

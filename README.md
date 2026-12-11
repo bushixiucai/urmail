@@ -16,7 +16,7 @@
 
 ---
 
-**urMail** unifies an enterprise multi-domain mail server (**Postfix** + **Dovecot** + **Caddy**) with a modern team workspace (**Mail**, **Calendar**, **Directory**, **Tasks**, **Notes**) and a decoupled **WASM plugin & complete-theme ecosystem** — delivered as a single **PostgreSQL 16 + Docker Compose** stack.
+**urMail** unifies an enterprise multi-domain mail server (**Postfix** + **Dovecot** + **Caddy**) with a modern team workspace (**Mail**, **Calendar**, **Directory**, **Tasks**, **Notes**) and a decoupled **WASM plugin ecosystem** — delivered as a single **PostgreSQL 16 + Docker Compose** stack.
 
 ## Core Capabilities
 
@@ -27,7 +27,7 @@
 | **Customizable Home & Instant UX** | Canvas drag-and-drop home widgets (`@dnd-kit`) with `1x1` / `2x1` sizing, per-widget config modals, cached `zh-CN` / `en` switching, and zero-lag Light / Dark / System mode toggles. |
 | **Multi-Domain Console (`/console`)** | Single-platform management for multiple owned domains, 5 preset admin roles + custom RBAC across 15 domains (`appearance:*`, `plugins:*`), optional per-domain scoping, PostgreSQL RLS, Caddy Web Sites + ACME DNS-01, and built-in SSO/LDAP. |
 | **WASM Plugins (`.urplug`)** | Sandboxed in `urmail-plugin-host` (`wazero`) with zero core coupling, optional lifecycle hooks (`on_activate`, `on_deactivate`, `on_uninstall`), hosted `/_plugin-sdk/plugin-ui-sdk.js`, opaque-origin `<iframe>` slots + `postMessage` bridge, and self-contained `i18n`. |
-| **Complete Themes (`.urtheme`)** | Single complete-theme model (`assets/*.css` + self-contained `i18n/*.json`), live 8-view Workspace Customizer (Home, Mail, Compose, Calendar, Tasks, Notes, Contacts, Login), and Ed25519-signed catalog updates. |
+| **Built-in Theme & Appearance** | Built-in Light / Dark theme with high-contrast supplement, plus a live Console brand & appearance customizer with platform-wide and per-domain overrides. |
 | **Open API & Encrypted Backups** | `/api/open/v1` REST API (`urk_` API keys, `urp_` PATs, OAuth 2.1, Standard Webhooks), `age`-encrypted 4-artifact S3 backups (`pg_dump`, config, Maildir, Postfix queue), and optional Prometheus + Grafana observability. |
 
 ## Architecture
@@ -48,11 +48,10 @@ flowchart LR
 
 | Extension | ID | Type | Description |
 | --- | --- | --- | --- |
-| [urApps-app/urmail-theme-frost](https://github.com/urApps-app/urmail-theme-frost) | `frost` | Complete Theme | Winter glassmorphism theme with 3 style variations and Workspace/Webmail support |
 | [urApps-app/urmail-plugin-external-mail](https://github.com/urApps-app/urmail-plugin-external-mail) | `external-mail` | WASM Plugin | External mailbox aggregation via Gmail API, Microsoft Graph API, and IMAP/SMTP |
 | [urApps-app/urmail-plugin-ai](https://github.com/urApps-app/urmail-plugin-ai) | `urmail-ai` | WASM Plugin | Privacy-first AI mail assistant (reading summary, compose assist, phishing risk check) |
 | [urApps-app/urmail-plugin-telegram-bot](https://github.com/urApps-app/urmail-plugin-telegram-bot) | `telegram-bot` | WASM Plugin | Real-time mail notifications, Push 2FA approvals, Telegram Mini App & ops alerts |
-| [urApps-app/urmail-catalog](https://github.com/urApps-app/urmail-catalog) | `urmail-official-catalog` | Signed Catalog | Ed25519-signed official catalog index for plugins and themes |
+| [urApps-app/urmail-catalog](https://github.com/urApps-app/urmail-catalog) | `urmail-official-catalog` | Signed Catalog | Ed25519-signed official catalog index for plugins |
 
 ## Quick Start (Fresh Linux Server)
 
@@ -113,6 +112,6 @@ sudo ./upgrade.sh
 
 ## Documentation, Security & License
 
-- [Changelog](CHANGELOG.md) · [Extension & Theme Developer Guide](sdk/DEVELOPER_GUIDE.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md)
+- [Changelog](CHANGELOG.md) · [Extension Developer Guide](sdk/DEVELOPER_GUIDE.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md)
 - Please report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 - Licensed under [AGPL-3.0](LICENSE).

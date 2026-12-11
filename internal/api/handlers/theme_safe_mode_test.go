@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -14,38 +13,13 @@ import (
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
-func newSafeModeFixture(t *testing.T) (*theme.Service, *stubThemeMemStore) {
-	t.Helper()
-	pubB64, priv, err := theme.GeneratePublisherKeypair()
-	if err != nil {
-		t.Fatalf("GeneratePublisherKeypair: %v", err)
-	}
-	tStore := newStubThemeMemStore()
-	tStore.trustedPublishers["acme"] = theme.TrustedPublisherRecord{Publisher: "acme", PublicKeyB64: pubB64}
-	tSvc := theme.NewService(tStore)
-	if err := tSvc.EnsureBuiltinDefault(context.Background()); err != nil {
-		t.Fatalf("EnsureBuiltinDefault: %v", err)
-	}
-	archive := buildTestSkinArchive(t, "ocean-skin", "acme", map[string]string{"--um-ground": "#0b192c"}, priv)
-	if _, err := tSvc.InstallPackage(context.Background(), archive, false); err != nil {
-		t.Fatalf("InstallPackage: %v", err)
-	}
-	dom := int64(10)
-	if err := tSvc.AssignTheme(context.Background(), theme.ScopeDomain, &dom, "ocean-skin"); err != nil {
-		t.Fatalf("AssignTheme: %v", err)
-	}
-	return tSvc, tStore
-}
-
 func TestThemeBootstrap_SafeModeFallsBackToDefault(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	tSvc, tStore := newSafeModeFixture(t)
 
 	call := func(recovery bool, query string) (id string, fallback bool, sheets int, safe bool, cc string) {
 		h := &ThemeBootstrapHandler{
-			Themes: tSvc, ThemeStore: tStore,
 			DomainResolver: &stubThemeDomainResolver{mailboxDomainID: 10, mailboxDomain: "example.com"},
-			SigningKey:     []byte("k"), Recovery: staticRecoveryProvider(recovery),
+			Recovery:       staticRecoveryProvider(recovery),
 		}
 		r := gin.New()
 		r.GET("/b", func(c *gin.Context) {
@@ -67,8 +41,8 @@ func TestThemeBootstrap_SafeModeFallsBackToDefault(t *testing.T) {
 		return body.Theme.ID, body.Theme.Fallback, len(body.Theme.Stylesheets), body.SafeMode, w.Header().Get("Cache-Control")
 	}
 
-	if id, fb, sheets, safe, _ := call(false, ""); id != "ocean-skin" || fb || sheets == 0 || safe {
-		t.Fatalf("normal mode must deliver the assigned theme, got id=%s fallback=%v sheets=%d safe=%v", id, fb, sheets, safe)
+	if id, fb, sheets, safe, _ := call(false, ""); id != theme.BuiltinDefaultID || fb || sheets != 0 || safe {
+		t.Fatalf("normal mode must deliver builtin-default without fallback, got id=%s fallback=%v sheets=%d safe=%v", id, fb, sheets, safe)
 	}
 	for name, args := range map[string]struct {
 		recovery bool
@@ -83,9 +57,7 @@ func TestThemeBootstrap_SafeModeFallsBackToDefault(t *testing.T) {
 
 func TestThemeBootstrap_SafeModeLoginSkinUsesDefaultTokens(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	tSvc, tStore := newSafeModeFixture(t)
 	h := &ThemeBootstrapHandler{
-		Themes: tSvc, ThemeStore: tStore,
 		DomainResolver: &stubThemeDomainResolver{hostDomains: map[string]int64{"example.com": 10}},
 		BrandResolver:  &stubThemeBrandResolver{},
 		Recovery:       staticRecoveryProvider(true),
@@ -106,44 +78,5 @@ func TestThemeBootstrap_SafeModeLoginSkinUsesDefaultTokens(t *testing.T) {
 	}
 	if body.Skin.ID != theme.BuiltinDefaultID || !body.Skin.Fallback || !body.SafeMode {
 		t.Fatalf("recovery login skin must be the default fallback, got %+v safe=%v", body.Skin, body.SafeMode)
-	}
-}
-
-func TestThemeBootstrap_AssetBlockedForRecoveryAndCorruptThemes(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	tSvc, tStore := newSafeModeFixture(t)
-	get := func(h *ThemeBootstrapHandler) *httptest.ResponseRecorder {
-		r := gin.New()
-		r.GET("/api/v1/themes/:id/assets/*filepath", h.GetThemeAsset)
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/themes/ocean-skin/assets/dist/theme.css", nil))
-		return w
-	}
-	h := &ThemeBootstrapHandler{Themes: tSvc, ThemeStore: tStore, Recovery: staticRecoveryProvider(false)}
-	if w := get(h); w.Code != http.StatusOK {
-		t.Fatalf("baseline asset must be served, got %d", w.Code)
-	}
-
-	h.Recovery = staticRecoveryProvider(true)
-	if w := get(h); w.Code != http.StatusNotFound || w.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("recovery must block theme assets with no-store, got %d %q", w.Code, w.Header().Get("Cache-Control"))
-	}
-
-	h.Recovery = staticRecoveryProvider(false)
-	if _, err := tStore.SetThemeCompatState(context.Background(), "ocean-skin", theme.StatusDisabledCorrupt, nil, "1.0.0", false); err != nil {
-		t.Fatalf("SetThemeCompatState: %v", err)
-	}
-	if w := get(h); w.Code != http.StatusNotFound {
-		t.Fatalf("corrupt theme assets must not be served, got %d", w.Code)
-	}
-}
-
-func TestMailboxBootstrap_LegacyVellumAliasIsNotRewritten(t *testing.T) {
-	got := normalizeThemeIDList([]string{" builtin-default ", "ocean-skin"})
-	if len(got) != 2 || got[0] != theme.BuiltinDefaultID || got[1] != "ocean-skin" {
-		t.Fatalf("ids must only be trimmed, got %v", got)
-	}
-	if got := normalizeThemeIDList([]string{"builtin-vellum"}); len(got) != 1 || got[0] != "builtin-vellum" {
-		t.Fatalf("the retired alias must be passed through untouched (stored rows were migrated), got %v", got)
 	}
 }

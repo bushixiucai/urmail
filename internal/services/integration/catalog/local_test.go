@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
 func TestExtractLocalizedMeta(t *testing.T) {
@@ -96,35 +95,6 @@ func TestScanLocalBundledDirLocalizedMeta(t *testing.T) {
 		t.Fatalf("WriteFile .urplug: %v", err)
 	}
 
-	themeManifest := theme.ThemeManifest{
-		SchemaVersion: theme.SupportedSchemaVersion,
-		Kind:          "theme",
-		ID:            "warm-paper",
-		Name:          "Warm Paper",
-		Version:       "1.0.0",
-		Publisher:     plugin.OfficialPublisher,
-		Description:   "Warm paper theme",
-		Compatibility: &theme.ThemeCompatibilityManifest{
-			WebmailAPI: "^1.0.0",
-		},
-		Stylesheets: []string{"assets/theme.css"},
-	}
-	themeBytes, _, _, err := theme.PackThemeArchive(theme.ThemeArchive{
-		Manifest: themeManifest,
-		AssetFiles: map[string][]byte{
-			"theme.css": []byte(`:root[data-urmail-skin="active"]{}`),
-		},
-		I18nFiles: map[string][]byte{
-			"zh-CN.json": []byte(`{"theme.warm-paper.name": "暖纸墨韵", "theme.warm-paper.description": "温润纸张风格"}`),
-		},
-	}, priv)
-	if err != nil {
-		t.Fatalf("PackThemeArchive: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "warm-paper-1.0.0.urtheme"), themeBytes, 0o644); err != nil {
-		t.Fatalf("WriteFile .urtheme: %v", err)
-	}
-
 	idx, err := ScanLocalBundledDir(dir)
 	if err != nil {
 		t.Fatalf("ScanLocalBundledDir: %v", err)
@@ -138,15 +108,5 @@ func TestScanLocalBundledDirLocalizedMeta(t *testing.T) {
 	}
 	if !reflect.DeepEqual(idx.Plugins[0].I18n, wantPlugI18n) {
 		t.Fatalf("plugin I18n = %+v, want %+v", idx.Plugins[0].I18n, wantPlugI18n)
-	}
-
-	if len(idx.Themes) != 1 {
-		t.Fatalf("expected 1 theme, got %d", len(idx.Themes))
-	}
-	wantThemeI18n := map[string]LocalizedMeta{
-		"zh-CN": {Name: "暖纸墨韵", Description: "温润纸张风格"},
-	}
-	if !reflect.DeepEqual(idx.Themes[0].I18n, wantThemeI18n) {
-		t.Fatalf("theme I18n = %+v, want %+v", idx.Themes[0].I18n, wantThemeI18n)
 	}
 }

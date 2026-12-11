@@ -3,7 +3,10 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@/app/theme-provider";
 import * as mailboxApi from "@/features/webmail/mailbox-api";
-import { useWebmailPreferences } from "./use-webmail-preferences";
+import {
+  HIGH_CONTRAST_SUPPLEMENT_ID,
+  useWebmailPreferences,
+} from "./use-webmail-preferences";
 
 function wrapper({ children }: { children: ReactNode }) {
   return createElement(ThemeProvider, null, children);
@@ -26,7 +29,7 @@ describe("useWebmailPreferences", () => {
     localStorage.setItem("urmail.webmail.density", "compact");
     localStorage.setItem("urmail.webmail.split_mode", "vertical");
     localStorage.setItem("urmail.webmail.paper_light", "1");
-    localStorage.setItem("urmail.webmail.theme_id", "stale-skin");
+    localStorage.setItem("urmail.webmail.high_contrast", "0");
     localStorage.setItem("urmail.theme", "light");
 
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
@@ -37,7 +40,7 @@ describe("useWebmailPreferences", () => {
       () =>
         useWebmailPreferences({
           serverPreferences: {
-            theme_id: "ocean-skin",
+            supplement_theme_ids: [HIGH_CONTRAST_SUPPLEMENT_ID],
             theme_mode: "dark",
             density: "comfortable",
             split_mode: "horizontal",
@@ -47,13 +50,13 @@ describe("useWebmailPreferences", () => {
       { wrapper },
     );
 
-    expect(result.current.selectedThemeId).toBe("ocean-skin");
+    expect(result.current.highContrast).toBe(true);
     expect(result.current.themeMode).toBe("dark");
     expect(result.current.density).toBe("comfortable");
     expect(result.current.splitMode).toBe("horizontal");
     expect(result.current.mailPaperLight).toBe(false);
 
-    expect(localStorage.getItem("urmail.webmail.theme_id")).toBe("ocean-skin");
+    expect(localStorage.getItem("urmail.webmail.high_contrast")).toBe("1");
     expect(localStorage.getItem("urmail.webmail.density")).toBe("comfortable");
     expect(localStorage.getItem("urmail.webmail.split_mode")).toBe(
       "horizontal",
@@ -97,7 +100,7 @@ describe("useWebmailPreferences", () => {
       "Bearer tok-xyz",
     );
     expect(JSON.parse(String(init.body))).toEqual({
-      theme_id: "",
+      supplement_theme_ids: [],
       theme_mode: "dark",
       density: "list_only",
       split_mode: "none",
@@ -136,7 +139,7 @@ describe("useWebmailPreferences", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("swallows network errors gracefully when setSelectedThemeId persists", async () => {
+  it("swallows network errors gracefully when setHighContrast persists", async () => {
     const fetchMock = vi.fn().mockRejectedValue(new Error("network down"));
     vi.stubGlobal("fetch", fetchMock);
     vi.spyOn(mailboxApi, "getMailboxToken").mockReturnValue("tok-err");
@@ -145,12 +148,16 @@ describe("useWebmailPreferences", () => {
 
     await expect(
       act(async () => {
-        await result.current.setSelectedThemeId("sunset-skin");
+        await result.current.setHighContrast(true);
       }),
     ).resolves.toBeUndefined();
 
-    expect(result.current.selectedThemeId).toBe("sunset-skin");
+    expect(result.current.highContrast).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(String(init.body)).supplement_theme_ids).toEqual([
+      HIGH_CONTRAST_SUPPLEMENT_ID,
+    ]);
   });
 
   it("unwraps data.preferences from GET /api/v1/mailbox/preferences/appearance on mount", async () => {
@@ -158,7 +165,7 @@ describe("useWebmailPreferences", () => {
       ok: true,
       json: async () => ({
         preferences: {
-          theme_id: "frost",
+          supplement_theme_ids: [HIGH_CONTRAST_SUPPLEMENT_ID],
           density: "comfortable",
           split_mode: "horizontal",
           mail_paper_light: false,
@@ -178,7 +185,7 @@ describe("useWebmailPreferences", () => {
       await Promise.resolve();
     });
 
-    expect(result.current.selectedThemeId).toBe("frost");
+    expect(result.current.highContrast).toBe(true);
     expect(result.current.density).toBe("comfortable");
     expect(result.current.splitMode).toBe("horizontal");
     expect(result.current.mailPaperLight).toBe(false);

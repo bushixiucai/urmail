@@ -13,7 +13,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
+	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 )
 
 // ExtRecoveryProvider reports whether the global recovery (safe) mode written
@@ -175,7 +175,7 @@ func extPublisherRevokedSQL(col string) string {
 	return `(
 		        EXISTS (SELECT 1 FROM integration.plugin_trusted_publishers tp
 		                 WHERE tp.publisher = ` + col + ` AND tp.revoked_at IS NOT NULL)
-		        OR (` + col + ` <> '` + theme.OfficialPublisher + `'
+		        OR (` + col + ` <> '` + plugin.OfficialPublisher + `'
 		            AND NOT EXISTS (SELECT 1 FROM integration.plugin_trusted_publishers tp
 		                             WHERE tp.publisher = ` + col + ` AND tp.revoked_at IS NULL))
 		    )`

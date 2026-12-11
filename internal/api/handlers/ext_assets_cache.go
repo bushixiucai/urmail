@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
 // Limits for the in-process /_ext package cache and the digest-miss limiter.
@@ -102,29 +101,6 @@ func buildPluginExtFiles(pkg []byte) *extPackageFiles {
 			putServable(files, k, v)
 		}
 		for k, v := range archive.DistFiles {
-			putServable(files, "dist/"+k, v) // highest precedence
-		}
-	}
-	return newExtPackageFiles(files)
-}
-
-// buildThemeExtFiles flattens a theme package (dist/ and assets/ trees).
-func buildThemeExtFiles(pkg []byte) *extPackageFiles {
-	files := make(map[string][]byte)
-	for k, v := range rawServableEntries(pkg) { // lowest precedence
-		files[k] = v
-	}
-	if unpacked, err := theme.UnpackThemeArchive(pkg); err == nil {
-		for k, v := range unpacked.AssetFiles {
-			putServable(files, k, v)
-		}
-		for k, v := range unpacked.DistFiles {
-			putServable(files, k, v)
-		}
-		for k, v := range unpacked.AssetFiles {
-			putServable(files, "assets/"+k, v)
-		}
-		for k, v := range unpacked.DistFiles {
 			putServable(files, "dist/"+k, v) // highest precedence
 		}
 	}

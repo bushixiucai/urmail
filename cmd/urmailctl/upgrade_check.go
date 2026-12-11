@@ -17,7 +17,6 @@ import (
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	"github.com/bushixiucai/urmail/internal/services/integration/theme"
 )
 
 type upgradeCheckStore interface {
@@ -25,17 +24,12 @@ type upgradeCheckStore interface {
 	ListPackages(ctx context.Context, pluginID string) ([]plugin.PackageRecord, error)
 }
 
-type upgradeCheckThemeStore interface {
-	ListThemes(ctx context.Context) ([]theme.ThemeRecord, error)
-	ListThemePackages(ctx context.Context, themeID string) ([]theme.ThemePackageRecord, error)
-}
-
 func runUpgradeCheck(ctx context.Context, args []string) error {
-	return runUpgradeCheckWithDeps(ctx, args, os.Stdout, nil, nil, nil, "")
+	return runUpgradeCheckWithDeps(ctx, args, os.Stdout, nil, nil, "")
 }
 
 func runUpgradeCheckWithStore(ctx context.Context, args []string, out io.Writer, store upgradeCheckStore) error {
-	return runUpgradeCheckWithDeps(ctx, args, out, store, nil, nil, "")
+	return runUpgradeCheckWithDeps(ctx, args, out, store, nil, "")
 }
 
 func runUpgradeCheckWithDeps(
@@ -43,7 +37,6 @@ func runUpgradeCheckWithDeps(
 	args []string,
 	out io.Writer,
 	store upgradeCheckStore,
-	themeStore upgradeCheckThemeStore,
 	cat handlers.UpgradeCheckCatalogUpdater,
 	bundledDir string,
 ) error {
@@ -95,9 +88,6 @@ func runUpgradeCheckWithDeps(
 		}
 		defer pool.Close()
 		store = plugin.NewPGStore(pool.Pool)
-		if themeStore == nil {
-			themeStore = theme.NewPGStore(pool.Pool)
-		}
 		if cat == nil {
 			cat = catalog.NewService(catalog.NewPGStore(pool.Pool), nil)
 		}
@@ -109,7 +99,7 @@ func runUpgradeCheckWithDeps(
 		bundledDir = catalog.DefaultBundledDir
 	}
 
-	report, err := handlers.RunUpgradePreflightWithCatalogAndThemes(ctx, store, themeStore, cat, bundledDir, targetCore)
+	report, err := handlers.RunUpgradePreflightWithCatalog(ctx, store, cat, bundledDir, targetCore)
 	if err != nil {
 		return err
 	}
@@ -141,30 +131,6 @@ func runUpgradeCheckWithDeps(
 		_, _ = fmt.Fprintf(out, "Available compatible updates: %d\n", len(report.AvailableUpdates))
 		for _, item := range report.AvailableUpdates {
 			_, _ = fmt.Fprintf(out, "  - %s: %s -> %s\n", item.PluginID, item.Version, item.AvailableVersion)
-		}
-	}
-	if len(report.ThemeCompatible) > 0 || len(report.ThemeWillDisable) > 0 || len(report.ThemeAvailableUpdates) > 0 {
-		_, _ = fmt.Fprintf(out, "Compatible themes: %d\n", len(report.ThemeCompatible))
-		_, _ = fmt.Fprintf(out, "Themes will disable: %d\n", len(report.ThemeWillDisable))
-		if len(report.ThemeWillDisable) > 0 {
-			tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-			_, _ = fmt.Fprintln(tw, "THEME_ID\tVERSION\tSTATUS\tFAILED_CONTRACTS")
-			for _, item := range report.ThemeWillDisable {
-				failed := make([]string, 0, len(item.Report.FailedContracts))
-				for _, fc := range item.Report.FailedContracts {
-					failed = append(failed, fmt.Sprintf("%s:%s(req=%s,act=%s)", fc.Kind, fc.ID, fc.Required, fc.Actual))
-				}
-				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", item.ThemeID, item.Version, item.CurrentStatus, strings.Join(failed, ", "))
-			}
-			if err := tw.Flush(); err != nil {
-				return err
-			}
-		}
-		if len(report.ThemeAvailableUpdates) > 0 {
-			_, _ = fmt.Fprintf(out, "Available compatible theme updates: %d\n", len(report.ThemeAvailableUpdates))
-			for _, item := range report.ThemeAvailableUpdates {
-				_, _ = fmt.Fprintf(out, "  - %s: %s -> %s\n", item.ThemeID, item.Version, item.AvailableVersion)
-			}
 		}
 	}
 	return nil

@@ -81,11 +81,8 @@ type MailboxAppearancePrefs struct {
 type MailboxAppearancePrefsHandler struct {
 	PlatformPool    *db.Pool
 	SettingsStore   MailboxSelfSettingsStore
-	Themes          *theme.Service
-	ThemeStore      theme.Store
 	AppearanceStore theme.AppearanceStore
 	DomainResolver  ThemeDomainResolver
-	CoreVersion     string
 }
 
 func (h *MailboxAppearancePrefsHandler) settingsStore() MailboxSelfSettingsStore {
@@ -112,24 +109,6 @@ func (h *MailboxAppearancePrefsHandler) appearanceStore() theme.AppearanceStore 
 		return theme.NewPGStore(h.PlatformPool.Pool)
 	}
 	return nil
-}
-
-func (h *MailboxAppearancePrefsHandler) themeServiceAndStore() (*theme.Service, theme.Store) {
-	if h == nil {
-		return nil, nil
-	}
-	tStore := h.ThemeStore
-	if tStore == nil && h.PlatformPool != nil && h.PlatformPool.Pool != nil {
-		tStore = theme.NewPGStore(h.PlatformPool.Pool)
-	}
-	tSvc := h.Themes
-	if tSvc == nil && tStore != nil {
-		tSvc = theme.NewService(tStore)
-		if strings.TrimSpace(h.CoreVersion) != "" {
-			tSvc.SetCoreVersion(h.CoreVersion)
-		}
-	}
-	return tSvc, tStore
 }
 
 func (h *MailboxAppearancePrefsHandler) domainResolver() ThemeDomainResolver {
@@ -225,53 +204,20 @@ func (h *MailboxAppearancePrefsHandler) savePreferences(c *gin.Context, mergeExi
 	ctx := isolation.WithScope(c.Request.Context(), isolation.ScopeContext{Scope: isolation.ScopePlatform})
 	domainID, _, _ := h.domainResolver().ResolveMailboxDomain(ctx, sess.MailboxID, sess.Address)
 	aStore := h.appearanceStore()
-	tSvc, _ := h.themeServiceAndStore()
 
-	_, ucEnabled, ucThemeIDs := resolveAppearanceConfig(ctx, aStore, domainID)
+	// External themes are retired; normalize/ignore any legacy theme_id selection.
+	prefs.ThemeID = ""
 
-	_, updatingBase := rawBody["theme_id"]
-	usePreferredBase := false
-	if prefs.ThemeID != "" {
-		if !ucEnabled || !slices.Contains(normalizeThemeIDList(ucThemeIDs), prefs.ThemeID) {
-			if updatingBase {
-				authError(c, http.StatusForbidden, "APPEARANCE_USER_CHOICE_FORBIDDEN")
-				return
-			}
-		} else {
-			rec, valid := resolveCompatibleThemeRecord(ctx, tSvc, prefs.ThemeID)
-			usePreferredBase = valid && rec.Manifest.Class != theme.ThemeClassSupplement
-		}
-		if updatingBase && !usePreferredBase {
-			authError(c, http.StatusForbidden, "APPEARANCE_USER_CHOICE_FORBIDDEN")
-			return
-		}
-	}
 	if _, updating := rawBody["supplement_theme_ids"]; updating {
-		allowed := resolveAllowedThemeSupplements(ctx, tSvc, ucThemeIDs)
 		for _, id := range prefs.SupplementThemeIDs {
-			if !slices.ContainsFunc(allowed, func(item UserChoiceThemeItem) bool { return item.ID == id }) {
+			if id != theme.BuiltinHighContrastID {
 				authError(c, http.StatusForbidden, "APPEARANCE_USER_CHOICE_FORBIDDEN")
 				return
 			}
 		}
 	}
 
-	effectiveThemeID := ""
-	if usePreferredBase {
-		effectiveThemeID = prefs.ThemeID
-	}
-	if effectiveThemeID == "" {
-		if tSvc != nil {
-			if resolved, err := tSvc.ResolveThemeForDomain(ctx, domainID, false); err == nil && resolved.ID != "" {
-				effectiveThemeID = resolved.ID
-			}
-		}
-		if effectiveThemeID == "" {
-			effectiveThemeID = theme.BuiltinDefaultID
-		}
-	}
-
-	options := resolveThemeOptions(ctx, aStore, domainID, effectiveThemeID)
+	options := resolveThemeOptions(ctx, aStore, domainID, theme.BuiltinDefaultID)
 	if options.ColorModeLocked != nil && *options.ColorModeLocked &&
 		prefs.ThemeMode != "" && prefs.ThemeMode != options.ColorModeDefault {
 		authError(c, http.StatusForbidden, "APPEARANCE_COLOR_MODE_LOCKED")
