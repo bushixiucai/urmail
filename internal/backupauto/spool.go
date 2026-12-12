@@ -69,11 +69,15 @@ func ReadSpool(dir, stamp string) (*Manifest, []LocalArtifact, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return nil, nil, fmt.Errorf("read spool manifest: %w", err)
 	}
-	// A metadata-only generation omits mail data; a complete generation must
-	// carry both Maildir and Postfix queue archives to be restorable.
+	// A metadata-only generation omits mail data; a complete v2/v3 generation
+	// must carry both Maildir and Postfix queue archives, while v4 CAS
+	// generations carry the Postfix queue archive and build the Maildir index
+	// + packs during the offsite CAS phase.
 	if manifest == nil || manifest.Scope == ScopeComplete {
-		if !includedMail {
-			return nil, nil, fmt.Errorf("backup spool %s lacks the mail archive", dir)
+		if manifest == nil || manifest.Version != ManifestVersion4 {
+			if !includedMail {
+				return nil, nil, fmt.Errorf("backup spool %s lacks the mail archive", dir)
+			}
 		}
 		if !includedQueue {
 			return nil, nil, fmt.Errorf("backup spool %s lacks the Postfix queue archive", dir)

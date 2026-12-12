@@ -12,13 +12,13 @@ import (
 	"filippo.io/age"
 )
 
-// VerifyOffsite streams every artifact of one manifest from the offsite
-// destination and checks both ciphertext and plaintext integrity WITHOUT
-// writing any local state (OPS-001 restore bar: restorable independently).
+// VerifyOffsite streams every artifact (and v4 CAS packs) of one manifest from
+// the offsite destination and checks both ciphertext and plaintext integrity
+// WITHOUT writing any local state (OPS-001 restore bar: restorable independently).
 // Plaintext integrity proves the age envelope decrypts to exactly the bytes
 // the manifest recorded at backup time.
 func VerifyOffsite(ctx context.Context, store OffsiteStore, manifest *Manifest, identities []age.Identity) ([]VerifyResult, error) {
-	results := make([]VerifyResult, 0, len(manifest.Artifacts))
+	results := make([]VerifyResult, 0, len(manifest.Artifacts)+len(manifest.Packs))
 	for _, artifact := range manifest.Artifacts {
 		result := VerifyResult{Name: artifact.Name}
 		cipherHash, err := checksumRemote(ctx, store, artifact.EncryptedName)
@@ -42,6 +42,38 @@ func VerifyOffsite(ctx context.Context, store OffsiteStore, manifest *Manifest, 
 		result.PlaintextOK = plainHash == artifact.SHA256 && size == artifact.Size
 		if !result.PlaintextOK {
 			result.Error = fmt.Errorf("plaintext checksum/size mismatch: remote %s (%d bytes) manifest %s (%d bytes)", plainHash, size, artifact.SHA256, artifact.Size)
+		}
+		results = append(results, result)
+	}
+	for _, pack := range manifest.Packs {
+		result := VerifyResult{Name: pack.Name}
+		cipherHash, err := checksumRemote(ctx, store, pack.Name)
+		if err != nil {
+			result.Error = err
+			results = append(results, result)
+			continue
+		}
+		result.EncryptedOK = cipherHash == pack.EncryptedSHA256
+		if !result.EncryptedOK {
+			result.Error = fmt.Errorf("pack ciphertext checksum mismatch: remote %s manifest %s", cipherHash, pack.EncryptedSHA256)
+			results = append(results, result)
+			continue
+		}
+		packArtifact := Artifact{
+			Name:          pack.Name,
+			EncryptedName: pack.Name,
+			SHA256:        pack.PlainSHA256,
+			Size:          pack.PlainSize,
+		}
+		plainHash, size, err := decryptChecksum(ctx, store, packArtifact, identities)
+		if err != nil {
+			result.Error = fmt.Errorf("decrypt pack check: %w", err)
+			results = append(results, result)
+			continue
+		}
+		result.PlaintextOK = plainHash == pack.PlainSHA256 && size == pack.PlainSize
+		if !result.PlaintextOK {
+			result.Error = fmt.Errorf("pack plaintext checksum/size mismatch: remote %s (%d bytes) manifest %s (%d bytes)", plainHash, size, pack.PlainSHA256, pack.PlainSize)
 		}
 		results = append(results, result)
 	}
@@ -203,6 +235,12 @@ func requireCipherSpoolSpace(artifactPath string, plaintextSize int64) error {
 // key). A run may only be recorded success after this passes, so a success
 // row in backup_runs always means "bytes whole at the destination".
 func VerifyUploadedGeneration(ctx context.Context, store OffsiteStore, manifest *Manifest, manifestName, manifestRaw string) error {
+	return VerifyUploadedGenerationWithPacks(ctx, store, manifest, manifestName, manifestRaw, nil)
+}
+
+// VerifyUploadedGenerationWithPacks verifies every per-generation artifact,
+// every newly uploaded CAS pack in newPacks, and the manifest itself.
+func VerifyUploadedGenerationWithPacks(ctx context.Context, store OffsiteStore, manifest *Manifest, manifestName, manifestRaw string, newPacks []PackRef) error {
 	for _, artifact := range manifest.Artifacts {
 		remote, err := checksumRemote(ctx, store, artifact.EncryptedName)
 		if err != nil {
@@ -210,6 +248,15 @@ func VerifyUploadedGeneration(ctx context.Context, store OffsiteStore, manifest 
 		}
 		if remote != artifact.EncryptedSHA256 {
 			return fmt.Errorf("verify %s: ciphertext checksum mismatch (remote %s manifest %s)", artifact.EncryptedName, remote, artifact.EncryptedSHA256)
+		}
+	}
+	for _, pack := range newPacks {
+		remote, err := checksumRemote(ctx, store, pack.Name)
+		if err != nil {
+			return fmt.Errorf("verify pack %s: %w", pack.Name, err)
+		}
+		if remote != pack.EncryptedSHA256 {
+			return fmt.Errorf("verify pack %s: ciphertext checksum mismatch (remote %s manifest %s)", pack.Name, remote, pack.EncryptedSHA256)
 		}
 	}
 	remoteManifest, err := checksumRemote(ctx, store, manifestName)

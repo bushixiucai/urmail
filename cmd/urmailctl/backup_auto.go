@@ -81,25 +81,30 @@ func offsiteDestinationFromSettings(ctx context.Context, cfg *config.Config, rec
 
 type rootBackupRunner struct {
 	onlineCompose bool
+	mailCAS       bool
 }
 
-func (r rootBackupRunner) RunBackup(ctx context.Context, stamp string) ([]backupauto.LocalArtifact, string, bool, error) {
+func (r rootBackupRunner) backupArgs(stamp string) []string {
 	modeFlag := "--maintenance"
 	if r.onlineCompose {
 		modeFlag = "--online-compose"
 	}
-	if err := runBackup(ctx, []string{"--include-mail", modeFlag, "--stamp", stamp, "--out-dir", automaticBackupSpool}); err != nil {
+	args := []string{"--include-mail", modeFlag, "--stamp", stamp, "--out-dir", automaticBackupSpool}
+	if r.mailCAS {
+		args = append(args, "--mail-cas")
+	}
+	return args
+}
+
+func (r rootBackupRunner) RunBackup(ctx context.Context, stamp string) ([]backupauto.LocalArtifact, string, bool, error) {
+	if err := runBackup(ctx, r.backupArgs(stamp)); err != nil {
 		return nil, "", false, err
 	}
 	return backupauto.ReadSpoolArtifacts(automaticBackupSpool, stamp)
 }
 
 func (r rootBackupRunner) RunBackupManifest(ctx context.Context, stamp string) (*backupauto.Manifest, []backupauto.LocalArtifact, error) {
-	modeFlag := "--maintenance"
-	if r.onlineCompose {
-		modeFlag = "--online-compose"
-	}
-	if err := runBackup(ctx, []string{"--include-mail", modeFlag, "--stamp", stamp, "--out-dir", automaticBackupSpool}); err != nil {
+	if err := runBackup(ctx, r.backupArgs(stamp)); err != nil {
 		return nil, nil, err
 	}
 	return backupauto.ReadSpool(automaticBackupSpool, stamp)
@@ -241,13 +246,26 @@ func runBackupAuto(ctx context.Context, args []string) error {
 	if _, err = (&backupauto.StateRecorder{Pool: pool}).StaleRunning(ctx, 0, time.Now()); err != nil {
 		return err
 	}
+	useCAS := uri != ""
+	var casMailPaths []string
+	if useCAS {
+		archivePaths, archiveErr := archiveBackupPaths("/", cfg.ArchiveEnabled)
+		if archiveErr != nil {
+			return archiveErr
+		}
+		casMailPaths = append(casMailPaths, strings.TrimPrefix(filepath.Join(cfg.StorageRoot, "mail"), "/"))
+		casMailPaths = append(casMailPaths, archivePaths...)
+	}
 	worker := backupauto.Worker{
 		Pool:                pool,
-		Runner:              rootBackupRunner{onlineCompose: onlineCompose},
+		Runner:              rootBackupRunner{onlineCompose: onlineCompose, mailCAS: useCAS},
 		AllowOnlineSnapshot: onlineCompose,
 		Force:               force,
 		Interval:            envDuration("URMAIL_BACKUP_INTERVAL_HOURS", backupauto.DefaultInterval),
 		Retention:           envRetention(),
+		CASMailPaths:        casMailPaths,
+		SpoolDir:            automaticBackupSpool,
+		LocalSpoolKeep:      backupauto.DefaultLocalSpoolKeep,
 	}
 	if uri == "" {
 		worker.LocalOnly = true

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -42,6 +43,8 @@ func runBackupOffsite(ctx context.Context, args []string) error {
 		return runBackupVerifyOffsite(ctx, args[1:])
 	case "decrypt":
 		return runBackupDecrypt(ctx, args[1:])
+	case "restore-mail-cas":
+		return runBackupRestoreMailCAS(ctx, args[1:])
 	default:
 		return fmt.Errorf("unknown backup subcommand %q", args[0])
 	}
@@ -395,6 +398,71 @@ func runBackupDecrypt(_ context.Context, args []string) error {
 		return err
 	}
 	fmt.Printf("decrypted %s to %s; restore with: urmailctl restore --dump %s --manifest %s\n", artifactName, outPath, outPath, manifestPath)
+	return nil
+}
+
+func runBackupRestoreMailCAS(ctx context.Context, args []string) error {
+	manifestPath, rest, err := parseFlag(args, "--manifest")
+	if err != nil {
+		return err
+	}
+	indexPath, rest, err := parseFlag(rest, "--index")
+	if err != nil {
+		return err
+	}
+	uri, rest, err := parseFlag(rest, "--uri")
+	if err != nil {
+		return err
+	}
+	identityPath, rest, err := parseFlag(rest, "--identity")
+	if err != nil {
+		return err
+	}
+	targetRoot, _, err := parseFlag(rest, "--target-root")
+	if err != nil {
+		return err
+	}
+	if manifestPath == "" || indexPath == "" || uri == "" || identityPath == "" {
+		return fmt.Errorf("restore-mail-cas requires --manifest FILE --index FILE --uri URI --identity FILE")
+	}
+	manifest, err := backupauto.LoadManifest(manifestPath)
+	if err != nil {
+		return err
+	}
+	if manifest.Version != backupauto.ManifestVersion4 {
+		return fmt.Errorf("restore-mail-cas requires a v4 CAS manifest (got v%d)", manifest.Version)
+	}
+	indexRaw, err := os.ReadFile(indexPath) // #nosec G304 G703 -- operator-selected decrypted mail index.
+	if err != nil {
+		return fmt.Errorf("read mail index: %w", err)
+	}
+	var idx backupauto.MailIndex
+	if err := json.Unmarshal(indexRaw, &idx); err != nil {
+		return fmt.Errorf("decode mail index: %w", err)
+	}
+	store, err := destinationFromEnv(uri)
+	if err != nil {
+		return err
+	}
+	identities, err := loadIdentities(identityPath)
+	if err != nil {
+		return err
+	}
+	if targetRoot == "" {
+		targetRoot = "/"
+	}
+	err = backupauto.RestoreMailCAS(ctx, backupauto.CASRestoreOptions{
+		Manifest:         manifest,
+		Index:            &idx,
+		Store:            store,
+		Identities:       identities,
+		TargetRoot:       targetRoot,
+		RestoreOwnership: os.Geteuid() == 0,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("restore-mail-cas complete: %d entries restored from %d packs into %s\n", len(idx.Entries), len(manifest.Packs), targetRoot)
 	return nil
 }
 

@@ -71,16 +71,34 @@ type Worker struct {
 	RetentionMaxVerifyBytes int64
 	// RetentionVerifyTimeout bounds offsite retention I/O; zero defaults to 1h.
 	RetentionVerifyTimeout time.Duration
+	// RetentionSamplePercent controls random full-download verification of
+	// historical CAS packs (default 5%, at least 1, capped at 5 packs/run).
+	RetentionSamplePercent int
+	// CASMailPaths enables v4 incremental content-addressed Maildir backup when
+	// non-empty and LocalOnly is false. Paths are relative to CASRootDir ("/").
+	CASMailPaths []string
+	// CASRootDir is the filesystem root for CASMailPaths (defaults to "/").
+	CASRootDir string
+	// CASPackTargetBytes overrides the 32 MiB default plaintext pack target.
+	CASPackTargetBytes int64
+	// SpoolDir is the local backup spool directory (e.g. /var/backups/urmail).
+	// When set and LocalOnly is false, old local generations beyond
+	// LocalSpoolKeep are pruned after verified offsite upload.
+	SpoolDir string
+	// LocalSpoolKeep is the number of local generations to keep after verified
+	// offsite upload (defaults to DefaultLocalSpoolKeep = 2 when SpoolDir != "").
+	LocalSpoolKeep int
 
 	// Now allows tests to pin the clock.
 	Now func() time.Time
 
 	// Per-run bookkeeping (single worker goroutine; no locking needed).
-	totalBytes       int64
-	manifestName     string
-	manifestRaw      string
-	retentionDeleted int
-	retentionNote    string
+	totalBytes         int64
+	manifestName       string
+	manifestRaw        string
+	retentionDeleted   int
+	retentionNote      string
+	newlyVerifiedPacks map[string]bool
 	// offsiteFailed marks runs that already raised the offsite-specific
 	// backup_offsite_failed alert so the generic backup_failed row is not
 	// double-sent for the same failure (B3).
@@ -211,6 +229,7 @@ func (w *Worker) runPipeline(ctx context.Context, recorder *StateRecorder) (retu
 	w.manifestRaw = ""
 	w.retentionDeleted = 0
 	w.retentionNote = ""
+	w.newlyVerifiedPacks = nil
 	w.offsiteFailed = false
 	start := w.now()
 	runUID, startErr := recorder.StartRun(ctx, ScopeComplete, start)
@@ -259,8 +278,15 @@ func (w *Worker) runPipeline(ctx context.Context, recorder *StateRecorder) (retu
 		return fmt.Errorf("local backup scope %q consistent=%t is not a complete maintenance backup", scope, consistent)
 	}
 
-	if err = completeLocalArtifacts(stamp, artifacts); err != nil {
-		return err
+	useCAS := !w.LocalOnly && len(w.CASMailPaths) > 0 && w.SpoolDir != ""
+	if useCAS {
+		if err = completeCASLocalArtifacts(stamp, artifacts); err != nil {
+			return err
+		}
+	} else {
+		if err = completeLocalArtifacts(stamp, artifacts); err != nil {
+			return err
+		}
 	}
 	if w.LocalOnly {
 		// The local generation's own manifest names the generation for the
@@ -313,14 +339,50 @@ func (w *Worker) runPipeline(ctx context.Context, recorder *StateRecorder) (retu
 	default:
 		w.retentionDeleted = deleted
 	}
+	if !w.LocalOnly && w.SpoolDir != "" {
+		keep := w.LocalSpoolKeep
+		if keep <= 0 {
+			keep = DefaultLocalSpoolKeep
+		}
+		_, _ = PruneLocalSpool(w.SpoolDir, keep, stamp)
+	}
 	return nil
 }
 
-// runOffsitePhase encrypts and uploads every local artifact, writes the
-// run manifest and verifies the new generation offsite before the caller
-// may record success or authorize retention. The returned manifest is nil
-// whenever the phase fails; local artifacts are untouched.
+// runOffsitePhase encrypts and uploads every local artifact (and incremental
+// CAS Maildir packs when CASMailPaths is configured), writes the run manifest
+// and verifies the new generation offsite before the caller may record success
+// or authorize retention. The returned manifest is nil whenever the phase
+// fails; local artifacts are untouched.
 func (w *Worker) runOffsitePhase(ctx context.Context, stamp string, backupTime time.Time, artifacts []LocalArtifact, sourceManifest *Manifest, scope string, consistent bool) (*Manifest, error) {
+	var (
+		casResult *CASBackupResult
+		packs     []PackRef
+		newPacks  []PackRef
+	)
+	if len(w.CASMailPaths) > 0 && w.SpoolDir != "" {
+		var err error
+		casResult, err = BuildAndUploadMailCAS(ctx, CASBackupOptions{
+			Stamp:           stamp,
+			RootDir:         w.CASRootDir,
+			MailPaths:       w.CASMailPaths,
+			SpoolDir:        w.SpoolDir,
+			Store:           w.Store,
+			Recipient:       w.Recipient,
+			TargetPackBytes: w.CASPackTargetBytes,
+			AllowVanished:   w.AllowOnlineSnapshot,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("cas maildir backup: %w", err)
+		}
+		packs = casResult.Packs
+		newPacks = casResult.NewPacks
+		for _, p := range newPacks {
+			w.totalBytes += p.EncryptedSize
+		}
+		artifacts = append(append([]LocalArtifact(nil), artifacts...), casResult.IndexArtifact)
+	}
+
 	entries := make([]Artifact, 0, len(artifacts))
 	for _, artifact := range artifacts {
 		if artifact.SHA256 == "" || artifact.Size < 0 {
@@ -338,7 +400,13 @@ func (w *Worker) runOffsitePhase(ctx context.Context, stamp string, backupTime t
 	manifestVersion := ManifestVersion2
 	layoutVersion := 0
 	var slots map[string]Slot
-	if sourceManifest != nil && sourceManifest.Version == ManifestVersion3 {
+	if casResult != nil {
+		manifestVersion = ManifestVersion4
+		layoutVersion = LayoutVersion1
+		if sourceManifest != nil && len(sourceManifest.Slots) > 0 {
+			slots = sourceManifest.Slots
+		}
+	} else if sourceManifest != nil && sourceManifest.Version == ManifestVersion3 {
 		manifestVersion = ManifestVersion3
 		layoutVersion = sourceManifest.LayoutVersion
 		slots = sourceManifest.Slots
@@ -353,6 +421,7 @@ func (w *Worker) runOffsitePhase(ctx context.Context, stamp string, backupTime t
 		Artifacts:     entries,
 		Encryption:    &EncryptionInfo{Algorithm: EncryptionAlgorithmAge, Recipient: w.Recipient},
 		Slots:         slots,
+		Packs:         packs,
 	}
 	raw, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
@@ -367,18 +436,22 @@ func (w *Worker) runOffsitePhase(ctx context.Context, stamp string, backupTime t
 		return nil, fmt.Errorf("upload manifest: %w", err)
 	}
 
-	// Verify BEFORE recording success: download every object of THIS run
-	// and re-checksum the ciphertext. The worker never holds the age private
-	// key, so plaintext verification is the operator verify-offsite duty.
-	if err := w.verifyCurrentRun(ctx, manifest); err != nil {
+	// Verify BEFORE recording success: download every newly uploaded object of
+	// THIS run (including any newly uploaded CAS packs) and re-checksum the
+	// ciphertext. The worker never holds the age private key.
+	if err := VerifyUploadedGenerationWithPacks(ctx, w.Store, manifest, w.manifestName, w.manifestRaw, newPacks); err != nil {
 		return nil, err
 	}
+	if len(newPacks) > 0 {
+		w.newlyVerifiedPacks = make(map[string]bool, len(newPacks))
+		for _, p := range newPacks {
+			w.newlyVerifiedPacks[p.Name] = true
+		}
+	}
+	if casResult != nil {
+		_ = SaveCASIndex(w.SpoolDir, casResult.UpdatedCache)
+	}
 	return manifest, nil
-}
-
-// verifyCurrentRun re-downloads and checksums the objects this run uploaded.
-func (w *Worker) verifyCurrentRun(ctx context.Context, manifest *Manifest) error {
-	return VerifyUploadedGeneration(ctx, w.Store, manifest, w.manifestName, w.manifestRaw)
 }
 
 // notifyFailure inserts one platform-scoped outbox row so failed runs are

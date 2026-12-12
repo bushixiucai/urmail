@@ -152,12 +152,11 @@ func TestRetentionDownloadsCompleteAGEGenerationsAndDeletesOnlyOwnedObjects(t *t
 		}
 	}
 }
-func TestRetentionRefusesCorruptMissingFutureAndCrossGenerationEvidence(t *testing.T) {
-	for _, kind := range []string{"malformed", "missing_artifact", "cipher_corrupt", "size32", "future", "time_mismatch", "missing_kind", "cross_generation", "duplicate_artifact", "wrong_scope", "unknown_version", "wrong_age", "invalid_recipient", "oversize_manifest"} {
+func TestRetentionSkipsInvalidHistoricalManifestWithoutDeletingIt(t *testing.T) {
+	for _, kind := range []string{"malformed", "missing_artifact", "size32", "future", "time_mismatch", "missing_kind", "cross_generation", "duplicate_artifact", "wrong_scope", "unknown_version", "wrong_age", "invalid_recipient", "oversize_manifest"} {
 		t.Run(kind, func(t *testing.T) {
-			w, s, identity, _, _ := retentionWorkerFixture(t)
+			w, s, identity, anchor, _ := retentionWorkerFixture(t)
 			oldName, _, _ := retentionGenerationFixture(t, s, identity.Recipient().String(), w.now().Add(-72*time.Hour))
-			_ = oldName
 			stampTime := w.now().Add(-30 * time.Minute)
 			if kind == "future" {
 				stampTime = w.now().Add(time.Hour)
@@ -168,8 +167,6 @@ func TestRetentionRefusesCorruptMissingFutureAndCrossGenerationEvidence(t *testi
 				s.objects[name] = []byte("not JSON")
 			case "missing_artifact":
 				delete(s.objects, m.Artifacts[2].EncryptedName)
-			case "cipher_corrupt":
-				s.objects[m.Artifacts[0].EncryptedName][0] ^= 0xff
 			case "size32":
 				m.Artifacts[0].EncryptedSize = 32
 			case "time_mismatch":
@@ -195,11 +192,30 @@ func TestRetentionRefusesCorruptMissingFutureAndCrossGenerationEvidence(t *testi
 				raw, _ := json.Marshal(m)
 				s.objects[name] = raw
 			}
-			count, _, e := w.applyRetention(t.Context())
-			if e == nil || count != 0 || len(s.deletes) != 0 {
-				t.Fatal("bad evidence authorized deletion", kind, count, e, s.deletes)
+			count, plan, e := w.applyRetention(t.Context())
+			if e != nil {
+				t.Fatalf("invalid historical manifest %s should be skipped rather than wedging retention: err=%v", kind, e)
+			}
+			if count != 5 || len(plan.Delete) != 1 || plan.Delete[0] != strings.TrimSuffix(oldName, ".manifest.json") {
+				t.Fatalf("expected valid old generation to be pruned while skipping %s: count=%d plan=%+v", kind, count, plan)
+			}
+			if _, ok := s.objects[name]; !ok {
+				t.Fatalf("skipped invalid historical manifest %s must never be deleted", name)
+			}
+			if _, ok := s.objects[anchor]; !ok {
+				t.Fatal("fresh anchor removed")
 			}
 		})
+	}
+}
+
+func TestRetentionRefusesCorruptCurrentAnchor(t *testing.T) {
+	w, s, identity, anchor, current := retentionWorkerFixture(t)
+	_, _, _ = retentionGenerationFixture(t, s, identity.Recipient().String(), w.now().Add(-72*time.Hour))
+	delete(s.objects, current.Artifacts[0].EncryptedName)
+	count, _, e := w.applyRetention(t.Context())
+	if e == nil || count != 0 || len(s.deletes) != 0 {
+		t.Fatalf("corrupt current anchor %s authorized deletion: count=%d deletes=%v err=%v", anchor, count, s.deletes, e)
 	}
 }
 func TestRetentionBudgetAndChangedManifestNeverAuthorizePartialPruning(t *testing.T) {

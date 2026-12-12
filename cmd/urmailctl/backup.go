@@ -20,11 +20,11 @@ import (
 )
 
 func runBackup(ctx context.Context, args []string) (returnErr error) {
-	if len(args) > 0 && (args[0] == "offsite" || args[0] == "upload" || args[0] == "verify-offsite" || args[0] == "decrypt") {
+	if len(args) > 0 && (args[0] == "offsite" || args[0] == "upload" || args[0] == "verify-offsite" || args[0] == "decrypt" || args[0] == "restore-mail-cas") {
 		return runBackupOffsite(ctx, args)
 	}
 	outDir := "/var/backups/urmail"
-	includeMail, maintenance, onlineCompose := false, false, false
+	includeMail, maintenance, onlineCompose, mailCAS := false, false, false, false
 	stamp := time.Now().UTC().Format("20060102T150405Z")
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--stamp" {
@@ -42,6 +42,9 @@ func runBackup(ctx context.Context, args []string) (returnErr error) {
 		if args[i] == "--include-mail" {
 			includeMail = true
 		}
+		if args[i] == "--mail-cas" {
+			mailCAS = true
+		}
 		if args[i] == "--maintenance" {
 			maintenance = true
 		}
@@ -52,6 +55,9 @@ func runBackup(ctx context.Context, args []string) (returnErr error) {
 			outDir = args[i+1]
 			i++
 		}
+	}
+	if mailCAS && !includeMail {
+		return fmt.Errorf("--mail-cas requires --include-mail")
 	}
 	if maintenance && onlineCompose {
 		return fmt.Errorf("--maintenance and --online-compose are mutually exclusive")
@@ -183,7 +189,6 @@ func runBackup(ctx context.Context, args []string) (returnErr error) {
 	}
 
 	if includeMail {
-		mailArchive := filepath.Join(outDir, "urmail-mail-"+stamp+".tar.gz")
 		archivePaths, archiveErr := archiveBackupPaths("/", cfg.ArchiveEnabled)
 		if archiveErr != nil {
 			return archiveErr
@@ -196,18 +201,22 @@ func runBackup(ctx context.Context, args []string) (returnErr error) {
 				return fmt.Errorf("required mail input %s: %w", path, err)
 			}
 		}
-		if err = runTarArchive(ctx, onlineCompose, append([]string{"-czf", mailArchive, "-C", "/", "--"}, mailPaths...)...); err != nil {
-			return fmt.Errorf("tar mail: %w", err)
+		mailArtifactBase := backupauto.MailIndexName(stamp)
+		if !mailCAS {
+			mailArchive := filepath.Join(outDir, "urmail-mail-"+stamp+".tar.gz")
+			if err = runTarArchive(ctx, onlineCompose, append([]string{"-czf", mailArchive, "-C", "/", "--"}, mailPaths...)...); err != nil {
+				return fmt.Errorf("tar mail: %w", err)
+			}
+			if err = os.Chmod(mailArchive, 0o600); err != nil { // #nosec G703 -- root-authorized artifact is inside the private backup directory.
+				return err
+			}
+			artifacts = append(artifacts, mailArchive)
+			mailArtifactBase = filepath.Base(mailArchive)
 		}
-		if err = os.Chmod(mailArchive, 0o600); err != nil { // #nosec G703 -- root-authorized artifact is inside the private backup directory.
-			return err
-		}
-		artifacts = append(artifacts, mailArchive)
 		scope = "local-mail-and-metadata"
 
-		mailArchiveBase := filepath.Base(mailArchive)
 		slots[backupauto.SlotMailStorage] = backupauto.Slot{
-			Artifact:    mailArchiveBase,
+			Artifact:    mailArtifactBase,
 			ArchivePath: strings.TrimPrefix(filepath.Clean(filepath.Join(cfg.StorageRoot, "mail")), "/"),
 			TargetPath:  filepath.Clean(filepath.Join(cfg.StorageRoot, "mail")),
 			Kind:        "dir",
@@ -216,14 +225,14 @@ func runBackup(ctx context.Context, args []string) (returnErr error) {
 			switch p {
 			case "var/lib/urmail/archive":
 				slots[backupauto.SlotMailArchive] = backupauto.Slot{
-					Artifact:    mailArchiveBase,
+					Artifact:    mailArtifactBase,
 					ArchivePath: p,
 					TargetPath:  "/" + p,
 					Kind:        "dir",
 				}
 			case "var/lib/urmail/archive-spool":
 				slots[backupauto.SlotMailSpool] = backupauto.Slot{
-					Artifact:    mailArchiveBase,
+					Artifact:    mailArtifactBase,
 					ArchivePath: p,
 					TargetPath:  "/" + p,
 					Kind:        "dir",
@@ -255,7 +264,11 @@ func runBackup(ctx context.Context, args []string) (returnErr error) {
 		}
 	}
 	manifest := filepath.Join(outDir, "urmail-"+stamp+".manifest.json")
-	if err = writeBackupManifest(manifest, scope, maintenance, artifacts, slots); err != nil {
+	manifestVersion := backupauto.ManifestVersion3
+	if mailCAS {
+		manifestVersion = backupauto.ManifestVersion4
+	}
+	if err = writeBackupManifestVersion(manifest, manifestVersion, scope, maintenance, artifacts, slots); err != nil {
 		return err
 	}
 	if err = writeChecksums(filepath.Join(outDir, "urmail-"+stamp+".sha256"), artifacts); err != nil {
@@ -323,6 +336,10 @@ func fileSHA256(path string) (string, error) {
 }
 
 func writeBackupManifest(path, scope string, consistent bool, files []string, slots ...map[string]backupauto.Slot) error {
+	return writeBackupManifestVersion(path, backupauto.ManifestVersion3, scope, consistent, files, slots...)
+}
+
+func writeBackupManifestVersion(path string, version int, scope string, consistent bool, files []string, slots ...map[string]backupauto.Slot) error {
 	var sMap map[string]backupauto.Slot
 	if len(slots) > 0 && slots[0] != nil {
 		sMap = slots[0]
@@ -350,7 +367,7 @@ func writeBackupManifest(path, scope string, consistent bool, files []string, sl
 		}
 	}
 	m := backupauto.Manifest{
-		Version:       backupauto.ManifestVersion3,
+		Version:       version,
 		LayoutVersion: backupauto.LayoutVersion1,
 		Scope:         scope,
 		Consistent:    consistent,

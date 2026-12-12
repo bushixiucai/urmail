@@ -31,6 +31,7 @@ const (
 	ManifestVersion1 = 1
 	ManifestVersion2 = 2
 	ManifestVersion3 = 3
+	ManifestVersion4 = 4
 	LayoutVersion1   = 1
 )
 
@@ -96,9 +97,23 @@ type Artifact struct {
 	Kind string `json:"kind,omitempty"`
 }
 
+// PackRef describes one immutable, content-addressed, age-encrypted Maildir
+// pack object referenced by a version 4 incremental backup manifest.
+type PackRef struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	PlainSHA256     string `json:"plain_sha256"`
+	PlainSize       int64  `json:"plain_size"`
+	EncryptedSHA256 string `json:"encrypted_sha256"`
+	EncryptedSize   int64  `json:"encrypted_size"`
+	EntryCount      int    `json:"entry_count"`
+}
+
 // Manifest is the backup manifest. Version 1 is byte-compatible with the
 // historical cmd/urmailctl manifest; version 2 adds encryption metadata;
-// version 3 adds layout_version and logical slots for path-agnostic restore.
+// version 3 adds layout_version and logical slots for path-agnostic restore;
+// version 4 adds content-addressed incremental Maildir packs (Packs) and a
+// per-generation encrypted mail_index artifact.
 type Manifest struct {
 	Version       int             `json:"version"`
 	LayoutVersion int             `json:"layout_version,omitempty"`
@@ -108,9 +123,10 @@ type Manifest struct {
 	Artifacts     []Artifact      `json:"artifacts"`
 	Encryption    *EncryptionInfo `json:"encryption,omitempty"`
 	Slots         map[string]Slot `json:"slots,omitempty"`
+	Packs         []PackRef       `json:"packs,omitempty"`
 }
 
-// DecodeManifest reads and validates a manifest from r. Versions 1, 2, and 3
+// DecodeManifest reads and validates a manifest from r. Versions 1, 2, 3, and 4
 // are accepted; any other version is rejected so that a future incompatible
 // format fails closed instead of restoring unchecked.
 func DecodeManifest(r io.Reader) (*Manifest, error) {
@@ -122,15 +138,15 @@ func DecodeManifest(r io.Reader) (*Manifest, error) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, fmt.Errorf("parse backup manifest: %w", err)
 	}
-	if m.Version != 1 && m.Version != ManifestVersion2 && m.Version != ManifestVersion3 {
+	if m.Version != ManifestVersion1 && m.Version != ManifestVersion2 && m.Version != ManifestVersion3 && m.Version != ManifestVersion4 {
 		return nil, fmt.Errorf("unsupported backup manifest version %d", m.Version)
 	}
-	if m.Version == ManifestVersion3 {
+	if m.Version == ManifestVersion3 || m.Version == ManifestVersion4 {
 		if m.LayoutVersion != LayoutVersion1 {
-			return nil, fmt.Errorf("backup manifest v3 requires layout_version %d (got %d)", LayoutVersion1, m.LayoutVersion)
+			return nil, fmt.Errorf("backup manifest v%d requires layout_version %d (got %d)", m.Version, LayoutVersion1, m.LayoutVersion)
 		}
 		if len(m.Slots) == 0 {
-			return nil, fmt.Errorf("backup manifest v3 requires logical slots")
+			return nil, fmt.Errorf("backup manifest v%d requires logical slots", m.Version)
 		}
 		type slotEntry struct {
 			name     string
@@ -140,11 +156,11 @@ func DecodeManifest(r io.Reader) (*Manifest, error) {
 		entries := make([]slotEntry, 0, len(m.Slots))
 		for slotName, s := range m.Slots {
 			if slotName == "" || s.Artifact == "" || s.ArchivePath == "" {
-				return nil, fmt.Errorf("backup manifest v3 slot %q is invalid", slotName)
+				return nil, fmt.Errorf("backup manifest v%d slot %q is invalid", m.Version, slotName)
 			}
 			cleanArch := path.Clean(strings.TrimPrefix(s.ArchivePath, "/"))
 			if cleanArch == "" || cleanArch == "." || cleanArch == ".." || strings.HasPrefix(cleanArch, "../") {
-				return nil, fmt.Errorf("backup manifest v3 slot %q has invalid archive_path %q", slotName, s.ArchivePath)
+				return nil, fmt.Errorf("backup manifest v%d slot %q has invalid archive_path %q", m.Version, slotName, s.ArchivePath)
 			}
 			entries = append(entries, slotEntry{
 				name:     slotName,
@@ -158,12 +174,24 @@ func DecodeManifest(r io.Reader) (*Manifest, error) {
 			for j := i + 1; j < len(entries); j++ {
 				e1, e2 := entries[i], entries[j]
 				if e1.artifact == e2.artifact && e1.arch == e2.arch {
-					return nil, fmt.Errorf("backup manifest v3 slots %q and %q have duplicate archive_path %q in artifact %q", e1.name, e2.name, e1.arch, e1.artifact)
+					return nil, fmt.Errorf("backup manifest v%d slots %q and %q have duplicate archive_path %q in artifact %q", m.Version, e1.name, e2.name, e1.arch, e1.artifact)
 				}
 			}
 		}
 	}
-	if m.Version == ManifestVersion2 || (m.Version == ManifestVersion3 && m.Encryption != nil) {
+	if m.Version == ManifestVersion4 {
+		seenPacks := make(map[string]bool, len(m.Packs))
+		for _, p := range m.Packs {
+			if p.ID == "" || p.Name != CASPackName(p.ID) || p.PlainSHA256 != p.ID || p.PlainSize <= 0 || p.EncryptedSize <= 0 || !retentionHash.MatchString(p.ID) || !retentionHash.MatchString(p.EncryptedSHA256) || p.EntryCount <= 0 {
+				return nil, fmt.Errorf("backup manifest v4 pack %q is invalid", p.Name)
+			}
+			if seenPacks[p.Name] {
+				return nil, fmt.Errorf("backup manifest v4 contains duplicate pack %q", p.Name)
+			}
+			seenPacks[p.Name] = true
+		}
+	}
+	if m.Version == ManifestVersion2 || ((m.Version == ManifestVersion3 || m.Version == ManifestVersion4) && m.Encryption != nil) {
 		if m.Encryption == nil || m.Encryption.Algorithm == "" {
 			return nil, fmt.Errorf("backup manifest v%d requires encryption metadata", m.Version)
 		}

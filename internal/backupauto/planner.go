@@ -18,6 +18,7 @@ const (
 	KindSqliteSnapshot  = "sqlite-snapshot"
 	KindConfigTar       = "config_tar"
 	KindMailTar         = "mail_tar"
+	KindMailIndex       = "mail_index"
 	KindPostfixQueueTar = "postfix_queue_tar"
 )
 
