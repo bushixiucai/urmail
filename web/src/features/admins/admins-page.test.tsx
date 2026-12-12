@@ -130,16 +130,90 @@ describe("AdminsPage", () => {
     expect(screen.getByText("ops@example.test")).toBeTruthy();
     expect(screen.getByText("限 1 个域名")).toBeTruthy();
 
-    // Self (super admin, id=1) hides delete button; ops admin (id=2) shows delete button
-    const deleteButtons = screen.getAllByRole("button", {
-      name: "action.delete",
+    // Self (super admin, id=1) hides delete in action menu; ops admin (id=2) shows delete
+    const actionMenuButtons = screen.getAllByRole("button", {
+      name: "操作",
     });
-    expect(deleteButtons).toHaveLength(1);
-    expect((deleteButtons[0] as HTMLButtonElement).disabled).toBe(false);
+    expect(actionMenuButtons).toHaveLength(2);
+
+    // Open self (id=1) dropdown menu
+    fireEvent.keyDown(actionMenuButtons[0], { key: "Enter" });
+    await waitFor(() => {
+      expect(screen.getByRole("menuitem", { name: "重置密码" })).toBeTruthy();
+    });
+    expect(screen.getByRole("menuitem", { name: "重置 MFA" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "吊销会话" })).toBeTruthy();
+    expect(
+      screen.queryByRole("menuitem", { name: "action.delete" }),
+    ).toBeNull();
+
+    // Close menu via Escape, then open ops admin (id=2) dropdown menu
+    fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("menuitem", { name: "重置密码" })).toBeNull();
+    });
+
+    fireEvent.keyDown(actionMenuButtons[1], { key: "Enter" });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("menuitem", { name: "action.delete" }),
+      ).toBeTruthy();
+    });
+    expect(screen.queryByRole("menuitem", { name: "重置 MFA" })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
 
     // Opening the editor drawer renders string-formatted permissions without crashing
     fireEvent.click(screen.getByRole("button", { name: "新增管理员" }));
     expect(screen.getByText("admins:manage")).toBeTruthy();
+  });
+
+  it("shows total admins from API and scopes page-computed stat cards when paginated", async () => {
+    mocks.request.mockResolvedValueOnce({
+      admins: [
+        {
+          id: 1,
+          email: "super@example.test",
+          display_name: "Super Admin",
+          status: "active",
+          mfa_enabled: true,
+          role_preset: "super_admin",
+          is_super_admin: true,
+          permissions: [],
+          domain_scope: "all",
+          allowed_domain_ids: [],
+          created_at: "2026-12-01T00:00:00Z",
+        },
+        {
+          id: 2,
+          email: "ops@example.test",
+          display_name: "Ops Admin",
+          status: "active",
+          mfa_enabled: false,
+          role_preset: "ops_admin",
+          is_super_admin: false,
+          permissions: ["system:read"],
+          domain_scope: "all",
+          allowed_domain_ids: [],
+          created_at: "2026-12-02T00:00:00Z",
+        },
+      ],
+      total: 25,
+      page: 1,
+      page_size: 20,
+      presets: [],
+      permissions: [],
+      domains: [],
+    });
+
+    renderAdmins();
+
+    await waitFor(() => {
+      expect(screen.getByText("25")).toBeTruthy();
+    });
+    expect(screen.getByText("2 / 2")).toBeTruthy();
+    expect(screen.getAllByText("1 / 2")).toHaveLength(2);
+    expect(screen.getAllByText("当前页统计")).toHaveLength(3);
+    expect(screen.queryByText("至少保留 1 名活跃超管")).toBeNull();
   });
 
   it("includes appearance permissions in default permission groups", async () => {

@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import {
   Activity,
-  ArrowLeft,
   CheckCircle2,
   Code2,
   ExternalLink,
@@ -17,6 +16,13 @@ import {
 } from "lucide-react";
 import { useConsoleBreadcrumb } from "@/app/console-context";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import {
+  ConsoleTabs,
+  InlineAlert,
+  PageHeader,
+  SettingsShell,
+  type SettingsShellItem,
+} from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -56,15 +62,40 @@ type TabId =
   | "waf"
   | "logs";
 
+type SectionId = "overview" | "routing" | "ssl" | "security" | "logs";
+
+function resolveSection(tab: string | null): SectionId {
+  switch (tab) {
+    case "routing":
+    case "files":
+      return "routing";
+    case "ssl":
+    case "dns":
+      return "ssl";
+    case "security":
+    case "waf":
+      return "security";
+    case "logs":
+      return "logs";
+    default:
+      return "overview";
+  }
+}
+
 export function SiteDetailPage() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const errorMessage = useApiErrorMessage();
 
   const siteId = Number(id);
-  const activeTab = (searchParams.get("tab") as TabId) || "overview";
+  const rawTab = searchParams.get("tab");
+  const activeSection = resolveSection(rawTab);
+  const activeRoutingSubTab: "routing" | "files" =
+    rawTab === "files" ? "files" : "routing";
+  const activeSslSubTab: "ssl" | "dns" = rawTab === "dns" ? "dns" : "ssl";
+  const activeSecuritySubTab: "security" | "waf" =
+    rawTab === "waf" ? "waf" : "security";
 
   const [site, setSite] = useState<CaddySite | null>(null);
   useConsoleBreadcrumb(site?.domain ?? null);
@@ -174,11 +205,7 @@ export function SiteDetailPage() {
     }
   };
 
-  const navItems: {
-    id: TabId;
-    label: string;
-    icon: typeof Settings;
-  }[] = [
+  const sectionItems: SettingsShellItem<SectionId>[] = [
     {
       id: "overview",
       label: t("site_workbench.tab_overview", { defaultValue: "基本与状态" }),
@@ -186,36 +213,23 @@ export function SiteDetailPage() {
     },
     {
       id: "routing",
-      label: t("site_workbench.tab_routing", {
-        defaultValue: "反代与路由规则",
+      label: t("site_workbench.section_routing_files", {
+        defaultValue: "路由与文件",
       }),
       icon: Network,
     },
     {
       id: "ssl",
-      label: t("site_workbench.tab_ssl", { defaultValue: "SSL / HTTPS" }),
+      label: t("site_workbench.section_ssl_dns", {
+        defaultValue: "SSL 与 DNS",
+      }),
       icon: Lock,
     },
     {
-      id: "dns",
-      label: t("site_workbench.tab_dns", { defaultValue: "DNS 与代理" }),
-      icon: Globe,
-    },
-    {
-      id: "files",
-      label: t("site_workbench.tab_files", { defaultValue: "站点文件" }),
-      icon: FolderOpen,
-    },
-    {
       id: "security",
-      label: t("site_workbench.tab_security", {
-        defaultValue: "访问安全与缓存",
+      label: t("site_workbench.section_security_waf", {
+        defaultValue: "安全与 WAF",
       }),
-      icon: Shield,
-    },
-    {
-      id: "waf",
-      label: t("site_workbench.tab_waf", { defaultValue: "WAF 与限流" }),
       icon: Shield,
     },
     {
@@ -236,19 +250,16 @@ export function SiteDetailPage() {
   if (!site || !draft) {
     return (
       <div className="space-y-4">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => navigate("/console/sites")}
-        >
-          <ArrowLeft className="mr-1.5 h-4 w-4" />
-          {t("site_workbench.back_to_list", { defaultValue: "返回站点列表" })}
-        </Button>
-        {errorText && (
-          <div className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-            {errorText}
-          </div>
-        )}
+        <PageHeader
+          title={t("site_workbench.not_found_title", {
+            defaultValue: "站点详情",
+          })}
+          backTo="/console/sites"
+          backLabel={t("site_workbench.back_to_list", {
+            defaultValue: "返回站点列表",
+          })}
+        />
+        {errorText && <InlineAlert variant="destructive" message={errorText} />}
       </div>
     );
   }
@@ -256,160 +267,208 @@ export function SiteDetailPage() {
   const scheme = site.tls_mode === "http_only" ? "http" : "https";
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-col gap-4 rounded-lg border bg-card p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-3">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => navigate("/console/sites")}
-          >
-            <ArrowLeft className="mr-1 h-4 w-4" />
-            {t("site_workbench.back", { defaultValue: "返回" })}
-          </Button>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-lg font-semibold">{site.domain}</h1>
-              <a
-                href={`${scheme}://${site.domain}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <ExternalLink className="h-4 w-4" />
-              </a>
-              <Badge variant="outline">{site.site_key}</Badge>
-              {dirty && (
-                <Badge variant="secondary">
-                  {t("site_workbench.unsaved", {
-                    defaultValue: "有未保存更改",
-                  })}
-                </Badge>
-              )}
-            </div>
-            {site.remark && (
-              <p className="text-xs text-muted-foreground mt-0.5">
-                {site.remark}
-              </p>
+    <div className="space-y-6">
+      <PageHeader
+        title={site.domain}
+        description={site.remark || undefined}
+        backTo="/console/sites"
+        backLabel={t("site_workbench.back_to_list", {
+          defaultValue: "返回站点列表",
+        })}
+        badge={
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={`${scheme}://${site.domain}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={site.domain}
+              className="text-muted-foreground hover:text-foreground transition-colors"
+            >
+              <ExternalLink className="h-4 w-4" />
+            </a>
+            <Badge variant="outline">{site.site_key}</Badge>
+            {dirty && (
+              <Badge variant="secondary">
+                {t("site_workbench.unsaved", {
+                  defaultValue: "有未保存更改",
+                })}
+              </Badge>
             )}
           </div>
-        </div>
+        }
+        actions={
+          <>
+            <div className="flex items-center gap-2 rounded-md border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-3 py-1.5 text-sm">
+              <Switch
+                checked={site.enabled}
+                onCheckedChange={(v) => void handleToggle(v)}
+              />
+              <span>
+                {site.enabled
+                  ? t("caddy_sites.running", { defaultValue: "运行中" })
+                  : t("caddy_sites.disabled", { defaultValue: "已停用" })}
+              </span>
+            </div>
+            <Button variant="outline" size="sm" onClick={handlePreview}>
+              <Code2 className="mr-1.5 h-4 w-4" />
+              {t("caddy_sites.preview_validate", {
+                defaultValue: "试渲染与预校验",
+              })}
+            </Button>
+            <Button size="sm" disabled={saving} onClick={handleSave}>
+              <Save className="mr-1.5 h-4 w-4" />
+              {saving
+                ? t("common.saving", { defaultValue: "保存中..." })
+                : t("site_workbench.save_apply", {
+                    defaultValue: "保存并重载 Caddy",
+                  })}
+            </Button>
+          </>
+        }
+      />
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm">
-            <Switch
-              checked={site.enabled}
-              onCheckedChange={(v) => void handleToggle(v)}
+      {errorText && <InlineAlert variant="destructive" message={errorText} />}
+      {feedback && <InlineAlert variant="success" message={feedback} />}
+
+      <SettingsShell
+        items={sectionItems}
+        value={activeSection}
+        onChange={(next) => setTab(next)}
+        wide
+        ariaLabel={site.domain}
+      >
+        {activeSection === "overview" && (
+          <SiteTabOverview draft={draft} onChange={patchDraft} />
+        )}
+
+        {activeSection === "routing" && (
+          <div className="space-y-4">
+            <ConsoleTabs<"routing" | "files">
+              tabs={[
+                {
+                  id: "routing",
+                  label: t("site_workbench.tab_routing", {
+                    defaultValue: "反代与路由规则",
+                  }),
+                  icon: Network,
+                },
+                {
+                  id: "files",
+                  label: t("site_workbench.tab_files", {
+                    defaultValue: "站点文件",
+                  }),
+                  icon: FolderOpen,
+                },
+              ]}
+              value={activeRoutingSubTab}
+              onChange={(next) => setTab(next)}
+              ariaLabel={t("site_workbench.section_routing_files", {
+                defaultValue: "路由与文件",
+              })}
             />
-            <span>
-              {site.enabled
-                ? t("caddy_sites.running", { defaultValue: "运行中" })
-                : t("caddy_sites.disabled", { defaultValue: "已停用" })}
-            </span>
+            {activeRoutingSubTab === "routing" ? (
+              <SiteTabRouting draft={draft} onChange={patchDraft} />
+            ) : (
+              <SiteTabFiles siteId={site.id} siteKey={site.site_key} />
+            )}
           </div>
-          <Button variant="outline" size="sm" onClick={handlePreview}>
-            <Code2 className="mr-1.5 h-4 w-4" />
-            {t("caddy_sites.preview_validate", {
-              defaultValue: "试渲染与预校验",
-            })}
-          </Button>
-          <Button size="sm" disabled={saving} onClick={handleSave}>
-            <Save className="mr-1.5 h-4 w-4" />
-            {saving
-              ? t("common.saving", { defaultValue: "保存中..." })
-              : t("site_workbench.save_apply", {
-                  defaultValue: "保存并重载 Caddy",
-                })}
-          </Button>
-        </div>
-      </div>
+        )}
 
-      {errorText && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-2.5 text-sm text-destructive">
-          {errorText}
-        </div>
-      )}
-      {feedback && (
-        <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-600">
-          {feedback}
-        </div>
-      )}
+        {activeSection === "ssl" && (
+          <div className="space-y-4">
+            <ConsoleTabs<"ssl" | "dns">
+              tabs={[
+                {
+                  id: "ssl",
+                  label: t("site_workbench.tab_ssl", {
+                    defaultValue: "SSL / HTTPS",
+                  }),
+                  icon: Lock,
+                },
+                {
+                  id: "dns",
+                  label: t("site_workbench.tab_dns", {
+                    defaultValue: "DNS 与代理",
+                  }),
+                  icon: Globe,
+                },
+              ]}
+              value={activeSslSubTab}
+              onChange={(next) => setTab(next)}
+              ariaLabel={t("site_workbench.section_ssl_dns", {
+                defaultValue: "SSL 与 DNS",
+              })}
+            />
+            {activeSslSubTab === "ssl" ? (
+              <SiteTabSSL
+                site={site}
+                draft={draft}
+                onChange={patchDraft}
+                onReloadSite={loadSite}
+              />
+            ) : (
+              <SiteTabDNS
+                site={site}
+                draft={draft}
+                onChange={patchDraft}
+                onSaveFirst={handleSave}
+                onReloadSite={loadSite}
+              />
+            )}
+          </div>
+        )}
 
-      <div className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
-        <aside className="flex flex-row gap-1 overflow-x-auto lg:flex-col">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`flex shrink-0 items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
-                  active
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </aside>
+        {activeSection === "security" && (
+          <div className="space-y-4">
+            <ConsoleTabs<"security" | "waf">
+              tabs={[
+                {
+                  id: "security",
+                  label: t("site_workbench.tab_security", {
+                    defaultValue: "访问安全与缓存",
+                  }),
+                  icon: Shield,
+                },
+                {
+                  id: "waf",
+                  label: t("site_workbench.tab_waf", {
+                    defaultValue: "WAF 与限流",
+                  }),
+                  icon: Shield,
+                },
+              ]}
+              value={activeSecuritySubTab}
+              onChange={(next) => setTab(next)}
+              ariaLabel={t("site_workbench.section_security_waf", {
+                defaultValue: "安全与 WAF",
+              })}
+            />
+            {activeSecuritySubTab === "security" ? (
+              <SiteTabSecurity
+                draft={draft}
+                domain={site.domain}
+                onChange={patchDraft}
+              />
+            ) : (
+              <SiteTabWAF
+                siteId={site.id}
+                draft={draft}
+                capabilities={capabilities}
+                onChange={patchDraft}
+              />
+            )}
+          </div>
+        )}
 
-        <section className="min-w-0">
-          {activeTab === "overview" && (
-            <SiteTabOverview draft={draft} onChange={patchDraft} />
-          )}
-          {activeTab === "routing" && (
-            <SiteTabRouting draft={draft} onChange={patchDraft} />
-          )}
-          {activeTab === "ssl" && (
-            <SiteTabSSL
-              site={site}
-              draft={draft}
-              onChange={patchDraft}
-              onReloadSite={loadSite}
-            />
-          )}
-          {activeTab === "dns" && (
-            <SiteTabDNS
-              site={site}
-              draft={draft}
-              onChange={patchDraft}
-              onSaveFirst={handleSave}
-              onReloadSite={loadSite}
-            />
-          )}
-          {activeTab === "files" && (
-            <SiteTabFiles siteId={site.id} siteKey={site.site_key} />
-          )}
-          {activeTab === "security" && (
-            <SiteTabSecurity
-              draft={draft}
-              domain={site.domain}
-              onChange={patchDraft}
-            />
-          )}
-          {activeTab === "waf" && (
-            <SiteTabWAF
-              siteId={site.id}
-              draft={draft}
-              capabilities={capabilities}
-              onChange={patchDraft}
-            />
-          )}
-          {activeTab === "logs" && (
-            <SiteTabLogs
-              siteId={site.id}
-              draft={draft}
-              onChange={patchDraft}
-              onPreview={handlePreview}
-            />
-          )}
-        </section>
-      </div>
+        {activeSection === "logs" && (
+          <SiteTabLogs
+            siteId={site.id}
+            draft={draft}
+            onChange={patchDraft}
+            onPreview={handlePreview}
+          />
+        )}
+      </SettingsShell>
 
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
         <DialogContent className="max-w-3xl">

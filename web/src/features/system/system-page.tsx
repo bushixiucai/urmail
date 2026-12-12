@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { KeyRound, Settings, Stethoscope } from "lucide-react";
+import { KeyRound, Plus, Settings, Stethoscope, X } from "lucide-react";
 import { useAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import {
+  InlineAlert,
   PageHeader,
   SettingsShell,
   type SettingsShellItem,
@@ -46,7 +47,7 @@ interface Announcement {
   ends_at?: string | null;
 }
 
-type SystemTab = "settings" | "dns-vault" | "diagnostics";
+type SystemTab = "settings" | "diagnostics";
 
 const CONSOLE_CARD_CLASS =
   "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)]";
@@ -70,12 +71,6 @@ export function SystemPage() {
       icon: Settings,
     },
     {
-      id: "dns-vault",
-      label: t("dns.vault.title", { defaultValue: "DNS 凭据库" }),
-      icon: KeyRound,
-      hidden: !canManageSystem,
-    },
-    {
       id: "diagnostics",
       label: t("system.tab_diagnostics", { defaultValue: "系统诊断" }),
       icon: Stethoscope,
@@ -94,6 +89,9 @@ export function SystemPage() {
   };
 
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [annError, setAnnError] = useState<unknown>(null);
+  const [annFormOpen, setAnnFormOpen] = useState(false);
+  const [annFormError, setAnnFormError] = useState<string | null>(null);
   const [annState, setAnnState] = useState("draft");
   const [annBusy, setAnnBusy] = useState(false);
 
@@ -102,13 +100,14 @@ export function SystemPage() {
     "";
 
   const loadAnnouncements = useCallback(async () => {
+    setAnnError(null);
     try {
       const res = await request<{ announcements: Announcement[] }>(
         "/api/v1/system/announcements",
       );
       setAnnouncements(res.announcements ?? []);
-    } catch {
-      // Ignore
+    } catch (err: unknown) {
+      setAnnError(err);
     }
   }, []);
 
@@ -147,19 +146,206 @@ export function SystemPage() {
           <div className="space-y-6">
             <SettingsEditor platform />
 
+            {canManageSystem && (
+              <Card className={CONSOLE_CARD_CLASS}>
+                <CardHeader className="flex flex-row items-center justify-between gap-4 space-y-0">
+                  <div className="space-y-1">
+                    <CardTitle className="text-[15px] font-semibold flex items-center gap-2">
+                      <KeyRound className="h-4 w-4 text-primary" />
+                      {t("dns.vault.title")}
+                    </CardTitle>
+                    <CardDescription>{t("dns.vault.desc")}</CardDescription>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setDnsVaultOpen(true)}
+                    className="shrink-0"
+                  >
+                    {t("dns.vault.title")}
+                  </Button>
+                </CardHeader>
+              </Card>
+            )}
+
             <Card className={CONSOLE_CARD_CLASS}>
-              <CardHeader>
-                <CardTitle className="text-base">
-                  {t("support.announcements")}
-                </CardTitle>
-                <CardDescription>
-                  {t("system.announcements_desc", {
-                    defaultValue: "向 Webmail 用户发布系统维护或重要通知公告",
-                  })}
-                </CardDescription>
+              <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
+                <div className="space-y-1">
+                  <CardTitle className="text-[15px] font-semibold">
+                    {t("support.announcements")}
+                  </CardTitle>
+                  <CardDescription>
+                    {t("system.announcements_desc", {
+                      defaultValue: "向 Webmail 用户发布系统维护或重要通知公告",
+                    })}
+                  </CardDescription>
+                </div>
+                {canManageSystem && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={annFormOpen ? "outline" : "default"}
+                    className="shrink-0"
+                    onClick={() => {
+                      setAnnFormOpen((prev) => !prev);
+                      setAnnFormError(null);
+                    }}
+                  >
+                    {annFormOpen ? (
+                      <>
+                        <X className="h-3.5 w-3.5 mr-1.5" />
+                        {t("action.cancel", { defaultValue: "取消" })}
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="h-3.5 w-3.5 mr-1.5" />
+                        {t("support.announcement.create")}
+                      </>
+                    )}
+                  </Button>
+                )}
               </CardHeader>
               <CardContent className="space-y-4">
-                {!announcements.length ? (
+                {annError !== null && (
+                  <InlineAlert
+                    variant="destructive"
+                    message={errorMessage(annError)}
+                    action={
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void loadAnnouncements()}
+                      >
+                        {t("action.retry", { defaultValue: "重试" })}
+                      </Button>
+                    }
+                  />
+                )}
+
+                {canManageSystem && annFormOpen && (
+                  <form
+                    className="grid gap-3 md:grid-cols-2 rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,transparent)] p-4"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const form = e.currentTarget;
+                      const formData = new FormData(form);
+                      const titleZh = String(
+                        formData.get("title_zh") ?? "",
+                      ).trim();
+                      const titleEn = String(
+                        formData.get("title_en") ?? "",
+                      ).trim();
+                      const bodyZh = String(
+                        formData.get("body_zh") ?? "",
+                      ).trim();
+                      const bodyEn = String(
+                        formData.get("body_en") ?? "",
+                      ).trim();
+
+                      const hasZh = Boolean(titleZh && bodyZh);
+                      const hasEn = Boolean(titleEn && bodyEn);
+                      if (!hasZh && !hasEn) {
+                        setAnnFormError(
+                          t("system.announcement_one_lang_required", {
+                            defaultValue:
+                              "请至少完整填写中文或英文中的一种语言（标题与正文）。",
+                          }),
+                        );
+                        return;
+                      }
+                      setAnnFormError(null);
+
+                      const resolvedTitleZh = titleZh || titleEn;
+                      const resolvedTitleEn = titleEn || titleZh;
+                      const resolvedBodyZh = bodyZh || bodyEn;
+                      const resolvedBodyEn = bodyEn || bodyZh;
+
+                      void runAnnouncementAction(async () => {
+                        await request("/api/v1/system/announcements", {
+                          method: "POST",
+                          body: {
+                            brand_id: null,
+                            title: {
+                              "zh-CN": resolvedTitleZh,
+                              en: resolvedTitleEn,
+                            },
+                            body: {
+                              "zh-CN": resolvedBodyZh,
+                              en: resolvedBodyEn,
+                            },
+                            state: annState,
+                            published_at:
+                              annState === "published"
+                                ? new Date().toISOString()
+                                : null,
+                          },
+                        });
+                        form.reset();
+                        setAnnFormOpen(false);
+                        toast.success(
+                          t("page.settings.saved", { defaultValue: "已保存" }),
+                        );
+                      });
+                    }}
+                  >
+                    {annFormError && (
+                      <div className="md:col-span-2">
+                        <InlineAlert variant="warning" message={annFormError} />
+                      </div>
+                    )}
+                    {["zh", "en"].map((lang) => (
+                      <div key={lang} className="grid gap-3">
+                        <label className="grid gap-1 text-sm">
+                          {t(`support.announcement.title_${lang}`)}
+                          <Input name={`title_${lang}`} maxLength={200} />
+                        </label>
+                        <label className="grid gap-1 text-sm">
+                          {t(`support.announcement.body_${lang}`)}
+                          <textarea
+                            className={textAreaClass}
+                            name={`body_${lang}`}
+                            maxLength={60000}
+                          />
+                        </label>
+                      </div>
+                    ))}
+                    <div className="grid gap-1 text-sm">
+                      <span>{t("support.announcement.state")}</span>
+                      <Select value={annState} onValueChange={setAnnState}>
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="draft">
+                            {t("support.announcement.draft")}
+                          </SelectItem>
+                          <SelectItem value="published">
+                            {t("support.announcement.published")}
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="md:col-span-2 flex items-center gap-2">
+                      <Button type="submit" disabled={annBusy}>
+                        {t("support.announcement.create")}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={annBusy}
+                        onClick={() => {
+                          setAnnFormOpen(false);
+                          setAnnFormError(null);
+                        }}
+                      >
+                        {t("action.cancel", { defaultValue: "取消" })}
+                      </Button>
+                    </div>
+                  </form>
+                )}
+
+                {!announcements.length && annError === null ? (
                   <p className="text-sm text-muted-foreground">
                     {t("support.no_announcements")}
                   </p>
@@ -232,106 +418,9 @@ export function SystemPage() {
                     ))}
                   </div>
                 )}
-
-                {canManageSystem && (
-                  <form
-                    className="grid gap-3 md:grid-cols-2 border-t border-[var(--console-border,var(--border))] pt-4"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const form = e.currentTarget;
-                      const data = Object.fromEntries(new FormData(form));
-                      void runAnnouncementAction(async () => {
-                        await request("/api/v1/system/announcements", {
-                          method: "POST",
-                          body: {
-                            brand_id: null,
-                            title: {
-                              "zh-CN": data.title_zh,
-                              en: data.title_en,
-                            },
-                            body: { "zh-CN": data.body_zh, en: data.body_en },
-                            state: annState,
-                            published_at:
-                              annState === "published"
-                                ? new Date().toISOString()
-                                : null,
-                          },
-                        });
-                        form.reset();
-                        toast.success(
-                          t("page.settings.saved", { defaultValue: "已保存" }),
-                        );
-                      });
-                    }}
-                  >
-                    {["zh", "en"].map((lang) => (
-                      <div key={lang} className="grid gap-3">
-                        <label className="grid gap-1 text-sm">
-                          {t(`support.announcement.title_${lang}`)}
-                          <Input
-                            required
-                            name={`title_${lang}`}
-                            maxLength={200}
-                          />
-                        </label>
-                        <label className="grid gap-1 text-sm">
-                          {t(`support.announcement.body_${lang}`)}
-                          <textarea
-                            className={textAreaClass}
-                            required
-                            name={`body_${lang}`}
-                            maxLength={60000}
-                          />
-                        </label>
-                      </div>
-                    ))}
-                    <div className="grid gap-1 text-sm">
-                      <span>{t("support.announcement.state")}</span>
-                      <Select value={annState} onValueChange={setAnnState}>
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="draft">
-                            {t("support.announcement.draft")}
-                          </SelectItem>
-                          <SelectItem value="published">
-                            {t("support.announcement.published")}
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="md:col-span-2">
-                      <Button type="submit" disabled={annBusy}>
-                        {t("support.announcement.create")}
-                      </Button>
-                    </div>
-                  </form>
-                )}
               </CardContent>
             </Card>
           </div>
-        )}
-
-        {activeTab === "dns-vault" && canManageSystem && (
-          <Card className={CONSOLE_CARD_CLASS}>
-            <CardHeader className="flex flex-row items-center justify-between gap-4 space-y-0">
-              <div className="space-y-1">
-                <CardTitle className="text-base flex items-center gap-2">
-                  <KeyRound className="h-4 w-4 text-primary" />
-                  {t("dns.vault.title")}
-                </CardTitle>
-                <CardDescription>{t("dns.vault.desc")}</CardDescription>
-              </div>
-              <Button
-                variant="outline"
-                onClick={() => setDnsVaultOpen(true)}
-                className="shrink-0"
-              >
-                {t("dns.vault.title")}
-              </Button>
-            </CardHeader>
-          </Card>
         )}
 
         {activeTab === "diagnostics" && (

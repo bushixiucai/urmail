@@ -171,6 +171,24 @@ describe("OrganizationPage", () => {
       expect(screen.getByText("Alice")).toBeTruthy();
       expect(screen.getByText("alice@acme.test · VP Eng")).toBeTruthy();
     });
+    expect(screen.queryByText(/排序:/)).toBeNull();
+
+    // Removing a member requires confirmation before firing DELETE
+    fireEvent.click(screen.getByRole("button", { name: "移除成员" }));
+    expect(
+      mocks.request.mock.calls.some(
+        ([url, opts]) =>
+          url === "/api/v1/org/departments/1/members/101" &&
+          opts?.method === "DELETE",
+      ),
+    ).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "移除" }));
+    await waitFor(() => {
+      expect(mocks.request).toHaveBeenCalledWith(
+        "/api/v1/org/departments/1/members/101",
+        expect.objectContaining({ method: "DELETE" }),
+      );
+    });
 
     fireEvent.click(screen.getByRole("button", { name: "新建部门" }));
     const nameInput = screen.getByPlaceholderText("例如：研发部");

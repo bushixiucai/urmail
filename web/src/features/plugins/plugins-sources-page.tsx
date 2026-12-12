@@ -1,24 +1,23 @@
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import {
+  FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { type ColumnDef } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
 import { Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
-import { InlineAlert, PageHeader } from "@/components/console";
+import { DataTable, InlineAlert, PageHeader } from "@/components/console";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { formatH23DateTime } from "@/lib/format-h23";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
 import {
@@ -213,8 +212,201 @@ export function PluginsSourcesPage() {
     }
   };
 
+  const tRef = useRef(t);
+  tRef.current = t;
+  const handleSyncRef = useRef(handleSync);
+  handleSyncRef.current = handleSync;
+  const handleDeleteSourceRef = useRef(handleDeleteSource);
+  handleDeleteSourceRef.current = handleDeleteSource;
+
+  const sourceColumns = useMemo<ColumnDef<CatalogSourceRecord, unknown>[]>(
+    () => [
+      {
+        id: "name",
+        header: () =>
+          tRef.current("page.plugins.source_name", { defaultValue: "Name" }),
+        cell: ({ row }) => {
+          const src = row.original;
+          return (
+            <div className="font-medium text-xs">
+              {src.name}
+              {src.last_error && (
+                <p className="text-[11px] text-destructive mt-0.5">
+                  {src.last_error}
+                </p>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: "index_url",
+        header: () =>
+          tRef.current("page.plugins.source_url", {
+            defaultValue: "Index URL",
+          }),
+        cell: ({ row }) => (
+          <div className="font-mono text-xs text-muted-foreground max-w-[260px] truncate">
+            {row.original.index_url}
+          </div>
+        ),
+      },
+      {
+        id: "publisher",
+        header: () =>
+          tRef.current("page.plugins.publisher", { defaultValue: "Publisher" }),
+        cell: ({ row }) => (
+          <span className="text-xs">{row.original.publisher}</span>
+        ),
+      },
+      {
+        id: "last_synced",
+        header: () =>
+          tRef.current("page.plugins.last_synced", {
+            defaultValue: "Last Synced",
+          }),
+        cell: ({ row }) => (
+          <span className="text-xs text-muted-foreground">
+            {row.original.last_synced_at
+              ? formatH23DateTime(row.original.last_synced_at)
+              : "-"}
+          </span>
+        ),
+      },
+      {
+        id: "actions",
+        header: () => (
+          <div className="text-right">
+            {tRef.current("page.open_platform.plugins.actions")}
+          </div>
+        ),
+        cell: ({ row }) => {
+          const src = row.original;
+          const sid = String(src.id);
+          return (
+            <div className="flex items-center justify-end gap-1.5">
+              {canWritePlugins && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={syncingSourceId === sid}
+                    onClick={() => void handleSyncRef.current(src)}
+                  >
+                    <RefreshCw
+                      className={cn(
+                        "h-3.5 w-3.5 mr-1",
+                        syncingSourceId === sid && "animate-spin",
+                      )}
+                    />
+                    {tRef.current("page.plugins.sync", {
+                      defaultValue: "Sync",
+                    })}
+                  </Button>
+                  <SuperAdminHint allowed={isSuperAdmin}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={!isSuperAdmin}
+                      aria-label={tRef.current(
+                        "page.open_platform.plugins.catalog_delete_source",
+                      )}
+                      onClick={() => void handleDeleteSourceRef.current(src)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                    </Button>
+                  </SuperAdminHint>
+                </>
+              )}
+            </div>
+          );
+        },
+      },
+    ],
+    [canWritePlugins, isSuperAdmin, syncingSourceId],
+  );
+
+  const publisherColumns = useMemo<
+    ColumnDef<TrustedPublisherRecord, unknown>[]
+  >(
+    () => [
+      {
+        id: "publisher",
+        header: () =>
+          t("page.plugins.publisher", { defaultValue: "Publisher" }),
+        cell: ({ row }) => {
+          const pub = row.original;
+          return (
+            <div className="text-xs font-medium flex items-center">
+              <span>{pub.publisher}</span>
+              {pub.builtin && (
+                <Badge variant="secondary" className="ml-2 text-[10px]">
+                  {t("page.plugins.builtin", { defaultValue: "Built-in" })}
+                </Badge>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: "public_key",
+        header: () =>
+          t("page.plugins.public_key", { defaultValue: "Public Key" }),
+        cell: ({ row }) => (
+          <div className="font-mono text-xs text-muted-foreground max-w-[260px] truncate">
+            {row.original.public_key_b64}
+          </div>
+        ),
+      },
+      {
+        id: "status",
+        header: () => t("page.plugins.col_status", { defaultValue: "Status" }),
+        cell: ({ row }) =>
+          row.original.revoked_at ? (
+            <Badge variant="destructive">
+              {t("page.plugins.revoked", { defaultValue: "Revoked" })}
+            </Badge>
+          ) : (
+            <Badge variant="success">
+              {t("page.plugins.trusted", { defaultValue: "Trusted" })}
+            </Badge>
+          ),
+      },
+      {
+        id: "actions",
+        header: () => (
+          <div className="text-right">
+            {t("page.open_platform.plugins.actions")}
+          </div>
+        ),
+        cell: ({ row }) => {
+          const pub = row.original;
+          return (
+            <div className="flex justify-end">
+              {!pub.revoked_at && !pub.builtin && canWritePlugins && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    setStepUpAction({
+                      kind: "revoke_trusted_publisher",
+                      publisher: pub.publisher,
+                    })
+                  }
+                >
+                  {t("page.plugins.revoke", { defaultValue: "Revoke" })}
+                </Button>
+              )}
+            </div>
+          );
+        },
+      },
+    ],
+    [t, canWritePlugins],
+  );
+
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
         title={t("page.plugins.sources_title", {
           defaultValue: "Catalog Sources & Trusted Publishers",
@@ -244,7 +436,7 @@ export function PluginsSourcesPage() {
       {/* Catalog Sources */}
       <section className="space-y-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold">
+          <h2 className="text-[15px] font-semibold">
             {t("page.plugins.catalog_sources_heading", {
               defaultValue: "Catalog Sources",
             })}
@@ -261,125 +453,23 @@ export function PluginsSourcesPage() {
           </Button>
         </div>
 
-        <div className="rounded-lg border border-border bg-card overflow-hidden">
-          {loading && sources.length === 0 ? (
-            <div className="p-4 space-y-2">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>
-                    {t("page.plugins.source_name", { defaultValue: "Name" })}
-                  </TableHead>
-                  <TableHead>
-                    {t("page.plugins.source_url", {
-                      defaultValue: "Index URL",
-                    })}
-                  </TableHead>
-                  <TableHead>
-                    {t("page.plugins.publisher", { defaultValue: "Publisher" })}
-                  </TableHead>
-                  <TableHead>
-                    {t("page.plugins.last_synced", {
-                      defaultValue: "Last Synced",
-                    })}
-                  </TableHead>
-                  <TableHead className="text-right">
-                    {t("page.open_platform.plugins.actions")}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {sources.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={5}
-                      className="text-center text-xs text-muted-foreground py-6"
-                    >
-                      {t("page.plugins.no_sources", {
-                        defaultValue: "No catalog sources configured.",
-                      })}
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  sources.map((src) => {
-                    const sid = String(src.id);
-                    return (
-                      <TableRow key={sid}>
-                        <TableCell className="font-medium text-xs">
-                          {src.name}
-                          {src.last_error && (
-                            <p className="text-[11px] text-destructive mt-0.5">
-                              {src.last_error}
-                            </p>
-                          )}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground max-w-[260px] truncate">
-                          {src.index_url}
-                        </TableCell>
-                        <TableCell className="text-xs">
-                          {src.publisher}
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {src.last_synced_at
-                            ? formatH23DateTime(src.last_synced_at)
-                            : "-"}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            {canWritePlugins && (
-                              <>
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={syncingSourceId === sid}
-                                  onClick={() => void handleSync(src)}
-                                >
-                                  <RefreshCw
-                                    className={cn(
-                                      "h-3.5 w-3.5 mr-1",
-                                      syncingSourceId === sid && "animate-spin",
-                                    )}
-                                  />
-                                  {t("page.plugins.sync", {
-                                    defaultValue: "Sync",
-                                  })}
-                                </Button>
-                                <SuperAdminHint allowed={isSuperAdmin}>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    disabled={!isSuperAdmin}
-                                    aria-label={t(
-                                      "page.open_platform.plugins.catalog_delete_source",
-                                    )}
-                                    onClick={() => void handleDeleteSource(src)}
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5 text-destructive" />
-                                  </Button>
-                                </SuperAdminHint>
-                              </>
-                            )}
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })
-                )}
-              </TableBody>
-            </Table>
-          )}
-        </div>
+        <DataTable
+          columns={sourceColumns}
+          data={sources}
+          getRowId={(s) => String(s.id)}
+          loading={loading && sources.length === 0}
+          skeletonRows={3}
+          emptyTitle={t("page.plugins.no_sources", {
+            defaultValue: "No catalog sources configured.",
+          })}
+        />
 
         {canWritePlugins && (
           <form
             onSubmit={handleAddSource}
-            className="rounded-lg border border-border bg-card p-4 space-y-3"
+            className="rounded-lg border border-border bg-card p-4 space-y-4"
           >
-            <h3 className="text-xs font-semibold">
+            <h3 className="text-[15px] font-semibold">
               {t("page.plugins.add_source_title", {
                 defaultValue: "Add Catalog Source",
               })}
@@ -435,103 +525,31 @@ export function PluginsSourcesPage() {
       <section className="space-y-4">
         <div className="flex items-center gap-2">
           <ShieldCheck className="h-4 w-4 text-primary" />
-          <h2 className="text-base font-semibold">
+          <h2 className="text-[15px] font-semibold">
             {t("page.plugins.trusted_publishers_heading", {
               defaultValue: "Trusted Publishers",
             })}
           </h2>
         </div>
 
-        <div className="rounded-lg border border-border bg-card overflow-hidden">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>
-                  {t("page.plugins.publisher", { defaultValue: "Publisher" })}
-                </TableHead>
-                <TableHead>
-                  {t("page.plugins.public_key", { defaultValue: "Public Key" })}
-                </TableHead>
-                <TableHead>
-                  {t("page.plugins.col_status", { defaultValue: "Status" })}
-                </TableHead>
-                <TableHead className="text-right">
-                  {t("page.open_platform.plugins.actions")}
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {publishers.length === 0 ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={4}
-                    className="text-center text-xs text-muted-foreground py-6"
-                  >
-                    {t("page.plugins.no_publishers", {
-                      defaultValue: "No trusted publishers configured.",
-                    })}
-                  </TableCell>
-                </TableRow>
-              ) : (
-                publishers.map((pub) => (
-                  <TableRow key={`${pub.publisher}-${pub.public_key_b64}`}>
-                    <TableCell className="text-xs font-medium">
-                      {pub.publisher}
-                      {pub.builtin && (
-                        <Badge variant="secondary" className="ml-2 text-[10px]">
-                          {t("page.plugins.builtin", {
-                            defaultValue: "Built-in",
-                          })}
-                        </Badge>
-                      )}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs text-muted-foreground max-w-[260px] truncate">
-                      {pub.public_key_b64}
-                    </TableCell>
-                    <TableCell>
-                      {pub.revoked_at ? (
-                        <Badge variant="destructive">
-                          {t("page.plugins.revoked", {
-                            defaultValue: "Revoked",
-                          })}
-                        </Badge>
-                      ) : (
-                        <Badge variant="success">
-                          {t("page.plugins.trusted", {
-                            defaultValue: "Trusted",
-                          })}
-                        </Badge>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {!pub.revoked_at && !pub.builtin && canWritePlugins && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() =>
-                            setStepUpAction({
-                              kind: "revoke_trusted_publisher",
-                              publisher: pub.publisher,
-                            })
-                          }
-                        >
-                          {t("page.plugins.revoke", { defaultValue: "Revoke" })}
-                        </Button>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </div>
+        <DataTable
+          columns={publisherColumns}
+          data={publishers}
+          getRowId={(p) => `${p.publisher}-${p.public_key_b64}`}
+          loading={loading && publishers.length === 0}
+          skeletonRows={3}
+          emptyIcon={<ShieldCheck className="h-5 w-5" />}
+          emptyTitle={t("page.plugins.no_publishers", {
+            defaultValue: "No trusted publishers configured.",
+          })}
+        />
 
         {canWritePlugins && (
           <form
             onSubmit={handleAddPublisher}
-            className="rounded-lg border border-border bg-card p-4 space-y-3"
+            className="rounded-lg border border-border bg-card p-4 space-y-4"
           >
-            <h3 className="text-xs font-semibold">
+            <h3 className="text-[15px] font-semibold">
               {t("page.plugins.add_publisher_title", {
                 defaultValue: "Add Trusted Publisher",
               })}

@@ -255,18 +255,20 @@ describe("ConsoleLayout", () => {
     const { unmount } = renderConsole("/console/plugins/governance");
     const appsLink = screen.getByRole("link", { name: "应用中心" });
     expect(appsLink.getAttribute("href")).toBe("/console/plugins");
-    expect(appsLink.className).toContain("bg-accent");
+    expect(appsLink.className).toContain("bg-[var(--console-nav-active)]");
     unmount();
 
     const { unmount: unmountCerts } = renderConsole("/console/certificates");
     const sitesLink = screen.getByRole("link", { name: "站点与证书" });
     expect(sitesLink.getAttribute("href")).toBe("/console/sites");
-    expect(sitesLink.className).toContain("bg-accent");
+    expect(sitesLink.className).toContain("bg-[var(--console-nav-active)]");
     unmountCerts();
 
     renderConsole("/console/audit");
     const notifyAuditLink = screen.getByRole("link", { name: "通知与审计" });
-    expect(notifyAuditLink.className).toContain("bg-accent");
+    expect(notifyAuditLink.className).toContain(
+      "bg-[var(--console-nav-active)]",
+    );
   });
 
   it("routes audit-only administrators to /console/audit on 通知与审计", () => {
@@ -281,7 +283,9 @@ describe("ConsoleLayout", () => {
     renderConsole("/console/audit");
     const notifyAuditLink = screen.getByRole("link", { name: "通知与审计" });
     expect(notifyAuditLink.getAttribute("href")).toBe("/console/audit");
-    expect(notifyAuditLink.className).toContain("bg-accent");
+    expect(notifyAuditLink.className).toContain(
+      "bg-[var(--console-nav-active)]",
+    );
   });
 
   it("populates domain selector from domains field and aggregates plugin attention badge onto flat 应用中心 item", async () => {
@@ -470,15 +474,54 @@ describe("ConsoleLayout", () => {
     expect(breadcrumb.textContent).not.toContain("详情");
   });
 
-  it("uses max-w-[1320px] container on standard routes and wide container on /console/sites/:id", () => {
+  it("uses max-w-[1320px] container on standard routes (including /console/appearance) and wide container on /console/sites/:id", () => {
     const { unmount } = renderConsole("/console/domains");
     const stdContainer = document.querySelector("main > div");
     expect(stdContainer?.className).toContain("max-w-[1320px]");
     unmount();
 
+    const { unmount: unmountAppearance } = renderConsole("/console/appearance");
+    const appearanceContainer = document.querySelector("main > div");
+    expect(appearanceContainer?.className).toContain("max-w-[1320px]");
+    unmountAppearance();
+
     renderConsole("/console/sites/42");
     const wideContainer = document.querySelector("main > div");
     expect(wideContainer?.className).not.toContain("max-w-[1320px]");
+  });
+
+  it("renders vellum brand header, CJK-friendly group headers, and governance/declarative command routes without topbar theme/locale switcher", async () => {
+    authState.admin = {
+      role_preset: "super_admin",
+      is_super_admin: true,
+      permissions: [],
+      domain_scope: "all",
+      allowed_domain_ids: [],
+    };
+
+    renderConsole("/console");
+
+    expect(screen.getByTestId("sidebar-brand-mark")).toBeTruthy();
+
+    const groupHeader = screen.getByText("邮件与组织");
+    expect(groupHeader.className).toContain("text-xs");
+    expect(groupHeader.className).toContain("tracking-normal");
+    expect(groupHeader.className).not.toContain("uppercase");
+
+    // Open CommandPalette and verify governance & declarative routes are searchable
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    const input =
+      await screen.findByPlaceholderText("输入页面名称、域名或邮箱地址...");
+
+    fireEvent.change(input, { target: { value: "governance" } });
+    expect(
+      await screen.findByRole("option", { name: /能力与升级预检/ }),
+    ).toBeTruthy();
+
+    fireEvent.change(input, { target: { value: "declarative" } });
+    expect(
+      await screen.findByRole("option", { name: /自建应用/ }),
+    ).toBeTruthy();
   });
 
   it("supports full-bleed workbench mode by hiding sidebar and header", () => {

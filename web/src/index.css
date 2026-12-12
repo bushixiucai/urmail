@@ -66,25 +66,61 @@
 }
 
 .console-shell {
-  --console-canvas: hsl(210 40% 98%);
-  --console-surface: hsl(0 0% 100%);
-  --console-surface-subtle: hsl(210 40% 99%);
-  --console-sidebar: hsl(210 33% 98.5%);
-  --console-border: rgba(15, 23, 42, 0.08);
-  --console-sidebar-border: rgba(15, 23, 42, 0.07);
-  --console-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --console-shadow-drawer: -8px 0 28px rgba(15, 23, 42, 0.08);
+  /* Ink on Vellum (light): aligned with webmail-next/theme-default.css.
+     Brand --primary / --primary-foreground / --ring remain inherited from :root
+     so ThemeInjector overrides continue to work untouched. */
+  --console-canvas: #f9f7f3;
+  --console-surface: #ffffff;
+  --console-surface-subtle: #f5f2ec;
+  --console-sidebar: #f4f1ea;
+  --console-nav-active: #eae5db;
+  --console-border: rgba(28, 25, 23, 0.08);
+  --console-sidebar-border: rgba(28, 25, 23, 0.08);
+  --console-shadow-card:
+    0 1px 2px rgba(28, 25, 23, 0.03), 0 4px 12px -6px rgba(28, 25, 23, 0.05);
+  --console-shadow-drawer: -8px 0 28px rgba(28, 25, 23, 0.1);
+
+  --background: #f9f7f3;
+  --foreground: #1c1917;
+  --card: #ffffff;
+  --card-foreground: #1c1917;
+  --popover: #ffffff;
+  --popover-foreground: #1c1917;
+  --muted: #f2efe9;
+  --muted-foreground: #57534e;
+  --accent: rgba(28, 25, 23, 0.04);
+  --accent-foreground: #1c1917;
+  --secondary: #f2efe9;
+  --secondary-foreground: #1c1917;
+  --border: rgba(28, 25, 23, 0.08);
+  --input: rgba(28, 25, 23, 0.12);
 }
 
 .dark .console-shell {
-  --console-canvas: oklch(0.135 0.006 260);
-  --console-surface: oklch(0.175 0.007 260);
-  --console-surface-subtle: oklch(0.16 0.006 260);
-  --console-sidebar: oklch(0.15 0.006 260);
-  --console-border: oklch(1 0 0 / 9%);
-  --console-sidebar-border: oklch(1 0 0 / 7%);
-  --console-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --console-canvas: #161513;
+  --console-surface: #1d1b18;
+  --console-surface-subtle: #25221e;
+  --console-sidebar: #12110f;
+  --console-nav-active: #2a2722;
+  --console-border: rgba(237, 234, 228, 0.08);
+  --console-sidebar-border: rgba(237, 234, 228, 0.08);
+  --console-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
   --console-shadow-drawer: -8px 0 32px rgba(0, 0, 0, 0.5);
+
+  --background: #161513;
+  --foreground: #edeae4;
+  --card: #1d1b18;
+  --card-foreground: #edeae4;
+  --popover: #1d1b18;
+  --popover-foreground: #edeae4;
+  --muted: #25221e;
+  --muted-foreground: #b8b2a7;
+  --accent: rgba(237, 234, 228, 0.05);
+  --accent-foreground: #edeae4;
+  --secondary: #25221e;
+  --secondary-foreground: #edeae4;
+  --border: rgba(237, 234, 228, 0.08);
+  --input: rgba(237, 234, 228, 0.14);
 }
 
 @theme inline {

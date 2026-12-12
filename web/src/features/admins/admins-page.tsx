@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import {
   KeyRound,
   LogOut,
+  MoreHorizontal,
   Plus,
   RefreshCw,
   Shield,
@@ -30,6 +31,13 @@ import {
 } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Select,
   SelectContent,
@@ -204,6 +212,7 @@ export function AdminsPage() {
   const presets = data?.presets ?? [];
   const domains = data?.domains ?? [];
   const total = data?.total ?? admins.length;
+  const isPartialPage = total > admins.length;
 
   const permissionGroups = useMemo(() => {
     const permissionInfos = data?.permissions ?? [];
@@ -395,7 +404,7 @@ export function AdminsPage() {
         const a = row.original;
         const isSelf = user?.id === a.id;
         return (
-          <div className="flex flex-wrap items-center justify-end gap-1">
+          <div className="flex items-center justify-end gap-1.5">
             <Button
               size="sm"
               variant="outline"
@@ -406,43 +415,46 @@ export function AdminsPage() {
             >
               {t("action.edit")}
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              title={t("admins.reset_password", { defaultValue: "重置密码" })}
-              onClick={() => setPasswordTarget(a)}
-            >
-              <KeyRound className="h-3.5 w-3.5" />
-            </Button>
-            {a.mfa_enabled && (
-              <Button
-                size="sm"
-                variant="ghost"
-                title={t("admins.reset_mfa", { defaultValue: "重置 MFA" })}
-                onClick={() => setResetMfaTarget(a)}
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="ghost"
-              title={t("admins.revoke_sessions", { defaultValue: "吊销会话" })}
-              onClick={() => setRevokeTarget(a)}
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </Button>
-            {!isSelf && (
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label={t("action.delete")}
-                className="text-destructive hover:bg-destructive/10"
-                onClick={() => setDeleteTarget(a)}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </Button>
-            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-8 w-8 p-0"
+                  aria-label={t("common.actions", { defaultValue: "操作" })}
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => setPasswordTarget(a)}>
+                  <KeyRound className="h-3.5 w-3.5" />
+                  {t("admins.reset_password", { defaultValue: "重置密码" })}
+                </DropdownMenuItem>
+                {a.mfa_enabled && (
+                  <DropdownMenuItem onSelect={() => setResetMfaTarget(a)}>
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    {t("admins.reset_mfa", { defaultValue: "重置 MFA" })}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onSelect={() => setRevokeTarget(a)}>
+                  <LogOut className="h-3.5 w-3.5" />
+                  {t("admins.revoke_sessions", { defaultValue: "吊销会话" })}
+                </DropdownMenuItem>
+                {!isSelf && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      className="text-destructive focus:text-destructive"
+                      onSelect={() => setDeleteTarget(a)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {t("action.delete")}
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         );
       },
@@ -483,18 +495,44 @@ export function AdminsPage() {
 
       {activeTab === "admins" && canAdmins && (
         <>
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard
-              title={t("admins.stat_active", { defaultValue: "活跃管理员" })}
-              value={isLoading ? "—" : activeCount}
+              title={t("admins.stat_total", { defaultValue: "管理员总数" })}
+              value={isLoading ? "—" : total}
               icon={Users}
             />
             <StatCard
+              title={t("admins.stat_active", { defaultValue: "活跃管理员" })}
+              value={
+                isLoading
+                  ? "—"
+                  : isPartialPage
+                    ? `${activeCount} / ${admins.length}`
+                    : activeCount
+              }
+              icon={Users}
+              hint={
+                isPartialPage
+                  ? t("admins.stat_current_page", {
+                      defaultValue: "当前页统计",
+                    })
+                  : undefined
+              }
+            />
+            <StatCard
               title={t("admins.stat_super", { defaultValue: "超级管理员" })}
-              value={isLoading ? "—" : superAdminCount}
+              value={
+                isLoading
+                  ? "—"
+                  : isPartialPage
+                    ? `${superAdminCount} / ${admins.length}`
+                    : superAdminCount
+              }
               icon={ShieldCheck}
               hint={
-                superAdminCount <= 1 ? (
+                isPartialPage ? (
+                  t("admins.stat_current_page", { defaultValue: "当前页统计" })
+                ) : superAdminCount <= 1 ? (
                   <span className="inline-flex items-center gap-1">
                     <ShieldAlert className="h-3 w-3" />
                     {t("admins.min_one_super", {
@@ -506,8 +544,21 @@ export function AdminsPage() {
             />
             <StatCard
               title={t("admins.stat_mfa", { defaultValue: "已启用 MFA" })}
-              value={isLoading ? "—" : mfaCount}
+              value={
+                isLoading
+                  ? "—"
+                  : isPartialPage
+                    ? `${mfaCount} / ${admins.length}`
+                    : mfaCount
+              }
               icon={UserCheck}
+              hint={
+                isPartialPage
+                  ? t("admins.stat_current_page", {
+                      defaultValue: "当前页统计",
+                    })
+                  : undefined
+              }
             />
           </div>
 

@@ -82,7 +82,10 @@ export function StatCard({
 
   if (to) {
     return (
-      <Link to={to} className="block focus-visible:outline-none">
+      <Link
+        to={to}
+        className="block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      >
         {inner}
       </Link>
     );

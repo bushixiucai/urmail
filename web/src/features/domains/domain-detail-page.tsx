@@ -378,16 +378,9 @@ export function DomainDetailPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <Button asChild variant="ghost" size="sm">
-          <Link to="/console/domains">
-            <ArrowLeft className="h-4 w-4 mr-1.5" />
-            {t("action.back", { defaultValue: "返回" })}
-          </Link>
-        </Button>
-      </div>
-
       <PageHeader
+        backTo="/console/domains"
+        backLabel={t("page.domains.title")}
         title={domain.fqdn}
         description={`${t(`page.dns.provision.${domain.provisioning_state ?? "unknown"}`)} · ${formatH23DateTime(domain.created_at)}`}
         badge={
@@ -452,13 +445,13 @@ export function DomainDetailPage() {
       />
 
       {effectiveTab === "dns" && (
-        <div className="space-y-4">
+        <div className="space-y-6">
           {isPendingDNS && (
             <Card>
               <CardHeader className="pb-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <CardTitle className="text-base">
+                    <CardTitle className="text-[15px] font-semibold">
                       {t("page.domains.verification_txt")}
                     </CardTitle>
                     <CardDescription>
@@ -592,7 +585,7 @@ export function DomainDetailPage() {
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Cloud className="h-4 w-4 text-primary shrink-0" />
                     <div className="min-w-0">
-                      <CardTitle className="text-sm font-medium">
+                      <CardTitle className="text-[15px] font-semibold">
                         {t("domain.dns.provider_summary_title", {
                           defaultValue: "DNS 自动化与凭据管理",
                         })}

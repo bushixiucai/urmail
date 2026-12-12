@@ -209,6 +209,11 @@ async function pasteAndDryRun(text = '{"id":"local.new"}') {
   fireEvent.click(screen.getByTestId("declarative-dry-run"));
 }
 
+async function openRowMenu(appId: string) {
+  const trigger = await screen.findByTestId(`declarative-actions-${appId}`);
+  fireEvent.keyDown(trigger, { key: "Enter" });
+}
+
 describe("DeclarativeAppsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -219,7 +224,7 @@ describe("DeclarativeAppsPage", () => {
 
   it("lists apps with the unsigned badge, version, digest and status", async () => {
     renderPage();
-    const row = await screen.findByTestId("declarative-app-local.crm");
+    const row = (await screen.findByText("Mini CRM")).closest("tr")!;
     expect(within(row).getByText("Mini CRM")).toBeTruthy();
     expect(within(row).getByText("v1.0.0")).toBeTruthy();
     expect(within(row).getByText(/sha256:aaaa/)).toBeTruthy();
@@ -229,7 +234,7 @@ describe("DeclarativeAppsPage", () => {
     expect(
       within(row).getByText("declarative_app.status.enabled"),
     ).toBeTruthy();
-    const pending = screen.getByTestId("declarative-app-local.todo");
+    const pending = screen.getByText("Todo").closest("tr")!;
     expect(
       within(pending).getByText("declarative_app.status.pending"),
     ).toBeTruthy();
@@ -466,6 +471,7 @@ describe("DeclarativeAppsPage", () => {
       .mockRejectedValueOnce(stepUpRequired())
       .mockResolvedValue(undefined);
     renderPage();
+    await openRowMenu("local.crm");
     fireEvent.click(
       await screen.findByTestId("declarative-versions-local.crm"),
     );
@@ -489,6 +495,7 @@ describe("DeclarativeAppsPage", () => {
   it("uninstalls after confirmation and says that data is kept", async () => {
     m.uninstallDeclarativeApp.mockResolvedValue(undefined);
     renderPage();
+    await openRowMenu("local.crm");
     fireEvent.click(
       await screen.findByTestId("declarative-uninstall-local.crm"),
     );
@@ -521,12 +528,8 @@ describe("DeclarativeAppsPage", () => {
       .spyOn(HTMLAnchorElement.prototype, "click")
       .mockImplementation(() => {});
     renderPage();
-    await screen.findByTestId("declarative-app-local.crm");
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /declarative_app\.export\.action.*Mini CRM/,
-      }),
-    );
+    await openRowMenu("local.crm");
+    fireEvent.click(await screen.findByTestId("declarative-export-local.crm"));
     await waitFor(() => expect(click).toHaveBeenCalled());
     expect(m.exportDeclarativeApp).toHaveBeenCalledWith("local.crm");
     expect(create).toHaveBeenCalled();
@@ -535,12 +538,8 @@ describe("DeclarativeAppsPage", () => {
 
   it("previews the app's DSL view with generated sample data", async () => {
     renderPage();
-    await screen.findByTestId("declarative-app-local.crm");
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /declarative_app\.preview\.action.*Mini CRM/,
-      }),
-    );
+    await openRowMenu("local.crm");
+    fireEvent.click(await screen.findByTestId("declarative-preview-local.crm"));
     const dialog = await screen.findByTestId("declarative-preview");
     // Sample rows come from the collection schema: title → "title 1".
     expect(await within(dialog).findByText("title 1")).toBeTruthy();
@@ -554,7 +553,7 @@ describe("DeclarativeAppsPage", () => {
 
     it("is read-only: every mutating control is disabled and a hint is shown", async () => {
       renderPage();
-      await screen.findByTestId("declarative-app-local.crm");
+      await screen.findByText("Mini CRM");
       expect(
         screen.getAllByText("declarative_app.read_only").length,
       ).toBeGreaterThan(0);
@@ -572,13 +571,12 @@ describe("DeclarativeAppsPage", () => {
           ) as HTMLButtonElement
         ).disabled,
       ).toBe(true);
+      await openRowMenu("local.crm");
       expect(
         (
-          screen.getByTestId(
-            "declarative-uninstall-local.crm",
-          ) as HTMLButtonElement
-        ).disabled,
-      ).toBe(true);
+          await screen.findByTestId("declarative-uninstall-local.crm")
+        ).getAttribute("aria-disabled"),
+      ).toBe("true");
       // Dry run is still allowed, import is not.
       m.previewDeclarativeApp.mockResolvedValue(VALID_PREVIEW);
       await pasteAndDryRun();
@@ -600,6 +598,7 @@ describe("DeclarativeAppsPage", () => {
         },
       ]);
       renderPage();
+      await openRowMenu("local.crm");
       fireEvent.click(
         await screen.findByTestId("declarative-versions-local.crm"),
       );

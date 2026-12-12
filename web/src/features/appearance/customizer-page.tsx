@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
   Calendar,
@@ -182,14 +182,14 @@ function InheritanceBadge({
 }) {
   if (!show) return null;
   return inherited ? (
-    <Badge variant="secondary" className="text-[11px]">
+    <Badge variant="secondary" className="text-xs">
       {inheritedLabel}
     </Badge>
   ) : (
     <button
       type="button"
       onClick={onReset}
-      className="text-[11px] underline text-muted-foreground hover:text-foreground cursor-pointer"
+      className="text-xs underline text-muted-foreground hover:text-foreground cursor-pointer"
     >
       {resetLabel}
     </button>
@@ -237,7 +237,7 @@ function VisualOptionGroup<T extends string>({
             aria-checked={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              "flex flex-col items-center justify-center gap-1 rounded-md border px-2 py-2 text-[11px] font-medium transition-colors cursor-pointer",
+              "flex flex-col items-center justify-center gap-1 rounded-md border px-2 py-2 text-xs font-medium transition-colors cursor-pointer",
               active
                 ? "border-primary bg-primary/10 text-primary shadow-[var(--console-shadow-card,none)]"
                 : "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--background))] text-muted-foreground hover:border-foreground/25 hover:text-foreground",
@@ -293,6 +293,7 @@ function AccordionSection({
 
 export function CustomizerPage() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const { toast } = useToast();
   const errorMessage = useApiErrorMessage();
   const { withStepUp, stepUpDialog } = useStepUpRetry();
@@ -841,9 +842,12 @@ export function CustomizerPage() {
           className="shrink-0 sticky top-0 z-10 border-b border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] px-4 py-3 space-y-2.5"
         >
           <div className="flex items-center justify-between gap-2">
-            <Link
-              to="/console"
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors shrink-0"
+            <button
+              type="button"
+              onClick={() =>
+                window.history.length > 1 ? navigate(-1) : navigate("/console")
+              }
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors shrink-0 cursor-pointer"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>
@@ -851,37 +855,14 @@ export function CustomizerPage() {
                   defaultValue: "返回",
                 })}
               </span>
-            </Link>
+            </button>
 
-            <div className="flex items-center gap-1.5 min-w-0">
-              {showUnpublishedBadge ? (
-                <Badge
-                  variant="warning"
-                  className="text-[11px] shrink-0 gap-1.5 font-medium"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="h-1.5 w-1.5 rounded-full bg-[var(--um-warning-text)]"
-                  />
-                  {t("appearance.customizer.unpublished_changes", {
-                    defaultValue: "Unpublished changes",
-                  })}
-                </Badge>
-              ) : (
-                <Badge
-                  variant="secondary"
-                  className="text-[11px] shrink-0 font-normal border border-[var(--console-border,var(--border))]"
-                >
-                  {t("appearance.customizer.up_to_date", {
-                    defaultValue: "Published",
-                  })}
-                </Badge>
-              )}
+            <div className="flex items-center gap-1.5 shrink-0">
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
-                className="h-7 px-2.5 text-xs"
+                className="h-7 px-2.5 text-xs whitespace-nowrap"
                 disabled={saving || publishing || loading}
                 onClick={() => void handleSaveDraft()}
               >
@@ -893,7 +874,7 @@ export function CustomizerPage() {
               <Button
                 type="button"
                 size="sm"
-                className="h-7 px-2.5 text-xs"
+                className="h-7 px-2.5 text-xs whitespace-nowrap"
                 disabled={saving || publishing || loading}
                 onClick={() => void handlePublishClick()}
               >
@@ -983,42 +964,73 @@ export function CustomizerPage() {
             )}
           </div>
 
-          {(showUnpublishedBadge || scope === "domain") && (
-            <div className="flex items-center justify-end gap-1.5 pt-0.5">
-              {showUnpublishedBadge && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
-                  disabled={saving || publishing || loading}
-                  onClick={() => void handleDiscardDraft()}
-                >
-                  <Trash2 className="mr-1 h-3 w-3" />
-                  {t("appearance.customizer.discard_draft", {
-                    defaultValue: "Discard Draft",
-                  })}
-                </Button>
-              )}
-              {scope === "domain" && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
-                  disabled={
-                    saving || publishing || loading || !selectedDomainId
-                  }
-                  onClick={() => void handleResetAllInheritance()}
-                >
-                  <RotateCcw className="mr-1 h-3 w-3" />
-                  {t("appearance.customizer.reset_all_inheritance", {
-                    defaultValue: "Reset All Inheritance",
-                  })}
-                </Button>
-              )}
-            </div>
-          )}
+          {/* Status & Secondary Actions Sub-line */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            {showUnpublishedBadge ? (
+              <Badge
+                variant="warning"
+                className="text-xs shrink-0 gap-1.5 font-medium"
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 rounded-full bg-[var(--um-warning-text)]"
+                />
+                {t("appearance.customizer.unpublished_changes", {
+                  defaultValue: "Unpublished changes",
+                })}
+              </Badge>
+            ) : (
+              <Badge
+                variant="secondary"
+                className="text-xs shrink-0 gap-1.5 font-normal border border-[var(--console-border,var(--border))]"
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 rounded-full bg-[var(--um-success-text)]"
+                />
+                {t("appearance.customizer.up_to_date", {
+                  defaultValue: "Published",
+                })}
+              </Badge>
+            )}
+
+            {(showUnpublishedBadge || scope === "domain") && (
+              <div className="flex items-center gap-1.5">
+                {showUnpublishedBadge && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
+                    disabled={saving || publishing || loading}
+                    onClick={() => void handleDiscardDraft()}
+                  >
+                    <Trash2 className="mr-1 h-3 w-3" />
+                    {t("appearance.customizer.discard_draft", {
+                      defaultValue: "Discard Draft",
+                    })}
+                  </Button>
+                )}
+                {scope === "domain" && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
+                    disabled={
+                      saving || publishing || loading || !selectedDomainId
+                    }
+                    onClick={() => void handleResetAllInheritance()}
+                  >
+                    <RotateCcw className="mr-1 h-3 w-3" />
+                    {t("appearance.customizer.reset_all_inheritance", {
+                      defaultValue: "Reset All Inheritance",
+                    })}
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Scrollable Accordion Controls */}
@@ -1053,7 +1065,7 @@ export function CustomizerPage() {
                   </label>
                   {scope === "domain" &&
                     (isFieldInherited("site_name") ? (
-                      <Badge variant="secondary" className="text-[11px]">
+                      <Badge variant="secondary" className="text-xs">
                         {t("appearance.customizer.inherited_from_platform", {
                           defaultValue: "Inherited from platform",
                         })}
@@ -1064,7 +1076,7 @@ export function CustomizerPage() {
                         onClick={() =>
                           void handleResetInheritanceField(["site_name"])
                         }
-                        className="text-[11px] underline text-muted-foreground hover:text-foreground cursor-pointer"
+                        className="text-xs underline text-muted-foreground hover:text-foreground cursor-pointer"
                       >
                         {t("appearance.customizer.reset", {
                           defaultValue: "Reset",
@@ -1099,7 +1111,7 @@ export function CustomizerPage() {
                   </label>
                   {scope === "domain" &&
                     (isFieldInherited("primary_color_light") ? (
-                      <Badge variant="secondary" className="text-[11px]">
+                      <Badge variant="secondary" className="text-xs">
                         {t("appearance.customizer.inherited_from_platform", {
                           defaultValue: "Inherited from platform",
                         })}
@@ -1112,7 +1124,7 @@ export function CustomizerPage() {
                             "primary_color_light",
                           ])
                         }
-                        className="text-[11px] underline text-muted-foreground hover:text-foreground cursor-pointer"
+                        className="text-xs underline text-muted-foreground hover:text-foreground cursor-pointer"
                       >
                         {t("appearance.customizer.reset", {
                           defaultValue: "Reset",
@@ -1181,7 +1193,7 @@ export function CustomizerPage() {
                   </label>
                   {scope === "domain" &&
                     (isFieldInherited("primary_color_dark") ? (
-                      <Badge variant="secondary" className="text-[11px]">
+                      <Badge variant="secondary" className="text-xs">
                         {t("appearance.customizer.inherited_from_platform", {
                           defaultValue: "Inherited from platform",
                         })}
@@ -1194,7 +1206,7 @@ export function CustomizerPage() {
                             "primary_color_dark",
                           ])
                         }
-                        className="text-[11px] underline text-muted-foreground hover:text-foreground cursor-pointer"
+                        className="text-xs underline text-muted-foreground hover:text-foreground cursor-pointer"
                       >
                         {t("appearance.customizer.reset", {
                           defaultValue: "Reset",
@@ -1258,7 +1270,7 @@ export function CustomizerPage() {
                   </span>
                   {scope === "domain" &&
                     (isFieldInherited("logo_url") ? (
-                      <Badge variant="secondary" className="text-[11px]">
+                      <Badge variant="secondary" className="text-xs">
                         {t("appearance.customizer.inherited_from_platform", {
                           defaultValue: "Inherited from platform",
                         })}
@@ -1272,7 +1284,7 @@ export function CustomizerPage() {
                             "logo_asset_sha256",
                           ])
                         }
-                        className="text-[11px] underline text-muted-foreground hover:text-foreground cursor-pointer"
+                        className="text-xs underline text-muted-foreground hover:text-foreground cursor-pointer"
                       >
                         {t("appearance.customizer.reset", {
                           defaultValue: "Reset",
@@ -1319,7 +1331,7 @@ export function CustomizerPage() {
                   </span>
                   {scope === "domain" &&
                     (isFieldInherited("favicon_url") ? (
-                      <Badge variant="secondary" className="text-[11px]">
+                      <Badge variant="secondary" className="text-xs">
                         {t("appearance.customizer.inherited_from_platform", {
                           defaultValue: "Inherited from platform",
                         })}
@@ -1333,7 +1345,7 @@ export function CustomizerPage() {
                             "favicon_asset_sha256",
                           ])
                         }
-                        className="text-[11px] underline text-muted-foreground hover:text-foreground cursor-pointer"
+                        className="text-xs underline text-muted-foreground hover:text-foreground cursor-pointer"
                       >
                         {t("appearance.customizer.reset", {
                           defaultValue: "Reset",
@@ -1787,7 +1799,7 @@ export function CustomizerPage() {
               ) : (
                 <div className="space-y-2">
                   <div className="space-y-1">
-                    <span className="text-[11px] font-medium text-muted-foreground">
+                    <span className="text-xs font-medium text-muted-foreground">
                       {t("appearance.customizer.login_bg_presets", {
                         defaultValue: "预设配色",
                       })}

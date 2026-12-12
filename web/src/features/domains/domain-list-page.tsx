@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Globe,
   KeyRound,
+  MoreHorizontal,
   Plus,
   Power,
   Trash2,
@@ -26,6 +27,13 @@ import {
 } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import {
   Select,
@@ -205,9 +213,11 @@ export function DomainListPage() {
       cell: ({ row }) => {
         const d = row.original;
         const lifecycle = resolveLifecycleState(d);
+        const canToggle =
+          canManage && (d.status === "active" || d.status === "disabled");
         return (
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
-            {lifecycle === "pending_dns" && (
+          <div className="flex items-center justify-end gap-1.5">
+            {lifecycle === "pending_dns" ? (
               <Button
                 size="sm"
                 variant="default"
@@ -216,8 +226,7 @@ export function DomainListPage() {
                 {t("page.domains.continue_setup", { defaultValue: "继续配置" })}
                 <ChevronRight className="h-3.5 w-3.5 ml-1" />
               </Button>
-            )}
-            {lifecycle === "attention" && (
+            ) : lifecycle === "attention" ? (
               <Button
                 size="sm"
                 variant="destructive"
@@ -226,38 +235,51 @@ export function DomainListPage() {
                 <Wrench className="h-3.5 w-3.5 mr-1" />
                 {t("page.domains.fix_dns", { defaultValue: "修复 DNS" })}
               </Button>
-            )}
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => navigate(`/console/domains/${d.id}`)}
-            >
-              {t("page.domains.manage", { defaultValue: "管理" })}
-            </Button>
-            {canManage &&
-              (d.status === "active" || d.status === "disabled") && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={toggleMutation.isPending}
-                  onClick={() => toggleMutation.mutate(d)}
-                >
-                  <Power className="h-3.5 w-3.5 mr-1" />
-                  {d.status === "active"
-                    ? t("page.domains.disable")
-                    : t("page.domains.enable")}
-                </Button>
-              )}
-            {canManage && (
+            ) : (
               <Button
                 size="sm"
-                variant="ghost"
-                aria-label={t("action.delete")}
-                className="text-destructive hover:bg-destructive/10"
-                onClick={() => setDeleteTarget(d)}
+                variant="outline"
+                onClick={() => navigate(`/console/domains/${d.id}`)}
               >
-                <Trash2 className="h-4 w-4" />
+                {t("page.domains.manage", { defaultValue: "管理" })}
               </Button>
+            )}
+            {canManage && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-8 w-8 p-0"
+                    aria-label={t("common.actions", { defaultValue: "操作" })}
+                  >
+                    <MoreHorizontal className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {canToggle && (
+                    <>
+                      <DropdownMenuItem
+                        disabled={toggleMutation.isPending}
+                        onSelect={() => toggleMutation.mutate(d)}
+                      >
+                        <Power className="h-3.5 w-3.5" />
+                        {d.status === "active"
+                          ? t("page.domains.disable")
+                          : t("page.domains.enable")}
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
+                  <DropdownMenuItem
+                    className="text-destructive focus:text-destructive"
+                    onSelect={() => setDeleteTarget(d)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {t("action.delete")}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
           </div>
         );

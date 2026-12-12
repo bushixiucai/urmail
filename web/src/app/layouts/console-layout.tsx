@@ -17,10 +17,12 @@ import {
   Building2,
   ChevronRight,
   ExternalLink,
+  FileJson,
   Globe,
   HardDriveDownload,
   Inbox,
   KeyRound,
+  Layers,
   LayoutDashboard,
   MailCheck,
   Menu,
@@ -47,7 +49,6 @@ import {
 } from "@/components/brand/public-brand";
 import { BrandTheme, ThemeInjector } from "@/components/brand/theme-injector";
 import { AccountMenu } from "@/components/account-menu";
-import { QuickThemeLocaleControls } from "@/components/quick-theme-locale-controls";
 import {
   CommandPalette,
   type CommandPaletteRouteItem,
@@ -102,6 +103,7 @@ const APP_CENTER_TAB_PATHS = new Set([
   "/console/plugins/catalog",
   "/console/plugins/sources",
   "/console/plugins/governance",
+  "/console/plugins/declarative",
 ]);
 
 interface ConsoleThemeOverview {
@@ -139,6 +141,8 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
 }
 
 function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
+  // Strip workspace/plugin theme stylesheet & skin attribute so extension CSS
+  // never leaks into the admin console shell.
   useEffect(() => {
     if (typeof document === "undefined") return;
     document.getElementById("urmail-theme-tokens")?.remove();
@@ -489,6 +493,22 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
           group: appsGroup,
           icon: Blocks,
         },
+        {
+          name: t("page.plugins.tab_capabilities_preflight", {
+            defaultValue: "能力与升级预检",
+          }),
+          href: "/console/plugins/governance",
+          group: appsGroup,
+          icon: Layers,
+        },
+        {
+          name: t("declarative_app.tab", {
+            defaultValue: "自建应用",
+          }),
+          href: "/console/plugins/declarative",
+          group: appsGroup,
+          icon: FileJson,
+        },
       );
       for (const menu of pluginConsoleMenus) {
         list.push({
@@ -604,9 +624,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
       : location.pathname === item.href;
   };
 
-  const isWideContainer =
-    location.pathname.startsWith("/console/appearance") ||
-    /^\/console\/sites\/[^/]+/.test(location.pathname);
+  const isWideContainer = /^\/console\/sites\/[^/]+/.test(location.pathname);
 
   const renderNavLinks = (isCollapsed: boolean, onNavigate?: () => void) => (
     <nav
@@ -616,7 +634,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
       {navGroups.map((group, idx) => (
         <div key={group.title || `group-${idx}`} className="space-y-0.5">
           {!isCollapsed && group.title && (
-            <div className="px-2.5 py-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">
+            <div className="px-2.5 py-1 text-xs font-medium tracking-normal text-muted-foreground/80">
               {group.title}
             </div>
           )}
@@ -633,7 +651,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
                   "relative flex h-8 items-center gap-2.5 rounded-md text-sm transition-colors",
                   isCollapsed ? "justify-center px-2" : "px-2.5",
                   active
-                    ? "bg-accent/80 text-foreground font-medium"
+                    ? "bg-[var(--console-nav-active)] text-foreground font-medium"
                     : "font-normal text-muted-foreground hover:bg-accent/50 hover:text-foreground",
                 )}
               >
@@ -695,7 +713,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
 
       <div className="pt-2.5 border-t border-[var(--console-sidebar-border,var(--border))] space-y-0.5">
         {!isCollapsed && (
-          <div className="px-2.5 py-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">
+          <div className="px-2.5 py-1 text-xs font-medium tracking-normal text-muted-foreground/80">
             {t("nav.group_external", { defaultValue: "工作区与监控" })}
           </div>
         )}
@@ -758,6 +776,7 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
     <>
       <div className="border-b border-[var(--console-sidebar-border,var(--border))] shrink-0">
         <SidebarBrandHeader
+          variant="vellum"
           to="/console"
           brandName={publicBrand?.name ?? "urMail"}
           subtitle={t("layout.admin_console", { defaultValue: "管理控制台" })}
@@ -968,8 +987,6 @@ function ConsoleLayoutInner({ children }: ConsoleLayoutProps) {
                   ⌘K
                 </kbd>
               </Button>
-
-              <QuickThemeLocaleControls layout="horizontal" />
             </div>
           </header>
         )}

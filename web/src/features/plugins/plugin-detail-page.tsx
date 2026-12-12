@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { type ColumnDef } from "@tanstack/react-table";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -26,6 +27,7 @@ import {
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import {
+  DataTable,
   InlineAlert,
   PageHeader,
   SettingsShell,
@@ -47,14 +49,6 @@ import {
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import { JsonSchemaForm } from "@/features/openplatform/json-schema-form";
 import { PluginVisibilityPanel } from "@/features/openplatform/plugin-visibility-panel";
@@ -543,6 +537,100 @@ export function PluginDetailPage() {
     await runRestore(false);
   };
 
+  const handleRollbackRef = useRef(handleRollback);
+  handleRollbackRef.current = handleRollback;
+  const activePluginVersion = plugin ? getPluginVersion(plugin) : "";
+
+  const versionColumns = useMemo<ColumnDef<PluginPackageVersion, unknown>[]>(
+    () => [
+      {
+        id: "version",
+        header: () => t("page.plugins.version", { defaultValue: "Version" }),
+        cell: ({ row }) => {
+          const pkg = row.original;
+          const isCurrent = pkg.version === activePluginVersion;
+          return (
+            <div className="font-mono text-xs flex items-center">
+              <span>v{pkg.version}</span>
+              {isCurrent && (
+                <Badge variant="success" className="ml-2 text-[10px]">
+                  {t("page.plugins.current", {
+                    defaultValue: "Current",
+                  })}
+                </Badge>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: "digest",
+        header: () => t("page.plugins.digest", { defaultValue: "Digest" }),
+        cell: ({ row }) => (
+          <div className="font-mono text-xs text-muted-foreground max-w-[200px] truncate">
+            {row.original.digest}
+          </div>
+        ),
+      },
+      {
+        id: "installed_at",
+        header: () =>
+          t("page.plugins.installed_at", {
+            defaultValue: "Installed",
+          }),
+        cell: ({ row }) => (
+          <span className="text-xs text-muted-foreground">
+            {formatH23DateTime(row.original.installed_at)}
+          </span>
+        ),
+      },
+      {
+        id: "actions",
+        header: () => (
+          <div className="text-right">
+            {t("page.open_platform.plugins.actions")}
+          </div>
+        ),
+        cell: ({ row }) => {
+          const pkg = row.original;
+          const isCurrent = pkg.version === activePluginVersion;
+          return (
+            <div className="flex justify-end">
+              {!isCurrent && canWritePlugins && (
+                <SuperAdminHint allowed={canManageLifecycle}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={
+                      rollingBackVersion === pkg.version || !canManageLifecycle
+                    }
+                    onClick={() => void handleRollbackRef.current(pkg.version)}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                    {rollingBackVersion === pkg.version
+                      ? t("page.plugins.rolling_back", {
+                          defaultValue: "Rolling back…",
+                        })
+                      : t("page.plugins.rollback", {
+                          defaultValue: "Rollback",
+                        })}
+                  </Button>
+                </SuperAdminHint>
+              )}
+            </div>
+          );
+        },
+      },
+    ],
+    [
+      t,
+      activePluginVersion,
+      canWritePlugins,
+      canManageLifecycle,
+      rollingBackVersion,
+    ],
+  );
+
   const navItems: Array<SettingsShellItem<DetailTab>> = [
     {
       id: "overview",
@@ -731,7 +819,7 @@ export function PluginDetailPage() {
             )}
 
             <section className="rounded-lg border border-border bg-card p-5 space-y-4">
-              <h3 className="text-sm font-semibold">
+              <h3 className="text-[15px] font-semibold">
                 {t("page.plugins.metadata_title", {
                   defaultValue: "Package Details",
                 })}
@@ -778,8 +866,8 @@ export function PluginDetailPage() {
             </section>
 
             {pluginMeta?.readme && (
-              <section className="rounded-lg border border-border bg-card p-5 space-y-3">
-                <h3 className="text-sm font-semibold">
+              <section className="rounded-lg border border-border bg-card p-5 space-y-4">
+                <h3 className="text-[15px] font-semibold">
                   {t("page.plugins.readme", { defaultValue: "README" })}
                 </h3>
                 <div className="text-xs text-foreground whitespace-pre-wrap leading-relaxed">
@@ -789,7 +877,7 @@ export function PluginDetailPage() {
             )}
 
             <section className="rounded-lg border border-border bg-card p-5 space-y-4">
-              <h3 className="text-sm font-semibold">
+              <h3 className="text-[15px] font-semibold">
                 {t("page.plugins.controls_title", {
                   defaultValue: "Runtime Controls",
                 })}
@@ -931,7 +1019,7 @@ export function PluginDetailPage() {
 
             <section className="rounded-lg border border-border bg-card p-5 space-y-4">
               <div className="space-y-1">
-                <h3 className="text-sm font-semibold">
+                <h3 className="text-[15px] font-semibold">
                   {t("page.plugins.domain_scope_title", {
                     defaultValue: "Domain Scope",
                   })}
@@ -1168,9 +1256,9 @@ export function PluginDetailPage() {
               />
             )}
 
-            <div className="rounded-lg border border-border bg-card overflow-hidden">
-              <div className="flex items-center justify-between px-4 py-3 border-b border-border">
-                <h3 className="text-sm font-semibold">
+            <section className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-[15px] font-semibold">
                   {t("page.plugins.version_history", {
                     defaultValue: "Version History",
                   })}
@@ -1186,94 +1274,18 @@ export function PluginDetailPage() {
                   {t("action.refresh", { defaultValue: "Refresh" })}
                 </Button>
               </div>
-              {loadingPackages ? (
-                <div className="p-4 space-y-2">
-                  <Skeleton className="h-8 w-full" />
-                  <Skeleton className="h-8 w-full" />
-                </div>
-              ) : packages.length === 0 ? (
-                <div className="p-6 text-center text-xs text-muted-foreground">
-                  {t("page.plugins.no_versions", {
-                    defaultValue: "No archived package versions found.",
-                  })}
-                </div>
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>
-                        {t("page.plugins.version", { defaultValue: "Version" })}
-                      </TableHead>
-                      <TableHead>
-                        {t("page.plugins.digest", { defaultValue: "Digest" })}
-                      </TableHead>
-                      <TableHead>
-                        {t("page.plugins.installed_at", {
-                          defaultValue: "Installed",
-                        })}
-                      </TableHead>
-                      <TableHead className="text-right">
-                        {t("page.open_platform.plugins.actions")}
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {packages.map((pkg) => {
-                      const isCurrent = pkg.version === version;
-                      return (
-                        <TableRow key={`${pkg.version}-${pkg.digest}`}>
-                          <TableCell className="font-mono text-xs">
-                            v{pkg.version}
-                            {isCurrent && (
-                              <Badge
-                                variant="success"
-                                className="ml-2 text-[10px]"
-                              >
-                                {t("page.plugins.current", {
-                                  defaultValue: "Current",
-                                })}
-                              </Badge>
-                            )}
-                          </TableCell>
-                          <TableCell className="font-mono text-xs text-muted-foreground max-w-[200px] truncate">
-                            {pkg.digest}
-                          </TableCell>
-                          <TableCell className="text-xs text-muted-foreground">
-                            {formatH23DateTime(pkg.installed_at)}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            {!isCurrent && canWritePlugins && (
-                              <SuperAdminHint allowed={canManageLifecycle}>
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={
-                                    rollingBackVersion === pkg.version ||
-                                    !canManageLifecycle
-                                  }
-                                  onClick={() =>
-                                    void handleRollback(pkg.version)
-                                  }
-                                >
-                                  <RotateCcw className="h-3.5 w-3.5 mr-1" />
-                                  {rollingBackVersion === pkg.version
-                                    ? t("page.plugins.rolling_back", {
-                                        defaultValue: "Rolling back…",
-                                      })
-                                    : t("page.plugins.rollback", {
-                                        defaultValue: "Rollback",
-                                      })}
-                                </Button>
-                              </SuperAdminHint>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              )}
-            </div>
+              <DataTable
+                columns={versionColumns}
+                data={packages}
+                getRowId={(pkg) => `${pkg.version}-${pkg.digest}`}
+                loading={loadingPackages}
+                skeletonRows={3}
+                emptyIcon={<History className="h-5 w-5" />}
+                emptyTitle={t("page.plugins.no_versions", {
+                  defaultValue: "No archived package versions found.",
+                })}
+              />
+            </section>
           </div>
         )}
       </SettingsShell>
@@ -1373,8 +1385,8 @@ function PermissionTagGroup({
 }) {
   const { t } = useTranslation();
   return (
-    <section className="rounded-lg border border-border bg-card p-4 space-y-2">
-      <h4 className="text-xs font-semibold text-foreground">{title}</h4>
+    <section className="rounded-lg border border-border bg-card p-4 space-y-2.5">
+      <h4 className="text-[15px] font-semibold text-foreground">{title}</h4>
       {items.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           {t("common.none", { defaultValue: "None" })}

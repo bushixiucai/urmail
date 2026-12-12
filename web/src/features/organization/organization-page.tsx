@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   Building2,
-  ChevronRight,
   Eye,
   FolderTree,
   Pencil,
@@ -41,6 +40,7 @@ import {
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import {
   Select,
   SelectContent,
@@ -241,10 +241,12 @@ export function OrganizationPage() {
   const [deptDeleteTarget, setDeptDeleteTarget] =
     useState<OrgDepartment | null>(null);
 
-  // Add department member state
+  // Add / remove department member state
   const [deptMemberMailboxId, setDeptMemberMailboxId] = useState<string>("");
   const [deptMemberTitle, setDeptMemberTitle] = useState("");
   const [deptMemberPrimary, setDeptMemberPrimary] = useState(true);
+  const [deptMemberRemoveTarget, setDeptMemberRemoveTarget] =
+    useState<DepartmentMember | null>(null);
 
   const openCreateDept = (parentId?: number | null) => {
     setEditingDept(null);
@@ -665,7 +667,7 @@ export function OrganizationPage() {
         <div className="grid gap-6 lg:grid-cols-12">
           <Card className={cn("lg:col-span-7", CONSOLE_CARD_CLASS)}>
             <CardHeader>
-              <CardTitle className="text-base">
+              <CardTitle className="text-[15px] font-semibold">
                 {t("org.departments.tree_title", { defaultValue: "部门树" })}
               </CardTitle>
               <CardDescription>
@@ -703,22 +705,19 @@ export function OrganizationPage() {
                         key={dept.id}
                         data-testid={`dept-row-${dept.id}`}
                         className={cn(
-                          "flex items-center justify-between gap-2 px-3 py-2.5 transition-colors",
-                          isSelected ? "bg-accent/60" : "hover:bg-muted/40",
+                          "relative flex items-center justify-between gap-2 px-3 py-2.5 transition-colors",
+                          isSelected
+                            ? "bg-[var(--console-nav-active,var(--accent))] before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-0.5 before:rounded-full before:bg-foreground"
+                            : "hover:bg-muted/40",
                         )}
                       >
                         <button
                           type="button"
+                          aria-pressed={isSelected}
                           onClick={() => setSelectedDeptId(dept.id)}
                           className="flex min-w-0 flex-1 items-center gap-2 text-left"
                           style={{ paddingLeft: `${dept.depth * 18}px` }}
                         >
-                          <ChevronRight
-                            className={cn(
-                              "h-4 w-4 shrink-0 text-muted-foreground transition-transform",
-                              isSelected && "rotate-90 text-foreground",
-                            )}
-                          />
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
                               <span className="truncate font-medium text-sm text-foreground">
@@ -728,22 +727,16 @@ export function OrganizationPage() {
                                 {dept.slug}
                               </span>
                             </div>
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                              {dept.manager_email && (
+                            {dept.manager_email && (
+                              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                                 <span>
                                   {t("org.departments.manager_label", {
                                     defaultValue: "负责人",
                                   })}
                                   : {dept.manager_email}
                                 </span>
-                              )}
-                              <span className="tabular-nums">
-                                {t("org.departments.sort_label", {
-                                  defaultValue: "排序",
-                                })}
-                                : {dept.sort_order}
-                              </span>
-                            </div>
+                              </div>
+                            )}
                           </div>
                         </button>
                         <div className="flex items-center gap-1 shrink-0">
@@ -801,7 +794,7 @@ export function OrganizationPage() {
 
           <Card className={cn("lg:col-span-5", CONSOLE_CARD_CLASS)}>
             <CardHeader>
-              <CardTitle className="text-base">
+              <CardTitle className="text-[15px] font-semibold">
                 {selectedDept
                   ? t("org.departments.members_of", {
                       defaultValue: "{{name}} · 成员",
@@ -937,11 +930,7 @@ export function OrganizationPage() {
                               aria-label={t("org.departments.remove_member", {
                                 defaultValue: "移除成员",
                               })}
-                              onClick={() =>
-                                removeDeptMemberMutation.mutate(
-                                  member.mailbox_id,
-                                )
-                              }
+                              onClick={() => setDeptMemberRemoveTarget(member)}
                             >
                               <UserMinus className="h-3.5 w-3.5 text-destructive" />
                             </Button>
@@ -961,7 +950,7 @@ export function OrganizationPage() {
         <div className="grid gap-6 lg:grid-cols-12">
           <Card className={cn("lg:col-span-7", CONSOLE_CARD_CLASS)}>
             <CardHeader>
-              <CardTitle className="text-base">
+              <CardTitle className="text-[15px] font-semibold">
                 {t("org.groups.list_title", { defaultValue: "群组列表" })}
               </CardTitle>
               <CardDescription>
@@ -1071,7 +1060,7 @@ export function OrganizationPage() {
 
           <Card className={cn("lg:col-span-5", CONSOLE_CARD_CLASS)}>
             <CardHeader>
-              <CardTitle className="text-base">
+              <CardTitle className="text-[15px] font-semibold">
                 {selectedGroup
                   ? t("org.groups.members_of", {
                       defaultValue: "{{name}} · 成员",
@@ -1226,7 +1215,7 @@ export function OrganizationPage() {
       {activeTab === "visibility" && (
         <Card className={cn("max-w-2xl", CONSOLE_CARD_CLASS)}>
           <CardHeader>
-            <CardTitle className="text-base">
+            <CardTitle className="text-[15px] font-semibold">
               {t("org.visibility.title", { defaultValue: "通讯录可见性策略" })}
             </CardTitle>
             <CardDescription>
@@ -1597,6 +1586,37 @@ export function OrganizationPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Remove Department Member Confirmation */}
+      <ConfirmDialog
+        open={deptMemberRemoveTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeptMemberRemoveTarget(null);
+        }}
+        title={t("org.departments.remove_member", {
+          defaultValue: "移除成员",
+        })}
+        description={t("org.departments.remove_member_confirm", {
+          defaultValue: "确定从部门中移除成员 {{member}}？",
+          member:
+            deptMemberRemoveTarget?.display_name ||
+            deptMemberRemoveTarget?.email ||
+            "",
+        })}
+        confirmLabel={t("action.remove", { defaultValue: "移除" })}
+        destructive
+        onConfirm={async () => {
+          if (!deptMemberRemoveTarget) return;
+          try {
+            await removeDeptMemberMutation.mutateAsync(
+              deptMemberRemoveTarget.mailbox_id,
+            );
+            setDeptMemberRemoveTarget(null);
+          } catch {
+            // error toast handled by mutation onError
+          }
+        }}
+      />
 
       {/* Delete Group Confirmation */}
       <Dialog

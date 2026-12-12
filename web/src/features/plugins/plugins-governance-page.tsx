@@ -1,21 +1,20 @@
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import {
+  FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { type ColumnDef } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
 import { Layers, RefreshCw, ShieldAlert } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
-import { InlineAlert, PageHeader } from "@/components/console";
+import { DataTable, InlineAlert, PageHeader } from "@/components/console";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import {
   listCapabilities,
@@ -103,8 +102,104 @@ export function PluginsGovernancePage() {
     }
   };
 
+  const handleSetDefaultRef = useRef(handleSetDefault);
+  handleSetDefaultRef.current = handleSetDefault;
+
+  const capabilityColumns = useMemo<
+    ColumnDef<CapabilityProviderRecord, unknown>[]
+  >(
+    () => [
+      {
+        id: "capability",
+        header: () => t("page.open_platform.plugins.capability_col_capability"),
+        cell: ({ row }) => (
+          <span className="font-mono text-xs font-medium">
+            {row.original.capability}
+          </span>
+        ),
+      },
+      {
+        id: "plugin_id",
+        header: () => t("page.plugins.col_plugin", { defaultValue: "Plugin" }),
+        cell: ({ row }) => (
+          <span className="text-xs">{row.original.plugin_id}</span>
+        ),
+      },
+      {
+        id: "version",
+        header: () => t("page.plugins.version", { defaultValue: "Version" }),
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-muted-foreground">
+            v{row.original.version}
+          </span>
+        ),
+      },
+      {
+        id: "status",
+        header: () => t("page.plugins.col_status", { defaultValue: "Status" }),
+        cell: ({ row }) => {
+          const cap = row.original;
+          return (
+            <div className="flex items-center gap-1.5">
+              <Badge variant={cap.enabled ? "success" : "secondary"}>
+                {cap.enabled
+                  ? t("page.plugins.status_running", {
+                      defaultValue: "running",
+                    })
+                  : t("page.plugins.status_stopped", {
+                      defaultValue: "stopped",
+                    })}
+              </Badge>
+              {cap.is_default && (
+                <Badge variant="default">
+                  {t("page.plugins.default_provider", {
+                    defaultValue: "Default",
+                  })}
+                </Badge>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: "actions",
+        header: () => (
+          <div className="text-right">
+            {t("page.open_platform.plugins.actions")}
+          </div>
+        ),
+        cell: ({ row }) => {
+          const cap = row.original;
+          const key = `${cap.capability}:${cap.plugin_id}`;
+          return (
+            <div className="flex justify-end">
+              {!cap.is_default && canWritePlugins && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={settingDefaultKey === key}
+                  onClick={() =>
+                    void handleSetDefaultRef.current(
+                      cap.capability,
+                      cap.plugin_id,
+                    )
+                  }
+                >
+                  {t("page.plugins.set_default", {
+                    defaultValue: "Set Default",
+                  })}
+                </Button>
+              )}
+            </div>
+          );
+        },
+      },
+    ],
+    [t, canWritePlugins, settingDefaultKey],
+  );
+
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
         title={t("page.plugins.governance_title", {
           defaultValue: "Capabilities & Upgrade Governance",
@@ -122,7 +217,7 @@ export function PluginsGovernancePage() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-primary" />
-            <h2 className="text-base font-semibold">
+            <h2 className="text-[15px] font-semibold">
               {t("page.open_platform.plugins.capabilities_title")}
             </h2>
           </div>
@@ -146,104 +241,22 @@ export function PluginsGovernancePage() {
           />
         )}
 
-        <div className="rounded-lg border border-border bg-card overflow-hidden">
-          {loadingCaps && capabilities.length === 0 ? (
-            <div className="p-4 space-y-2">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
-          ) : capabilities.length === 0 ? (
-            <div className="p-6 text-center text-xs text-muted-foreground">
-              {t("page.open_platform.plugins.capabilities_empty")}
-            </div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>
-                    {t("page.open_platform.plugins.capability_col_capability")}
-                  </TableHead>
-                  <TableHead>
-                    {t("page.plugins.col_plugin", { defaultValue: "Plugin" })}
-                  </TableHead>
-                  <TableHead>
-                    {t("page.plugins.version", { defaultValue: "Version" })}
-                  </TableHead>
-                  <TableHead>
-                    {t("page.plugins.col_status", { defaultValue: "Status" })}
-                  </TableHead>
-                  <TableHead className="text-right">
-                    {t("page.open_platform.plugins.actions")}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {capabilities.map((cap) => {
-                  const key = `${cap.capability}:${cap.plugin_id}`;
-                  return (
-                    <TableRow key={key}>
-                      <TableCell className="font-mono text-xs font-medium">
-                        {cap.capability}
-                      </TableCell>
-                      <TableCell className="text-xs">{cap.plugin_id}</TableCell>
-                      <TableCell className="font-mono text-xs text-muted-foreground">
-                        v{cap.version}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-1.5">
-                          <Badge
-                            variant={cap.enabled ? "success" : "secondary"}
-                          >
-                            {cap.enabled
-                              ? t("page.plugins.status_running", {
-                                  defaultValue: "running",
-                                })
-                              : t("page.plugins.status_stopped", {
-                                  defaultValue: "stopped",
-                                })}
-                          </Badge>
-                          {cap.is_default && (
-                            <Badge variant="default">
-                              {t("page.plugins.default_provider", {
-                                defaultValue: "Default",
-                              })}
-                            </Badge>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {!cap.is_default && canWritePlugins && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={settingDefaultKey === key}
-                            onClick={() =>
-                              void handleSetDefault(
-                                cap.capability,
-                                cap.plugin_id,
-                              )
-                            }
-                          >
-                            {t("page.plugins.set_default", {
-                              defaultValue: "Set Default",
-                            })}
-                          </Button>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          )}
-        </div>
+        <DataTable
+          columns={capabilityColumns}
+          data={capabilities}
+          getRowId={(cap) => `${cap.capability}:${cap.plugin_id}`}
+          loading={loadingCaps && capabilities.length === 0}
+          skeletonRows={3}
+          emptyIcon={<Layers className="h-5 w-5" />}
+          emptyTitle={t("page.open_platform.plugins.capabilities_empty")}
+        />
       </section>
 
       {/* Upgrade Pre-flight Check (Plugins + Themes) */}
       <section className="space-y-4">
         <div className="flex items-center gap-2">
           <ShieldAlert className="h-4 w-4 text-primary" />
-          <h2 className="text-base font-semibold">
+          <h2 className="text-[15px] font-semibold">
             {t("page.plugins.preflight_title", {
               defaultValue: "Upgrade Pre-flight Check",
             })}

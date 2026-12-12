@@ -42,7 +42,7 @@ export function PageHeader({
           </Link>
         )}
         <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-xl font-semibold tracking-tight leading-tight text-foreground">
+          <h1 className="text-[22px] font-semibold tracking-[-0.02em] leading-tight text-foreground">
             {title}
           </h1>
           {badge}

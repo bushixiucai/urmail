@@ -216,6 +216,9 @@ describe("Console Primitives", () => {
       expect(screen.getByText("10 活跃")).toBeTruthy();
       const link = screen.getByRole("link");
       expect(link.getAttribute("href")).toBe("/console/domains");
+      expect(link.className).toContain("focus-visible:ring-2");
+      expect(link.className).toContain("focus-visible:ring-ring");
+      expect(link.className).toContain("focus-visible:ring-offset-2");
     });
 
     it("renders optional status dot and trend indicator", () => {
@@ -561,10 +564,63 @@ describe("Console Primitives", () => {
 
       // Reopen with Cmd+K and test quick route navigation
       fireEvent.keyDown(window, { key: "k", metaKey: true });
-      const domainRouteBtn = await screen.findByRole("button", {
+      const domainRouteOption = await screen.findByRole("option", {
         name: /域名管理/,
       });
-      fireEvent.click(domainRouteBtn);
+      fireEvent.click(domainRouteOption);
+      await waitFor(() => {
+        expect(screen.getByTestId("current-location").textContent).toBe(
+          "/console/domains",
+        );
+      });
+    });
+
+    it("supports ArrowDown, ArrowUp, Home, End, and Enter keyboard navigation with listbox ARIA", async () => {
+      const qc = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={["/console"]}>
+            <PaletteHarness />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      fireEvent.keyDown(window, { key: "k", metaKey: true });
+      const input =
+        await screen.findByPlaceholderText("输入页面名称、域名或邮箱地址...");
+
+      const listbox = screen.getByRole("listbox");
+      expect(listbox).toBeTruthy();
+
+      const options = screen.getAllByRole("option");
+      expect(options).toHaveLength(2);
+      expect(options[0].getAttribute("aria-selected")).toBe("true");
+      expect(options[1].getAttribute("aria-selected")).toBe("false");
+      expect(input.getAttribute("aria-activedescendant")).toBe(options[0].id);
+
+      // ArrowDown moves selection to second option
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      expect(options[0].getAttribute("aria-selected")).toBe("false");
+      expect(options[1].getAttribute("aria-selected")).toBe("true");
+      expect(input.getAttribute("aria-activedescendant")).toBe(options[1].id);
+
+      // ArrowUp returns selection to first option
+      fireEvent.keyDown(input, { key: "ArrowUp" });
+      expect(options[0].getAttribute("aria-selected")).toBe("true");
+      expect(input.getAttribute("aria-activedescendant")).toBe(options[0].id);
+
+      // End jumps to last option, Home jumps to first
+      fireEvent.keyDown(input, { key: "End" });
+      expect(options[1].getAttribute("aria-selected")).toBe("true");
+      fireEvent.keyDown(input, { key: "Home" });
+      expect(options[0].getAttribute("aria-selected")).toBe("true");
+
+      // ArrowDown to 域名管理 and press Enter to navigate
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      fireEvent.keyDown(input, { key: "Enter" });
       await waitFor(() => {
         expect(screen.getByTestId("current-location").textContent).toBe(
           "/console/domains",

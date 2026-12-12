@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SiteDetailPage } from "./site-detail-page";
@@ -78,30 +78,54 @@ const sampleSite: CaddySite = {
   routes: [],
 };
 
+function stubSiteFetch() {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/capabilities")) {
+      return new Response(
+        JSON.stringify({
+          coraza: true,
+          ratelimit: true,
+          caddy_admin_available: true,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (url.includes("/files")) {
+      return new Response(JSON.stringify({ entries: [], path: "/" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (url.includes("/dns") || url.includes("/credentials")) {
+      return new Response(JSON.stringify({ credentials: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (url.includes("/waf")) {
+      return new Response(JSON.stringify({ events: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({ site: sampleSite }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
 afterEach(() => {
+  cleanup();
   vi.unstubAllGlobals();
 });
 
 describe("SiteDetailPage", () => {
-  it("renders site header, 8 Baota-style navigation tabs, and overview fields", async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("/capabilities")) {
-        return new Response(
-          JSON.stringify({
-            coraza: true,
-            ratelimit: true,
-            caddy_admin_available: true,
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      return new Response(JSON.stringify({ site: sampleSite }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    });
-    vi.stubGlobal("fetch", fetchMock);
+  it("renders PageHeader with back link and SettingsShell with 5 logical sections", async () => {
+    stubSiteFetch();
 
     render(
       <MemoryRouter initialEntries={["/console/sites/7"]}>
@@ -112,11 +136,62 @@ describe("SiteDetailPage", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("example.com")).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "example.com" })).toBeTruthy();
     });
-    expect(screen.getByText("基本与状态")).toBeTruthy();
-    expect(screen.getByText("站点文件")).toBeTruthy();
-    expect(screen.getByText("WAF 与限流")).toBeTruthy();
-    expect(screen.getByText("日志与指令")).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "返回站点列表" }).getAttribute("href"),
+    ).toBe("/console/sites");
+    expect(screen.getByRole("tab", { name: "基本与状态" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "路由与文件" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "SSL 与 DNS" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "安全与 WAF" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "日志与指令" })).toBeTruthy();
+  });
+
+  it("deep-links ?tab=files, ?tab=dns, and ?tab=waf into their grouped sections", async () => {
+    stubSiteFetch();
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/console/sites/7?tab=files"]}>
+        <Routes>
+          <Route path="/console/sites/:id" element={<SiteDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen
+          .getByRole("tab", { name: "路由与文件" })
+          .getAttribute("aria-selected"),
+      ).toBe("true");
+    });
+    expect(
+      screen
+        .getByRole("tab", { name: "站点文件" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    unmount();
+
+    render(
+      <MemoryRouter initialEntries={["/console/sites/7?tab=waf"]}>
+        <Routes>
+          <Route path="/console/sites/:id" element={<SiteDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen
+          .getByRole("tab", { name: "安全与 WAF" })
+          .getAttribute("aria-selected"),
+      ).toBe("true");
+    });
+    expect(
+      screen
+        .getByRole("tab", { name: "WAF 与限流" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
   });
 });

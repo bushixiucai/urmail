@@ -1,13 +1,17 @@
 import { PluginVisibilityPanel } from "@/features/openplatform/plugin-visibility-panel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { type ColumnDef, type RowSelectionState } from "@tanstack/react-table";
 import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
   ArrowUpCircle,
   Blocks,
+  MoreHorizontal,
   Play,
+  Power,
+  PowerOff,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
@@ -16,7 +20,12 @@ import {
   Upload,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
-import { FilterBar, InlineAlert, PageHeader } from "@/components/console";
+import {
+  DataTable,
+  FilterBar,
+  InlineAlert,
+  PageHeader,
+} from "@/components/console";
 import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,17 +38,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { EmptyState } from "@/components/ui/empty-state";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { StepUpDialog } from "@/features/openplatform/step-up-dialog";
 import {
@@ -73,7 +79,6 @@ import {
   usePluginSuperAdmin,
 } from "./plugin-lifecycle";
 import {
-  getActionButtonVariant,
   getHighRiskScopes,
   getInstallSourceI18nKey,
   getPluginId,
@@ -136,7 +141,7 @@ export function PluginsInstalledPage() {
   const [uploadOpen, setUploadOpen] = useState(false);
 
   const [batchMode, setBatchMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [batchOperating, setBatchOperating] = useState(false);
 
   const [uninstallTarget, setUninstallTarget] =
@@ -408,48 +413,11 @@ export function PluginsInstalledPage() {
     await runRestore(plugin, false);
   };
 
-  const selectedPlugins = useMemo(
-    () => plugins.filter((p) => selectedIds.has(getPluginId(p))),
-    [plugins, selectedIds],
-  );
-
-  const allFilteredSelected =
-    filteredPlugins.length > 0 &&
-    filteredPlugins.every((p) => selectedIds.has(getPluginId(p)));
-  const someFilteredSelected =
-    filteredPlugins.some((p) => selectedIds.has(getPluginId(p))) &&
-    !allFilteredSelected;
-
-  const toggleSelectAll = () => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (allFilteredSelected) {
-        for (const p of filteredPlugins) {
-          next.delete(getPluginId(p));
-        }
-      } else {
-        for (const p of filteredPlugins) {
-          next.add(getPluginId(p));
-        }
-      }
-      return next;
-    });
-  };
-
-  const toggleSelectRow = (pid: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(pid)) {
-        next.delete(pid);
-      } else {
-        next.add(pid);
-      }
-      return next;
-    });
-  };
-
-  const handleBatchDisable = async () => {
-    const targets = selectedPlugins.filter((p) => p.enabled);
+  const handleBatchDisable = async (
+    selected: ExtendedPluginRecord[],
+    clear: () => void,
+  ) => {
+    const targets = selected.filter((p) => p.enabled);
     if (targets.length === 0) {
       toast(
         t("page.plugins.batch_none_enabled", {
@@ -470,7 +438,7 @@ export function PluginsInstalledPage() {
       }
     }
     setBatchOperating(false);
-    setSelectedIds(new Set());
+    clear();
     setBatchMode(false);
     if (failed === 0) {
       toast.success(
@@ -520,10 +488,10 @@ export function PluginsInstalledPage() {
       try {
         const pid = getPluginId(action.plugin);
         await uninstallPlugin(pid, stepUpToken, action.purgeData);
-        setSelectedIds((prev) => {
-          if (!prev.has(pid)) return prev;
-          const next = new Set(prev);
-          next.delete(pid);
+        setRowSelection((prev) => {
+          if (!prev[pid]) return prev;
+          const next = { ...prev };
+          delete next[pid];
           return next;
         });
         toast.success(
@@ -563,7 +531,7 @@ export function PluginsInstalledPage() {
         }
       }
       setBatchOperating(false);
-      setSelectedIds(new Set());
+      setRowSelection({});
       setBatchMode(false);
       if (failed === 0) {
         toast.success(
@@ -686,6 +654,287 @@ export function PluginsInstalledPage() {
 
   const unackedSafeModes = safeModes.filter((s) => !s.acked_at);
 
+  const columns: ColumnDef<ExtendedPluginRecord, unknown>[] = [
+    {
+      id: "plugin",
+      header: () => t("page.plugins.col_plugin", { defaultValue: "Plugin" }),
+      cell: ({ row }) => {
+        const plugin = row.original;
+        const pid = getPluginId(plugin);
+        const meta = resolvePluginMeta(plugin);
+        const displayName = meta.name;
+        const version = getPluginVersion(plugin);
+        const publisher = plugin.publisher ?? plugin.manifest?.publisher;
+        const sourceKey = getInstallSourceI18nKey(plugin.install_source);
+        const updateInfo = updateMap.get(pid);
+        const isUpgrading = upgradingPluginId === pid;
+        const isRestoring = restoringPluginId === pid;
+
+        return (
+          <div className="space-y-1.5 py-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                to={`/console/plugins/${encodeURIComponent(pid)}`}
+                className="font-semibold text-sm text-foreground hover:underline"
+              >
+                {displayName}
+              </Link>
+              <span className="font-mono text-xs text-muted-foreground">
+                v{version}
+              </span>
+              {publisher && (
+                <span className="text-xs text-muted-foreground">
+                  · {publisher}
+                </span>
+              )}
+              {sourceKey && (
+                <Badge
+                  variant="outline"
+                  className="text-[11px] font-normal text-muted-foreground"
+                >
+                  {t(sourceKey)}
+                </Badge>
+              )}
+              {plugin.warning_untested && (
+                <Badge variant="warning" className="text-[11px]">
+                  {t("page.plugins.untested", {
+                    defaultValue: "Untested",
+                  })}
+                </Badge>
+              )}
+            </div>
+
+            {meta.description && (
+              <p className="text-xs text-muted-foreground line-clamp-2 max-w-2xl">
+                {meta.description}
+              </p>
+            )}
+
+            {updateInfo && (
+              <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs">
+                <ArrowUpCircle className="h-3.5 w-3.5 text-primary shrink-0" />
+                <span>
+                  {t("page.plugins.update_available_inline", {
+                    defaultValue: "Version {{version}} is available.",
+                    version: updateInfo.release.version,
+                  })}
+                </span>
+                {canWritePlugins && (
+                  <button
+                    type="button"
+                    disabled={isUpgrading}
+                    onClick={() => void handleUpgrade(plugin)}
+                    className="font-medium text-primary hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    {isUpgrading
+                      ? t("page.plugins.updating", {
+                          defaultValue: "Updating…",
+                        })
+                      : t("page.plugins.update_now", {
+                          defaultValue: "Update now",
+                        })}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {(plugin.last_error || plugin.incompatible_reason) && (
+              <div className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-1.5 text-xs text-destructive">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span className="flex-1 min-w-0 truncate">
+                  {plugin.last_error ||
+                    t("page.plugins.incompatible_inline", {
+                      defaultValue: "Incompatible with current core version.",
+                    })}
+                </span>
+                {plugin.was_enabled_before_incompat && canWritePlugins && (
+                  <SuperAdminHint allowed={isSuperAdmin}>
+                    <button
+                      type="button"
+                      disabled={isRestoring || !isSuperAdmin}
+                      onClick={() => void handleRestore(plugin)}
+                      className="inline-flex items-center gap-1 font-medium underline cursor-pointer disabled:opacity-50"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      {t("page.plugins.restore", {
+                        defaultValue: "Restore",
+                      })}
+                    </button>
+                  </SuperAdminHint>
+                )}
+              </div>
+            )}
+
+            {canWritePlugins && plugin.status === "pending_reapproval" && (
+              // A staged upgrade keeps the old version running until a
+              // super admin approves the enlarged permissions here.
+              <div className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--um-warning-border)] bg-[var(--um-warning-bg,transparent)] px-2.5 py-1.5 text-xs text-[var(--um-warning-text)]">
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                <span className="flex-1 min-w-0">
+                  {t("page.plugins.permission_diff_title", {
+                    defaultValue: "Expanded permissions require re-approval",
+                  })}
+                </span>
+                <SuperAdminHint allowed={isSuperAdmin}>
+                  <button
+                    type="button"
+                    disabled={isRestoring || !isSuperAdmin}
+                    onClick={() => void handleRestore(plugin)}
+                    className="inline-flex items-center gap-1 font-medium underline cursor-pointer disabled:opacity-50"
+                  >
+                    {t("page.plugins.reapprove_restore", {
+                      defaultValue: "Approve & Restore",
+                    })}
+                  </button>
+                </SuperAdminHint>
+              </div>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      id: "status",
+      header: () => t("page.plugins.col_status", { defaultValue: "Status" }),
+      cell: ({ row }) => {
+        const plugin = row.original;
+        const runtimeStatus = plugin.incompatible_reason
+          ? "incompatible"
+          : (plugin.status ?? (plugin.enabled ? "running" : "stopped"));
+        return (
+          <Badge variant={getRuntimeStatusVariant(runtimeStatus)}>
+            {t(`page.plugins.status_${runtimeStatus}`, {
+              defaultValue: runtimeStatus,
+            })}
+          </Badge>
+        );
+      },
+    },
+    {
+      id: "auto_update",
+      header: () => t("page.open_platform.plugins.auto_update"),
+      cell: ({ row }) => {
+        const plugin = row.original;
+        const pid = getPluginId(plugin);
+        return (
+          <SuperAdminHint allowed={isSuperAdmin}>
+            <Switch
+              checked={Boolean(plugin.auto_update)}
+              disabled={
+                !canWritePlugins ||
+                !isSuperAdmin ||
+                togglingAutoUpdateId === pid
+              }
+              aria-label={t("page.open_platform.plugins.auto_update")}
+              onCheckedChange={(checked) =>
+                void handleToggleAutoUpdate(plugin, checked)
+              }
+            />
+          </SuperAdminHint>
+        );
+      },
+    },
+    {
+      id: "actions",
+      header: () => (
+        <div className="text-right">
+          {t("page.open_platform.plugins.actions")}
+        </div>
+      ),
+      cell: ({ row }) => {
+        const plugin = row.original;
+        const pid = getPluginId(plugin);
+        const primaryAction = plugin.manifest?.actions?.[0];
+        return (
+          <div className="flex items-center justify-end gap-1.5">
+            <Button size="sm" variant="outline" asChild>
+              <Link to={`/console/plugins/${encodeURIComponent(pid)}`}>
+                {t("page.plugins.configure", {
+                  defaultValue: "Configure",
+                })}
+              </Link>
+            </Button>
+            {canWritePlugins && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    className="h-8 w-8"
+                    aria-label={t("common.actions", {
+                      defaultValue: "Actions",
+                    })}
+                    data-testid={`plugin-actions-${pid}`}
+                  >
+                    <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {primaryAction && (
+                    <DropdownMenuItem
+                      disabled={
+                        !plugin.enabled ||
+                        runningActionKey === `${pid}:${primaryAction.id}`
+                      }
+                      onSelect={() =>
+                        void handleRunAction(plugin, primaryAction)
+                      }
+                    >
+                      <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                      {t(primaryAction.label_key, {
+                        defaultValue: primaryAction.id,
+                      })}
+                    </DropdownMenuItem>
+                  )}
+                  {/* Disabling stays a plain plugins:write action. */}
+                  <SuperAdminHint
+                    allowed={isSuperAdmin || Boolean(plugin.enabled)}
+                  >
+                    <DropdownMenuItem
+                      className="w-full"
+                      disabled={!isSuperAdmin && !plugin.enabled}
+                      onSelect={() => void handleToggleEnable(plugin)}
+                    >
+                      {plugin.enabled ? (
+                        <PowerOff className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <Power className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {plugin.enabled
+                        ? t("page.plugins.action_disable", {
+                            defaultValue: "Disable",
+                          })
+                        : t("page.plugins.action_enable", {
+                            defaultValue: "Enable",
+                          })}
+                    </DropdownMenuItem>
+                  </SuperAdminHint>
+                  <DropdownMenuSeparator />
+                  <SuperAdminHint allowed={isSuperAdmin}>
+                    <DropdownMenuItem
+                      className="w-full text-destructive focus:text-destructive"
+                      disabled={!isSuperAdmin}
+                      onSelect={() => {
+                        setPurgeData(false);
+                        setUninstallTarget(plugin);
+                      }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      {t("page.plugins.action_delete", {
+                        defaultValue: "Delete",
+                      })}
+                    </DropdownMenuItem>
+                  </SuperAdminHint>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
+        );
+      },
+    },
+  ];
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -751,8 +1000,11 @@ export function PluginsInstalledPage() {
 
       <PluginsGovernanceTabs active="installed" />
 
-      <section className="space-y-3" aria-label={t("workspace.apps.builtins")}>
-        <h2 className="text-base font-semibold">
+      <section
+        className="rounded-lg border border-border bg-card p-4 space-y-3"
+        aria-label={t("workspace.apps.builtins")}
+      >
+        <h2 className="text-[15px] font-semibold">
           {t("workspace.apps.builtins")}
         </h2>
         <p className="text-sm text-muted-foreground">
@@ -790,7 +1042,7 @@ export function PluginsInstalledPage() {
         )}
       </section>
 
-      <h2 className="text-base font-semibold">
+      <h2 className="text-[15px] font-semibold">
         {t("workspace.apps.optional")}
       </h2>
       {unackedSafeModes.length > 0 && (
@@ -889,7 +1141,7 @@ export function PluginsInstalledPage() {
               className="h-8 shrink-0"
               onClick={() => {
                 if (batchMode) {
-                  setSelectedIds(new Set());
+                  setRowSelection({});
                   setBatchMode(false);
                 } else {
                   setBatchMode(true);
@@ -897,8 +1149,8 @@ export function PluginsInstalledPage() {
               }}
             >
               {batchMode
-                ? t("console.batch.exit", { defaultValue: "退出批量" })
-                : t("console.batch.enter", { defaultValue: "批量选择" })}
+                ? t("console.batch.exit", { defaultValue: "Exit Batch" })
+                : t("console.batch.enter", { defaultValue: "Batch Select" })}
             </Button>
           ) : undefined
         }
@@ -911,404 +1163,89 @@ export function PluginsInstalledPage() {
         }}
       />
 
-      {loading && plugins.length === 0 ? (
-        <div className="rounded-lg border border-border bg-card p-4 space-y-3">
-          <Skeleton className="h-10 w-full" />
-          <Skeleton className="h-16 w-full" />
-          <Skeleton className="h-16 w-full" />
-        </div>
-      ) : filteredPlugins.length === 0 ? (
-        <EmptyState
-          icon={<Blocks className="h-5 w-5" />}
-          title={t("page.plugins.empty_title", {
-            defaultValue: "No matching plugins",
-          })}
-          description={t("page.plugins.empty_desc", {
-            defaultValue:
-              "Install plugins from the catalog or upload a signed .urplug package.",
-          })}
-          action={
+      <DataTable
+        columns={columns}
+        data={filteredPlugins}
+        getRowId={(p) => getPluginId(p)}
+        loading={loading && plugins.length === 0}
+        skeletonRows={4}
+        emptyIcon={<Blocks className="h-5 w-5" />}
+        emptyTitle={t("page.plugins.empty_title", {
+          defaultValue: "No matching plugins",
+        })}
+        emptyDescription={t("page.plugins.empty_desc", {
+          defaultValue:
+            "Install plugins from the catalog or upload a signed .urplug package.",
+        })}
+        emptyAction={
+          <Button
+            size="sm"
+            onClick={() => navigate("/console/plugins/catalog")}
+          >
+            <Store className="h-4 w-4 mr-1.5" />
+            {t("page.plugins.browse_catalog", {
+              defaultValue: "Browse Catalog",
+            })}
+          </Button>
+        }
+        enableRowSelection={canWritePlugins && batchMode}
+        rowSelection={rowSelection}
+        onRowSelectionChange={setRowSelection}
+        bulkActions={(selected, clear) => (
+          <>
+            <SuperAdminHint allowed={isSuperAdmin}>
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                disabled={batchOperating || !isSuperAdmin}
+                onClick={() => {
+                  const toEnable = selected.filter((p) => !p.enabled);
+                  if (toEnable.length === 0) {
+                    toast(
+                      t("page.plugins.batch_none_disabled", {
+                        defaultValue:
+                          "All selected plugins are already enabled.",
+                      }),
+                    );
+                    return;
+                  }
+                  setStepUpAction({
+                    kind: "batch_enable",
+                    plugins: toEnable,
+                  });
+                }}
+              >
+                {t("page.plugins.batch_enable", {
+                  defaultValue: "Batch Enable",
+                })}
+              </Button>
+            </SuperAdminHint>
             <Button
+              type="button"
               size="sm"
-              onClick={() => navigate("/console/plugins/catalog")}
+              variant="outline"
+              disabled={batchOperating}
+              onClick={() => void handleBatchDisable(selected, clear)}
             >
-              <Store className="h-4 w-4 mr-1.5" />
-              {t("page.plugins.browse_catalog", {
-                defaultValue: "Browse Catalog",
+              {t("page.plugins.batch_disable", {
+                defaultValue: "Batch Disable",
               })}
             </Button>
-          }
-        />
-      ) : (
-        <div className="space-y-3">
-          {canWritePlugins && batchMode && selectedIds.size > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3.5 py-2 text-xs">
-              <span className="font-medium text-foreground">
-                {t("page.plugins.batch_selected_count", {
-                  defaultValue: "{{count}} plugin(s) selected",
-                  count: selectedIds.size,
-                })}
-              </span>
-              <div className="flex flex-wrap items-center gap-2">
-                <SuperAdminHint allowed={isSuperAdmin}>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="default"
-                    disabled={batchOperating || !isSuperAdmin}
-                    onClick={() => {
-                      const toEnable = selectedPlugins.filter(
-                        (p) => !p.enabled,
-                      );
-                      if (toEnable.length === 0) {
-                        toast(
-                          t("page.plugins.batch_none_disabled", {
-                            defaultValue:
-                              "All selected plugins are already enabled.",
-                          }),
-                        );
-                        return;
-                      }
-                      setStepUpAction({
-                        kind: "batch_enable",
-                        plugins: toEnable,
-                      });
-                    }}
-                  >
-                    {t("page.plugins.batch_enable", {
-                      defaultValue: "Batch Enable",
-                    })}
-                  </Button>
-                </SuperAdminHint>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={batchOperating}
-                  onClick={() => void handleBatchDisable()}
-                >
-                  {t("page.plugins.batch_disable", {
-                    defaultValue: "Batch Disable",
-                  })}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  disabled={batchOperating}
-                  onClick={() => setSelectedIds(new Set())}
-                >
-                  {t("page.plugins.batch_clear", {
-                    defaultValue: "Clear",
-                  })}
-                </Button>
-              </div>
-            </div>
-          )}
-
-          <div className="rounded-lg border border-border bg-card overflow-hidden">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  {canWritePlugins && batchMode && (
-                    <TableHead className="w-10">
-                      <Checkbox
-                        checked={
-                          allFilteredSelected
-                            ? true
-                            : someFilteredSelected
-                              ? "indeterminate"
-                              : false
-                        }
-                        aria-label={t("page.plugins.select_all", {
-                          defaultValue: "Select all plugins",
-                        })}
-                        onCheckedChange={toggleSelectAll}
-                      />
-                    </TableHead>
-                  )}
-                  <TableHead className="w-[44%]">
-                    {t("page.plugins.col_plugin", { defaultValue: "Plugin" })}
-                  </TableHead>
-                  <TableHead className="w-[14%]">
-                    {t("page.plugins.col_status", { defaultValue: "Status" })}
-                  </TableHead>
-                  <TableHead className="w-[14%]">
-                    {t("page.open_platform.plugins.auto_update")}
-                  </TableHead>
-                  <TableHead className="w-[24%] text-right">
-                    {t("page.open_platform.plugins.actions")}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredPlugins.map((plugin) => {
-                  const pid = getPluginId(plugin);
-                  const meta = resolvePluginMeta(plugin);
-                  const displayName = meta.name;
-                  const version = getPluginVersion(plugin);
-                  const publisher =
-                    plugin.publisher ?? plugin.manifest?.publisher;
-                  const sourceKey = getInstallSourceI18nKey(
-                    plugin.install_source,
-                  );
-                  const updateInfo = updateMap.get(pid);
-                  const primaryAction = plugin.manifest?.actions?.[0];
-                  const isUpgrading = upgradingPluginId === pid;
-                  const isRestoring = restoringPluginId === pid;
-                  const runtimeStatus = plugin.incompatible_reason
-                    ? "incompatible"
-                    : (plugin.status ??
-                      (plugin.enabled ? "running" : "stopped"));
-
-                  return (
-                    <TableRow key={pid} className="align-top">
-                      {canWritePlugins && batchMode && (
-                        <TableCell className="py-3.5">
-                          <Checkbox
-                            checked={selectedIds.has(pid)}
-                            aria-label={t("page.plugins.select_plugin", {
-                              defaultValue: "Select {{name}}",
-                              name: displayName,
-                            })}
-                            onCheckedChange={() => toggleSelectRow(pid)}
-                          />
-                        </TableCell>
-                      )}
-                      <TableCell className="space-y-1.5 py-3.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Link
-                            to={`/console/plugins/${encodeURIComponent(pid)}`}
-                            className="font-semibold text-sm text-foreground hover:underline"
-                          >
-                            {displayName}
-                          </Link>
-                          <span className="font-mono text-xs text-muted-foreground">
-                            v{version}
-                          </span>
-                          {publisher && (
-                            <span className="text-xs text-muted-foreground">
-                              · {publisher}
-                            </span>
-                          )}
-                          {sourceKey && (
-                            <Badge
-                              variant="outline"
-                              className="text-[11px] font-normal text-muted-foreground"
-                            >
-                              {t(sourceKey)}
-                            </Badge>
-                          )}
-                          {plugin.warning_untested && (
-                            <Badge variant="warning" className="text-[11px]">
-                              {t("page.plugins.untested", {
-                                defaultValue: "Untested",
-                              })}
-                            </Badge>
-                          )}
-                        </div>
-
-                        {meta.description && (
-                          <p className="text-xs text-muted-foreground line-clamp-2 max-w-2xl">
-                            {meta.description}
-                          </p>
-                        )}
-
-                        {updateInfo && (
-                          <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs">
-                            <ArrowUpCircle className="h-3.5 w-3.5 text-primary shrink-0" />
-                            <span>
-                              {t("page.plugins.update_available_inline", {
-                                defaultValue:
-                                  "Version {{version}} is available.",
-                                version: updateInfo.release.version,
-                              })}
-                            </span>
-                            {canWritePlugins && (
-                              <button
-                                type="button"
-                                disabled={isUpgrading}
-                                onClick={() => void handleUpgrade(plugin)}
-                                className="font-medium text-primary hover:underline cursor-pointer disabled:opacity-50"
-                              >
-                                {isUpgrading
-                                  ? t("page.plugins.updating", {
-                                      defaultValue: "Updating…",
-                                    })
-                                  : t("page.plugins.update_now", {
-                                      defaultValue: "Update now",
-                                    })}
-                              </button>
-                            )}
-                          </div>
-                        )}
-
-                        {(plugin.last_error || plugin.incompatible_reason) && (
-                          <div className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-1.5 text-xs text-destructive">
-                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                            <span className="flex-1 min-w-0 truncate">
-                              {plugin.last_error ||
-                                t("page.plugins.incompatible_inline", {
-                                  defaultValue:
-                                    "Incompatible with current core version.",
-                                })}
-                            </span>
-                            {plugin.was_enabled_before_incompat &&
-                              canWritePlugins && (
-                                <SuperAdminHint allowed={isSuperAdmin}>
-                                  <button
-                                    type="button"
-                                    disabled={isRestoring || !isSuperAdmin}
-                                    onClick={() => void handleRestore(plugin)}
-                                    className="inline-flex items-center gap-1 font-medium underline cursor-pointer disabled:opacity-50"
-                                  >
-                                    <RotateCcw className="h-3 w-3" />
-                                    {t("page.plugins.restore", {
-                                      defaultValue: "Restore",
-                                    })}
-                                  </button>
-                                </SuperAdminHint>
-                              )}
-                          </div>
-                        )}
-
-                        {canWritePlugins &&
-                          plugin.status === "pending_reapproval" && (
-                            // A staged upgrade keeps the old version running until a
-                            // super admin approves the enlarged permissions here.
-                            <div className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--um-warning-border)] bg-[var(--um-warning-bg,transparent)] px-2.5 py-1.5 text-xs text-[var(--um-warning-text)]">
-                              <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-                              <span className="flex-1 min-w-0">
-                                {t("page.plugins.permission_diff_title", {
-                                  defaultValue:
-                                    "Expanded permissions require re-approval",
-                                })}
-                              </span>
-                              <SuperAdminHint allowed={isSuperAdmin}>
-                                <button
-                                  type="button"
-                                  disabled={isRestoring || !isSuperAdmin}
-                                  onClick={() => void handleRestore(plugin)}
-                                  className="inline-flex items-center gap-1 font-medium underline cursor-pointer disabled:opacity-50"
-                                >
-                                  {t("page.plugins.reapprove_restore", {
-                                    defaultValue: "Approve & Restore",
-                                  })}
-                                </button>
-                              </SuperAdminHint>
-                            </div>
-                          )}
-
-                        {canWritePlugins && (
-                          <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-muted-foreground">
-                            {/* Disabling stays a plain plugins:write action. */}
-                            <SuperAdminHint
-                              allowed={isSuperAdmin || Boolean(plugin.enabled)}
-                            >
-                              <button
-                                type="button"
-                                disabled={!isSuperAdmin && !plugin.enabled}
-                                onClick={() => void handleToggleEnable(plugin)}
-                                className="hover:text-foreground hover:underline cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-                              >
-                                {plugin.enabled
-                                  ? t("page.plugins.action_disable", {
-                                      defaultValue: "Disable",
-                                    })
-                                  : t("page.plugins.action_enable", {
-                                      defaultValue: "Enable",
-                                    })}
-                              </button>
-                            </SuperAdminHint>
-                            <span aria-hidden="true">|</span>
-                            <SuperAdminHint allowed={isSuperAdmin}>
-                              <button
-                                type="button"
-                                disabled={!isSuperAdmin}
-                                onClick={() => {
-                                  setPurgeData(false);
-                                  setUninstallTarget(plugin);
-                                }}
-                                className="text-destructive hover:underline cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-                              >
-                                {t("page.plugins.action_delete", {
-                                  defaultValue: "Delete",
-                                })}
-                              </button>
-                            </SuperAdminHint>
-                          </div>
-                        )}
-                      </TableCell>
-
-                      <TableCell className="py-3.5">
-                        <Badge variant={getRuntimeStatusVariant(runtimeStatus)}>
-                          {t(`page.plugins.status_${runtimeStatus}`, {
-                            defaultValue: runtimeStatus,
-                          })}
-                        </Badge>
-                      </TableCell>
-
-                      <TableCell className="py-3.5">
-                        <SuperAdminHint allowed={isSuperAdmin}>
-                          <Switch
-                            checked={Boolean(plugin.auto_update)}
-                            disabled={
-                              !canWritePlugins ||
-                              !isSuperAdmin ||
-                              togglingAutoUpdateId === pid
-                            }
-                            aria-label={t(
-                              "page.open_platform.plugins.auto_update",
-                            )}
-                            onCheckedChange={(checked) =>
-                              void handleToggleAutoUpdate(plugin, checked)
-                            }
-                          />
-                        </SuperAdminHint>
-                      </TableCell>
-
-                      <TableCell className="py-3.5 text-right">
-                        <div className="inline-flex flex-wrap items-center justify-end gap-2">
-                          {primaryAction && canWritePlugins && (
-                            <Button
-                              size="sm"
-                              variant={getActionButtonVariant(
-                                primaryAction.kind,
-                              )}
-                              disabled={
-                                !plugin.enabled ||
-                                runningActionKey ===
-                                  `${pid}:${primaryAction.id}`
-                              }
-                              onClick={() =>
-                                void handleRunAction(plugin, primaryAction)
-                              }
-                            >
-                              <Play className="h-3.5 w-3.5 mr-1" />
-                              {t(primaryAction.label_key, {
-                                defaultValue: primaryAction.id,
-                              })}
-                            </Button>
-                          )}
-                          <Button size="sm" variant="outline" asChild>
-                            <Link
-                              to={`/console/plugins/${encodeURIComponent(pid)}`}
-                            >
-                              {t("page.plugins.configure", {
-                                defaultValue: "Configure",
-                              })}
-                            </Link>
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </div>
-        </div>
-      )}
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={batchOperating}
+              onClick={clear}
+            >
+              {t("page.plugins.batch_clear", {
+                defaultValue: "Clear",
+              })}
+            </Button>
+          </>
+        )}
+      />
 
       <ExtensionInstallDialog
         open={uploadOpen}

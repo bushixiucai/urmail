@@ -343,14 +343,14 @@ describe("PluginsInstalledPage Step-Up for super-admin lifecycle operations", ()
       (screen.getByRole("button", { name: "Restore" }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
-    expect(
-      (screen.getByRole("button", { name: "Enable" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
-    expect(
-      (screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
+
+    fireEvent.keyDown(screen.getByTestId("plugin-actions-alpha"), {
+      key: "Enter",
+    });
+    const enableItem = await screen.findByRole("menuitem", { name: "Enable" });
+    const deleteItem = screen.getByRole("menuitem", { name: "Delete" });
+    expect(enableItem.getAttribute("aria-disabled")).toBe("true");
+    expect(deleteItem.getAttribute("aria-disabled")).toBe("true");
     expect(
       document.querySelector('span[title="error.SUPER_ADMIN_REQUIRED"]'),
     ).not.toBeNull();

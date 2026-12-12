@@ -8,6 +8,7 @@ import {
   KeyRound,
   ListChecks,
   Mail,
+  MoreHorizontal,
   Plus,
   Power,
   Trash2,
@@ -36,6 +37,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import {
@@ -433,7 +441,7 @@ export function MailboxListPage() {
         if (!canWrite) return null;
         const m = row.original;
         return (
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
+          <div className="flex items-center justify-end gap-1.5">
             <Button
               size="sm"
               variant="outline"
@@ -445,34 +453,41 @@ export function MailboxListPage() {
               <KeyRound className="h-3.5 w-3.5 mr-1" />
               {t("page.mailboxes.change_password")}
             </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => openQuotaDialog(m)}
-            >
-              <HardDrive className="h-3.5 w-3.5 mr-1" />
-              {t("page.mailboxes.quota")}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={toggleMutation.isPending}
-              onClick={() => toggleMutation.mutate(m)}
-            >
-              <Power className="h-3.5 w-3.5 mr-1" />
-              {m.status === "active"
-                ? t("page.mailboxes.disable")
-                : t("page.mailboxes.enable")}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label={t("action.delete")}
-              className="text-destructive hover:bg-destructive/10"
-              onClick={() => setDeleteTarget(m)}
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-8 w-8 p-0"
+                  aria-label={t("common.actions", { defaultValue: "操作" })}
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => openQuotaDialog(m)}>
+                  <HardDrive className="h-3.5 w-3.5" />
+                  {t("page.mailboxes.quota")}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={toggleMutation.isPending}
+                  onSelect={() => toggleMutation.mutate(m)}
+                >
+                  <Power className="h-3.5 w-3.5" />
+                  {m.status === "active"
+                    ? t("page.mailboxes.disable")
+                    : t("page.mailboxes.enable")}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className="text-destructive focus:text-destructive"
+                  onSelect={() => setDeleteTarget(m)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {t("action.delete")}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         );
       },

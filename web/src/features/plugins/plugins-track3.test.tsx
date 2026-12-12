@@ -233,12 +233,15 @@ describe("Track 3: Plugin Install Wizard, Batch Ops & Safe Uninstall", () => {
 
     // Enter batch mode, select Alpha Plugin and Batch Enable
     fireEvent.click(
-      screen.getByRole("button", { name: /批量选择|console\.batch\.enter/ }),
+      screen.getByRole("button", {
+        name: /Batch Select|批量选择|console\.batch\.enter/,
+      }),
     );
-    fireEvent.click(
-      screen.getByRole("checkbox", { name: "Select Alpha Plugin" }),
-    );
-    expect(screen.getByText("1 plugin(s) selected")).toBeTruthy();
+    const rowCheckboxes = screen.getAllByRole("checkbox", {
+      name: /选择行|Select row|console\.table\.select_row/,
+    });
+    fireEvent.click(rowCheckboxes[0]);
+    expect(screen.getByText(/已选 1 项|1 selected/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Batch Enable" }));
     fireEvent.click(screen.getByRole("button", { name: "Verify Step-Up" }));
@@ -251,8 +254,11 @@ describe("Track 3: Plugin Install Wizard, Batch Ops & Safe Uninstall", () => {
     });
 
     // Safe Uninstall with purgeData checked
-    const deleteButtons = screen.getAllByRole("button", { name: "Delete" });
-    fireEvent.click(deleteButtons[0]);
+    fireEvent.keyDown(screen.getByTestId("plugin-actions-alpha-plugin"), {
+      key: "Enter",
+    });
+    const deleteItem = await screen.findByRole("menuitem", { name: "Delete" });
+    fireEvent.click(deleteItem);
 
     expect(
       screen.getByText(

@@ -13,7 +13,6 @@ import {
   HardDrive,
   HardDriveDownload,
   Mail,
-  Palette,
   RefreshCw,
   ScrollText,
   SendHorizontal,
@@ -21,7 +20,6 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
-  Users,
 } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import { request } from "@/lib/api/client";
@@ -118,16 +116,36 @@ const DOT_TONE_CLASS: Record<StatusTone, string> = {
   neutral: "bg-muted-foreground/50",
 };
 
-const PILL_TONE_CLASS: Record<StatusTone, string> = {
+const CELL_TONE_CLASS: Record<StatusTone, string> = {
   healthy:
-    "border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--background))] text-foreground",
-  warning:
-    "border-[var(--um-warning-border)] bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]",
-  critical:
-    "border-[var(--um-danger-border)] bg-[var(--um-danger-fill)] text-[var(--um-danger-text)]",
+    "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))]",
+  warning: "border-[var(--um-warning-border)] bg-[var(--um-warning-fill)]",
+  critical: "border-[var(--um-danger-border)] bg-[var(--um-danger-fill)]",
   neutral:
-    "border-[var(--console-border,var(--border))] bg-[var(--console-surface-subtle,var(--background))] text-foreground",
+    "border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))]",
 };
+
+const VALUE_TONE_CLASS: Record<StatusTone, string> = {
+  healthy: "text-foreground",
+  warning: "text-[var(--um-warning-text)]",
+  critical: "text-[var(--um-danger-text)]",
+  neutral: "text-muted-foreground",
+};
+
+const TONE_PRIORITY: Record<StatusTone, number> = {
+  neutral: 0,
+  healthy: 1,
+  warning: 2,
+  critical: 3,
+};
+
+function combineTones(...tones: StatusTone[]): StatusTone {
+  return tones.reduce<StatusTone>(
+    (worst, current) =>
+      TONE_PRIORITY[current] > TONE_PRIORITY[worst] ? current : worst,
+    "neutral",
+  );
+}
 
 function formatPlatformVersion(version: string): string {
   const trimmed = version.trim();
@@ -162,14 +180,8 @@ export function DashboardPage() {
   const canBackup = auth
     ? auth.hasAnyPermission("backup:read", "backup:manage")
     : false;
-  const canReadAdmins = auth
-    ? auth.hasAnyPermission("admins:read", "admins:manage")
-    : false;
   const canReadAudit = auth
     ? auth.hasAnyPermission("audit:read", "audit:export")
-    : false;
-  const canAppearance = auth
-    ? auth.hasAnyPermission("appearance:read", "appearance:write")
     : false;
 
   const [setupDismissed, setSetupDismissed] = useState<boolean>(() => {
@@ -255,6 +267,19 @@ export function DashboardPage() {
       : backupState === "failed"
         ? "critical"
         : "warning";
+
+  const dnsTone: StatusTone = !data
+    ? "neutral"
+    : (data.assets?.domains_attention ?? 0) > 0
+      ? "warning"
+      : "healthy";
+
+  const runtimeCellTone = combineTones(dbTone, agentTone);
+  const mailFlowCellTone = combineTones(deliveryTone, queueTone);
+  const securityCellTone = combineTones(
+    ...(canSystem ? [certTone] : []),
+    ...(canDomains ? [dnsTone] : []),
+  );
 
   const attentionItems: AttentionItem[] = [];
   if (data) {
@@ -470,229 +495,335 @@ export function DashboardPage() {
         />
       )}
 
-      {/* Row 1: Compact Infrastructure Health Strip */}
+      {/* Row 1: 4-Cell Structured Infrastructure Health Grid */}
       <section
         aria-label={t("console.ops.health_strip", {
           defaultValue: "系统健康状态栏",
         })}
-        className="rounded-lg border border-[var(--console-border,var(--border))] bg-[var(--console-surface,var(--card))] shadow-[var(--console-shadow-card,none)] px-3 py-2.5"
       >
         {isLoading ? (
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-            <Skeleton className="h-7 w-full" />
-            <Skeleton className="h-7 w-full" />
-            <Skeleton className="h-7 w-full" />
-            <Skeleton className="h-7 w-full" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            <Skeleton className="h-[88px] w-full rounded-lg" />
+            <Skeleton className="h-[88px] w-full rounded-lg" />
+            <Skeleton className="h-[88px] w-full rounded-lg" />
+            <Skeleton className="h-[88px] w-full rounded-lg" />
           </div>
         ) : (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* DB status */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            {/* Cell 1: Core Runtime (DB + Agent) */}
             <div
               className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs",
-                PILL_TONE_CLASS[dbTone],
+                "rounded-lg border px-3.5 py-3 shadow-[var(--console-shadow-card,none)] flex flex-col justify-between gap-2",
+                CELL_TONE_CLASS[runtimeCellTone],
               )}
             >
-              <span
-                className={cn(
-                  "h-1.5 w-1.5 rounded-full shrink-0",
-                  DOT_TONE_CLASS[dbTone],
-                )}
-              />
-              <Database className="h-3.5 w-3.5 opacity-65 shrink-0" />
-              <span className="text-muted-foreground">
-                {t("console.ops.db", { defaultValue: "数据库" })}:
-              </span>
-              <span className="font-medium tabular-nums">
-                {dbOk
-                  ? t("console.ops.all_healthy", { defaultValue: "正常" })
-                  : t("console.ops.unhealthy", { defaultValue: "异常" })}
-              </span>
-            </div>
-
-            {/* Agent sync status */}
-            <div
-              className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs",
-                PILL_TONE_CLASS[agentTone],
-              )}
-            >
-              <span
-                className={cn(
-                  "h-1.5 w-1.5 rounded-full shrink-0",
-                  DOT_TONE_CLASS[agentTone],
-                )}
-              />
-              <span className="text-muted-foreground">
-                {t("console.ops.agent", { defaultValue: "配置同步 (Agent)" })}:
-              </span>
-              <span className="font-medium tabular-nums">
-                {t(`console.ops.agent_${agentStatus}`, {
-                  defaultValue: agentStatus,
-                })}
-              </span>
-              {data?.platform?.agent?.applied_generation && (
-                <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                  {data.platform.agent.applied_generation.slice(0, 8)}
-                </span>
-              )}
-            </div>
-
-            {/* 24h Delivery acceptance rate */}
-            {canDelivery && (
-              <Link
-                to="/console/delivery"
-                className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors hover:border-foreground/25 hover:bg-muted/40",
-                  PILL_TONE_CLASS[deliveryTone],
-                )}
-              >
-                <span
-                  className={cn(
-                    "h-1.5 w-1.5 rounded-full shrink-0",
-                    DOT_TONE_CLASS[deliveryTone],
-                  )}
-                />
-                <SendHorizontal className="h-3.5 w-3.5 opacity-65 shrink-0" />
-                <span className="text-muted-foreground">
-                  {t("console.ops.delivery_24h", {
-                    defaultValue: "24h 投递接受率",
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                  <Database className="h-3.5 w-3.5 shrink-0" />
+                  {t("console.ops.group_runtime", {
+                    defaultValue: "核心运行",
                   })}
-                  :
                 </span>
-                <span className="font-medium tabular-nums">
-                  {deliveryRateText}
-                </span>
-              </Link>
-            )}
+                <span
+                  className={cn(
+                    "h-2 w-2 rounded-full shrink-0",
+                    DOT_TONE_CLASS[runtimeCellTone],
+                  )}
+                />
+              </div>
+              <div className="space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                    <span
+                      className={cn(
+                        "h-1.5 w-1.5 rounded-full shrink-0",
+                        DOT_TONE_CLASS[dbTone],
+                      )}
+                    />
+                    {t("console.ops.db", { defaultValue: "数据库" })}
+                  </span>
+                  <span
+                    className={cn(
+                      "font-medium tabular-nums",
+                      VALUE_TONE_CLASS[dbTone],
+                    )}
+                  >
+                    {dbOk
+                      ? t("console.ops.all_healthy", { defaultValue: "正常" })
+                      : t("console.ops.unhealthy", { defaultValue: "异常" })}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-muted-foreground truncate">
+                    <span
+                      className={cn(
+                        "h-1.5 w-1.5 rounded-full shrink-0",
+                        DOT_TONE_CLASS[agentTone],
+                      )}
+                    />
+                    <span className="truncate">
+                      {t("console.ops.agent", {
+                        defaultValue: "配置同步 (Agent)",
+                      })}
+                    </span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 shrink-0">
+                    <span
+                      className={cn(
+                        "font-medium tabular-nums",
+                        VALUE_TONE_CLASS[agentTone],
+                      )}
+                    >
+                      {t(`console.ops.agent_${agentStatus}`, {
+                        defaultValue: agentStatus,
+                      })}
+                    </span>
+                    {data?.platform?.agent?.applied_generation && (
+                      <span
+                        title={data.platform.agent.applied_generation}
+                        className="font-mono text-[11px] tabular-nums text-muted-foreground"
+                      >
+                        {data.platform.agent.applied_generation.slice(0, 8)}
+                      </span>
+                    )}
+                  </span>
+                </div>
+              </div>
+            </div>
 
-            {/* Mail Queue depth */}
+            {/* Cell 2: Mail Flow (24h Rate + Queue) */}
             {canDelivery && (
-              <Link
-                to="/console/delivery"
+              <div
                 className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors hover:border-foreground/25 hover:bg-muted/40",
-                  PILL_TONE_CLASS[queueTone],
+                  "rounded-lg border px-3.5 py-3 shadow-[var(--console-shadow-card,none)] flex flex-col justify-between gap-2",
+                  CELL_TONE_CLASS[mailFlowCellTone],
                 )}
               >
-                <span
-                  className={cn(
-                    "h-1.5 w-1.5 rounded-full shrink-0",
-                    DOT_TONE_CLASS[queueTone],
-                  )}
-                />
-                <span className="text-muted-foreground">
-                  {t("console.ops.queue", { defaultValue: "投递队列" })}:
-                </span>
-                <span className="font-medium tabular-nums">
-                  {queueDepth ?? "—"}
-                </span>
-              </Link>
-            )}
-
-            {/* Certificates expiring in 30d / errors */}
-            {canSystem && (
-              <Link
-                to="/console/certificates"
-                className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors hover:border-foreground/25 hover:bg-muted/40",
-                  PILL_TONE_CLASS[certTone],
-                )}
-              >
-                <span
-                  className={cn(
-                    "h-1.5 w-1.5 rounded-full shrink-0",
-                    DOT_TONE_CLASS[certTone],
-                  )}
-                />
-                <ShieldCheck className="h-3.5 w-3.5 opacity-65 shrink-0" />
-                <span className="text-muted-foreground">
-                  {t("console.ops.certs", { defaultValue: "TLS 证书" })}:
-                </span>
-                <span className="font-medium tabular-nums">
-                  {certWarnings > 0 ? (
-                    <>
-                      {certWarnings}{" "}
-                      {t("console.ops.expiring_or_error", {
-                        defaultValue: "项预警",
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <SendHorizontal className="h-3.5 w-3.5 shrink-0" />
+                    {t("console.ops.group_mail_flow", {
+                      defaultValue: "邮件投递",
+                    })}
+                  </span>
+                  <span
+                    className={cn(
+                      "h-2 w-2 rounded-full shrink-0",
+                      DOT_TONE_CLASS[mailFlowCellTone],
+                    )}
+                  />
+                </div>
+                <div className="space-y-1.5 text-xs">
+                  <Link
+                    to="/console/delivery"
+                    className="group flex items-center justify-between gap-2 rounded-sm transition-colors hover:text-foreground"
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-muted-foreground group-hover:text-foreground">
+                      <span
+                        className={cn(
+                          "h-1.5 w-1.5 rounded-full shrink-0",
+                          DOT_TONE_CLASS[deliveryTone],
+                        )}
+                      />
+                      {t("console.ops.delivery_24h", {
+                        defaultValue: "24h 投递接受率",
                       })}
-                    </>
-                  ) : (
-                    t("console.ops.all_healthy", { defaultValue: "正常" })
-                  )}
-                </span>
-              </Link>
+                    </span>
+                    <span
+                      className={cn(
+                        "font-medium tabular-nums",
+                        VALUE_TONE_CLASS[deliveryTone],
+                      )}
+                    >
+                      {deliveryRateText}
+                    </span>
+                  </Link>
+                  <Link
+                    to="/console/delivery"
+                    className="group flex items-center justify-between gap-2 rounded-sm transition-colors hover:text-foreground"
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-muted-foreground group-hover:text-foreground">
+                      <span
+                        className={cn(
+                          "h-1.5 w-1.5 rounded-full shrink-0",
+                          DOT_TONE_CLASS[queueTone],
+                        )}
+                      />
+                      {t("console.ops.queue", { defaultValue: "投递队列" })}
+                    </span>
+                    <span
+                      className={cn(
+                        "font-medium tabular-nums",
+                        VALUE_TONE_CLASS[queueTone],
+                      )}
+                    >
+                      {queueDepth ?? "—"}
+                    </span>
+                  </Link>
+                </div>
+              </div>
             )}
 
-            {/* Latest backup state */}
+            {/* Cell 3: Security (TLS + DNS) */}
+            {(canSystem || canDomains) && (
+              <div
+                className={cn(
+                  "rounded-lg border px-3.5 py-3 shadow-[var(--console-shadow-card,none)] flex flex-col justify-between gap-2",
+                  CELL_TONE_CLASS[securityCellTone],
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                    {t("console.ops.group_security", {
+                      defaultValue: "安全与解析",
+                    })}
+                  </span>
+                  <span
+                    className={cn(
+                      "h-2 w-2 rounded-full shrink-0",
+                      DOT_TONE_CLASS[securityCellTone],
+                    )}
+                  />
+                </div>
+                <div className="space-y-1.5 text-xs">
+                  {canSystem && (
+                    <Link
+                      to="/console/certificates"
+                      className="group flex items-center justify-between gap-2 rounded-sm transition-colors hover:text-foreground"
+                    >
+                      <span className="inline-flex items-center gap-1.5 text-muted-foreground group-hover:text-foreground">
+                        <span
+                          className={cn(
+                            "h-1.5 w-1.5 rounded-full shrink-0",
+                            DOT_TONE_CLASS[certTone],
+                          )}
+                        />
+                        {t("console.ops.certs", { defaultValue: "TLS 证书" })}
+                      </span>
+                      <span
+                        className={cn(
+                          "font-medium tabular-nums",
+                          VALUE_TONE_CLASS[certTone],
+                        )}
+                      >
+                        {certWarnings > 0 ? (
+                          <>
+                            {certWarnings}{" "}
+                            {t("console.ops.expiring_or_error", {
+                              defaultValue: "项预警",
+                            })}
+                          </>
+                        ) : (
+                          t("console.ops.all_healthy", { defaultValue: "正常" })
+                        )}
+                      </span>
+                    </Link>
+                  )}
+                  {canDomains && (
+                    <Link
+                      to="/console/domains"
+                      className="group flex items-center justify-between gap-2 rounded-sm transition-colors hover:text-foreground"
+                    >
+                      <span className="inline-flex items-center gap-1.5 text-muted-foreground group-hover:text-foreground">
+                        <span
+                          className={cn(
+                            "h-1.5 w-1.5 rounded-full shrink-0",
+                            DOT_TONE_CLASS[dnsTone],
+                          )}
+                        />
+                        {t("console.ops.dns_health", {
+                          defaultValue: "DNS 状态",
+                        })}
+                      </span>
+                      <span
+                        className={cn(
+                          "font-medium tabular-nums",
+                          VALUE_TONE_CLASS[dnsTone],
+                        )}
+                      >
+                        {(data?.assets?.domains_attention ?? 0) > 0 ? (
+                          <>
+                            {data?.assets?.domains_attention}{" "}
+                            {t("console.ops.attention_needed", {
+                              defaultValue: "项异常",
+                            })}
+                          </>
+                        ) : (
+                          t("console.ops.all_healthy", { defaultValue: "正常" })
+                        )}
+                      </span>
+                    </Link>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Cell 4: Recovery (Backup) */}
             {canBackup && (
-              <Link
-                to="/console/backup"
+              <div
                 className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors hover:border-foreground/25 hover:bg-muted/40",
-                  PILL_TONE_CLASS[backupTone],
+                  "rounded-lg border px-3.5 py-3 shadow-[var(--console-shadow-card,none)] flex flex-col justify-between gap-2",
+                  CELL_TONE_CLASS[backupTone],
                 )}
               >
-                <span
-                  className={cn(
-                    "h-1.5 w-1.5 rounded-full shrink-0",
-                    DOT_TONE_CLASS[backupTone],
-                  )}
-                />
-                <HardDriveDownload className="h-3.5 w-3.5 opacity-65 shrink-0" />
-                <span className="text-muted-foreground">
-                  {t("console.ops.backup", { defaultValue: "最近备份" })}:
-                </span>
-                <span className="font-medium tabular-nums">
-                  {backupState
-                    ? t(`dashboard.backup_status.${backupState}`, {
-                        defaultValue: backupState,
-                      })
-                    : "—"}
-                </span>
-              </Link>
-            )}
-
-            {/* DNS Health indicator when domains permission exists */}
-            {canDomains && (
-              <Link
-                to="/console/domains"
-                className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors hover:border-foreground/25 hover:bg-muted/40",
-                  PILL_TONE_CLASS[
-                    (data?.assets?.domains_attention ?? 0) > 0
-                      ? "warning"
-                      : "healthy"
-                  ],
-                )}
-              >
-                <span
-                  className={cn(
-                    "h-1.5 w-1.5 rounded-full shrink-0",
-                    DOT_TONE_CLASS[
-                      (data?.assets?.domains_attention ?? 0) > 0
-                        ? "warning"
-                        : "healthy"
-                    ],
-                  )}
-                />
-                <Globe className="h-3.5 w-3.5 opacity-65 shrink-0" />
-                <span className="text-muted-foreground">
-                  {t("console.ops.dns_health", { defaultValue: "DNS 状态" })}:
-                </span>
-                <span className="font-medium tabular-nums">
-                  {(data?.assets?.domains_attention ?? 0) > 0 ? (
-                    <>
-                      {data?.assets?.domains_attention}{" "}
-                      {t("console.ops.attention_needed", {
-                        defaultValue: "项异常",
-                      })}
-                    </>
-                  ) : (
-                    t("console.ops.all_healthy", { defaultValue: "正常" })
-                  )}
-                </span>
-              </Link>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <HardDriveDownload className="h-3.5 w-3.5 shrink-0" />
+                    {t("console.ops.group_recovery", {
+                      defaultValue: "容灾备份",
+                    })}
+                  </span>
+                  <span
+                    className={cn(
+                      "h-2 w-2 rounded-full shrink-0",
+                      DOT_TONE_CLASS[backupTone],
+                    )}
+                  />
+                </div>
+                <div className="space-y-1.5 text-xs">
+                  <Link
+                    to="/console/backup"
+                    className="group flex items-center justify-between gap-2 rounded-sm transition-colors hover:text-foreground"
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-muted-foreground group-hover:text-foreground">
+                      <span
+                        className={cn(
+                          "h-1.5 w-1.5 rounded-full shrink-0",
+                          DOT_TONE_CLASS[backupTone],
+                        )}
+                      />
+                      {t("console.ops.backup", { defaultValue: "最近备份" })}
+                    </span>
+                    <span
+                      className={cn(
+                        "font-medium tabular-nums",
+                        VALUE_TONE_CLASS[backupTone],
+                      )}
+                    >
+                      {backupState
+                        ? t(`dashboard.backup_status.${backupState}`, {
+                            defaultValue: backupState,
+                          })
+                        : "—"}
+                    </span>
+                  </Link>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
+                    <span>
+                      {data?.health?.last_backup?.finished_at
+                        ? formatH23DateTime(data.health.last_backup.finished_at)
+                        : data?.health?.last_backup?.started_at
+                          ? formatH23DateTime(
+                              data.health.last_backup.started_at,
+                            )
+                          : "—"}
+                    </span>
+                    {data?.health?.last_backup?.bytes != null && (
+                      <span>{formatBytes(data.health.last_backup.bytes)}</span>
+                    )}
+                  </div>
+                </div>
+              </div>
             )}
           </div>
         )}
@@ -706,7 +837,7 @@ export function DashboardPage() {
           <Card className="bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))] shadow-[var(--console-shadow-card,none)]">
             <CardHeader className="px-5 py-4 border-b border-[var(--console-border,var(--border))] flex flex-row items-center justify-between space-y-0">
               <div className="space-y-0.5">
-                <CardTitle className="text-sm font-semibold tracking-tight flex items-center gap-2">
+                <CardTitle className="text-[15px] font-semibold tracking-tight flex items-center gap-2">
                   {attentionItems.length > 0 ? (
                     <ShieldAlert className="h-4 w-4 text-[var(--um-warning-text)]" />
                   ) : (
@@ -856,7 +987,7 @@ export function DashboardPage() {
                         label: t("page.dashboard.step_backup_and_plugins", {
                           defaultValue: "4. 配置备份与插件（可选）",
                         }),
-                        to: "/console/backups",
+                        to: "/console/backup",
                         external: false,
                       },
                     ].map((step) => {
@@ -903,7 +1034,7 @@ export function DashboardPage() {
           {canReadAudit && (
             <Card className="bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))] shadow-[var(--console-shadow-card,none)]">
               <CardHeader className="px-5 py-3.5 border-b border-[var(--console-border,var(--border))] flex flex-row items-center justify-between space-y-0">
-                <CardTitle className="text-sm font-semibold tracking-tight flex items-center gap-2">
+                <CardTitle className="text-[15px] font-semibold tracking-tight flex items-center gap-2">
                   <ScrollText className="h-4 w-4 text-muted-foreground" />
                   {t("page.dashboard.recent_audit", {
                     defaultValue: "近期审计日志",
@@ -1050,7 +1181,7 @@ export function DashboardPage() {
           {/* Quick Actions Panel */}
           <Card className="bg-[var(--console-surface,var(--card))] border-[var(--console-border,var(--border))] shadow-[var(--console-shadow-card,none)]">
             <CardHeader className="px-4 py-3.5 border-b border-[var(--console-border,var(--border))] space-y-0.5">
-              <CardTitle className="text-sm font-semibold tracking-tight">
+              <CardTitle className="text-[15px] font-semibold tracking-tight">
                 {t("page.dashboard.quick_actions", {
                   defaultValue: "常用快捷入口",
                 })}
@@ -1088,22 +1219,6 @@ export function DashboardPage() {
                   <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground/70 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
                 </Link>
               )}
-              {canAppearance && (
-                <Link
-                  to="/console/appearance/customize"
-                  className={quickActionClass}
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Palette className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                    <span className="truncate">
-                      {t("page.dashboard.customize_appearance", {
-                        defaultValue: "自定义外观",
-                      })}
-                    </span>
-                  </span>
-                  <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground/70 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
-                </Link>
-              )}
               {canDelivery && (
                 <Link to="/console/delivery" className={quickActionClass}>
                   <span className="flex items-center gap-2.5 min-w-0">
@@ -1124,17 +1239,6 @@ export function DashboardPage() {
                     <ServerCog className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                     <span className="truncate">
                       {t("nav.system", { defaultValue: "系统设置与诊断" })}
-                    </span>
-                  </span>
-                  <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground/70 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
-                </Link>
-              )}
-              {canReadAdmins && (
-                <Link to="/console/admins" className={quickActionClass}>
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Users className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                    <span className="truncate">
-                      {t("nav.admins", { defaultValue: "管理员与权限" })}
                     </span>
                   </span>
                   <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground/70 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />

@@ -152,7 +152,10 @@ describe("DashboardPage", () => {
     expect(screen.getByText("98.5%")).toBeTruthy();
     expect(screen.getByText("succeeded")).toBeTruthy();
     expect(screen.getByText("domain.create")).toBeTruthy();
-    expect(screen.getByText("管理员与权限")).toBeTruthy();
+    expect(screen.getByText("核心运行")).toBeTruthy();
+    expect(screen.getByText("邮件投递")).toBeTruthy();
+    expect(screen.getByText("安全与解析")).toBeTruthy();
+    expect(screen.getByText("容灾备份")).toBeTruthy();
     expect(screen.getByText("系统设置与诊断")).toBeTruthy();
   });
 
@@ -168,15 +171,14 @@ describe("DashboardPage", () => {
     // Authorized items visible
     expect(screen.getByText("绑定域名")).toBeTruthy();
     expect(screen.getByText("邮箱账号")).toBeTruthy();
-    expect(screen.getByText("DNS 状态:")).toBeTruthy();
+    expect(screen.getByText("DNS 状态")).toBeTruthy();
 
     // Unauthorized ops/admin/audit sections hidden
     expect(screen.queryByText("24h 投递接受率")).toBeNull();
-    expect(screen.queryByText("管理员与权限")).toBeNull();
     expect(screen.queryByText("近期审计日志")).toBeNull();
-    expect(screen.queryByText("TLS 证书:")).toBeNull();
-    expect(screen.queryByText("投递队列:")).toBeNull();
-    expect(screen.queryByText("最近备份:")).toBeNull();
+    expect(screen.queryByText("TLS 证书")).toBeNull();
+    expect(screen.queryByText("投递队列")).toBeNull();
+    expect(screen.queryByText("最近备份")).toBeNull();
     expect(screen.queryByText("系统设置与诊断")).toBeNull();
   });
 
@@ -220,6 +222,11 @@ describe("DashboardPage", () => {
     renderDashboard();
 
     expect(await screen.findByText("开箱配置检查清单")).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: "4. 配置备份与插件（可选）" })
+        .getAttribute("href"),
+    ).toBe("/console/backup");
 
     fireEvent.click(screen.getByRole("button", { name: "暂隐藏" }));
     await waitFor(() => {
@@ -241,7 +248,7 @@ describe("DashboardPage", () => {
     // Health strip items
     const healthStrip = screen.getByLabelText("系统健康状态栏");
     expect(healthStrip).toBeTruthy();
-    expect(screen.getByText("数据库:")).toBeTruthy();
+    expect(screen.getByText("数据库")).toBeTruthy();
     expect(screen.getByText("3")).toBeTruthy(); // queue_depth
 
     // Core Assets 2x2 Summary
@@ -249,7 +256,7 @@ describe("DashboardPage", () => {
     expect(screen.getByText("17 / 18")).toBeTruthy();
     expect(screen.getByText("6")).toBeTruthy();
 
-    // Quick Actions links
+    // Quick Actions links (4 highest-frequency actions)
     expect(
       screen.getByRole("link", { name: "添加域名" }).getAttribute("href"),
     ).toBe("/console/domains");
@@ -257,11 +264,13 @@ describe("DashboardPage", () => {
       screen.getByRole("link", { name: "创建邮箱" }).getAttribute("href"),
     ).toBe("/console/mailboxes");
     expect(
-      screen.getByRole("link", { name: "自定义外观" }).getAttribute("href"),
-    ).toBe("/console/appearance/customize");
+      screen.getByRole("link", { name: "投递队列" }).getAttribute("href"),
+    ).toBe("/console/delivery");
     expect(
       screen.getByRole("link", { name: "系统设置与诊断" }).getAttribute("href"),
     ).toBe("/console/system?tab=diagnostics");
+    expect(screen.queryByRole("link", { name: "自定义外观" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "管理员与权限" })).toBeNull();
   });
 
   it("shows calm all-clear summary when platform is completely healthy", async () => {
