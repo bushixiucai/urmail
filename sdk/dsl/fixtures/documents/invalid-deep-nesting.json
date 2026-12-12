@@ -1,0 +1,12 @@
+{
+  "description": "节点嵌套 40 层（上限 16）",
+  "gen": {
+    "kind": "deep_stack",
+    "depth": 40
+  },
+  "expect": [
+    {
+      "code": "DSL_TOO_DEEP"
+    }
+  ]
+}

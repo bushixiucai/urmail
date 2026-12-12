@@ -20,6 +20,8 @@ const (
 	PermDeliveryRead   = "delivery:read"
 	PermDeliveryManage = "delivery:manage"
 
+	PermArchiveContent = "archive:content"
+
 	PermAuditRead   = "audit:read"
 	PermAuditExport = "audit:export"
 
@@ -74,6 +76,7 @@ var allPermissions = []string{
 	PermAliasesWrite,
 	PermDeliveryRead,
 	PermDeliveryManage,
+	PermArchiveContent,
 	PermAuditRead,
 	PermAuditExport,
 	PermOpenAPIRead,

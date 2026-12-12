@@ -32,6 +32,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
+import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
 import type { CorporateContact } from "@/features/webmail/mailbox-api";
 import type {
   ContactDraft,
@@ -1541,6 +1542,17 @@ export function ContactsDetailPane({
                   <span>{t("webmail_next.contacts_export_vcf_short")}</span>
                 </Button>
               )}
+              {!readOnly && (
+                <WorkspaceUIActions
+                  point="contacts.actions"
+                  context={{
+                    contact_id: String(selectedContact.id),
+                    email: primaryEmail,
+                    display_name: selectedContact.display_name,
+                  }}
+                  buttonClassName="h-8 rounded-lg px-2.5 text-xs font-medium"
+                />
+              )}
               <Button
                 type="button"
                 size="sm"
@@ -1606,6 +1618,16 @@ export function ContactsDetailPane({
               </div>
             </div>
           )}
+
+          <WorkspaceUIActions
+            point="contacts.card"
+            display="panel"
+            context={{
+              contact_id: String(selectedContact.id),
+              email: primaryEmail,
+              display_name: selectedContact.display_name,
+            }}
+          />
 
           {/* Emails */}
           {(selectedContact.emails?.length ?? 0) > 0 && (

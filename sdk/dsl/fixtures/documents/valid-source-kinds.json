@@ -1,0 +1,106 @@
+{
+  "description": "四类数据源：collection（含聚合）/ provider / workspace / static",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "by_stage": {
+        "kind": "collection",
+        "collection": "deals",
+        "aggregate": {
+          "group_by": [
+            "stage"
+          ],
+          "aggregates": [
+            {
+              "fn": "count",
+              "as": "n"
+            },
+            {
+              "fn": "sum",
+              "field": "amount",
+              "as": "total"
+            }
+          ]
+        }
+      },
+      "tasks": {
+        "kind": "workspace",
+        "resource": "tasks",
+        "query": {
+          "status": "open",
+          "q": {
+            "$expr": "state.q"
+          }
+        },
+        "limit": 20
+      },
+      "lookup": {
+        "kind": "provider",
+        "contract": "cap:crm.lookup@1",
+        "op": "search",
+        "params": {
+          "q": {
+            "$expr": "state.q"
+          }
+        },
+        "limit": 10
+      },
+      "static_rows": {
+        "kind": "static",
+        "items": [
+          {
+            "name": "A"
+          },
+          {
+            "name": "B"
+          }
+        ]
+      }
+    },
+    "state": {
+      "stage": "lead",
+      "tab": "list",
+      "q": ""
+    },
+    "root": {
+      "type": "stack",
+      "children": [
+        {
+          "type": "list",
+          "source": "tasks",
+          "item": {
+            "title": {
+              "$expr": "row.title"
+            }
+          }
+        },
+        {
+          "type": "list",
+          "source": "lookup",
+          "item": {
+            "title": {
+              "$expr": "row.name"
+            }
+          }
+        },
+        {
+          "type": "list",
+          "source": "static_rows",
+          "item": {
+            "title": {
+              "$expr": "row.name"
+            }
+          }
+        },
+        {
+          "type": "stat",
+          "label": "n",
+          "value": {
+            "$expr": "data.by_stage.count"
+          }
+        }
+      ]
+    }
+  },
+  "expect": []
+}

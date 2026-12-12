@@ -1,0 +1,93 @@
+{
+  "description": "七种动作各一次，含 then 链、invoke、provider 目标",
+  "doc": {
+    "dsl": 1,
+    "state": {
+      "stage": "lead",
+      "tab": "list",
+      "q": ""
+    },
+    "root": {
+      "type": "stack",
+      "children": [
+        {
+          "type": "form",
+          "id": "f1",
+          "fields": [
+            {
+              "name": "title",
+              "type": "text",
+              "label": "标题"
+            }
+          ]
+        },
+        {
+          "type": "button",
+          "label": "go",
+          "on_click": [
+            {
+              "type": "navigate",
+              "to": "/apps/crm"
+            },
+            {
+              "type": "open_dialog",
+              "title": "对话框",
+              "size": "md",
+              "content": {
+                "type": "text",
+                "value": "hi"
+              }
+            },
+            {
+              "type": "submit_form",
+              "form": "f1",
+              "target": {
+                "kind": "provider",
+                "contract": "cap:crm.lookup@1",
+                "op": "lookup"
+              },
+              "then": [
+                {
+                  "type": "invoke",
+                  "target": "export",
+                  "name": "recalc",
+                  "params": {
+                    "id": {
+                      "$expr": "ctx.uid"
+                    }
+                  },
+                  "then": [
+                    {
+                      "type": "notify",
+                      "message": "done"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "notify",
+              "message": {
+                "$expr": "concat('ok ', now())"
+              },
+              "tone": "info"
+            },
+            {
+              "type": "set_state",
+              "key": "q",
+              "value": "x"
+            },
+            {
+              "type": "open_composer",
+              "to": "a@example.com",
+              "cc": "b@example.com",
+              "subject": "S",
+              "body": "预填内容，不会自动发送"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expect": []
+}

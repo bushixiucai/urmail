@@ -1,0 +1,19 @@
+{
+  "description": "split：双栏",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "split",
+      "ratio": "1:2",
+      "start": {
+        "type": "text",
+        "value": "左"
+      },
+      "end": {
+        "type": "text",
+        "value": "右"
+      }
+    }
+  },
+  "expect": []
+}

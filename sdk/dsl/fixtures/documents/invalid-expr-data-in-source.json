@@ -1,0 +1,32 @@
+{
+  "description": "数据源声明内不能引用 data",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "a": {
+        "kind": "static",
+        "items": []
+      },
+      "b": {
+        "kind": "provider",
+        "contract": "cap:crm.lookup@1",
+        "op": "lookup",
+        "params": {
+          "q": {
+            "$expr": "data.a.count"
+          }
+        }
+      }
+    },
+    "root": {
+      "type": "text",
+      "value": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_EXPR_SCOPE",
+      "path": "/data/b/params/q/$expr"
+    }
+  ]
+}

@@ -1,0 +1,201 @@
+{
+  "schema_version": 5,
+  "kind": "plugin",
+  "id": "external-mail",
+  "name": "External Mail Sync",
+  "version": "4.0.4",
+  "icon": "assets/icon.svg",
+  "publisher": "urmail-official",
+  "description": "Connect and synchronize external mailboxes via Gmail API, Microsoft Graph API, and generic IMAP/SMTP with BYO OAuth, periodic incremental sync, and unified inbox aggregation.",
+  "i18n": {
+    "textdomain": "plugin:external-mail",
+    "locales_dir": "i18n"
+  },
+  "license": "AGPL-3.0",
+  "compatibility": {
+    "host_abi": "^3.0.0",
+    "host_api": "^1.0.0",
+    "core_sdk": "^3.0.0",
+    "urmail_version": ">=2.0.0 <3.0.0",
+    "tested_up_to": "2.4.0",
+    "ui_contract": 2
+  },
+  "providers": {
+    "nav": [{"id":"accounts","label_key":"plugin.external_mail.ui.manage_accounts","page":"ui/accounts.html","icon":"mail"}],
+    "sources": [{"kind":"mail","id":"external-mail"}],
+    "ui_actions": [{"point":"settings.tabs","id":"accounts-settings","label_key":"plugin.external_mail.ui.manage_accounts","page":"ui/accounts.html"}]
+  },
+  "account_linking": false,
+  "scopes": ["source.mail:read", "source.mail:write", "source.mail:send"],
+  "delegated_scopes": ["source.mail:read", "source.mail:write", "source.mail:send"],
+  "wasm": {
+    "memory_max_mb": 64,
+    "call_timeout_ms": 60000,
+    "tick_timeout_ms": 30000,
+    "max_instances": 8
+  },
+  "host_capabilities": [
+    "core:api@1",
+    "core:kv@1",
+    "net:http@1",
+    "net:imap_smtp@1"
+  ],
+  "allowed_hosts": [
+    "*"
+  ],
+  "ticks": [
+    {
+      "name": "sync_external_mail",
+      "interval": "5m"
+    }
+  ],
+  "actions": [
+    {
+      "id": "sync_now",
+      "label_key": "plugin.external_mail.action.sync_now",
+      "kind": "primary"
+    }
+  ],
+  "config_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "External Mail Sync Configuration",
+    "type": "object",
+    "additionalProperties": false,
+    "x-sections": [
+      {
+        "id": "sync_settings",
+        "title": "Sync Settings",
+        "title_key": "plugin.external-mail.section.sync",
+        "fields": ["sync_interval_seconds", "sync_window_days", "body_cache_ttl_seconds"],
+        "x-actions": [
+          {
+            "id": "sync_now",
+            "label": "Sync External Mailboxes Now",
+            "label_key": "plugin.external_mail.action.sync_now",
+            "variant": "outline"
+          }
+        ]
+      },
+      {
+        "id": "google_oauth",
+        "title": "Google OAuth",
+        "title_key": "plugin.external-mail.section.google_oauth",
+        "fields": ["google_enabled", "google_client_id", "google_client_secret", "google_redirect_uri"]
+      },
+      {
+        "id": "microsoft_oauth",
+        "title": "Microsoft OAuth",
+        "title_key": "plugin.external-mail.section.microsoft_oauth",
+        "fields": ["msgraph_enabled", "msgraph_client_id", "msgraph_client_secret", "msgraph_redirect_uri"]
+      },
+      {
+        "id": "binding_limits",
+        "title": "Account Binding & Limits",
+        "title_key": "plugin.external-mail.section.binding_limits",
+        "fields": ["allow_private_endpoints", "allow_user_binding", "max_accounts_per_mailbox", "max_indexed_messages_per_folder"]
+      }
+    ],
+    "x-actions": [
+      {
+        "id": "sync_now",
+        "label": "Sync External Mailboxes Now",
+        "label_key": "plugin.external_mail.action.sync_now",
+        "variant": "outline"
+      }
+    ],
+    "properties": {
+      "sync_interval_seconds": {
+        "type": "integer",
+        "title": "Sync Interval (seconds)",
+        "description": "Minimum time between automatic syncs of the same account. The scheduler ticks every 5 minutes, so values below 300 behave as 300.",
+        "default": 300
+      },
+      "sync_window_days": {
+        "type": "integer",
+        "title": "Sync Window (days)",
+        "description": "Default lookback window in days for initial external mailbox indexing.",
+        "default": 90
+      },
+      "body_cache_ttl_seconds": {
+        "type": "integer",
+        "title": "Body Cache TTL (seconds)",
+        "description": "Time-to-live for cached external message bodies in plugin KV.",
+        "default": 1209600
+      },
+      "google_enabled": {
+        "type": "boolean",
+        "title": "Enable Google BYO OAuth",
+        "description": "Allow mailbox users to link Gmail accounts via OAuth 2.0.",
+        "default": false
+      },
+      "google_client_id": {
+        "type": "string",
+        "title": "Google OAuth Client ID",
+        "description": "Client ID from Google Cloud Console.",
+        "x-visible-when": { "field": "google_enabled", "equals": true }
+      },
+      "google_client_secret": {
+        "type": "string",
+        "title": "Google OAuth Client Secret",
+        "description": "Client Secret from Google Cloud Console.",
+        "format": "password",
+        "x-visible-when": { "field": "google_enabled", "equals": true }
+      },
+      "google_redirect_uri": {
+        "type": "string",
+        "title": "Google OAuth Redirect URI",
+        "description": "HTTPS callback URL ending with /api/v1/oauth/plugin/external-mail/callback.",
+        "x-visible-when": { "field": "google_enabled", "equals": true }
+      },
+      "msgraph_enabled": {
+        "type": "boolean",
+        "title": "Enable Microsoft BYO OAuth",
+        "description": "Allow mailbox users to link Outlook / Microsoft 365 accounts via OAuth 2.0.",
+        "default": false
+      },
+      "msgraph_client_id": {
+        "type": "string",
+        "title": "Microsoft OAuth Client ID",
+        "description": "Application (client) ID from Microsoft Entra ID.",
+        "x-visible-when": { "field": "msgraph_enabled", "equals": true }
+      },
+      "msgraph_client_secret": {
+        "type": "string",
+        "title": "Microsoft OAuth Client Secret",
+        "description": "Client secret from Microsoft Entra ID.",
+        "format": "password",
+        "x-visible-when": { "field": "msgraph_enabled", "equals": true }
+      },
+      "msgraph_redirect_uri": {
+        "type": "string",
+        "title": "Microsoft OAuth Redirect URI",
+        "description": "HTTPS callback URL ending with /api/v1/oauth/plugin/external-mail/callback.",
+        "x-visible-when": { "field": "msgraph_enabled", "equals": true }
+      },
+      "allow_private_endpoints": {
+        "type": "boolean",
+        "title": "Allow Private Endpoints",
+        "description": "Permit connections to explicitly allowlisted private network endpoints.",
+        "default": false
+      },
+      "allow_user_binding": {
+        "type": "boolean",
+        "title": "Allow User Account Binding",
+        "description": "Allow mailbox users to bind and manage external email accounts.",
+        "default": true
+      },
+      "max_accounts_per_mailbox": {
+        "type": "integer",
+        "title": "Max Accounts Per Mailbox",
+        "description": "Maximum number of external accounts each mailbox user can link.",
+        "default": 5
+      },
+      "max_indexed_messages_per_folder": {
+        "type": "integer",
+        "title": "Max Indexed Messages Per Folder",
+        "description": "Maximum number of messages cached in the local index per folder.",
+        "default": 500
+      }
+    }
+  }
+}

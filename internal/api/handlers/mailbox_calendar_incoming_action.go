@@ -83,6 +83,10 @@ func (h MailboxCalendarHandler) applyMailInvitation(c *gin.Context) {
 		authError(c, 400, "INVALID_PARAMS")
 		return
 	}
+	// M5 T2b：被可写链路覆盖的日历由确认流程与单一发送方负责调度，邮件里的接受 / 拒绝 / 应用回复一律收敛。
+	if linked != nil && body.Action != "copy_personal" && h.schedManaged(c, linked.CalendarID) {
+		return
+	}
 	allowed := calendarActionAllowed(schedulingActions(message, linked, recipient), body.Action)
 	if body.Action == "apply_reply" {
 		if !allowed {
@@ -223,6 +227,9 @@ func (h MailboxCalendarHandler) applyMailInvitation(c *gin.Context) {
 			calendar, e := svc.EnsureCalendar(platformCtx(c), p, defaultCalendarName, event.Timezone)
 			if e != nil {
 				authError(c, 503, "CALENDAR_UNAVAILABLE")
+				return
+			}
+			if h.schedManaged(c, calendar.ID) {
 				return
 			}
 			saved, e := svc.CreateEvent(platformCtx(c), p, calendar.ID, message.Message.UID, event)

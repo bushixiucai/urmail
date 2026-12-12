@@ -269,6 +269,12 @@ func (s Notifications) Preferences(ctx context.Context, tenantID, mailboxID int6
 		return nil, err
 	}
 	for _, rec := range records {
+		if rec.ApprovedByOperator && rec.Manifest.IsDeclarative() {
+			if err := s.registerDeclarativeTypes(ctx, tenantID, mailboxID, rec); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if !rec.ApprovedByOperator || rec.Manifest.Providers == nil {
 			continue
 		}

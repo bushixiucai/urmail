@@ -1,0 +1,33 @@
+{
+  "description": "image：集合附件引用与已批准资源",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "stack",
+      "children": [
+        {
+          "type": "image",
+          "alt": "头像",
+          "src": {
+            "kind": "attachment",
+            "collection": "customers",
+            "field": "logo",
+            "record": {
+              "$expr": "ctx.uid"
+            }
+          },
+          "fit": "cover"
+        },
+        {
+          "type": "image",
+          "alt": "图标",
+          "src": {
+            "kind": "resource",
+            "id": "icons.crm"
+          }
+        }
+      ]
+    }
+  },
+  "expect": []
+}

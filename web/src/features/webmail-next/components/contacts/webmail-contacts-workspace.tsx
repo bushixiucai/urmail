@@ -15,7 +15,10 @@ import {
 import { AlertCircle, BookUser, CheckCircle2, Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
-import { useDAVSources } from "@/features/workspace/dav-sources";
+import {
+  isSourceWritable,
+  useDAVSources,
+} from "@/features/workspace/dav-sources";
 import {
   listCorporateContacts,
   searchCorporateContacts,
@@ -108,7 +111,10 @@ function ContactsWorkspaceInner({
     () =>
       new Set(
         sourceData?.sources
-          .filter((source) => source.kind === "contacts")
+          // M5：服务端声明「当前可写」的来源集合可编辑，其余保持只读镜像。
+          .filter(
+            (source) => source.kind === "contacts" && !isSourceWritable(source),
+          )
           .map((source) => source.collection_id),
       ),
     [sourceData],
@@ -531,7 +537,11 @@ function ContactsWorkspaceInner({
     }, t("people.saved"));
   };
 
-  const handleBulkDelete = async () => {
+  const [batchDeleteConfirmSource, setBatchDeleteConfirmSource] = useState<
+    string | null
+  >(null);
+
+  const handleBulkDelete = async (batchConfirmed = false) => {
     if (hasReadOnlySelection) {
       setError(t("workspace.dav.read_only"));
       return;
@@ -542,18 +552,40 @@ function ContactsWorkspaceInner({
     for (const c of selectedContacts) {
       versions[String(c.id)] = c.version;
     }
-    await runMutation(async () => {
-      await bulkPeopleContacts({
-        action: "delete",
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const body = {
+        action: "delete" as const,
         contact_ids: selectedContacts.map((c) => c.id),
         versions,
-      });
+      };
+      const res = batchConfirmed
+        ? await bulkPeopleContacts(body, { batchConfirmed: true })
+        : await bulkPeopleContacts(body);
       if (selectedContactId && checkedIds.has(selectedContactId)) {
         setSelectedContactId(null);
         setMobileShowDetail(false);
       }
       setCheckedIds(new Set());
-    });
+      await invalidateContactsCaches(queryClient);
+      if (res?.held_for_review) {
+        setNotice(t("people.batch_held_for_review"));
+      }
+    } catch (err: unknown) {
+      const apiErr = err as {
+        code?: string;
+        params?: { source?: string };
+      };
+      if (!batchConfirmed && apiErr?.code === "SYNC_CONFIRM_REQUIRED") {
+        setBatchDeleteConfirmSource(apiErr.params?.source || "external source");
+      } else {
+        setError(errorMessage(err));
+      }
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleExport = async (path: string, filename: string) => {
@@ -975,8 +1007,11 @@ function ContactsWorkspaceInner({
               }}
               onMergeDuplicates={async (body) => {
                 await runMutation(async () => {
-                  await mergeContacts(body);
+                  const res = await mergeContacts(body);
                   setSelectedDuplicateIndex(0);
+                  if (res?.held_for_review) {
+                    setNotice(t("people.batch_held_for_review"));
+                  }
                 }, t("webmail_next.contacts_merged"));
               }}
               onDismissDuplicate={handleDismissDuplicate}
@@ -1020,6 +1055,23 @@ function ContactsWorkspaceInner({
             }
             await invalidateContactsCaches(queryClient);
             setNotice(t("people.import_complete"));
+          }}
+        />
+
+        <ConfirmDialog
+          open={batchDeleteConfirmSource !== null}
+          onOpenChange={(open) => {
+            if (!open) setBatchDeleteConfirmSource(null);
+          }}
+          title={t("people.batch_confirm_title")}
+          description={t("people.batch_confirm_desc", {
+            source: batchDeleteConfirmSource ?? "",
+          })}
+          confirmLabel={t("people.batch_confirm_action")}
+          destructive
+          onConfirm={() => {
+            setBatchDeleteConfirmSource(null);
+            void handleBulkDelete(true);
           }}
         />
 

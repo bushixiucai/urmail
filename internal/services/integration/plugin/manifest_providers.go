@@ -1,15 +1,23 @@
 package plugin
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"path"
 	"slices"
+	"sort"
 	"strings"
 
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
+)
+
+const (
+	maxPublishedEvents = 32
+	maxExtContracts    = 16
+	maxExtDeclarations = 64
 )
 
 // DeclaredEvents is the subscription list registered when the package becomes active.
@@ -24,12 +32,16 @@ func (m Manifest) DeclaredEvents() []string {
 	return events
 }
 
-func validateProviderManifest(m *Manifest) error {
+func validateProviderManifest(m *Manifest, descriptors contracts.DescriptorSet) error {
 	if m.Providers == nil {
 		return nil
 	}
 	p := m.Providers
 	registry := contracts.CurrentCoreContracts("")
+	publishedIDs, err := publishedEventIDs(m)
+	if err != nil {
+		return err
+	}
 	seen := make(map[string]struct{})
 	register := func(kind, id, label string) error {
 		key := kind + ":" + id
@@ -136,8 +148,8 @@ func validateProviderManifest(m *Manifest) error {
 		}
 	}
 	for _, item := range p.EventSubscriptions {
-		if _, exists := registry.Events[item.Event]; !exists {
-			return fmt.Errorf("%w: unknown event %q", ErrInvalidManifest, item.Event)
+		if err := checkEventSubscription(m.ID, item.Event, registry.Events, publishedIDs); err != nil {
+			return err
 		}
 		if err := register(plugingo.ProviderEvent, item.Event, ""); err != nil {
 			return err
@@ -195,6 +207,108 @@ func validateProviderManifest(m *Manifest) error {
 				return fmt.Errorf("%w: invalid AI locality %q", ErrInvalidManifest, locality)
 			}
 			localities[locality] = true
+		}
+	}
+	return validateProviderExt(m, descriptors, register)
+}
+
+// publishedEventIDs resolves events_published into full event IDs, rejecting forged
+// namespaces, built-in names and duplicates (EX-28).
+func publishedEventIDs(m *Manifest) (map[string]struct{}, error) {
+	if len(m.EventsPublished) > maxPublishedEvents {
+		return nil, fmt.Errorf("%w: events_published declares %d events, max %d", ErrInvalidManifest, len(m.EventsPublished), maxPublishedEvents)
+	}
+	ids := make(map[string]struct{}, len(m.EventsPublished))
+	for _, ev := range m.EventsPublished {
+		id, err := contracts.ResolvePublishedEventID(m.ID, ev)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidManifest, err)
+		}
+		if _, dup := ids[id]; dup {
+			return nil, fmt.Errorf("%w: duplicate published event %q", ErrInvalidManifest, id)
+		}
+		ids[id] = struct{}{}
+	}
+	return ids, nil
+}
+
+// checkEventSubscription validates a providers.event_subscriptions entry against
+// "built-in ∪ namespace rules" (EX-28):
+//   - built-in core events are always subscribable;
+//   - the application's own plugin.<id>.* namespace must be declared in events_published;
+//   - another application's plugin.<other>.* event is syntactically accepted: the
+//     publisher may not be installed yet, so the manifest parse stays context-free and
+//     the install-time evaluation (contracts.EvaluatePlugin) resolves it against the
+//     registry snapshot as resolved / pending / rejected;
+//   - anything else is an unknown event.
+func checkEventSubscription(appID, event string, builtin map[string]contracts.ContractEntry, published map[string]struct{}) error {
+	if _, ok := builtin[event]; ok {
+		return nil
+	}
+	if _, ok := published[event]; ok {
+		return nil
+	}
+	if !contracts.IsExtensionEventID(event) {
+		return fmt.Errorf("%w: unknown event %q", ErrInvalidManifest, event)
+	}
+	if contracts.HasEventNamespace(event, appID) {
+		return fmt.Errorf("%w: event %q is in this application's namespace but is not declared in events_published", ErrInvalidManifest, event)
+	}
+	return nil
+}
+
+// validateProviderExt validates providers.ext against the contract descriptors:
+// every key must have a registered, non-builtin descriptor and every declaration must
+// be an object with a unique id satisfying the descriptor's declaration_schema.
+func validateProviderExt(m *Manifest, descriptors contracts.DescriptorSet, register func(kind, id, label string) error) error {
+	p := m.Providers
+	if len(p.Ext) == 0 {
+		return nil
+	}
+	if len(p.Ext) > maxExtContracts {
+		return fmt.Errorf("%w: providers.ext declares %d contracts, max %d", ErrInvalidManifest, len(p.Ext), maxExtContracts)
+	}
+	keys := make([]string, 0, len(p.Ext))
+	for key := range p.Ext {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		d, ok := descriptors.Lookup(key)
+		switch {
+		case !ok:
+			return fmt.Errorf("%w: providers.ext[%q]: no contract descriptor is registered for this contract (unknown contract id or not supported by this core version)", ErrInvalidManifest, key)
+		case d.Builtin:
+			return fmt.Errorf("%w: providers.ext[%q]: built-in contract %q is declared through its dedicated providers field %q", ErrInvalidManifest, key, key, d.Field)
+		case d.Status == contracts.StateRemoved:
+			return fmt.Errorf("%w: providers.ext[%q]: contract is removed", ErrInvalidManifest, key)
+		}
+		decls := p.Ext[key]
+		if len(decls) == 0 || len(decls) > maxExtDeclarations {
+			return fmt.Errorf("%w: providers.ext[%q] must declare between 1 and %d entries", ErrInvalidManifest, key, maxExtDeclarations)
+		}
+		for _, scope := range d.Scopes {
+			if !slices.Contains(m.Scopes, scope) && !slices.Contains(m.DelegatedScopes, scope) {
+				return fmt.Errorf("%w: providers.ext[%q] requires scope %q to be declared in scopes or delegated_scopes", ErrInvalidManifest, key, scope)
+			}
+		}
+		for i, raw := range decls {
+			id, ok := contracts.ExtDeclarationID(raw)
+			if !ok {
+				return fmt.Errorf("%w: providers.ext[%q][%d] must be an object with a string id", ErrInvalidManifest, key, i)
+			}
+			if err := register(key, id, ""); err != nil {
+				return err
+			}
+			if len(bytes.TrimSpace(d.DeclarationSchema)) > 0 {
+				if err := contracts.ValidateAgainstSchema(d.DeclarationSchema, raw); err != nil {
+					return fmt.Errorf("%w: providers.ext[%q][%d] (%s): %w", ErrInvalidManifest, key, i, id, err)
+				}
+			}
+		}
+		// M5：可写来源契约的下限、source_id 交叉引用与 read + write 双 scope（manifest_sync.go）。
+		if err := validateSyncDecls(m, key); err != nil {
+			return err
 		}
 	}
 	return nil

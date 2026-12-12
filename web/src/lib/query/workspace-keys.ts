@@ -21,4 +21,6 @@ export const workspaceKeys = {
   appContributions: (scope: string) =>
     ["workspace", "app-contributions", scope.toLowerCase()] as const,
   apps: (scope: string) => ["workspace", "apps", scope] as const,
+  mcpConfirmations: (scope: string) =>
+    ["workspace", "mcp-confirmations", scope] as const,
 };

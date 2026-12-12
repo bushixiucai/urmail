@@ -1,0 +1,22 @@
+{
+  "description": "任意节点携带 iframe / srcdoc",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "stack",
+      "children": [],
+      "iframe": "https://evil.example",
+      "srcdoc": "<p>"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_FORBIDDEN_PROP",
+      "path": "/root/iframe"
+    },
+    {
+      "code": "DSL_FORBIDDEN_PROP",
+      "path": "/root/srcdoc"
+    }
+  ]
+}

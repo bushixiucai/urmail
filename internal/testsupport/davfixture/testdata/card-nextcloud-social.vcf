@@ -1,0 +1,12 @@
+BEGIN:VCARD
+VERSION:3.0
+PRODID:-//Sabre//Sabre VObject 4.5.4//EN
+UID:nc-contact-0002
+FN:Eli Social
+N:Social;Eli;;;
+X-SOCIALPROFILE;TYPE=mastodon:https://social.example/@eli
+URL:https://eli.example.org
+EMAIL;TYPE=OTHER:eli@example.org
+CLOUD:eli@cloud.example.org
+REV:20261201T100000Z
+END:VCARD

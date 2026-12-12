@@ -30,6 +30,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/dnsprovider"
+	"github.com/bushixiucai/urmail/internal/domain/collab/syncpatch"
 	"github.com/bushixiucai/urmail/internal/i18n"
 	"github.com/bushixiucai/urmail/internal/logging"
 	"github.com/bushixiucai/urmail/internal/mail/forwardrelay"
@@ -46,9 +47,17 @@ import (
 	"github.com/bushixiucai/urmail/internal/secrets"
 	"github.com/bushixiucai/urmail/internal/services/gateway"
 	"github.com/bushixiucai/urmail/internal/services/integration/approval"
+	"github.com/bushixiucai/urmail/internal/services/integration/pipeline"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/integration/watcher"
 	"github.com/bushixiucai/urmail/internal/services/workspace/davsource"
+	syncadapterreg "github.com/bushixiucai/urmail/internal/services/workspace/sync/adapterreg"
+	syncdav "github.com/bushixiucai/urmail/internal/services/workspace/sync/davadapter"
+	syncengine "github.com/bushixiucai/urmail/internal/services/workspace/sync/engine"
+	syncprovider "github.com/bushixiucai/urmail/internal/services/workspace/sync/provideradapter"
+	syncsched "github.com/bushixiucai/urmail/internal/services/workspace/sync/sched"
+	"github.com/bushixiucai/urmail/internal/services/workspace/trash"
+	"github.com/bushixiucai/urmail/internal/telemetry"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
 
@@ -249,6 +258,72 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 	}}
 	startPeriodicWorker(ctx, cfg, 30*time.Second, "external DAV refresh failed", davSourceWorker.RefreshDue, logger)
 
+	// M5-T3b: 适配器工厂注册表（按来源端点 scheme 分派；T3a / T3b 各自注册、互不改对方文件）。
+	//   provider://<plugin_id>/<source_id> → Provider 适配器（WASM 插件宿主 / M3 远程服务共用 plugin.ProviderClient，传输对适配器透明）。
+	// 授权与安全模式每次调用前后都重新检查（撤权 / 移出启用范围 / 改指 / 安全模式即刻生效）；
+	// 收件人地址哈希的盐与调度确认服务同源（HostControl → Internal 密钥回退，见 sched.SaltFunc）。
+	syncAdapters := syncadapterreg.New()
+	syncAdapters.MustRegister("provider", syncprovider.NewFactory(syncprovider.Deps{
+		Caller: plugin.ProviderClient{
+			BaseURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"), ControlSecret: pluginsecret.HostControl(os.Getenv, nil),
+		},
+		Grants:   syncprovider.PGGrants{Pool: backgroundPool},
+		SafeMode: syncprovider.PGSafeMode(backgroundPool),
+		SaltFor:  syncsched.SaltFunc(pluginsecret.HostControl(os.Getenv, nil)),
+	}))
+	// M5-T3a: "https" → 直连 CalDAV 适配器（CardDAV 由 T7 补充；通讯录链路在此之前降级退避）。
+	// 收件人哈希盐与调度闸同源（租户盐）；凭据从 dav_sources.credentials 解密。
+	syncAdapters.MustRegister("https", syncdav.NewFactory(syncdav.Deps{
+		Pool:    backgroundPool,
+		Secrets: secretBox,
+		Salt:    syncsched.SaltFunc(pluginsecret.HostControl(os.Getenv, nil)),
+	}))
+
+	// M5-T2: 可写来源双向同步引擎（进程内；PG 租约 + generation 栅栏保证多实例互斥）。
+	// 适配器工厂由 T3a / T3b 接入前使用 UnavailableFactory（链路降级退避、不会崩溃）；调度闸由路由装配时经 LateGate 接入。
+	// 实例开关（URMAIL_SYNC_WRITABLE_ENABLED / URMAIL_SYNC_CONTACTS_WRITABLE）随进程环境读取，修改需重启。
+	syncEngine, err := syncengine.New(syncengine.Config{
+		Pool:    backgroundPool,
+		Factory: syncAdapters, // M5-T3b：注册表（未注册的 scheme → ErrNoAdapter，链路降级退避）
+		// M5-T3a: ICS 属性级补丁器。其 ParseScheduleStatus 兜底只有实例级盐；逐租户的投递证据由适配器经 ScheduleResults（租户盐）给出。
+		Patcher: syncpatch.New(syncsched.AddrHashKey(pluginsecret.HostControl(os.Getenv, nil))), // T7：日历 + 通讯录组合补丁器
+		Gate:    &syncengine.LateGate{},
+		Audit:   syncengine.PGAuditor{Pool: backgroundPool},
+		Notify:  syncengine.PGNotifier{Pool: backgroundPool},
+		Metrics: telemetry.SyncMetrics{},
+		Switches: func() syncengine.Switches {
+			return syncengine.Switches{Writable: cfg.SyncWritableEnabled, ContactsWritable: cfg.SyncContactsWritable}
+		},
+	})
+	if err != nil {
+		return fail(fmt.Errorf("init sync engine: %w", err))
+	}
+	startPeriodicWorker(ctx, cfg, 10*time.Second, "sync engine pass failed", syncEngine.RunDue, logger)
+	startPeriodicWorker(ctx, cfg, 30*time.Second, "sync engine gauge sampling failed", syncEngine.SampleGauges, logger)
+	// M5-T2b: 调度表保留期清理（确认令牌 30 天、外发账本 90 天、冲突区到期行）与 notify_plan 明文收件人 / 凭据的兜底擦除。
+	startPeriodicWorker(ctx, cfg, time.Hour, "sync scheduling retention failed", func(ctx context.Context) error {
+		res, rerr := syncsched.Retain(ctx, backgroundPool)
+		if rerr == nil && (res.PlansWiped+res.Confirmations+res.Ledger+res.Conflicts) > 0 {
+			logger.Info("sync scheduling retention", zap.Int64("plans_wiped", res.PlansWiped), zap.Int64("confirmations", res.Confirmations),
+				zap.Int64("ledger", res.Ledger), zap.Int64("conflicts", res.Conflicts))
+		}
+		return rerr
+	}, logger)
+
+	// M5-T4: 回收站 floor 判定（所有协议入口，含非后台进程）、过期条目清理、存量墓碑清理器。
+	// floor 读取走平台池并带显式 tenant/mailbox 谓词；清理与存量清理只在允许后台任务的实例上运行。
+	trash.UseFloorSource(trash.NewPoolFloors(platformPool))
+	trashPurger := trash.NewPurger(backgroundPool)
+	startPeriodicWorker(ctx, cfg, time.Minute, "trash purge pass failed", func(ctx context.Context) error {
+		_, err := trashPurger.Tick(ctx)
+		return err
+	}, logger)
+	trashBackfill := trash.NewBackfill(backgroundPool, cfg.TrashBackfillRowsPerSec)
+	startPeriodicWorker(ctx, cfg, 10*time.Second, "trash backfill pass failed", func(ctx context.Context) error {
+		_, err := trashBackfill.Tick(ctx)
+		return err
+	}, logger)
+
 	var sieveGateReady func() bool
 	if !cfg.DevMode && !cfg.Quarantined {
 		sieveGateReady, err = startSieveGate(ctx, platformPool, cfg, logger)
@@ -420,6 +495,7 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 	approvalStore := &approval.Store{
 		PlatformPool: platformPool,
 	}
+	var pipelineMail pipeline.MailAccess
 	if cfg.WebmailNative && cfg.BackgroundWorkersAllowed() {
 		var watcherLoopback *certs.LoopbackCertificatePolicy
 		if strings.TrimSpace(cfg.MyHostname) != "" {
@@ -434,7 +510,19 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 			MasterSecret: deriveDovecotMasterSecret(secretBox),
 			Logger:       logger,
 		}
+		// M4 邮件管线：到达入队与水位线同事务；管线 worker 经同一套 master 登录访问邮箱。
+		pipelineSvc := pipeline.NewRuntimeService(backgroundPool.Pool, pipeline.RuntimeConfig{
+			HostURL:       os.Getenv("URMAIL_PLUGIN_HOST_URL"),
+			ControlSecret: pluginsecret.HostControl(os.Getenv, nil),
+			Logger:        logger.Named("mail-pipeline"),
+		})
+		inboundWatcher.Pipeline = pipelineSvc.Enqueuer()
+		pipelineMail = pipeline.IMAPAccess{Dial: inboundWatcher.DialMailboxClient}
 		go inboundWatcher.Run(ctx)
+	}
+	m3 := buildM3Runtime(platformPool, secretBox, baseURL, logger)
+	if cfg.BackgroundWorkersAllowed() {
+		go m3.runConfirmationPurge(ctx, logger)
 	}
 	var queueReader handlers.QueueReader
 	if !cfg.DevMode {
@@ -491,6 +579,7 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		Reconcile:            reconcilePipeline,
 		Audit:                db.Querier(platformPool),
 		Secrets:              secretBox,
+		SyncEngine:           syncEngine, // M5-T2
 		DNSProvider:          dnsProvider,
 		DNSManagedZones:      cfg.DNSManagedZones,
 		DNSPlans:             dnsPlans,
@@ -501,6 +590,8 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		ApprovalStore:        approvalStore,
 		PluginInternalSecret: pluginsecret.Internal(os.Getenv),
 		PluginHookSecret:     pluginsecret.Hook(os.Getenv, nil),
+		PluginRemote:         m3.Remote,
+		MCPConfirmations:     m3.Confirmations,
 	})
 
 	gw, gwErr := gateway.New(gateway.Options{
@@ -515,6 +606,9 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		UrmaildBaseURL:      localLoopbackBaseURL(cfg.ListenAddr),
 		MCPResourceBaseURL:  baseURL,
 		CoreVersion:         version,
+		PipelineMail:        pipelineMail,
+		Remote:              m3.Remote,
+		MCPPluginTools:      m3.MCPTools,
 	})
 	if gwErr != nil {
 		return fail(fmt.Errorf("initialize gateway: %w", gwErr))

@@ -1,0 +1,26 @@
+{
+  "description": "未知动作类型",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "button",
+      "label": "x",
+      "on_click": [
+        {
+          "type": "eval_js",
+          "code": "1"
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNKNOWN_ACTION",
+      "path": "/root/on_click/0/type"
+    },
+    {
+      "code": "DSL_FORBIDDEN_PROP",
+      "path": "/root/on_click/0/code"
+    }
+  ]
+}

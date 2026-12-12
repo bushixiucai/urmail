@@ -1,0 +1,23 @@
+{
+  "description": "invoke 调用未声明的 ui_action",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "button",
+      "label": "x",
+      "on_click": [
+        {
+          "type": "invoke",
+          "target": "ui_action",
+          "name": "nope"
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNKNOWN_INVOKE",
+      "path": "/root/on_click/0/name"
+    }
+  ]
+}

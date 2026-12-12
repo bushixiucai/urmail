@@ -51,6 +51,11 @@ const IdentitiesSignaturesSection = lazy(() =>
     default: module.IdentitiesSignaturesSection,
   })),
 );
+const AppRulesSection = lazy(() =>
+  import("./app-rules-section").then((module) => ({
+    default: module.AppRulesSection,
+  })),
+);
 const SieveRulesSection = lazy(() =>
   import("./sieve-rules-section").then((module) => ({
     default: module.SieveRulesSection,
@@ -444,7 +449,10 @@ export function WebmailSettingsDrawer({
               {activeTab === "signatures" && <IdentitiesSignaturesSection />}
               {activeTab === "snippets" && <SnippetsSection />}
               {activeTab === "rules" && (
-                <SieveRulesSection initialRuleDraft={initialRuleDraft} />
+                <div className="space-y-8">
+                  <SieveRulesSection initialRuleDraft={initialRuleDraft} />
+                  <AppRulesSection />
+                </div>
               )}
               {activeTab === "vacation" && (
                 <VacationSection onVacationUpdated={onVacationUpdated} />

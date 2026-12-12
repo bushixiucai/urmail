@@ -22,6 +22,8 @@ import {
   mailboxRequest,
 } from "./mailbox-api";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
+import { isSyncConfirmCancelled } from "@/features/workspace/sync/sync-confirm-flow";
+import { rsvpPeopleEvent } from "./mailbox-people-api";
 
 export type CalendarInvitationAction =
   | "accept"
@@ -31,6 +33,17 @@ export type CalendarInvitationAction =
   | "apply_cancel"
   | "apply_reply"
   | "copy_personal";
+
+/** 邮件里的「接受 / 拒绝 / 待定」对应的 RSVP 应答。 */
+const RSVP_PARTSTAT: Partial<
+  Record<CalendarInvitationAction, "accepted" | "declined" | "tentative">
+> = { accept: "accepted", decline: "declined", tentative: "tentative" };
+
+/** 事件所在日历被可写链路覆盖时，邮件入口被服务端收敛（409）或要求确认（428）：改走带确认的 RSVP。 */
+const SCHED_REDIRECT_CODES = new Set([
+  "SYNC_SCHEDULING_MANAGED",
+  "SYNC_CONFIRM_REQUIRED",
+]);
 
 export interface CalendarMailInvitation {
   source_digest: string;
@@ -125,21 +138,42 @@ function InvitationPanelBody(props: Props) {
     setPending(true);
     setError("");
     try {
-      const result = await mailboxRequest<{
-        applied: boolean;
-        notification_status: string;
-        sent_copy?: string;
-      }>("/api/v1/mailbox/calendars/invitations", {
-        method: "POST",
-        body: {
-          source,
-          source_digest: data.source_digest,
-          action,
-          expected_version: data.linked_event?.version ?? 0,
-          confirmed: true,
-        },
-      });
-      if (!result.applied) throw new Error("REQUEST_FAILED");
+      let applied = false;
+      try {
+        const result = await mailboxRequest<{
+          applied: boolean;
+          notification_status: string;
+          sent_copy?: string;
+        }>("/api/v1/mailbox/calendars/invitations", {
+          method: "POST",
+          body: {
+            source,
+            source_digest: data.source_digest,
+            action,
+            expected_version: data.linked_event?.version ?? 0,
+            confirmed: true,
+          },
+        });
+        applied = result.applied;
+      } catch (reason) {
+        const partstat = RSVP_PARTSTAT[action];
+        if (
+          !(reason instanceof ApiRequestError) ||
+          !SCHED_REDIRECT_CODES.has(reason.code ?? "") ||
+          !partstat ||
+          !data.linked_event
+        ) {
+          throw reason;
+        }
+        // 服务端强制确认：由全局确认对话框收集确认项，令牌随 RSVP 一起提交。
+        await rsvpPeopleEvent(
+          data.linked_event.id,
+          partstat,
+          data.linked_event.version,
+        );
+        applied = true;
+      }
+      if (!applied) throw new Error("REQUEST_FAILED");
       setCompleted(sourceKey);
       setLastAction(action);
       const mailboxScope = (getMailboxAddress() || "").toLowerCase();
@@ -152,6 +186,7 @@ function InvitationPanelBody(props: Props) {
       ]);
       props.onCalendarChanged?.();
     } catch (reason) {
+      if (isSyncConfirmCancelled(reason)) return;
       if (
         reason instanceof ApiRequestError &&
         reason.code === "MAILBOX_SEND_UNCERTAIN"

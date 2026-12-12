@@ -1,0 +1,18 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Microsoft Corporation//Outlook 16.0 MIMEDIR//EN
+CALSCALE:GREGORIAN
+BEGIN:VEVENT
+DESCRIPTION:________________________________________________________________________________\nMicrosoft Teams meeting\nJoin on your computer or mobile app\nhttps://teams.microsoft.com/l/meetup-join/19%3ameeting_ZGFmYWtlbWVldGluZ2lkMTIzNDU2Nzg5%40thread.v2/0?context=%7b%22Tid%22%3a%2200000000-0000-0000-0000-000000000000%22%7d\nMeeting ID: 123 456 789 012\nPasscode: aBcDeF
+UID:040000008200E00074C5B7101A82E00800000000BBBB
+SUMMARY:Teams sync
+DTSTART:20261216T130000Z
+DTEND:20261216T140000Z
+DTSTAMP:20261201T100000Z
+SEQUENCE:0
+LOCATION:Microsoft Teams Meeting
+X-MICROSOFT-SKYPETEAMSMEETINGURL:https://teams.microsoft.com/l/meetup-join/19%3ameeting_ZGFmYWtlbWVldGluZ2lkMTIzNDU2Nzg5%40thread.v2/0
+X-MICROSOFT-ONLINEMEETINGCONFLINK:conf:sip:alice@fixture.example;gruu;opaque=app:conf:focus:id:abc
+X-MICROSOFT-SCHEDULINGSERVICEUPDATEURL:https://api.scheduler.teams.microsoft.com/teamsforbusiness/schedulingservice/update
+END:VEVENT
+END:VCALENDAR

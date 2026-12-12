@@ -275,6 +275,10 @@ type HookRequest struct {
 	Headers      [][2]string    `json:"headers,omitempty"`
 	BodySample   string         `json:"body_sample,omitempty"`
 	Metadata     map[string]any `json:"metadata,omitempty"`
+	// Attachments is only set for the attachment.scan@1 stage (core >= 2.7.0).
+	// ContentBase64 is present only when the administrator granted this app
+	// attachment-content access; otherwise only the metadata and SHA256 remain.
+	Attachments []HookAttachment `json:"attachments,omitempty"`
 }
 
 // HookResponse is returned as JSON from the plugin's on_hook export.

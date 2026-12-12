@@ -1,0 +1,10 @@
+BEGIN:VCARD
+VERSION:3.0
+PRODID:-//Sabre//Sabre VObject 4.5.4//EN
+UID:nc-group-0003
+FN:Team Distribution
+N:Team Distribution;;;;
+X-ADDRESSBOOKSERVER-KIND:group
+X-ADDRESSBOOKSERVER-MEMBER:urn:uuid:nc-contact-0001
+X-ADDRESSBOOKSERVER-MEMBER:urn:uuid:nc-contact-0002
+END:VCARD

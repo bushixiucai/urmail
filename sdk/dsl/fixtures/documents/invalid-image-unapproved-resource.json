@@ -1,0 +1,20 @@
+{
+  "description": "image 引用未批准的资源",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "image",
+      "alt": "x",
+      "src": {
+        "kind": "resource",
+        "id": "icons.secret"
+      }
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNKNOWN_RESOURCE",
+      "path": "/root/src/id"
+    }
+  ]
+}

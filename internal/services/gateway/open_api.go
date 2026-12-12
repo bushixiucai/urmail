@@ -83,6 +83,8 @@ type OpenAPIDeps struct {
 	PluginHostHTTPClient *http.Client
 	PluginHost           *PluginHostDeps
 	PluginHostControl    *PluginHostControlDeps
+	// PluginExt 是 M1-C（core:jobs@1 / 自定义事件 / core:broker@1）的装配；无平台库连接池时为 nil。
+	PluginExt *pluginExt
 	// PluginSafeMode, when set, puts the stages protected by security_critical
 	// fail-closed hooks into safe mode when an admin flow disables their plugins.
 	PluginSafeMode   PluginHookSafeModeStore
@@ -2230,7 +2232,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeDomainError(c, err)
 				return
 			}
-			core := contracts.CurrentCoreContracts(normalizeCoreVersion(s.coreVersion))
+			core := deps.Plugins.ContractsFor(c.Request.Context(), normalizeCoreVersion(s.coreVersion)) // 含注册表快照（EX-29）；Plugins 为 nil 时降级为仅内建
 			entries := make([]catalogEntryItem, 0)
 			for _, src := range sources {
 				if !src.Enabled {
@@ -2468,6 +2470,9 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			c.Status(http.StatusNoContent)
 		})
 
+		registerPluginBrokerAdminRoutes(authed, deps)
+		registerDeclarativeAppRoutes(authed, deps) // 声明式应用（M2-B，EX-30）
+
 		authed.POST("/plugins/catalog-sources/:id/sync", func(c *gin.Context) {
 			p, _ := principal.FromContext(c.Request.Context())
 			if !isAdminRole(p) || (!p.HasScope("plugins:write") && !p.HasScope("appearance:write")) {
@@ -2521,7 +2526,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			if bundledDir == "" {
 				bundledDir = catalog.DefaultBundledDir
 			}
-			core := contracts.CurrentCoreContracts(normalizeCoreVersion(s.coreVersion))
+			core := deps.Plugins.ContractsFor(c.Request.Context(), normalizeCoreVersion(s.coreVersion)) // 含注册表快照（EX-29）；Plugins 为 nil 时降级为仅内建
 			updates, err := deps.Catalog.AvailableUpdates(c.Request.Context(), installed, core, bundledDir)
 			if err != nil {
 				writeDomainError(c, err)
@@ -2589,7 +2594,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			if bundledDir == "" {
 				bundledDir = catalog.DefaultBundledDir
 			}
-			core := contracts.CurrentCoreContracts(normalizeCoreVersion(s.coreVersion))
+			core := deps.Plugins.ContractsFor(c.Request.Context(), normalizeCoreVersion(s.coreVersion)) // 含注册表快照（EX-29）；Plugins 为 nil 时降级为仅内建
 			updates, err := deps.Catalog.AvailableUpdates(c.Request.Context(), []catalog.InstalledSummary{{
 				ID:           pl.ID,
 				Kind:         catalog.KindPlugin,
@@ -3407,6 +3412,8 @@ func writeDomainError(c *gin.Context, err error) {
 		errors.Is(err, webhook.ErrEndpointNotFound),
 		errors.Is(err, webhook.ErrDeliveryNotFound):
 		problem.Write(c, problem.NotFound("NOT_FOUND", "Not Found", err.Error()))
+	case errors.Is(err, plugin.ErrDeclarativeManaged):
+		problem.Write(c, problem.Conflict("DECLARATIVE_MANAGED", "Conflict", err.Error()))
 	case errors.Is(err, plugin.ErrDowngradeNotAllowed):
 		problem.Write(c, problem.New(http.StatusConflict, "DOWNGRADE_NOT_ALLOWED", "Conflict", err.Error()))
 	case errors.Is(err, admin.ErrETagMismatch),

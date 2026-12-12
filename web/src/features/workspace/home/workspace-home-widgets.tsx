@@ -1,3 +1,4 @@
+import { useDeclarativeWidgets } from "@/features/declarative-apps/use-declarative-widgets";
 import { useProviderWidgets } from "./provider-widgets";
 import {
   useEffect,
@@ -485,10 +486,15 @@ export function WorkspaceHomeWidgets({
   });
 
   const providerWidgets = useProviderWidgets(mailboxScope);
+  const declarativeWidgets = useDeclarativeWidgets(mailboxScope);
   const declaredWidgets = useMemo(() => {
     const list: DeclaredWidgetMeta[] = [];
 
-    for (const core of [...coreWidgets, ...providerWidgets]) {
+    for (const core of [
+      ...coreWidgets,
+      ...providerWidgets,
+      ...declarativeWidgets,
+    ]) {
       list.push({
         core_def: core,
         id: core.id,
@@ -503,7 +509,7 @@ export function WorkspaceHomeWidgets({
     }
 
     return list;
-  }, [coreWidgets, providerWidgets]);
+  }, [coreWidgets, providerWidgets, declarativeWidgets]);
 
   const savedPrefs = useMemo(
     () => appearanceQuery.data?.preferences?.home_widgets ?? [],

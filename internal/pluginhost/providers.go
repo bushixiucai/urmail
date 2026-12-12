@@ -68,6 +68,16 @@ func (m *HostManager) CallProvider(ctx context.Context, pluginID string, req plu
 	if err != nil {
 		return plugingo.ProviderResponse{}, err
 	}
+	if req.MailboxID > 0 {
+		// 邮箱来自核心对插件宿主的调用（control 密钥鉴权），随 ctx 传给该次调用内的 host_call，
+		// 由宿主签名后转发（EX-31）；应用自己无法设置。
+		ctx = WithCoreCallContext(ctx, CoreCallContext{MailboxID: req.MailboxID})
+	}
+	if req.Contract == plugingo.ProviderRuleCondition {
+		// M4：规则条件是受限同步调用（失败即不匹配），与同步钩子共用 SYNC_HOOK_FORBIDDEN 约束（EX-32）：
+		// 只读 host_call 可用，写入 / 任务 / 能力调用 / 发信一律拒绝。
+		ctx = WithSyncHookContext(ctx)
+	}
 	ctx = WithFailureScope(ctx, "provider:"+req.Contract)
 	out, err := rt.Call(ctx, export, raw, providerCallTimeout(rt, req.Contract))
 	if err != nil {

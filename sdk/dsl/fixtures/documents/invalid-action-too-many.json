@@ -1,0 +1,54 @@
+{
+  "description": "一个动作列表最多 8 个动作",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "button",
+      "label": "x",
+      "on_click": [
+        {
+          "type": "notify",
+          "message": "x"
+        },
+        {
+          "type": "notify",
+          "message": "x"
+        },
+        {
+          "type": "notify",
+          "message": "x"
+        },
+        {
+          "type": "notify",
+          "message": "x"
+        },
+        {
+          "type": "notify",
+          "message": "x"
+        },
+        {
+          "type": "notify",
+          "message": "x"
+        },
+        {
+          "type": "notify",
+          "message": "x"
+        },
+        {
+          "type": "notify",
+          "message": "x"
+        },
+        {
+          "type": "notify",
+          "message": "x"
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_TOO_MANY",
+      "path": "/root/on_click"
+    }
+  ]
+}

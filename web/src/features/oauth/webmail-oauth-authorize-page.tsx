@@ -20,7 +20,38 @@ import {
   Checkbox,
 } from "@urmail/ui";
 
-const HIGH_RISK_MAIL_SCOPES = new Set(["mail:send", "mail:delete"]);
+/** Scopes that are never pre-selected on the consent screen. */
+const HIGH_RISK_MAIL_SCOPES = new Set([
+  "mail:send",
+  "mail:delete",
+  "apps:destructive",
+]);
+
+/**
+ * Scopes that additionally need an explicit acknowledgement before the grant
+ * can be approved. `apps:destructive` lets an MCP client ask third-party app
+ * tools to delete or irreversibly change data (every single call still needs
+ * an in-app approval, but the member must understand what they are enabling).
+ */
+const ACK_REQUIRED_SCOPES = new Set(["apps:destructive"]);
+
+const SCOPE_DESCRIPTIONS: Record<
+  string,
+  { key: string; defaultValue: string }
+> = {
+  "apps:read": {
+    key: "oauth.scope_apps_read",
+    defaultValue: "调用你已启用应用的只读工具",
+  },
+  "apps:write": {
+    key: "oauth.scope_apps_write",
+    defaultValue: "调用你已启用应用中会创建或修改数据的工具",
+  },
+  "apps:destructive": {
+    key: "oauth.scope_apps_destructive",
+    defaultValue: "可请求应用执行破坏性工具调用（删除或不可逆修改数据）",
+  },
+};
 
 export interface WebmailOAuthAuthorizeResult {
   code: string;
@@ -72,13 +103,15 @@ export function WebmailOAuthAuthorizePage() {
     return Array.from(new Set(parts));
   }, [searchParams]);
 
-  // High-risk scopes (mail:send, mail:delete) MUST be unchecked by default.
+  // High-risk scopes (mail:send, mail:delete, apps:destructive) MUST be
+  // unchecked by default.
   const [selectedScopes, setSelectedScopes] = useState<Record<string, boolean>>(
     () =>
       Object.fromEntries(
         requestedScopes.map((s) => [s, !HIGH_RISK_MAIL_SCOPES.has(s)]),
       ),
   );
+  const [destructiveAck, setDestructiveAck] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<WebmailOAuthAuthorizeResult | null>(
@@ -92,9 +125,14 @@ export function WebmailOAuthAuthorizePage() {
   }
 
   const activeScopes = requestedScopes.filter((s) => selectedScopes[s]);
+  const needsAck = activeScopes.some((s) => ACK_REQUIRED_SCOPES.has(s));
+  // Un-ticking the scope also withdraws the acknowledgement (checked below on
+  // approve, so a stale ack can never carry over to a re-selected scope).
+  const ackSatisfied = !needsAck || destructiveAck;
 
   const handleToggleScope = (scope: string, checked: boolean) => {
     setSelectedScopes((prev) => ({ ...prev, [scope]: checked }));
+    if (ACK_REQUIRED_SCOPES.has(scope)) setDestructiveAck(false);
   };
 
   const handleApprove = async () => {
@@ -106,6 +144,7 @@ export function WebmailOAuthAuthorizePage() {
       );
       return;
     }
+    if (!ackSatisfied) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -214,6 +253,7 @@ export function WebmailOAuthAuthorizePage() {
               <div className="space-y-2 rounded-md border border-border p-3">
                 {requestedScopes.map((scope) => {
                   const highRisk = HIGH_RISK_MAIL_SCOPES.has(scope);
+                  const desc = SCOPE_DESCRIPTIONS[scope];
                   return (
                     <label
                       key={scope}
@@ -227,7 +267,14 @@ export function WebmailOAuthAuthorizePage() {
                             handleToggleScope(scope, Boolean(checked))
                           }
                         />
-                        <span className="font-mono text-xs">{scope}</span>
+                        <span className="flex flex-col">
+                          <span className="font-mono text-xs">{scope}</span>
+                          {desc && (
+                            <span className="text-xs text-muted-foreground">
+                              {t(desc.key, { defaultValue: desc.defaultValue })}
+                            </span>
+                          )}
+                        </span>
                       </span>
                       {highRisk && (
                         <Badge
@@ -246,6 +293,44 @@ export function WebmailOAuthAuthorizePage() {
               </div>
             )}
           </div>
+
+          {needsAck && (
+            <div
+              role="alert"
+              data-testid="oauth-destructive-warning"
+              className="space-y-2 rounded-md border border-destructive bg-destructive/10 p-3 text-sm"
+            >
+              <div className="flex items-center gap-2 font-medium text-destructive">
+                <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+                {t("oauth.destructive_warning_title", {
+                  defaultValue: "高风险权限：应用的破坏性操作",
+                })}
+              </div>
+              <p className="text-xs text-foreground">
+                {t("oauth.destructive_warning_body", {
+                  defaultValue:
+                    "授予后，该应用可以请求你已启用的应用执行删除或不可逆修改数据的操作。每一次破坏性调用仍会先被拦下，等你在 urMail（工作台 > 应用 > 待确认调用）里逐条批准才会执行，但误批准无法撤销。请仅在信任该应用时继续。",
+                })}
+              </p>
+              <label className="flex items-start gap-2 text-xs cursor-pointer">
+                <Checkbox
+                  checked={destructiveAck}
+                  aria-label={t("oauth.destructive_ack", {
+                    defaultValue: "我已了解风险，确认授予该权限",
+                  })}
+                  onCheckedChange={(checked) =>
+                    setDestructiveAck(Boolean(checked))
+                  }
+                  data-testid="oauth-destructive-ack"
+                />
+                <span>
+                  {t("oauth.destructive_ack", {
+                    defaultValue: "我已了解风险，确认授予该权限",
+                  })}
+                </span>
+              </label>
+            </div>
+          )}
 
           {error && (
             <p role="alert" className="text-sm text-destructive">
@@ -278,7 +363,7 @@ export function WebmailOAuthAuthorizePage() {
           <Button
             type="button"
             onClick={() => void handleApprove()}
-            disabled={submitting || denied || !clientId}
+            disabled={submitting || denied || !clientId || !ackSatisfied}
           >
             {submitting
               ? t("oauth.approving", { defaultValue: "授权中..." })

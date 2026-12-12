@@ -1,0 +1,17 @@
+{
+  "description": "外链必须声明 external: true 以走链接确认",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "link",
+      "label": "x",
+      "url": "https://example.com"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_LINK_EXTERNAL_UNMARKED",
+      "path": "/root/external"
+    }
+  ]
+}

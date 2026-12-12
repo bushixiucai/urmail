@@ -4,6 +4,15 @@ import {
   mailboxRequest,
   type MailboxAttendee,
 } from "./mailbox-api";
+import {
+  announceSyncApplied,
+  runWithSyncConfirm,
+} from "@/features/workspace/sync/sync-confirm-flow";
+import {
+  grantHeaders,
+  withSyncAck,
+  type SyncGrant,
+} from "@/features/workspace/sync/sync-api";
 
 export interface ContactAddress {
   street?: string;
@@ -111,6 +120,17 @@ export interface PeopleEvent {
   instances: OccurrenceOverride[];
   attendees: MailboxAttendee[];
   recurrence_overrides: OccurrenceOverride[] | null;
+  /**
+   * M5（可选）：事件所在日历被可写链路覆盖时才有（C.0.4·A）。
+   * `class` ∈ personal | organizer | attendee | foreign；`lock_reason` 为稳定码，非空表示锁定只读；
+   * `link_id` 是覆盖该日历的链路；`writable` 是在不考虑确认流程时成员当前能否编辑这条。
+   */
+  sync?: {
+    class?: string;
+    lock_reason?: string;
+    link_id?: number;
+    writable?: boolean;
+  };
 }
 export type EventDraft = Pick<
   PeopleEvent,
@@ -129,6 +149,11 @@ export type EventDraft = Pick<
   reminders?: number[];
   recurrence_id?: string;
   recurrence_overrides?: OccurrenceOverride[];
+  /**
+   * 重复事件的编辑范围（仅被可写链路覆盖的日历上由服务端解释）：
+   * `thisandfuture` 一次提交「此次及之后」，服务端负责截断旧系列并新建后续系列（此时不得携带 recurrence_overrides）。
+   */
+  scope?: "this" | "all" | "thisandfuture";
 };
 const root = "/api/v1/mailbox";
 export const peopleContacts = (
@@ -157,19 +182,35 @@ export const savePeopleContact = (
       body: { ...draft, ...(existing ? { version: existing.version } : {}) },
     },
   );
-export const deletePeopleContact = (contact: PeopleContact) =>
-  mailboxRequest(`${root}/contacts/${contact.id}?version=${contact.version}`, {
-    method: "DELETE",
-  });
-export const bulkPeopleContacts = (body: {
-  action: "delete" | "add_group" | "remove_group";
-  contact_ids: number[];
-  versions?: Record<string, number>;
-  group_id?: number;
-}) =>
-  mailboxRequest<{ ok: boolean; affected: number }>(`${root}/contacts/bulk`, {
+/** 删除联系人：被可写链路覆盖的通讯录会在响应里带撤销入口（outbox_id / undo_until），交给撤销条。 */
+export const deletePeopleContact = async (contact: PeopleContact) => {
+  const result = await mailboxRequest<unknown>(
+    `${root}/contacts/${contact.id}?version=${contact.version}`,
+    { method: "DELETE" },
+  );
+  announceSyncApplied(result);
+  return result;
+};
+export const bulkPeopleContacts = (
+  body: {
+    action: "delete" | "add_group" | "remove_group";
+    contact_ids: number[];
+    versions?: Record<string, number>;
+    group_id?: number;
+  },
+  opts?: { batchConfirmed?: boolean },
+) =>
+  mailboxRequest<{
+    ok: boolean;
+    affected: number;
+    skipped?: number;
+    held_for_review?: boolean;
+  }>(`${root}/contacts/bulk`, {
     method: "POST",
     body,
+    ...(opts?.batchConfirmed
+      ? { headers: { "X-UrMail-Batch-Confirm": "1" } }
+      : {}),
   });
 export const peopleGroups = () =>
   mailboxRequest<{ groups: PeopleGroup[] }>(`${root}/contacts/groups`);
@@ -204,13 +245,14 @@ export const mergeContacts = (body: {
   secondary_ids: number[];
   field_overrides?: Partial<ContactDraft>;
 }) =>
-  mailboxRequest<{ contact: PeopleContact; merged_count: number }>(
-    `${root}/contacts/merge`,
-    {
-      method: "POST",
-      body,
-    },
-  );
+  mailboxRequest<{
+    contact: PeopleContact;
+    merged_count: number;
+    held_for_review?: boolean;
+  }>(`${root}/contacts/merge`, {
+    method: "POST",
+    body,
+  });
 export const peopleGroupMembers = (id: number) =>
   mailboxRequest<{ contacts: PeopleContact[] }>(
     `${root}/contacts/groups/${id}/members`,
@@ -275,14 +317,58 @@ export const peopleEvents = (
     { signal: opts?.signal },
   );
 };
-export const savePeopleEvent = (draft: EventDraft, existing?: PeopleEvent) =>
-  mailboxRequest<PeopleEvent>(
-    `${root}/calendars/events${existing ? "/" + existing.id : ""}`,
-    {
+/**
+ * 保存日程。含参会人的可写来源日程需要服务端强制的二次确认：
+ * 先直接提交；服务端以 428 `SYNC_CONFIRM_REQUIRED` 要求确认时，经 `sync-preview` 取名单与令牌，
+ * 由确认对话框收集确认项后带 `X-Urmail-Sync-Confirm` 重新提交（见 workspace/sync）。
+ */
+export const savePeopleEvent = (draft: EventDraft, existing?: PeopleEvent) => {
+  const path = `${root}/calendars/events${existing ? "/" + existing.id : ""}`;
+  const scope =
+    draft.scope ?? (draft.recurrence_id ? "this" : ("all" as const));
+  // 「此次及之后」由服务端拆分系列，编辑结果本身不带覆盖：请求体与预览都不发送 recurrence_overrides。
+  const payload: EventDraft =
+    scope === "thisandfuture"
+      ? (({ recurrence_overrides: _drop, ...rest }) => rest)(draft)
+      : draft;
+  const apply = (grant?: SyncGrant) =>
+    mailboxRequest<PeopleEvent>(path, {
       method: existing ? "PUT" : "POST",
-      body: { ...draft, ...(existing ? { version: existing.version } : {}) },
-    },
-  );
+      body: withSyncAck(
+        {
+          ...payload,
+          ...(existing ? { version: existing.version } : {}),
+        },
+        grant,
+      ),
+      headers: grantHeaders(grant),
+    });
+  return runWithSyncConfirm({
+    apply,
+    preview: existing
+      ? {
+          kind: "event",
+          id: existing.id,
+          body: {
+            op: "update",
+            version: existing.version,
+            scope,
+            ...(draft.recurrence_id
+              ? { recurrence_id: draft.recurrence_id }
+              : {}),
+            changes: { ...payload },
+          },
+        }
+      : {
+          kind: "create",
+          body: {
+            op: "create",
+            calendar_id: draft.calendar_id ?? 0,
+            event: payload,
+          },
+        },
+  });
+};
 export const sendPeopleEventInvitations = (id: number, version: number) =>
   mailboxRequest<{ queued: number; version: number }>(
     `${root}/calendars/events/${id}/invitations`,
@@ -294,20 +380,51 @@ export const sendPeopleEventInvitations = (id: number, version: number) =>
 export const rsvpPeopleEvent = (
   id: number,
   partstat: "accepted" | "tentative" | "declined",
+  version?: number,
 ) =>
-  mailboxRequest<PeopleEvent>(`${root}/calendars/events/${id}/rsvp`, {
-    method: "POST",
-    body: { partstat },
+  runWithSyncConfirm({
+    apply: (grant?: SyncGrant) =>
+      mailboxRequest<PeopleEvent>(`${root}/calendars/events/${id}/rsvp`, {
+        method: "POST",
+        body: withSyncAck({ partstat }, grant),
+        headers: grantHeaders(grant),
+      }),
+    preview: {
+      kind: "event",
+      id,
+      body: {
+        op: "rsvp",
+        partstat,
+        ...(version !== undefined ? { version } : {}),
+      },
+    },
   });
 export const deletePeopleEvent = (
   event: PeopleEvent,
   recurrence?: string,
   notify = false,
 ) =>
-  mailboxRequest(
-    `${root}/calendars/events/${event.id}?${new URLSearchParams({ version: String(event.version), ...(recurrence ? { recurrence_id: recurrence } : {}), ...(notify ? { notify: "attendees" } : {}) })}`,
-    { method: "DELETE" },
-  );
+  runWithSyncConfirm({
+    apply: (grant?: SyncGrant) =>
+      mailboxRequest<unknown>(
+        `${root}/calendars/events/${event.id}?${new URLSearchParams({ version: String(event.version), ...(recurrence ? { recurrence_id: recurrence } : {}), ...(notify ? { notify: "attendees" } : {}) })}`,
+        {
+          method: "DELETE",
+          ...(grant?.ack ? { body: withSyncAck({}, grant) } : {}),
+          headers: grantHeaders(grant),
+        },
+      ),
+    preview: {
+      kind: "event",
+      id: event.id,
+      body: {
+        op: "delete",
+        version: event.version,
+        scope: recurrence ? "this" : "all",
+        ...(recurrence ? { recurrence_id: recurrence } : {}),
+      },
+    },
+  });
 
 export interface MetadataImportInput {
   kind: "contacts" | "calendar";

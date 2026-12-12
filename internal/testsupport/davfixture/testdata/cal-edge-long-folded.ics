@@ -1,0 +1,13 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Radicale//Radicale 3.2.0//EN
+CALSCALE:GREGORIAN
+BEGIN:VEVENT
+UID:edge-fold-1
+DTSTAMP:20261201T100000Z
+DTSTART:20261215T090000Z
+DTEND:20261215T100000Z
+SUMMARY:Folded description
+DESCRIPTION:Agenda: 第1项讨论事项包含若干中文字符与 English words mixed together；第2项讨论事项包含若干中文字符与 English words mixed together；第3项讨论事项包含若干中文字符与 English words mixed together；第4项讨论事项包含若干中文字符与 English words mixed together；第5项讨论事项包含若干中文字符与 English words mixed together；第6项讨论事项包含若干中文字符与 English words mixed together；第7项讨论事项包含若干中文字符与 English words mixed together；第8项讨论事项包含若干中文字符与 English words mixed together
+END:VEVENT
+END:VCALENDAR

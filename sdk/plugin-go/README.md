@@ -93,3 +93,7 @@ URMAIL_EXTENSION_DEV_MODE=1 urmailctl plugin install --allow-unsigned /tmp/my-pl
 `handle_http`、`on_event`、`on_tick`、`on_action`、`on_hook`、`on_config_changed`、`on_upgrade`、`on_activate`、`on_deactivate`、`on_uninstall`。Provider 导出包括 `on_widget`、`on_search`、`on_notify`、`on_source`、`on_ui_action` 和 `on_ai_task`。类型定义见 [`types.go`](types.go) 和 [`provider.go`](provider.go)。
 
 官方示例：`plugins/telegram-bot`、`plugins/urmail-ai`、`plugins/external-mail`。
+
+## 远程服务验签（`remotesig`）
+
+实现 `remote.service@1` 的 HTTPS 服务用 [`remotesig`](remotesig) 验证核心的 Ed25519 出站签名（`Verifier` / `VerifyRequest`，重放窗口 ≤60 秒，含 nonce 缓存），测试向量见 `remotesig/testdata/remote_signature_vectors.json`。请求 / 回调类型见 [`remote.go`](remote.go)，完整协议见 [`DEVELOPER_GUIDE.md`](../DEVELOPER_GUIDE.md)「远程 Provider 与 MCP 插件工具」一章。

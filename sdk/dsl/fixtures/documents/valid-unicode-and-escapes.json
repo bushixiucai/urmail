@@ -1,0 +1,13 @@
+{
+  "description": "Unicode 与表达式转义",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "text",
+      "value": {
+        "$expr": "concat('换行\\n', \"双引号\\\"\", '😀')"
+      }
+    }
+  },
+  "expect": []
+}

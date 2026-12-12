@@ -1,0 +1,28 @@
+{
+  "description": "表单字段名重复",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "form",
+      "id": "f",
+      "fields": [
+        {
+          "name": "s",
+          "type": "text",
+          "label": "S"
+        },
+        {
+          "name": "s",
+          "type": "text",
+          "label": "T"
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_DUPLICATE_ID",
+      "path": "/root/fields/1/name"
+    }
+  ]
+}

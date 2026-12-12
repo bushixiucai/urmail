@@ -1,0 +1,36 @@
+{
+  "description": "tabs：多页签与 state_key",
+  "doc": {
+    "dsl": 1,
+    "state": {
+      "stage": "lead",
+      "tab": "list",
+      "q": ""
+    },
+    "root": {
+      "type": "tabs",
+      "state_key": "tab",
+      "items": [
+        {
+          "id": "list",
+          "label": "列表",
+          "content": {
+            "type": "text",
+            "value": "L"
+          }
+        },
+        {
+          "id": "stats",
+          "label": {
+            "$expr": "concat('统计 ', 1)"
+          },
+          "content": {
+            "type": "text",
+            "value": "S"
+          }
+        }
+      ]
+    }
+  },
+  "expect": []
+}

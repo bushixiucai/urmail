@@ -1,0 +1,12 @@
+BEGIN:VCARD
+VERSION:3.0
+N:张;三;;;
+FN:张三
+ORG:示例科技有限公司;研发部
+TITLE:高级工程师
+EMAIL;TYPE=INTERNET;TYPE=WORK:zhangsan@example.cn
+TEL;TYPE=CELL:+86 139 0000 0000
+ADR;TYPE=WORK:;;世纪大道 100 号;上海;;200120;中国
+NOTE:备注：长期合作伙伴，联系前请先预约。这是一段很长的中文备注，用来测试折行与多字节字符是否被正确处理而不被截断。
+UID:g-contact-4
+END:VCARD

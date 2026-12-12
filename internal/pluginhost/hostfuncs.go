@@ -176,6 +176,12 @@ type HostEnv struct {
 	KVSecretKey               []byte
 	MaxResponseBytes          int64
 	Logger                    *slog.Logger
+	// HostCalls 是 host_call 的能力处理器注册表；nil 时使用进程级默认注册表。
+	HostCalls *HostCapabilityRegistry
+	// CallContextSecret 用于对转发到网关的 host_call 附带签名调用上下文（EX-31，复用 control 密钥）。
+	CallContextSecret []byte
+	// Inflight 是每应用并发在途上限（host_call / broker / 事件广播共用）；nil 表示不限制。
+	Inflight *InflightLimiter
 
 	transportMu       sync.Mutex
 	outboundTransport *http.Transport
@@ -359,6 +365,10 @@ func BuildHostFunctions(env *HostEnv) []extism.HostFunction {
 		newJSONHostFunc("mail_smtp_send", func(ctx context.Context, raw []byte) any {
 			return env.handleMailSMTPSend(ctx, raw)
 		}),
+		// ABI 3.1.0：通用宿主入口，后续宿主能力一律经它，不再新增导出函数。
+		newJSONHostFunc("host_call", func(ctx context.Context, raw []byte) any {
+			return env.handleHostCall(ctx, raw)
+		}),
 		extism.NewHostFunctionWithStack(
 			"log",
 			func(_ context.Context, p *extism.CurrentPlugin, stack []uint64) {
@@ -461,10 +471,26 @@ func (e *HostEnv) handleHostAPICall(ctx context.Context, raw []byte) plugingo.Ho
 		(req.Method != http.MethodGet || req.Path != "/api/plugin/v1/self/config" || req.BodyB64 != "") {
 		return plugingo.HostAPICallResponse{Error: "host API operation unavailable during an AI task"}
 	}
+	// /api/plugin/v1/call 只能经 host_call 访问：它会附带核心签名的调用上下文并走并发在途上限，
+	// 应用不得经 host_api_call 绕过（EX-31 / EX-32）。
+	// 同时检查「按原样发送的路径」与「网关解码后实际路由的路径」：`/api/plugin/v1/%63all` 这类
+	// 百分号编码写法会被网关解码成 /call，不能凭字面比较放行。
+	if cleaned, nErr := normalizePluginAPIPath(req.Path); nErr == nil {
+		pathOnly, _, _ := strings.Cut(cleaned, "?")
+		if pathOnly == gatewayCallPath || decodedPluginAPIPath(pathOnly) == gatewayCallPath {
+			return plugingo.HostAPICallResponse{Error: "host_api_call cannot target " + gatewayCallPath + "; use host_call"}
+		}
+	}
 	return e.doGatewayAPICall(ctx, req)
 }
 
 func (e *HostEnv) doGatewayAPICall(ctx context.Context, req plugingo.HostAPICallRequest) plugingo.HostAPICallResponse {
+	return e.gatewayAPICall(ctx, req, nil, 0)
+}
+
+// gatewayAPICall 是 host_api_call 与 host_call 转发共用的网关客户端路径。
+// coreHeaders 是核心附加的请求头（如签名调用上下文，应用不可指定）；maxResp > 0 时覆盖默认响应上限。
+func (e *HostEnv) gatewayAPICall(ctx context.Context, req plugingo.HostAPICallRequest, coreHeaders map[string]string, maxResp int64) plugingo.HostAPICallResponse {
 	if e.GatewayURL == "" {
 		return plugingo.HostAPICallResponse{Error: "gateway URL not configured"}
 	}
@@ -522,6 +548,9 @@ func (e *HostEnv) doGatewayAPICall(ctx context.Context, req plugingo.HostAPICall
 		}
 		httpReq.Header.Set(k, v)
 	}
+	for k, v := range coreHeaders {
+		httpReq.Header.Set(k, v)
+	}
 	httpReq.Header.Set("Authorization", "Bearer "+token)
 	httpReq.Header.Set("X-Plugin-ID", e.PluginID)
 
@@ -531,7 +560,11 @@ func (e *HostEnv) doGatewayAPICall(ctx context.Context, req plugingo.HostAPICall
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := readCapped(resp.Body, e.maxRespBytes())
+	respLimit := e.maxRespBytes()
+	if maxResp > 0 {
+		respLimit = maxResp
+	}
+	respBody, err := readCapped(resp.Body, respLimit)
 	if err != nil {
 		return plugingo.HostAPICallResponse{Status: resp.StatusCode, Error: err.Error()}
 	}
@@ -542,6 +575,14 @@ func (e *HostEnv) doGatewayAPICall(ctx context.Context, req plugingo.HostAPICall
 		Headers: headers,
 		BodyB64: base64.StdEncoding.EncodeToString(respBody),
 	}
+}
+
+// decodedPluginAPIPath 返回网关解码并清理后实际路由的路径；解码失败时原样返回（调用方另行拒绝）。
+func decodedPluginAPIPath(p string) string {
+	if d, err := url.PathUnescape(p); err == nil {
+		p = d
+	}
+	return path.Clean("/" + strings.TrimLeft(p, "/"))
 }
 
 func normalizePluginAPIPath(rawPath string) (string, error) {
@@ -563,6 +604,19 @@ func normalizePluginAPIPath(rawPath string) (string, error) {
 		return "", errors.New("host_api_call path must target /api/plugin/v1")
 	}
 	if cleaned == "/api/plugin/v1/_host" || strings.HasPrefix(cleaned, "/api/plugin/v1/_host/") {
+		return "", errors.New("host_api_call path cannot target /api/plugin/v1/_host")
+	}
+	// 百分号编码绕过：网关会先解码再路由，所以对解码后的路径重复同样的限制。
+	cleanedPath, _, _ := strings.Cut(cleaned, "?")
+	decoded, err := url.PathUnescape(cleanedPath)
+	if err != nil {
+		return "", errors.New("invalid percent-encoding in path")
+	}
+	if strings.ContainsAny(decoded, "\x00\\") || strings.Contains(decoded, "..") {
+		return "", errors.New("path traversal is not allowed")
+	}
+	if d := decodedPluginAPIPath(cleanedPath); !strings.HasPrefix(d, "/api/plugin/v1") ||
+		d == "/api/plugin/v1/_host" || strings.HasPrefix(d, "/api/plugin/v1/_host/") {
 		return "", errors.New("host_api_call path cannot target /api/plugin/v1/_host")
 	}
 	if hasQuery {

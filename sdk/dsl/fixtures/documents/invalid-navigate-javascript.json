@@ -1,0 +1,22 @@
+{
+  "description": "navigate 不允许 javascript:",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "button",
+      "label": "x",
+      "on_click": [
+        {
+          "type": "navigate",
+          "to": "javascript:alert(1)"
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNSAFE_URL",
+      "path": "/root/on_click/0/to"
+    }
+  ]
+}

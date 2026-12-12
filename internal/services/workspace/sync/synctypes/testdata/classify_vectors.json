@@ -1,0 +1,1782 @@
+{
+ "version": 1,
+ "description": "M5 事件分类共享测试向量（设计文档 C.0.3）。T1（SQL 守卫触发器）、T2b（ClassifyRow）、T3a（Classify on raw ICS）必须使用同一份向量。",
+ "semantics": {
+  "self": "本邮箱的 self 集合（已小写、无 mailto:）。比较一律大小写不敏感并去除 mailto: 前缀，且是整串相等（不做后缀 / plus 子地址 / 域名近似匹配）。",
+  "participants": "participants = (去重的 ATTENDEE 地址 ∪ {ORGANIZER 地址（若有）}) − self。others_count = |participants|。",
+  "row": "本地行投影（mailbox_events 的 organizer / attendees / 覆盖例外个数）：organizer 与 attendees 均为小写地址；无 ORGANIZER 时 organizer=''。T1 / T2b 使用 row + expect_row；T3a 使用 ics + expect。",
+  "class_ics": "原文分类：无 ORGANIZER 且无 ATTENDEE ⇒ personal；有 ATTENDEE 却无 ORGANIZER ⇒ foreign；ORGANIZER∈self：participants 为空 ⇒ personal，否则 organizer；ORGANIZER 是他人：self∈ATTENDEE ⇒ attendee，否则 foreign。",
+  "class_row": "行分类（§4.10 ①，守卫触发器）：foreign := participants≠∅ ∧ organizer≠'' ∧ organizer∉self ∧ self∩attendees=∅；attendee := organizer≠'' ∧ organizer∉self ∧ self∩attendees≠∅；organizer := (organizer∈self ∨ organizer='') ∧ participants≠∅；其余 personal。与原文分类的差异只出现在「无 ORGANIZER 但有 ATTENDEE」（vector 的 expect 与 expect_row 分别给出）。",
+  "lock_reason": "仅原文可见的锁因：DELEGATED（任一 ATTENDEE 带 DELEGATED-FROM/TO，或 ORGANIZER 的 SENT-BY 为本人）、RESOURCE_ATTENDEE（CUTYPE 为 ROOM/RESOURCE/GROUP，大小写不敏感）；与类别无关的锁因：TOO_MANY_ATTENDEES（|participants|>19）、TOO_MANY_OVERRIDES（覆盖例外>50）；FOREIGN（class=foreign）。多个同时成立时按 lock_precedence 取第一个。expect_row.lock_reason 只含行可推导的子集（TOO_MANY_ATTENDEES / TOO_MANY_OVERRIDES / FOREIGN / ''）。",
+  "affecting": "affecting = |participants| > 0：对该行的「通知相关列」变更会触达他人。",
+  "guard_summary_edit": "非引擎写者把 summary 改掉（无确认令牌）时守卫触发器的结论：allow | confirm_required（SQLSTATE 42501 + sync_confirm_required）| item_locked（sync_item_locked）。",
+  "guard_delete": "非引擎写者软删除（deleted_at 置位，无令牌）时的结论，取值同上。"
+ },
+ "lock_precedence": [
+  "DELEGATED",
+  "RESOURCE_ATTENDEE",
+  "TOO_MANY_ATTENDEES",
+  "TOO_MANY_OVERRIDES",
+  "FOREIGN"
+ ],
+ "limits": {
+  "max_others": 19,
+  "max_overrides": 50
+ },
+ "vectors": [
+  {
+   "name": "personal-no-org-no-attendee",
+   "ref": "§15.2.1 personal",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:personal-no-org-no-attendee@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "",
+    "attendees": [],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "personal",
+    "lock_reason": "",
+    "others_count": 0,
+    "affecting": false
+   },
+   "expect_row": {
+    "class": "personal",
+    "lock_reason": "",
+    "others_count": 0,
+    "affecting": false,
+    "guard_summary_edit": "allow",
+    "guard_delete": "allow"
+   }
+  },
+  {
+   "name": "personal-org-self-no-attendee",
+   "ref": "§15.2.1 personal",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:personal-org-self-no-attendee@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "personal",
+    "lock_reason": "",
+    "others_count": 0,
+    "affecting": false
+   },
+   "expect_row": {
+    "class": "personal",
+    "lock_reason": "",
+    "others_count": 0,
+    "affecting": false,
+    "guard_summary_edit": "allow",
+    "guard_delete": "allow"
+   }
+  },
+  {
+   "name": "personal-org-self-attendee-self",
+   "ref": "§15.2.1 personal：本人组织但无他人",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:personal-org-self-attendee-self@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me@example.com\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:me@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "me@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "personal",
+    "lock_reason": "",
+    "others_count": 0,
+    "affecting": false
+   },
+   "expect_row": {
+    "class": "personal",
+    "lock_reason": "",
+    "others_count": 0,
+    "affecting": false,
+    "guard_summary_edit": "allow",
+    "guard_delete": "allow"
+   }
+  },
+  {
+   "name": "personal-org-alias-attendee-primary",
+   "ref": "SY-36 别名",
+   "note": "ORGANIZER 是本人别名，ATTENDEE 是主地址：都属于 self，无他人",
+   "self": [
+    "me@example.com",
+    "me.alias@example.org"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:personal-org-alias-attendee-primary@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me.alias@example.org\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:me@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me.alias@example.org",
+    "attendees": [
+     "me@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "personal",
+    "lock_reason": "",
+    "others_count": 0,
+    "affecting": false
+   },
+   "expect_row": {
+    "class": "personal",
+    "lock_reason": "",
+    "others_count": 0,
+    "affecting": false,
+    "guard_summary_edit": "allow",
+    "guard_delete": "allow"
+   }
+  },
+  {
+   "name": "personal-org-uppercase-mailto",
+   "ref": "大小写：MAILTO 前缀与地址大小写",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:personal-org-uppercase-mailto@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:MAILTO:ME@EXAMPLE.COM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "personal",
+    "lock_reason": "",
+    "others_count": 0,
+    "affecting": false
+   },
+   "expect_row": {
+    "class": "personal",
+    "lock_reason": "",
+    "others_count": 0,
+    "affecting": false,
+    "guard_summary_edit": "allow",
+    "guard_delete": "allow"
+   }
+  },
+  {
+   "name": "personal-org-both-aliases-as-attendees",
+   "ref": "SY-36 别名",
+   "note": "",
+   "self": [
+    "me@example.com",
+    "me.alias@example.org"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:personal-org-both-aliases-as-attendees@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me@example.com\r\nATTENDEE:mailto:me@example.com\r\nATTENDEE:mailto:ME.ALIAS@Example.ORG\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "me@example.com",
+     "me.alias@example.org"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "personal",
+    "lock_reason": "",
+    "others_count": 0,
+    "affecting": false
+   },
+   "expect_row": {
+    "class": "personal",
+    "lock_reason": "",
+    "others_count": 0,
+    "affecting": false,
+    "guard_summary_edit": "allow",
+    "guard_delete": "allow"
+   }
+  },
+  {
+   "name": "organizer-one-other",
+   "ref": "§15.2.1 organizer",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:organizer-one-other@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me@example.com\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:me@example.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:bob@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "me@example.com",
+     "bob@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "organizer-me-not-in-attendees",
+   "ref": "§15.2.1 organizer：ORGANIZER∈self 但未列为 ATTENDEE",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:organizer-me-not-in-attendees@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me@example.com\r\nATTENDEE:mailto:bob@example.com\r\nATTENDEE:mailto:carol@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "bob@example.com",
+     "carol@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 2,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 2,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "organizer-alias-organizer",
+   "ref": "SY-36 别名",
+   "note": "",
+   "self": [
+    "me@example.com",
+    "me.alias@example.org"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:organizer-alias-organizer@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me.alias@example.org\r\nATTENDEE:mailto:bob@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me.alias@example.org",
+    "attendees": [
+     "bob@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "organizer-mixed-case",
+   "ref": "大小写",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:organizer-mixed-case@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER;CN=Me:mailto:Me@Example.Com\r\nATTENDEE:MailTo:BOB@Example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "bob@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "organizer-quoted-params-with-separators",
+   "ref": "参数含引号内的逗号 / 分号 / 冒号",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:organizer-quoted-params-with-separators@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER;CN=\"Me, Myself: the; Organizer\":mailto:me@example.com\r\nATTENDEE;CN=\"Bob; Jr., PhD\";PARTSTAT=ACCEPTED:mailto:bob@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "bob@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "organizer-folded-lines",
+   "ref": "RFC 5545 §3.1 折行",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:organizer-folded-lines@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER;CN=A very long common name that forces the content\r\n  line to be folded:mailto:me@example.com\r\nATTENDEE;CN=Another very long common name that forces foldin\r\n g of the attendee line;PARTSTAT=ACCEPTED:mailto:bob@example\r\n .com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "bob@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "organizer-sent-by-other-is-not-locked",
+   "ref": "§15.2.1 SENT-BY 仅在为本人时锁定",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:organizer-sent-by-other-is-not-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER;SENT-BY=\"mailto:assistant@example.com\":mailto:me@example.com\r\nATTENDEE:mailto:bob@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "bob@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "organizer-19-others-boundary-ok",
+   "ref": "§15.2.1 >19 才锁定",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:organizer-19-others-boundary-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me@example.com\r\nATTENDEE:mailto:me@example.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p0@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p1@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p2@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p3@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p4@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p5@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p6@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p7@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p8@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p9@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p10@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p11@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p12@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p13@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p14@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p15@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p16@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p17@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p18@example.net\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "me@example.com",
+     "p0@example.net",
+     "p1@example.net",
+     "p2@example.net",
+     "p3@example.net",
+     "p4@example.net",
+     "p5@example.net",
+     "p6@example.net",
+     "p7@example.net",
+     "p8@example.net",
+     "p9@example.net",
+     "p10@example.net",
+     "p11@example.net",
+     "p12@example.net",
+     "p13@example.net",
+     "p14@example.net",
+     "p15@example.net",
+     "p16@example.net",
+     "p17@example.net",
+     "p18@example.net"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 19,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 19,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "organizer-20-others-too-many",
+   "ref": "§15.2.1 TOO_MANY_ATTENDEES",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:organizer-20-others-too-many@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me@example.com\r\nATTENDEE:mailto:me@example.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p0@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p1@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p2@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p3@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p4@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p5@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p6@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p7@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p8@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p9@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p10@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p11@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p12@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p13@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p14@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p15@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p16@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p17@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p18@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p19@example.net\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "me@example.com",
+     "p0@example.net",
+     "p1@example.net",
+     "p2@example.net",
+     "p3@example.net",
+     "p4@example.net",
+     "p5@example.net",
+     "p6@example.net",
+     "p7@example.net",
+     "p8@example.net",
+     "p9@example.net",
+     "p10@example.net",
+     "p11@example.net",
+     "p12@example.net",
+     "p13@example.net",
+     "p14@example.net",
+     "p15@example.net",
+     "p16@example.net",
+     "p17@example.net",
+     "p18@example.net",
+     "p19@example.net"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "TOO_MANY_ATTENDEES",
+    "others_count": 20,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "TOO_MANY_ATTENDEES",
+    "others_count": 20,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "organizer-cutype-individual-not-locked",
+   "ref": "§15.2.1 仅 ROOM/RESOURCE/GROUP 锁定",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:organizer-cutype-individual-not-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me@example.com\r\nATTENDEE;CUTYPE=INDIVIDUAL:mailto:bob@example.com\r\nATTENDEE;CUTYPE=UNKNOWN:mailto:carol@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "bob@example.com",
+     "carol@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 2,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 2,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "organizer-with-50-overrides-ok",
+   "ref": "§15.2.1 >50 才锁定",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nRRULE:FREQ=DAILY;COUNT=60\r\nORGANIZER:mailto:me@example.com\r\nATTENDEE:mailto:bob@example.com\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261221T090000Z\r\nDTSTART:20261221T090000Z\r\nDTEND:20261221T100000Z\r\nSUMMARY:Override 0\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261222T090000Z\r\nDTSTART:20261222T090000Z\r\nDTEND:20261222T100000Z\r\nSUMMARY:Override 1\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261223T090000Z\r\nDTSTART:20261223T090000Z\r\nDTEND:20261223T100000Z\r\nSUMMARY:Override 2\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261224T090000Z\r\nDTSTART:20261224T090000Z\r\nDTEND:20261224T100000Z\r\nSUMMARY:Override 3\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261225T090000Z\r\nDTSTART:20261225T090000Z\r\nDTEND:20261225T100000Z\r\nSUMMARY:Override 4\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261226T090000Z\r\nDTSTART:20261226T090000Z\r\nDTEND:20261226T100000Z\r\nSUMMARY:Override 5\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261227T090000Z\r\nDTSTART:20261227T090000Z\r\nDTEND:20261227T100000Z\r\nSUMMARY:Override 6\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261228T090000Z\r\nDTSTART:20261228T090000Z\r\nDTEND:20261228T100000Z\r\nSUMMARY:Override 7\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261229T090000Z\r\nDTSTART:20261229T090000Z\r\nDTEND:20261229T100000Z\r\nSUMMARY:Override 8\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261230T090000Z\r\nDTSTART:20261230T090000Z\r\nDTEND:20261230T100000Z\r\nSUMMARY:Override 9\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261231T090000Z\r\nDTSTART:20261231T090000Z\r\nDTEND:20261231T100000Z\r\nSUMMARY:Override 10\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270101T090000Z\r\nDTSTART:20270101T090000Z\r\nDTEND:20270101T100000Z\r\nSUMMARY:Override 11\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270102T090000Z\r\nDTSTART:20270102T090000Z\r\nDTEND:20270102T100000Z\r\nSUMMARY:Override 12\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270103T090000Z\r\nDTSTART:20270103T090000Z\r\nDTEND:20270103T100000Z\r\nSUMMARY:Override 13\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270104T090000Z\r\nDTSTART:20270104T090000Z\r\nDTEND:20270104T100000Z\r\nSUMMARY:Override 14\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270105T090000Z\r\nDTSTART:20270105T090000Z\r\nDTEND:20270105T100000Z\r\nSUMMARY:Override 15\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270106T090000Z\r\nDTSTART:20270106T090000Z\r\nDTEND:20270106T100000Z\r\nSUMMARY:Override 16\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270107T090000Z\r\nDTSTART:20270107T090000Z\r\nDTEND:20270107T100000Z\r\nSUMMARY:Override 17\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270108T090000Z\r\nDTSTART:20270108T090000Z\r\nDTEND:20270108T100000Z\r\nSUMMARY:Override 18\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270109T090000Z\r\nDTSTART:20270109T090000Z\r\nDTEND:20270109T100000Z\r\nSUMMARY:Override 19\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270110T090000Z\r\nDTSTART:20270110T090000Z\r\nDTEND:20270110T100000Z\r\nSUMMARY:Override 20\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270111T090000Z\r\nDTSTART:20270111T090000Z\r\nDTEND:20270111T100000Z\r\nSUMMARY:Override 21\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270112T090000Z\r\nDTSTART:20270112T090000Z\r\nDTEND:20270112T100000Z\r\nSUMMARY:Override 22\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270113T090000Z\r\nDTSTART:20270113T090000Z\r\nDTEND:20270113T100000Z\r\nSUMMARY:Override 23\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270114T090000Z\r\nDTSTART:20270114T090000Z\r\nDTEND:20270114T100000Z\r\nSUMMARY:Override 24\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270115T090000Z\r\nDTSTART:20270115T090000Z\r\nDTEND:20270115T100000Z\r\nSUMMARY:Override 25\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270116T090000Z\r\nDTSTART:20270116T090000Z\r\nDTEND:20270116T100000Z\r\nSUMMARY:Override 26\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270117T090000Z\r\nDTSTART:20270117T090000Z\r\nDTEND:20270117T100000Z\r\nSUMMARY:Override 27\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270118T090000Z\r\nDTSTART:20270118T090000Z\r\nDTEND:20270118T100000Z\r\nSUMMARY:Override 28\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270119T090000Z\r\nDTSTART:20270119T090000Z\r\nDTEND:20270119T100000Z\r\nSUMMARY:Override 29\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270120T090000Z\r\nDTSTART:20270120T090000Z\r\nDTEND:20270120T100000Z\r\nSUMMARY:Override 30\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270121T090000Z\r\nDTSTART:20270121T090000Z\r\nDTEND:20270121T100000Z\r\nSUMMARY:Override 31\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270122T090000Z\r\nDTSTART:20270122T090000Z\r\nDTEND:20270122T100000Z\r\nSUMMARY:Override 32\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270123T090000Z\r\nDTSTART:20270123T090000Z\r\nDTEND:20270123T100000Z\r\nSUMMARY:Override 33\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270124T090000Z\r\nDTSTART:20270124T090000Z\r\nDTEND:20270124T100000Z\r\nSUMMARY:Override 34\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270125T090000Z\r\nDTSTART:20270125T090000Z\r\nDTEND:20270125T100000Z\r\nSUMMARY:Override 35\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270126T090000Z\r\nDTSTART:20270126T090000Z\r\nDTEND:20270126T100000Z\r\nSUMMARY:Override 36\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270127T090000Z\r\nDTSTART:20270127T090000Z\r\nDTEND:20270127T100000Z\r\nSUMMARY:Override 37\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270128T090000Z\r\nDTSTART:20270128T090000Z\r\nDTEND:20270128T100000Z\r\nSUMMARY:Override 38\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270129T090000Z\r\nDTSTART:20270129T090000Z\r\nDTEND:20270129T100000Z\r\nSUMMARY:Override 39\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270130T090000Z\r\nDTSTART:20270130T090000Z\r\nDTEND:20270130T100000Z\r\nSUMMARY:Override 40\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270131T090000Z\r\nDTSTART:20270131T090000Z\r\nDTEND:20270131T100000Z\r\nSUMMARY:Override 41\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270201T090000Z\r\nDTSTART:20270201T090000Z\r\nDTEND:20270201T100000Z\r\nSUMMARY:Override 42\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270202T090000Z\r\nDTSTART:20270202T090000Z\r\nDTEND:20270202T100000Z\r\nSUMMARY:Override 43\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270203T090000Z\r\nDTSTART:20270203T090000Z\r\nDTEND:20270203T100000Z\r\nSUMMARY:Override 44\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270204T090000Z\r\nDTSTART:20270204T090000Z\r\nDTEND:20270204T100000Z\r\nSUMMARY:Override 45\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270205T090000Z\r\nDTSTART:20270205T090000Z\r\nDTEND:20270205T100000Z\r\nSUMMARY:Override 46\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270206T090000Z\r\nDTSTART:20270206T090000Z\r\nDTEND:20270206T100000Z\r\nSUMMARY:Override 47\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270207T090000Z\r\nDTSTART:20270207T090000Z\r\nDTEND:20270207T100000Z\r\nSUMMARY:Override 48\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-50-overrides-ok@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270208T090000Z\r\nDTSTART:20270208T090000Z\r\nDTEND:20270208T100000Z\r\nSUMMARY:Override 49\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "bob@example.com"
+    ],
+    "overrides": 50
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "organizer-with-51-overrides-locked",
+   "ref": "§15.2.1 TOO_MANY_OVERRIDES",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nRRULE:FREQ=DAILY;COUNT=61\r\nORGANIZER:mailto:me@example.com\r\nATTENDEE:mailto:bob@example.com\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261221T090000Z\r\nDTSTART:20261221T090000Z\r\nDTEND:20261221T100000Z\r\nSUMMARY:Override 0\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261222T090000Z\r\nDTSTART:20261222T090000Z\r\nDTEND:20261222T100000Z\r\nSUMMARY:Override 1\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261223T090000Z\r\nDTSTART:20261223T090000Z\r\nDTEND:20261223T100000Z\r\nSUMMARY:Override 2\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261224T090000Z\r\nDTSTART:20261224T090000Z\r\nDTEND:20261224T100000Z\r\nSUMMARY:Override 3\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261225T090000Z\r\nDTSTART:20261225T090000Z\r\nDTEND:20261225T100000Z\r\nSUMMARY:Override 4\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261226T090000Z\r\nDTSTART:20261226T090000Z\r\nDTEND:20261226T100000Z\r\nSUMMARY:Override 5\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261227T090000Z\r\nDTSTART:20261227T090000Z\r\nDTEND:20261227T100000Z\r\nSUMMARY:Override 6\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261228T090000Z\r\nDTSTART:20261228T090000Z\r\nDTEND:20261228T100000Z\r\nSUMMARY:Override 7\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261229T090000Z\r\nDTSTART:20261229T090000Z\r\nDTEND:20261229T100000Z\r\nSUMMARY:Override 8\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261230T090000Z\r\nDTSTART:20261230T090000Z\r\nDTEND:20261230T100000Z\r\nSUMMARY:Override 9\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261231T090000Z\r\nDTSTART:20261231T090000Z\r\nDTEND:20261231T100000Z\r\nSUMMARY:Override 10\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270101T090000Z\r\nDTSTART:20270101T090000Z\r\nDTEND:20270101T100000Z\r\nSUMMARY:Override 11\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270102T090000Z\r\nDTSTART:20270102T090000Z\r\nDTEND:20270102T100000Z\r\nSUMMARY:Override 12\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270103T090000Z\r\nDTSTART:20270103T090000Z\r\nDTEND:20270103T100000Z\r\nSUMMARY:Override 13\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270104T090000Z\r\nDTSTART:20270104T090000Z\r\nDTEND:20270104T100000Z\r\nSUMMARY:Override 14\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270105T090000Z\r\nDTSTART:20270105T090000Z\r\nDTEND:20270105T100000Z\r\nSUMMARY:Override 15\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270106T090000Z\r\nDTSTART:20270106T090000Z\r\nDTEND:20270106T100000Z\r\nSUMMARY:Override 16\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270107T090000Z\r\nDTSTART:20270107T090000Z\r\nDTEND:20270107T100000Z\r\nSUMMARY:Override 17\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270108T090000Z\r\nDTSTART:20270108T090000Z\r\nDTEND:20270108T100000Z\r\nSUMMARY:Override 18\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270109T090000Z\r\nDTSTART:20270109T090000Z\r\nDTEND:20270109T100000Z\r\nSUMMARY:Override 19\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270110T090000Z\r\nDTSTART:20270110T090000Z\r\nDTEND:20270110T100000Z\r\nSUMMARY:Override 20\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270111T090000Z\r\nDTSTART:20270111T090000Z\r\nDTEND:20270111T100000Z\r\nSUMMARY:Override 21\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270112T090000Z\r\nDTSTART:20270112T090000Z\r\nDTEND:20270112T100000Z\r\nSUMMARY:Override 22\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270113T090000Z\r\nDTSTART:20270113T090000Z\r\nDTEND:20270113T100000Z\r\nSUMMARY:Override 23\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270114T090000Z\r\nDTSTART:20270114T090000Z\r\nDTEND:20270114T100000Z\r\nSUMMARY:Override 24\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270115T090000Z\r\nDTSTART:20270115T090000Z\r\nDTEND:20270115T100000Z\r\nSUMMARY:Override 25\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270116T090000Z\r\nDTSTART:20270116T090000Z\r\nDTEND:20270116T100000Z\r\nSUMMARY:Override 26\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270117T090000Z\r\nDTSTART:20270117T090000Z\r\nDTEND:20270117T100000Z\r\nSUMMARY:Override 27\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270118T090000Z\r\nDTSTART:20270118T090000Z\r\nDTEND:20270118T100000Z\r\nSUMMARY:Override 28\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270119T090000Z\r\nDTSTART:20270119T090000Z\r\nDTEND:20270119T100000Z\r\nSUMMARY:Override 29\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270120T090000Z\r\nDTSTART:20270120T090000Z\r\nDTEND:20270120T100000Z\r\nSUMMARY:Override 30\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270121T090000Z\r\nDTSTART:20270121T090000Z\r\nDTEND:20270121T100000Z\r\nSUMMARY:Override 31\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270122T090000Z\r\nDTSTART:20270122T090000Z\r\nDTEND:20270122T100000Z\r\nSUMMARY:Override 32\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270123T090000Z\r\nDTSTART:20270123T090000Z\r\nDTEND:20270123T100000Z\r\nSUMMARY:Override 33\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270124T090000Z\r\nDTSTART:20270124T090000Z\r\nDTEND:20270124T100000Z\r\nSUMMARY:Override 34\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270125T090000Z\r\nDTSTART:20270125T090000Z\r\nDTEND:20270125T100000Z\r\nSUMMARY:Override 35\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270126T090000Z\r\nDTSTART:20270126T090000Z\r\nDTEND:20270126T100000Z\r\nSUMMARY:Override 36\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270127T090000Z\r\nDTSTART:20270127T090000Z\r\nDTEND:20270127T100000Z\r\nSUMMARY:Override 37\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270128T090000Z\r\nDTSTART:20270128T090000Z\r\nDTEND:20270128T100000Z\r\nSUMMARY:Override 38\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270129T090000Z\r\nDTSTART:20270129T090000Z\r\nDTEND:20270129T100000Z\r\nSUMMARY:Override 39\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270130T090000Z\r\nDTSTART:20270130T090000Z\r\nDTEND:20270130T100000Z\r\nSUMMARY:Override 40\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270131T090000Z\r\nDTSTART:20270131T090000Z\r\nDTEND:20270131T100000Z\r\nSUMMARY:Override 41\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270201T090000Z\r\nDTSTART:20270201T090000Z\r\nDTEND:20270201T100000Z\r\nSUMMARY:Override 42\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270202T090000Z\r\nDTSTART:20270202T090000Z\r\nDTEND:20270202T100000Z\r\nSUMMARY:Override 43\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270203T090000Z\r\nDTSTART:20270203T090000Z\r\nDTEND:20270203T100000Z\r\nSUMMARY:Override 44\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270204T090000Z\r\nDTSTART:20270204T090000Z\r\nDTEND:20270204T100000Z\r\nSUMMARY:Override 45\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270205T090000Z\r\nDTSTART:20270205T090000Z\r\nDTEND:20270205T100000Z\r\nSUMMARY:Override 46\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270206T090000Z\r\nDTSTART:20270206T090000Z\r\nDTEND:20270206T100000Z\r\nSUMMARY:Override 47\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270207T090000Z\r\nDTSTART:20270207T090000Z\r\nDTEND:20270207T100000Z\r\nSUMMARY:Override 48\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270208T090000Z\r\nDTSTART:20270208T090000Z\r\nDTEND:20270208T100000Z\r\nSUMMARY:Override 49\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:organizer-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270209T090000Z\r\nDTSTART:20270209T090000Z\r\nDTEND:20270209T100000Z\r\nSUMMARY:Override 50\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "bob@example.com"
+    ],
+    "overrides": 51
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "TOO_MANY_OVERRIDES",
+    "others_count": 1,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "TOO_MANY_OVERRIDES",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "personal-with-51-overrides-locked",
+   "ref": "§15.2.1 TOO_MANY_OVERRIDES 与类别无关",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nRRULE:FREQ=DAILY;COUNT=61\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261221T090000Z\r\nDTSTART:20261221T090000Z\r\nDTEND:20261221T100000Z\r\nSUMMARY:Override 0\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261222T090000Z\r\nDTSTART:20261222T090000Z\r\nDTEND:20261222T100000Z\r\nSUMMARY:Override 1\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261223T090000Z\r\nDTSTART:20261223T090000Z\r\nDTEND:20261223T100000Z\r\nSUMMARY:Override 2\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261224T090000Z\r\nDTSTART:20261224T090000Z\r\nDTEND:20261224T100000Z\r\nSUMMARY:Override 3\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261225T090000Z\r\nDTSTART:20261225T090000Z\r\nDTEND:20261225T100000Z\r\nSUMMARY:Override 4\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261226T090000Z\r\nDTSTART:20261226T090000Z\r\nDTEND:20261226T100000Z\r\nSUMMARY:Override 5\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261227T090000Z\r\nDTSTART:20261227T090000Z\r\nDTEND:20261227T100000Z\r\nSUMMARY:Override 6\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261228T090000Z\r\nDTSTART:20261228T090000Z\r\nDTEND:20261228T100000Z\r\nSUMMARY:Override 7\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261229T090000Z\r\nDTSTART:20261229T090000Z\r\nDTEND:20261229T100000Z\r\nSUMMARY:Override 8\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261230T090000Z\r\nDTSTART:20261230T090000Z\r\nDTEND:20261230T100000Z\r\nSUMMARY:Override 9\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261231T090000Z\r\nDTSTART:20261231T090000Z\r\nDTEND:20261231T100000Z\r\nSUMMARY:Override 10\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270101T090000Z\r\nDTSTART:20270101T090000Z\r\nDTEND:20270101T100000Z\r\nSUMMARY:Override 11\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270102T090000Z\r\nDTSTART:20270102T090000Z\r\nDTEND:20270102T100000Z\r\nSUMMARY:Override 12\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270103T090000Z\r\nDTSTART:20270103T090000Z\r\nDTEND:20270103T100000Z\r\nSUMMARY:Override 13\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270104T090000Z\r\nDTSTART:20270104T090000Z\r\nDTEND:20270104T100000Z\r\nSUMMARY:Override 14\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270105T090000Z\r\nDTSTART:20270105T090000Z\r\nDTEND:20270105T100000Z\r\nSUMMARY:Override 15\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270106T090000Z\r\nDTSTART:20270106T090000Z\r\nDTEND:20270106T100000Z\r\nSUMMARY:Override 16\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270107T090000Z\r\nDTSTART:20270107T090000Z\r\nDTEND:20270107T100000Z\r\nSUMMARY:Override 17\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270108T090000Z\r\nDTSTART:20270108T090000Z\r\nDTEND:20270108T100000Z\r\nSUMMARY:Override 18\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270109T090000Z\r\nDTSTART:20270109T090000Z\r\nDTEND:20270109T100000Z\r\nSUMMARY:Override 19\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270110T090000Z\r\nDTSTART:20270110T090000Z\r\nDTEND:20270110T100000Z\r\nSUMMARY:Override 20\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270111T090000Z\r\nDTSTART:20270111T090000Z\r\nDTEND:20270111T100000Z\r\nSUMMARY:Override 21\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270112T090000Z\r\nDTSTART:20270112T090000Z\r\nDTEND:20270112T100000Z\r\nSUMMARY:Override 22\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270113T090000Z\r\nDTSTART:20270113T090000Z\r\nDTEND:20270113T100000Z\r\nSUMMARY:Override 23\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270114T090000Z\r\nDTSTART:20270114T090000Z\r\nDTEND:20270114T100000Z\r\nSUMMARY:Override 24\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270115T090000Z\r\nDTSTART:20270115T090000Z\r\nDTEND:20270115T100000Z\r\nSUMMARY:Override 25\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270116T090000Z\r\nDTSTART:20270116T090000Z\r\nDTEND:20270116T100000Z\r\nSUMMARY:Override 26\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270117T090000Z\r\nDTSTART:20270117T090000Z\r\nDTEND:20270117T100000Z\r\nSUMMARY:Override 27\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270118T090000Z\r\nDTSTART:20270118T090000Z\r\nDTEND:20270118T100000Z\r\nSUMMARY:Override 28\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270119T090000Z\r\nDTSTART:20270119T090000Z\r\nDTEND:20270119T100000Z\r\nSUMMARY:Override 29\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270120T090000Z\r\nDTSTART:20270120T090000Z\r\nDTEND:20270120T100000Z\r\nSUMMARY:Override 30\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270121T090000Z\r\nDTSTART:20270121T090000Z\r\nDTEND:20270121T100000Z\r\nSUMMARY:Override 31\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270122T090000Z\r\nDTSTART:20270122T090000Z\r\nDTEND:20270122T100000Z\r\nSUMMARY:Override 32\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270123T090000Z\r\nDTSTART:20270123T090000Z\r\nDTEND:20270123T100000Z\r\nSUMMARY:Override 33\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270124T090000Z\r\nDTSTART:20270124T090000Z\r\nDTEND:20270124T100000Z\r\nSUMMARY:Override 34\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270125T090000Z\r\nDTSTART:20270125T090000Z\r\nDTEND:20270125T100000Z\r\nSUMMARY:Override 35\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270126T090000Z\r\nDTSTART:20270126T090000Z\r\nDTEND:20270126T100000Z\r\nSUMMARY:Override 36\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270127T090000Z\r\nDTSTART:20270127T090000Z\r\nDTEND:20270127T100000Z\r\nSUMMARY:Override 37\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270128T090000Z\r\nDTSTART:20270128T090000Z\r\nDTEND:20270128T100000Z\r\nSUMMARY:Override 38\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270129T090000Z\r\nDTSTART:20270129T090000Z\r\nDTEND:20270129T100000Z\r\nSUMMARY:Override 39\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270130T090000Z\r\nDTSTART:20270130T090000Z\r\nDTEND:20270130T100000Z\r\nSUMMARY:Override 40\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270131T090000Z\r\nDTSTART:20270131T090000Z\r\nDTEND:20270131T100000Z\r\nSUMMARY:Override 41\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270201T090000Z\r\nDTSTART:20270201T090000Z\r\nDTEND:20270201T100000Z\r\nSUMMARY:Override 42\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270202T090000Z\r\nDTSTART:20270202T090000Z\r\nDTEND:20270202T100000Z\r\nSUMMARY:Override 43\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270203T090000Z\r\nDTSTART:20270203T090000Z\r\nDTEND:20270203T100000Z\r\nSUMMARY:Override 44\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270204T090000Z\r\nDTSTART:20270204T090000Z\r\nDTEND:20270204T100000Z\r\nSUMMARY:Override 45\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270205T090000Z\r\nDTSTART:20270205T090000Z\r\nDTEND:20270205T100000Z\r\nSUMMARY:Override 46\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270206T090000Z\r\nDTSTART:20270206T090000Z\r\nDTEND:20270206T100000Z\r\nSUMMARY:Override 47\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270207T090000Z\r\nDTSTART:20270207T090000Z\r\nDTEND:20270207T100000Z\r\nSUMMARY:Override 48\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270208T090000Z\r\nDTSTART:20270208T090000Z\r\nDTEND:20270208T100000Z\r\nSUMMARY:Override 49\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:personal-with-51-overrides-locked@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270209T090000Z\r\nDTSTART:20270209T090000Z\r\nDTEND:20270209T100000Z\r\nSUMMARY:Override 50\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "",
+    "attendees": [],
+    "overrides": 51
+   },
+   "expect": {
+    "class": "personal",
+    "lock_reason": "TOO_MANY_OVERRIDES",
+    "others_count": 0,
+    "affecting": false
+   },
+   "expect_row": {
+    "class": "personal",
+    "lock_reason": "TOO_MANY_OVERRIDES",
+    "others_count": 0,
+    "affecting": false,
+    "guard_summary_edit": "allow",
+    "guard_delete": "allow"
+   }
+  },
+  {
+   "name": "organizer-duplicate-attendee-lines-deduped",
+   "ref": "同一地址重复 ATTENDEE 行只计一次",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:organizer-duplicate-attendee-lines-deduped@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me@example.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:bob@example.com\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:BOB@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "bob@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "attendee-basic",
+   "ref": "§15.2.1 attendee",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:attendee-basic@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:boss@example.com\r\nATTENDEE:mailto:boss@example.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.com\r\nATTENDEE:mailto:carol@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "boss@example.com",
+    "attendees": [
+     "boss@example.com",
+     "me@example.com",
+     "carol@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "attendee",
+    "lock_reason": "",
+    "others_count": 2,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "attendee",
+    "lock_reason": "",
+    "others_count": 2,
+    "affecting": true,
+    "guard_summary_edit": "item_locked",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "attendee-organizer-not-listed",
+   "ref": "§15.2.1 attendee：ORGANIZER 未列为 ATTENDEE，参与者含组织者",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:attendee-organizer-not-listed@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:boss@example.com\r\nATTENDEE;RSVP=TRUE:mailto:me@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "boss@example.com",
+    "attendees": [
+     "me@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "attendee",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "attendee",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "item_locked",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "attendee-via-alias",
+   "ref": "SY-36 别名",
+   "note": "",
+   "self": [
+    "me@example.com",
+    "me.alias@example.org"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:attendee-via-alias@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:boss@example.com\r\nATTENDEE:mailto:Me.Alias@example.org\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "boss@example.com",
+    "attendees": [
+     "me.alias@example.org"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "attendee",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "attendee",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "item_locked",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "attendee-uppercase-address",
+   "ref": "大小写",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:attendee-uppercase-address@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:boss@example.com\r\nATTENDEE:MAILTO:ME@EXAMPLE.COM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "boss@example.com",
+    "attendees": [
+     "me@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "attendee",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "attendee",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "item_locked",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "attendee-22-others-too-many",
+   "ref": "§15.2.1 TOO_MANY_ATTENDEES 对 attendee 同样适用（参与者含组织者）",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:attendee-22-others-too-many@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:boss@example.com\r\nATTENDEE:mailto:me@example.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p0@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p1@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p2@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p3@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p4@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p5@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p6@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p7@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p8@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p9@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p10@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p11@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p12@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p13@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p14@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p15@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p16@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p17@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p18@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p19@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p20@example.net\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "boss@example.com",
+    "attendees": [
+     "me@example.com",
+     "p0@example.net",
+     "p1@example.net",
+     "p2@example.net",
+     "p3@example.net",
+     "p4@example.net",
+     "p5@example.net",
+     "p6@example.net",
+     "p7@example.net",
+     "p8@example.net",
+     "p9@example.net",
+     "p10@example.net",
+     "p11@example.net",
+     "p12@example.net",
+     "p13@example.net",
+     "p14@example.net",
+     "p15@example.net",
+     "p16@example.net",
+     "p17@example.net",
+     "p18@example.net",
+     "p19@example.net",
+     "p20@example.net"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "attendee",
+    "lock_reason": "TOO_MANY_ATTENDEES",
+    "others_count": 22,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "attendee",
+    "lock_reason": "TOO_MANY_ATTENDEES",
+    "others_count": 22,
+    "affecting": true,
+    "guard_summary_edit": "item_locked",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "attendee-organizer-lookalike-prefix",
+   "ref": "组织者地址与本人只差一个字符",
+   "note": "ORGANIZER 不等于本人（后缀伪造），本人在 ATTENDEE 中 ⇒ attendee 而不是 organizer",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:attendee-organizer-lookalike-prefix@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me@example.com.evil.net\r\nATTENDEE:mailto:me@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com.evil.net",
+    "attendees": [
+     "me@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "attendee",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "attendee",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "item_locked",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "foreign-other-org-other-attendees",
+   "ref": "§15.2.1 foreign",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:foreign-other-org-other-attendees@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:boss@example.com\r\nATTENDEE:mailto:boss@example.com\r\nATTENDEE:mailto:carol@example.com\r\nATTENDEE:mailto:bob@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "boss@example.com",
+    "attendees": [
+     "boss@example.com",
+     "carol@example.com",
+     "bob@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "foreign",
+    "lock_reason": "FOREIGN",
+    "others_count": 3,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "foreign",
+    "lock_reason": "FOREIGN",
+    "others_count": 3,
+    "affecting": true,
+    "guard_summary_edit": "item_locked",
+    "guard_delete": "item_locked"
+   }
+  },
+  {
+   "name": "foreign-other-org-no-attendees",
+   "ref": "§15.2.1 foreign",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:foreign-other-org-no-attendees@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:boss@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "boss@example.com",
+    "attendees": [],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "foreign",
+    "lock_reason": "FOREIGN",
+    "others_count": 1,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "foreign",
+    "lock_reason": "FOREIGN",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "item_locked",
+    "guard_delete": "item_locked"
+   }
+  },
+  {
+   "name": "foreign-lookalike-suffix-domain",
+   "ref": "ORGANIZER 后缀伪造（me@example.com.evil.net）不是本人",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:foreign-lookalike-suffix-domain@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me@example.com.evil.net\r\nATTENDEE:mailto:bob@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com.evil.net",
+    "attendees": [
+     "bob@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "foreign",
+    "lock_reason": "FOREIGN",
+    "others_count": 2,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "foreign",
+    "lock_reason": "FOREIGN",
+    "others_count": 2,
+    "affecting": true,
+    "guard_summary_edit": "item_locked",
+    "guard_delete": "item_locked"
+   }
+  },
+  {
+   "name": "foreign-lookalike-plus-tag",
+   "ref": "plus 子地址不是别名（除非在 self 内）",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:foreign-lookalike-plus-tag@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me+work@example.com\r\nATTENDEE:mailto:bob@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me+work@example.com",
+    "attendees": [
+     "bob@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "foreign",
+    "lock_reason": "FOREIGN",
+    "others_count": 2,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "foreign",
+    "lock_reason": "FOREIGN",
+    "others_count": 2,
+    "affecting": true,
+    "guard_summary_edit": "item_locked",
+    "guard_delete": "item_locked"
+   }
+  },
+  {
+   "name": "foreign-lookalike-homoglyph-domain",
+   "ref": "域名相似（examp1e.com）不是本人",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:foreign-lookalike-homoglyph-domain@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me@examp1e.com\r\nATTENDEE:mailto:bob@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@examp1e.com",
+    "attendees": [
+     "bob@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "foreign",
+    "lock_reason": "FOREIGN",
+    "others_count": 2,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "foreign",
+    "lock_reason": "FOREIGN",
+    "others_count": 2,
+    "affecting": true,
+    "guard_summary_edit": "item_locked",
+    "guard_delete": "item_locked"
+   }
+  },
+  {
+   "name": "foreign-no-organizer-with-attendees",
+   "ref": "§15.2.1 foreign：有 ATTENDEE 却无 ORGANIZER；行投影无 organizer 时按 §4.10 视为 organizer",
+   "note": "ICS 与行的有意差异：原文中无 ORGANIZER 的调度对象非法 ⇒ foreign；本地行（organizer=''，用户新建的草稿会议）⇒ organizer；原文路径由映射 readonly_item 兜底",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:foreign-no-organizer-with-attendees@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nATTENDEE:mailto:bob@example.com\r\nATTENDEE:mailto:carol@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "",
+    "attendees": [
+     "bob@example.com",
+     "carol@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "foreign",
+    "lock_reason": "FOREIGN",
+    "others_count": 2,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 2,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "foreign-no-organizer-self-only-attendee",
+   "ref": "§15.2.1 foreign：有 ATTENDEE 却无 ORGANIZER（即使只有本人）",
+   "note": "ICS 与行的有意差异：行投影参与者为空 ⇒ personal（§4.10）；原文 ⇒ foreign",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:foreign-no-organizer-self-only-attendee@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nATTENDEE:mailto:me@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "",
+    "attendees": [
+     "me@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "foreign",
+    "lock_reason": "FOREIGN",
+    "others_count": 0,
+    "affecting": false
+   },
+   "expect_row": {
+    "class": "personal",
+    "lock_reason": "",
+    "others_count": 0,
+    "affecting": false,
+    "guard_summary_edit": "allow",
+    "guard_delete": "allow"
+   }
+  },
+  {
+   "name": "foreign-too-many-takes-precedence-over-foreign",
+   "ref": "锁因优先级：TOO_MANY_ATTENDEES > FOREIGN",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:foreign-too-many-takes-precedence-over-foreign@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:boss@example.com\r\nATTENDEE:mailto:boss@example.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p0@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p1@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p2@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p3@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p4@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p5@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p6@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p7@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p8@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p9@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p10@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p11@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p12@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p13@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p14@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p15@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p16@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p17@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p18@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p19@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p20@example.net\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "boss@example.com",
+    "attendees": [
+     "boss@example.com",
+     "p0@example.net",
+     "p1@example.net",
+     "p2@example.net",
+     "p3@example.net",
+     "p4@example.net",
+     "p5@example.net",
+     "p6@example.net",
+     "p7@example.net",
+     "p8@example.net",
+     "p9@example.net",
+     "p10@example.net",
+     "p11@example.net",
+     "p12@example.net",
+     "p13@example.net",
+     "p14@example.net",
+     "p15@example.net",
+     "p16@example.net",
+     "p17@example.net",
+     "p18@example.net",
+     "p19@example.net",
+     "p20@example.net"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "foreign",
+    "lock_reason": "TOO_MANY_ATTENDEES",
+    "others_count": 22,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "foreign",
+    "lock_reason": "TOO_MANY_ATTENDEES",
+    "others_count": 22,
+    "affecting": true,
+    "guard_summary_edit": "item_locked",
+    "guard_delete": "item_locked"
+   }
+  },
+  {
+   "name": "delegated-from-on-own-attendee",
+   "ref": "§15.2.1 DELEGATED",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:delegated-from-on-own-attendee@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:boss@example.com\r\nATTENDEE:mailto:boss@example.com\r\nATTENDEE;DELEGATED-FROM=\"mailto:boss@example.com\";PARTSTAT=NEEDS-ACTION:mailto:me@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "boss@example.com",
+    "attendees": [
+     "boss@example.com",
+     "me@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "attendee",
+    "lock_reason": "DELEGATED",
+    "others_count": 1,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "attendee",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "item_locked",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "delegated-to-in-own-meeting",
+   "ref": "§15.2.1 DELEGATED",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:delegated-to-in-own-meeting@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me@example.com\r\nATTENDEE;DELEGATED-TO=\"mailto:carol@example.com\";PARTSTAT=DELEGATED:mailto:bob@example.com\r\nATTENDEE;DELEGATED-FROM=\"mailto:bob@example.com\":mailto:carol@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "bob@example.com",
+     "carol@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "DELEGATED",
+    "others_count": 2,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 2,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "sent-by-self-delegated",
+   "ref": "§15.2.1 DELEGATED：SENT-BY 为本人（代发会议）",
+   "note": "class 仍按 ORGANIZER/ATTENDEE 判定为 foreign，lock_reason 取更具体的 DELEGATED",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:sent-by-self-delegated@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER;SENT-BY=\"mailto:me@example.com\":mailto:boss@example.com\r\nATTENDEE:mailto:boss@example.com\r\nATTENDEE:mailto:carol@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "boss@example.com",
+    "attendees": [
+     "boss@example.com",
+     "carol@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "foreign",
+    "lock_reason": "DELEGATED",
+    "others_count": 2,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "foreign",
+    "lock_reason": "FOREIGN",
+    "others_count": 2,
+    "affecting": true,
+    "guard_summary_edit": "item_locked",
+    "guard_delete": "item_locked"
+   }
+  },
+  {
+   "name": "sent-by-self-alias-uppercase",
+   "ref": "SENT-BY 命中别名且大小写不同",
+   "note": "",
+   "self": [
+    "me@example.com",
+    "me.alias@example.org"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:sent-by-self-alias-uppercase@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER;SENT-BY=\"MAILTO:ME.ALIAS@EXAMPLE.ORG\":mailto:boss@example.com\r\nATTENDEE:mailto:boss@example.com\r\nATTENDEE:mailto:carol@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "boss@example.com",
+    "attendees": [
+     "boss@example.com",
+     "carol@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "foreign",
+    "lock_reason": "DELEGATED",
+    "others_count": 2,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "foreign",
+    "lock_reason": "FOREIGN",
+    "others_count": 2,
+    "affecting": true,
+    "guard_summary_edit": "item_locked",
+    "guard_delete": "item_locked"
+   }
+  },
+  {
+   "name": "sent-by-self-and-attendee",
+   "ref": "SENT-BY 为本人且本人在 ATTENDEE 中",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:sent-by-self-and-attendee@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER;SENT-BY=\"mailto:me@example.com\":mailto:boss@example.com\r\nATTENDEE:mailto:boss@example.com\r\nATTENDEE:mailto:me@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "boss@example.com",
+    "attendees": [
+     "boss@example.com",
+     "me@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "attendee",
+    "lock_reason": "DELEGATED",
+    "others_count": 1,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "attendee",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "item_locked",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "cutype-room",
+   "ref": "§15.2.1 RESOURCE_ATTENDEE",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:cutype-room@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me@example.com\r\nATTENDEE:mailto:bob@example.com\r\nATTENDEE;CUTYPE=ROOM;CN=Room 1:mailto:room1@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "bob@example.com",
+     "room1@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "RESOURCE_ATTENDEE",
+    "others_count": 2,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 2,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "cutype-resource-lowercase-param",
+   "ref": "CUTYPE 参数名与值大小写不敏感",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:cutype-resource-lowercase-param@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me@example.com\r\nATTENDEE:mailto:bob@example.com\r\nATTENDEE;cutype=resource:mailto:proj@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "bob@example.com",
+     "proj@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "RESOURCE_ATTENDEE",
+    "others_count": 2,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 2,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "cutype-group",
+   "ref": "§15.2.1 RESOURCE_ATTENDEE 含 GROUP",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:cutype-group@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me@example.com\r\nATTENDEE;CUTYPE=GROUP:mailto:team@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "team@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "RESOURCE_ATTENDEE",
+    "others_count": 1,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "room-on-foreign-event",
+   "ref": "RESOURCE_ATTENDEE 优先于 FOREIGN",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:room-on-foreign-event@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:boss@example.com\r\nATTENDEE;CUTYPE=ROOM:mailto:room1@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "boss@example.com",
+    "attendees": [
+     "room1@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "foreign",
+    "lock_reason": "RESOURCE_ATTENDEE",
+    "others_count": 2,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "foreign",
+    "lock_reason": "FOREIGN",
+    "others_count": 2,
+    "affecting": true,
+    "guard_summary_edit": "item_locked",
+    "guard_delete": "item_locked"
+   }
+  },
+  {
+   "name": "delegated-beats-resource",
+   "ref": "锁因优先级：DELEGATED > RESOURCE_ATTENDEE",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:delegated-beats-resource@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me@example.com\r\nATTENDEE;DELEGATED-TO=\"mailto:carol@example.com\":mailto:bob@example.com\r\nATTENDEE;CUTYPE=ROOM:mailto:room1@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "bob@example.com",
+     "room1@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "DELEGATED",
+    "others_count": 2,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 2,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "resource-beats-too-many",
+   "ref": "锁因优先级：RESOURCE_ATTENDEE > TOO_MANY_ATTENDEES",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:resource-beats-too-many@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nORGANIZER:mailto:me@example.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p0@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p1@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p2@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p3@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p4@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p5@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p6@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p7@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p8@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p9@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p10@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p11@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p12@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p13@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p14@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p15@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p16@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p17@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p18@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p19@example.net\r\nATTENDEE;CUTYPE=ROOM:mailto:room1@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "p0@example.net",
+     "p1@example.net",
+     "p2@example.net",
+     "p3@example.net",
+     "p4@example.net",
+     "p5@example.net",
+     "p6@example.net",
+     "p7@example.net",
+     "p8@example.net",
+     "p9@example.net",
+     "p10@example.net",
+     "p11@example.net",
+     "p12@example.net",
+     "p13@example.net",
+     "p14@example.net",
+     "p15@example.net",
+     "p16@example.net",
+     "p17@example.net",
+     "p18@example.net",
+     "p19@example.net",
+     "room1@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "RESOURCE_ATTENDEE",
+    "others_count": 21,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "TOO_MANY_ATTENDEES",
+    "others_count": 21,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "too-many-attendees-beats-too-many-overrides",
+   "ref": "锁因优先级：TOO_MANY_ATTENDEES > TOO_MANY_OVERRIDES",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//urMail//classify-vectors//EN\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261220T090000Z\r\nDTEND:20261220T100000Z\r\nSUMMARY:Vector event\r\nRRULE:FREQ=DAILY;COUNT=61\r\nORGANIZER:mailto:me@example.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p0@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p1@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p2@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p3@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p4@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p5@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p6@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p7@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p8@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p9@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p10@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p11@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p12@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p13@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p14@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p15@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p16@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p17@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p18@example.net\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:p19@example.net\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261221T090000Z\r\nDTSTART:20261221T090000Z\r\nDTEND:20261221T100000Z\r\nSUMMARY:Override 0\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261222T090000Z\r\nDTSTART:20261222T090000Z\r\nDTEND:20261222T100000Z\r\nSUMMARY:Override 1\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261223T090000Z\r\nDTSTART:20261223T090000Z\r\nDTEND:20261223T100000Z\r\nSUMMARY:Override 2\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261224T090000Z\r\nDTSTART:20261224T090000Z\r\nDTEND:20261224T100000Z\r\nSUMMARY:Override 3\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261225T090000Z\r\nDTSTART:20261225T090000Z\r\nDTEND:20261225T100000Z\r\nSUMMARY:Override 4\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261226T090000Z\r\nDTSTART:20261226T090000Z\r\nDTEND:20261226T100000Z\r\nSUMMARY:Override 5\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261227T090000Z\r\nDTSTART:20261227T090000Z\r\nDTEND:20261227T100000Z\r\nSUMMARY:Override 6\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261228T090000Z\r\nDTSTART:20261228T090000Z\r\nDTEND:20261228T100000Z\r\nSUMMARY:Override 7\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261229T090000Z\r\nDTSTART:20261229T090000Z\r\nDTEND:20261229T100000Z\r\nSUMMARY:Override 8\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261230T090000Z\r\nDTSTART:20261230T090000Z\r\nDTEND:20261230T100000Z\r\nSUMMARY:Override 9\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20261231T090000Z\r\nDTSTART:20261231T090000Z\r\nDTEND:20261231T100000Z\r\nSUMMARY:Override 10\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270101T090000Z\r\nDTSTART:20270101T090000Z\r\nDTEND:20270101T100000Z\r\nSUMMARY:Override 11\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270102T090000Z\r\nDTSTART:20270102T090000Z\r\nDTEND:20270102T100000Z\r\nSUMMARY:Override 12\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270103T090000Z\r\nDTSTART:20270103T090000Z\r\nDTEND:20270103T100000Z\r\nSUMMARY:Override 13\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270104T090000Z\r\nDTSTART:20270104T090000Z\r\nDTEND:20270104T100000Z\r\nSUMMARY:Override 14\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270105T090000Z\r\nDTSTART:20270105T090000Z\r\nDTEND:20270105T100000Z\r\nSUMMARY:Override 15\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270106T090000Z\r\nDTSTART:20270106T090000Z\r\nDTEND:20270106T100000Z\r\nSUMMARY:Override 16\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270107T090000Z\r\nDTSTART:20270107T090000Z\r\nDTEND:20270107T100000Z\r\nSUMMARY:Override 17\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270108T090000Z\r\nDTSTART:20270108T090000Z\r\nDTEND:20270108T100000Z\r\nSUMMARY:Override 18\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270109T090000Z\r\nDTSTART:20270109T090000Z\r\nDTEND:20270109T100000Z\r\nSUMMARY:Override 19\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270110T090000Z\r\nDTSTART:20270110T090000Z\r\nDTEND:20270110T100000Z\r\nSUMMARY:Override 20\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270111T090000Z\r\nDTSTART:20270111T090000Z\r\nDTEND:20270111T100000Z\r\nSUMMARY:Override 21\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270112T090000Z\r\nDTSTART:20270112T090000Z\r\nDTEND:20270112T100000Z\r\nSUMMARY:Override 22\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270113T090000Z\r\nDTSTART:20270113T090000Z\r\nDTEND:20270113T100000Z\r\nSUMMARY:Override 23\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270114T090000Z\r\nDTSTART:20270114T090000Z\r\nDTEND:20270114T100000Z\r\nSUMMARY:Override 24\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270115T090000Z\r\nDTSTART:20270115T090000Z\r\nDTEND:20270115T100000Z\r\nSUMMARY:Override 25\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270116T090000Z\r\nDTSTART:20270116T090000Z\r\nDTEND:20270116T100000Z\r\nSUMMARY:Override 26\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270117T090000Z\r\nDTSTART:20270117T090000Z\r\nDTEND:20270117T100000Z\r\nSUMMARY:Override 27\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270118T090000Z\r\nDTSTART:20270118T090000Z\r\nDTEND:20270118T100000Z\r\nSUMMARY:Override 28\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270119T090000Z\r\nDTSTART:20270119T090000Z\r\nDTEND:20270119T100000Z\r\nSUMMARY:Override 29\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270120T090000Z\r\nDTSTART:20270120T090000Z\r\nDTEND:20270120T100000Z\r\nSUMMARY:Override 30\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270121T090000Z\r\nDTSTART:20270121T090000Z\r\nDTEND:20270121T100000Z\r\nSUMMARY:Override 31\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270122T090000Z\r\nDTSTART:20270122T090000Z\r\nDTEND:20270122T100000Z\r\nSUMMARY:Override 32\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270123T090000Z\r\nDTSTART:20270123T090000Z\r\nDTEND:20270123T100000Z\r\nSUMMARY:Override 33\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270124T090000Z\r\nDTSTART:20270124T090000Z\r\nDTEND:20270124T100000Z\r\nSUMMARY:Override 34\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270125T090000Z\r\nDTSTART:20270125T090000Z\r\nDTEND:20270125T100000Z\r\nSUMMARY:Override 35\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270126T090000Z\r\nDTSTART:20270126T090000Z\r\nDTEND:20270126T100000Z\r\nSUMMARY:Override 36\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270127T090000Z\r\nDTSTART:20270127T090000Z\r\nDTEND:20270127T100000Z\r\nSUMMARY:Override 37\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270128T090000Z\r\nDTSTART:20270128T090000Z\r\nDTEND:20270128T100000Z\r\nSUMMARY:Override 38\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270129T090000Z\r\nDTSTART:20270129T090000Z\r\nDTEND:20270129T100000Z\r\nSUMMARY:Override 39\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270130T090000Z\r\nDTSTART:20270130T090000Z\r\nDTEND:20270130T100000Z\r\nSUMMARY:Override 40\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270131T090000Z\r\nDTSTART:20270131T090000Z\r\nDTEND:20270131T100000Z\r\nSUMMARY:Override 41\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270201T090000Z\r\nDTSTART:20270201T090000Z\r\nDTEND:20270201T100000Z\r\nSUMMARY:Override 42\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270202T090000Z\r\nDTSTART:20270202T090000Z\r\nDTEND:20270202T100000Z\r\nSUMMARY:Override 43\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270203T090000Z\r\nDTSTART:20270203T090000Z\r\nDTEND:20270203T100000Z\r\nSUMMARY:Override 44\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270204T090000Z\r\nDTSTART:20270204T090000Z\r\nDTEND:20270204T100000Z\r\nSUMMARY:Override 45\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270205T090000Z\r\nDTSTART:20270205T090000Z\r\nDTEND:20270205T100000Z\r\nSUMMARY:Override 46\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270206T090000Z\r\nDTSTART:20270206T090000Z\r\nDTEND:20270206T100000Z\r\nSUMMARY:Override 47\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270207T090000Z\r\nDTSTART:20270207T090000Z\r\nDTEND:20270207T100000Z\r\nSUMMARY:Override 48\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270208T090000Z\r\nDTSTART:20270208T090000Z\r\nDTEND:20270208T100000Z\r\nSUMMARY:Override 49\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:too-many-attendees-beats-too-many-overrides@vectors.urmail.test\r\nDTSTAMP:20261201T000000Z\r\nRECURRENCE-ID:20270209T090000Z\r\nDTSTART:20270209T090000Z\r\nDTEND:20270209T100000Z\r\nSUMMARY:Override 50\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "p0@example.net",
+     "p1@example.net",
+     "p2@example.net",
+     "p3@example.net",
+     "p4@example.net",
+     "p5@example.net",
+     "p6@example.net",
+     "p7@example.net",
+     "p8@example.net",
+     "p9@example.net",
+     "p10@example.net",
+     "p11@example.net",
+     "p12@example.net",
+     "p13@example.net",
+     "p14@example.net",
+     "p15@example.net",
+     "p16@example.net",
+     "p17@example.net",
+     "p18@example.net",
+     "p19@example.net"
+    ],
+    "overrides": 51
+   },
+   "expect": {
+    "class": "organizer",
+    "lock_reason": "TOO_MANY_ATTENDEES",
+    "others_count": 20,
+    "affecting": true
+   },
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "TOO_MANY_ATTENDEES",
+    "others_count": 20,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "row-case-insensitive-compare",
+   "ref": "§4.10 ① 大小写",
+   "note": "消费者必须先小写再比较",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": null,
+   "row": {
+    "organizer": "Me@Example.COM",
+    "attendees": [
+     "BOB@Example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": null,
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "row-empty-organizer-with-attendees",
+   "ref": "§4.10 ① organizer=''且有他人 ⇒ organizer",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": null,
+   "row": {
+    "organizer": "",
+    "attendees": [
+     "bob@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": null,
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "row-empty-organizer-self-in-attendees",
+   "ref": "§4.10 ① organizer=''且有他人 ⇒ organizer",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": null,
+   "row": {
+    "organizer": "",
+    "attendees": [
+     "me@example.com",
+     "bob@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": null,
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "row-empty-organizer-no-attendees",
+   "ref": "§4.10 ① personal",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": null,
+   "row": {
+    "organizer": "",
+    "attendees": [],
+    "overrides": 0
+   },
+   "expect": null,
+   "expect_row": {
+    "class": "personal",
+    "lock_reason": "",
+    "others_count": 0,
+    "affecting": false,
+    "guard_summary_edit": "allow",
+    "guard_delete": "allow"
+   }
+  },
+  {
+   "name": "row-other-organizer-attendees-empty",
+   "ref": "§4.10 ① foreign：参与者={organizer}",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": null,
+   "row": {
+    "organizer": "boss@example.com",
+    "attendees": [],
+    "overrides": 0
+   },
+   "expect": null,
+   "expect_row": {
+    "class": "foreign",
+    "lock_reason": "FOREIGN",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "item_locked",
+    "guard_delete": "item_locked"
+   }
+  },
+  {
+   "name": "row-other-organizer-self-in-attendees",
+   "ref": "§4.10 ① attendee",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": null,
+   "row": {
+    "organizer": "boss@example.com",
+    "attendees": [
+     "me@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": null,
+   "expect_row": {
+    "class": "attendee",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "item_locked",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "row-alias-organizer",
+   "ref": "SY-36 别名",
+   "note": "",
+   "self": [
+    "me@example.com",
+    "me.alias@example.org"
+   ],
+   "ics": null,
+   "row": {
+    "organizer": "me.alias@example.org",
+    "attendees": [
+     "bob@example.com"
+    ],
+    "overrides": 0
+   },
+   "expect": null,
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "row-20-attendees-boundary-locked-by-count",
+   "ref": "TOO_MANY_ATTENDEES（行可推导）",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": null,
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "p0@example.net",
+     "p1@example.net",
+     "p2@example.net",
+     "p3@example.net",
+     "p4@example.net",
+     "p5@example.net",
+     "p6@example.net",
+     "p7@example.net",
+     "p8@example.net",
+     "p9@example.net",
+     "p10@example.net",
+     "p11@example.net",
+     "p12@example.net",
+     "p13@example.net",
+     "p14@example.net",
+     "p15@example.net",
+     "p16@example.net",
+     "p17@example.net",
+     "p18@example.net",
+     "p19@example.net"
+    ],
+    "overrides": 0
+   },
+   "expect": null,
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "TOO_MANY_ATTENDEES",
+    "others_count": 20,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  },
+  {
+   "name": "row-51-overrides-locked-by-count",
+   "ref": "TOO_MANY_OVERRIDES（行可推导）",
+   "note": "",
+   "self": [
+    "me@example.com"
+   ],
+   "ics": null,
+   "row": {
+    "organizer": "me@example.com",
+    "attendees": [
+     "bob@example.com"
+    ],
+    "overrides": 51
+   },
+   "expect": null,
+   "expect_row": {
+    "class": "organizer",
+    "lock_reason": "TOO_MANY_OVERRIDES",
+    "others_count": 1,
+    "affecting": true,
+    "guard_summary_edit": "confirm_required",
+    "guard_delete": "confirm_required"
+   }
+  }
+ ]
+}

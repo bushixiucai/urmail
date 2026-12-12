@@ -258,6 +258,9 @@ func syncPluginHooksTx(ctx context.Context, tx pgx.Tx, pluginID string, hooks []
 }
 
 func syncPluginCapabilitiesTx(ctx context.Context, tx pgx.Tx, pluginID string, provides []string, enabled bool) error {
+	// 自定义能力 cap:<app_id>.<name>@N 不进入内建「能力反转」注册表（M1-C）：它们只能经 core:broker@1 的
+	// 管理员批准绑定调用，不能被旧的 /capabilities/:capability 转发路径或默认提供方设置暴露出去。
+	provides = slices.DeleteFunc(slices.Clone(provides), func(id string) bool { return strings.HasPrefix(id, "cap:") })
 	if len(provides) == 0 {
 		if _, err := tx.Exec(ctx, `DELETE FROM integration.plugin_capabilities WHERE plugin_id = $1`, pluginID); err != nil {
 			return err

@@ -1056,6 +1056,153 @@
         "mail.reading.sidebar",
         "notes.editor.toolbar",
         "tasks.item.actions",
-        "settings.tabs"
+        "settings.tabs",
+        "mail.message.row.badge",
+        "mail.message.banner",
+        "mail.folder.actions",
+        "contacts.card",
+        "contacts.actions",
+        "calendar.event.detail",
+        "calendar.event.actions",
+        "tasks.item.detail",
+        "notes.note.sidebar",
+        "directory.person.card",
+        "search.result.actions",
+        "home.widgets"
+    ],
+    "uiSlots": [
+        {
+            "name": "command.actions",
+            "since": 2,
+            "surface": "button",
+            "context": [],
+            "description": "Workspace command palette entries."
+        },
+        {
+            "name": "mail.message.toolbar",
+            "since": 2,
+            "surface": "button",
+            "context": ["folder", "uid", "uid_validity"],
+            "description": "Message reading toolbar actions."
+        },
+        {
+            "name": "mail.compose.toolbar",
+            "since": 2,
+            "surface": "button",
+            "context": [],
+            "description": "Compose toolbar actions."
+        },
+        {
+            "name": "mail.reading.sidebar",
+            "since": 2,
+            "surface": "button",
+            "context": ["folder", "uid", "uid_validity"],
+            "description": "Side panel next to the reading pane."
+        },
+        {
+            "name": "notes.editor.toolbar",
+            "since": 2,
+            "surface": "button",
+            "context": ["note_id"],
+            "description": "Note editor toolbar actions."
+        },
+        {
+            "name": "tasks.item.actions",
+            "since": 2,
+            "surface": "button",
+            "context": ["task_id"],
+            "description": "Per-task actions in task list, board and dialog."
+        },
+        {
+            "name": "settings.tabs",
+            "since": 2,
+            "surface": "button",
+            "context": [],
+            "description": "Extra tabs in the workspace settings page."
+        },
+        {
+            "name": "mail.message.row.badge",
+            "since": 2,
+            "surface": "badge",
+            "context": ["folder", "uid", "uid_validity"],
+            "description": "Badge on a message list row. Badge-only: never called per row; the host makes one batch call per visible page (<=100 messages, cached and budgeted) via POST /api/v1/workspace/ui-actions/{plugin}/{action}/badges and the app answers the `badges` operation."
+        },
+        {
+            "name": "mail.message.banner",
+            "since": 2,
+            "surface": "panel",
+            "context": ["folder", "uid", "uid_validity"],
+            "description": "Banner above the message body in the reading pane."
+        },
+        {
+            "name": "mail.folder.actions",
+            "since": 2,
+            "surface": "button",
+            "context": ["folder"],
+            "description": "Actions in the message list header of a folder."
+        },
+        {
+            "name": "contacts.card",
+            "since": 2,
+            "surface": "panel",
+            "context": ["contact_id", "email", "display_name"],
+            "description": "Card inside a personal contact's detail pane."
+        },
+        {
+            "name": "contacts.actions",
+            "since": 2,
+            "surface": "button",
+            "context": ["contact_id", "email", "display_name"],
+            "description": "Actions in a personal contact's detail pane."
+        },
+        {
+            "name": "calendar.event.detail",
+            "since": 2,
+            "surface": "panel",
+            "context": ["event_uid", "calendar_id", "starts_at", "ends_at"],
+            "description": "Detail panel inside the calendar event preview."
+        },
+        {
+            "name": "calendar.event.actions",
+            "since": 2,
+            "surface": "button",
+            "context": ["event_uid", "calendar_id", "starts_at", "ends_at"],
+            "description": "Actions in the calendar event preview."
+        },
+        {
+            "name": "tasks.item.detail",
+            "since": 2,
+            "surface": "panel",
+            "context": ["task_id"],
+            "description": "Detail panel inside the task dialog."
+        },
+        {
+            "name": "notes.note.sidebar",
+            "since": 2,
+            "surface": "panel",
+            "context": ["note_id", "space_id"],
+            "description": "Sidebar panel next to the note editor."
+        },
+        {
+            "name": "directory.person.card",
+            "since": 2,
+            "surface": "panel",
+            "context": ["email", "display_name"],
+            "description": "Card inside an organisation directory person."
+        },
+        {
+            "name": "search.result.actions",
+            "since": 2,
+            "surface": "button",
+            "context": ["result_type", "result_id"],
+            "description": "Actions for the highlighted result of the workspace search."
+        },
+        {
+            "name": "home.widgets",
+            "since": 2,
+            "surface": "panel",
+            "context": [],
+            "description": "Inline app panels on the workspace home page."
+        }
     ]
 }

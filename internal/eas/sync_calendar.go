@@ -103,6 +103,13 @@ func (b *SyncBackend) syncCalendarCollection(ctx context.Context, req *SyncReque
 	if status != syncStatusSuccess {
 		return collectionResult{status: status}
 	}
+	stale, err := syncKeyBelowFloor(ctx, req, "event", fullSync, state)
+	if err != nil {
+		return collectionResult{status: syncStatusServerError}
+	}
+	if stale {
+		return collectionResult{status: syncStatusInvalidKey}
+	}
 
 	ok, err := collabCollectionExists(ctx, b, req, "mailbox_calendars", calendarID)
 	if err != nil {

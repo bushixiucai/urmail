@@ -1,0 +1,22 @@
+{
+  "description": "workspace 资源未知",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "w": {
+        "kind": "workspace",
+        "resource": "mail"
+      }
+    },
+    "root": {
+      "type": "text",
+      "value": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_INVALID_PROP",
+      "path": "/data/w/resource"
+    }
+  ]
+}

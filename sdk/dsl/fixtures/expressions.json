@@ -1,0 +1,1273 @@
+{
+ "description": "受限表达式求值夹具：Go 与 TS 实现必须得到同一结果；error 为期望的错误码，phase=validate 表示 ValidateExpr 也必须报同一错误码（静态错误）",
+ "now": "2026-12-11T12:00:00Z",
+ "scope": {
+  "state": {
+   "tab": "a",
+   "q": "Acme",
+   "n": 3,
+   "flag": true,
+   "nothing": null,
+   "list": [
+    1,
+    2,
+    3
+   ],
+   "names": [
+    "x",
+    "y"
+   ],
+   "obj": {
+    "k": "v",
+    "nested": {
+     "deep": [
+      {
+       "z": 9
+      }
+     ]
+    }
+   },
+   "empty": "",
+   "emptyList": [],
+   "constructor": "evil",
+   "zero": 0
+  },
+  "row": {
+   "name": "Alice",
+   "amount": 1234567.891,
+   "stage": "won",
+   "due": "2026-12-25T08:30:00+08:00",
+   "tags": [
+    "a",
+    "b"
+   ],
+   "n": 5,
+   "price": 19.5
+  },
+  "input": {
+   "x": 2
+  },
+  "user": {
+   "mailbox": "alice@example.com",
+   "tz": "+08:00",
+   "display_name": "爱丽丝"
+  },
+  "data": {
+   "deals": {
+    "items": [
+     {
+      "title": "A",
+      "amount": 10
+     },
+     {
+      "title": "B",
+      "amount": 20
+     }
+    ],
+    "count": 2
+   }
+  },
+  "ctx": {
+   "uid": 42
+  },
+  "secret": {
+   "leak": "must never be reachable"
+  }
+ },
+ "cases": [
+  {
+   "name": "lit-int",
+   "expr": "42",
+   "value": 42
+  },
+  {
+   "name": "lit-negative",
+   "expr": "-2.5",
+   "value": -2.5
+  },
+  {
+   "name": "lit-zero-neg",
+   "expr": "-0",
+   "value": 0
+  },
+  {
+   "name": "lit-string-single",
+   "expr": "'a\\'b'",
+   "value": "a'b"
+  },
+  {
+   "name": "lit-string-double",
+   "expr": "\"x\\ty\"",
+   "value": "x\ty"
+  },
+  {
+   "name": "lit-string-newline",
+   "expr": "'a\\nb'",
+   "value": "a\nb"
+  },
+  {
+   "name": "lit-backslash",
+   "expr": "'a\\\\b'",
+   "value": "a\\b"
+  },
+  {
+   "name": "lit-unicode",
+   "expr": "'你好😀'",
+   "value": "你好😀"
+  },
+  {
+   "name": "lit-true",
+   "expr": "true",
+   "value": true
+  },
+  {
+   "name": "lit-false",
+   "expr": "false",
+   "value": false
+  },
+  {
+   "name": "lit-null",
+   "expr": "null",
+   "value": null
+  },
+  {
+   "name": "lit-whitespace",
+   "expr": "  concat( 'a' ,\n 'b' )  ",
+   "value": "ab"
+  },
+  {
+   "name": "path-state",
+   "expr": "state.tab",
+   "value": "a"
+  },
+  {
+   "name": "path-dollar",
+   "expr": "$.state.tab",
+   "value": "a"
+  },
+  {
+   "name": "path-row",
+   "expr": "row.name",
+   "value": "Alice"
+  },
+  {
+   "name": "path-user",
+   "expr": "user.mailbox",
+   "value": "alice@example.com"
+  },
+  {
+   "name": "path-input",
+   "expr": "input.x",
+   "value": 2
+  },
+  {
+   "name": "path-ctx",
+   "expr": "ctx.uid",
+   "value": 42
+  },
+  {
+   "name": "path-nested",
+   "expr": "state.obj.k",
+   "value": "v"
+  },
+  {
+   "name": "path-deep",
+   "expr": "state.obj.nested.deep[0].z",
+   "value": 9
+  },
+  {
+   "name": "path-index",
+   "expr": "state.list[1]",
+   "value": 2
+  },
+  {
+   "name": "path-index-oob",
+   "expr": "state.list[10]",
+   "value": null
+  },
+  {
+   "name": "path-missing",
+   "expr": "state.missing.foo",
+   "value": null
+  },
+  {
+   "name": "path-through-null",
+   "expr": "state.nothing.x",
+   "value": null
+  },
+  {
+   "name": "path-index-on-object",
+   "expr": "state.obj[0]",
+   "value": null
+  },
+  {
+   "name": "path-key-on-array",
+   "expr": "state.list.x",
+   "value": null
+  },
+  {
+   "name": "path-key-on-string",
+   "expr": "row.name.length",
+   "value": null
+  },
+  {
+   "name": "path-bracket-key",
+   "expr": "state[\"obj\"][\"k\"]",
+   "value": "v"
+  },
+  {
+   "name": "path-bracket-single",
+   "expr": "state['obj'].k",
+   "value": "v"
+  },
+  {
+   "name": "path-data",
+   "expr": "data.deals.items[1].title",
+   "value": "B"
+  },
+  {
+   "name": "path-container",
+   "expr": "state.names",
+   "value": [
+    "x",
+    "y"
+   ]
+  },
+  {
+   "name": "path-whole-root",
+   "expr": "state.obj",
+   "value": {
+    "k": "v",
+    "nested": {
+     "deep": [
+      {
+       "z": 9
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "path-unlisted-root-ignored-in-scope",
+   "expr": "coalesce(state.nothing,'safe')",
+   "value": "safe"
+  },
+  {
+   "name": "eq-true",
+   "expr": "eq(state.tab,'a')",
+   "value": true
+  },
+  {
+   "name": "eq-type-strict",
+   "expr": "eq(1,'1')",
+   "value": false
+  },
+  {
+   "name": "eq-null",
+   "expr": "eq(null,state.nothing)",
+   "value": true
+  },
+  {
+   "name": "eq-number",
+   "expr": "eq(row.n,5)",
+   "value": true
+  },
+  {
+   "name": "ne",
+   "expr": "ne(state.tab,'b')",
+   "value": true
+  },
+  {
+   "name": "eq-bool",
+   "expr": "eq(true,true)",
+   "value": true
+  },
+  {
+   "name": "eq-container",
+   "expr": "eq(state.list,1)",
+   "error": "EXPR_TYPE",
+   "phase": "eval"
+  },
+  {
+   "name": "ne-container",
+   "expr": "ne(state.obj,state.obj)",
+   "error": "EXPR_TYPE",
+   "phase": "eval"
+  },
+  {
+   "name": "lt",
+   "expr": "lt(1,2)",
+   "value": true
+  },
+  {
+   "name": "lte-equal",
+   "expr": "lte(2,2)",
+   "value": true
+  },
+  {
+   "name": "gt-string",
+   "expr": "gt('b','a')",
+   "value": true
+  },
+  {
+   "name": "gte",
+   "expr": "gte(row.amount,1000)",
+   "value": true
+  },
+  {
+   "name": "lt-null-is-false",
+   "expr": "lt(null,1)",
+   "value": false
+  },
+  {
+   "name": "gt-null-is-false",
+   "expr": "gt(1,state.nothing)",
+   "value": false
+  },
+  {
+   "name": "lt-codepoint",
+   "expr": "lt('a','😀')",
+   "value": true
+  },
+  {
+   "name": "lt-bmp-vs-astral",
+   "expr": "lt('ﬁ','😀')",
+   "value": true
+  },
+  {
+   "name": "lt-mixed",
+   "expr": "lt(1,'a')",
+   "error": "EXPR_TYPE",
+   "phase": "eval"
+  },
+  {
+   "name": "lt-bool",
+   "expr": "lt(true,false)",
+   "error": "EXPR_TYPE",
+   "phase": "eval"
+  },
+  {
+   "name": "and-true",
+   "expr": "and(true,1,'x')",
+   "value": true
+  },
+  {
+   "name": "and-false",
+   "expr": "and(true,0)",
+   "value": false
+  },
+  {
+   "name": "or-true",
+   "expr": "or(false,'x')",
+   "value": true
+  },
+  {
+   "name": "or-false",
+   "expr": "or(0,'',null)",
+   "value": false
+  },
+  {
+   "name": "and-short-circuit",
+   "expr": "and(false,div(1,0))",
+   "value": false
+  },
+  {
+   "name": "or-short-circuit",
+   "expr": "or(true,div(1,0))",
+   "value": true
+  },
+  {
+   "name": "not",
+   "expr": "not('')",
+   "value": true
+  },
+  {
+   "name": "not-list",
+   "expr": "not(state.list)",
+   "value": false
+  },
+  {
+   "name": "not-empty-list",
+   "expr": "not(state.emptyList)",
+   "value": true
+  },
+  {
+   "name": "if-true",
+   "expr": "if(state.flag,'y','n')",
+   "value": "y"
+  },
+  {
+   "name": "if-lazy",
+   "expr": "if(false,div(1,0),'ok')",
+   "value": "ok"
+  },
+  {
+   "name": "if-null-cond",
+   "expr": "if(state.nothing,1,2)",
+   "value": 2
+  },
+  {
+   "name": "coalesce-default",
+   "expr": "coalesce(state.nothing,'dflt')",
+   "value": "dflt"
+  },
+  {
+   "name": "coalesce-zero-kept",
+   "expr": "coalesce(state.zero,1)",
+   "value": 0
+  },
+  {
+   "name": "coalesce-empty-string-kept",
+   "expr": "coalesce('', 'x')",
+   "value": ""
+  },
+  {
+   "name": "coalesce-all-null",
+   "expr": "coalesce(null,state.nothing)",
+   "value": null
+  },
+  {
+   "name": "coalesce-lazy",
+   "expr": "coalesce('a',div(1,0))",
+   "value": "a"
+  },
+  {
+   "name": "concat-mixed",
+   "expr": "concat('a',1,true,null,'b')",
+   "value": "a1trueb"
+  },
+  {
+   "name": "concat-fields",
+   "expr": "concat(row.name,' - ',row.stage)",
+   "value": "Alice - won"
+  },
+  {
+   "name": "concat-float",
+   "expr": "concat(1.5,'x')",
+   "value": "1.5x"
+  },
+  {
+   "name": "concat-single",
+   "expr": "concat(state.nothing)",
+   "value": ""
+  },
+  {
+   "name": "concat-cjk",
+   "expr": "concat(user.display_name,' <',user.mailbox,'>')",
+   "value": "爱丽丝 <alice@example.com>"
+  },
+  {
+   "name": "concat-container",
+   "expr": "concat(state.list)",
+   "error": "EXPR_TYPE",
+   "phase": "eval"
+  },
+  {
+   "name": "concat-tiny-number",
+   "expr": "concat(0.0000001)",
+   "error": "EXPR_RANGE",
+   "phase": "eval"
+  },
+  {
+   "name": "concat-huge-number",
+   "expr": "concat(1000000000000000)",
+   "error": "EXPR_RANGE",
+   "phase": "eval"
+  },
+  {
+   "name": "concat-small-ok",
+   "expr": "concat(0.000001)",
+   "value": "0.000001"
+  },
+  {
+   "name": "upper-ascii-only",
+   "expr": "upper('abc ß é')",
+   "value": "ABC ß é"
+  },
+  {
+   "name": "lower-ascii-only",
+   "expr": "lower('ABC É')",
+   "value": "abc É"
+  },
+  {
+   "name": "upper-null",
+   "expr": "upper(null)",
+   "value": ""
+  },
+  {
+   "name": "upper-number",
+   "expr": "upper(5)",
+   "error": "EXPR_TYPE",
+   "phase": "eval"
+  },
+  {
+   "name": "trim",
+   "expr": "trim('  hi \\n')",
+   "value": "hi"
+  },
+  {
+   "name": "trim-inner",
+   "expr": "trim(' a b ')",
+   "value": "a b"
+  },
+  {
+   "name": "len-string",
+   "expr": "len('héllo')",
+   "value": 5
+  },
+  {
+   "name": "len-astral",
+   "expr": "len('😀')",
+   "value": 1
+  },
+  {
+   "name": "len-array",
+   "expr": "len(state.list)",
+   "value": 3
+  },
+  {
+   "name": "len-object",
+   "expr": "len(state.obj)",
+   "value": 2
+  },
+  {
+   "name": "len-null",
+   "expr": "len(null)",
+   "value": 0
+  },
+  {
+   "name": "len-number",
+   "expr": "len(5)",
+   "error": "EXPR_TYPE",
+   "phase": "eval"
+  },
+  {
+   "name": "contains-string",
+   "expr": "contains('hello','ell')",
+   "value": true
+  },
+  {
+   "name": "contains-empty-needle",
+   "expr": "contains('hello','')",
+   "value": true
+  },
+  {
+   "name": "contains-array",
+   "expr": "contains(state.list,2)",
+   "value": true
+  },
+  {
+   "name": "contains-array-miss",
+   "expr": "contains(state.names,'z')",
+   "value": false
+  },
+  {
+   "name": "contains-null",
+   "expr": "contains(null,'x')",
+   "value": false
+  },
+  {
+   "name": "contains-container-needle",
+   "expr": "contains(state.list,state.list)",
+   "error": "EXPR_TYPE",
+   "phase": "eval"
+  },
+  {
+   "name": "starts-with",
+   "expr": "starts_with('hello','he')",
+   "value": true
+  },
+  {
+   "name": "starts-with-miss",
+   "expr": "starts_with('hello','lo')",
+   "value": false
+  },
+  {
+   "name": "is-empty-string",
+   "expr": "is_empty(state.empty)",
+   "value": true
+  },
+  {
+   "name": "is-empty-list",
+   "expr": "is_empty(state.emptyList)",
+   "value": true
+  },
+  {
+   "name": "is-empty-zero",
+   "expr": "is_empty(0)",
+   "value": false
+  },
+  {
+   "name": "is-empty-null",
+   "expr": "is_empty(null)",
+   "value": true
+  },
+  {
+   "name": "add",
+   "expr": "add(1,2)",
+   "value": 3
+  },
+  {
+   "name": "sub",
+   "expr": "sub(5,7)",
+   "value": -2
+  },
+  {
+   "name": "mul",
+   "expr": "mul(2.5,4)",
+   "value": 10
+  },
+  {
+   "name": "div",
+   "expr": "div(10,4)",
+   "value": 2.5
+  },
+  {
+   "name": "add-float",
+   "expr": "add(0.5,0.25)",
+   "value": 0.75
+  },
+  {
+   "name": "sub-to-zero",
+   "expr": "sub(1,1)",
+   "value": 0
+  },
+  {
+   "name": "arith-nested",
+   "expr": "add(mul(row.n,2),sub(10,state.n))",
+   "value": 17
+  },
+  {
+   "name": "div-zero",
+   "expr": "div(1,0)",
+   "error": "EXPR_DIV_ZERO",
+   "phase": "eval"
+  },
+  {
+   "name": "add-string",
+   "expr": "add('1',2)",
+   "error": "EXPR_TYPE",
+   "phase": "eval"
+  },
+  {
+   "name": "add-null",
+   "expr": "add(null,1)",
+   "error": "EXPR_TYPE",
+   "phase": "eval"
+  },
+  {
+   "name": "mul-overflow",
+   "expr": "mul(999999999,999999999)",
+   "error": "EXPR_RANGE",
+   "phase": "eval"
+  },
+  {
+   "name": "fn-grouped",
+   "expr": "format_number(1234567.891,2)",
+   "value": "1,234,567.89"
+  },
+  {
+   "name": "fn-default-zero",
+   "expr": "format_number(row.amount)",
+   "value": "1,234,568"
+  },
+  {
+   "name": "fn-half-up",
+   "expr": "format_number(1234.5,0,false)",
+   "value": "1235"
+  },
+  {
+   "name": "fn-0125",
+   "expr": "format_number(0.125,2)",
+   "value": "0.13"
+  },
+  {
+   "name": "fn-2.5",
+   "expr": "format_number(2.5,0)",
+   "value": "3"
+  },
+  {
+   "name": "fn-neg-2.5",
+   "expr": "format_number(-2.5,0)",
+   "value": "-3"
+  },
+  {
+   "name": "fn-neg-zero",
+   "expr": "format_number(-0.4,0)",
+   "value": "0"
+  },
+  {
+   "name": "fn-null",
+   "expr": "format_number(null)",
+   "value": ""
+  },
+  {
+   "name": "fn-carry",
+   "expr": "format_number(999.999,2)",
+   "value": "1,000.00"
+  },
+  {
+   "name": "fn-pad",
+   "expr": "format_number(12,2)",
+   "value": "12.00"
+  },
+  {
+   "name": "fn-no-group",
+   "expr": "format_number(100,0,false)",
+   "value": "100"
+  },
+  {
+   "name": "fn-tiny",
+   "expr": "format_number(0.0000001,2)",
+   "value": "0.00"
+  },
+  {
+   "name": "fn-negative-grouped",
+   "expr": "format_number(-1234.5,1)",
+   "value": "-1,234.5"
+  },
+  {
+   "name": "fn-six",
+   "expr": "format_number(1.2345675,6)",
+   "value": "1.234568"
+  },
+  {
+   "name": "fn-three-groups",
+   "expr": "format_number(1000000,0)",
+   "value": "1,000,000"
+  },
+  {
+   "name": "fn-decimals-range",
+   "expr": "format_number(1,7)",
+   "error": "EXPR_RANGE",
+   "phase": "eval"
+  },
+  {
+   "name": "fn-decimals-fraction",
+   "expr": "format_number(1,1.5)",
+   "error": "EXPR_RANGE",
+   "phase": "eval"
+  },
+  {
+   "name": "fn-string",
+   "expr": "format_number('1')",
+   "error": "EXPR_TYPE",
+   "phase": "eval"
+  },
+  {
+   "name": "fn-group-type",
+   "expr": "format_number(1,2,'yes')",
+   "error": "EXPR_TYPE",
+   "phase": "eval"
+  },
+  {
+   "name": "fn-too-big",
+   "expr": "format_number(1000000000000000)",
+   "error": "EXPR_RANGE",
+   "phase": "eval"
+  },
+  {
+   "name": "fd-date",
+   "expr": "format_date('2026-12-25')",
+   "value": "2026-12-25"
+  },
+  {
+   "name": "fd-datetime-utc",
+   "expr": "format_date('2026-12-25T08:30:00+08:00','datetime')",
+   "value": "2026-12-25 00:30"
+  },
+  {
+   "name": "fd-datetime-tz",
+   "expr": "format_date('2026-12-25T08:30:00+08:00','datetime','+08:00')",
+   "value": "2026-12-25 08:30"
+  },
+  {
+   "name": "fd-tz-crosses-day",
+   "expr": "format_date('2026-12-25T23:30:00Z','date','+08:00')",
+   "value": "2026-12-26"
+  },
+  {
+   "name": "fd-negative-tz",
+   "expr": "format_date('2026-01-01T02:00:00Z','datetime','-05:30')",
+   "value": "2025-12-31 20:30"
+  },
+  {
+   "name": "fd-iso",
+   "expr": "format_date('2026-12-25T08:30:15.123Z','iso')",
+   "value": "2026-12-25T08:30:15.123Z"
+  },
+  {
+   "name": "fd-iso-ignores-tz",
+   "expr": "format_date('2026-12-25T08:30:15Z','iso','+08:00')",
+   "value": "2026-12-25T08:30:15.000Z"
+  },
+  {
+   "name": "fd-time",
+   "expr": "format_date('2026-12-25T08:30:00Z','time')",
+   "value": "08:30"
+  },
+  {
+   "name": "fd-epoch-zero",
+   "expr": "format_date(0,'iso')",
+   "value": "1970-01-01T00:00:00.000Z"
+  },
+  {
+   "name": "fd-epoch-day",
+   "expr": "format_date(86400000)",
+   "value": "1970-01-02"
+  },
+  {
+   "name": "fd-epoch-negative",
+   "expr": "format_date(-1,'iso')",
+   "value": "1969-12-31T23:59:59.999Z"
+  },
+  {
+   "name": "fd-null",
+   "expr": "format_date(null)",
+   "value": ""
+  },
+  {
+   "name": "fd-leap",
+   "expr": "format_date('2024-02-29')",
+   "value": "2024-02-29"
+  },
+  {
+   "name": "fd-min",
+   "expr": "format_date('0001-01-01')",
+   "value": "0001-01-01"
+  },
+  {
+   "name": "fd-max",
+   "expr": "format_date('9999-12-31T23:59:59.999Z','iso')",
+   "value": "9999-12-31T23:59:59.999Z"
+  },
+  {
+   "name": "fd-frac-truncated",
+   "expr": "format_date('2026-01-01T00:00:00.123456Z','iso')",
+   "value": "2026-01-01T00:00:00.123Z"
+  },
+  {
+   "name": "fd-no-seconds",
+   "expr": "format_date('2026-03-04T05:06Z','datetime')",
+   "value": "2026-03-04 05:06"
+  },
+  {
+   "name": "fd-row-field",
+   "expr": "format_date(row.due,'date','+08:00')",
+   "value": "2026-12-25"
+  },
+  {
+   "name": "fd-nonleap",
+   "expr": "format_date('2025-02-29')",
+   "error": "EXPR_INVALID_DATE",
+   "phase": "eval"
+  },
+  {
+   "name": "fd-feb30",
+   "expr": "format_date('2026-02-30')",
+   "error": "EXPR_INVALID_DATE",
+   "phase": "eval"
+  },
+  {
+   "name": "fd-garbage",
+   "expr": "format_date('garbage')",
+   "error": "EXPR_INVALID_DATE",
+   "phase": "eval"
+  },
+  {
+   "name": "fd-month13",
+   "expr": "format_date('2026-13-01')",
+   "error": "EXPR_INVALID_DATE",
+   "phase": "eval"
+  },
+  {
+   "name": "fd-hour24",
+   "expr": "format_date('2026-01-01T24:00:00Z')",
+   "error": "EXPR_INVALID_DATE",
+   "phase": "eval"
+  },
+  {
+   "name": "fd-bad-layout",
+   "expr": "format_date('2026-01-01','weird')",
+   "error": "EXPR_INVALID_DATE",
+   "phase": "eval"
+  },
+  {
+   "name": "fd-bad-tz",
+   "expr": "format_date('2026-01-01','date','+25:00')",
+   "error": "EXPR_INVALID_DATE",
+   "phase": "eval"
+  },
+  {
+   "name": "fd-bool",
+   "expr": "format_date(true)",
+   "error": "EXPR_TYPE",
+   "phase": "eval"
+  },
+  {
+   "name": "fd-fraction-epoch",
+   "expr": "format_date(1.5)",
+   "error": "EXPR_INVALID_DATE",
+   "phase": "eval"
+  },
+  {
+   "name": "fd-year-zero",
+   "expr": "format_date('0000-01-01')",
+   "error": "EXPR_INVALID_DATE",
+   "phase": "eval"
+  },
+  {
+   "name": "fd-tz-out-of-range",
+   "expr": "format_date('0001-01-01T00:00:00Z','date','-01:00')",
+   "error": "EXPR_INVALID_DATE",
+   "phase": "eval"
+  },
+  {
+   "name": "now",
+   "expr": "now()",
+   "value": "2026-12-11T12:00:00.000Z"
+  },
+  {
+   "name": "now-date",
+   "expr": "format_date(now(),'date')",
+   "value": "2026-12-11"
+  },
+  {
+   "name": "now-local",
+   "expr": "format_date(now(),'datetime',user.tz)",
+   "value": "2026-12-11 20:00"
+  },
+  {
+   "name": "now-compare",
+   "expr": "lt(row.due,now())",
+   "value": false
+  },
+  {
+   "name": "unknown-function",
+   "expr": "foo(1)",
+   "error": "EXPR_UNKNOWN_FUNCTION",
+   "phase": "validate"
+  },
+  {
+   "name": "unknown-function-method",
+   "expr": "state.tab.upper()",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "arity-few",
+   "expr": "eq(1)",
+   "error": "EXPR_ARITY",
+   "phase": "validate"
+  },
+  {
+   "name": "arity-many",
+   "expr": "eq(1,2,3)",
+   "error": "EXPR_ARITY",
+   "phase": "validate"
+  },
+  {
+   "name": "arity-now",
+   "expr": "now(1)",
+   "error": "EXPR_ARITY",
+   "phase": "validate"
+  },
+  {
+   "name": "arity-and",
+   "expr": "and(true)",
+   "error": "EXPR_ARITY",
+   "phase": "validate"
+  },
+  {
+   "name": "arity-too-many-args",
+   "expr": "concat(1,2,3,4,5,6,7,8,9)",
+   "error": "EXPR_ARITY",
+   "phase": "validate"
+  },
+  {
+   "name": "unknown-root",
+   "expr": "window.x",
+   "error": "EXPR_UNKNOWN_ROOT",
+   "phase": "validate"
+  },
+  {
+   "name": "unknown-root-global",
+   "expr": "globalThis",
+   "error": "EXPR_UNKNOWN_ROOT",
+   "phase": "validate"
+  },
+  {
+   "name": "unknown-root-dollar",
+   "expr": "$.window",
+   "error": "EXPR_UNKNOWN_ROOT",
+   "phase": "validate"
+  },
+  {
+   "name": "unknown-root-secret",
+   "expr": "secret.leak",
+   "error": "EXPR_UNKNOWN_ROOT",
+   "phase": "validate"
+  },
+  {
+   "name": "unknown-root-ident",
+   "expr": "tab",
+   "error": "EXPR_UNKNOWN_ROOT",
+   "phase": "validate"
+  },
+  {
+   "name": "proto-dot",
+   "expr": "state.__proto__",
+   "error": "EXPR_FORBIDDEN_KEY",
+   "phase": "validate"
+  },
+  {
+   "name": "proto-bracket",
+   "expr": "state['__proto__']",
+   "error": "EXPR_FORBIDDEN_KEY",
+   "phase": "validate"
+  },
+  {
+   "name": "constructor",
+   "expr": "state.constructor",
+   "error": "EXPR_FORBIDDEN_KEY",
+   "phase": "validate"
+  },
+  {
+   "name": "constructor-chain",
+   "expr": "state.obj.constructor.prototype",
+   "error": "EXPR_FORBIDDEN_KEY",
+   "phase": "validate"
+  },
+  {
+   "name": "prototype",
+   "expr": "state.prototype.x",
+   "error": "EXPR_FORBIDDEN_KEY",
+   "phase": "validate"
+  },
+  {
+   "name": "dunder",
+   "expr": "state.__defineGetter__",
+   "error": "EXPR_FORBIDDEN_KEY",
+   "phase": "validate"
+  },
+  {
+   "name": "empty-key",
+   "expr": "state['']",
+   "error": "EXPR_FORBIDDEN_KEY",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-empty",
+   "expr": "",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-blank",
+   "expr": "   ",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-operator",
+   "expr": "1 + 2",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-dollar-alone",
+   "expr": "$",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-dollar-ident",
+   "expr": "$state",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-trailing-dot",
+   "expr": "state.",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-unclosed",
+   "expr": "eq(1,2",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-missing-comma",
+   "expr": "concat('a' 'b')",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-unterminated-string",
+   "expr": "'abc",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-bad-escape",
+   "expr": "\"\\q\"",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-negative-index",
+   "expr": "state.list[-1]",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-huge-index",
+   "expr": "state.list[10000]",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-numeric-segment",
+   "expr": "state.list.0",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-call-on-path",
+   "expr": "state.tab('x')",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-exponent",
+   "expr": "1e3",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-assignment",
+   "expr": "state.a = 1",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-semicolon",
+   "expr": "1; 2",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-template",
+   "expr": "`x`",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-arrow",
+   "expr": "x => x",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-extra-tokens",
+   "expr": "1 2",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-control-char",
+   "expr": "'a\u0001b'",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-number-too-long",
+   "expr": "123456789012345678901",
+   "error": "EXPR_SYNTAX",
+   "phase": "validate"
+  },
+  {
+   "name": "syntax-function-name-only",
+   "expr": "eq",
+   "error": "EXPR_UNKNOWN_ROOT",
+   "phase": "validate"
+  },
+  {
+   "name": "depth-7-ok",
+   "expr": "not(not(not(not(not(not(not(true)))))))",
+   "value": false
+  },
+  {
+   "name": "too-deep",
+   "expr": "not(not(not(not(not(not(not(not(true))))))))",
+   "error": "EXPR_TOO_DEEP",
+   "phase": "validate"
+  },
+  {
+   "name": "too-long",
+   "expr": "",
+   "error": "EXPR_TOO_LONG",
+   "phase": "validate",
+   "expr_gen": {
+    "prefix": "'",
+    "fill": "a",
+    "count": 2100,
+    "suffix": "'"
+   }
+  },
+  {
+   "name": "too-complex",
+   "expr": "",
+   "error": "EXPR_TOO_COMPLEX",
+   "phase": "validate",
+   "expr_gen": {
+    "tree": {
+     "fn": "concat",
+     "fanout": 8,
+     "depth": 3,
+     "leaf": "1"
+    }
+   }
+  },
+  {
+   "name": "path-too-long",
+   "expr": "state.a.b.c.d.e.f.g.h.i",
+   "error": "EXPR_TOO_COMPLEX",
+   "phase": "validate"
+  },
+  {
+   "name": "result-too-large",
+   "expr": "concat(state.big,state.big,state.big,state.big,state.big)",
+   "error": "EXPR_RESULT_TOO_LARGE",
+   "phase": "eval",
+   "scope_gen": {
+    "state": {
+     "big": {
+      "fill": "x",
+      "count": 1000
+     }
+    }
+   }
+  },
+  {
+   "name": "result-just-fits",
+   "expr": "len(concat(state.big,state.big,state.big,state.big))",
+   "value": 4000,
+   "scope_gen": {
+    "state": {
+     "big": {
+      "fill": "x",
+      "count": 1000
+     }
+    }
+   }
+  },
+  {
+   "name": "scope-constructor-value-unreachable",
+   "expr": "coalesce(state.nothing,'ok')",
+   "value": "ok"
+  }
+ ]
+}

@@ -99,6 +99,8 @@ func (s Notifications) ConsumeEvent(ctx context.Context, ev outbox.Event) error 
 	n := NewNotification{EventKey: strconv.FormatInt(ev.ID, 10)}
 	switch ev.EventType {
 	case "workspace.notification.mail_received", "message.received.v1", "workspace.notification.task_assigned", "workspace.notification.task_due", "workspace.notification.note_comment", "workspace.notification.calendar_invitation", "auth.login_failed_anomaly.v1":
+	case "workspace.notification.sync.notify_failed", "workspace.notification.sync.notify_uncertain", "workspace.notification.sync.scheduling_locked", "workspace.notification.sync.scheduling_unverified":
+		return s.consumeSyncSchedEvent(ctx, ev)
 	default:
 		return nil
 	}
@@ -180,6 +182,33 @@ func (s Notifications) ConsumeEvent(ctx context.Context, ev outbox.Event) error 
 	}
 	n.TitleKey = "workspace.notifications." + n.TypeID
 	_, err := s.Create(ctx, tenantID, m.MailboxID, n)
+	if errors.Is(err, ErrForbidden) {
+		return nil
+	}
+	return err
+}
+
+// consumeSyncSchedEvent 把 M5 调度闸（sync/sched）的告警事件转成成员通知。载荷只含链路 id、计数与锁因枚举，
+// 不含参会人地址 / 日程内容；事件 id 作为稳定去重键，重试不会重复通知。
+func (s Notifications) consumeSyncSchedEvent(ctx context.Context, ev outbox.Event) error {
+	var m struct {
+		MailboxID int64  `json:"mailbox_id"`
+		SourceID  int64  `json:"source_id"`
+		Failed    int    `json:"failed"`
+		Reason    string `json:"reason"`
+	}
+	if err := json.Unmarshal(ev.Payload, &m); err != nil {
+		return err
+	}
+	if m.MailboxID <= 0 || ev.TenantID <= 0 {
+		return nil
+	}
+	typeID := strings.TrimPrefix(ev.EventType, "workspace.notification.")
+	params, _ := json.Marshal(map[string]any{"source_id": m.SourceID, "failed": m.Failed, "reason": notificationHeader(m.Reason)})
+	_, err := s.Create(ctx, ev.TenantID, m.MailboxID, NewNotification{
+		SourceApp: "core:calendar", TypeID: typeID, EventKey: strconv.FormatInt(ev.ID, 10),
+		TitleKey: "workspace.notification." + typeID, Link: "/workspace/calendar", Params: params,
+	})
 	if errors.Is(err, ErrForbidden) {
 		return nil
 	}

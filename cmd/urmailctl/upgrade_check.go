@@ -74,6 +74,7 @@ func runUpgradeCheckWithDeps(
 			targetCore.UrmailVersion = targetVer
 		}
 	} else {
+		// 调用点分类（EX-29）：离线 CLI 无注册表快照，只用内建契约，报告标注「下限评估」。
 		targetCore = contracts.CurrentCoreContracts(targetVer)
 	}
 
@@ -111,6 +112,9 @@ func runUpgradeCheckWithDeps(
 	}
 
 	_, _ = fmt.Fprintf(out, "Target version: %s\n", report.TargetVersion)
+	if report.EvaluationBasis == plugin.EvaluationBasisBuiltinLowerBound {
+		_, _ = fmt.Fprintln(out, "评估口径: 下限评估(仅内建契约;未含已安装应用声明的自定义事件/能力,以服务端 控制台 system/upgrade-check 为准)")
+	}
 	_, _ = fmt.Fprintf(out, "Compatible plugins: %d\n", len(report.Compatible))
 	_, _ = fmt.Fprintf(out, "Will disable: %d\n", len(report.WillDisable))
 	if len(report.WillDisable) > 0 {

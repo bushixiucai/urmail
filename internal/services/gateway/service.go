@@ -28,6 +28,8 @@ import (
 	"github.com/bushixiucai/urmail/internal/platform/resourcetoken"
 	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/outbox"
+	"github.com/bushixiucai/urmail/internal/services/integration/pipeline"
+	"github.com/bushixiucai/urmail/internal/services/integration/remote"
 	mailsync "github.com/bushixiucai/urmail/internal/services/mailbox/sync"
 	"github.com/bushixiucai/urmail/internal/services/mcp"
 )
@@ -54,6 +56,12 @@ type Options struct {
 	CoreVersion         string
 	BundledPluginsDir   string
 	UrmaildTransport    http.RoundTripper
+	// PipelineMail 为 M4 邮件管线打开邮箱会话（IMAP master 登录）；为空时需要读写邮箱的阶段不会成功。
+	PipelineMail pipeline.MailAccess
+	// Remote 是远程 Provider 运行时（M3）：验证 urp_rmt. 回调令牌并提供凭据换令牌；nil 时这两项不可用。
+	Remote *remote.Service
+	// MCPPluginTools 把应用声明的 MCP 工具（mcp.tool@1）接入默认 MCP 服务器；nil 时不暴露应用工具。
+	MCPPluginTools mcp.PluginToolProvider
 }
 
 // Service implements the gateway HTTP entrypoint.
@@ -77,6 +85,7 @@ type Service struct {
 	router             *gin.Engine
 	// pluginDegraded is set when boot compatibility handling tolerated an extension failure.
 	pluginDegraded atomic.Bool
+	pipelineMail   pipeline.MailAccess
 }
 
 // New constructs a gateway Service with /healthz, /readyz, and /api/open/v1/meta routes.
@@ -147,7 +156,8 @@ func New(opts Options) (*Service, error) {
 	mcpServer := opts.MCP
 	if mcpServer == nil {
 		mcpServer = mcp.NewServer(mcp.ServerConfig{
-			ServerName: "urmail-mcp",
+			ServerName:  "urmail-mcp",
+			PluginTools: opts.MCPPluginTools,
 		})
 	}
 
@@ -179,6 +189,7 @@ func New(opts Options) (*Service, error) {
 		pool:               pool,
 		platformPool:       platformPool,
 		relay:              relay,
+		pipelineMail:       opts.PipelineMail,
 	}
 	s.router = s.buildRouter()
 	return s, nil
@@ -265,6 +276,9 @@ func (s *Service) Run(ctx context.Context) error {
 
 // StartBackground starts gateway background workers (such as the outbox relay).
 func (s *Service) StartBackground(ctx context.Context) {
+	s.startPluginExt(ctx)
+	s.startPipeline(ctx)              // 邮件管线（M4）：after_store / 规则 / 附件扫描 / 归档导出
+	s.startCollectionMaintenance(ctx) // 集合保留期清理（M1-E，每日一次）
 	if s.openAPI != nil && s.openAPI.pluginEvents != nil {
 		for range 2 {
 			go s.runPluginEventDeliveries(ctx)

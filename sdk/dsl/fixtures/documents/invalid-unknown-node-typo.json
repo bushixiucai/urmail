@@ -1,0 +1,16 @@
+{
+  "description": "节点类型大小写敏感",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "Stack",
+      "children": []
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNKNOWN_NODE",
+      "path": "/root/type"
+    }
+  ]
+}

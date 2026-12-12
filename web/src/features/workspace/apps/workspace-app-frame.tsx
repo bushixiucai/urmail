@@ -4,6 +4,7 @@ import { Link, useInRouterContext } from "react-router-dom";
 import { Settings } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/notice-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import {
@@ -11,7 +12,39 @@ import {
   mailboxRequest,
 } from "@/features/webmail/mailbox-api";
 import { vellumCard } from "@/features/workspace/components/vellum";
+import {
+  BridgeError,
+  callBridgeData,
+  composerQueryFromParams,
+  createBridgeRateLimiter,
+  hasFrameUserActivation,
+  messagePathFromParams,
+  parseBridgeDataParams,
+  type BridgeDataRequest,
+} from "./workspace-bridge-data";
 import { cn } from "@/lib/utils";
+
+/**
+ * Returns the normalized in-app path for an iframe-requested `navigate`, or null.
+ * The check runs on the URL-normalized pathname: "/workspace/../console" and
+ * "/workspace/%2e%2e/console" resolve to "/console" and must not pass a plain
+ * prefix test, and backslashes / control characters never reach the router.
+ */
+export function workspaceNavigationTarget(target: string): string | null {
+  if (!target || target.length > 2048 || target.startsWith("//")) return null;
+  // eslint-disable-next-line no-control-regex
+  if (/[\\\u0000-\u001f\u007f]/.test(target)) return null;
+  let url: URL;
+  try {
+    url = new URL(target, "https://workspace.invalid");
+  } catch {
+    return null;
+  }
+  if (url.origin !== "https://workspace.invalid") return null;
+  const path = url.pathname;
+  if (path !== "/workspace" && !path.startsWith("/workspace/")) return null;
+  return `${path}${url.search}${url.hash}`;
+}
 
 export function executeWorkspaceFrameAction(
   type: string,
@@ -31,23 +64,19 @@ export function executeWorkspaceFrameAction(
           : typeof payload === "string"
             ? payload
             : "";
-    if (
-      (target === "/workspace" || target.startsWith("/workspace/")) &&
-      !target.startsWith("//")
-    ) {
-      navigate(target);
-    }
+    const safe = workspaceNavigationTarget(target);
+    if (safe) navigate(safe);
     return;
   }
-  if (type === "openCompose") {
-    const params = new URLSearchParams();
-    if (typeof data.to === "string" && data.to) params.set("to", data.to);
-    if (typeof data.subject === "string" && data.subject)
-      params.set("subject", data.subject);
-    if (typeof data.body === "string" && data.body)
-      params.set("body", data.body);
-    const qs = params.toString();
+  if (type === "openCompose" || type === "openComposer") {
+    // Prefills a draft only; the user always reviews and sends it themselves.
+    const qs = composerQueryFromParams(data).toString();
     navigate(`/workspace/mail/compose${qs ? `?${qs}` : ""}`);
+    return;
+  }
+  if (type === "openMessage") {
+    const path = messagePathFromParams(data);
+    if (path) navigate(path);
     return;
   }
   if (type === "open_url") {
@@ -299,7 +328,7 @@ function postBridgeReply(
     channel: string;
     id: string;
     result?: unknown;
-    error?: { message: string };
+    error?: { message: string; code?: string };
   },
 ): void {
   if (!source || typeof (source as Window).postMessage !== "function") return;
@@ -331,6 +360,11 @@ export function WorkspaceAppFrame({
     clampHeight(initialHeight),
   );
   const [iframeReady, setIframeReady] = useState(false);
+  const rateLimiterRef = useRef(createBridgeRateLimiter());
+  const focusGestureAtRef = useRef(0);
+  const confirmResolverRef = useRef<((ok: boolean) => void) | null>(null);
+  const [confirmRequest, setConfirmRequest] =
+    useState<BridgeDataRequest | null>(null);
   const [oauthLink, setOAuthLink] = useState<{
     pluginId: string;
     url: URL;
@@ -386,6 +420,42 @@ export function WorkspaceAppFrame({
       loadTimerRef.current = null;
     }
     setIframeReady(true);
+  }, []);
+
+  const requestWriteConfirm = useCallback((request: BridgeDataRequest) => {
+    // A newer request supersedes (declines) one that is still open.
+    confirmResolverRef.current?.(false);
+    return new Promise<boolean>((resolve) => {
+      confirmResolverRef.current = resolve;
+      setConfirmRequest(request);
+    });
+  }, []);
+
+  const settleConfirm = useCallback((ok: boolean) => {
+    const resolve = confirmResolverRef.current;
+    confirmResolverRef.current = null;
+    setConfirmRequest(null);
+    resolve?.(ok);
+  }, []);
+
+  useEffect(
+    () => () => {
+      confirmResolverRef.current?.(false);
+      confirmResolverRef.current = null;
+    },
+    [],
+  );
+
+  // Fallback for browsers without `navigator.userActivation`: a click inside
+  // the iframe moves focus there, which blurs the host window.
+  useEffect(() => {
+    const onBlur = () => {
+      if (document.activeElement === iframeRef.current) {
+        focusGestureAtRef.current = Date.now();
+      }
+    };
+    window.addEventListener("blur", onBlur);
+    return () => window.removeEventListener("blur", onBlur);
   }, []);
 
   const pushThemeChanged = useCallback(() => {
@@ -673,6 +743,51 @@ export function WorkspaceAppFrame({
             return;
           }
 
+          case "data.query":
+          case "data.write": {
+            const mode = method === "data.write" ? "write" : "query";
+            const request = parseBridgeDataParams(params);
+            if (!rateLimiterRef.current.take(mode)) {
+              throw new BridgeError("RATE_LIMITED", "Too many bridge requests");
+            }
+            if (
+              mode === "write" &&
+              !hasFrameUserActivation(
+                iframeRef.current,
+                focusGestureAtRef.current,
+              )
+            ) {
+              throw new BridgeError(
+                "USER_ACTIVATION_REQUIRED",
+                "data.write requires a recent user gesture",
+              );
+            }
+            const result = await callBridgeData({
+              pluginId: current.pluginId,
+              request,
+              mode,
+              confirm: requestWriteConfirm,
+            });
+            postBridgeReply(event.source, {
+              channel: PLUGIN_UI_BRIDGE_CHANNEL,
+              id,
+              result,
+            });
+            return;
+          }
+
+          case "openMessage":
+          case "openComposer":
+          case "navigate": {
+            await current.onAction?.(method, params);
+            postBridgeReply(event.source, {
+              channel: PLUGIN_UI_BRIDGE_CHANNEL,
+              id,
+              result: { ok: true },
+            });
+            return;
+          }
+
           case "emitAction": {
             const actionType =
               typeof params.type === "string" ? params.type.trim() : "";
@@ -710,10 +825,16 @@ export function WorkspaceAppFrame({
       } catch (err) {
         const message =
           err instanceof Error ? err.message : "Plugin bridge request failed";
+        const code =
+          err &&
+          typeof err === "object" &&
+          typeof (err as BridgeError).code === "string"
+            ? (err as BridgeError).code
+            : undefined;
         postBridgeReply(event.source, {
           channel: PLUGIN_UI_BRIDGE_CHANNEL,
           id,
-          error: { message },
+          error: code ? { message, code } : { message },
         });
       }
     };
@@ -722,7 +843,7 @@ export function WorkspaceAppFrame({
     return () => {
       window.removeEventListener("message", handleMessage);
     };
-  }, [markIframeReady]);
+  }, [markIframeReady, requestWriteConfirm]);
 
   if (!hasIframe) {
     const settingsHref = `/workspace/settings?tab=${encodeURIComponent(`plugin:${pluginId}`)}`;
@@ -823,6 +944,29 @@ export function WorkspaceAppFrame({
             : "rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]",
         )}
         data-testid={`workspace-app-iframe-${pluginId}`}
+      />
+      <ConfirmDialog
+        open={confirmRequest !== null}
+        onOpenChange={(open) => {
+          if (!open) settleConfirm(false);
+        }}
+        title={t("workspace.apps.bridge_confirm.title", {
+          defaultValue: "Confirm change",
+        })}
+        description={t("workspace.apps.bridge_confirm.description", {
+          app: title ?? pluginId,
+          op: confirmRequest?.op ?? "",
+          defaultValue:
+            "{{app}} wants to run “{{op}}”, which deletes or changes data in bulk. Continue?",
+        })}
+        confirmLabel={t("workspace.apps.bridge_confirm.confirm", {
+          defaultValue: "Continue",
+        })}
+        cancelLabel={t("workspace.apps.bridge_confirm.cancel", {
+          defaultValue: "Cancel",
+        })}
+        destructive
+        onConfirm={() => settleConfirm(true)}
       />
     </div>
   );

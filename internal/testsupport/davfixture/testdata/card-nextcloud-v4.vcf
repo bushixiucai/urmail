@@ -1,0 +1,13 @@
+BEGIN:VCARD
+VERSION:4.0
+PRODID:-//Sabre//Sabre VObject 4.5.4//EN
+UID:nc-contact-0001
+FN:Dora Example
+N:Example;Dora;;;
+KIND:individual
+EMAIL;TYPE=work;PREF=1:dora@work.example
+EMAIL;TYPE=home:dora@home.example
+TEL;VALUE=uri;TYPE=cell:tel:+86-138-0000-1111
+ORG:Example Org
+REV;VALUE=TIMESTAMP:20261201T100000Z
+END:VCARD

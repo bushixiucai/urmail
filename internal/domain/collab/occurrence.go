@@ -3,6 +3,7 @@ package collab
 import (
 	"encoding/json"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -17,6 +18,9 @@ type OccurrenceOverride struct {
 	EndsAt       time.Time `json:"ends_at"`
 	AllDay       bool      `json:"all_day"`
 	Status       string    `json:"status"`
+	// PartStat is the mailbox owner's own answer for this one instance of an
+	// attendee-class series (M5 T2b); empty = inherit the series answer.
+	PartStat string `json:"partstat,omitempty"`
 }
 
 func normalizeOverrides(out *Event, in []OccurrenceOverride) error {
@@ -45,7 +49,11 @@ func normalizeOverrides(out *Event, in []OccurrenceOverride) error {
 		if err != nil {
 			return err
 		}
-		out.Overrides = append(out.Overrides, OccurrenceOverride{RecurrenceID: id, Summary: child.Summary, Description: child.Description, Location: child.Location, StartsAt: child.StartsAt, EndsAt: child.EndsAt, AllDay: child.AllDay, Status: child.Status})
+		ps := strings.ToLower(strings.TrimSpace(item.PartStat))
+		if ps != "" && (!ValidPartStat(ps) || ps == PartStatNeedsAction) {
+			return ErrInvalidEvent
+		}
+		out.Overrides = append(out.Overrides, OccurrenceOverride{RecurrenceID: id, Summary: child.Summary, Description: child.Description, Location: child.Location, StartsAt: child.StartsAt, EndsAt: child.EndsAt, AllDay: child.AllDay, Status: child.Status, PartStat: ps})
 	}
 	sort.Slice(out.Overrides, func(i, j int) bool { return out.Overrides[i].RecurrenceID.Before(out.Overrides[j].RecurrenceID) })
 	return nil

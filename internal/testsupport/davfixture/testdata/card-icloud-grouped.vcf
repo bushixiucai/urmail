@@ -1,0 +1,17 @@
+BEGIN:VCARD
+VERSION:3.0
+PRODID:-//Apple Inc.//iOS 17.2//EN
+N:Example;Carol;;;
+FN:Carol Example
+ORG:Example Inc.;
+item1.EMAIL;type=INTERNET;type=pref:carol@example.org
+item1.X-ABLabel:_$!<Other>!$_
+item2.URL;type=pref:https://example.org/carol
+item2.X-ABLabel:_$!<HomePage>!$_
+TEL;type=CELL;type=VOICE;type=pref:+1 555 0110
+item3.ADR;type=WORK;type=pref:;;3 Apple Way;Cupertino;CA;95014;USA
+item3.X-ABADR:us
+BDAY;value=date:1990-07-04
+X-ABUID:11111111-2222-3333-4444-555555555555\:ABPerson
+UID:icloud-contact-1
+END:VCARD

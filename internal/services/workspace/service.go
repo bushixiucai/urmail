@@ -241,6 +241,25 @@ func (s *Service) ListTasks(ctx context.Context, tenantID, callerMailboxID int64
 	return out, nil
 }
 
+// GetTask returns one task if the caller is authorized to read it. A task the
+// caller may not see is reported as ErrForbidden, matching UpdateTask.
+func (s *Service) GetTask(ctx context.Context, tenantID, callerMailboxID, taskID int64) (*Task, error) {
+	if tenantID <= 0 || callerMailboxID <= 0 {
+		return nil, ErrForbidden
+	}
+	if taskID <= 0 {
+		return nil, ErrInvalidInput
+	}
+	task, err := s.store.GetTask(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.authorizeScope(ctx, tenantID, callerMailboxID, task.ScopeType, task.ScopeID, task.CreatorMailboxID); err != nil {
+		return nil, err
+	}
+	return task, nil
+}
+
 // UpdateTask updates an existing task if the caller is authorized.
 func (s *Service) UpdateTask(ctx context.Context, tenantID, callerMailboxID, taskID int64, in UpdateTaskInput) (*Task, error) {
 	if tenantID <= 0 || callerMailboxID <= 0 {

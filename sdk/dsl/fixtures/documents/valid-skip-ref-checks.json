@@ -1,0 +1,38 @@
+{
+  "description": "SkipRefChecks：未声明的集合 / Provider / 插槽 / 导出不报错（结构仍校验）",
+  "options": {
+    "skip_ref_checks": true
+  },
+  "doc": {
+    "dsl": 1,
+    "slot": "unknown.slot",
+    "data": {
+      "x": {
+        "kind": "collection",
+        "collection": "ghost",
+        "filter": [
+          {
+            "field": "anything",
+            "op": "eq",
+            "value": 1
+          }
+        ]
+      }
+    },
+    "root": {
+      "type": "stack",
+      "children": [
+        {
+          "type": "list",
+          "source": "x",
+          "item": {
+            "title": {
+              "$expr": "row.t"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "expect": []
+}

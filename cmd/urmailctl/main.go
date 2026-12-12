@@ -55,6 +55,9 @@ Usage:
   urmailctl apikey create|list|revoke [OPTIONS]
   urmailctl auth|login|logout|profile [OPTIONS]
   urmailctl safe-mode enable --reason "..."|disable|status [--json]
+  urmailctl sync status|pause|resume|disable-writable [OPTIONS]   (pause/resume: --all|--plugin <id>|--mailbox <addr>|--scheduling)
+  urmailctl trash backfill status|pause|resume|abort [OPTIONS]
+  urmailctl provider conformance [--builtin|--package FILE.urplug|--host-url URL --plugin-id ID] [--contract C] [--strict] [--json]
 `
 
 func main() {
@@ -149,6 +152,12 @@ func run(args []string) error {
 		return runProfile(ctx, args[1:])
 	case "safe-mode":
 		return runSafeMode(ctx, args[1:])
+	case "sync":
+		return runSync(ctx, args[1:])
+	case "trash":
+		return runTrash(ctx, args[1:])
+	case "provider":
+		return runProvider(ctx, args[1:])
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil
@@ -222,5 +231,8 @@ func runStatus(ctx context.Context) error {
 	}
 	fmt.Println("database: ok")
 	fmt.Printf("storage root: %s\n", cfg.StorageRoot)
+	for _, line := range syncSwitchLinesFor(cfg.SyncWritableEnabled, cfg.SyncContactsWritable) {
+		fmt.Println(line)
+	}
 	return nil
 }

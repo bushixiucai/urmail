@@ -1,0 +1,32 @@
+{
+  "description": "分组字段未声明索引",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "d": {
+        "kind": "collection",
+        "collection": "deals",
+        "aggregate": {
+          "group_by": [
+            "title"
+          ],
+          "aggregates": [
+            {
+              "fn": "count"
+            }
+          ]
+        }
+      }
+    },
+    "root": {
+      "type": "text",
+      "value": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_FIELD_NOT_INDEXED",
+      "path": "/data/d/aggregate/group_by/0"
+    }
+  ]
+}

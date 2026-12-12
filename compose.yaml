@@ -147,6 +147,10 @@ services:
       URMAIL_WRITER_NAME: ${URMAIL_WRITER_NAME:-}
       URMAIL_WEBMAIL_NATIVE: "true"
       URMAIL_ROUNDCUBE_ENABLED: "false"
+      # M5 writable external sources & trash backfill switches (L0, default off).
+      URMAIL_SYNC_WRITABLE_ENABLED: ${URMAIL_SYNC_WRITABLE_ENABLED:-false}
+      URMAIL_SYNC_CONTACTS_WRITABLE: ${URMAIL_SYNC_CONTACTS_WRITABLE:-false}
+      URMAIL_TRASH_BACKFILL_ROWS_PER_SEC: ${URMAIL_TRASH_BACKFILL_ROWS_PER_SEC:-4000}
     volumes:
       # 容器内挂载点为固定路径（与宿主 URMAIL_DATA_ROOT 无关，勿插值化）
       - ${URMAIL_DATA_ROOT:-./data}/config:/srv/urmail/config

@@ -1,0 +1,17 @@
+{
+  "description": "link 不允许协议相对地址",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "link",
+      "label": "x",
+      "url": "//evil.example/a"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNSAFE_URL",
+      "path": "/root/url"
+    }
+  ]
+}

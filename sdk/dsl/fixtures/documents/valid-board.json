@@ -1,0 +1,80 @@
+{
+  "description": "board：按阶段分组的看板，拖动触发 submit_form",
+  "doc": {
+    "dsl": 1,
+    "state": {
+      "stage": "lead",
+      "tab": "list",
+      "q": ""
+    },
+    "data": {
+      "deals": {
+        "kind": "collection",
+        "collection": "deals",
+        "filter": [
+          {
+            "field": "stage",
+            "op": "eq",
+            "value": {
+              "$expr": "state.stage"
+            }
+          }
+        ],
+        "sort": [
+          {
+            "field": "_updated_at",
+            "dir": "desc"
+          }
+        ],
+        "limit": 50
+      }
+    },
+    "root": {
+      "type": "board",
+      "source": "deals",
+      "group_by": "stage",
+      "columns": [
+        {
+          "value": "lead",
+          "label": "线索"
+        },
+        {
+          "value": "won",
+          "label": "赢单"
+        }
+      ],
+      "card": {
+        "title": {
+          "$expr": "row.title"
+        },
+        "subtitle": {
+          "$expr": "format_number(row.amount)"
+        },
+        "badge": {
+          "text": {
+            "$expr": "row.stage"
+          }
+        }
+      },
+      "on_move": [
+        {
+          "type": "submit_form",
+          "values": {
+            "stage": {
+              "$expr": "input.to"
+            }
+          },
+          "target": {
+            "kind": "collection",
+            "collection": "deals",
+            "mode": "update",
+            "id": {
+              "$expr": "input.id"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "expect": []
+}

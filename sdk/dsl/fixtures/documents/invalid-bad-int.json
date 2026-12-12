@@ -1,0 +1,17 @@
+{
+  "description": "grid.columns 超范围",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "grid",
+      "columns": 99,
+      "children": []
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_INVALID_PROP",
+      "path": "/root/columns"
+    }
+  ]
+}

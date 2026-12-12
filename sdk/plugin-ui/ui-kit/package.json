@@ -1,0 +1,11 @@
+{
+  "name": "@urmail/plugin-ui-kit",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "index.ts",
+  "types": "index.ts",
+  "peerDependencies": {
+    "@urmail/plugin-ui-sdk": "^1.0.0"
+  }
+}

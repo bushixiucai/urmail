@@ -21,6 +21,7 @@ import (
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
 	restorestate "github.com/bushixiucai/urmail/internal/domain/restore"
+	"github.com/bushixiucai/urmail/internal/services/workspace/trash"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -294,7 +295,32 @@ func (s *Server) syncCollection(w http.ResponseWriter, r *http.Request, p appcol
 		}
 		return
 	}
-	rows, err := s.Store.ListEventChanges(r.Context(), p, token, syncBatch)
+	// Trash purge (M5 §14.3): a token older than the mailbox sync floor can no longer prove that no
+	// purged delete was missed, so it is answered like a restore-epoch mismatch (RFC 6578 valid-sync-token)
+	// and the client resyncs from scratch. Token 0 (a fresh sync) is always valid.
+	owner := trash.Owner{TenantID: p.TenantID, MailboxID: p.MailboxID}
+	batch := int32(syncBatch)
+	if token > 0 {
+		stale, ferr := trash.CursorStale(r.Context(), owner, token, trash.ResourceEvent, trash.ResourceCalendar)
+		if ferr != nil {
+			http.Error(w, "calendar unavailable", http.StatusBadGateway)
+			return
+		}
+		if stale {
+			w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`<D:error xmlns:D="DAV:"><D:valid-sync-token/></D:error>`))
+			return
+		}
+	} else if floor, ferr := trash.FloorOf(r.Context(), owner, trash.ResourceEvent); ferr != nil {
+		http.Error(w, "calendar unavailable", http.StatusBadGateway)
+		return
+	} else if floor > 0 {
+		// A fresh sync must be able to finish below the floor in one report, otherwise its continuation
+		// token would already be stale.
+		batch = trash.ExtendedFreshBatch
+	}
+	rows, err := s.Store.ListEventChanges(r.Context(), p, token, batch)
 	if err != nil {
 		http.Error(w, "calendar unavailable", http.StatusBadGateway)
 		return
@@ -322,6 +348,14 @@ func (s *Server) syncCollection(w http.ResponseWriter, r *http.Request, p appcol
 			newToken = entries[len(entries)-1].changeID
 		}
 	}
+	// When the cursor would land below the floor in the purged hole, hand out the floor instead; lossless
+	// because no event change rows exist inside the hole.
+	minted, ferr := trash.MintToken(r.Context(), owner, newToken, trash.ResourceEvent, trash.ResourceCalendar)
+	if ferr != nil {
+		http.Error(w, "calendar unavailable", http.StatusBadGateway)
+		return
+	}
+	newToken = minted
 	var b strings.Builder
 	b.WriteString(xmlHeader)
 	b.WriteString(`<D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">` + "\n")

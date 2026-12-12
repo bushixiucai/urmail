@@ -1,0 +1,23 @@
+{
+  "description": "select 字段缺少 options",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "form",
+      "id": "f",
+      "fields": [
+        {
+          "name": "s",
+          "type": "select",
+          "label": "S"
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_MISSING_PROP",
+      "path": "/root/fields/0/options"
+    }
+  ]
+}

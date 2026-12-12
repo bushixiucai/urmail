@@ -1,0 +1,21 @@
+{
+  "description": "引用未声明的 state 键",
+  "doc": {
+    "dsl": 1,
+    "state": {
+      "a": 1
+    },
+    "root": {
+      "type": "text",
+      "value": {
+        "$expr": "state.nope"
+      }
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNKNOWN_STATE",
+      "path": "/root/value/$expr"
+    }
+  ]
+}

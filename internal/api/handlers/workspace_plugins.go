@@ -49,6 +49,9 @@ type WorkspaceAppItem struct {
 	RenderMode         string                       `json:"render_mode,omitempty"`
 	Entry              string                       `json:"entry,omitempty"`
 	ConsoleMenus       []plugin.ConsoleMenuManifest `json:"console_menus,omitempty"`
+	// Unsigned 标记自建的声明式应用（local.*，无签名）；render_mode 此时为 "declarative"，
+	// 由前端经 /mailbox/apps/:id/{views,query,actions} 渲染（M2-B）。
+	Unsigned bool `json:"unsigned,omitempty"`
 }
 
 // WorkspacePluginsHandler serves W5 plugin visibility policy management (console)
@@ -375,6 +378,10 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 			entry = rec.Manifest.Providers.Navigation[0].Page
 			renderMode = "iframe"
 		}
+		unsigned := false
+		if rec.Manifest.IsDeclarative() {
+			renderMode, unsigned = "declarative", true
+		}
 		icon, iconURL := resolveWorkspaceAppIcon(rec)
 		apps = append(apps, WorkspaceAppItem{
 			PluginID:           rec.ID,
@@ -396,6 +403,7 @@ func (h *WorkspacePluginsHandler) ListWorkspaceApps(c *gin.Context) {
 			RenderMode:         renderMode,
 			Entry:              entry,
 			ConsoleMenus:       slices.Clone(rec.Manifest.ConsoleMenus),
+			Unsigned:           unsigned,
 		})
 	}
 

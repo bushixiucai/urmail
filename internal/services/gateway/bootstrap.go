@@ -39,9 +39,11 @@ import (
 	"github.com/bushixiucai/urmail/internal/services/identity/pat"
 	"github.com/bushixiucai/urmail/internal/services/identity/sso"
 	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
+	collectionsvc "github.com/bushixiucai/urmail/internal/services/integration/collections"
 	"github.com/bushixiucai/urmail/internal/services/integration/marketplace"
 	"github.com/bushixiucai/urmail/internal/services/integration/outbox"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	"github.com/bushixiucai/urmail/internal/services/integration/remote"
 	"github.com/bushixiucai/urmail/internal/services/integration/webhook"
 	"github.com/bushixiucai/urmail/internal/services/mailbox/openmail"
 	"github.com/bushixiucai/urmail/internal/services/messaging/send"
@@ -188,6 +190,20 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 	pluginSvc.SetConfigPepper(pepper)
 	coreVer := normalizeCoreVersion(opts.CoreVersion)
 	pluginSvc.SetCoreVersion(coreVer)
+	// 声明式集合（M1-A，EX-12）：启用 / 升级 / 回滚时对账清单 collections[]；启动时补做一次（幂等）
+	// 并续跑未完成的回填。对账失败只记日志，不阻断网关启动。
+	collectionSvc := collectionsvc.NewService(platformPool)
+	pluginSvc.SetCollectionReconciler(collectionsvc.PluginReconciler{Service: collectionSvc, TenantID: plugin.BuiltinTenantID})
+	for _, rerr := range pluginSvc.ReconcileEnabledCollections(ctx) {
+		logger.Warn("collections reconcile failed", zap.Error(rerr))
+	}
+	go func() {
+		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
+		defer cancel()
+		if rerr := collectionSvc.ResumePending(bg); rerr != nil {
+			logger.Warn("collections backfill resume failed", zap.Error(rerr))
+		}
+	}()
 	bundledDir := strings.TrimSpace(opts.BundledPluginsDir)
 	if bundledDir == "" {
 		bundledDir = strings.TrimSpace(os.Getenv("URMAIL_BUILTIN_PLUGINS_DIR"))
@@ -199,6 +215,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 	seedOfficialCatalogSource(ctx, logger, platformPool)
 	catalogSvc := catalog.NewService(catalog.NewPGStore(platformPool), nil)
 	catalogSvc.SetPublisherRevocationChecker(&pgPublisherRevocationChecker{pool: platformPool})
+	pluginSvc.SetAppIDConflictChecker(catalogAppIDConflict(catalogSvc)) // 声明式应用 ID 不得与 Catalog 应用冲突（M2-B）
 
 	marketplaceSvc, err := marketplace.New(marketplace.Options{
 		Store: marketplace.NewPGStore(pool),
@@ -223,6 +240,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 	pluginDispatcher, err := webhook.NewPluginDispatcher(pluginDeliveryStore, webhook.PluginDeliveryConfig{
 		PluginHostBaseURL: pluginHostBaseURL,
 		Authorize:         pluginDeliveryStore.authorizeProviderEvent,
+		OnAttempt:         pluginDeliveryStore.recordEventDelivery,
 	})
 	if err != nil {
 		logger.Warn("plugin dispatcher init skipped", zap.Error(err))
@@ -239,6 +257,18 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 			if strings.HasPrefix(ev.EventType, "workspace.notification.") {
 				if ev.EventType == "workspace.notification.mail_received" && pluginDispatcher != nil {
 					return pluginDispatcher.EnqueueProviderEvent(ctx, ev.TenantID, ev.ID, "message.received.v1", ev.Payload)
+				}
+				return nil
+			}
+			if strings.HasPrefix(ev.EventType, "collection.") {
+				// 集合变更事件（M1-A）只写入 outbox 供应用内订阅机制使用；载荷虽不含内容，
+				// 也不进入面向外部的 webhook 与通用插件事件订阅，避免绕过集合的可见性规则。
+				return nil
+			}
+			if strings.HasPrefix(ev.EventType, "plugin.") {
+				// 自定义事件（M1-C）只投递给已授权的订阅方；不进入面向外部的 webhook 订阅。
+				if pluginDispatcher != nil {
+					return pluginDispatcher.EnqueueProviderEvent(ctx, ev.TenantID, ev.ID, ev.EventType, ev.Payload)
 				}
 				return nil
 			}
@@ -299,6 +329,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		Approvals:               &pgPluginApprovalResponder{plugins: pluginSvc},
 		Ops:                     &pgPluginOpsReader{ops: opsSvc, pool: platformPool},
 		Capabilities:            pluginSvc,
+		Calls:                   BuildPluginCallRegistry(PluginCallBuildEnv{Pool: platformPool, Logger: logger}),
 		PluginHostBaseURL:       pluginHostBaseURL,
 		PluginHostControlSecret: pluginsecret.HostControl(os.Getenv, nil),
 		SiteBaseURL:             siteBaseURL,
@@ -306,6 +337,15 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		MyHostname:              myHostname,
 	}
 
+	if platformPool != nil {
+		pluginHostDeps.CallAccess = plugin.NewPGWorkspaceAccessStore(platformPool)
+	}
+	if opts.Remote != nil {
+		pluginHostDeps.RemoteTokens = opts.Remote
+		if a, ok := pluginHostDeps.Authenticator.(*oauthPluginAuthenticator); ok {
+			a.remote = opts.Remote
+		}
+	}
 	selfCheckPluginHostGovernance(logger, pluginHostDeps)
 	deps := &OpenAPIDeps{
 		APIKeys:           apiKeySvc,
@@ -371,6 +411,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		PluginHostBaseURL:  pluginHostBaseURL,
 		PluginHost:         pluginHostDeps,
 		PluginSafeMode:     &pgPluginHookSafeModeStore{pool: platformPool},
+		PluginExt:          pluginExtFor(platformPool, logger),
 		PluginHostControl: &PluginHostControlDeps{
 			InternalSecret: pluginHostControlSecret(logger),
 			Store: &pgPluginHostControlStore{
@@ -471,6 +512,8 @@ type oauthPluginAuthenticator struct {
 	oauth          pluginAccessTokenVerifier
 	plugins        pluginRecordLookup
 	internalSecret []byte
+	// remote 验证远程服务回调令牌（urp_rmt.）；nil 时该类令牌一律拒绝。
+	remote PluginRemoteTokenVerifier
 }
 
 func (a *oauthPluginAuthenticator) Authenticate(ctx context.Context, bearerToken string) (PluginIdentity, error) {
@@ -489,14 +532,18 @@ func (a *oauthPluginAuthenticator) Authenticate(ctx context.Context, bearerToken
 					pl, err := a.plugins.GetPlugin(ctx, pluginID)
 					if err == nil && pl.Enabled && pl.ApprovedByOperator {
 						return PluginIdentity{
-							PluginID:       pl.ID,
-							ApprovedScopes: pl.ApprovedScopes,
+							PluginID:                 pl.ID,
+							ApprovedScopes:           pl.ApprovedScopes,
+							ApprovedHostCapabilities: pl.ApprovedHostCapabilities,
 						}, nil
 					}
 				}
 			}
 		}
 		return PluginIdentity{}, ErrPluginUnauthorized
+	}
+	if strings.HasPrefix(bearerToken, remote.TokenPrefix) {
+		return a.authenticateRemote(ctx, bearerToken)
 	}
 	if a.oauth == nil {
 		return PluginIdentity{}, ErrPluginUnauthorized
@@ -513,8 +560,9 @@ func (a *oauthPluginAuthenticator) Authenticate(ctx context.Context, bearerToken
 		return PluginIdentity{}, ErrPluginUnauthorized
 	}
 	return PluginIdentity{
-		PluginID:       pl.ID,
-		ApprovedScopes: pl.ApprovedScopes,
+		PluginID:                 pl.ID,
+		ApprovedScopes:           pl.ApprovedScopes,
+		ApprovedHostCapabilities: pl.ApprovedHostCapabilities,
 	}, nil
 }
 
@@ -1561,7 +1609,12 @@ func (s *Service) RunBootCompatibilityCheck(ctx context.Context, onChanged func(
 		}
 	}()
 	coreVer := normalizeCoreVersion(s.coreVersion)
+	// EX-29：启动对账属于服务端评估，叠加已安装应用声明的快照；
+	// 取不到快照（含 Plugins 未配置）时降级为仅内建契约，不会比含快照更严格。
 	core := contracts.CurrentCoreContracts(coreVer)
+	if s.openAPI != nil && s.openAPI.Plugins != nil {
+		core = s.openAPI.Plugins.ContractsFor(ctx, coreVer)
+	}
 
 	s.runPluginBootCheck(ctx, core, coreVer, onChanged)
 	return nil

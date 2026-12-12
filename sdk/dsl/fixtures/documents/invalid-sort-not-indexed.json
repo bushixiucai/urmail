@@ -1,0 +1,27 @@
+{
+  "description": "排序字段未声明索引",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "d": {
+        "kind": "collection",
+        "collection": "deals",
+        "sort": [
+          {
+            "field": "title"
+          }
+        ]
+      }
+    },
+    "root": {
+      "type": "text",
+      "value": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_FIELD_NOT_INDEXED",
+      "path": "/data/d/sort/0/field"
+    }
+  ]
+}

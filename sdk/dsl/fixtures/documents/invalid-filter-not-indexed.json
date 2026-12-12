@@ -1,0 +1,29 @@
+{
+  "description": "过滤字段未声明索引",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "d": {
+        "kind": "collection",
+        "collection": "deals",
+        "filter": [
+          {
+            "field": "title",
+            "op": "contains",
+            "value": "a"
+          }
+        ]
+      }
+    },
+    "root": {
+      "type": "text",
+      "value": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_FIELD_NOT_INDEXED",
+      "path": "/data/d/filter/0/field"
+    }
+  ]
+}

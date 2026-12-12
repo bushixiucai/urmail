@@ -1,0 +1,19 @@
+{
+  "description": "表达式地址必须声明 external: true",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "link",
+      "label": "x",
+      "url": {
+        "$expr": "concat('https://', ctx.uid)"
+      }
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_LINK_EXTERNAL_UNMARKED",
+      "path": "/root/external"
+    }
+  ]
+}

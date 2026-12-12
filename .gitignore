@@ -36,6 +36,7 @@ api/docs/api-docs.html
 /web/dist/
 /web/.vite/
 /web/*.tsbuildinfo
+/sdk/dsl/node_modules/
 /plugins/*/web/node_modules/
 /plugins/*/web/dist/
 /plugins/*/web/.vite/

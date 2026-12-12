@@ -69,6 +69,12 @@ func (h *UpgradeCheckHandler) Post(c *gin.Context) {
 		problem.Write(c, problem.New(http.StatusServiceUnavailable, "PLUGIN_STORE_UNAVAILABLE", "Service Unavailable", "plugin store is not configured"))
 		return
 	}
+	if req.ContractsOverride == nil {
+		// EX-29：服务端预检叠加已安装应用声明的快照；取不到时保持仅内建（报告标注下限评估）。
+		if records, err := lister.ListPlugins(c.Request.Context()); err == nil {
+			targetCore = contracts.CurrentContracts(targetVer, plugin.SnapshotFromRecords(records))
+		}
+	}
 
 	cat := h.Catalog
 	if cat == nil && h.PlatformPool != nil && h.PlatformPool.Pool != nil {
@@ -111,7 +117,8 @@ func RunUpgradePreflightWithCatalog(
 	}
 
 	out := plugin.UpgradePreflightReport{
-		TargetVersion: targetCore.UrmailVersion,
+		TargetVersion:   targetCore.UrmailVersion,
+		EvaluationBasis: plugin.EvaluationBasisFor(targetCore),
 	}
 	foundUpdateIDs := make(map[string]bool)
 	willDisableItems := make(map[string]plugin.UpgradePreflightItem)

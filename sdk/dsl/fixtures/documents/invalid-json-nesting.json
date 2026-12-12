@@ -1,0 +1,13 @@
+{
+  "description": "JSON 括号嵌套 200 层（预检拒绝，不解码）",
+  "gen": {
+    "kind": "nest_json",
+    "depth": 200
+  },
+  "expect": [
+    {
+      "code": "DSL_TOO_DEEP",
+      "path": ""
+    }
+  ]
+}

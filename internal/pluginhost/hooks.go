@@ -156,12 +156,15 @@ func (m *HostManager) ExecuteHookPipeline(ctx context.Context, stage string, req
 		// not open a stage-level backoff window during which every message
 		// (including benign ones) is deferred because of one poison message.
 		hookCtx := candidateCallContext(pipelineCtx, cand.hook)
+		// M4: attachment bytes only reach hooks the administrator explicitly
+		// granted content access to; everybody else sees metadata + sha256.
+		callReq := scopeRequestForHook(stage, cand.hook, req)
 		if invoker != nil {
 			callCtx, cancelCall := context.WithTimeout(hookCtx, callTimeout)
-			hookResp, err = invoker(callCtx, cand.rt, req, callTimeout)
+			hookResp, err = invoker(callCtx, cand.rt, callReq, callTimeout)
 			cancelCall()
 		} else {
-			hookResp, err = invokeWasmHook(hookCtx, cand.rt, req, callTimeout)
+			hookResp, err = invokeWasmHook(hookCtx, cand.rt, callReq, callTimeout)
 		}
 
 		if err != nil {

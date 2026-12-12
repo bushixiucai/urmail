@@ -1,0 +1,21 @@
+{
+  "description": "动作缺少 type",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "button",
+      "label": "x",
+      "on_click": [
+        {
+          "message": "x"
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_MISSING_PROP",
+      "path": "/root/on_click/0/type"
+    }
+  ]
+}

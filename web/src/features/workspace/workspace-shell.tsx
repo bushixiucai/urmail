@@ -192,6 +192,7 @@ const WORKSPACE_NAV_ITEMS: NavItem[] = [
     to: "/workspace/apps",
     labelKey: "workspace.nav.apps",
     icon: Blocks,
+    matchPrefixes: ["/workspace/apps", "/workspace/mcp-confirmations"],
   },
 ];
 
@@ -924,6 +925,7 @@ function WorkspaceShellDefault() {
     location.pathname.startsWith("/workspace/contacts") ||
     location.pathname.startsWith("/workspace/directory") ||
     location.pathname.startsWith("/workspace/apps") ||
+    location.pathname.startsWith("/workspace/mcp-confirmations") ||
     isSettingsActive;
 
   return (

@@ -1,0 +1,18 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Google Inc//Google Calendar 70.9054//EN
+CALSCALE:GREGORIAN
+BEGIN:VEVENT
+DTSTART:20261216T020000Z
+DTEND:20261216T030000Z
+DTSTAMP:20261201T120000Z
+UID:g-meet-1@google.com
+CREATED:20261201T110000Z
+DESCRIPTION:Join with Google Meet: https://meet.google.com/abc-defg-hij\nInternal dial-in: +1 555-0100\, PIN: 123456#
+LOCATION:https://meet.google.com/abc-defg-hij
+SEQUENCE:0
+STATUS:CONFIRMED
+SUMMARY:Design review
+X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij
+END:VEVENT
+END:VCALENDAR

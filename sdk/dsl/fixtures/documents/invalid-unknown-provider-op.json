@@ -1,0 +1,23 @@
+{
+  "description": "Provider 契约未声明该操作",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "p": {
+        "kind": "provider",
+        "contract": "cap:crm.lookup@1",
+        "op": "delete_all"
+      }
+    },
+    "root": {
+      "type": "text",
+      "value": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNKNOWN_PROVIDER_OP",
+      "path": "/data/p/op"
+    }
+  ]
+}

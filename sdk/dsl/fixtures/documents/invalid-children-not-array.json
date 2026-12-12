@@ -1,0 +1,16 @@
+{
+  "description": "children 不是数组",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "stack",
+      "children": {}
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_INVALID_PROP",
+      "path": "/root/children"
+    }
+  ]
+}

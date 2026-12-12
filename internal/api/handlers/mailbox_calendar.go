@@ -23,6 +23,7 @@ import (
 	appcollab "github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
+	"github.com/bushixiucai/urmail/internal/services/workspace/sync/sched"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
@@ -60,6 +61,8 @@ type MailboxCalendarHandler struct {
 	Submitter      webmail.Submitter
 	Vault          webmail.CredentialVault
 	EventPublisher WorkspaceEventPublisher
+	// Sched（M5 T2b）非空时，被可写链路覆盖的日历上的写入改走「调度确认 + 单一发送方」；nil 保持既有行为。
+	Sched *sched.Service
 }
 
 // invitationSender resolves the confirmed-send InviteSender for this request:
@@ -107,6 +110,9 @@ type eventRequest struct {
 	RecurrenceID   string                      `json:"recurrence_id"`
 	Attendees      []string                    `json:"attendees"`
 	AttendeeStatus map[string]string           `json:"attendee_status"`
+	// Scope 与 SyncAck 是 M5 T2b 的可选追加字段：重复事件编辑范围（this|all|thisandfuture）与落地时的显式确认项。
+	Scope   string       `json:"scope"`
+	SyncAck *syncAckBody `json:"sync_ack"`
 }
 
 type calendarRequest struct {
@@ -207,7 +213,9 @@ type calendarEventView struct {
 	Reminders           []int                       `json:"reminders"`
 	Instances           []collab.OccurrenceOverride `json:"instances"`
 	Occurrences         []string                    `json:"occurrences"`
-	rawStartsAt         int64
+	// Sync 仅出现在被可写链路覆盖的日历上的事件：调度分类 / 锁因 / 链路 id / 是否可编辑（M5 C.0.4·A）。
+	Sync        *sched.EventSync `json:"sync,omitempty"`
+	rawStartsAt int64
 }
 
 func formatEventView(row store.MailboxEvents, event collab.Event, instances []collab.OccurrenceOverride, occurrences []time.Time) calendarEventView {
@@ -742,6 +750,7 @@ func (h MailboxCalendarHandler) ListEvents(c *gin.Context) {
 		}
 		return out[i].ID < out[j].ID
 	})
+	h.attachEventSync(c, out)
 	c.JSON(http.StatusOK, gin.H{"events": out, "next_cursor": next})
 }
 
@@ -808,9 +817,16 @@ func (h MailboxCalendarHandler) CreateEvent(c *gin.Context) {
 		authError(c, status, errCode)
 		return
 	}
+	if h.schedCreate(c, p, cal.ID, req, event) {
+		return
+	}
 	row, err := h.Service.CreateEvent(ctx, p, cal.ID, req.UID, event)
 	if appcollab.IsReadOnlySource(err) {
 		authError(c, http.StatusForbidden, "READ_ONLY_SOURCE")
+		return
+	}
+	if appcollab.IsSyncGuardRejection(err) {
+		writeSchedError(c, err)
 		return
 	}
 	if errors.Is(err, collab.ErrInvalidEvent) {
@@ -910,6 +926,9 @@ func (h MailboxCalendarHandler) UpdateEvent(c *gin.Context) {
 	}
 	event, ok := eventFrom(c, req)
 	if !ok {
+		return
+	}
+	if h.schedUpdate(c, p, id, req, event) {
 		return
 	}
 	ctx := platformCtx(c)
@@ -1042,6 +1061,10 @@ func (h MailboxCalendarHandler) writeUpdateEventError(c *gin.Context, err error)
 		authError(c, http.StatusForbidden, "READ_ONLY_SOURCE")
 		return
 	}
+	if appcollab.IsSyncGuardRejection(err) {
+		writeSchedError(c, err)
+		return
+	}
 	if errors.Is(err, collab.ErrInvalidEvent) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
@@ -1065,6 +1088,9 @@ func (h MailboxCalendarHandler) DeleteEvent(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
+	if h.schedDelete(c, p, id, version) {
+		return
+	}
 	if c.Query("recurrence_id") != "" {
 		h.deleteOccurrence(c, p, id, version)
 		return
@@ -1077,6 +1103,10 @@ func (h MailboxCalendarHandler) DeleteEvent(c *gin.Context) {
 	if _, err = h.Service.Q.PlatformDeleteEvent(platformCtx(c), store.PlatformDeleteEventParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: id, Version: version}); err != nil {
 		if appcollab.IsReadOnlySource(err) {
 			authError(c, http.StatusForbidden, "READ_ONLY_SOURCE")
+			return
+		}
+		if appcollab.IsSyncGuardRejection(err) {
+			writeSchedError(c, err)
 			return
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -1276,9 +1306,20 @@ func (h MailboxCalendarHandler) ImportEvent(c *gin.Context) {
 		authError(c, status, errCode)
 		return
 	}
+	// M5 T2b：导入进可写链路覆盖的日历时剥离 ORGANIZER / ATTENDEE（导入永远不会向任何人发邀请）。
+	imported := []collab.Event{event}
+	stripped, sok := h.schedStripImport(c, p.TenantID, p.MailboxID, cal.ID, imported)
+	if !sok {
+		return
+	}
+	event = imported[0]
 	row, err := h.Service.CreateEvent(ctx, p, cal.ID, "", event)
 	if appcollab.IsReadOnlySource(err) {
 		authError(c, http.StatusForbidden, "READ_ONLY_SOURCE")
+		return
+	}
+	if appcollab.IsSyncGuardRejection(err) {
+		writeSchedError(c, err)
 		return
 	}
 	if err != nil {
@@ -1298,6 +1339,13 @@ func (h MailboxCalendarHandler) ImportEvent(c *gin.Context) {
 		"uid":         row.Uid,
 		"summary":     row.Summary,
 	})
+	if stripped > 0 {
+		c.JSON(http.StatusCreated, struct {
+			calendarEventView
+			Stripped int `json:"stripped_scheduling_fields"`
+		}{view, stripped})
+		return
+	}
 	c.JSON(http.StatusCreated, view)
 }
 
@@ -1379,15 +1427,28 @@ func (h MailboxCalendarHandler) ImportEventsCSV(c *gin.Context) {
 		authError(c, status, errCode)
 		return
 	}
+	// M5 T2b：导入进可写链路覆盖的日历时剥离 ORGANIZER / ATTENDEE，并把剥离个数告知调用方。
+	stripped, sok := h.schedStripImport(c, p.TenantID, p.MailboxID, cal.ID, events)
+	if !sok {
+		return
+	}
 	for _, event := range events {
 		if _, err = h.Service.CreateEvent(ctx, p, cal.ID, "", event); err != nil {
 			if appcollab.IsReadOnlySource(err) {
 				authError(c, http.StatusForbidden, "READ_ONLY_SOURCE")
 				return
 			}
+			if appcollab.IsSyncGuardRejection(err) {
+				writeSchedError(c, err)
+				return
+			}
 			authError(c, http.StatusBadGateway, "CALENDAR_UNAVAILABLE")
 			return
 		}
+	}
+	if stripped > 0 {
+		c.JSON(http.StatusCreated, gin.H{"imported": len(events), "stripped_scheduling_fields": stripped})
+		return
 	}
 	c.JSON(http.StatusCreated, gin.H{"imported": len(events)})
 }
@@ -1455,6 +1516,9 @@ func (h MailboxCalendarHandler) SendInvitations(c *gin.Context) {
 		authError(c, 503, "CALENDAR_UNAVAILABLE")
 		return
 	}
+	if h.schedManaged(c, row.CalendarID) {
+		return
+	}
 	if row.Organizer != "" && !strings.EqualFold(row.Organizer, session.Address) {
 		authError(c, 403, "INVITATION_ORGANIZER_REQUIRED")
 		return
@@ -1510,6 +1574,10 @@ func (h MailboxCalendarHandler) RSVPEvent(c *gin.Context) {
 	}
 	var req struct {
 		PartStat string `json:"partstat"`
+		// Scope / RecurrenceID / SyncAck 是 M5 T2b 的可选追加字段（单实例应答与落地确认项）。
+		Scope        string       `json:"scope"`
+		RecurrenceID string       `json:"recurrence_id"`
+		SyncAck      *syncAckBody `json:"sync_ack"`
 	}
 	if !bindMailboxMessage(c, &req) {
 		return
@@ -1519,6 +1587,9 @@ func (h MailboxCalendarHandler) RSVPEvent(c *gin.Context) {
 	case collab.PartStatAccepted, collab.PartStatTentative, collab.PartStatDeclined:
 	default:
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
+		return
+	}
+	if h.schedRSVP(c, p, id, partstat, req.Scope, req.RecurrenceID, req.SyncAck) {
 		return
 	}
 

@@ -196,6 +196,8 @@ interface MailboxRequestOptions {
   idempotencyKey?: string;
   /** Wall-clock cap in ms; `0` disables. Defaults to 30s (FE-006). */
   timeoutMs?: number;
+  /** Extra request headers (M5: `X-Urmail-Sync-Confirm`). Cannot override auth. */
+  headers?: Record<string, string>;
 }
 
 /** Mailbox API client — uses mailbox bearer, never the panel session token. */
@@ -213,6 +215,7 @@ export async function mailboxRequest<T>(
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (options.idempotencyKey)
     headers["Idempotency-Key"] = options.idempotencyKey;
+  if (options.headers) Object.assign(headers, options.headers);
   const token = auth ? getMailboxToken() : null;
   if (token) headers.Authorization = `Bearer ${token}`;
   const csrf = getCSRFToken();

@@ -1,0 +1,9 @@
+BEGIN:VCARD
+VERSION:3.0
+PRODID:-//Google Inc.//Google Contacts//EN
+N:;;;;
+FN:Example Corp
+ORG:Example Corp;
+TEL;TYPE=WORK:+1 555 0199
+UID:g-contact-5
+END:VCARD

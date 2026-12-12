@@ -1,11 +1,11 @@
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Blocks, Layers, Settings2, Store } from "lucide-react";
+import { Blocks, FileJson, Layers, Settings2, Store } from "lucide-react";
 import { useOptionalAuth } from "@/app/auth-context";
 import { ConsoleTabs, type ConsoleTabItem } from "@/components/console";
 
 export type PluginsAppCenterTab =
-  "installed" | "catalog" | "sources" | "governance";
+  "installed" | "catalog" | "sources" | "governance" | "declarative";
 
 export interface PluginsGovernanceTabsProps {
   active: PluginsAppCenterTab;
@@ -16,6 +16,7 @@ const TAB_ROUTES: Record<PluginsAppCenterTab, string> = {
   catalog: "/console/plugins/catalog",
   sources: "/console/plugins/sources",
   governance: "/console/plugins/governance",
+  declarative: "/console/plugins/declarative",
 };
 
 export function PluginsGovernanceTabs({ active }: PluginsGovernanceTabsProps) {
@@ -57,6 +58,12 @@ export function PluginsGovernanceTabs({ active }: PluginsGovernanceTabsProps) {
         defaultValue: "Capabilities & Upgrade Preflight",
       }),
       icon: Layers,
+      hidden: !canAccessPlugins,
+    },
+    {
+      id: "declarative",
+      label: t("declarative_app.tab"),
+      icon: FileJson,
       hidden: !canAccessPlugins,
     },
   ];

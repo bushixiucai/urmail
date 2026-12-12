@@ -92,6 +92,18 @@ type PluginDeliveryConfig struct {
 	MaxAttempts       int
 	Now               func() time.Time
 	Authorize         func(context.Context, PluginDelivery) (bool, error)
+	// OnAttempt（可选）在每次投递尝试结束后调用，只带结果元数据（不含载荷）；
+	// 网关用它为自定义事件写运行记录（event_deliver）。回调失败不得影响投递，且不得阻塞。
+	OnAttempt func(context.Context, PluginDelivery, PluginDeliveryAttempt)
+}
+
+// PluginDeliveryAttempt 描述一次投递尝试的结果元数据。
+type PluginDeliveryAttempt struct {
+	// Outcome 是稳定结果码：ok、authorization_denied、authorization_unavailable、transport_error、
+	// http_<状态码>、subscription_revoked 等；长度 ≤ 64。
+	Outcome    string
+	HTTPStatus *int
+	Duration   time.Duration
 }
 
 // PluginDispatcher delivers core outbox events to subscribed WASM plugins via urmail-plugin-host
@@ -104,6 +116,7 @@ type PluginDispatcher struct {
 	timeout     time.Duration
 	now         func() time.Time
 	authorize   func(context.Context, PluginDelivery) (bool, error)
+	onAttempt   func(context.Context, PluginDelivery, PluginDeliveryAttempt)
 }
 
 // NewPluginDispatcher constructs a PluginDispatcher.
@@ -140,6 +153,7 @@ func NewPluginDispatcher(store PluginDeliveryStore, cfg PluginDeliveryConfig) (*
 		timeout:     timeout,
 		now:         nowFn,
 		authorize:   cfg.Authorize,
+		onAttempt:   cfg.OnAttempt,
 	}, nil
 }
 
@@ -261,11 +275,13 @@ func (d *PluginDispatcher) ProcessDueRetries(ctx context.Context, limit int) (in
 		switch {
 		case errors.Is(err, ErrPluginDeliveryNotFound), err == nil && !sub.Enabled:
 			err = d.store.MarkPluginDeliveryFailed(ctx, del.ID, del.PluginID, del.Attempt, nil, "subscription revoked", nil, now, true, "subscription revoked")
+			d.report(ctx, del, PluginDeliveryAttempt{Outcome: "subscription_revoked"})
 			if err != nil {
 				return processed, err
 			}
 		case err != nil:
 			err = d.recordFailure(ctx, PluginSubscription{PluginID: del.PluginID}, del, now, nil, fmt.Errorf("subscription lookup failed: %w", err))
+			d.report(ctx, del, PluginDeliveryAttempt{Outcome: "subscription_unavailable"})
 		default:
 			err = d.DeliverAttempt(ctx, sub, del)
 		}
@@ -288,15 +304,33 @@ func (d *PluginDispatcher) AckDelivery(ctx context.Context, deliveryID int64, pl
 // DeliverAttempt signs the payload with Standard Webhooks HMAC headers and POSTs it to
 // urmail-plugin-host /_internal/events/:plugin_id, recording success, retry backoff, or dead-letter.
 func (d *PluginDispatcher) DeliverAttempt(ctx context.Context, sub PluginSubscription, del PluginDelivery) error {
+	started := time.Now()
+	res := PluginDeliveryAttempt{Outcome: "delivery_failed"}
+	err := d.deliverAttempt(ctx, sub, del, &res)
+	res.Duration = time.Since(started)
+	d.report(ctx, del, res)
+	return err
+}
+
+// report 把一次尝试的结果元数据交给 OnAttempt；未配置时什么也不做。
+func (d *PluginDispatcher) report(ctx context.Context, del PluginDelivery, res PluginDeliveryAttempt) {
+	if d.onAttempt != nil {
+		d.onAttempt(ctx, del, res)
+	}
+}
+
+func (d *PluginDispatcher) deliverAttempt(ctx context.Context, sub PluginSubscription, del PluginDelivery, res *PluginDeliveryAttempt) error {
 	now := d.now().UTC()
 	requestCtx, cancel := context.WithTimeout(ctx, d.timeout)
 	defer cancel()
 	if d.authorize != nil {
 		allowed, err := d.authorize(requestCtx, del)
 		if err != nil {
+			res.Outcome = "authorization_unavailable"
 			return d.recordFailure(ctx, sub, del, now, nil, fmt.Errorf("event authorization unavailable: %w", err))
 		}
 		if !allowed {
+			res.Outcome = "authorization_denied"
 			err = d.store.MarkPluginDeliveryFailed(ctx, del.ID, sub.PluginID, del.Attempt, nil,
 				"event authorization denied", nil, now, true, "event authorization denied")
 			if err != nil {
@@ -314,11 +348,13 @@ func (d *PluginDispatcher) DeliverAttempt(ctx context.Context, sub PluginSubscri
 	msgID := fmt.Sprintf("evt_%d_%d", del.EventID, del.ID)
 	sig, err := webhooks.Sign(sub.SigningSecret, msgID, now, del.Payload)
 	if err != nil {
+		res.Outcome = "sign_failed"
 		return d.recordFailure(ctx, sub, del, now, nil, err)
 	}
 
 	req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, targetURL, bytes.NewReader(del.Payload))
 	if err != nil {
+		res.Outcome = "request_failed"
 		return d.recordFailure(ctx, sub, del, now, nil, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -332,12 +368,16 @@ func (d *PluginDispatcher) DeliverAttempt(ctx context.Context, sub PluginSubscri
 
 	resp, err := d.client.Do(req)
 	if err != nil {
+		res.Outcome = "transport_error"
 		return d.recordFailure(ctx, sub, del, now, nil, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 
+	code := resp.StatusCode
+	res.HTTPStatus = &code
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		res.Outcome = "ok"
 		if err := d.store.MarkPluginDeliverySucceeded(ctx, del.ID, sub.PluginID, del.Attempt, resp.StatusCode, now); err != nil {
 			return fmt.Errorf("%w: %w", errPluginResultNotStored, err)
 		}
@@ -345,6 +385,7 @@ func (d *PluginDispatcher) DeliverAttempt(ctx context.Context, sub PluginSubscri
 	}
 
 	status := resp.StatusCode
+	res.Outcome = "http_" + strconv.Itoa(status)
 	return d.recordFailure(ctx, sub, del, now, &status, fmt.Errorf("webhook: plugin host returned HTTP %d", status))
 }
 

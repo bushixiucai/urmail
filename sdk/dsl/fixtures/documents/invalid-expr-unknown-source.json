@@ -1,0 +1,18 @@
+{
+  "description": "引用未声明的数据源",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "text",
+      "value": {
+        "$expr": "data.nope.count"
+      }
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNKNOWN_SOURCE",
+      "path": "/root/value/$expr"
+    }
+  ]
+}

@@ -177,4 +177,99 @@ describe("WebmailOAuthAuthorizePage", () => {
     );
     expect(secondBody.scopes).toEqual(["mail:read", "mail:send"]);
   });
+  describe("apps:destructive (MCP destructive app tools)", () => {
+    function renderConsent(scope: string) {
+      setMailboxSession({
+        token: "mb-tok",
+        address: "alice@example.test",
+        expires_at: "2099-01-01T00:00:00Z",
+      });
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            code: "mb-code",
+            expires_at: "2099-01-01T00:00:00Z",
+          }),
+          { status: 200 },
+        ),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      render(
+        <MemoryRouter
+          initialEntries={[
+            `/webmail/oauth/authorize?client_id=cli_3&client_name=AI+Agent&scope=${scope}`,
+          ]}
+        >
+          <Routes>
+            <Route
+              path="/webmail/oauth/authorize"
+              element={<WebmailOAuthAuthorizePage />}
+            />
+          </Routes>
+        </MemoryRouter>,
+      );
+      return fetchMock;
+    }
+    const approve = () => screen.getByRole("button", { name: "批准授权" });
+    const bodyOf = (fetchMock: ReturnType<typeof vi.fn>, call: number) =>
+      JSON.parse((fetchMock.mock.calls[call][1] as RequestInit).body as string);
+
+    it("is flagged high-risk, described, and unchecked by default", async () => {
+      const fetchMock = renderConsent("apps:read+apps:destructive");
+      const destructive = screen.getByRole("checkbox", {
+        name: "apps:destructive",
+      });
+      expect(destructive.getAttribute("data-state")).toBe("unchecked");
+      expect(
+        screen
+          .getByRole("checkbox", { name: "apps:read" })
+          .getAttribute("data-state"),
+      ).toBe("checked");
+      expect(screen.getAllByText("高危权限")).toHaveLength(1);
+      expect(screen.getByText(/可请求应用执行破坏性工具调用/)).toBeTruthy();
+      // Not selected: no warning, and it is never sent.
+      expect(screen.queryByTestId("oauth-destructive-warning")).toBeNull();
+      fireEvent.click(approve());
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      expect(bodyOf(fetchMock, 0).scopes).toEqual(["apps:read"]);
+    });
+
+    it("needs an extra acknowledgement before it can be granted", async () => {
+      const fetchMock = renderConsent("apps:destructive");
+      fireEvent.click(
+        screen.getByRole("checkbox", { name: "apps:destructive" }),
+      );
+      const warning = screen.getByTestId("oauth-destructive-warning");
+      expect(warning.textContent).toContain("高风险权限");
+      expect(warning.textContent).toContain("无法撤销");
+      // Approve stays disabled until the member acknowledges the risk.
+      expect((approve() as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(approve());
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByTestId("oauth-destructive-ack"));
+      expect((approve() as HTMLButtonElement).disabled).toBe(false);
+      fireEvent.click(approve());
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      expect(bodyOf(fetchMock, 0).scopes).toEqual(["apps:destructive"]);
+    });
+
+    it("drops the acknowledgement when the scope is toggled off and on again", async () => {
+      renderConsent("apps:read+apps:destructive");
+      const box = screen.getByRole("checkbox", { name: "apps:destructive" });
+      fireEvent.click(box);
+      fireEvent.click(screen.getByTestId("oauth-destructive-ack"));
+      expect((approve() as HTMLButtonElement).disabled).toBe(false);
+      // Un-selecting removes the warning and re-enables approval without it.
+      fireEvent.click(box);
+      expect(screen.queryByTestId("oauth-destructive-warning")).toBeNull();
+      expect((approve() as HTMLButtonElement).disabled).toBe(false);
+      // Selecting it again requires a fresh acknowledgement.
+      fireEvent.click(box);
+      expect((approve() as HTMLButtonElement).disabled).toBe(true);
+      expect(
+        screen.getByTestId("oauth-destructive-ack").getAttribute("data-state"),
+      ).toBe("unchecked");
+    });
+  });
 });

@@ -1,0 +1,22 @@
+{
+  "description": "empty：标题、说明与操作",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "empty",
+      "title": "没有数据",
+      "description": "先建一个",
+      "action": {
+        "type": "button",
+        "label": "新建",
+        "on_click": [
+          {
+            "type": "navigate",
+            "to": "/apps/crm/new"
+          }
+        ]
+      }
+    }
+  },
+  "expect": []
+}

@@ -22,6 +22,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { getMailboxAddress } from "@/features/webmail/mailbox-api";
+import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
 import type { MailboxCalendar } from "@/features/webmail/mailbox-people-api";
 import {
   type CalendarOccurrence,
@@ -36,6 +37,11 @@ import {
   calPrimaryBtn,
   calSecondaryBtn,
 } from "./calendar-styles";
+
+import {
+  eventClassKey,
+  lockReasonKey,
+} from "@/features/workspace/sync/sync-labels";
 
 interface CalendarEventPreviewProps {
   occurrence: CalendarOccurrence | null;
@@ -62,7 +68,7 @@ export function CalendarEventPreview({
   occurrence,
   calendarsById,
   busy = false,
-  readOnly = false,
+  readOnly: readOnlyProp = false,
   onClose,
   onEdit,
   onDelete,
@@ -72,6 +78,15 @@ export function CalendarEventPreview({
   const [copiedUrl, setCopiedUrl] = useState(false);
 
   if (!occurrence) return null;
+
+  // M5：可写来源中被服务端锁定的日程（委派 / 资源参会人 / 参会人过多 / 他人组织等）只读，并说明原因。
+  const lockReason = occurrence.event.sync?.lock_reason || undefined;
+  const classKey = eventClassKey(occurrence.event.sync?.class);
+  // writable=false 是服务端对「当前不能编辑」的总判断（锁定 / 链路方向不可写）；缺省（旧后端）按可编辑处理。
+  const readOnly =
+    readOnlyProp ||
+    Boolean(lockReason) ||
+    occurrence.event.sync?.writable === false;
 
   const calendarName = calendarsById.get(occurrence.calendarId)?.name;
   const meetingUrl = extractMeetingUrl(
@@ -84,6 +99,12 @@ export function CalendarEventPreview({
     ? attendees.find((att) => att.email.toLowerCase() === currentEmail)
     : undefined;
   const currentPartstat = currentAttendee?.partstat;
+  const slotContext = {
+    event_uid: occurrence.event.uid,
+    calendar_id: occurrence.calendarId,
+    starts_at: occurrence.startsAt,
+    ends_at: occurrence.endsAt,
+  };
 
   const formatTimeRange = () => {
     if (occurrence.allDay) {
@@ -295,15 +316,38 @@ export function CalendarEventPreview({
               )}
             </div>
           )}
+
+          <WorkspaceUIActions
+            point="calendar.event.detail"
+            display="panel"
+            context={slotContext}
+          />
         </div>
 
         <DialogFooter
           className={`flex flex-wrap items-center justify-between gap-2 sm:justify-between sm:space-x-0 ${calDialogFooter}`}
         >
           <div className="flex flex-wrap items-center gap-2">
+            <WorkspaceUIActions
+              point="calendar.event.actions"
+              context={slotContext}
+              buttonClassName="h-8 rounded-lg text-xs"
+            />
             {readOnly && (
+              <p
+                data-testid="calendar-preview-readonly"
+                className="text-xs text-[var(--um-ink-muted)]"
+              >
+                {lockReason
+                  ? t("workspace.sync.locked_hint", {
+                      reason: t(lockReasonKey(lockReason)),
+                    })
+                  : t("workspace.dav.read_only")}
+              </p>
+            )}
+            {classKey && !readOnly && (
               <p className="text-xs text-[var(--um-ink-muted)]">
-                {t("workspace.dav.read_only")}
+                {t(classKey)}
               </p>
             )}
             {!readOnly && (

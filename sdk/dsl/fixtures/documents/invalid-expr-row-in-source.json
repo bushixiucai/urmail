@@ -1,0 +1,27 @@
+{
+  "description": "数据源声明内不能引用 row",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "b": {
+        "kind": "workspace",
+        "resource": "tasks",
+        "query": {
+          "q": {
+            "$expr": "row.x"
+          }
+        }
+      }
+    },
+    "root": {
+      "type": "text",
+      "value": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_EXPR_SCOPE",
+      "path": "/data/b/query/q/$expr"
+    }
+  ]
+}

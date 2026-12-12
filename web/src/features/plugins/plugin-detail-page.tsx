@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
   ArrowUpCircle,
+  Blocks,
   ChevronRight,
   Eye,
   History,
@@ -79,6 +80,13 @@ import {
   setPluginDomainScope,
   upgradePluginFromCatalog,
 } from "./api";
+import { PluginCapabilityBindingsPanel } from "./plugin-capability-bindings-panel";
+import { PluginCollectionsPanel } from "./plugin-collections-panel";
+import { PluginRemotePanel } from "./plugin-remote-panel";
+import { PluginPipelinePanel } from "./plugin-pipeline-panel";
+import { PluginSyncPanel } from "./plugin-sync-panel";
+import { PluginRuntimeStatusPanel } from "./plugin-runtime-status-panel";
+import { PluginServiceGrantPanel } from "./plugin-service-grant-panel";
 import {
   isReapprovalRequiredError,
   ReapprovalDialog,
@@ -102,7 +110,12 @@ import {
 } from "./types";
 
 type DetailTab =
-  "overview" | "settings" | "access" | "permissions" | "versions";
+  | "overview"
+  | "settings"
+  | "access"
+  | "permissions"
+  | "integration"
+  | "versions";
 
 type StepUpAction =
   | {
@@ -175,6 +188,7 @@ export function PluginDetailPage() {
     rawTab === "settings" ||
     rawTab === "access" ||
     rawTab === "permissions" ||
+    rawTab === "integration" ||
     rawTab === "versions"
       ? rawTab
       : "overview";
@@ -551,6 +565,13 @@ export function PluginDetailPage() {
         defaultValue: "Permissions & Capabilities",
       }),
       icon: ShieldCheck,
+    },
+    {
+      id: "integration",
+      label: t("page.plugins.tab_integration", {
+        defaultValue: "Data & Integration",
+      }),
+      icon: Blocks,
     },
     {
       id: "versions",
@@ -1067,6 +1088,18 @@ export function PluginDetailPage() {
               }
               mono
             />
+          </div>
+        )}
+
+        {activeTab === "integration" && (
+          <div className="space-y-6" data-testid="plugin-integration-tab">
+            <PluginCollectionsPanel plugin={plugin} />
+            <PluginServiceGrantPanel plugin={plugin} />
+            <PluginRemotePanel plugin={plugin} />
+            <PluginCapabilityBindingsPanel plugin={plugin} />
+            <PluginPipelinePanel plugin={plugin} />
+            <PluginRuntimeStatusPanel plugin={plugin} />
+            <PluginSyncPanel plugin={plugin} />
           </div>
         )}
 

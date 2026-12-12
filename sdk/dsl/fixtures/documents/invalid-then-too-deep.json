@@ -1,0 +1,64 @@
+{
+  "description": "then 链嵌套超过 4 层",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "button",
+      "label": "x",
+      "on_click": [
+        {
+          "type": "invoke",
+          "target": "export",
+          "name": "recalc",
+          "then": [
+            {
+              "type": "invoke",
+              "target": "export",
+              "name": "recalc",
+              "then": [
+                {
+                  "type": "invoke",
+                  "target": "export",
+                  "name": "recalc",
+                  "then": [
+                    {
+                      "type": "invoke",
+                      "target": "export",
+                      "name": "recalc",
+                      "then": [
+                        {
+                          "type": "invoke",
+                          "target": "export",
+                          "name": "recalc",
+                          "then": [
+                            {
+                              "type": "invoke",
+                              "target": "export",
+                              "name": "recalc",
+                              "then": [
+                                {
+                                  "type": "notify",
+                                  "message": "x"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_TOO_DEEP",
+      "path": "/root/on_click/0/then/0/then/0/then/0/then/0/then/0"
+    }
+  ]
+}

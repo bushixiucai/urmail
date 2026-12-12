@@ -1,0 +1,18 @@
+{
+  "description": "link 不允许 data:",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "link",
+      "label": "x",
+      "url": "data:text/html,<script>1</script>",
+      "external": true
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNSAFE_URL",
+      "path": "/root/url"
+    }
+  ]
+}

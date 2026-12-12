@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
+	"github.com/bushixiucai/urmail/internal/services/integration/appext"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/integration/webhook"
 )
@@ -29,6 +30,14 @@ func (s *pgPluginDeliveryStore) authorizeProviderEvent(ctx context.Context, deli
 	}
 	if record.Manifest.SchemaVersion != contracts.AppPlatformManifestVersion {
 		return !delivery.ProviderOnly, nil
+	}
+	if contracts.IsExtensionEventID(delivery.EventType) {
+		// 自定义事件（M1-C）：每次投递前（含重试）按当前状态复核发布方 / 订阅方与邮箱启用范围。
+		ext := pluginExtFor(s.pool, nil)
+		if ext == nil {
+			return false, nil
+		}
+		return ext.events.AuthorizeDelivery(ctx, record, delivery.TenantID, delivery.EventType, delivery.Payload)
 	}
 	var meta struct {
 		MailboxID      int64     `json:"mailbox_id"`
@@ -98,6 +107,22 @@ func (s *pgPluginDeliveryStore) authorizeProviderEvent(ctx context.Context, deli
 		}
 	}
 	return true, nil
+}
+
+// recordEventDelivery 是 PluginDispatcher.OnAttempt：为自定义事件的每次投递尝试（成功 / 失败）
+// 写一条 event_deliver 运行记录，驱动控制台运行状态面板的「事件投递」计数。
+// 只记元数据（发布方 / 订阅方 / 事件 ID / 结果码 / 耗时 / 字节数），不含载荷；内置事件不记录。
+func (s *pgPluginDeliveryStore) recordEventDelivery(ctx context.Context, delivery webhook.PluginDelivery, attempt webhook.PluginDeliveryAttempt) {
+	if !contracts.IsExtensionEventID(delivery.EventType) {
+		return
+	}
+	ext := pluginExtFor(s.pool, nil)
+	if ext == nil || ext.activity == nil {
+		return
+	}
+	if a, ok := appext.DeliveryActivity(delivery.TenantID, delivery.PluginID, delivery.EventType, delivery.Payload, attempt.Outcome, attempt.Duration); ok {
+		ext.activity.Record(ctx, a)
+	}
 }
 
 func providerEventMailboxScope(event string) (scope, builtinApp string) {

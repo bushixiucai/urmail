@@ -1,0 +1,23 @@
+{
+  "description": "text：字面量、表达式与样式",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "stack",
+      "children": [
+        {
+          "type": "text",
+          "value": "a",
+          "variant": "muted"
+        },
+        {
+          "type": "text",
+          "value": {
+            "$expr": "coalesce(user.display_name, 'x')"
+          }
+        }
+      ]
+    }
+  },
+  "expect": []
+}

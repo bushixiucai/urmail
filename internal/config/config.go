@@ -197,6 +197,17 @@ type Config struct {
 	// Used only when WebmailNative is true.
 	IMAPAddr     string
 	MetricsToken string
+
+	// M5 writable sources and two-way sync (2.7.0).
+	// SyncWritableEnabled is the instance-level master switch for writable
+	// external sources (URMAIL_SYNC_WRITABLE_ENABLED, default off; layer L0).
+	// SyncContactsWritable additionally allows contacts links to become
+	// writable (URMAIL_SYNC_CONTACTS_WRITABLE, default off).
+	// TrashBackfillRowsPerSec bounds the legacy-tombstone stamping worker
+	// (URMAIL_TRASH_BACKFILL_ROWS_PER_SEC, default 4000).
+	SyncWritableEnabled     bool
+	SyncContactsWritable    bool
+	TrashBackfillRowsPerSec int
 }
 
 // parseBool returns true if value is "1", "true", "yes", or "on" (case-insensitive).
@@ -207,6 +218,16 @@ func parseBool(v string) bool {
 	default:
 		return false
 	}
+}
+
+// parseTrashBackfillRate reads URMAIL_TRASH_BACKFILL_ROWS_PER_SEC; unset or
+// invalid values fall back to the documented default of 4000 rows per second.
+func parseTrashBackfillRate(v string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n <= 0 || n > 100000 {
+		return 4000
+	}
+	return n
 }
 
 // ErrMissing is returned when a required setting is absent.
@@ -313,6 +334,9 @@ func load() (*Config, error) {
 		MarketingEnabled:            parseBool(values["URMAIL_MARKETING_ENABLED"]),
 		NotificationsEnabled:        parseBool(values["URMAIL_NOTIFICATIONS_ENABLED"]),
 		RefundsEnabled:              parseBool(values["URMAIL_REFUNDS_ENABLED"]),
+		SyncWritableEnabled:         parseBool(values["URMAIL_SYNC_WRITABLE_ENABLED"]),
+		SyncContactsWritable:        parseBool(values["URMAIL_SYNC_CONTACTS_WRITABLE"]),
+		TrashBackfillRowsPerSec:     parseTrashBackfillRate(values["URMAIL_TRASH_BACKFILL_ROWS_PER_SEC"]),
 		Quarantined:                 parseBool(values["URMAIL_QUARANTINED"]) || restoreQuarantinePresent(RestoreQuarantineMarker),
 		ACMEServer:                  values["URMAIL_ACME_SERVER"],
 		ACMERootCA:                  values["URMAIL_ACME_ROOT_CA"],

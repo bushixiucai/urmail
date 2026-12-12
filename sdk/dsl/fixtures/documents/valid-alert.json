@@ -1,0 +1,42 @@
+{
+  "description": "alert",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "deals": {
+        "kind": "collection",
+        "collection": "deals",
+        "filter": [
+          {
+            "field": "stage",
+            "op": "eq",
+            "value": {
+              "$expr": "state.stage"
+            }
+          }
+        ],
+        "sort": [
+          {
+            "field": "_updated_at",
+            "dir": "desc"
+          }
+        ],
+        "limit": 50
+      }
+    },
+    "state": {
+      "stage": "lead",
+      "tab": "list",
+      "q": ""
+    },
+    "root": {
+      "type": "alert",
+      "tone": "warning",
+      "title": "注意",
+      "text": {
+        "$expr": "concat('共 ', len(data.deals.items), ' 条')"
+      }
+    }
+  },
+  "expect": []
+}

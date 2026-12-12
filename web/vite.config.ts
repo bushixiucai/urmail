@@ -19,6 +19,7 @@ export default defineConfig({
       "@urmail/sdk": path.resolve(webRoot, "./packages/sdk/index.ts"),
       "@urmail/ui": path.resolve(webRoot, "./packages/ui/index.ts"),
       "@urmail/i18n": path.resolve(webRoot, "./packages/i18n/index.ts"),
+      "@urmail/dsl": path.resolve(webRoot, "../sdk/dsl/index.ts"),
     },
   },
   server: {

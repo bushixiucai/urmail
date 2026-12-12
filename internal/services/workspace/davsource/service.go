@@ -193,6 +193,7 @@ func (s Service) refresh(ctx context.Context, owner collab.Principal, id int64, 
 	err = claim.QueryRow(ctx, `UPDATE workspace.dav_sources SET generation=generation+1,next_sync_at=now()+interval '5 minutes'
 		WHERE id=$1 AND tenant_id=$2 AND mailbox_id=$3 AND revoked_at IS NULL AND (NOT $4::bool OR next_sync_at <= now())
 		  AND (NOT $5::bool OR endpoint NOT LIKE 'provider://%')
+		  AND direction='pull' AND sync_state NOT IN ('paused','suspended')
 		  AND EXISTS (SELECT 1 FROM public.mailboxes m WHERE m.tenant_id=$2 AND m.id=$3 AND m.status='active')
 		RETURNING id,kind,name,endpoint,collection_id,credentials,generation`, id, owner.TenantID, owner.MailboxID, onlyDue, safeMode).
 		Scan(&item.ID, &item.Kind, &item.Name, &item.Endpoint, &item.CollectionID, &sealed, &generation)
@@ -255,7 +256,7 @@ func (s Service) fetchBound(ctx context.Context, owner collab.Principal, item So
 	return s.Client.Fetch(ctx, Collection{Kind: item.Kind, URL: item.Endpoint, Username: cred.Username, Password: cred.Password})
 }
 
-// RefreshDue claims only active, due sources. Each claim advances the next
+// RefreshDue claims only active, due read-only (direction='pull') sources; writable links belong to the sync engine. Each claim advances the next
 // attempt timestamp, so multiple workers cannot run the same scheduled pull.
 func (s Service) RefreshDue(ctx context.Context) error {
 	if s.Pool == nil {
@@ -263,7 +264,9 @@ func (s Service) RefreshDue(ctx context.Context) error {
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT s.id,s.tenant_id,s.mailbox_id FROM workspace.dav_sources s
 		JOIN public.mailboxes m ON m.id=s.mailbox_id AND m.tenant_id=s.tenant_id AND m.status='active'
-		WHERE s.revoked_at IS NULL AND s.next_sync_at <= now() ORDER BY s.next_sync_at,s.id LIMIT 8`)
+		WHERE s.revoked_at IS NULL AND s.next_sync_at <= now()
+		  AND s.direction='pull' AND s.sync_state NOT IN ('paused','suspended') -- 可写 / 双向链路由同步引擎负责（M5）
+		ORDER BY s.next_sync_at,s.id LIMIT 8`)
 	if err != nil {
 		return err
 	}

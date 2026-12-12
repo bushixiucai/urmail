@@ -668,3 +668,58 @@ func TestPluginCLIInstallAfterESMRetirementPG(t *testing.T) {
 		}
 	}
 }
+
+// 纯声明式应用的 ID（local.<slug>）必须能通过 CLI 的 ID 校验；但 CLI 只允许「止血」操作
+// （disable / remove / list），启用与回滚必须走声明式安装轨（摘要核对 + 超管批准 + Step-Up）。
+func TestPluginCLI_LocalDeclarativeAppIDs(t *testing.T) {
+	for _, id := range []string{"local.crm", "local.a", "local.my-tool-2", "telegram-bot", "ab"} {
+		if !pluginIDPattern.MatchString(id) {
+			t.Errorf("%q must be an accepted plugin id", id)
+		}
+	}
+	for _, id := range []string{
+		"", "local.", "local.Crm", "local.-x", "local.a.b", "local..x", "local.crm/../x", "local.crm ", "localx.crm",
+		"../evil", "a", "Local.crm", "local._x", "local." + strings.Repeat("a", 42),
+	} {
+		if pluginIDPattern.MatchString(id) {
+			t.Errorf("%q must be rejected", id)
+		}
+	}
+
+	ctx := context.Background()
+	store := newMemPluginCLIStore()
+	store.plugins["local.crm"] = &pluginCLISummary{PluginID: "local.crm", ActiveVersion: "1.0.0", Enabled: true, Status: "running"}
+	store.versions["local.crm"] = []string{"1.0.0", "1.1.0"}
+	var out bytes.Buffer
+
+	// 启用与回滚被拒绝，且不触达存储。
+	for _, args := range [][]string{{"enable", "local.crm"}, {"rollback", "local.crm"}, {"rollback", "--version", "1.0.0", "local.crm"}} {
+		err := runPluginWithStore(ctx, args, &out, store)
+		if err == nil || !strings.Contains(err.Error(), "declarative") {
+			t.Fatalf("%v must be refused for a declarative app, got %v", args, err)
+		}
+	}
+	if store.plugins["local.crm"].ActiveVersion != "1.0.0" {
+		t.Fatal("a refused rollback must not touch the store")
+	}
+
+	// 止血操作可用。
+	if err := runPluginWithStore(ctx, []string{"disable", "local.crm"}, &out, store); err != nil {
+		t.Fatalf("disable local.crm: %v", err)
+	}
+	if store.plugins["local.crm"].Enabled {
+		t.Fatal("disable must stop the app")
+	}
+	if err := runPluginWithStore(ctx, []string{"remove", "local.crm"}, &out, store); err != nil {
+		t.Fatalf("remove local.crm: %v", err)
+	}
+	if _, ok := store.plugins["local.crm"]; ok {
+		t.Fatal("remove must delete the app record")
+	}
+	// 伪装的 ID 在入口即被拒绝。
+	for _, id := range []string{"local.crm/../x", "local..x"} {
+		if err := runPluginWithStore(ctx, []string{"disable", id}, &out, store); err == nil {
+			t.Fatalf("disable %q must be rejected", id)
+		}
+	}
+}

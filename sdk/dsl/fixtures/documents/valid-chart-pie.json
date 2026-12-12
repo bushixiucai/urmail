@@ -1,0 +1,45 @@
+{
+  "description": "chart(pie)：按阶段聚合",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "by_stage": {
+        "kind": "collection",
+        "collection": "deals",
+        "aggregate": {
+          "group_by": [
+            "stage"
+          ],
+          "aggregates": [
+            {
+              "fn": "count",
+              "as": "n"
+            },
+            {
+              "fn": "sum",
+              "field": "amount",
+              "as": "total"
+            }
+          ]
+        }
+      }
+    },
+    "root": {
+      "type": "chart",
+      "variant": "pie",
+      "source": "by_stage",
+      "category": {
+        "$expr": "row.stage"
+      },
+      "series": [
+        {
+          "label": "数量",
+          "value": {
+            "$expr": "row.n"
+          }
+        }
+      ]
+    }
+  },
+  "expect": []
+}

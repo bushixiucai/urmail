@@ -21,7 +21,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ApiRequestError } from "@/lib/api/client";
-import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { SyncEditNotice } from "@/features/workspace/sync/sync-edit-notice";
+import { useSyncAwareApiError } from "@/features/workspace/sync/use-sync-api-error";
 import {
   deletePeopleEvent,
   downloadPeopleFile,
@@ -120,7 +121,7 @@ export function CalendarEventModal({
   onSaved,
 }: CalendarEventModalProps) {
   const { t, i18n } = useTranslation();
-  const apiError = useApiErrorMessage();
+  const apiError = useSyncAwareApiError();
 
   const [calendarId, setCalendarId] = useState<number>(0);
   const [summary, setSummary] = useState("");
@@ -483,6 +484,7 @@ export function CalendarEventModal({
           </DialogHeader>
 
           <form onSubmit={handleSubmit} className="space-y-4 px-5 pb-0 pt-4">
+            <SyncEditNotice calendarId={calendarId} />
             {/* Title */}
             <label className="grid gap-1 text-xs font-medium text-[var(--um-ink-secondary)]">
               {t("webmail_next.calendar_event_summary")}

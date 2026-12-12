@@ -1,0 +1,24 @@
+{
+  "description": "stack：方向、间距、对齐与子节点",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "stack",
+      "children": [
+        {
+          "type": "text",
+          "value": "a"
+        },
+        {
+          "type": "text",
+          "value": "b"
+        }
+      ],
+      "direction": "horizontal",
+      "gap": "md",
+      "align": "center",
+      "id": "main"
+    }
+  },
+  "expect": []
+}

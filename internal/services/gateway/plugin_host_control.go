@@ -41,6 +41,8 @@ type HostControlApprovedHook struct {
 	// must ignore entries where it is false.
 	Approved bool `json:"approved"`
 	Enabled  bool `json:"enabled"`
+	// AttachmentContent is set only for attachment.scan@1 hooks whose app was granted attachment-content access (M4).
+	AttachmentContent bool `json:"attachment_content,omitempty"`
 }
 
 // HostControlPluginItem describes one enabled plugin for urmail-plugin-host without inlining .urplug bytes.
@@ -306,7 +308,12 @@ func (s *pgPluginHostControlStore) ListEnabledHostPlugins(ctx context.Context) (
 					'fail_policy', h.fail_policy,
 					'security_critical', h.security_critical,
 					'approved', true,
-					'enabled', h.enabled
+					'enabled', h.enabled,
+					-- M4: attachment bytes only reach an attachment.scan@1 hook the administrator explicitly
+					-- granted content access (and whose content scope is still approved).
+					'attachment_content', (h.stage = 'attachment.scan@1'
+						AND 'attachment:scan_content' = ANY(COALESCE(p.approved_scopes, '{}'))
+						AND COALESCE((SELECT s.content_granted FROM integration.plugin_pipeline_settings s WHERE s.plugin_id = p.id), false))
 				) ORDER BY h.priority ASC, h.stage ASC)
 				FROM integration.plugin_hooks h
 				WHERE h.plugin_id = p.id AND h.enabled = true

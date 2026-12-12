@@ -1,0 +1,18 @@
+{
+  "description": "row 只能在条目模板内使用",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "text",
+      "value": {
+        "$expr": "row.name"
+      }
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_EXPR_SCOPE",
+      "path": "/root/value/$expr"
+    }
+  ]
+}

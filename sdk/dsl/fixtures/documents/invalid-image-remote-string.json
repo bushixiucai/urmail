@@ -1,0 +1,17 @@
+{
+  "description": "image.src 不能是 URL 字符串",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "image",
+      "alt": "x",
+      "src": "https://tracker.example/pixel.gif"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_REMOTE_IMAGE",
+      "path": "/root/src"
+    }
+  ]
+}

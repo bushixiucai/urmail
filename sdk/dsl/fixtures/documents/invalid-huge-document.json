@@ -1,0 +1,13 @@
+{
+  "description": "文档体积 300000 字节（上限 262144）",
+  "gen": {
+    "kind": "big_text",
+    "length": 300000
+  },
+  "expect": [
+    {
+      "code": "DSL_TOO_LARGE",
+      "path": ""
+    }
+  ]
+}

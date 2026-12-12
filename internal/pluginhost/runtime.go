@@ -162,6 +162,9 @@ type ManifestV2 struct {
 	AllowedHosts     []string                     `json:"allowed_hosts,omitempty"`
 	Ticks            []TickSpec                   `json:"ticks,omitempty"`
 	Actions          []ActionSpec                 `json:"actions,omitempty"`
+
+	// EventsPublished 是应用声明的自定义事件（EX-28），宿主加载闸门据此认定「订阅自己发布的事件」。
+	EventsPublished []contracts.PublishedEvent `json:"events_published,omitempty"`
 }
 
 // EffectiveHostCapabilities returns the host capabilities declared by the
@@ -179,6 +182,8 @@ func (m ManifestV2) EffectiveCompatibility() contracts.PluginCompatInput {
 		in = *m.Compatibility
 	}
 	in.ManifestSchema = m.SchemaVersion
+	in.AppID = m.ID
+	in.PublishedEvents = append([]contracts.PublishedEvent(nil), m.EventsPublished...)
 	if len(in.Hooks) == 0 && len(m.Hooks) > 0 {
 		in.Hooks = append([]contracts.HookCompatSpec(nil), m.Hooks...)
 	}
@@ -336,6 +341,10 @@ type ApprovedHookSpec struct {
 	Enabled          bool   `json:"enabled"`
 	// Approved is true only when the control plane sent `"approved": true`.
 	Approved bool `json:"approved"`
+	// AttachmentContent is true only for an attachment.scan@1 hook whose app the
+	// administrator explicitly granted attachment-content access (M4). The zero
+	// value means the hook only ever sees attachment metadata and sha256.
+	AttachmentContent bool `json:"attachment_content,omitempty"`
 }
 
 // canTerminate reports whether this hook may issue a terminal decision.
@@ -374,8 +383,12 @@ type PluginSpec struct {
 	SSRFGuard                *ssrf.Guard
 	KVStore                  KVStore
 	EventSecret              []byte
-	ConfigJSON               []byte
-	ConfigDigest             string
+	// CallContextSecret 签名 host_call 转发的调用上下文；为空时由 HostManager.SetCallContextSecret 提供。
+	CallContextSecret []byte
+	// HostCalls 覆盖 host_call 能力注册表（测试用）；nil 时使用进程级默认注册表。
+	HostCalls    *HostCapabilityRegistry
+	ConfigJSON   []byte
+	ConfigDigest string
 }
 
 // PluginStatus summarizes the live runtime state of a loaded plugin.
@@ -398,6 +411,8 @@ type PluginRuntime struct {
 	callTimeout  time.Duration
 	tickTimeout  time.Duration
 	maxInstances int
+	// inflight 是每应用并发在途上限（默认 max_instances/2，至少 1）。
+	inflight *InflightLimiter
 
 	sem    chan struct{}
 	pool   chan *extism.Plugin
@@ -490,6 +505,8 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 	}
 
 	coreVer := contracts.NormalizeCoreVersion(spec.CoreVersion)
+	// 调用点分类（EX-29）：插件宿主进程没有数据库，加载闸门只用内建契约（下限评估）；
+	// 订阅他人自定义事件在此记为 pending 而不阻断加载，安装期已由服务端含快照评估。
 	compatReport := contracts.EvaluatePlugin(contracts.CurrentCoreContracts(coreVer), contents.Manifest.EffectiveCompatibility())
 	if contents.Manifest.SchemaVersion == contracts.AppPlatformManifestVersion && len(contents.Manifest.BackendHooks) > 0 {
 		compatReport.Compatible = false
@@ -569,7 +586,11 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 		}
 	}
 
+	inflight := NewInflightLimiter(DefaultInflightLimit(maxInst))
 	env := &HostEnv{
+		Inflight:                 inflight,
+		CallContextSecret:        spec.CallContextSecret,
+		HostCalls:                spec.HostCalls,
 		PluginID:                 spec.PluginID,
 		GatewayURL:               spec.GatewayURL,
 		GatewayClient:            spec.GatewayClient,
@@ -671,6 +692,7 @@ func NewPluginRuntime(ctx context.Context, spec PluginSpec, logger *slog.Logger,
 		callTimeout:    callTimeout,
 		tickTimeout:    tickTimeout,
 		maxInstances:   maxInst,
+		inflight:       inflight,
 		sem:            make(chan struct{}, maxInst),
 		pool:           make(chan *extism.Plugin, maxInst),
 		status:         StatusRunning,
@@ -1082,6 +1104,8 @@ type HostManager struct {
 	safeModeChecker     SafeModeChecker
 	recoveryModeChecker RecoveryModeChecker
 	hookInvoker         HookInvoker
+	// callContextSecret 是 host_call 转发时签名调用上下文用的密钥（URMAIL_PLUGIN_HOST_CONTROL_SECRET）。
+	callContextSecret []byte
 
 	safeModeReporter SafeModeReporter
 	// safeModeStatusDriven is true when the control plane itself activates
@@ -1134,6 +1158,9 @@ func (m *HostManager) LoadOrUpdate(ctx context.Context, spec PluginSpec) error {
 		prevVersion = existing.spec.Version
 	}
 
+	if len(spec.CallContextSecret) == 0 {
+		spec.CallContextSecret = m.callContextSecret
+	}
 	rt, err := NewPluginRuntime(ctx, spec, m.logger, m.runtimeStatusCallback)
 	if err != nil {
 		return err

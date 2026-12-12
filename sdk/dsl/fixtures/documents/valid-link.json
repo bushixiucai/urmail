@@ -1,0 +1,37 @@
+{
+  "description": "link：外链（已标记）、站内路由与表达式外链",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "stack",
+      "children": [
+        {
+          "type": "link",
+          "label": "官网",
+          "url": "https://example.com/x?a=1",
+          "external": true
+        },
+        {
+          "type": "link",
+          "label": "邮件",
+          "url": "mailto:a@example.com",
+          "external": true
+        },
+        {
+          "type": "link",
+          "label": "站内",
+          "url": "/apps/crm"
+        },
+        {
+          "type": "link",
+          "label": "动态",
+          "url": {
+            "$expr": "concat('https://example.com/', ctx.uid)"
+          },
+          "external": true
+        }
+      ]
+    }
+  },
+  "expect": []
+}

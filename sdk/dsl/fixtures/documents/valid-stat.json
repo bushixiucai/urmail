@@ -1,0 +1,40 @@
+{
+  "description": "stat：聚合数据源指标",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "by_stage": {
+        "kind": "collection",
+        "collection": "deals",
+        "aggregate": {
+          "group_by": [
+            "stage"
+          ],
+          "aggregates": [
+            {
+              "fn": "count",
+              "as": "n"
+            },
+            {
+              "fn": "sum",
+              "field": "amount",
+              "as": "total"
+            }
+          ]
+        }
+      }
+    },
+    "root": {
+      "type": "stat",
+      "label": "商机总额",
+      "value": {
+        "$expr": "format_number(data.by_stage.items[0].total, 0)"
+      },
+      "delta": {
+        "$expr": "data.by_stage.items[0].n"
+      },
+      "tone": "success"
+    }
+  },
+  "expect": []
+}

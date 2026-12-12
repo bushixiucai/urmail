@@ -12,7 +12,40 @@ function sanitizeUrl(raw: string): string | null {
   return null;
 }
 
-function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
+/**
+ * Strict mode is for untrusted app content (declarative-app views): images are
+ * never loaded (the alt text is shown instead), only in-app paths, http(s) and
+ * mailto links are kept, and every link click goes through `onLink`.
+ */
+export interface MarkdownStrictOptions {
+  strict?: boolean;
+  onLink?: (href: string) => void;
+}
+
+function sanitizeStrictUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  // eslint-disable-next-line no-control-regex
+  if (!trimmed || /[\u0000-\u001f\s\\]/.test(trimmed)) return null;
+  if (trimmed.startsWith("/")) {
+    return trimmed.startsWith("//") ? null : trimmed;
+  }
+  try {
+    const url = new URL(trimmed);
+    return url.protocol === "https:" ||
+      url.protocol === "http:" ||
+      url.protocol === "mailto:"
+      ? trimmed
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function renderInline(
+  text: string,
+  keyPrefix: string,
+  opts: MarkdownStrictOptions = {},
+): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   // Matches: ![alt](url), [label](url), `code`, **bold**, *italic*
   const tokenRe =
@@ -33,7 +66,7 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
 
     const key = `${keyPrefix}-${idx++}`;
     if (match[2] !== undefined && match[3] !== undefined) {
-      const safeSrc = sanitizeUrl(match[3]);
+      const safeSrc = opts.strict ? null : sanitizeUrl(match[3]);
       if (safeSrc) {
         nodes.push(
           <img
@@ -44,17 +77,28 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
           />,
         );
       } else {
-        nodes.push(match[0]);
+        nodes.push(opts.strict ? match[2] : match[0]);
       }
     } else if (match[4] !== undefined && match[5] !== undefined) {
-      const safeHref = sanitizeUrl(match[5]);
+      const safeHref = opts.strict
+        ? sanitizeStrictUrl(match[5])
+        : sanitizeUrl(match[5]);
       if (safeHref) {
+        const onLink = opts.onLink;
         nodes.push(
           <a
             key={key}
             href={safeHref}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={
+              onLink
+                ? (e) => {
+                    e.preventDefault();
+                    onLink(safeHref);
+                  }
+                : undefined
+            }
             className="text-[var(--um-ink)] underline decoration-[var(--um-border-strong)] underline-offset-4 transition-colors hover:decoration-[var(--um-ink)]"
           >
             {match[4]}
@@ -114,7 +158,7 @@ function isTableSeparator(line: string): boolean {
   );
 }
 
-export interface MarkdownPreviewProps {
+export interface MarkdownPreviewProps extends MarkdownStrictOptions {
   content: string;
   emptyText?: string;
 }
@@ -122,7 +166,12 @@ export interface MarkdownPreviewProps {
 export const MarkdownPreview = React.memo(function MarkdownPreview({
   content,
   emptyText,
+  strict,
+  onLink,
 }: MarkdownPreviewProps) {
+  const inlineOpts = { strict, onLink };
+  const inline = (text: string, keyPrefix: string) =>
+    renderInline(text, keyPrefix, inlineOpts);
   if (!content.trim()) {
     return (
       <p className="text-[13px] italic text-[var(--um-ink-muted)]">
@@ -189,7 +238,7 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
               key={key}
               className="mb-3 mt-8 text-[22px] font-semibold leading-[1.3] tracking-[-0.02em] text-[var(--um-ink)] first:mt-0"
             >
-              {renderInline(text, key)}
+              {inline(text, key)}
             </h1>,
           );
         } else if (level === 2) {
@@ -198,7 +247,7 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
               key={key}
               className="mb-2.5 mt-7 text-[18px] font-semibold leading-[1.35] tracking-[-0.015em] text-[var(--um-ink)] first:mt-0"
             >
-              {renderInline(text, key)}
+              {inline(text, key)}
             </h2>,
           );
         } else {
@@ -207,7 +256,7 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
               key={key}
               className="mb-2 mt-6 text-[15px] font-semibold leading-[1.5] tracking-[-0.01em] text-[var(--um-ink)] first:mt-0"
             >
-              {renderInline(text, key)}
+              {inline(text, key)}
             </h3>,
           );
         }
@@ -229,7 +278,7 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
           key={key}
           className="my-4 border-l-2 border-[var(--um-border-strong)] pl-4 text-[15px] leading-[1.78] text-[var(--um-ink-secondary)]"
         >
-          {renderInline(quoteLines.join(" "), key)}
+          {inline(quoteLines.join(" "), key)}
         </blockquote>,
       );
       continue;
@@ -259,7 +308,7 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
                     key={`${key}-h-${ci}`}
                     className="px-3 py-2 text-left font-semibold text-[var(--um-ink)]"
                   >
-                    {renderInline(cell, `${key}-h-${ci}`)}
+                    {inline(cell, `${key}-h-${ci}`)}
                   </th>
                 ))}
               </tr>
@@ -275,7 +324,7 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
                       key={`${key}-r-${ri}-${ci}`}
                       className="px-3 py-2 align-top text-[var(--um-ink)]"
                     >
-                      {renderInline(cell, `${key}-r-${ri}-${ci}`)}
+                      {inline(cell, `${key}-r-${ri}-${ci}`)}
                     </td>
                   ))}
                 </tr>
@@ -301,7 +350,7 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
           className="my-3 list-disc space-y-1.5 pl-6 text-[15px] leading-[1.78] text-[var(--um-ink)] marker:text-[var(--um-ink-muted)]"
         >
           {items.map((item, idx) => (
-            <li key={`${key}-${idx}`}>{renderInline(item, `${key}-${idx}`)}</li>
+            <li key={`${key}-${idx}`}>{inline(item, `${key}-${idx}`)}</li>
           ))}
         </ul>,
       );
@@ -322,7 +371,7 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
           className="my-3 list-decimal space-y-1.5 pl-6 text-[15px] leading-[1.78] text-[var(--um-ink)] marker:text-[var(--um-ink-muted)]"
         >
           {items.map((item, idx) => (
-            <li key={`${key}-${idx}`}>{renderInline(item, `${key}-${idx}`)}</li>
+            <li key={`${key}-${idx}`}>{inline(item, `${key}-${idx}`)}</li>
           ))}
         </ol>,
       );
@@ -345,7 +394,7 @@ export const MarkdownPreview = React.memo(function MarkdownPreview({
         key={key}
         className="my-3 text-[15px] leading-[1.78] text-[var(--um-ink)]"
       >
-        {renderInline(paraLines.join(" "), key)}
+        {inline(paraLines.join(" "), key)}
       </p>,
     );
   }

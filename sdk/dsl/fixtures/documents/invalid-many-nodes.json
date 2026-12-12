@@ -1,0 +1,12 @@
+{
+  "description": "节点数 600（上限 500）",
+  "gen": {
+    "kind": "many_nodes",
+    "count": 600
+  },
+  "expect": [
+    {
+      "code": "DSL_TOO_MANY_NODES"
+    }
+  ]
+}

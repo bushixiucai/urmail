@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Link2 } from "lucide-react";
+import { Link2, Trash2 } from "lucide-react";
+import { Link, useInRouterContext } from "react-router-dom";
 import { useWorkspaceTheme } from "../workspace-theme-context";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -16,6 +17,8 @@ import {
   type DAVSourceKind,
 } from "../dav-sources";
 import { vellumInput } from "../components/vellum";
+import { SyncIssuesPanel } from "../sync/sync-issues-panel";
+import { SyncLinkPanel } from "../sync/sync-link-panel";
 
 const inputCls = vellumInput + " h-9 w-full text-sm";
 const alertDanger =
@@ -29,6 +32,29 @@ type ProviderSource = {
 };
 function providerKey(source: ProviderSource) {
   return `provider:${source.kind}/${source.plugin_id}/${source.id}`;
+}
+
+/** 回收站入口（路由环境外退化为普通链接）。 */
+function TrashLink() {
+  const { t } = useTranslation();
+  const inRouter = useInRouterContext();
+  const className =
+    "inline-flex items-center gap-1.5 text-xs font-medium text-[var(--um-ink-secondary)] underline-offset-4 hover:text-[var(--um-ink)] hover:underline";
+  const content = (
+    <>
+      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+      {t("workspace.sync.trash_link")}
+    </>
+  );
+  return inRouter ? (
+    <Link to="/workspace/trash" className={className}>
+      {content}
+    </Link>
+  ) : (
+    <a href="/workspace/trash" className={className}>
+      {content}
+    </a>
+  );
 }
 
 export function DAVSourcesSection() {
@@ -141,81 +167,89 @@ export function DAVSourcesSection() {
       {boundSources.length > 0 && (
         <div className="divide-y divide-[var(--um-border)] overflow-hidden rounded-xl border border-[var(--um-border)] bg-[var(--um-surface)] shadow-[var(--um-shadow-card)]">
           {boundSources.map((source) => (
-            <div
-              key={source.id}
-              className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"
-            >
-              <div>
-                <p className="text-[13px] font-semibold text-[var(--um-ink)]">
-                  {source.name}
-                </p>
-                <p className="mt-0.5 text-xs text-[var(--um-ink-muted)]">
-                  {source.kind === "calendar"
-                    ? t("workspace.dav.caldav")
-                    : t("workspace.dav.carddav")}
-                  {source.last_synced_at &&
-                    " · " +
-                      new Intl.DateTimeFormat(i18n.language, {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                      }).format(new Date(source.last_synced_at))}
-                </p>
+            <div key={source.id} className="space-y-3 px-5 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-[13px] font-semibold text-[var(--um-ink)]">
+                    {source.name}
+                  </p>
+                  <p className="mt-0.5 text-xs text-[var(--um-ink-muted)]">
+                    {source.kind === "calendar"
+                      ? t("workspace.dav.caldav")
+                      : t("workspace.dav.carddav")}
+                    {source.last_synced_at &&
+                      " · " +
+                        new Intl.DateTimeFormat(i18n.language, {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                        }).format(new Date(source.last_synced_at))}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {revoking === source.id ? (
+                    <>
+                      <span className="text-xs text-[var(--um-ink-secondary)]">
+                        {t("workspace.dav.revoke_description")}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="rounded-lg border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill)] hover:text-[var(--um-danger-text)]"
+                        disabled={manage.isPending}
+                        onClick={() =>
+                          manage.mutate({ id: source.id, action: "revoke" })
+                        }
+                      >
+                        {t("workspace.dav.revoke")}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setRevoking(null)}
+                      >
+                        {t("workspace.dav.cancel")}
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={
+                          manage.isPending ||
+                          (safeMode &&
+                            source.endpoint.startsWith("provider://"))
+                        }
+                        onClick={() =>
+                          manage.mutate({ id: source.id, action: "refresh" })
+                        }
+                      >
+                        {t("workspace.dav.refresh")}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={manage.isPending}
+                        onClick={() => setRevoking(source.id)}
+                      >
+                        {t("workspace.dav.revoke")}
+                      </Button>
+                    </>
+                  )}
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {revoking === source.id ? (
-                  <>
-                    <span className="text-xs text-[var(--um-ink-secondary)]">
-                      {t("workspace.dav.revoke_description")}
-                    </span>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="rounded-lg border border-[var(--um-danger-border)] bg-[var(--um-danger-fill-soft)] text-[var(--um-danger-text)] hover:bg-[var(--um-danger-fill)] hover:text-[var(--um-danger-text)]"
-                      disabled={manage.isPending}
-                      onClick={() =>
-                        manage.mutate({ id: source.id, action: "revoke" })
-                      }
-                    >
-                      {t("workspace.dav.revoke")}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setRevoking(null)}
-                    >
-                      {t("workspace.dav.cancel")}
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={
-                        manage.isPending ||
-                        (safeMode && source.endpoint.startsWith("provider://"))
-                      }
-                      onClick={() =>
-                        manage.mutate({ id: source.id, action: "refresh" })
-                      }
-                    >
-                      {t("workspace.dav.refresh")}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={manage.isPending}
-                      onClick={() => setRevoking(source.id)}
-                    >
-                      {t("workspace.dav.revoke")}
-                    </Button>
-                  </>
-                )}
-              </div>
+              <SyncLinkPanel source={source} safeMode={safeMode} />
             </div>
           ))}
         </div>
       )}
+      {boundSources.some(
+        (source) =>
+          source.sync &&
+          (source.sync.direction !== "pull" ||
+            Object.values(source.sync.counts ?? {}).some((n) => (n ?? 0) > 0)),
+      ) && <SyncIssuesPanel sources={boundSources} />}
+      <TrashLink />
       {manage.isError && (
         <p role="alert" className={alertDanger}>
           {t("workspace.dav.manage_error")}

@@ -1,0 +1,13 @@
+{
+  "description": "文档挂载位置 slot 与标题",
+  "doc": {
+    "dsl": 1,
+    "slot": "mail.reading.sidebar",
+    "title": "客户卡",
+    "root": {
+      "type": "text",
+      "value": "x"
+    }
+  },
+  "expect": []
+}

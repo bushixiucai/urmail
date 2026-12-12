@@ -188,4 +188,6 @@ type CatalogCompatibility struct { //nolint:revive // exported name required by 
 	TestedUpTo    string `json:"tested_up_to,omitempty"`
 	// UIContract is the minimum core UI contract version (compatibility.ui_contract).
 	UIContract int `json:"ui_contract,omitempty"`
+	// DSL is the core declarative view DSL version range (compatibility.dsl, optional).
+	DSL string `json:"dsl,omitempty"`
 }

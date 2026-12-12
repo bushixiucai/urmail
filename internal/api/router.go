@@ -36,8 +36,11 @@ import (
 	"github.com/bushixiucai/urmail/internal/rendercache"
 	"github.com/bushixiucai/urmail/internal/services/identity/org"
 	"github.com/bushixiucai/urmail/internal/services/integration/approval"
+	"github.com/bushixiucai/urmail/internal/services/integration/mcptools"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	"github.com/bushixiucai/urmail/internal/services/integration/remote"
 	"github.com/bushixiucai/urmail/internal/services/workspace/davsource"
+	syncengine "github.com/bushixiucai/urmail/internal/services/workspace/sync/engine"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/web"
 	"github.com/bushixiucai/urmail/internal/webmail"
@@ -63,6 +66,8 @@ type Options struct {
 	// Dedicated workload pools; nil preserves legacy embedders and tests.
 	MarketingAppPool      *db.Pool
 	MarketingPlatformPool *db.Pool
+	// SyncEngine 是 M5 可写来源同步引擎（urmaild 构造；为空时链路 API 返回 503、sync 块省略）。
+	SyncEngine *syncengine.Engine
 	// Messages is the message catalog.
 	Messages *i18n.Store
 	// Version is reported by /api/v1/healthz.
@@ -138,6 +143,10 @@ type Options struct {
 	// (hooks, filters, calls). Empty falls back to the environment
 	// (URMAIL_PLUGIN_HOOK_SECRET, then URMAIL_PLUGIN_INTERNAL_SECRET).
 	PluginHookSecret string
+	// PluginRemote 是远程 Provider 运行时（M3）；nil 时远程服务管理接口返回 503。
+	PluginRemote *remote.Service
+	// MCPConfirmations 是 MCP 破坏性工具调用的成员确认存储（M3）；nil 时确认接口返回 503。
+	MCPConfirmations *mcptools.ConfirmStore
 	// PluginHostControlSecret authenticates core -> plugin-host control calls
 	// (/_internal/call, /_internal/actions, /_internal/events, /_internal/lifecycle).
 	// Empty falls back to the environment (URMAIL_PLUGIN_HOST_CONTROL_SECRET,
@@ -456,6 +465,8 @@ func New(opts Options) *gin.Engine {
 	}
 	contactsHandler := handlers.MailboxContactsHandler{Pool: opts.PlatformPool, Service: appcollab.Service{Q: platformQueries}, GroupStore: platformQueries, Groups: platformQueries}
 	calendarHandler := handlers.MailboxCalendarHandler{Native: mailboxNative, Pool: opts.PlatformPool, Service: appcollab.Service{Q: platformQueries}, Submitter: mailboxNative.Submitter, Vault: webmailVault, MaySend: mailboxNative.MaySend}
+	calendarHandler.Sched = newSyncSchedService(opts, mailboxNative) // M5-T2b：调度确认与单一发送方（nil = 沿用既有行为）
+	bindSyncEngineGate(opts.SyncEngine, calendarHandler.Sched)       // M5-T2：引擎推送前后经调度闸裁决
 	deliveryHandler := &handlers.DeliveryHandler{Store: appQueries, Platform: platformQueries, Queue: opts.Queue, AgentSocket: opts.AgentSocket, Stream: opts.TelemetryStream}
 
 	engine.GET("/internal/metrics", middleware.MetricsAccess(opts.MetricsToken), gin.WrapH(promhttp.Handler()))
@@ -550,16 +561,22 @@ func New(opts Options) *gin.Engine {
 		}), mailboxNative.CreateSession)
 		mailboxAuthed := v1.Group("/mailbox")
 		mailboxAuthed.Use(middleware.RequireMailboxAuth(mailboxSessionLookup, webmailVault), middleware.RequireCSRF(), reconcileDAV)
+		syncHandler := &handlers.WorkspaceSyncHandler{Engine: opts.SyncEngine, Pool: opts.PlatformPool, Auth: mailboxNative.Auth}
 		workspacePlatformHandler := &handlers.WorkspacePlatformHandler{
 			PlatformPool: opts.PlatformPool,
 			Native:       mailboxNative,
 			Provider:     davSources.Provider,
+			Sync:         syncHandler,
 		}
 		workspaceMember := v1.Group("")
 		workspaceMember.Use(middleware.RequireMailboxAuth(mailboxSessionLookup, webmailVault), middleware.RequireCSRF(), reconcileDAV)
 		workspacePlatformHandler.RegisterMemberRoutes(workspaceMember)
 		workspacePlatformHandler.RegisterMailSourceRoutes(mailboxAuthed)
 		workspacePlatformHandler.RegisterDAVSourceRoutes(workspaceMember, davSources)
+		// M5-T4: 日历 / 联系人 30 天回收站（列出 / 恢复 / 永久删除 / 清空）。
+		handlers.RegisterTrashRoutes(workspaceMember, &handlers.WorkspaceTrashHandler{PlatformPool: opts.PlatformPool})
+		// M5-T2: 可写来源链路（PATCH sync / run / pause / resume / issues / undo）。
+		handlers.RegisterSyncRoutes(workspaceMember, nil, syncHandler)
 		workspaceAIHandler := &handlers.WorkspaceAIHandler{Platform: workspacePlatformHandler}
 		workspaceAIHandler.RegisterMemberRoutes(workspaceMember)
 		{
@@ -712,6 +729,9 @@ func New(opts Options) *gin.Engine {
 			mailboxAuthed.GET("/plugins", mailboxPluginsHandler.ListActive)
 			mailboxAuthed.GET("/plugins/active", mailboxPluginsHandler.ListActive)
 			mailboxAuthed.GET("/plugins/:plugin_id/i18n/:locale", mailboxPluginsHandler.GetPluginI18n)
+			// 邮件管线（M4）：应用规则扩展 / 规则 CRUD / 撰写模板。
+			(&handlers.MailboxPipelineHandler{PlatformPool: opts.PlatformPool, HostURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"), ControlSecret: pluginHostControlSecret(opts)}).RegisterMailboxRoutes(mailboxAuthed)
+			(&handlers.MCPToolConfirmHandler{Store: opts.MCPConfirmations, Audit: handlers.MCPToolAuditFunc(opts.PlatformPool)}).RegisterMailboxRoutes(mailboxAuthed) // MCP 破坏性工具确认（M3）
 			mailboxAuthed.GET("/theme/bootstrap", themeBootstrapHandler.GetMailboxBootstrap)
 			mailboxAppearancePrefsHandler := &handlers.MailboxAppearancePrefsHandler{
 				PlatformPool: opts.PlatformPool,
@@ -727,9 +747,14 @@ func New(opts Options) *gin.Engine {
 				InternalSecret:    pluginHostControlSecret(opts),
 			}
 			mailboxAuthed.Any("/plugins/:plugin_id/rpc/*path", mailboxPluginBridge.HandlePluginRPC)
+			// Host Bridge data.query / data.write: member-delegated access for iframe apps (M2-C).
+			(&handlers.WorkspaceBridgeHandler{PlatformPool: opts.PlatformPool}).RegisterRoutes(mailboxAuthed)
+			// 声明式应用（local.*）的成员数据面：views / query / actions（M2-B）。
+			(&handlers.DeclarativeRuntimeHandler{PlatformPool: opts.PlatformPool}).RegisterRoutes(mailboxAuthed)
 			mailboxAuthed.Any("/capabilities/:capability/*path", mailboxPluginBridge.HandleCapabilityRPC)
 			handlers.RegisterCalendarReminderRoutes(mailboxAuthed, calendarHandler)
 			handlers.RegisterCalendarIncomingRoutes(mailboxAuthed, calendarHandler)
+			handlers.RegisterCalendarSyncRoutes(mailboxAuthed, workspaceMember, calendarHandler) // M5-T2b：sync-preview / batch / resend / local-note
 			mailboxAuthed.GET("/calendars", calendarHandler.ListCalendars)
 			mailboxAuthed.POST("/calendars", calendarHandler.CreateCalendar)
 			mailboxAuthed.PUT("/calendars/:id", calendarHandler.UpdateCalendar)
@@ -858,11 +883,22 @@ func New(opts Options) *gin.Engine {
 			orgConsoleHandler.RegisterConsoleRoutes(orgConsoleGroup)
 			workspacePluginsConsoleHandler := &handlers.WorkspacePluginsHandler{PlatformPool: opts.PlatformPool}
 			workspacePluginsConsoleHandler.RegisterConsoleRoutes(orgConsoleGroup)
+			(&handlers.PluginServiceGrantsHandler{PlatformPool: opts.PlatformPool}).RegisterConsoleRoutes(orgConsoleGroup)                                                                                        // 应用服务主体授权（M1-B）
+			(&handlers.PluginRuntimeStatsHandler{PlatformPool: opts.PlatformPool}).RegisterConsoleRoutes(orgConsoleGroup)                                                                                         // 应用运行状态只读视图（M1-D）
+			(&handlers.PluginCollectionsAdminHandler{PlatformPool: opts.PlatformPool}).RegisterConsoleRoutes(orgConsoleGroup)                                                                                     // 集合清单 / 配额 / 显式清除（M1-E）
+			(&handlers.PluginPipelineHandler{PlatformPool: opts.PlatformPool, HostURL: os.Getenv("URMAIL_PLUGIN_HOST_URL"), ControlSecret: pluginHostControlSecret(opts)}).RegisterConsoleRoutes(orgConsoleGroup) // 邮件管线（M4）
+			(&handlers.PluginRemoteHandler{Remote: opts.PluginRemote, PlatformPool: opts.PlatformPool}).RegisterConsoleRoutes(orgConsoleGroup)                                                                    // 远程服务（M3）
 			orgConsoleGroup.GET("/workspace/notification-policy",
 				middleware.RequirePermission(rbac.PermPluginsRead), workspacePlatformHandler.ListNotificationPolicies)
 			orgConsoleGroup.PUT("/workspace/notification-policy",
 				middleware.RequirePermission(rbac.PermPluginsWrite), workspacePlatformHandler.SetNotificationPolicy)
 			workspaceAIHandler.RegisterAdminRoutes(orgConsoleGroup)
+			// M5-T2: 同步策略 / 链路列表 / 挂起 / 插件级暂停（超管写 + Step-Up）。
+			handlers.RegisterSyncRoutes(nil, orgConsoleGroup, syncHandler)
+			// M5-T4: 存量墓碑清理器状态 / 暂停 / 继续 / 中止（超管 + Step-Up）。
+			(&handlers.TrashBackfillAdminHandler{PlatformPool: opts.PlatformPool}).RegisterConsoleRoutes(orgConsoleGroup)
+			// M5-T2b: 解除链路调度锁（超管 + Step-Up；疑似双发须显式确认）。
+			(&handlers.SyncSchedAdminHandler{PlatformPool: opts.PlatformPool, Sched: calendarHandler.Sched}).RegisterConsoleRoutes(orgConsoleGroup)
 
 			// Platform-level routes removed; console endpoints live under protected /api/v1/*
 		}

@@ -96,7 +96,88 @@ export function loadContract(contractPath = DEFAULT_CONTRACT_PATH) {
     }
   }
   const reservedPrefixes = (raw.reservedPrefixes ?? []).map((p) => p.prefix);
-  return { version: raw.version, stable, internal, scopes, reservedPrefixes };
+  const uiSlots = loadUISlots(raw, contractPath);
+  return {
+    version: raw.version,
+    stable,
+    internal,
+    scopes,
+    reservedPrefixes,
+    uiSlots,
+  };
+}
+
+/** How the host renders a UI slot (see sdk/UI_CONTRACT.md). */
+export const UI_SLOT_SURFACES = ["button", "panel", "badge"];
+
+/**
+ * Validates the declarative UI extension points. `uiActions` is the name list;
+ * `uiSlots` (optional, additive) carries per-slot `since` (integer),
+ * `context` (field names the slot passes to the extension, string[]) and
+ * `surface` ("button" | "panel" | "badge": how the host renders the slot).
+ * All fields are optional per slot; unknown fields are tolerated (add-only).
+ * @returns {Map<string, {since?: number, context?: string[], surface?: string}>}
+ */
+function loadUISlots(raw, contractPath) {
+  const known = new Set(raw.uiActions ?? []);
+  const slots = new Map();
+  for (const slot of raw.uiSlots ?? []) {
+    if (typeof slot?.name !== "string") {
+      throw new Error(
+        `${contractPath}: every uiSlots item needs a string "name"`,
+      );
+    }
+    if (known.size > 0 && !known.has(slot.name)) {
+      throw new Error(
+        `${contractPath}: uiSlots "${slot.name}" is not listed in "uiActions"`,
+      );
+    }
+    if (slots.has(slot.name)) {
+      throw new Error(`${contractPath}: duplicate uiSlots "${slot.name}"`);
+    }
+    if (
+      slot.since !== undefined &&
+      !(Number.isInteger(slot.since) && slot.since >= 1)
+    ) {
+      throw new Error(
+        `${contractPath}: uiSlots "${slot.name}" "since" must be a positive integer`,
+      );
+    }
+    if (
+      slot.context !== undefined &&
+      !(
+        Array.isArray(slot.context) &&
+        slot.context.every((field) => typeof field === "string" && field !== "")
+      )
+    ) {
+      throw new Error(
+        `${contractPath}: uiSlots "${slot.name}" "context" must be an array of field names`,
+      );
+    }
+    if (
+      slot.context !== undefined &&
+      (slot.context.some((field) => !/^[a-z][a-z0-9_]*$/.test(field)) ||
+        new Set(slot.context).size !== slot.context.length)
+    ) {
+      throw new Error(
+        `${contractPath}: uiSlots "${slot.name}" "context" fields must be unique snake_case names`,
+      );
+    }
+    if (
+      slot.surface !== undefined &&
+      !UI_SLOT_SURFACES.includes(slot.surface)
+    ) {
+      throw new Error(
+        `${contractPath}: uiSlots "${slot.name}" "surface" must be one of ${UI_SLOT_SURFACES.join(", ")}`,
+      );
+    }
+    slots.set(slot.name, {
+      since: slot.since,
+      context: slot.context,
+      surface: slot.surface,
+    });
+  }
+  return slots;
 }
 
 /** Builds a predicate for `--allow` entries (`name` or `prefix*`). */

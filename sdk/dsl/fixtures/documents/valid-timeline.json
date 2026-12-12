@@ -1,0 +1,42 @@
+{
+  "description": "timeline：静态时间线",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "events": {
+        "kind": "static",
+        "items": [
+          {
+            "at": "2026-12-01",
+            "what": "电话",
+            "note": "已联系"
+          }
+        ]
+      }
+    },
+    "root": {
+      "type": "timeline",
+      "source": "events",
+      "item": {
+        "time": {
+          "$expr": "row.at"
+        },
+        "title": {
+          "$expr": "row.what"
+        },
+        "body": {
+          "$expr": "row.note"
+        },
+        "badge": {
+          "text": "跟进",
+          "tone": "warning"
+        }
+      },
+      "empty": {
+        "type": "text",
+        "value": "无"
+      }
+    }
+  },
+  "expect": []
+}

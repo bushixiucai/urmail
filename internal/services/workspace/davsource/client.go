@@ -8,15 +8,11 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/bushixiucai/urmail/internal/domain/collab"
-	"github.com/bushixiucai/urmail/internal/platform/ssrf"
 )
 
 // Supported DAV collection kinds and snapshot limits.
@@ -65,18 +61,6 @@ type Client struct {
 	HTTP *http.Client
 }
 
-var (
-	defaultHTTPOnce   sync.Once
-	defaultHTTPClient *http.Client
-)
-
-func defaultClient() *http.Client {
-	defaultHTTPOnce.Do(func() {
-		defaultHTTPClient = (&ssrf.Guard{}).NewHTTPClient(25 * time.Second)
-	})
-	return defaultHTTPClient
-}
-
 // NewClient constructs a DAV client backed by a shared SSRF-guarded HTTP client.
 func NewClient() Client {
 	return Client{HTTP: defaultClient()}
@@ -85,18 +69,7 @@ func NewClient() Client {
 // Fetch retrieves a complete collection snapshot, or returns an error without
 // yielding a partial list that a caller could mistake for upstream deletions.
 func collectionURL(source Collection) (*url.URL, error) {
-	base, err := url.Parse(strings.TrimSpace(source.URL))
-	if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil ||
-		base.RawQuery != "" || base.Fragment != "" || len(source.Username) > 512 || len(source.Password) > 4096 {
-		return nil, ErrInvalid
-	}
-	if !strings.HasSuffix(base.Path, "/") {
-		base.Path += "/"
-		if base.RawPath != "" {
-			base.RawPath += "/"
-		}
-	}
-	return base, nil
+	return ParseCollectionURL(source.URL, source.Username, source.Password)
 }
 
 // Fetch validates and reads a complete snapshot of the upstream collection.
@@ -127,9 +100,7 @@ func (c Client) Fetch(ctx context.Context, source Collection) ([]Item, error) {
 	if client == nil {
 		client = defaultClient()
 	}
-	bounded := *client
-	bounded.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := bounded.Do(req)
+	resp, err := NoRedirect(client).Do(req)
 	if err != nil {
 		return nil, ErrUnavailable
 	}
@@ -141,9 +112,9 @@ func (c Client) Fetch(ctx context.Context, source Collection) ([]Item, error) {
 	default:
 		return nil, fmt.Errorf("%w (HTTP %d)", ErrUnavailable, resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxReportBytes+1))
-	if err != nil || len(body) > maxReportBytes {
-		return nil, ErrIncomplete
+	body, err := ReadBounded(resp.Body, maxReportBytes)
+	if err != nil {
+		return nil, err
 	}
 	return parseReport(base, source.Kind, body)
 }
@@ -169,10 +140,9 @@ func parseReport(base *url.URL, kind string, body []byte) ([]Item, error) {
 	seen := make(map[string]bool, len(report.Responses))
 	items := make([]Item, 0, len(report.Responses))
 	for _, response := range report.Responses {
-		href, err := base.Parse(strings.TrimSpace(response.Href))
-		if err != nil || href.Scheme != base.Scheme || href.Host != base.Host ||
-			!strings.HasPrefix(href.Path, base.Path) || href.RawQuery != "" || href.Fragment != "" || href.User != nil {
-			return nil, ErrIncomplete
+		href, err := ResolveHref(base, response.Href)
+		if err != nil {
+			return nil, err
 		}
 		if href.Path == base.Path {
 			continue

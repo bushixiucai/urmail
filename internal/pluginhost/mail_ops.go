@@ -530,6 +530,10 @@ func (e *HostEnv) handleMailSMTPSend(ctx context.Context, raw []byte) plugingo.S
 	if _, guarded := aiProviderCallFrom(ctx); guarded {
 		return plugingo.SMTPSendResponse{Error: "mail operations unavailable during an AI task"}
 	}
+	// EX-32：同步钩子阶段（smtp.inbound 等）预算极短且不得产生外发副作用。
+	if IsSyncHookContext(ctx) {
+		return plugingo.SMTPSendResponse{Error: "mail_smtp_send is not allowed inside a synchronous hook (SYNC_HOOK_FORBIDDEN)"}
+	}
 	if !e.HasHostCapability("net:imap_smtp@1") {
 		return plugingo.SMTPSendResponse{Error: e.hostCapabilityDeniedError("net:imap_smtp@1")}
 	}

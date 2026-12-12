@@ -1,0 +1,113 @@
+{
+  "description": "form：全部 12 种字段类型，提交写入集合",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "form",
+      "id": "deal_form",
+      "fields": [
+        {
+          "name": "title",
+          "type": "text",
+          "label": "标题",
+          "required": true,
+          "placeholder": "标题"
+        },
+        {
+          "name": "note",
+          "type": "textarea",
+          "label": "备注"
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "label": "金额",
+          "min": 0,
+          "max": 1000000
+        },
+        {
+          "name": "stage",
+          "type": "select",
+          "label": "阶段",
+          "options": [
+            {
+              "value": "lead",
+              "label": "线索"
+            },
+            {
+              "value": "won",
+              "label": "赢单"
+            }
+          ]
+        },
+        {
+          "name": "tags",
+          "type": "multiselect",
+          "label": "标签",
+          "options": [
+            {
+              "value": "a",
+              "label": "A"
+            }
+          ]
+        },
+        {
+          "name": "due",
+          "type": "date",
+          "label": "到期"
+        },
+        {
+          "name": "at",
+          "type": "datetime",
+          "label": "时间"
+        },
+        {
+          "name": "done",
+          "type": "checkbox",
+          "label": "完成",
+          "default": false
+        },
+        {
+          "name": "owner",
+          "type": "member",
+          "label": "负责人"
+        },
+        {
+          "name": "contact",
+          "type": "contact",
+          "label": "联系人"
+        },
+        {
+          "name": "mail",
+          "type": "mail_ref",
+          "label": "关联邮件"
+        },
+        {
+          "name": "body",
+          "type": "markdown",
+          "label": "说明"
+        }
+      ],
+      "submit_label": "保存",
+      "on_submit": [
+        {
+          "type": "submit_form",
+          "form": "deal_form",
+          "target": {
+            "kind": "collection",
+            "collection": "deals",
+            "mode": "create"
+          },
+          "then": [
+            {
+              "type": "notify",
+              "message": "已保存",
+              "tone": "success"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expect": []
+}

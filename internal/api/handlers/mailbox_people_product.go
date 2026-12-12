@@ -117,6 +117,10 @@ func (h MailboxCalendarHandler) deleteOccurrence(c *gin.Context, p appcollab.Pri
 		return
 	}
 	if _, err := h.Service.UpdateEvent(c.Request.Context(), p, id, version, event); err != nil {
+		if appcollab.IsSyncGuardRejection(err) {
+			writeSchedError(c, err)
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, appcollab.ErrConflict) {
 			authError(c, 409, "EVENT_CONFLICT")
 		} else {

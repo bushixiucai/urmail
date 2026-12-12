@@ -37,6 +37,8 @@ var (
 	ErrPackageSignatureInvalid = errors.New("plugin: package signature verification failed")
 	ErrPackageUnsigned         = errors.New("plugin: package is unsigned")
 	ErrUntrustedPublisher      = errors.New("plugin: untrusted publisher")
+	// ErrRemoteOfficialOnly 表示清单声明了远程服务（remote.service@1），但未经官方密钥验签。
+	ErrRemoteOfficialOnly = errors.New("plugin: remote services are only available to officially signed applications")
 )
 
 // PackageArchive represents the unpacked contents of a .urplug tar.gz archive.

@@ -3,6 +3,7 @@ import {
   useWorkspaceUIActionList,
   invokeWorkspaceUIAction,
   WorkspaceActionPanel,
+  WorkspaceUIActions,
 } from "../ui-actions";
 import { toast } from "@/components/ui/toast";
 import { canOpenBuiltin, useBuiltinAccess } from "../builtin-access";
@@ -39,6 +40,7 @@ import {
   Plus,
   Search,
   Settings,
+  ShieldAlert,
 } from "lucide-react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
@@ -81,6 +83,8 @@ interface CommandItem {
   iconUrl?: string;
   keywords?: string;
   action?: WorkspaceUIAction;
+  /** Workspace search hit; feeds the `search.result.actions` slot context. */
+  result?: { type: string; id: string };
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -269,6 +273,17 @@ export function WorkspaceCommandPalette({
         keywords: "apps plugins integrations",
       },
       {
+        id: "mod-mcp-confirmations",
+        label: t("workspace.mcp_confirmations.title", {
+          defaultValue: "Pending MCP tool calls",
+        }),
+        to: "/workspace/mcp-confirmations",
+        group: "modules",
+        groupLabel: modulesGroupLabel,
+        icon: ShieldAlert,
+        keywords: "mcp confirmations approve destructive ai tool",
+      },
+      {
         id: "mod-notifications",
         label: t("workspace.notifications.title", {
           defaultValue: "Notifications",
@@ -406,6 +421,7 @@ export function WorkspaceCommandPalette({
           label: item.title,
           to: item.link,
           icon: Search,
+          result: { type: item.type, id: String(item.id) },
         });
       }
     }
@@ -430,6 +446,9 @@ export function WorkspaceCommandPalette({
       ?.querySelector<HTMLElement>('[data-active="true"]')
       ?.scrollIntoView?.({ block: "nearest" });
   }, [open, safeActiveIndex]);
+
+  const activeResult =
+    safeActiveIndex >= 0 ? filteredItems[safeActiveIndex]?.result : undefined;
 
   const groupedSections = useMemo(() => {
     const order: CommandGroupId[] = Array.from(
@@ -642,6 +661,31 @@ export function WorkspaceCommandPalette({
                 </div>
               )}
             </div>
+
+            {activeResult && (
+              <div
+                data-testid="workspace-command-result-actions"
+                className="flex flex-wrap items-center gap-1.5 border-t border-[var(--um-border)] px-3 py-2 empty:hidden"
+                onKeyDown={(event) => {
+                  // Keep Enter/arrows on a plugin button from driving the list.
+                  if (
+                    event.key === "Enter" ||
+                    event.key === "ArrowUp" ||
+                    event.key === "ArrowDown"
+                  )
+                    event.stopPropagation();
+                }}
+              >
+                <WorkspaceUIActions
+                  point="search.result.actions"
+                  context={{
+                    result_type: activeResult.type,
+                    result_id: activeResult.id,
+                  }}
+                  buttonClassName="h-7 rounded-lg px-2.5 text-xs"
+                />
+              </div>
+            )}
 
             <div
               aria-hidden="true"

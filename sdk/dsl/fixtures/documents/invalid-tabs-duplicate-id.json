@@ -1,0 +1,33 @@
+{
+  "description": "页签 id 重复",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "tabs",
+      "items": [
+        {
+          "id": "a",
+          "label": "A",
+          "content": {
+            "type": "text",
+            "value": "1"
+          }
+        },
+        {
+          "id": "a",
+          "label": "B",
+          "content": {
+            "type": "text",
+            "value": "2"
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_DUPLICATE_ID",
+      "path": "/root/items/1/id"
+    }
+  ]
+}

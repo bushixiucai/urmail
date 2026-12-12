@@ -1636,6 +1636,9 @@ var defaultSupportedScopes = []string{
 	"contacts:write",
 	"calendar:read",
 	"calendar:write",
+	"apps:read",
+	"apps:write",
+	"apps:destructive",
 	"offline_access",
 }
 

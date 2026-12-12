@@ -1,0 +1,7 @@
+BEGIN:VCARD
+VERSION:3.0
+PRODID:-//Radicale//Radicale 3.2.0//EN
+UID:rad-contact-1
+FN:Minimal Contact
+N:Contact;Minimal;;;
+END:VCARD

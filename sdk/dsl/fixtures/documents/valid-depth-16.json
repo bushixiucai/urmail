@@ -1,0 +1,8 @@
+{
+  "description": "深度恰为 16 层",
+  "gen": {
+    "kind": "deep_stack",
+    "depth": 16
+  },
+  "expect": []
+}

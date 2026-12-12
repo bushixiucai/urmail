@@ -1,0 +1,29 @@
+{
+  "description": "sum 缺少 field",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "d": {
+        "kind": "collection",
+        "collection": "deals",
+        "aggregate": {
+          "aggregates": [
+            {
+              "fn": "sum"
+            }
+          ]
+        }
+      }
+    },
+    "root": {
+      "type": "text",
+      "value": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_MISSING_PROP",
+      "path": "/data/d/aggregate/aggregates/0/field"
+    }
+  ]
+}

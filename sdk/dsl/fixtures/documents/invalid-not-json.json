@@ -1,0 +1,9 @@
+{
+  "description": "不是合法 JSON",
+  "raw": "{not json",
+  "expect": [
+    {
+      "code": "DSL_INVALID_JSON"
+    }
+  ]
+}

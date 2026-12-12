@@ -1,2 +1,6 @@
 internal/webmail/testdata/corpus/*.eml -text
 internal/webmail/testdata/corpus/*.golden.html -text
+# Protocol fixtures are byte-exact: iCalendar and vCard use CRLF line endings
+# (RFC 5545 / RFC 6350) and the folding, injection and patch tests depend on them.
+internal/testsupport/davfixture/testdata/*.ics -text
+internal/testsupport/davfixture/testdata/*.vcf -text

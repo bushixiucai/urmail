@@ -1,0 +1,22 @@
+{
+  "description": "$expr 对象不能带其它键",
+  "doc": {
+    "dsl": 1,
+    "state": {
+      "a": 1
+    },
+    "root": {
+      "type": "text",
+      "value": {
+        "$expr": "state.a",
+        "other": 1
+      }
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_INVALID_PROP",
+      "path": "/root/value"
+    }
+  ]
+}

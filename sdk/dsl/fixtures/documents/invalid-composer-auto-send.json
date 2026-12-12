@@ -1,0 +1,23 @@
+{
+  "description": "open_composer 不能自动发送",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "button",
+      "label": "x",
+      "on_click": [
+        {
+          "type": "open_composer",
+          "to": "a@example.com",
+          "send": true
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_FORBIDDEN_PROP",
+      "path": "/root/on_click/0/send"
+    }
+  ]
+}

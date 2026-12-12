@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
@@ -25,11 +26,37 @@ type ProviderClient struct {
 	HTTPClient    *http.Client
 }
 
+// RemoteDispatcher 把 Provider 调用代理给应用声明的远程 HTTPS 服务（M3，remote.service@1）。
+// handled=false 表示该契约不是远程实现，继续走 WASM 插件宿主。
+type RemoteDispatcher interface {
+	CallRemote(ctx context.Context, pluginID string, input plugingo.ProviderRequest) (resp plugingo.ProviderResponse, handled bool, err error)
+}
+
+type remoteDispatcherHolder struct{ d RemoteDispatcher }
+
+var remoteDispatcher atomic.Pointer[remoteDispatcherHolder]
+
+// SetRemoteDispatcher 安装进程级远程调度器（启动时调用一次）；传 nil 取消。
+// ProviderClient 在核心内被多处按值构造，进程级钩子让所有调用点（工作台、通知、DAV 源、AI、MCP）
+// 无需逐个改动就能透明地支持远程实现的契约。
+func SetRemoteDispatcher(d RemoteDispatcher) {
+	if d == nil {
+		remoteDispatcher.Store(nil)
+		return
+	}
+	remoteDispatcher.Store(&remoteDispatcherHolder{d: d})
+}
+
 // Call invokes a declared export with the contract's request deadline.
 func (c ProviderClient) Call(ctx context.Context, pluginID string, input plugingo.ProviderRequest) (plugingo.ProviderResponse, error) {
-	if !pluginIDPattern.MatchString(pluginID) || contracts.ProviderExport(input.Contract) == "" ||
+	if !IsValidAppID(pluginID) || contracts.ProviderExport(input.Contract) == "" ||
 		input.MailboxID <= 0 || input.ID == "" {
 		return plugingo.ProviderResponse{}, fmt.Errorf("invalid provider request")
+	}
+	if h := remoteDispatcher.Load(); h != nil {
+		if resp, handled, err := h.d.CallRemote(ctx, pluginID, input); handled {
+			return resp, err
+		}
 	}
 	base, err := url.Parse(strings.TrimSpace(c.BaseURL))
 	if err != nil || base.Hostname() == "" || base.User != nil ||

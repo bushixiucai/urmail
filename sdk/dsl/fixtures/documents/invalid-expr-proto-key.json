@@ -1,0 +1,21 @@
+{
+  "description": "表达式访问 __proto__",
+  "doc": {
+    "dsl": 1,
+    "state": {
+      "a": 1
+    },
+    "root": {
+      "type": "text",
+      "value": {
+        "$expr": "state.__proto__"
+      }
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_INVALID_EXPR",
+      "path": "/root/value/$expr"
+    }
+  ]
+}

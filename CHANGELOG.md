@@ -2,6 +2,166 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
+## [2.7.0] - 2026-12-12
+
+> 本版本一次性交付应用扩展性 M0–M5（开放注册表 → 工作台集合 → 声明式 DSL/CRM → 远程 Provider/MCP → 邮件管线 → 可写来源双向同步）。契约下限与发版号统一为 **2.7.0**（`NewFieldsMinCoreVersion` / `DeclarativeMinCoreVersion` / `RemoteMinCoreVersion` / `PipelineMinCoreVersion` / `SyncMinCoreVersion` 均为 `2.7.0`）。纯增量；既有应用与只读来源零改动。可写同步相关实例开关默认关。
+
+
+### 应用扩展性基座（M0，纯增量，既有应用零改动）
+- **开放契约注册表**：新增契约描述符（内建 13 个契约自动生成等价描述符）、清单可选字段 `providers.ext`、`events_published`、`compatibility.dsl`；事件 `plugin.<app_id>.<name>.v<N>` 与能力 `cap:<app_id>.<name>@N` 由发布应用在命名空间内自行声明，伪造他人命名空间与占用内建名被拒。含新字段的清单必须声明 `urmail_version` 下限 ≥ 2.7.0。
+- **注册表快照**：`CurrentCoreContracts` 仍为纯内建函数；服务端评估使用 `CurrentContracts(version, snapshot)`；离线 `urmailctl plugin` / `upgrade-check` 标注「下限评估」（JSON 新增 `evaluation_basis`）。
+- **`host_call`（Host ABI 3.1.0）**：通用宿主入口 `host_call(capability@N, op, payload)`，占位能力 `core:workspace@1` / `core:collections@1` / `core:jobs@1` / `core:broker@1`（处理器随后续版本实现，当前返回 `CAPABILITY_UNAVAILABLE`）；同步钩子内仅允许只读调用，`mail_smtp_send` 在同步钩子内一律拒绝；每应用并发在途上限；可选导出缺失返回 `EXPORT_MISSING`。`sdk/plugin-go` 新增 `HostCall`。
+- **清理**：移除无调用方的 `internal/platform/providers`；统一 `sdk/plugin-ui` 与 `ui-contract.json` 的槽位名，`ui-contract.json` 新增 `uiSlots`（`since` / `context`）；开发指南新增 10 类 / 13 契约对照。
+- **测试基线**：Catalog 未知字段容错、三个官方应用黄金文件回归、迁移升级演练。
+
+
+### 应用数据与扩展能力（M1，纯增量，既有应用零改动）
+- **工作台数据 API（`core:workspace@1`）**：应用经 `host_call` 与 REST 读写成员的任务 / 笔记 / 日程 / 联系人；成员委托调用只能操作自己邮箱的数据，写操作要求 `request_id` 幂等；应用级（无邮箱）服务主体只读，且必须由管理员显式授予范围（见下「服务主体授权」）。
+- **应用集合（`core:collections@1`）**：应用在清单里声明结构化集合（JSON Schema 子集 + 索引声明），核心以固定类型槽位列与固定部分索引存放，运行时不做 DDL；支持 `insert` / `get` / `update`（含 merge）/ `delete`（软删除）/ `query` / `count` / `aggregate` / `describe`，键集分页游标带查询指纹，唯一键、`request_id` 幂等账本（同键不同内容返回 `COLLECTION_REQUEST_ID_REUSED`）。可见性 `owner` / `app` / `scoped`（域名 / 部门 / 群组）由 PostgreSQL 行级安全 + 受限角色强制，应用被停用、邮箱被移出启用范围、成员离开部门后立即不可见。每集合记录数 / 字节配额由数据库触发器强制，超限返回 `COLLECTION_QUOTA_RECORDS` / `COLLECTION_QUOTA_BYTES`。
+- **后台任务（`core:jobs@1`）**：`enqueue` / `cancel` / `list` / `status`，支持 `at` / `delay` / `cron`（含时区）；PostgreSQL 为唯一队列，`FOR UPDATE SKIP LOCKED` 认领，指数退避，每应用 / 每邮箱总量与并发上限；执行前以原邮箱主体复核应用启用范围与委托 scope，撤权后已入队任务被拒绝而不执行；任务与事件、调用链共享深度上限 3。
+- **事件与能力代理（`core:broker@1`）**：应用声明并发布自定义事件 `plugin.<app_id>.<name>.v<N>`、声明 `cap:<app_id>.<name>@N` 能力；消费方按绑定调用，未绑定调用、超深度循环调用与撤权成员的投递均被拒绝；响应大小、头部白名单与熔断器保护提供方应用。
+- **服务主体授权**：管理员可为应用授予组织级（无邮箱）数据范围，需超级管理员 + Step-Up；`GET / PUT / DELETE /api/v1/plugins/{id}/service-grant`。
+- **集合管理 API（控制台）**：`GET /api/v1/plugins/{id}/collections`（集合、用量、配额、保留期、状态）；`PUT /api/v1/plugins/{id}/collections/{name}/quota`（配额覆盖，超级管理员 + Step-Up，0 表示恢复声明值）；`DELETE /api/v1/plugins/{id}/collections/{name}/data` 与 `DELETE /api/v1/plugins/{id}/data`（清除集合数据 / 整个应用的集合数据，超级管理员 + Step-Up + 必须以 `confirm=<应用 ID>` 二次确认，应用仍启用时拒绝，审计只记录计数不含内容）。
+- **保留期清除**：新增每日调度，对超过 `soft_delete_days` 的软删除记录执行 `PurgeExpired`；失败只记日志，不影响其它后台任务。
+- **迁移**：`0223`–`0226`（集合定义 / 记录 / 可见性行级安全 / 守卫触发器）、`0227`（应用服务主体授权）、`0228`（工作台 API 幂等）、`0229`（审计记录代行应用）、`0230`–`0232`（任务 / 能力绑定 / 代理活动）、`0233`（任务幂等键按邮箱隔离，见下）、`0238`（工作台 API 幂等键按邮箱隔离，见「收尾」）。
+
+### 安全（M1 渗透测试一轮，均已修复并有回归用例）
+- **[高] `host_api_call` 可经百分号编码绕过 `/api/plugin/v1/call` 限制**：`/api/plugin/v1/%63all` 字面上不等于 `/call`，却会被网关解码后路由到调用分发器，应用借此绕过 `host_call` 附加的签名调用上下文——同步钩子内的只读限制、调用深度累加与每应用并发在途上限（EX-31 / EX-32）。现对解码后的路径重复 `/call` 与 `_host` 的限制，并拒绝非法编码、NUL、反斜杠与解码后的路径穿越。
+- **[中] 任务幂等键跨邮箱泄露**：`plugin_jobs` 唯一索引为 `(plugin_id, idempotency_key)`，同一应用内邮箱 B 以邮箱 A 用过的键（网关把 `request_id` 用作键）入队时，会被静默折叠为 A 的任务，读到 A 任务的状态 / 错误信息，且 B 自己的任务丢失。迁移 0233 改为 `(plugin_id, 邮箱, key)`，应用级任务单独成组。
+- **[低] 集合接收含 NUL / 孤立代理项 / 非法 UTF-8 的输入时返回 503**：`\u0000` 与孤立 UTF-16 代理项无法存入 `jsonb`，原先以「存储不可用」暴露并可能触发告警；非法 UTF-8 还会被解码器静默替换，造成「校验所见」与「存储所得」不一致。现在在校验层拒绝（`COLLECTION_SCHEMA_VIOLATION`），请求 ID、集合名、过滤字符串中的 NUL / 控制字符同样返回 4xx，数据库「数据异常」类错误统一映射为 400。
+- 未发现问题的项（均有对抗性测试固化）：跨邮箱 / 跨应用 / 跨租户读写、撤权与停用后的残留访问、过滤 / 排序 / 聚合字段名注入、游标篡改、超大与深层嵌套载荷、配额并发绕过、`request_id` 重放与换内容、事件命名空间伪造、伪造 / 过期 / 挪用的调用上下文、邮箱主体伪造、日志与审计内容泄露。
+
+### 收尾（M1-G）
+- **控制台集合管理**：应用详情「集成」页的集合面板接入集合管理 API——每个集合显示记录数 / 字节数占用进度条（≥75% 警示、≥90% 危险）、生效配额与「已覆盖」标记、状态（正常 / 只读 / 已退役）；超级管理员可「覆盖配额」（记录数与 MiB 都必填，0 恢复声明值）与「清除数据」（单个集合或整个应用）。所有写操作走 Step-Up；清除必须手输应用 ID 二次确认并明确提示不可恢复；应用仍启用时后端返回 409 `COLLECTION_APP_ENABLED`、确认不一致返回 400 `COLLECTION_CONFIRM_MISMATCH`，前端沿用 `error.*` 文案。非超级管理员只读，不显示任何写操作入口。
+- **运行状态「事件投递」不再恒为 0**：自定义事件（`plugin.<app_id>.*`）每次投递尝试（成功、HTTP 失败、传输错误、授权复核拒绝、订阅被撤销）都会写一条 `event_deliver` 运行记录，发布方记为「向外」、订阅方记为「收到」，结果码形如 `ok` / `http_500` / `authorization_denied`；只含元数据与载荷字节数，绝不含载荷内容；内置事件不记录。
+- **工作台数据 API 幂等键按邮箱隔离（迁移 `0238`）**：`workspace.plugin_api_idempotency` 主键由 `(tenant_id, plugin_id, request_id)` 改为 `(tenant_id, plugin_id, principal_mailbox_id, request_id)`（应用级 / 服务主体以哨兵值 `0` 单独成组）。此前使用确定性 ID 的应用，邮箱 B 复用邮箱 A 的 `request_id` 会得到「请求 ID 被复用」而无法写入；现在各邮箱互相独立，同一邮箱内同键不同载荷仍返回 422，行级安全仍拒绝跨租户访问。下行迁移会对跨邮箱重复的键只保留最早一条（该表只是 24 小时的临时账本）。
+
+
+> 本段汇总里程碑 M2（声明式应用），纯增量，既有应用零改动。
+
+### 声明式应用与视图 DSL（M2，纯增量）
+- **视图 DSL v1**：平台中立的 JSON 视图描述（无 HTML / JS / 任意表达式），Go（`internal/domain/dsl`）与 TypeScript（`sdk/dsl`）两套校验器 + JSON Schema，共用 fixtures（有效 / 无效文档、表达式、对抗用例），两边错误码与路径逐条一致。受限表达式语言：无运算符、只有函数，源码 ≤ 2048 字节、深度 ≤ 8、节点 ≤ 128、结果 ≤ 4096 字节；`link` / `navigate` 的 URL 规则、`markdown` 必须净化、图片只接受附件 / 资源引用、`open_composer` 永不自动发送、`then` 链最深 4 层。
+- **插槽**：UI 契约新增 12 个扩展点（`mail.message.row.badge`、`mail.message.banner`、`mail.folder.actions`、`contacts.card`、`contacts.actions`、`calendar.event.detail`、`calendar.event.actions`、`tasks.item.detail`、`notes.note.sidebar`、`directory.person.card`、`search.result.actions`、`home.widgets`），其中 10 个（`mail.reading.sidebar`、`mail.message.toolbar`、`mail.message.banner`、`contacts.card`、`contacts.actions`、`directory.person.card`、`calendar.event.detail`、`tasks.item.detail`、`notes.note.sidebar`、`home.widgets`）可直接挂载声明式视图，上下文按白名单取标量；首页组件尺寸 `1x1` / `2x1`。
+- **Host Bridge 与 UI Kit**：`data.query` / `data.write`（成员会话委托，写入必须带用户激活、高风险写入必须经宿主确认框、限速与载荷上限）、`openMessage` / `openComposer` / `navigate`；`sdk/plugin-ui` 新增 UI Kit（`ur-button` / `ur-card` / `ur-list` / `ur-input` / `ur-badge` / `ur-empty` 等 Shadow DOM 自定义元素，随宿主主题 token 同步）。
+- **声明式应用（`runtime: "declarative"`，ID `local.<slug>`，发布者恒为 `local`，未签名）**：无任何可执行内容的 JSON 清单，独立于 `.urplug` 的安装轨道（预览 dry-run → 导入 → 摘要核对 + Step-Up 批准 → 启用），含权限推导与 `PermissionDiff`、暂存版本、回滚、停用、卸载（保留数据）、物理清除（仅 `PurgeApp`）；成员数据面 `views` / `query` / `actions`（严格请求体、`request_id` 幂等、删除需确认、按邮箱 + 应用限速）。`urmailctl` 的应用 ID 校验支持 `local.<slug>`（声明式应用只能经管理端轨道安装）。
+- **看板拖动**（`on_move`，只允许 `{id, to}`）、`delete` 动作无需表单、集合事件属于应用命名空间且载荷不含记录内容。
+- **提醒（到期提醒）**：清单声明 `reminders[]`，核心每 5 分钟扫描并以任务幂等排队，到点以成员身份重新校验后发站内通知。
+- **CRM 参考应用**：`sdk/examples/declarative-crm/`（客户 / 联系人 / 商机、看板、图表、邮件侧栏卡按发件人匹配、从邮件创建客户 / 商机、商机跟进提醒、中英文文案）与 README；开发指南新增「声明式应用与 CRM 参考」。
+
+### 安全（M2 渗透测试，均有回归用例）
+| 严重度 | 问题 | 修复 |
+| --- | --- | --- |
+| 高 | 批准存在 TOCTOU：校验摘要与激活之间待批准版本可被替换（以 `approveExpanded` 激活到未经核对的版本）；存储的包字节未与记录摘要复核 | 批准时重新对存储字节取摘要，并把被核对的版本钉进激活事务；不一致返回 `DIGEST_MISMATCH` |
+| 中 | 提醒扫描只取窗口内最早的 500 条：同一窗口内超过 500 条的记录（含恶意灌入）会让后面的提醒被永久饿死 | 新增 `ScanDuePage`，按游标翻页直到窗口排完（每提醒单次最多 20 页），幂等键不变 |
+| 低 | 通用 `DELETE /plugins/{id}?purge_data=true` 对 `local.*` 会带上 purge 选项 | `local.*` 卸载恒保留集合数据，物理清除只走 `PurgeApp` |
+| 低 | 通用 `auto-update` / `config` 入口对 `local.*` 可写（无意义的状态与配置行） | 返回 `409 DECLARATIVE_MANAGED` |
+| 低 | 宿主 `navigate` 只做前缀判断：`/workspace/../console`、`%2e%2e` 经浏览器归一化后可离开 `/workspace` | 先 URL 归一化再判定，拒绝反斜杠 / 控制字符 / 超长 |
+| 低 | 行徽标响应接受非规范 UID 键（`"01"`），出现别名条目 | 键必须是规范十进制 |
+| 信息 | 通用 Host Bridge 对声明式应用（按 `runtime`）无显式拒绝（`local.*` ID 已因格式被拒） | 授权复核增加显式拒绝（`DECLARATIVE_USE_RUNTIME`），作为纵深防御 |
+| 信息 | `dsl.schema.json` 的禁止属性只覆盖节点 / 动作层且大小写精确匹配（校验器是权威，覆盖嵌套对象与 ASCII 大小写变体） | 在 Schema 描述与一致性测试中明确该边界 |
+
+- 已验证无问题并固化为对抗性测试：应用 / 邮箱 / 租户边界（同名集合隔离、他人 owner 记录不可读不可改不可删、错配的租户 / 邮箱组合、撤权 / 收窄可见性立即生效）、过滤 / 搜索 / 排序 / 游标 / 页大小 / state / ctx 注入（`%` `_` `\` 引号按字面量、超长 / NUL / 嵌套被拒）、JSON 指针路径变体、表单输入与操作参数、`request_id` 幂等与删除确认、表达式沙箱逃逸与复杂度炸弹（158 个对抗表达式 Go / TS 结论一致）、162 个对抗文档、提醒收件人与标题清洗与滥用限速、徽标批量协议滥用（畸形请求、恶意 Provider 响应、预算绕过、缓存键隔离）、UI Kit 属性注入与 Shadow DOM（含源码级 HTML sink 禁用检查）。
+
+### 其它
+- 迁移：无新增迁移。
+- 校验：`i18ncheck`（中 / 英 4638 个 key 一致且均在使用）与 locale JSON 重复 key 检查通过。
+
+
+### 远程 Provider 与 MCP 插件工具（M3，纯增量，既有应用零改动）
+- **两个新契约（走开放契约注册表，声明在 `providers.ext`；清单必须要求 `urmail_version >=2.7.0`，否则安装被拒，旧核心目录会过滤）**：`remote.service@1`（把契约调用交给应用自己的 HTTPS 服务，仅官方签名发布者可用）、`mcp.tool@1`（向 MCP 暴露工具，实现为 WASM 导出 `on_mcp_tool` 或远程服务）；新增 scope `remote.service:use`、`mcp.tool:expose`。协议版本不受支持的远程服务安装后为 `unsupported`。
+- **出站签名 `urmail-remote-v1`**：每应用 Ed25519 密钥对，私钥经主密钥封装存库；请求头携带 key id / 应用 / 时间戳 / nonce / body SHA-256 / 签名，重放窗口 ≤60 秒；密钥可轮换（新旧并存）与撤销。`sdk/plugin-go/remotesig` 提供 `Sign` / `Verifier`（含 nonce 缓存）与测试向量 `testdata/remote_signature_vectors.json`。
+- **SSRF 防护（`internal/platform/remotehttp`）**：仅 HTTPS；严格端点解析（拒绝 userinfo、数字 / 八进制 / 十六进制 IP、IPv4 映射 IPv6 等写法）；解析后逐地址校验、拨号到字面 IP 并在拨号时二次校验（防 DNS 重绑定）；禁止重定向 / 代理 / 压缩；响应与请求大小上限、超时、并发上限、熔断。内网 / 回环目标须超级管理员 + Step-Up 添加白名单（主机或 CIDR + 端口），永远禁止的地址不可放行。
+- **回调凭据**：调用令牌（≤120 秒、绑定成员与请求）与由管理员创建的回调凭据 `rc_…` / `rs_…`（`POST /api/plugin/v1/remote/token` 换 ≤15 分钟令牌，按 IP 与凭据限速）。令牌只能访问 `POST /api/plugin/v1/call`，权限只会比应用已批准 scope 更窄；撤销、停用服务或改端点立即使已发令牌失效。
+- **MCP 插件工具**：工具名 `app_id.tool`，按风险分级授权——`read`→`apps:read`、`write`→`apps:write`、`destructive`→字面量 `apps:destructive`（`*` / `apps:*` 不包含）；破坏性工具需成员在 webmail 会话批准的单次、绑定参数摘要的确认（10 分钟，每邮箱最多 10 条待确认）；入参按 JSON Schema 校验，按工具限速与输出上限；描述消毒并限长，结果包裹为 `untrusted_content`；全部调用写审计。
+- **控制台「远程服务」面板**（应用详情 → 集成）：端点、白名单、公钥与轮换、回调凭据、连通性测试、24 小时调用统计、熔断状态；放宽类操作带「超级管理员 · 二次验证」标记并强制 Step-Up，收紧类操作只需 `plugins:write`。
+- **接口**：`/api/v1/plugins/{id}/remote[…]`（控制台）、`/api/v1/mailbox/workspace/mcp-confirmations[…]`（成员）、`/api/plugin/v1/remote/token`（插件宿主）；均不属于 `/api/open/v1`，OpenAPI 无变更。
+- **迁移**：`0240`–`0245`（远程服务 / 密钥 / 白名单 / 凭据 / 调用统计 / MCP 工具确认，含行级安全）。
+- **i18n**：新增 `page.plugins.remote.*` 与若干 `error.*` 键（zh-CN / en 一致）。
+- **成员端「待确认调用」页**（M3 收尾）：工作台「应用 → 待确认调用」（`/workspace/mcp-confirmations`，命令面板可直达，应用页带待确认数量徽标）列出等待批准的破坏性 MCP 调用——应用、工具、截断且转义的参数、请求来源（凭据类型）、10 分钟倒计时；批准前有带风险说明的二次确认，拒绝即时生效；已过期 / 已处理（404 / 409）自动刷新，10 秒轮询，另有手动刷新与空态。确认接口改为返回结构化错误体（`error.code` + 目录键）。
+- **OAuth 授权页**：scope `apps:destructive` 标为高风险——默认不勾选、醒目警告 + 必须额外勾选「已了解风险」才能批准；`apps:read` / `apps:write` / `apps:destructive` 增加说明文案。
+- **回调凭据必须显式 scope**：创建时 scope 为空会被拒绝（空集合等价于「应用当前及以后被批准的全部 scope」）；既有空 scope 凭据不受影响，列表标注为旧凭据。密钥管理器在没有主密钥时拒绝生成 / 使用私钥（不再有明文落库路径）。
+- **迁移**：`0246`（待确认记录增加请求来源 `auth_type`）。
+
+### 安全（M3 渗透测试一轮，均有回归用例）
+- 修复：应用错误文本曾被原样作为 `app_error_code` 回传给 MCP 客户端（可被用于提示注入 / 泄露）——现在只转发符合错误码格式的值。
+- 修复：`remotesig.Verifier` 曾接受小写方法与重复的签名头（头部走私歧义）——现在一律拒绝。
+- 已验证无问题并固化为对抗性测试：SSRF（十进制 / 八进制 / 十六进制 / IPv6 映射 / 区域标识 / userinfo / 端口 / 大小写、解析到内网的主机名、DNS 重绑定、混合记录、重定向、超大 / 乱码响应）、白名单不放宽其它目标、签名重放 / 篡改 / 换钥、回调凭据越权 / 过期 / 猜测 ID / 撤销后使用、令牌类型混淆、MCP 工具名伪造与越权（通配符不含 destructive、跨应用 / 未启用 / 未授权）、确认单次性与并发竞争、提示注入（描述与结果）。
+
+
+### 邮件管线（M4，纯增量，既有应用零改动）
+- **六个新契约（均走开放契约注册表，声明在 `providers.ext`；使用它们的清单必须要求 `urmail_version >=2.7.0`）**：`message.after_store@1`、`mail.rule.condition@1`、`mail.rule.action@1`、`mail.compose.template@1`（声明式）、`attachment.scan@1`、`archive.export@1`；新增 scope `mail:read`（成员委托）、`mail.snippet:read`、`mail.rules:extend`、`compose:template`、`attachment:scan`、`attachment:scan_content`、`archive:export`。
+- **`message.after_store`**：邮件入库提交后异步通知应用（仅 INBOX，不阻塞投递）；载荷只有元数据，摘要需声明 + 成员委托 `mail.snippet:read`；任务幂等（租户 + 邮箱 + 应用 + 消息），重试复用同一 `request_id`，指数退避（15 秒起、封顶 30 分钟），用尽进入死信，管理员可重放；每次调用前复核授权，撤权后任务取消而不是死信。
+- **规则扩展**：应用条件 / 动作以 `plugin.<app_id>.<name>` 出现在成员规则编辑器，参数表单来自应用的 JSON Schema 并在保存与执行时校验；条件是受限同步调用，失败 / 超时 = 不匹配，一封邮件最多 16 次应用条件调用；动作异步，应用返回的效果只能是 `mark_read` / `star` / `label` / `move` 白名单，只作用于触发规则的那一封邮件，任何非法效果使整个响应作废。
+- **写信模板**：静态模板（单遍 `{{变量}}` 替换、HTML 全转义、主题单行、不能覆盖内建变量）与动态模板（应用输出一律当纯文本）；写信窗口新增模板选择器。
+- **附件扫描**：milter 内联同步（`hooks[]` 新阶段 `attachment.scan@1`）与入库后异步两种模式；判决 `clean` / `suspicious` / `infected` / `error`，`infected` / `suspicious` 复用现有垃圾邮件隔离流程并记录发现；管理员按应用选择失败时放行或隔离；按 SHA-256 缓存 `clean` 判决（按租户隔离）；默认只发元数据，附件字节需要「清单声明 + scope 批准 + 管理员内容授权」三者同时满足。
+- **归档导出**：具备内容权限的管理员（控制台权限 `archive:content` + Step-Up，且不受「仅限部分域名」限制）发起，核心后台分批调用应用，产物保留 24 小时；受限下载（POST，经审计与 CSRF），跨租户 / 取消 / 过期一律 404；撤权后作业中止（作业已入队或发生在两批之间同样生效）；每租户最多 3 个进行中的导出。
+- **控制台**：应用详情新增「邮件管线」面板（阶段启停、超时、失败策略、内容授权、预算、24 小时统计、最近发现、死信重放）；规则编辑器接入应用条件 / 动作；写信窗口模板选择器；归档导出管理接口。
+- **接口**：`/api/v1/plugins/{id}/pipeline[…]`、`/api/v1/archive-exports[…]`、`/api/v1/mailbox/pipeline/{rules,rule-extensions,compose-templates}`（控制台 / 成员接口，不在 `/api/open/v1` 内）。
+- **迁移**：`0250`（管线设置 / 任务队列 / 规则 / 扫描缓存与发现，含行级安全）、`0251`（归档导出）。
+- **SDK**：`sdk/plugin-go` 新增管线契约常量与请求 / 响应类型（`pipeline.go`）。
+
+### 安全（M4 渗透测试，均有回归用例）
+- 已验证无问题并固化为对抗性测试：应用读取其它邮箱的邮件（委托缺失 / 撤销）、规则动作越权（非白名单效果、跨邮箱 / 跨租户、控制字符注入）、钩子拖慢 / 阻塞投递与规则放大 DoS（异步 + 预算 + 条件调用上限）、附件内容泄露（三重授权，缺一不发送也不下载）、模板注入与 XSS（单遍替换、转义、不可覆盖内建变量、主题头注入）、重复投递幂等、导出跨租户下载 / 取消、撤权后残留访问。
+- 修复：管线设置存储在 `stages` 为 nil 时写入 NULL 违反非空约束（现统一规范为空数组）。
+
+
+> **M5 / 可写来源与双向同步**（日历与通讯录同版；`SyncMinCoreVersion = 2.7.0`）。升级后全部现存来源保持 `direction='pull'`（只读镜像）；实例开关 `URMAIL_SYNC_WRITABLE_ENABLED` 与通讯录写回 `URMAIL_SYNC_CONTACTS_WRITABLE` **均默认关**，不开启则无任何外部写回。
+
+### 可写来源与双向同步（M5，纯增量；升级后全部现存来源保持只读）
+- **可写来源**：外部日历 / 通讯录来源（直连 CalDAV / CardDAV 与应用提供的来源）可由成员显式开启「允许回写」，把本地新增 / 修改 / 删除同步回来源。四层授权全部满足才可写：实例开关（L0）→ 租户策略（L1，直连 DAV 另需主机白名单）→ 应用写 scope 经管理员批准（L2，仅应用来源）→ 成员逐来源同意（L3，管理员不能代开）；数据库触发器是最终执法点。**升级后所有现存来源保持 `direction='pull'`（只读镜像），行为与旧版逐用例一致。**
+- **双向同步引擎**：PG 租约 + `generation` 栅栏的多实例调度、脏集合出站队列（按链路 + 条目合并）、基线三方比较、属性级补丁写回（保留未建模属性）、冲突策略（LWW 钳制远端时钟、败方版本保留 30 天）、删除撤销窗口（默认 10 分钟）、批量删除熔断（出站 / 入站 / 24 小时上限）、指数退避与每主机令牌桶、回环抑制与乒乓检测、备份恢复后的对账隔离；链路状态与条目状态机、审计事件与 Prometheus 指标（无内容、低基数）。
+- **回收站**：日历事件与联系人的软删除统一进入 30 天回收站（Web / CalDAV / CardDAV / EAS / 插件 API / 引擎应用远端删除一视同仁），支持恢复（含在可写来源上重建、作为副本恢复）、永久删除与清空；清理任务提升每邮箱 sync floor，使过旧的设备游标失效并触发客户端全量重同步。**存量墓碑由 `TrashBackfill` 分批处理**：升级前 30 天内删除的进入回收站可见，更早的按邮箱摊到升级后第 2–7 天清理，且有 24 小时「上膛」缓冲，期间可 `urmailctl trash backfill pause|abort`。
+- **通讯录（T7）**：CardDAV 适配器（`davadapter/carddav*.go`，复用 CalDAV 同一安全层：拒绝全部 3xx、凭据钉死 host:port、条件请求、写后读回基线、412 恢复）；vCard 属性级补丁器（`syncpatch/vcard*.go`，3.0/4.0 往返、分组不导入、注入防护）；组合 `syncpatch.New` 按 Kind 分派；批量闸（`batchgate`，CSV / 合并 / 批量删除；合并删除 → `USER_REVIEW`；放行 / 保留上游：`POST /workspace/sync/outbox/{id}/release|keep-upstream`）；`URMAIL_SYNC_CONTACTS_WRITABLE` 默认关。
+- **日历参会人编辑 + 二次确认（单一发送方）**：含参会人的事件可编辑；每次会通知他人的操作都必须先经服务端 `sync-preview` 生成名单 / 发送方 / 变更摘要，再凭单次确认令牌落地（令牌绑定会话 / 事件 / 版本 / 载荷与名单摘要，由数据库守卫触发器强制，Web 之外的 CalDAV / EAS / 插件路径无令牌一律被拒）。通知只有一个发送方：上游调度 → 来源服务器发；否则 urMail 经既有 iMIP 管线发；两者都不可行 → 明示「不会通知任何人」。含外发限额（单邮箱 / 单租户每日收件人、冷收件人、突发、熔断）、撤销窗口（默认 120 秒）、参会人本地备注与「重新发送」。既有 iMIP 入口在可写链路事件上收敛为 `SYNC_SCHEDULING_MANAGED`。
+- **新契约（走开放契约注册表，声明在 `providers.ext`；使用它们的清单必须要求 `urmail_version >=2.7.0`，旧核心目录自动过滤）**：`source.calendar.sync@1`、`source.contacts.sync@1`（WASM 导出 `on_source_sync`）；新增高风险 scope `source.calendar:write`、`source.contacts:write`。既有 `source.*@1` 契约与三个官方应用清单零变化。
+- **开关与默认值**：`URMAIL_SYNC_WRITABLE_ENABLED`（实例总开关，**默认关**）；`URMAIL_SYNC_CONTACTS_WRITABLE`（通讯录写回，**默认关**）；`URMAIL_TRASH_BACKFILL_ROWS_PER_SEC`（存量墓碑打标速率上限，默认 `4000`）；租户策略 `sync_policy`（`writable_enabled` 默认关、`direct_dav_writable` 默认 `off`、`scheduling_edit_enabled` 默认开但仅在可写开启后有意义，阈值与外发限额均带数据库硬上限）。
+- **控制台与成员界面**：设置 → 外部来源增加「允许回写」同意流程与同步状态；「同步问题」页（失败 / 冲突版本 / 待确认删除）；回收站页；日程通知确认对话框与撤销条；控制台「同步策略」、应用详情「可写来源与同步」页签、运维「回收站存量清理」面板。
+- **运维命令**：`urmailctl sync status|pause|resume|disable-writable`（`pause|resume` 支持 `--all|--plugin <id>|--mailbox <addr>|--scheduling`）；`urmailctl trash backfill status|pause|resume|abort`；`urmailctl status` 展示两个开关。运维手册与事故手册新增对应章节（部署手册「2.7.0 可写来源与同步」、事故手册「可写来源与同步故障」）。
+- **接口**（控制台 / 成员接口，均不属于 `/api/open/v1`）：`/api/v1/workspace/dav-sources/{id}/sync[…]`、`/api/v1/workspace/sync/{issues,outbox,notifications}[…]`、`/api/v1/workspace/trash[…]`、`/api/v1/mailbox/calendars/events/{sync-preview,batch-sync-preview}` 与 `X-Urmail-Sync-Confirm` 请求头、`/api/v1/console/workspace-sync/{policy,links,trash-backfill}[…]`；`GET /workspace/dav-sources` 响应只增 `sync` 块，不改既有字段。
+- **迁移**：`0260`–`0270`（链路与映射列、出站队列与捕获触发器、触发器 v2、冲突版本与运行记录、回收站列与 sync floor、租户策略、通讯录专用、多辐射预留、调度确认 / 外发账本 / 本地备注 / 守卫触发器；`0269` 放行参会人单实例 RSVP 的 `partstat` 覆盖与 `notify_plan`；`0270` 补上物理 DELETE 的调度守卫）。**`0262` 的 down 逐字节还原 0216 的只读触发器**；存在可写链路或非空出站队列时，迁移 down 会被拒绝（回滚前须先 `urmailctl sync disable-writable`）。0260–0270 号段至此用完。
+- **前后端对齐（M5 收尾）**：同意文本 `m5-v1` 由服务端权威校验（摘要钉死，不符 403 `SYNC_NOT_CONSENTED`）；事件追加 `sync{class, lock_reason, link_id, writable}`；同步问题追加败方快照 / `loser` / 外发通知失败项（`ledger_id`、`notify_mode`）；批量删除确认 >200 项须重新输入口令；事件与联系人删除响应带 `outbox_id` / `undo_until`（撤销条）；重复事件「此次及之后」单次提交（`scope=thisandfuture`）；确认对话框 / 撤销条改为 App 级全局宿主（含邮件内邀请应答）；`sync-preview` 限流返回 429 + `Retry-After`。
+- **管理员诊断**：`GET /api/v1/console/workspace-sync/diagnostics`（熔断器 / 保护中的链路 / 死信，只读脱敏）与 `POST /api/v1/console/workspace-sync/dead-letters/{id}/replay`（超管 + Step-Up + 审计；调度类死信拒绝），应用详情「集成」页的同步面板新增「熔断与死信」区；链路表按 `sched_lock` 显示「解除调度锁」。
+- **保留期与隐私**：新增每小时的调度保留任务（`notify_plan` 里暂存的明文收件人 / 已加密凭据兜底擦除，令牌 30 天、外发账本 90 天、冲突区到期清理）；撤销删除时在同一事务内取消尚未发出的外发通知。`daily_digest`（每日外发摘要）推迟到后续版本。
+- **SDK**：`sdk/plugin-go` 新增 `source_sync.go`（提供方侧请求 / 响应类型与 `on_source_sync` 辅助）；开发指南新增「可写来源与双向同步（2.7.0）」章节（操作、错误码、幂等要求、一致性夹具）。
+- **应用提供方适配器与一致性校验（T3b）**：核心侧 Provider 适配器 `provider://<应用ID>/<来源ID>`（WASM 插件宿主与 M3 远程服务共用 `plugin.ProviderClient`，传输对适配器透明）；每次调用前后复核授权（运营批准 / 启用范围 / 声明未改指 / 读写 scope 已批准 / 成员委托 / 安全模式），撤权下一次调用即被拒；响应按硬限制整批拒收（≤200 项、单条 ≤256 KiB、响应 ≤8 MiB、键 ≤2048 字节、cursor ≤2 KiB）；`AUTH_EXPIRED` → `SYNC_AUTH_FAILED`（需处理，不吊销）；通知单一发送方在适配器层强制（无确认令牌不触达提供方；投递结果由核心哈希后丢弃明文）。新增 `urmailctl provider conformance`（`--builtin` / `--package` / `--host-url`）、SDK 参考实现 `plugingo.MemorySourceSync` 与示例应用 `sdk/examples/source-sync-example`。
+- **升级与回滚要点**：升级前 `pg_dump`；升级后先看 `urmailctl trash backfill status`；`URMAIL_SYNC_WRITABLE_ENABLED` 保持关，先灰度一台，先开日历后开通讯录（≥2 周）。回滚首选关实例开关；回退二进制前执行 `urmailctl sync disable-writable`。详见部署手册。
+
+### 安全（M5 渗透测试，T6）
+- 已验证无高危并固化为对抗性测试（详见 `docs/security/m5-sync-pentest-report.md`）：越权回写、跨邮箱 / 缺 GUC、恶意空快照、放大 DoS、解除链接永不上游删除、凭据 / 3xx 脱敏、回环乒乓、时钟操纵、ICS/vCard 注入、撤权 TOCTOU、管理员不能代开写、通知不外泄、备份恢复隔离、回收站越权、确认疲劳、双发保护、外发放大、令牌重放、ORGANIZER 伪造、存量清理 abort；混沌（断连 / 乱序 / 重复）与模糊冒烟通过。
+- 修复：CalDAV 不可解析条目改为交引擎隔离（成员「同步问题」可见 `UNPARSEABLE`），删除「仅 ETag、无正文」临时缓解。
+
+### 发布前审查修复（2.7.0，均有回归用例）
+- **远程 Provider 外发授权**：核心在向远程服务发送成员数据前统一校验应用当前是否持有已批准的 `remote.service:use`（此前出站路径不校验该 scope，撤销后仍可调用），并接通清单新增的可选字段 `locality`（`local` / `cloud`）与 `data_classes[]`：`cloud` 必须有成员为该应用授予的云端同意；`local` 或省略时若实际目的地是公网地址同样要求同意。契约改道（含 `ai.task@1`）不再能绕过 AI 的 locality + Consent。拒绝码 `REMOTE_UNAUTHORIZED` / `REMOTE_CONSENT_REQUIRED`，拒绝写外发审计（只含服务 ID 与数据类别）。既有清单无需改动即可继续运行。
+- **邮件正文导出权限**：归档导出的列出、发起、取消、下载统一改为控制台权限 **`archive:content`**（新增；`super_admin` 默认持有，`ops_admin` 预设不含），不再随 `system:manage` 下放；仍需 Step-Up 且不受域名范围限制。后台执行作业时逐批复核发起管理员是否仍持有该权限。
+- **导出运行中撤权**：作业认领后、打开每个邮箱前、读取每一批邮件前和每次调用应用前都重新核对应用的阶段启用、批准 scope、`content_granted`、当前清单声明（目标 / 格式 / 附件）与邮箱启用范围；作业已入队或发生在两批之间的撤权都会让作业以 `not_authorized` 中止，不再读出或交出附件。
+- **默认部署开关**：`compose.yaml` 接入 `URMAIL_SYNC_WRITABLE_ENABLED`（默认 `false`）、`URMAIL_SYNC_CONTACTS_WRITABLE`（默认 `false`）与 `URMAIL_TRASH_BACKFILL_ROWS_PER_SEC`（默认 `4000`），`.env.example` 同步说明；不设置即为关闭，不会有任何外部写回。
+- **首次同步基线**：可写链路在完整基线持久化之前一律不推送。首次拉取失败、超时或列表不完整时链路保持 `initial_sync`（不再被置为 `degraded` 而开始推送），同一轮与后续重试都受此约束，直到一次完整列表落库并推进 `last_full_scan_at`；手动把长期不可达的链路拉回时，没有基线的链路也回到 `initial_sync` 而不是 `degraded`。
+- **通讯录批量闸**：批量删除按**所有**受影响地址簿逐个判定（此前只探测第一个联系人的地址簿，跨地址簿混选可绕过确认）；超过 500 项直接拒绝。待审状态与本地变更在同一事务内提交，覆盖批量删除、CSV 导入与合并删除，引擎不会在两者之间把删除推送到上游。成员端补齐交互：批量删除遇 `SYNC_CONFIRM_REQUIRED` 弹出带来源名称的确认框，「同步问题 → 待确认」里的批量项提供「同步到外部来源」与「保留外部来源条目」，批量删除 / 导入 / 合并产生待审项时给出提示。
+- **无库 Go CI**：`TestSingleSenderProperty` 在未设置 `URMAIL_TEST_DATABASE_URL` 时正确跳过（此前父测试因步数不足失败）；真库下仍执行单一发送方属性测试并保留不少于 1,000 步的要求。
+- **历史版本兼容性**：按 `2.0.0`–`2.6.x` 目标做升级预检或包恢复时，按这些版本实际的 Host ABI / Core SDK `3.0.0` 评估（此前误用当前的 `3.1.0`），要求 `host_abi >=3.1.0` 的应用现在会被正确判为不兼容。
+- **SemVer 下限**：清单下限校验从有限抽样改为按解析后的比较器区间精确判定，覆盖低版本窄区间与 OR 范围（例如 `>=2.6.1 <2.6.3 || >=2.7.0` 无法再通过 `2.7.0` 下限）。
+- **集合与安装一致性**：原地升级、回滚与暂存版本激活改为「只读校验 → 落库 → 提交对账」。同版本摘要冲突、激活竞争或其他安装失败时，旧应用的集合定义与可写状态保持不变；同一应用的安装 / 启用 / 回滚在进程内串行（每个数据根只有一个 `urmaild` 写入者）。
+- **邮件管线幂等**：投递实例以（邮箱、文件夹、UIDVALIDITY、UID）标识，同一次投递重试去重；不同投递即使共用同一个 RFC `Message-ID` 也各自执行回调、规则与扫描。交给应用的 `message_id` 仍是原始 `Message-ID`。
+- **预留方向**：按 SY-05，`PATCH /workspace/dav-sources/{id}/sync` 与开启回写在 2.7.0 拒绝 `push`（`INVALID_PARAMS`），只接受 `pull` 与 `both`；既有配置不受影响。
+- **错误文案**：补齐 `SYNC_UNAVAILABLE` 与 `INVALID_STATE` 的中英文文案。
+
+升级须知：
+- **`archive:content`**：无需迁移。超级管理员不受影响；依赖归档导出的 `ops_admin` 或自定义管理员需由超级管理员在「管理员与权限」里勾选「归档内容导出」。该权限不随 `system:manage` 自动获得，属于有意的收紧。
+- **默认开关**：升级后外部日历与通讯录写回保持关闭；开启顺序与环境要求见部署手册 §8。
+- **兼容范围**：Manifest v5、Theme Manifest v3、Host ABI 3.1.0、Core SDK 3.1.0、UI Contract 2；只做增量，要求 Host ABI `^3.0.0` 的既有应用不受影响（三款官方应用已对照黄金夹具回归），只有要求 `>=3.1.0` 的应用需要不早于 2.7.0 的核心。升级前可在每台主机用 `urmailctl upgrade-check --target 2.7.0` 对已安装版本做下限评估。
+- **回退**：与上文「升级与回滚要点」一致——先 `urmailctl sync disable-writable` 再回退镜像；默认开关关闭时没有可写链路，迁移 down 不会被拒绝。
+
+### 已知推迟（不阻塞本仓库编码门禁）
+- **真实上游 / 设备手工**：Radicale、Nextcloud 夜间契约；iCloud / Google / Outlook 桥冒烟；iOS / Android(DAVx5) / EAS 手工矩阵——标推迟，见 `docs/acceptance/m5-sync-acceptance.md`。
+- **O-1~O-5**：上游静默调度等残余存疑点保持保守默认；真实服务器档案未建。
+- **`daily_digest`**（每日外发摘要）：通知类别 / 时区日界未定，本版未实现。
+- **多辐射拓扑**：迁移 `0267` 仅预留，GA 仍为 1:1（`push` 方向同样按预留处理，见下「发布前审查修复」）。
+- **CI 长 fuzz**：建议接入 `Pentest|Chaos` 与 `-fuzztime=300s`（本版文档已注明；CI 配置未强制改动）。
+
+### 其它
+- 校验：`i18ncheck` 新增 `error.SYNC_*` / `error.TRASH_*` 与 `workspace.sync.*` / `workspace.trash.*` / `console.sync.*` / `workspace.notification.sync.*` 键（zh-CN / en 一致）。
+- 验收矩阵：`docs/acceptance/m5-sync-acceptance.md`（对照设计 §21.5）。
+
 ## [2.6.0] - 2026-12-11
 
 ### 账号体系：以邮箱为主

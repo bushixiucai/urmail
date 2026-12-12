@@ -1,0 +1,10 @@
+BEGIN:VCARD
+VERSION:3.0
+UID:edge-many-adr
+FN:Wide Contact
+N:Contact;Wide;;;
+ADR;TYPE=HOME:;;1 A St;A-town;;11111;AA
+ADR;TYPE=WORK:;;2 B St;B-town;;22222;BB
+ADR;TYPE=OTHER:;;3 C St;C-town;;33333;CC
+NOTE:Very long note line that must be folded by serializers and re-assembled by parsers without losing data. Very long note line that must be folded by serializers and re-assembled by parsers without losing data. Very long note line that must be folded by serializers and re-assembled by parsers without losing data. Very long note line that must be folded by serializers and re-assembled by parsers without losing data. Very long note line that must be folded by serializers and re-assembled by parsers without losing data. Very long note line that must be folded by serializers and re-assembled by parsers without losing data. 
+END:VCARD

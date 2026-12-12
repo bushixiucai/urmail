@@ -35,6 +35,7 @@ import {
 import { useDebouncedDraft } from "../hooks/use-debounced-draft";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ComposeTemplatePicker } from "./compose-template-picker";
 import {
   cancelScheduledSend,
   hasMailboxSession,
@@ -1192,6 +1193,22 @@ export function WebmailComposeDock({
                       </div>
                     )}
                   </div>
+
+                  <ComposeTemplatePicker
+                    active={isOpen}
+                    onInsert={(rendered) => {
+                      if (rendered.subject && !draft.subject.trim()) {
+                        updateDraft({ subject: rendered.subject });
+                      }
+                      if (editorApiRef.current) {
+                        editorApiRef.current.insertContent(rendered.body_html);
+                      } else {
+                        updateDraft({
+                          text: `${draft.text || ""}${draft.text ? "\n" : ""}${rendered.body_text}`,
+                        });
+                      }
+                    }}
+                  />
 
                   {snippets.length > 0 && (
                     <div className="relative" ref={snippetsMenuRef}>

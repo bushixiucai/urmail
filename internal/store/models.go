@@ -344,6 +344,9 @@ type CompliancePluginAuditLogs struct {
 	AuthMethod  string `json:"auth_method"`
 	Detail      string `json:"detail"`
 	CreatedAt   int64  `json:"created_at"`
+	ActingApp   string `json:"acting_app"`
+	OnBehalfOf  string `json:"on_behalf_of"`
+	ActorKind   string `json:"actor_kind"`
 }
 
 type ComplianceReadAuditLog struct {
@@ -805,6 +808,96 @@ type IntegrationAppAccessPolicies struct {
 	DeniedGroupIds      []int64     `json:"denied_group_ids"`
 }
 
+type IntegrationAppRemoteAllowlist struct {
+	ID        int64       `json:"id"`
+	TenantID  int64       `json:"tenant_id"`
+	PluginID  string      `json:"plugin_id"`
+	Kind      string      `json:"kind"`
+	Value     string      `json:"value"`
+	Ports     []int32     `json:"ports"`
+	Note      string      `json:"note"`
+	CreatedBy pgtype.Int8 `json:"created_by"`
+	CreatedAt int64       `json:"created_at"`
+}
+
+type IntegrationAppRemoteCredentials struct {
+	ID         int64       `json:"id"`
+	TenantID   int64       `json:"tenant_id"`
+	PluginID   string      `json:"plugin_id"`
+	ServiceID  string      `json:"service_id"`
+	CredID     string      `json:"cred_id"`
+	SecretHash string      `json:"secret_hash"`
+	Label      string      `json:"label"`
+	Scopes     []string    `json:"scopes"`
+	ExpiresAt  int64       `json:"expires_at"`
+	RevokedAt  int64       `json:"revoked_at"`
+	CreatedBy  pgtype.Int8 `json:"created_by"`
+	CreatedAt  int64       `json:"created_at"`
+	LastUsedAt int64       `json:"last_used_at"`
+}
+
+type IntegrationAppRemoteKeys struct {
+	ID            int64       `json:"id"`
+	TenantID      int64       `json:"tenant_id"`
+	PluginID      string      `json:"plugin_id"`
+	KeyID         string      `json:"key_id"`
+	PublicKey     []byte      `json:"public_key"`
+	PrivateSealed string      `json:"private_sealed"`
+	State         string      `json:"state"`
+	RetireAt      int64       `json:"retire_at"`
+	RevokedAt     int64       `json:"revoked_at"`
+	CreatedBy     pgtype.Int8 `json:"created_by"`
+	CreatedAt     int64       `json:"created_at"`
+}
+
+type IntegrationAppRemoteServices struct {
+	ID              int64       `json:"id"`
+	TenantID        int64       `json:"tenant_id"`
+	PluginID        string      `json:"plugin_id"`
+	ServiceID       string      `json:"service_id"`
+	Endpoint        string      `json:"endpoint"`
+	Enabled         bool        `json:"enabled"`
+	CredentialEpoch int32       `json:"credential_epoch"`
+	LastTestAt      int64       `json:"last_test_at"`
+	LastTestOk      pgtype.Bool `json:"last_test_ok"`
+	LastTestStatus  string      `json:"last_test_status"`
+	LastTestMs      pgtype.Int4 `json:"last_test_ms"`
+	UpdatedBy       pgtype.Int8 `json:"updated_by"`
+	CreatedAt       int64       `json:"created_at"`
+	UpdatedAt       int64       `json:"updated_at"`
+}
+
+type IntegrationAppRemoteStats struct {
+	TenantID       int64  `json:"tenant_id"`
+	PluginID       string `json:"plugin_id"`
+	ServiceID      string `json:"service_id"`
+	Bucket         int64  `json:"bucket"`
+	Calls          int32  `json:"calls"`
+	Ok             int32  `json:"ok"`
+	Errors         int32  `json:"errors"`
+	Blocked        int32  `json:"blocked"`
+	Timeouts       int32  `json:"timeouts"`
+	BreakerRejects int32  `json:"breaker_rejects"`
+	TotalMs        int64  `json:"total_ms"`
+	MaxMs          int32  `json:"max_ms"`
+	LastError      string `json:"last_error"`
+}
+
+type IntegrationAppServiceGrants struct {
+	ID               int64    `json:"id"`
+	TenantID         int64    `json:"tenant_id"`
+	PluginID         string   `json:"plugin_id"`
+	RangeKind        string   `json:"range_kind"`
+	DomainIds        []int64  `json:"domain_ids"`
+	DepartmentIds    []int64  `json:"department_ids"`
+	GroupIds         []int64  `json:"group_ids"`
+	AllowedScopes    []string `json:"allowed_scopes"`
+	ApprovedByUserID int64    `json:"approved_by_user_id"`
+	ApprovedAt       int64    `json:"approved_at"`
+	RevokedAt        int64    `json:"revoked_at"`
+	UpdatedAt        int64    `json:"updated_at"`
+}
+
 type IntegrationAppearanceAssets struct {
 	Sha256    string      `json:"sha256"`
 	Mime      string      `json:"mime"`
@@ -840,6 +933,36 @@ type IntegrationAppearanceSettings struct {
 	UpdatedAt          int64       `json:"updated_at"`
 }
 
+type IntegrationArchiveExports struct {
+	ID                 int64       `json:"id"`
+	TenantID           int64       `json:"tenant_id"`
+	PluginID           string      `json:"plugin_id"`
+	Target             string      `json:"target"`
+	Format             string      `json:"format"`
+	RequestedBy        string      `json:"requested_by"`
+	MailboxIds         []int64     `json:"mailbox_ids"`
+	Folder             string      `json:"folder"`
+	DateFrom           int64       `json:"date_from"`
+	DateTo             int64       `json:"date_to"`
+	IncludeAttachments bool        `json:"include_attachments"`
+	MaxMessages        int32       `json:"max_messages"`
+	Status             string      `json:"status"`
+	MessageCount       int32       `json:"message_count"`
+	TotalBytes         int64       `json:"total_bytes"`
+	ArtifactName       pgtype.Text `json:"artifact_name"`
+	ArtifactType       pgtype.Text `json:"artifact_type"`
+	ArtifactSize       pgtype.Int8 `json:"artifact_size"`
+	Artifact           []byte      `json:"artifact"`
+	Reference          pgtype.Text `json:"reference"`
+	ExpiresAt          int64       `json:"expires_at"`
+	LeaseUntil         int64       `json:"lease_until"`
+	Attempt            int32       `json:"attempt"`
+	ErrorCode          pgtype.Text `json:"error_code"`
+	CreatedAt          int64       `json:"created_at"`
+	UpdatedAt          int64       `json:"updated_at"`
+	FinishedAt         int64       `json:"finished_at"`
+}
+
 type IntegrationCatalogIndexRatchet struct {
 	IndexUrl      string `json:"index_url"`
 	MaxSequence   int64  `json:"max_sequence"`
@@ -858,6 +981,92 @@ type IntegrationCatalogSources struct {
 	LastSyncedAt int64  `json:"last_synced_at"`
 	LastError    string `json:"last_error"`
 	CreatedAt    int64  `json:"created_at"`
+}
+
+type IntegrationCollectionDefs struct {
+	TenantID        int64    `json:"tenant_id"`
+	AppID           string   `json:"app_id"`
+	Name            string   `json:"name"`
+	SchemaVersion   int32    `json:"schema_version"`
+	Declaration     []byte   `json:"declaration"`
+	SlotMap         []byte   `json:"slot_map"`
+	PendingFields   []string `json:"pending_fields"`
+	VisibilityModes []string `json:"visibility_modes"`
+	SoftDeleteDays  int32    `json:"soft_delete_days"`
+	ReadOnly        bool     `json:"read_only"`
+	ReadOnlyReason  string   `json:"read_only_reason"`
+	Retired         bool     `json:"retired"`
+	AppVersion      string   `json:"app_version"`
+	CreatedAt       int64    `json:"created_at"`
+	UpdatedAt       int64    `json:"updated_at"`
+}
+
+type IntegrationCollectionRecords struct {
+	TenantID       int64          `json:"tenant_id"`
+	AppID          string         `json:"app_id"`
+	Collection     string         `json:"collection"`
+	ID             pgtype.UUID    `json:"id"`
+	OwnerMailboxID int64          `json:"owner_mailbox_id"`
+	Visibility     string         `json:"visibility"`
+	ScopeKind      pgtype.Text    `json:"scope_kind"`
+	ScopeRef       pgtype.Int8    `json:"scope_ref"`
+	Data           []byte         `json:"data"`
+	Version        int32          `json:"version"`
+	SchemaVersion  int32          `json:"schema_version"`
+	SizeBytes      int32          `json:"size_bytes"`
+	ST1            pgtype.Text    `json:"s_t1"`
+	ST2            pgtype.Text    `json:"s_t2"`
+	ST3            pgtype.Text    `json:"s_t3"`
+	ST4            pgtype.Text    `json:"s_t4"`
+	SN1            pgtype.Numeric `json:"s_n1"`
+	SN2            pgtype.Numeric `json:"s_n2"`
+	SN3            pgtype.Numeric `json:"s_n3"`
+	SN4            pgtype.Numeric `json:"s_n4"`
+	STs1           int64          `json:"s_ts1"`
+	STs2           int64          `json:"s_ts2"`
+	STs3           int64          `json:"s_ts3"`
+	STs4           int64          `json:"s_ts4"`
+	SB1            pgtype.Bool    `json:"s_b1"`
+	SB2            pgtype.Bool    `json:"s_b2"`
+	CreatedAt      int64          `json:"created_at"`
+	UpdatedAt      int64          `json:"updated_at"`
+	DeletedAt      int64          `json:"deleted_at"`
+}
+
+type IntegrationCollectionRequests struct {
+	TenantID      int64       `json:"tenant_id"`
+	AppID         string      `json:"app_id"`
+	MailboxID     int64       `json:"mailbox_id"`
+	RequestID     string      `json:"request_id"`
+	Op            string      `json:"op"`
+	PayloadHash   []byte      `json:"payload_hash"`
+	Collection    string      `json:"collection"`
+	RecordID      pgtype.UUID `json:"record_id"`
+	ResultVersion pgtype.Int4 `json:"result_version"`
+	CreatedAt     int64       `json:"created_at"`
+}
+
+type IntegrationCollectionUniqueKeys struct {
+	TenantID   int64       `json:"tenant_id"`
+	AppID      string      `json:"app_id"`
+	Collection string      `json:"collection"`
+	IndexName  string      `json:"index_name"`
+	KeyHash    []byte      `json:"key_hash"`
+	RecordID   pgtype.UUID `json:"record_id"`
+}
+
+type IntegrationCollectionUsage struct {
+	TenantID           int64  `json:"tenant_id"`
+	AppID              string `json:"app_id"`
+	Collection         string `json:"collection"`
+	RecordCount        int64  `json:"record_count"`
+	ByteCount          int64  `json:"byte_count"`
+	MaxRecords         int64  `json:"max_records"`
+	MaxBytes           int64  `json:"max_bytes"`
+	DeclaredMaxRecords int64  `json:"declared_max_records"`
+	DeclaredMaxBytes   int64  `json:"declared_max_bytes"`
+	QuotaOverridden    bool   `json:"quota_overridden"`
+	UpdatedAt          int64  `json:"updated_at"`
 }
 
 type IntegrationHookStageSafeMode struct {
@@ -893,6 +1102,25 @@ type IntegrationMarketplaceIndexes struct {
 	UpdatedAt     int64  `json:"updated_at"`
 }
 
+type IntegrationMcpToolConfirmations struct {
+	ID         int64  `json:"id"`
+	TenantID   int64  `json:"tenant_id"`
+	ConfirmID  string `json:"confirm_id"`
+	MailboxID  int64  `json:"mailbox_id"`
+	PluginID   string `json:"plugin_id"`
+	ToolID     string `json:"tool_id"`
+	Risk       string `json:"risk"`
+	ArgsSha256 string `json:"args_sha256"`
+	Args       []byte `json:"args"`
+	Summary    string `json:"summary"`
+	Status     string `json:"status"`
+	ExpiresAt  int64  `json:"expires_at"`
+	CreatedAt  int64  `json:"created_at"`
+	DecidedAt  int64  `json:"decided_at"`
+	ExecutedAt int64  `json:"executed_at"`
+	AuthType   string `json:"auth_type"`
+}
+
 type IntegrationOutboxEvents struct {
 	ID            int64       `json:"id"`
 	TenantID      int64       `json:"tenant_id"`
@@ -906,6 +1134,64 @@ type IntegrationOutboxEvents struct {
 	LastError     pgtype.Text `json:"last_error"`
 	CreatedAt     int64       `json:"created_at"`
 	DispatchedAt  int64       `json:"dispatched_at"`
+}
+
+type IntegrationPipelineRules struct {
+	ID         int64  `json:"id"`
+	TenantID   int64  `json:"tenant_id"`
+	MailboxID  int64  `json:"mailbox_id"`
+	Name       string `json:"name"`
+	Enabled    bool   `json:"enabled"`
+	MatchMode  string `json:"match_mode"`
+	Conditions []byte `json:"conditions"`
+	Actions    []byte `json:"actions"`
+	Position   int32  `json:"position"`
+	CreatedAt  int64  `json:"created_at"`
+	UpdatedAt  int64  `json:"updated_at"`
+}
+
+type IntegrationPipelineScanCache struct {
+	TenantID  int64  `json:"tenant_id"`
+	PluginID  string `json:"plugin_id"`
+	Sha256    string `json:"sha256"`
+	Verdict   string `json:"verdict"`
+	Reason    string `json:"reason"`
+	ScannedAt int64  `json:"scanned_at"`
+	ExpiresAt int64  `json:"expires_at"`
+}
+
+type IntegrationPipelineScanFindings struct {
+	ID         int64  `json:"id"`
+	TenantID   int64  `json:"tenant_id"`
+	MailboxID  int64  `json:"mailbox_id"`
+	PluginID   string `json:"plugin_id"`
+	MessageKey string `json:"message_key"`
+	Filename   string `json:"filename"`
+	Sha256     string `json:"sha256"`
+	Verdict    string `json:"verdict"`
+	Reason     string `json:"reason"`
+	Action     string `json:"action"`
+	CreatedAt  int64  `json:"created_at"`
+}
+
+type IntegrationPipelineTasks struct {
+	ID             int64       `json:"id"`
+	TenantID       int64       `json:"tenant_id"`
+	MailboxID      int64       `json:"mailbox_id"`
+	PluginID       pgtype.Text `json:"plugin_id"`
+	Kind           string      `json:"kind"`
+	Ref            string      `json:"ref"`
+	IdempotencyKey string      `json:"idempotency_key"`
+	Payload        []byte      `json:"payload"`
+	Status         string      `json:"status"`
+	Attempt        int32       `json:"attempt"`
+	MaxAttempts    int32       `json:"max_attempts"`
+	NextRunAt      int64       `json:"next_run_at"`
+	LeaseUntil     int64       `json:"lease_until"`
+	LastErrorCode  pgtype.Text `json:"last_error_code"`
+	CreatedAt      int64       `json:"created_at"`
+	UpdatedAt      int64       `json:"updated_at"`
+	FinishedAt     int64       `json:"finished_at"`
 }
 
 type IntegrationPluginAccountLinks struct {
@@ -935,12 +1221,42 @@ type IntegrationPluginBindTokens struct {
 	CreatedAt       int64       `json:"created_at"`
 }
 
+type IntegrationPluginBrokerActivity struct {
+	ID             int64       `json:"id"`
+	TenantID       int64       `json:"tenant_id"`
+	OccurredAt     int64       `json:"occurred_at"`
+	Kind           string      `json:"kind"`
+	PluginID       string      `json:"plugin_id"`
+	TargetPluginID pgtype.Text `json:"target_plugin_id"`
+	Subject        string      `json:"subject"`
+	MailboxID      pgtype.Int8 `json:"mailbox_id"`
+	Depth          int32       `json:"depth"`
+	Outcome        string      `json:"outcome"`
+	DurationMs     int32       `json:"duration_ms"`
+	Bytes          int32       `json:"bytes"`
+}
+
 type IntegrationPluginCapabilities struct {
 	PluginID   string `json:"plugin_id"`
 	Capability string `json:"capability"`
 	IsDefault  bool   `json:"is_default"`
 	Priority   int32  `json:"priority"`
 	Enabled    bool   `json:"enabled"`
+}
+
+type IntegrationPluginCapabilityBindings struct {
+	ID               int64       `json:"id"`
+	TenantID         int64       `json:"tenant_id"`
+	CallerPluginID   string      `json:"caller_plugin_id"`
+	ProviderPluginID string      `json:"provider_plugin_id"`
+	Capability       string      `json:"capability"`
+	Status           string      `json:"status"`
+	ApprovedBy       pgtype.Int8 `json:"approved_by"`
+	ApprovedAt       int64       `json:"approved_at"`
+	RevokedBy        pgtype.Int8 `json:"revoked_by"`
+	RevokedAt        int64       `json:"revoked_at"`
+	CreatedAt        int64       `json:"created_at"`
+	UpdatedAt        int64       `json:"updated_at"`
 }
 
 type IntegrationPluginDomainScopes struct {
@@ -987,6 +1303,34 @@ type IntegrationPluginHooks struct {
 	Enabled          bool   `json:"enabled"`
 }
 
+type IntegrationPluginJobs struct {
+	ID             int64       `json:"id"`
+	TenantID       int64       `json:"tenant_id"`
+	PluginID       string      `json:"plugin_id"`
+	MailboxID      pgtype.Int8 `json:"mailbox_id"`
+	ExportName     string      `json:"export_name"`
+	Payload        []byte      `json:"payload"`
+	IdempotencyKey pgtype.Text `json:"idempotency_key"`
+	ScheduleKind   string      `json:"schedule_kind"`
+	CronExpr       pgtype.Text `json:"cron_expr"`
+	CronTz         string      `json:"cron_tz"`
+	RequiredScopes []string    `json:"required_scopes"`
+	Status         string      `json:"status"`
+	RunAt          int64       `json:"run_at"`
+	Attempt        int32       `json:"attempt"`
+	MaxAttempts    int32       `json:"max_attempts"`
+	RunCount       int64       `json:"run_count"`
+	LeaseUntil     int64       `json:"lease_until"`
+	OriginDepth    int32       `json:"origin_depth"`
+	DeferredSince  int64       `json:"deferred_since"`
+	LastErrorCode  pgtype.Text `json:"last_error_code"`
+	LastError      pgtype.Text `json:"last_error"`
+	LastRunAt      int64       `json:"last_run_at"`
+	FinishedAt     int64       `json:"finished_at"`
+	CreatedAt      int64       `json:"created_at"`
+	UpdatedAt      int64       `json:"updated_at"`
+}
+
 type IntegrationPluginKv struct {
 	PluginID  string `json:"plugin_id"`
 	Key       string `json:"key"`
@@ -1005,6 +1349,18 @@ type IntegrationPluginPackages struct {
 	Publisher    string `json:"publisher"`
 	Manifest     []byte `json:"manifest"`
 	InstalledAt  int64  `json:"installed_at"`
+}
+
+type IntegrationPluginPipelineSettings struct {
+	PluginID       string   `json:"plugin_id"`
+	Stages         []string `json:"stages"`
+	TimeoutMs      int32    `json:"timeout_ms"`
+	ScanFailMode   string   `json:"scan_fail_mode"`
+	ContentGranted bool     `json:"content_granted"`
+	MaxPerMinute   int32    `json:"max_per_minute"`
+	DailyBudget    int32    `json:"daily_budget"`
+	UpdatedBy      string   `json:"updated_by"`
+	UpdatedAt      int64    `json:"updated_at"`
 }
 
 type IntegrationPluginPreservedConfigs struct {
@@ -1232,6 +1588,8 @@ type MailboxContacts struct {
 	Photo         string `json:"photo"`
 	VcardExtra    []byte `json:"vcard_extra"`
 	Department    string `json:"department"`
+	TrashedBy     string `json:"trashed_by"`
+	PurgeAfter    int64  `json:"purge_after"`
 }
 
 type MailboxConversationFolders struct {
@@ -1402,6 +1760,9 @@ type MailboxEvents struct {
 	InvitationResponse  string `json:"invitation_response"`
 	Reminders           []byte `json:"reminders"`
 	ReminderScannedAt   int64  `json:"reminder_scanned_at"`
+	TrashedBy           string `json:"trashed_by"`
+	TrashPrevStatus     string `json:"trash_prev_status"`
+	PurgeAfter          int64  `json:"purge_after"`
 }
 
 type MailboxForwardingTargets struct {
@@ -1728,6 +2089,14 @@ type MailboxSyncCursors struct {
 	CursorID  int64  `json:"cursor_id"`
 	Epoch     int64  `json:"epoch"`
 	UpdatedAt int64  `json:"updated_at"`
+}
+
+type MailboxSyncFloors struct {
+	TenantID      int64  `json:"tenant_id"`
+	MailboxID     int64  `json:"mailbox_id"`
+	ResourceType  string `json:"resource_type"`
+	FloorChangeID int64  `json:"floor_change_id"`
+	UpdatedAt     int64  `json:"updated_at"`
 }
 
 type MailboxUsage struct {
@@ -2498,21 +2867,74 @@ type WorkspaceDavSourceItems struct {
 	UpstreamPath  string `json:"upstream_path"`
 	ContentDigest string `json:"content_digest"`
 	ResourceID    int64  `json:"resource_id"`
+	ID            int64  `json:"id"`
+	RemoteUid     string `json:"remote_uid"`
+	RemoteEtag    string `json:"remote_etag"`
+	// Privacy-sensitive copy of the last accepted upstream payload (patch baseline, <=256 KiB). Never logged or audited.
+	RemoteRaw          []byte `json:"remote_raw"`
+	RemoteModifiedAt   int64  `json:"remote_modified_at"`
+	BaseVersion        int64  `json:"base_version"`
+	BaseModelDigest    string `json:"base_model_digest"`
+	ItemState          string `json:"item_state"`
+	Origin             string `json:"origin"`
+	FlipCount          int32  `json:"flip_count"`
+	FlipWindowStart    int64  `json:"flip_window_start"`
+	LastErrorCode      string `json:"last_error_code"`
+	LastSyncedAt       int64  `json:"last_synced_at"`
+	RemoteVcardVersion string `json:"remote_vcard_version"`
+	// Link that wrote this local item (multi-spoke reservation: never replayed to its producer). GA: NULL or the item's own source_id.
+	OriginSourceID pgtype.Int8 `json:"origin_source_id"`
+	SchedClass     string      `json:"sched_class"`
+	LockReason     string      `json:"lock_reason"`
+	AttendeeCount  int16       `json:"attendee_count"`
 }
 
 type WorkspaceDavSources struct {
-	ID           int64       `json:"id"`
-	TenantID     int64       `json:"tenant_id"`
-	MailboxID    int64       `json:"mailbox_id"`
-	Kind         string      `json:"kind"`
-	Name         string      `json:"name"`
-	Endpoint     string      `json:"endpoint"`
-	Credentials  string      `json:"credentials"`
-	CollectionID pgtype.Int8 `json:"collection_id"`
-	Generation   int64       `json:"generation"`
-	LastSyncedAt int64       `json:"last_synced_at"`
-	NextSyncAt   int64       `json:"next_sync_at"`
-	RevokedAt    int64       `json:"revoked_at"`
+	ID                  int64       `json:"id"`
+	TenantID            int64       `json:"tenant_id"`
+	MailboxID           int64       `json:"mailbox_id"`
+	Kind                string      `json:"kind"`
+	Name                string      `json:"name"`
+	Endpoint            string      `json:"endpoint"`
+	Credentials         string      `json:"credentials"`
+	CollectionID        pgtype.Int8 `json:"collection_id"`
+	Generation          int64       `json:"generation"`
+	LastSyncedAt        int64       `json:"last_synced_at"`
+	NextSyncAt          int64       `json:"next_sync_at"`
+	RevokedAt           int64       `json:"revoked_at"`
+	Direction           string      `json:"direction"`
+	ConflictPolicy      string      `json:"conflict_policy"`
+	DeletePolicy        string      `json:"delete_policy"`
+	SyncState           string      `json:"sync_state"`
+	StateReason         string      `json:"state_reason"`
+	CursorKind          string      `json:"cursor_kind"`
+	RemoteCursor        string      `json:"remote_cursor"`
+	CursorEpoch         int64       `json:"cursor_epoch"`
+	Capabilities        []byte      `json:"capabilities"`
+	WritableEnabledAt   int64       `json:"writable_enabled_at"`
+	WritableConsent     string      `json:"writable_consent"`
+	LastPullAt          int64       `json:"last_pull_at"`
+	LastPushAt          int64       `json:"last_push_at"`
+	LastFullScanAt      int64       `json:"last_full_scan_at"`
+	FailureCount        int32       `json:"failure_count"`
+	BackoffUntil        int64       `json:"backoff_until"`
+	LeaseOwner          pgtype.Text `json:"lease_owner"`
+	LeaseUntil          int64       `json:"lease_until"`
+	HoldDeletes         bool        `json:"hold_deletes"`
+	Stats               []byte      `json:"stats"`
+	VcardVersion        string      `json:"vcard_version"`
+	Topology            string      `json:"topology"`
+	SchedLock           string      `json:"sched_lock"`
+	SchedUnverified     bool        `json:"sched_unverified"`
+	SchedEvidenceMisses int16       `json:"sched_evidence_misses"`
+}
+
+type WorkspaceEventLocalNotes struct {
+	TenantID  int64  `json:"tenant_id"`
+	MailboxID int64  `json:"mailbox_id"`
+	EventID   int64  `json:"event_id"`
+	Note      string `json:"note"`
+	UpdatedAt int64  `json:"updated_at"`
 }
 
 type WorkspaceNoteAttachments struct {
@@ -2613,6 +3035,147 @@ type WorkspaceNotifications struct {
 	CreatedAt int64  `json:"created_at"`
 	ReadAt    int64  `json:"read_at"`
 	ExpiresAt int64  `json:"expires_at"`
+}
+
+type WorkspacePluginApiIdempotency struct {
+	TenantID           int64  `json:"tenant_id"`
+	PluginID           string `json:"plugin_id"`
+	RequestID          string `json:"request_id"`
+	Op                 string `json:"op"`
+	PrincipalMailboxID int64  `json:"principal_mailbox_id"`
+	RequestHash        string `json:"request_hash"`
+	State              string `json:"state"`
+	ResourceType       string `json:"resource_type"`
+	ResourceID         string `json:"resource_id"`
+	CreatedAt          int64  `json:"created_at"`
+	CompletedAt        int64  `json:"completed_at"`
+	ExpiresAt          int64  `json:"expires_at"`
+}
+
+type WorkspaceSyncConfirmations struct {
+	ID                int64       `json:"id"`
+	TenantID          int64       `json:"tenant_id"`
+	MailboxID         int64       `json:"mailbox_id"`
+	SourceID          int64       `json:"source_id"`
+	BatchID           pgtype.UUID `json:"batch_id"`
+	TokenHash         []byte      `json:"token_hash"`
+	SessionHash       []byte      `json:"session_hash"`
+	Op                string      `json:"op"`
+	Scope             string      `json:"scope"`
+	RecurrenceID      string      `json:"recurrence_id"`
+	EventID           pgtype.Int8 `json:"event_id"`
+	EventUid          string      `json:"event_uid"`
+	BaseVersion       int64       `json:"base_version"`
+	PayloadDigest     []byte      `json:"payload_digest"`
+	RecipientsDigest  []byte      `json:"recipients_digest"`
+	RecipientCount    int32       `json:"recipient_count"`
+	SenderMode        string      `json:"sender_mode"`
+	Significant       bool        `json:"significant"`
+	AckFlags          []string    `json:"ack_flags"`
+	IssuedAt          int64       `json:"issued_at"`
+	EarliestConsumeAt int64       `json:"earliest_consume_at"`
+	ExpiresAt         int64       `json:"expires_at"`
+	ConsumedAt        int64       `json:"consumed_at"`
+	ConsumedTxid      pgtype.Int8 `json:"consumed_txid"`
+	NotifyPlan        []byte      `json:"notify_plan"`
+}
+
+type WorkspaceSyncConflicts struct {
+	ID            int64       `json:"id"`
+	TenantID      int64       `json:"tenant_id"`
+	MailboxID     int64       `json:"mailbox_id"`
+	SourceID      int64       `json:"source_id"`
+	Kind          string      `json:"kind"`
+	LocalID       pgtype.Int8 `json:"local_id"`
+	RemoteKeyHash string      `json:"remote_key_hash"`
+	Reason        string      `json:"reason"`
+	Loser         string      `json:"loser"`
+	LoserSnapshot []byte      `json:"loser_snapshot"`
+	ClockInfo     []byte      `json:"clock_info"`
+	DetectedAt    int64       `json:"detected_at"`
+	ExpiresAt     int64       `json:"expires_at"`
+	ResolvedAt    int64       `json:"resolved_at"`
+	Resolution    pgtype.Text `json:"resolution"`
+}
+
+type WorkspaceSyncNotifyLedger struct {
+	ID             int64       `json:"id"`
+	TenantID       int64       `json:"tenant_id"`
+	MailboxID      int64       `json:"mailbox_id"`
+	SourceID       int64       `json:"source_id"`
+	LocalID        pgtype.Int8 `json:"local_id"`
+	EventUidHash   []byte      `json:"event_uid_hash"`
+	ConfirmID      pgtype.Int8 `json:"confirm_id"`
+	RecipientHash  []byte      `json:"recipient_hash"`
+	IsExternal     bool        `json:"is_external"`
+	IsCold         bool        `json:"is_cold"`
+	Method         string      `json:"method"`
+	SenderMode     string      `json:"sender_mode"`
+	Status         string      `json:"status"`
+	ScheduleStatus string      `json:"schedule_status"`
+	PlannedAt      int64       `json:"planned_at"`
+	ResolvedAt     int64       `json:"resolved_at"`
+}
+
+type WorkspaceSyncOutbox struct {
+	ID              int64       `json:"id"`
+	TenantID        int64       `json:"tenant_id"`
+	MailboxID       int64       `json:"mailbox_id"`
+	SourceID        int64       `json:"source_id"`
+	Kind            string      `json:"kind"`
+	LocalID         int64       `json:"local_id"`
+	OpHint          string      `json:"op_hint"`
+	LocalVersion    int64       `json:"local_version"`
+	DirtyGen        int64       `json:"dirty_gen"`
+	Status          string      `json:"status"`
+	Attempts        int32       `json:"attempts"`
+	NextAttemptAt   int64       `json:"next_attempt_at"`
+	NotBefore       int64       `json:"not_before"`
+	InflightIntent  []byte      `json:"inflight_intent"`
+	IdempotencyKey  pgtype.UUID `json:"idempotency_key"`
+	HoldReason      string      `json:"hold_reason"`
+	ConfirmIds      []int64     `json:"confirm_ids"`
+	NotifyPlan      []byte      `json:"notify_plan"`
+	LastErrorCode   string      `json:"last_error_code"`
+	FirstEnqueuedAt int64       `json:"first_enqueued_at"`
+	LastEnqueuedAt  int64       `json:"last_enqueued_at"`
+}
+
+type WorkspaceSyncPolicy struct {
+	TenantID                     int64       `json:"tenant_id"`
+	WritableEnabled              bool        `json:"writable_enabled"`
+	DirectDavWritable            string      `json:"direct_dav_writable"`
+	DirectDavHosts               []string    `json:"direct_dav_hosts"`
+	MaxItemsPerLink              int32       `json:"max_items_per_link"`
+	MaxPendingPerLink            int32       `json:"max_pending_per_link"`
+	MassDeletePercent            int32       `json:"mass_delete_percent"`
+	MassDeleteFloor              int32       `json:"mass_delete_floor"`
+	DailyDeleteCap               int32       `json:"daily_delete_cap"`
+	DeleteGraceSeconds           int32       `json:"delete_grace_seconds"`
+	PollIntervalSeconds          int32       `json:"poll_interval_seconds"`
+	SchedulingEditEnabled        bool        `json:"scheduling_edit_enabled"`
+	NotifyGraceSeconds           int32       `json:"notify_grace_seconds"`
+	NotifyDailyRecipientsMailbox int32       `json:"notify_daily_recipients_mailbox"`
+	NotifyDailyRecipientsTenant  int32       `json:"notify_daily_recipients_tenant"`
+	NotifyColdRecipientsDaily    int32       `json:"notify_cold_recipients_daily"`
+	NotifyBurstRecipients10m     int32       `json:"notify_burst_recipients_10m"`
+	NotifyBreakerRecipients1h    int32       `json:"notify_breaker_recipients_1h"`
+	NotifyBatchMaxEvents         int32       `json:"notify_batch_max_events"`
+	UpdatedBy                    pgtype.Int8 `json:"updated_by"`
+	UpdatedAt                    int64       `json:"updated_at"`
+}
+
+type WorkspaceSyncRuns struct {
+	ID         int64  `json:"id"`
+	TenantID   int64  `json:"tenant_id"`
+	MailboxID  int64  `json:"mailbox_id"`
+	SourceID   int64  `json:"source_id"`
+	StartedAt  int64  `json:"started_at"`
+	FinishedAt int64  `json:"finished_at"`
+	Trigger    string `json:"trigger"`
+	Result     string `json:"result"`
+	ErrorCode  string `json:"error_code"`
+	Counts     []byte `json:"counts"`
 }
 
 type WorkspaceTasks struct {

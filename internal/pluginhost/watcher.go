@@ -97,7 +97,12 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 					'fail_policy', h.fail_policy,
 					'security_critical', h.security_critical,
 					'approved', ` + hookapproval.ApprovedPredicate + `,
-					'enabled', h.enabled
+					'enabled', h.enabled,
+					-- M4: attachment bytes only reach an attachment.scan@1 hook the administrator explicitly
+					-- granted content access (and whose content scope is still approved).
+					'attachment_content', (h.stage = 'attachment.scan@1'
+						AND 'attachment:scan_content' = ANY(COALESCE(p.approved_scopes, '{}'))
+						AND COALESCE((SELECT s.content_granted FROM integration.plugin_pipeline_settings s WHERE s.plugin_id = p.id), false))
 				) ORDER BY h.priority ASC, h.stage ASC)
 				FROM integration.plugin_hooks h
 				WHERE h.plugin_id = p.id AND h.enabled = true
@@ -109,7 +114,8 @@ func (s *PGPluginSource) ListEnabledPlugins(ctx context.Context) ([]PluginSpec, 
 		JOIN integration.plugin_packages pkg
 		  ON pkg.plugin_id = p.id AND pkg.version = p.active_version
 		WHERE p.enabled = true
-	`
+		  AND p.id NOT LIKE 'local.%'
+	` // 声明式应用（local.*）没有 wasm 进程，不进入宿主管理；由核心直接执行。
 
 	rows, err := s.Pool.Query(ctx, q)
 	if err != nil {

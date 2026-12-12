@@ -1506,6 +1506,19 @@ function NotesPageDefault() {
                       </div>
                     )}
                   </div>
+                  <div
+                    data-testid="notes-plugin-sidebar"
+                    className={cn(columnCls, "shrink-0 pb-3 empty:hidden")}
+                  >
+                    <WorkspaceUIActions
+                      point="notes.note.sidebar"
+                      display="panel"
+                      context={{
+                        note_id: selectedNote.id,
+                        space_id: selectedNote.space_id,
+                      }}
+                    />
+                  </div>
                 </div>
               </>
             )}

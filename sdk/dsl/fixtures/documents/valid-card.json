@@ -1,0 +1,32 @@
+{
+  "description": "card：标题、子节点与操作按钮",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "card",
+      "title": "客户",
+      "subtitle": {
+        "$expr": "user.mailbox"
+      },
+      "children": [
+        {
+          "type": "text",
+          "value": "body"
+        }
+      ],
+      "actions": [
+        {
+          "type": "button",
+          "label": "新建",
+          "on_click": [
+            {
+              "type": "notify",
+              "message": "ok"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expect": []
+}

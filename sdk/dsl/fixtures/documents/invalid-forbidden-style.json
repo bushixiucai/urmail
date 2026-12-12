@@ -1,0 +1,17 @@
+{
+  "description": "节点携带 style 属性",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "stack",
+      "children": [],
+      "style": "color:red"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_FORBIDDEN_PROP",
+      "path": "/root/style"
+    }
+  ]
+}

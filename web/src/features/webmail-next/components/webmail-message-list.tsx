@@ -20,6 +20,10 @@ import {
 } from "lucide-react";
 import { WebmailMessageRow } from "./webmail-message-row";
 import {
+  useWorkspaceRowBadges,
+  WorkspaceUIActions,
+} from "@/features/workspace/ui-actions";
+import {
   WebmailRowContextMenu,
   type RowContextMenuState,
   type RowContextMenuActionHandlers,
@@ -288,6 +292,21 @@ export function WebmailMessageList({
       ? !!(m.uid_validity || (!isCrossFolder && uidValidity))
       : !isForeignRow({ folderEnc: m.folder_enc }, activeFolderEnc));
   const candidates = messages.filter(usable);
+  // `mail.message.row.badge`: one batch lookup for the loaded page of the
+  // browsing folder (never per row, never for cross-folder result sets).
+  const rowBadges = useWorkspaceRowBadges({
+    folder: activeFolderEnc,
+    uidValidity,
+    uids: isCrossFolder
+      ? []
+      : candidates
+          .filter(
+            (m) =>
+              m.folder_enc == null ||
+              sameMailbox(m.folder_enc, activeFolderEnc),
+          )
+          .map((m) => m.uid),
+  });
   const keys = candidates.map(messageKey);
   const { selected, toggle, selectAll, clear, setSelected } =
     useRangeSelection(keys);
@@ -871,6 +890,11 @@ export function WebmailMessageList({
       item={item}
       showArrival={shownSort === "arrival"}
       labels={labels}
+      badges={
+        item.folderEnc == null || sameMailbox(item.folderEnc, activeFolderEnc)
+          ? rowBadges.get(item.uid)
+          : undefined
+      }
       isSelected={selected.has(itemKey(item))}
       isActive={isRowActive(item)}
       isCursor={
@@ -1416,6 +1440,13 @@ export function WebmailMessageList({
           </div>
 
           <div className="ml-auto flex items-center gap-1.5 shrink-0">
+            {activeFolderEnc && !isCrossFolder && (
+              <WorkspaceUIActions
+                point="mail.folder.actions"
+                context={{ folder: activeFolderEnc }}
+                buttonClassName="h-7 rounded-full px-2.5 text-xs"
+              />
+            )}
             {onOpenFilters && (
               <Button
                 type="button"

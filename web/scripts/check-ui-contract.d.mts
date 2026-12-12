@@ -4,6 +4,8 @@ export interface UIContract {
   internal: Set<string>;
   scopes: Map<string, Set<string>>;
   reservedPrefixes: string[];
+  /** Optional per-slot metadata (`since`, `context`) from `uiSlots`. */
+  uiSlots: Map<string, { since?: number; context?: string[] }>;
 }
 
 export interface Reference {

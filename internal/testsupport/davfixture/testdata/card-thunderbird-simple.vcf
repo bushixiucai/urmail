@@ -1,0 +1,10 @@
+BEGIN:VCARD
+VERSION:3.0
+PRODID:-//Mozilla.org/NONSGML Mozilla Thunderbird//EN
+UID:tb-contact-1
+FN:Hank Example
+N:Example;Hank;;;
+EMAIL;TYPE=WORK:hank@example.org
+X-MOZILLA-HTML:FALSE
+CATEGORIES:Colleagues
+END:VCARD

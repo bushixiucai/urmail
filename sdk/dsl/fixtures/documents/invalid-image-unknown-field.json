@@ -1,0 +1,22 @@
+{
+  "description": "image 附件字段不存在",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "image",
+      "alt": "x",
+      "src": {
+        "kind": "attachment",
+        "collection": "customers",
+        "field": "ghost",
+        "record": "1"
+      }
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNKNOWN_FIELD",
+      "path": "/root/src/field"
+    }
+  ]
+}

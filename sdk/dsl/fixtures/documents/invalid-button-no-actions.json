@@ -1,0 +1,16 @@
+{
+  "description": "button 缺少 on_click",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "button",
+      "label": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_MISSING_PROP",
+      "path": "/root/on_click"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "description": "单个字符串 25000 字节（上限 20000）",
+  "gen": {
+    "kind": "big_text",
+    "length": 25000
+  },
+  "expect": [
+    {
+      "code": "DSL_STRING_TOO_LONG",
+      "path": "/root/value"
+    }
+  ]
+}

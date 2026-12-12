@@ -1,0 +1,43 @@
+{
+  "description": "表单字段在目标集合中不存在",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "stack",
+      "children": [
+        {
+          "type": "form",
+          "id": "f",
+          "fields": [
+            {
+              "name": "ghost",
+              "type": "text",
+              "label": "G"
+            }
+          ]
+        },
+        {
+          "type": "button",
+          "label": "x",
+          "on_click": [
+            {
+              "type": "submit_form",
+              "form": "f",
+              "target": {
+                "kind": "collection",
+                "collection": "deals",
+                "mode": "create"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNKNOWN_FIELD",
+      "path": "/root/children/1/on_click/0/form"
+    }
+  ]
+}

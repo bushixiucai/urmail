@@ -1,0 +1,14 @@
+{
+  "description": "badge",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "badge",
+      "text": {
+        "$expr": "upper('vip')"
+      },
+      "tone": "success"
+    }
+  },
+  "expect": []
+}

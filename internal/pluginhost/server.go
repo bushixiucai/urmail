@@ -106,6 +106,7 @@ func NewServer(manager *HostManager, cfg ServerConfig) *Server {
 	// headers are refused as defense in depth.
 	mux.Handle("GET /metrics", internalOnly(promhttp.Handler()))
 	mux.HandleFunc("POST /_internal/events/{plugin_id}", s.handleEvent)
+	s.registerExtRoutes(mux)
 	mux.HandleFunc("POST /_internal/actions/{plugin_id}/{action_id}", s.handleAction)
 	mux.HandleFunc("POST /_internal/call/{plugin_id}", s.handleInternalCall)
 	mux.Handle("POST /_internal/providers/{plugin_id}", internalOnly(http.HandlerFunc(s.handleProviderCall)))
@@ -216,7 +217,14 @@ func (s *Server) handleEvent(w http.ResponseWriter, r *http.Request) {
 		env.Timestamp = tsUnix
 	}
 
-	resp, err := s.manager.CallEvent(r.Context(), pluginID, env)
+	// 自定义事件（plugin.<app>.<name>.v<N>）与 host_call / 能力调用共用每应用并发额度（M1-C）。
+	evCtx, releaseEvent, ok := s.beginExtensionEvent(r.Context(), rt, env)
+	if !ok {
+		writeJSON(w, http.StatusTooManyRequests, plugingo.EventResponse{OK: false, Error: ErrCodeRateLimited})
+		return
+	}
+	defer releaseEvent()
+	resp, err := s.manager.CallEvent(evCtx, pluginID, env)
 	if err != nil {
 		status := http.StatusBadGateway
 		if errors.Is(err, ErrPluginNotFound) {
@@ -293,6 +301,11 @@ func (s *Server) handleInternalCall(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid call request JSON"})
 		return
 	}
+	if strings.TrimSpace(r.Header.Get(HeaderCapability)) != "" {
+		// core:broker@1 的能力调用（M1-C）；不带该头的调用保持原有行为。
+		s.handleCapabilityCall(w, r, pluginID, req)
+		return
+	}
 	resp, err := s.manager.CallHTTP(r.Context(), pluginID, req)
 	if err != nil {
 		status := http.StatusBadGateway
@@ -305,6 +318,7 @@ func (s *Server) handleInternalCall(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// activeHookStages 只读取内建钩子阶段（注册表快照不含钩子，EX-29 调用点分类：仅内建）。
 var activeHookStages = contracts.CurrentCoreContracts("").Hooks
 
 func (s *Server) handleInternalHook(w http.ResponseWriter, r *http.Request) {

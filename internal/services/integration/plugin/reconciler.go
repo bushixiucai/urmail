@@ -127,7 +127,8 @@ func (s *Service) ReconcileBootCompatibility(ctx context.Context, core contracts
 	refreshed, _, listErr := s.listPluginsTolerant(ctx)
 	if listErr == nil {
 		for _, p := range refreshed {
-			if !p.Enabled {
+			if !p.Enabled || IsLocalAppID(p.ID) {
+				// 声明式应用没有进程也不调用 API，不需要 OAuth 客户端。
 				continue
 			}
 			if p.OAuthClientID != "" && p.OAuthClientSecretEncrypted != "" {
@@ -385,10 +386,20 @@ func (s *Service) autoUpgradeOne(ctx context.Context, core contracts.CoreContrac
 // RestorePlugin restores a plugin from disabled_incompatible, ready_to_restore, or
 // pending_reapproval after verifying compatibility and permission approval.
 func (s *Service) RestorePlugin(ctx context.Context, pluginID string, approveExpanded bool, approvedScopes, approvedHosts, approvedHostCaps []string) (PluginRecord, error) {
-	return s.restorePluginWithCore(ctx, pluginID, approveExpanded, approvedScopes, approvedHosts, approvedHostCaps, s.CoreContracts())
+	if IsLocalAppID(pluginID) {
+		return PluginRecord{}, ErrDeclarativeManaged
+	}
+	return s.restorePluginWithCore(ctx, pluginID, approveExpanded, approvedScopes, approvedHosts, approvedHostCaps, s.CoreContractsCtx(ctx))
 }
 
 func (s *Service) restorePluginWithCore(ctx context.Context, pluginID string, approveExpanded bool, approvedScopes, approvedHosts, approvedHostCaps []string, core contracts.CoreContracts) (PluginRecord, error) {
+	return s.restorePluginPinned(ctx, pluginID, "", approveExpanded, approvedScopes, approvedHosts, approvedHostCaps, core)
+}
+
+// restorePluginPinned 与 restorePluginWithCore 相同；pinVersion 非空时，目标版本（暂存版本，没有暂存则当前版本）
+// 必须恰为 pinVersion，否则拒绝。声明式批准用它把「管理员核对过摘要的那一版」与「实际被批准启用的那一版」
+// 钉在一起：核对摘要与激活之间如果有人暂存了另一个版本，批准不会落到未经核对的版本上。
+func (s *Service) restorePluginPinned(ctx context.Context, pluginID, pinVersion string, approveExpanded bool, approvedScopes, approvedHosts, approvedHostCaps []string, core contracts.CoreContracts) (PluginRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
 		return PluginRecord{}, err
@@ -397,7 +408,7 @@ func (s *Service) restorePluginWithCore(ctx context.Context, pluginID string, ap
 	if err != nil {
 		return PluginRecord{}, err
 	}
-	if !pluginIDPattern.MatchString(pluginID) {
+	if !IsValidAppID(pluginID) {
 		return PluginRecord{}, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
 	}
 
@@ -413,6 +424,15 @@ func (s *Service) restorePluginWithCore(ctx context.Context, pluginID string, ap
 	targetManifest := p.Manifest
 	stagedVersion := p.stagedVersionOf()
 	hasStagedVersion := stagedVersion != ""
+	if pinVersion != "" {
+		target := p.Version
+		if hasStagedVersion {
+			target = stagedVersion
+		}
+		if target != pinVersion {
+			return PluginRecord{}, fmt.Errorf("%w: the pending version changed from %s to %s since the digest was checked", ErrDeclarativeDigestMismatch, pinVersion, target)
+		}
+	}
 	if hasStagedVersion {
 		stagedPkg, pkgErr := vs.GetPackage(ctx, pluginID, stagedVersion)
 		if pkgErr != nil {
@@ -486,6 +506,15 @@ func (s *Service) restorePluginWithCore(ctx context.Context, pluginID string, ap
 		effBackendHooks = effectiveApprovedBackendHooks(targetManifest.BackendHooks, p.ApprovedBackendHooks)
 	}
 
+	unlock := s.lockPlugin(pluginID)
+	defer unlock()
+	// 支持 dry-run 的对账器先只读校验、激活落库后再提交对账（激活竞争失败时集合定义不变）；
+	// 否则保持先对账再激活，对账失败即拒绝。
+	reconciled, err := s.validateOrReconcileCollections(ctx, targetManifest)
+	if err != nil {
+		return PluginRecord{}, err
+	}
+
 	approved := true
 	updated, err := cs.SetPluginCompatState(ctx, pluginID, CompatStateUpdate{
 		Status:                    StatusRunning,
@@ -506,6 +535,11 @@ func (s *Service) restorePluginWithCore(ctx context.Context, pluginID string, ap
 	})
 	if err != nil {
 		return PluginRecord{}, err
+	}
+	if !reconciled {
+		if err := s.reconcileCollections(ctx, targetManifest); err != nil {
+			return updated, err
+		}
 	}
 
 	_ = clearUnusedSafeModes(ctx, s.store, cs, nil)
@@ -595,6 +629,11 @@ func ApprovedPermissionSnapshot(p PluginRecord) contracts.PermissionSnapshot {
 		ProviderAccess:   p.Manifest.Providers.AccessEntries(p.Manifest.DeclaredEvents()),
 		Hooks:            toHookCompatSpecs(p.ApprovedHooks),
 		BackendHooks:     toBackendHookSpecs(p.ApprovedBackendHooks),
+		PublishedEvents:  publishedEventSnapshotEntries(p.Manifest),
+		Provides:         extensionProvides(p.Manifest),
+		Requires:         slices.Clone(p.Manifest.Requires),
+		Collections:      declarativeCollections(p.Manifest),
+		DeclarativeOps:   declarativeOps(p.Manifest),
 	}
 }
 

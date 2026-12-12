@@ -1,0 +1,23 @@
+{
+  "description": "set_state 键未声明",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "button",
+      "label": "x",
+      "on_click": [
+        {
+          "type": "set_state",
+          "key": "ghost",
+          "value": 1
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNKNOWN_STATE",
+      "path": "/root/on_click/0/key"
+    }
+  ]
+}

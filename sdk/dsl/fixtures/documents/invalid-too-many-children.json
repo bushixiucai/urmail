@@ -1,0 +1,221 @@
+{
+  "description": "children 超过 50",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "stack",
+      "children": [
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        },
+        {
+          "type": "text",
+          "value": "x"
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_TOO_MANY",
+      "path": "/root/children"
+    }
+  ]
+}

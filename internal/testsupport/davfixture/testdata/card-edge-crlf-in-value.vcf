@@ -1,0 +1,7 @@
+BEGIN:VCARD
+VERSION:3.0
+UID:edge-inj
+FN:Escaped\nEND:VCARD\nBEGIN:VCARD\nFN:Evil
+N:Escaped;Newline;;;
+NOTE:Not a real END\nEND:VCARD
+END:VCARD

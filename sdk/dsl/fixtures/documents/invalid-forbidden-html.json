@@ -1,0 +1,17 @@
+{
+  "description": "节点携带 html 属性",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "text",
+      "value": "x",
+      "html": "<b>x</b>"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_FORBIDDEN_PROP",
+      "path": "/root/html"
+    }
+  ]
+}

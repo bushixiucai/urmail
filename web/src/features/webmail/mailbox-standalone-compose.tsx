@@ -27,6 +27,8 @@ import { useStandaloneSessionHandover } from "./mailbox-standalone-read";
  */
 export function openStandaloneCompose(options?: {
   to?: string;
+  cc?: string;
+  bcc?: string;
   subject?: string;
   body?: string;
   mode?: ComposeMode;
@@ -35,6 +37,8 @@ export function openStandaloneCompose(options?: {
 }) {
   const params = new URLSearchParams();
   if (options?.to) params.set("to", options.to);
+  if (options?.cc) params.set("cc", options.cc);
+  if (options?.bcc) params.set("bcc", options.bcc);
   if (options?.subject) params.set("subject", options.subject);
   if (options?.body) params.set("body", options.body);
   if (options?.mode) params.set("mode", options.mode);
@@ -100,6 +104,8 @@ export function MailboxStandaloneCompose() {
 
     const mode = (searchParams.get("mode") as ComposeMode) || "new";
     const to = searchParams.get("to") || "";
+    const cc = searchParams.get("cc") || "";
+    const bcc = searchParams.get("bcc") || "";
     const subject = searchParams.get("subject") || "";
     const text = searchParams.get("body") || "";
     const folderEnc = searchParams.get("folder");
@@ -122,19 +128,21 @@ export function MailboxStandaloneCompose() {
           ) {
             setInitialDraft(draftFromMessage(mode, msg));
           } else {
-            setInitialDraft({ mode: "new", to, subject, text });
+            setInitialDraft({ mode: "new", to, cc, bcc, subject, text });
           }
           setLoadingDraft(false);
         })
         .catch(() => {
           if (!active) return;
-          setInitialDraft({ mode: "new", to, subject, text });
+          setInitialDraft({ mode: "new", to, cc, bcc, subject, text });
           setLoadingDraft(false);
         });
     } else {
       setInitialDraft({
         mode,
         to,
+        cc,
+        bcc,
         subject,
         text,
       });

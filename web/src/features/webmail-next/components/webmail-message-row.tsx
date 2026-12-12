@@ -15,6 +15,7 @@ import {
   Tag,
 } from "lucide-react";
 import type { MailboxLabel } from "@/features/webmail/mailbox-api";
+import type { WorkspaceRowBadge } from "@/features/workspace/ui-actions";
 import type { WebmailItem, DensityMode } from "../types";
 import { usableMessageDate } from "@/features/webmail/message-date";
 import { formatFullDate, formatListDate } from "../lib/format-list-date";
@@ -29,6 +30,8 @@ interface WebmailMessageRowProps {
   density: DensityMode;
   isCursor?: boolean;
   labels?: MailboxLabel[];
+  /** Badges from `mail.message.row.badge` apps (one batch call per page). */
+  badges?: WorkspaceRowBadge[];
   onSelect: (e: React.MouseEvent) => void;
   onToggleCheck: (e: React.MouseEvent) => void;
   onToggleStar: (e: React.MouseEvent) => void;
@@ -43,6 +46,15 @@ interface WebmailMessageRowProps {
   onEndDrag?: () => void;
   onDragStartUids?: (uids: number[]) => number[];
 }
+
+const ROW_BADGE_TONE: Record<WorkspaceRowBadge["tone"], string> = {
+  neutral: "bg-[var(--um-surface-muted)] text-[var(--um-ink-secondary)]",
+  info: "bg-[var(--um-brand-soft)] text-[var(--um-ink)]",
+  success: "bg-[var(--um-success-fill)] text-[var(--um-success-text)]",
+  warning: "bg-[var(--um-warning-fill)] text-[var(--um-warning-text)]",
+  danger: "bg-[var(--um-danger-fill-soft)] text-[var(--um-danger-text)]",
+};
+const ROW_BADGE_MAX = 2;
 
 /** Per-density metrics (Vellum Editorial: paper cards on the ground canvas).
  * comfortable = 3 lines (sender / subject / snippet), compact = 2 lines
@@ -80,6 +92,7 @@ function WebmailMessageRowView({
   density,
   isCursor = false,
   labels = [],
+  badges,
   onSelect,
   onToggleCheck,
   onToggleStar,
@@ -374,6 +387,16 @@ function WebmailMessageRowView({
                 ))}
             </span>
           )}
+          {badges?.slice(0, ROW_BADGE_MAX).map((badge) => (
+            <span
+              key={`${badge.plugin_id}/${badge.action_id}`}
+              data-testid={`mail-row-badge-${item.uid}`}
+              title={badge.label}
+              className={`h-4 max-w-[96px] px-1.5 inline-flex items-center rounded-full text-[11px] leading-none font-medium truncate shrink-0 ${ROW_BADGE_TONE[badge.tone]}`}
+            >
+              {badge.label}
+            </span>
+          ))}
           {item.folder ? (
             <span
               data-testid={`mail-folder-${item.uid}`}
@@ -534,6 +557,7 @@ export function webmailMessageRowPropsAreEqual(
     a.weakAggregation === b.weakAggregation &&
     a.senderEmail === b.senderEmail &&
     a.folder === b.folder &&
+    prev.badges === next.badges &&
     prev.isSelected === next.isSelected &&
     prev.isActive === next.isActive &&
     Boolean(prev.isCursor) === Boolean(next.isCursor) &&

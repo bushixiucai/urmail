@@ -1,0 +1,19 @@
+{
+  "description": "image 必须提供 alt",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "image",
+      "src": {
+        "kind": "resource",
+        "id": "icons.crm"
+      }
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_MISSING_PROP",
+      "path": "/root/alt"
+    }
+  ]
+}

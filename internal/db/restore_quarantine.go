@@ -250,6 +250,9 @@ func holdRestoredWork(ctx context.Context, tx pgx.Tx, restoreID string, strict b
 	if err := resetRestoredSyncAndDerivedState(ctx, tx, restoreID, held); err != nil {
 		return err
 	}
+	if err := holdRestoredWritableSourceSync(ctx, tx, restoreID, held); err != nil {
+		return err
+	}
 
 	// Source authentication and one-time operation credentials cannot survive a
 	// rewind. Expiration preserves their audit identities without authenticating replay.
@@ -369,6 +372,59 @@ func resetRestoredSyncAndDerivedState(ctx context.Context, tx pgx.Tx, restoreID 
 			return fmt.Errorf("reset restored %s: %w", op.table, err)
 		}
 		held[op.table] = tag.RowsAffected()
+	}
+	return nil
+}
+
+// holdRestoredWritableSourceSync registers the M5 two-way source sync queues (RV-06, design §14.4).
+// A rewound database can hold local changes that the remote already saw (or not), edits the user never
+// confirmed, and notification plans that may already have been delivered. Nothing is replayed:
+//   - sync_outbox rows still waiting or in flight are held (hold_reason RESTORE) with an audit fact;
+//   - writable links go to needs_attention(RESTORE_RECONCILE) with deletes held; every link loses its
+//     cursor (cursor_epoch+1) so the next run is a full pull against the restored mapping;
+//   - unconsumed confirmation tokens expire, planned notification ledger rows are cancelled.
+//
+// Suspended links stay suspended (that state is stricter than needs_attention). The step is idempotent.
+func holdRestoredWritableSourceSync(ctx context.Context, tx pgx.Tx, restoreID string, held map[string]int64) error {
+	var present bool
+	if err := tx.QueryRow(ctx, `SELECT to_regclass('workspace.sync_outbox') IS NOT NULL AND to_regclass('workspace.dav_sources') IS NOT NULL
+		AND to_regclass('workspace.sync_confirmations') IS NOT NULL AND to_regclass('workspace.sync_notify_ledger') IS NOT NULL`).Scan(&present); err != nil {
+		return err
+	}
+	if !present {
+		return nil // schema older than 0261/0268: nothing to hold
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO audit_logs(tenant_id,action,target_type,target_id,detail)
+		SELECT tenant_id,'restore.external_work_held','restore_work','workspace.sync_outbox/'||id::text,
+		       jsonb_build_object('restore_id',$1::text,'source_table','workspace.sync_outbox','previous_state',status,'hold_state','held')
+		  FROM workspace.sync_outbox WHERE status IN ('pending','inflight','retry')`, restoreID); err != nil {
+		return fmt.Errorf("preserve restored sync outbox provenance: %w", err)
+	}
+	steps := []struct{ key, query string }{
+		{"workspace.sync_outbox", `UPDATE workspace.sync_outbox SET status='held', hold_reason='RESTORE', last_enqueued_at=statement_timestamp()
+			WHERE status IN ('pending','inflight','retry')`},
+		{"workspace.dav_sources", `UPDATE workspace.dav_sources SET
+				sync_state = CASE WHEN direction <> 'pull' AND sync_state <> 'suspended' THEN 'needs_attention' ELSE sync_state END,
+				state_reason = CASE WHEN direction <> 'pull' AND sync_state <> 'suspended' THEN 'RESTORE_RECONCILE' ELSE state_reason END,
+				hold_deletes = hold_deletes OR direction <> 'pull',
+				remote_cursor = '', cursor_epoch = cursor_epoch + 1, lease_owner = NULL, lease_until = NULL, backoff_until = NULL
+			WHERE revoked_at IS NULL
+			  AND (remote_cursor <> ''
+			       OR (direction <> 'pull' AND sync_state <> 'suspended'
+			           AND NOT (sync_state = 'needs_attention' AND state_reason = 'RESTORE_RECONCILE')))`},
+		{"workspace.sync_confirmations", `UPDATE workspace.sync_confirmations SET expires_at = LEAST(expires_at, statement_timestamp())
+			WHERE consumed_at IS NULL AND expires_at > statement_timestamp()`},
+		{"workspace.sync_notify_ledger", `UPDATE workspace.sync_notify_ledger SET status='cancelled', resolved_at=statement_timestamp()
+			WHERE status = 'planned'`},
+	}
+	for _, step := range steps {
+		tag, err := tx.Exec(ctx, step.query)
+		if err != nil {
+			return fmt.Errorf("hold restored %s: %w", step.key, err)
+		}
+		if tag.RowsAffected() > 0 {
+			held[step.key] += tag.RowsAffected()
+		}
 	}
 	return nil
 }

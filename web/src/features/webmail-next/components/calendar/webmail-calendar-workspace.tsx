@@ -45,7 +45,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/ui/notice-dialog";
-import { useApiErrorMessage } from "@/lib/api/use-api-error-message";
+import { useSyncAwareApiError } from "@/features/workspace/sync/use-sync-api-error";
 import { workspaceKeys } from "@/lib/query/workspace-keys";
 import { getMailboxAddress } from "@/features/webmail/mailbox-api";
 import {
@@ -101,7 +101,10 @@ import {
   type EventModalInitialTarget,
 } from "./calendar-event-modal";
 import { CalendarEventPreview } from "./calendar-event-preview";
-import { useDAVSources } from "@/features/workspace/dav-sources";
+import {
+  isSourceWritable,
+  useDAVSources,
+} from "@/features/workspace/dav-sources";
 import { CalendarImportModal } from "./calendar-import-modal";
 import {
   CalendarRecurrencePrompt,
@@ -142,7 +145,7 @@ function WebmailCalendarWorkspaceDefault({
 }: WebmailCalendarWorkspaceProps) {
   const { t, i18n } = useTranslation();
   const cache = useQueryClient();
-  const apiError = useApiErrorMessage();
+  const apiError = useSyncAwareApiError();
   const locationCtx = useContext(UNSAFE_LocationContext);
   const mailboxScope = (getMailboxAddress() || "").toLowerCase();
   const { data: sourceData } = useDAVSources();
@@ -150,7 +153,10 @@ function WebmailCalendarWorkspaceDefault({
     () =>
       new Set(
         sourceData?.sources
-          .filter((source) => source.kind === "calendar")
+          .filter(
+            // M5：只有服务端声明「当前可写」的来源集合才可编辑；其余保持只读镜像。
+            (source) => source.kind === "calendar" && !isSourceWritable(source),
+          )
           .map((source) => source.collection_id),
       ),
     [sourceData],
@@ -472,6 +478,37 @@ function WebmailCalendarWorkspaceDefault({
       try {
         const ev = occ.event;
         const attendeeEmails = (ev.attendees ?? []).map((a) => a.email);
+        if (
+          scope === "following" &&
+          occ.isRecurring &&
+          ev.sync &&
+          occ.startMs > Date.parse(ev.starts_at)
+        ) {
+          // 可写来源上的日历：一次提交「此次及之后」，由服务端截断旧系列并新建后续系列（只经一次确认）；
+          // 编辑结果不携带 recurrence_overrides。
+          await savePeopleEvent(
+            {
+              ...(ev.calendar_id ? { calendar_id: ev.calendar_id } : {}),
+              summary: occ.summary,
+              description: occ.description,
+              location: occ.location,
+              starts_at: new Date(newStartMs).toISOString(),
+              ends_at: new Date(newEndMs).toISOString(),
+              all_day: occ.allDay,
+              timezone: ev.timezone || "UTC",
+              status: occ.status || ev.status || "confirmed",
+              rrule: ev.rrule ?? "",
+              attendees: attendeeEmails,
+              ...(ev.reminders ? { reminders: ev.reminders } : {}),
+              recurrence_id: occ.recurrenceId || occ.startsAt,
+              scope: "thisandfuture",
+            },
+            ev,
+          );
+          await refreshEvents();
+          setNotice(t("webmail_next.calendar_rescheduled"));
+          return;
+        }
         if (scope === "following" && occ.isRecurring) {
           const evStartMs = Date.parse(ev.starts_at);
           if (occ.startMs > evStartMs) {
@@ -650,7 +687,11 @@ function WebmailCalendarWorkspaceDefault({
       setBusy(true);
       setError("");
       try {
-        const updatedEvent = await rsvpPeopleEvent(occ.event.id, partstat);
+        const updatedEvent = await rsvpPeopleEvent(
+          occ.event.id,
+          partstat,
+          occ.event.version,
+        );
         await refreshEvents();
         setPreviewOccurrence((prev) =>
           prev && prev.key === occ.key
@@ -1478,5 +1519,7 @@ function WebmailCalendarWorkspaceDefault({
 
 export function WebmailCalendarWorkspace(props: WebmailCalendarWorkspaceProps) {
   const Template = WebmailCalendarWorkspaceDefault;
+  // M5：通知二次确认对话框与撤销条的宿主由 App 级的全局宿主提供（见 SyncConfirmHostGate），
+  // 令牌 / 密码只存在于宿主的 React 状态。
   return <Template {...props} />;
 }

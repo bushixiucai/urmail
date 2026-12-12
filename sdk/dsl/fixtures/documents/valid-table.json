@@ -1,0 +1,76 @@
+{
+  "description": "table：列定义、格式与行点击",
+  "doc": {
+    "dsl": 1,
+    "state": {
+      "stage": "lead",
+      "tab": "list",
+      "q": ""
+    },
+    "data": {
+      "deals": {
+        "kind": "collection",
+        "collection": "deals",
+        "filter": [
+          {
+            "field": "stage",
+            "op": "eq",
+            "value": {
+              "$expr": "state.stage"
+            }
+          }
+        ],
+        "sort": [
+          {
+            "field": "_updated_at",
+            "dir": "desc"
+          }
+        ],
+        "limit": 50
+      }
+    },
+    "root": {
+      "type": "table",
+      "source": "deals",
+      "page_size": 25,
+      "columns": [
+        {
+          "label": "标题",
+          "value": {
+            "$expr": "row.title"
+          }
+        },
+        {
+          "label": "金额",
+          "value": {
+            "$expr": "row.amount"
+          },
+          "format": "number",
+          "align": "end"
+        },
+        {
+          "label": "阶段",
+          "value": {
+            "$expr": "row.stage"
+          },
+          "format": "badge"
+        }
+      ],
+      "on_row_click": [
+        {
+          "type": "open_dialog",
+          "title": {
+            "$expr": "row.title"
+          },
+          "content": {
+            "type": "text",
+            "value": {
+              "$expr": "row.stage"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "expect": []
+}

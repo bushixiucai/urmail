@@ -23,6 +23,8 @@ vi.mock("react-i18next", () => ({
 
 vi.mock("@/features/webmail/mailbox-api", () => ({
   mailboxRequest: mocks.mailboxRequest,
+  // Read by the `directory.person.card` plugin slot; no session → no plugin UI.
+  getMailboxAddress: () => null,
 }));
 
 function renderDirectory() {

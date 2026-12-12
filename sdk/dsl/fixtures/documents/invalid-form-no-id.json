@@ -1,0 +1,22 @@
+{
+  "description": "form 必须有 id",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "form",
+      "fields": [
+        {
+          "name": "s",
+          "type": "text",
+          "label": "S"
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_MISSING_PROP",
+      "path": "/root/id"
+    }
+  ]
+}

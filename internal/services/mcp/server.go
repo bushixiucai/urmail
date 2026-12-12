@@ -227,6 +227,16 @@ type ServerConfig struct {
 	SendRateLimiter            SendRateLimiter
 	RequireNewRecipientConfirm bool
 	DisableNewRecipientConfirm bool
+	// PluginTools 可选：暴露应用经 mcp.tool@1 声明的工具（名称形如 app_id.tool）。
+	PluginTools PluginToolProvider
+}
+
+// PluginToolProvider 把应用声明的工具接入 MCP。内置工具名不含 "."，应用工具名一定含 "."，
+// 两者命名空间互不相交；应用工具永远不能覆盖内置工具。
+// CallTool 的 handled=false 表示该名称不属于应用工具（交回 MCP 返回 unknown tool）。
+type PluginToolProvider interface {
+	ListTools(ctx context.Context, p principal.Principal) []ToolDefinition
+	CallTool(ctx context.Context, p principal.Principal, name string, args json.RawMessage) (res CallToolResult, rpcErr *RPCError, handled bool)
 }
 
 // Server implements the core MCP JSON-RPC 2.0 engine and tool dispatch.
@@ -235,6 +245,7 @@ type Server struct {
 	serverInfo                 ServerInfo
 	sendLimiter                SendRateLimiter
 	requireNewRecipientConfirm bool
+	pluginTools                PluginToolProvider
 }
 
 // NewServer constructs an MCP Server with the given configuration.
@@ -262,6 +273,7 @@ func NewServer(cfg ServerConfig) *Server {
 		},
 		sendLimiter:                cfg.SendRateLimiter,
 		requireNewRecipientConfirm: requireConfirm,
+		pluginTools:                cfg.PluginTools,
 	}
 }
 
@@ -327,7 +339,7 @@ func (s *Server) HandleJSONRPC(ctx context.Context, p principal.Principal, raw [
 		if !isAuthenticated(p) {
 			return errorResponse(req.ID, CodeUnauthorized, "authentication required", nil), nil
 		}
-		tools := s.listToolsForPrincipal(p)
+		tools := s.listToolsForPrincipal(ctx, p)
 		return resultResponse(req.ID, ListToolsResult{Tools: tools}), nil
 
 	case "tools/call":

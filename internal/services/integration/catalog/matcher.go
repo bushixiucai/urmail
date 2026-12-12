@@ -109,6 +109,7 @@ func IsReleaseCompatible(kind string, rel ReleaseEntry, core contracts.CoreContr
 		UrmailVersion:    compat.UrmailVersion,
 		TestedUpTo:       compat.TestedUpTo,
 		UIContract:       compat.UIContract,
+		DSL:              compat.DSL,
 		Hooks:            slices.Clone(rel.Hooks),
 		BackendHooks:     slices.Clone(rel.BackendHooks),
 		Events:           rel.declaredEvents(),

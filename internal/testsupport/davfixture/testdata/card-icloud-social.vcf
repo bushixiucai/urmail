@@ -1,0 +1,12 @@
+BEGIN:VCARD
+VERSION:3.0
+PRODID:-//Apple Inc.//iOS 17.2//EN
+N:Social;Sam;;;
+FN:Sam Social
+EMAIL;type=INTERNET;type=WORK:sam@example.org
+X-SOCIALPROFILE;type=twitter;x-user=samsocial:https://twitter.com/samsocial
+IMPP;X-SERVICE-TYPE=Skype:skype:sam.social
+X-ABRELATEDNAMES;type=pref:Pat Partner
+X-ABLabel:_$!<Spouse>!$_
+UID:icloud-contact-2
+END:VCARD

@@ -125,7 +125,7 @@ func (q *Queries) PlatformDiscardStaleCalendarReminders(ctx context.Context) err
 }
 
 const platformFindSchedulingEvent = `-- name: PlatformFindSchedulingEvent :one
-SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at FROM mailbox_events WHERE tenant_id=$1 AND mailbox_id=$2 AND uid=$3 AND deleted_at IS NULL ORDER BY id LIMIT 1 FOR UPDATE
+SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at, trashed_by, trash_prev_status, purge_after FROM mailbox_events WHERE tenant_id=$1 AND mailbox_id=$2 AND uid=$3 AND deleted_at IS NULL ORDER BY id LIMIT 1 FOR UPDATE
 `
 
 type PlatformFindSchedulingEventParams struct {
@@ -166,6 +166,9 @@ func (q *Queries) PlatformFindSchedulingEvent(ctx context.Context, arg PlatformF
 		&i.InvitationResponse,
 		&i.Reminders,
 		&i.ReminderScannedAt,
+		&i.TrashedBy,
+		&i.TrashPrevStatus,
+		&i.PurgeAfter,
 	)
 	return i, err
 }
@@ -246,12 +249,12 @@ func (q *Queries) PlatformPublishDueCalendarReminders(ctx context.Context) (int6
 const platformRecordSchedulingReply = `-- name: PlatformRecordSchedulingReply :one
 WITH next AS (
  UPDATE mailbox_events e SET attendees=$4,version=e.version+1,updated_at=now()
- WHERE e.tenant_id=$1 AND e.mailbox_id=$2 AND e.id=$3 AND e.version=$5 AND e.deleted_at IS NULL RETURNING id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at
+ WHERE e.tenant_id=$1 AND e.mailbox_id=$2 AND e.id=$3 AND e.version=$5 AND e.deleted_at IS NULL RETURNING id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at, trashed_by, trash_prev_status, purge_after
 ), logged AS (
  INSERT INTO mailbox_changes(tenant_id,mailbox_id,resource_type,resource_id,version,deleted)
  SELECT tenant_id,mailbox_id,'event',id,version,false FROM next
 )
-SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at FROM next
+SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at, trashed_by, trash_prev_status, purge_after FROM next
 `
 
 type PlatformRecordSchedulingReplyParams struct {
@@ -291,6 +294,9 @@ type PlatformRecordSchedulingReplyRow struct {
 	InvitationResponse  string `json:"invitation_response"`
 	Reminders           []byte `json:"reminders"`
 	ReminderScannedAt   int64  `json:"reminder_scanned_at"`
+	TrashedBy           string `json:"trashed_by"`
+	TrashPrevStatus     string `json:"trash_prev_status"`
+	PurgeAfter          int64  `json:"purge_after"`
 }
 
 func (q *Queries) PlatformRecordSchedulingReply(ctx context.Context, arg PlatformRecordSchedulingReplyParams) (PlatformRecordSchedulingReplyRow, error) {
@@ -331,6 +337,9 @@ func (q *Queries) PlatformRecordSchedulingReply(ctx context.Context, arg Platfor
 		&i.InvitationResponse,
 		&i.Reminders,
 		&i.ReminderScannedAt,
+		&i.TrashedBy,
+		&i.TrashPrevStatus,
+		&i.PurgeAfter,
 	)
 	return i, err
 }
@@ -365,7 +374,7 @@ WITH candidate AS (
  SELECT id FROM mailbox_events WHERE deleted_at IS NULL AND status<>'cancelled' AND reminders<>'[]'::jsonb
  ORDER BY reminder_scanned_at,id FOR UPDATE SKIP LOCKED LIMIT 50
 )
-UPDATE mailbox_events e SET reminder_scanned_at=now() FROM candidate c WHERE e.id=c.id RETURNING e.id, e.tenant_id, e.mailbox_id, e.calendar_id, e.uid, e.version, e.sequence, e.summary, e.description, e.location, e.starts_at, e.ends_at, e.all_day, e.timezone, e.rrule, e.status, e.created_at, e.updated_at, e.deleted_at, e.attendees, e.recurrence_overrides, e.organizer, e.invitation_sequence, e.invitation_stamp, e.invitation_digest, e.invitation_response, e.reminders, e.reminder_scanned_at
+UPDATE mailbox_events e SET reminder_scanned_at=now() FROM candidate c WHERE e.id=c.id RETURNING e.id, e.tenant_id, e.mailbox_id, e.calendar_id, e.uid, e.version, e.sequence, e.summary, e.description, e.location, e.starts_at, e.ends_at, e.all_day, e.timezone, e.rrule, e.status, e.created_at, e.updated_at, e.deleted_at, e.attendees, e.recurrence_overrides, e.organizer, e.invitation_sequence, e.invitation_stamp, e.invitation_digest, e.invitation_response, e.reminders, e.reminder_scanned_at, e.trashed_by, e.trash_prev_status, e.purge_after
 `
 
 func (q *Queries) PlatformTakeReminderScan(ctx context.Context) ([]MailboxEvents, error) {
@@ -406,6 +415,9 @@ func (q *Queries) PlatformTakeReminderScan(ctx context.Context) ([]MailboxEvents
 			&i.InvitationResponse,
 			&i.Reminders,
 			&i.ReminderScannedAt,
+			&i.TrashedBy,
+			&i.TrashPrevStatus,
+			&i.PurgeAfter,
 		); err != nil {
 			return nil, err
 		}

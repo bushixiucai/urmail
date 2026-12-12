@@ -1,0 +1,22 @@
+{
+  "description": "open_composer 不接受 auto_send",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "button",
+      "label": "x",
+      "on_click": [
+        {
+          "type": "open_composer",
+          "auto_send": true
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_FORBIDDEN_PROP",
+      "path": "/root/on_click/0/auto_send"
+    }
+  ]
+}

@@ -100,6 +100,8 @@ export class ApiRequestError extends Error {
   /** The backend-provided message, which doubles as an i18n catalogue key. */
   readonly messageKey: string;
   readonly params: Record<string, unknown>;
+  /** Structured, code-specific context (M5: `required_ack`, `lock_reason`). */
+  readonly details?: unknown;
 
   constructor(status: number, body: ApiError, retryAfterMs?: number) {
     super(body.error.message || body.error.code);
@@ -109,6 +111,7 @@ export class ApiRequestError extends Error {
     this.code = body.error.code;
     this.messageKey = body.error.message ?? "";
     this.params = body.error.params ?? {};
+    this.details = body.error.details;
   }
 }
 

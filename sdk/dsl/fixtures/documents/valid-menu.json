@@ -1,0 +1,33 @@
+{
+  "description": "menu：菜单项",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "menu",
+      "label": "更多",
+      "items": [
+        {
+          "label": "刷新",
+          "on_click": [
+            {
+              "type": "invoke",
+              "target": "ui_action",
+              "name": "sync_now"
+            }
+          ]
+        },
+        {
+          "label": "删除",
+          "danger": true,
+          "on_click": [
+            {
+              "type": "notify",
+              "message": "x"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expect": []
+}

@@ -1,0 +1,18 @@
+BEGIN:VCARD
+VERSION:3.0
+PRODID:-//Google Inc.//Google Contacts//EN
+N:Example;Bob;Q.;Dr.;Jr.
+FN:Dr. Bob Q. Example Jr.
+EMAIL;TYPE=INTERNET;TYPE=WORK:bob@work.example
+EMAIL;TYPE=INTERNET;TYPE=HOME:bob@home.example
+TEL;TYPE=WORK:+1 555 0100
+TEL;TYPE=HOME:+1 555 0101
+TEL;TYPE=CELL:+1 555 0102
+ADR;TYPE=WORK:;;1 Main St;Springfield;IL;62701;USA
+ADR;TYPE=HOME:;;2 Side Rd;Shelbyville;IL;62565;USA
+ORG:Example Corp;R&D
+TITLE:Principal Engineer
+BDAY:1985-03-17
+NOTE:First line\nSecond line\, with comma
+UID:g-contact-2
+END:VCARD

@@ -60,6 +60,48 @@ describe("loadContract", () => {
     );
     expect(() => loadContract(file)).toThrow(/unknown stability/);
   });
+
+  it("exposes optional since/context of every real UI slot", () => {
+    const { uiSlots } = loadContract();
+    expect(uiSlots.size).toBe(19);
+    expect(uiSlots.get("mail.reading.sidebar")).toEqual({
+      since: 2,
+      context: ["folder", "uid", "uid_validity"],
+      surface: "button",
+    });
+    expect(uiSlots.get("contacts.card")).toEqual({
+      since: 2,
+      context: ["contact_id", "email", "display_name"],
+      surface: "panel",
+    });
+    expect(uiSlots.get("mail.message.row.badge")?.surface).toBe("badge");
+  });
+
+  it("allows uiSlots without since/context but rejects malformed values", () => {
+    const base = { version: 2, uiActions: ["a.b", "c.d"] };
+    const ok = write(
+      "slots-ok.json",
+      JSON.stringify({ ...base, uiSlots: [{ name: "a.b" }] }),
+    );
+    expect(loadContract(ok).uiSlots.get("a.b")).toEqual({
+      since: undefined,
+      context: undefined,
+      surface: undefined,
+    });
+    const bad = (slot: object, pattern: RegExp) => {
+      const file = write(
+        "slots-bad.json",
+        JSON.stringify({ ...base, uiSlots: [slot] }),
+      );
+      expect(() => loadContract(file)).toThrow(pattern);
+    };
+    bad({ name: "a.b", since: "2" }, /"since" must be a positive integer/);
+    bad({ name: "a.b", context: "uid" }, /"context" must be an array/);
+    bad({ name: "x.y" }, /not listed in "uiActions"/);
+    bad({ name: "a.b", surface: "iframe" }, /"surface" must be one of/);
+    bad({ name: "a.b", context: ["Bad-Name"] }, /unique snake_case/);
+    bad({ name: "a.b", context: ["uid", "uid"] }, /unique snake_case/);
+  });
 });
 
 describe("findReferences", () => {

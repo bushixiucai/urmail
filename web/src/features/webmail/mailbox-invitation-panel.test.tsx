@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { ApiRequestError } from "@/lib/api/client";
+import { registerSyncConfirmHost } from "@/features/workspace/sync/sync-confirm-flow";
 import {
   MailboxInvitationPanel,
   type CalendarMailInvitation,
@@ -191,4 +192,77 @@ it("falls back cleanly when an imported invitation has an unsupported timezone",
   invitation.event!.timezone = "Invalid/Bogus_Zone";
   const view = mount();
   await view.findByText("Verified calendar meeting");
+});
+
+it("falls back to a confirmed RSVP when the event's calendar is governed by a writable link", async () => {
+  invitation = {
+    ...invitation,
+    linked_event: { id: 7, version: 3, response: "needs-action" },
+  };
+  const confirm = vi.fn(
+    async (req: { submit: (g: unknown) => Promise<unknown> }) =>
+      req.submit({ token: "tok", ack: { flags: ["external"] } }),
+  );
+  const off = registerSyncConfirmHost({
+    confirm: confirm as never,
+    applied: vi.fn(),
+  });
+  state.request.mockImplementation(
+    async (
+      path: string,
+      options?: { method?: string; headers?: Record<string, string> },
+    ) => {
+      if (path.startsWith("/api/v1/mailbox/calendars/invitations")) {
+        if (options?.method === "POST") {
+          throw new ApiRequestError(409, {
+            error: { code: "SYNC_SCHEDULING_MANAGED", message: "x" },
+          });
+        }
+        return invitation;
+      }
+      if (
+        path.endsWith("/rsvp") &&
+        !options?.headers?.["X-Urmail-Sync-Confirm"]
+      ) {
+        throw new ApiRequestError(428, {
+          error: { code: "SYNC_CONFIRM_REQUIRED", message: "x" },
+        });
+      }
+      if (path.endsWith("/sync-preview")) {
+        return { plan: { required: true }, confirm: { token: "tok" } };
+      }
+      return { id: 7, version: 4 };
+    },
+  );
+  const view = mount();
+  fireEvent.click(
+    await view.findByRole("button", { name: "invitation.action.accept" }),
+  );
+  await view.findByRole("status");
+  expect(confirm).toHaveBeenCalledTimes(1);
+  const rsvp = state.request.mock.calls.filter(([p]) =>
+    String(p).endsWith("/events/7/rsvp"),
+  );
+  expect(rsvp).toHaveLength(2);
+  expect(rsvp[1][1].headers).toEqual({ "X-Urmail-Sync-Confirm": "tok" });
+  expect(rsvp[1][1].body).toMatchObject({ partstat: "accepted" });
+  off();
+});
+
+it("keeps showing the server's message when there is no linked event to RSVP to", async () => {
+  state.request.mockImplementation(
+    async (_path: string, options?: { method?: string }) => {
+      if (options?.method === "POST") {
+        throw new ApiRequestError(409, {
+          error: { code: "SYNC_SCHEDULING_MANAGED", message: "x" },
+        });
+      }
+      return invitation;
+    },
+  );
+  const view = mount();
+  fireEvent.click(
+    await view.findByRole("button", { name: "invitation.action.accept" }),
+  );
+  await waitFor(() => expect(view.queryByRole("alert")).not.toBeNull());
 });

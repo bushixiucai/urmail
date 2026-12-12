@@ -1433,6 +1433,311 @@ paths:
         "200":
           description: Catalog source synchronized
 
+  /plugins/capability-bindings:
+    get:
+      operationId: listCapabilityBindings
+      summary: List approved capability bindings and each application's requires status (admin, plugins:read)
+      tags: [Plugins]
+      parameters:
+        - name: caller
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: provider
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [approved, revoked]
+      responses:
+        "200":
+          description: Bindings plus requirements (approved, unbound or provider_missing)
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: approveCapabilityBinding
+      summary: Approve a caller → provider capability binding for core:broker@1 (super admin, step-up)
+      tags: [Plugins]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [caller_plugin_id, provider_plugin_id, capability]
+              properties:
+                caller_plugin_id:
+                  type: string
+                provider_plugin_id:
+                  type: string
+                capability:
+                  type: string
+                  description: Custom capability id, cap:<provider_app_id>.<name>@N
+      responses:
+        "201":
+          description: Binding approved
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          description: The caller does not require, or the provider does not provide, the capability
+
+  /plugins/capability-bindings/{id}:
+    delete:
+      operationId: revokeCapabilityBinding
+      summary: Revoke a capability binding (super admin, step-up)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: Binding revoked
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Binding not found
+
+  /declarative-apps:
+    get:
+      operationId: listDeclarativeApps
+      summary: List declarative (unsigned, self-built) apps (admin, plugins:read)
+      tags: [Plugins]
+      responses:
+        "200":
+          description: "`{apps: [plugin record]}` - every declarative app (local.*), not paginated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: importDeclarativeApp
+      summary: Import a previewed declarative manifest; the app stays unapproved and inert until approved (super admin)
+      tags: [Plugins]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [manifest, digest]
+              properties:
+                manifest:
+                  type: object
+                  description: Declarative manifest (kind plugin, runtime declarative, urmail_version >= 2.8.0)
+                digest:
+                  type: string
+                  description: Digest returned by the preview of this exact manifest
+      responses:
+        "201":
+          description: "Imported; `{plugin, package, staged, unchanged}`. A new version of a running app is staged until approved"
+        "200":
+          description: Unchanged (same digest as the current version)
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: ID conflicts with an existing application, or the digest does not match
+        "422":
+          description: Manifest invalid (problem carries the issue list) or incompatible with this core
+
+  /declarative-apps/preview:
+    post:
+      operationId: previewDeclarativeApp
+      summary: Dry-run an import - validation issues, derived permissions and permission diff, no writes (admin, plugins:write)
+      tags: [Plugins]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [manifest]
+              properties:
+                manifest:
+                  type: object
+      responses:
+        "200":
+          description: "`{preview}` - valid=false carries issues[] (path, code, message); valid=true carries digest, unsigned, action (install | new_version | unchanged | blocked), conflict, compatible, permissions, permission_diff, existing and summary"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /declarative-apps/{id}:
+    get:
+      operationId: getDeclarativeApp
+      summary: Get a declarative app with the version awaiting approval (admin, plugins:read)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Declarative app id, local.<slug>
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "`{plugin, unsigned: true, pending_digest?, pending_version?, pending_permissions?}`. While a new version is staged `plugin.manifest` is still the running version and `plugin.permission_diff` is the staged version's expansion; the version to review and to quote in POST .../approve is `pending_digest` (permissions requested by it: `pending_permissions`). There is no separate /pending route."
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Not found
+    delete:
+      operationId: uninstallDeclarativeApp
+      summary: Uninstall a declarative app; collection data is kept (super admin, step-up). Purge via DELETE /plugins/{id}/data
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Declarative app id, local.<slug>
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "Uninstalled, data kept: `{plugin_id, uninstalled: true, data_kept: true}`"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Not found
+
+  /declarative-apps/{id}/approve:
+    post:
+      operationId: approveDeclarativeApp
+      summary: Approve and enable the pending version; the digest must match what the admin reviewed (super admin, step-up)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Declarative app id, local.<slug>
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [digest]
+              properties:
+                digest:
+                  type: string
+      responses:
+        "200":
+          description: Approved and enabled
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Digest mismatch
+
+  /declarative-apps/{id}/enable:
+    post:
+      operationId: enableDeclarativeApp
+      summary: Re-enable an approved declarative app; refused while a new version awaits approval (super admin, step-up)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Declarative app id, local.<slug>
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Enabled
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: A new version requires approval
+
+  /declarative-apps/{id}/disable:
+    post:
+      operationId: disableDeclarativeApp
+      summary: Disable a declarative app; data, history and approval are kept (admin, plugins:write)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Declarative app id, local.<slug>
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Disabled
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /declarative-apps/{id}/versions:
+    get:
+      operationId: listDeclarativeAppVersions
+      summary: Version history with the active and staged versions marked (admin, plugins:read)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Declarative app id, local.<slug>
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "`{versions: [{version, digest, installed_at, active, staged}]}`, newest first"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /declarative-apps/{id}/rollback:
+    post:
+      operationId: rollbackDeclarativeApp
+      summary: Roll back to an earlier version in the history (super admin, step-up)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Declarative app id, local.<slug>
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version:
+                  type: string
+      responses:
+        "200":
+          description: Rolled back
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /declarative-apps/{id}/export:
+    get:
+      operationId: exportDeclarativeApp
+      summary: Export the running version's manifest as JSON (admin, plugins:read)
+      tags: [Plugins]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Declarative app id, local.<slug>
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "`{plugin_id, version, digest, manifest}` - manifest is the JSON object of the running version"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
   /plugins/catalog-updates:
     get:
       operationId: listCatalogUpdates

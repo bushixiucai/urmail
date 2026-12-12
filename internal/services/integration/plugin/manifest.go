@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bushixiucai/urmail/internal/domain/collections"
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
 )
 
@@ -88,6 +89,14 @@ type CompatibilityManifest struct {
 	// UIContract is the minimum core UI contract version (data-um-* / --um-*
 	// surface) the plugin frontend was built against. Zero means undeclared (== 1).
 	UIContract int `json:"ui_contract,omitempty"`
+	// DSL is the optional version range of the core declarative view DSL the
+	// application requires (EX-04, §5.14). host_call needs no field of its own: it is
+	// expressed through the host_abi floor. A manifest that declares any field newer
+	// than the 2.6 core (dsl, providers.ext, events_published, cap: provides,
+	// core:workspace/collections/jobs/broker host capabilities, custom-event
+	// subscriptions) must also declare a urmail_version floor of at least
+	// contracts.NewFieldsMinCoreVersion; ParseManifest enforces this.
+	DSL string `json:"dsl,omitempty"`
 }
 
 // BackendHookManifest declares a legacy filter or action bound to a
@@ -181,37 +190,60 @@ type ConsoleMenuManifest struct {
 
 // Manifest describes a urMail plugin (Plugin Manifest v4, the only supported schema).
 type Manifest struct {
-	SchemaVersion        int                    `json:"schema_version"`
-	Kind                 string                 `json:"kind,omitempty"`
-	ID                   string                 `json:"id"`
-	Name                 string                 `json:"name,omitempty"`
-	Version              string                 `json:"version"`
-	Publisher            string                 `json:"publisher,omitempty"`
-	Description          string                 `json:"description,omitempty"`
-	Icon                 string                 `json:"icon,omitempty"`
-	I18nConfig           *I18nManifest          `json:"-"`
-	Author               string                 `json:"author,omitempty"`
-	License              string                 `json:"license,omitempty"`
-	Compatibility        *CompatibilityManifest `json:"compatibility,omitempty"`
-	Wasm                 *WasmManifest          `json:"wasm,omitempty"`
-	HostCapabilities     []string               `json:"host_capabilities,omitempty"`
-	Provides             []string               `json:"provides,omitempty"`
-	Scopes               []string               `json:"scopes"`
-	AccountLinking       *bool                  `json:"account_linking,omitempty"`
-	DelegatedScopes      []string               `json:"delegated_scopes,omitempty"`
-	Events               []string               `json:"events,omitempty"`
-	Routes               []RouteManifest        `json:"routes,omitempty"`
-	AllowedHosts         []string               `json:"allowed_hosts,omitempty"`
-	Ticks                []TickManifest         `json:"ticks,omitempty"`
-	Actions              []ActionManifest       `json:"actions,omitempty"`
-	Hooks                []HookManifest         `json:"hooks,omitempty"`
-	BackendHooks         []BackendHookManifest  `json:"backend_hooks,omitempty"`
-	Providers            *contracts.Providers   `json:"providers,omitempty"`
-	Frontend             *FrontendManifest      `json:"frontend,omitempty"`
-	ConsoleMenus         []ConsoleMenuManifest  `json:"console_menus,omitempty"`
-	UserSettingsSchema   json.RawMessage        `json:"user_settings_schema,omitempty"`
-	PlatformConfigSchema json.RawMessage        `json:"platform_config_schema,omitempty"`
-	ConfigSchema         json.RawMessage        `json:"config_schema"`
+	SchemaVersion int    `json:"schema_version"`
+	Kind          string `json:"kind,omitempty"`
+	// Runtime 仅纯声明式应用使用（"declarative"，EX-08）；.urplug 清单的 ParseManifest 一律拒绝它。
+	Runtime          string                 `json:"runtime,omitempty"`
+	ID               string                 `json:"id"`
+	Name             string                 `json:"name,omitempty"`
+	Version          string                 `json:"version"`
+	Publisher        string                 `json:"publisher,omitempty"`
+	Description      string                 `json:"description,omitempty"`
+	Icon             string                 `json:"icon,omitempty"`
+	I18nConfig       *I18nManifest          `json:"-"`
+	Author           string                 `json:"author,omitempty"`
+	License          string                 `json:"license,omitempty"`
+	Compatibility    *CompatibilityManifest `json:"compatibility,omitempty"`
+	Wasm             *WasmManifest          `json:"wasm,omitempty"`
+	HostCapabilities []string               `json:"host_capabilities,omitempty"`
+	Provides         []string               `json:"provides,omitempty"`
+	// EventsPublished declares the custom events this application publishes
+	// (EX-14, EX-28): plugin.<id>.<name>.v<N>. Optional, Manifest v5 only.
+	EventsPublished []contracts.PublishedEvent `json:"events_published,omitempty"`
+	// Requires declares the capabilities this application calls through core:broker@1
+	// (EX-14): cap:<app_id>.<name>@N. Calls additionally need an admin-approved binding.
+	// Optional, Manifest v5 only.
+	Requires []string `json:"requires,omitempty"`
+	// Collections declares the declarative collections served by core:collections@1
+	// (EX-12, EX-13): schema, indexes, visibility, retention and quota. Optional,
+	// Manifest v5 only; it also requires the core:collections@1 host capability.
+	Collections          []collections.Declaration `json:"collections,omitempty"`
+	Scopes               []string                  `json:"scopes"`
+	AccountLinking       *bool                     `json:"account_linking,omitempty"`
+	DelegatedScopes      []string                  `json:"delegated_scopes,omitempty"`
+	Events               []string                  `json:"events,omitempty"`
+	Routes               []RouteManifest           `json:"routes,omitempty"`
+	AllowedHosts         []string                  `json:"allowed_hosts,omitempty"`
+	Ticks                []TickManifest            `json:"ticks,omitempty"`
+	Actions              []ActionManifest          `json:"actions,omitempty"`
+	Hooks                []HookManifest            `json:"hooks,omitempty"`
+	BackendHooks         []BackendHookManifest     `json:"backend_hooks,omitempty"` // 已退役，保留解析
+	Providers            *contracts.Providers      `json:"providers,omitempty"`
+	Frontend             *FrontendManifest         `json:"frontend,omitempty"` // 已退役，保留解析
+	ConsoleMenus         []ConsoleMenuManifest     `json:"console_menus,omitempty"`
+	UserSettingsSchema   json.RawMessage           `json:"user_settings_schema,omitempty"`
+	PlatformConfigSchema json.RawMessage           `json:"platform_config_schema,omitempty"`
+	ConfigSchema         json.RawMessage           `json:"config_schema"`
+
+	// 以下字段只属于纯声明式应用（runtime:"declarative"，设计 §5.12），见 manifest_declarative.go。
+	Views               []DeclarativeView               `json:"views,omitempty"`
+	Forms               []DeclarativeForm               `json:"forms,omitempty"`
+	Nav                 []DeclarativeNavItem            `json:"nav,omitempty"`
+	DashboardWidgets    []DeclarativeWidget             `json:"dashboard_widgets,omitempty"`
+	Search              *DeclarativeSearch              `json:"search,omitempty"`
+	NotificationSources []DeclarativeNotificationSource `json:"notification_sources,omitempty"`
+	Reminders           []DeclarativeReminder           `json:"reminders,omitempty"`
+	Operations          []DeclarativeOperation          `json:"operations,omitempty"`
 }
 
 type manifestFields Manifest
@@ -358,6 +390,14 @@ func checkRemovedKeys(raw []byte) error {
 // During the release preparation, both v4 and v5 packages can be parsed.
 // The production cutover will retire v4 installation and loading.
 func ParseManifest(raw []byte) (Manifest, error) {
+	return ParseManifestWith(raw, contracts.BuiltinDescriptors())
+}
+
+// ParseManifestWith is ParseManifest with an explicit contract descriptor set used to
+// validate providers.ext. ParseManifest uses the built-in set, in which no contract
+// accepts ext declarations until a core release registers one (contract packs are
+// deferred, EX-26); the explicit set is the overlay point for them.
+func ParseManifestWith(raw []byte, descriptors contracts.DescriptorSet) (Manifest, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return Manifest{}, fmt.Errorf("%w: empty manifest", ErrInvalidManifest)
 	}
@@ -365,6 +405,9 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		return Manifest{}, err
 	}
 	if err := checkRemovedKeys(raw); err != nil {
+		return Manifest{}, err
+	}
+	if err := rejectDeclarativeOnlyKeys(raw); err != nil {
 		return Manifest{}, err
 	}
 
@@ -404,11 +447,16 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		return Manifest{}, err
 	}
 	if m.SchemaVersion == contracts.AppPlatformManifestVersion {
-		if err := validateProviderManifest(&m); err != nil {
+		if err := validateProviderManifest(&m, descriptors); err != nil {
+			return Manifest{}, err
+		}
+		if err := validateExtensionDeclarations(&m); err != nil {
 			return Manifest{}, err
 		}
 	} else if m.Providers != nil {
 		return Manifest{}, fmt.Errorf("%w: providers requires manifest v5", ErrInvalidManifest)
+	} else if err := rejectV5OnlyExtensions(&m); err != nil {
+		return Manifest{}, err
 	}
 
 	for _, scope := range m.Scopes {
@@ -420,6 +468,9 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		if !tokenPattern.MatchString(scope) {
 			return Manifest{}, fmt.Errorf("%w: invalid delegated_scope %q", ErrInvalidManifest, scope)
 		}
+	}
+	if err := validateWorkspaceScopes(m.Scopes, m.DelegatedScopes); err != nil {
+		return Manifest{}, err
 	}
 	for _, ev := range m.Events {
 		if !tokenPattern.MatchString(ev) {
@@ -933,8 +984,11 @@ func (m Manifest) EffectiveCompatibility() contracts.PluginCompatInput {
 		Provides:         slices.Clone(m.Provides),
 		Events:           m.DeclaredEvents(),
 		HostCapabilities: slices.Clone(m.HostCapabilities),
+		AppID:            m.ID,
+		PublishedEvents:  slices.Clone(m.EventsPublished),
 	}
 	if m.Compatibility != nil {
+		in.DSL = m.Compatibility.DSL
 		in.HostABI = m.Compatibility.HostABI
 		in.HostAPI = m.Compatibility.HostAPI
 		in.CoreSDK = m.Compatibility.CoreSDK
@@ -962,7 +1016,30 @@ func (m Manifest) PermissionSnapshot() contracts.PermissionSnapshot {
 		ProviderAccess:   m.Providers.AccessEntries(m.DeclaredEvents()),
 		Hooks:            toHookCompatSpecs(m.Hooks),
 		BackendHooks:     toBackendHookSpecs(m.BackendHooks),
+		PublishedEvents:  publishedEventSnapshotEntries(m),
+		Provides:         extensionProvides(m),
+		Requires:         slices.Clone(m.Requires),
+		Collections:      declarativeCollections(m),
+		DeclarativeOps:   declarativeOps(m),
 	}
+}
+
+// declarativeCollections / declarativeOps 只对纯声明式应用填充：它没有可审查的代码，
+// 批准内容就是它会创建的集合与能做的白名单操作 / 提醒。wasm 应用的行为不变。
+func declarativeCollections(m Manifest) []string {
+	if !m.IsDeclarative() {
+		return nil
+	}
+	colls, _ := declarativeSnapshotEntries(m)
+	return colls
+}
+
+func declarativeOps(m Manifest) []string {
+	if !m.IsDeclarative() {
+		return nil
+	}
+	_, ops := declarativeSnapshotEntries(m)
+	return ops
 }
 
 // routeSnapshotEntries renders route paths plus per-route script origins as the

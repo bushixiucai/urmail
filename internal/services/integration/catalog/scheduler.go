@@ -166,7 +166,8 @@ func (s *Scheduler) SyncAndAutoUpdate(ctx context.Context) error {
 		return nil
 	}
 
-	core := contracts.CurrentCoreContracts(s.normalizedCoreVersion())
+	// EX-29：Catalog 调度属于服务端评估，叠加已安装应用声明的快照（Plugins 为 nil 时降级为仅内建）。
+	core := s.Plugins.ContractsFor(ctx, s.normalizedCoreVersion())
 	bundledDir := strings.TrimSpace(s.BundledDir)
 	if bundledDir == "" {
 		bundledDir = DefaultBundledDir

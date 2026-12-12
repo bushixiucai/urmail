@@ -1,0 +1,68 @@
+{
+  "description": "list：集合数据源 + 行模板 + 行点击",
+  "doc": {
+    "dsl": 1,
+    "state": {
+      "stage": "lead",
+      "tab": "list",
+      "q": ""
+    },
+    "data": {
+      "deals": {
+        "kind": "collection",
+        "collection": "deals",
+        "filter": [
+          {
+            "field": "stage",
+            "op": "eq",
+            "value": {
+              "$expr": "state.stage"
+            }
+          }
+        ],
+        "sort": [
+          {
+            "field": "_updated_at",
+            "dir": "desc"
+          }
+        ],
+        "limit": 50
+      }
+    },
+    "root": {
+      "type": "list",
+      "source": "deals",
+      "page_size": 20,
+      "item": {
+        "title": {
+          "$expr": "row.title"
+        },
+        "subtitle": {
+          "$expr": "concat(row.stage, ' · ', format_number(row.amount, 2))"
+        },
+        "meta": {
+          "$expr": "format_date(row._updated_at, 'date')"
+        },
+        "badge": {
+          "text": {
+            "$expr": "upper(row.stage)"
+          },
+          "tone": "info"
+        },
+        "on_click": [
+          {
+            "type": "navigate",
+            "to": {
+              "$expr": "concat('/apps/crm/deals/', row.id)"
+            }
+          }
+        ]
+      },
+      "empty": {
+        "type": "empty",
+        "title": "暂无商机"
+      }
+    }
+  },
+  "expect": []
+}

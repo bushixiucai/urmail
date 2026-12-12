@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/bushixiucai/urmail/internal/domain/collab"
+	"github.com/bushixiucai/urmail/internal/services/workspace/sync/synctypes"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -350,6 +351,39 @@ func IsConflict(err error) bool {
 func IsReadOnlySource(err error) bool {
 	var pg *pgconn.PgError
 	return errors.As(err, &pg) && pg.Code == "42501" && pg.ConstraintName == "dav_sources_readonly"
+}
+
+// guardViolation 识别调度守卫（sync_sched_guard，M5 T2b）以 42501 + CONSTRAINT 报告的拒绝。
+func guardViolation(err error, constraint string) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "42501" && pg.ConstraintName == constraint
+}
+
+// IsSyncConfirmRequired 报告写入触达他人（受影响的日程变更）但缺少已消费的确认令牌。
+func IsSyncConfirmRequired(err error) bool {
+	return guardViolation(err, synctypes.ConstraintSyncConfirmRequired)
+}
+
+// IsSyncItemLocked 报告条目被锁定（参会人类 / 外部组织者 / 超限等）；原因在 PG DETAIL。
+func IsSyncItemLocked(err error) bool { return guardViolation(err, synctypes.ConstraintSyncItemLocked) }
+
+// IsSyncSchedulingLocked 报告链路或租户当前禁止调度类编辑（熔断 / 疑似双发 / 管理员锁 / 租户开关）。
+func IsSyncSchedulingLocked(err error) bool {
+	return guardViolation(err, synctypes.ConstraintSyncSchedulingLocked)
+}
+
+// IsSyncGuardRejection 报告任一调度守卫拒绝（EAS 等「服务端版本为准」的协议据此返回冲突状态）。
+func IsSyncGuardRejection(err error) bool {
+	return IsSyncConfirmRequired(err) || IsSyncItemLocked(err) || IsSyncSchedulingLocked(err)
+}
+
+// SyncItemLockReason 返回 sync_item_locked 的锁因（PG DETAIL，如 ATTENDEE / FOREIGN）；不是该错误时返回空串。
+func SyncItemLockReason(err error) string {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "42501" && pg.ConstraintName == synctypes.ConstraintSyncItemLocked {
+		return pg.Detail
+	}
+	return ""
 }
 
 // Timestamp keeps event bounds explicit at the API edge.

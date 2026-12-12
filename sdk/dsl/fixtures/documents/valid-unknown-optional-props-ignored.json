@@ -1,0 +1,23 @@
+{
+  "description": "未知可选属性被忽略（向前兼容）",
+  "doc": {
+    "dsl": 1,
+    "future_top_level": true,
+    "root": {
+      "type": "stack",
+      "children": [
+        {
+          "type": "text",
+          "value": "a",
+          "future_hint": "x",
+          "sparkle": {
+            "a": 1
+          }
+        }
+      ],
+      "direction": "vertical",
+      "animation": "fade"
+    }
+  },
+  "expect": []
+}

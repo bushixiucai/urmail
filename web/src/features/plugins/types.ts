@@ -36,8 +36,33 @@ export type {
   UpgradePreflightItem,
 };
 
+/** 清单 `collections[]` 的一项（只读展示所需字段，M1 声明式集合）。 */
+export interface ManifestCollection {
+  name: string;
+  schema_version?: number;
+  indexes?: Array<{ name: string; fields?: string[]; unique?: boolean }>;
+  visibility?: string[];
+  retention?: { soft_delete_days?: number };
+  quota?: { max_records?: number; max_bytes?: number };
+}
+
+/** 清单 `events_published[]` 的一项：实际事件 ID 为 plugin.<app_id>.<name>.v<N>。 */
+export interface ManifestPublishedEvent {
+  name: string;
+  version?: number;
+  subject?: string;
+}
+
 export interface ExtendedPluginManifest extends PluginManifest {
   readme?: string;
+  /** `cap:<app_id>.<name>@N` 自定义能力与内建契约名混在同一数组。 */
+  provides?: string[];
+  requires?: string[];
+  collections?: ManifestCollection[];
+  events_published?: ManifestPublishedEvent[];
+  providers?: {
+    event_subscriptions?: Array<{ event: string }>;
+  };
   i18n?: Record<string, LocalizedMeta>;
   host_capabilities?: string[];
   provides_capabilities?: string[];

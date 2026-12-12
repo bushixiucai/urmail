@@ -316,3 +316,39 @@ func TestPermissionDiffNormalizesHookTimeoutDefaults(t *testing.T) {
 		t.Fatal("non-positive timeouts must normalize to the effective defaults")
 	}
 }
+
+// M1-C：新增的事件发布 / 能力提供 / 能力依赖都属于权限扩张，必须重新批准。
+func TestComputePermissionDiffExtensionDeclarations(t *testing.T) {
+	base := PermissionSnapshot{
+		PublishedEvents: []string{"plugin.crm.deal.won.v1:mailbox"},
+		Provides:        []string{"cap:crm.audit@1"},
+		Requires:        []string{"cap:billing.quote@1"},
+	}
+	if ComputePermissionDiff(base, base).HasExpansion() {
+		t.Fatal("identical snapshots must not expand")
+	}
+	cases := map[string]func(*PermissionSnapshot){
+		"new published event": func(s *PermissionSnapshot) {
+			s.PublishedEvents = append(s.PublishedEvents, "plugin.crm.deal.lost.v1:admin")
+		},
+		"changed event subject":   func(s *PermissionSnapshot) { s.PublishedEvents = []string{"plugin.crm.deal.won.v1:admin"} },
+		"new provided capability": func(s *PermissionSnapshot) { s.Provides = append(s.Provides, "cap:crm.export@1") },
+		"new required capability": func(s *PermissionSnapshot) { s.Requires = append(s.Requires, "cap:billing.refund@1") },
+	}
+	for name, mutate := range cases {
+		next := base
+		next.PublishedEvents = append([]string(nil), base.PublishedEvents...)
+		next.Provides = append([]string(nil), base.Provides...)
+		next.Requires = append([]string(nil), base.Requires...)
+		mutate(&next)
+		diff := ComputePermissionDiff(base, next)
+		if !diff.HasExpansion() {
+			t.Errorf("%s: must count as a permission expansion: %+v", name, diff)
+		}
+	}
+	// 移除声明只会收窄权限。
+	shrunk := PermissionSnapshot{}
+	if ComputePermissionDiff(base, shrunk).HasExpansion() {
+		t.Fatal("removing declarations must not require re-approval")
+	}
+}

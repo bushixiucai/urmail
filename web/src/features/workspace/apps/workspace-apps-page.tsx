@@ -52,13 +52,17 @@ import {
   executeWorkspaceFrameAction,
   WorkspaceAppFrame,
 } from "./workspace-app-frame";
+import { DeclarativeAppContent } from "@/features/declarative-apps/declarative-app-content";
 import { useWorkspaceTheme } from "../workspace-shell";
+import { countDecidable } from "./mcp-confirmations-model";
+import { useMcpConfirmationsQuery } from "./use-mcp-confirmations";
 
 import {
   getLocalizedAppDescription,
   getLocalizedAppName,
   hasPluginSettingsTab,
   hasUserSettingsSchema,
+  isDeclarativeWorkspaceApp,
   isSettingsOnlyWorkspaceApp,
   normalizeWorkspaceApps,
   type NormalizedWorkspaceAppItem,
@@ -202,7 +206,10 @@ export function WorkspaceAppsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const workspaceTheme = useWorkspaceTheme();
-  const { pluginId: activePluginId } = useParams<{ pluginId?: string }>();
+  const { pluginId: activePluginId, view: activeViewId } = useParams<{
+    pluginId?: string;
+    view?: string;
+  }>();
   const hiddenCoreApps = workspaceTheme?.hiddenCoreApps ?? [];
 
   const [consentTarget, setConsentTarget] =
@@ -222,6 +229,14 @@ export function WorkspaceAppsPage() {
     },
     enabled: !workspaceTheme?.safeMode?.active,
   });
+
+  // Destructive MCP calls waiting for this member: shown as a badge on the
+  // "Pending confirmations" link (best-effort; errors just hide the badge).
+  const mcpPending = useMcpConfirmationsQuery({
+    enabled: !activePluginId,
+    refetchInterval: 30_000,
+  });
+  const mcpPendingCount = countDecidable(mcpPending.data, Date.now());
 
   const apps = useMemo(
     () => (workspaceTheme?.safeMode?.active ? [] : (appsQuery.data ?? [])),
@@ -474,6 +489,11 @@ export function WorkspaceAppsPage() {
               </Button>
             </div>
           </div>
+        ) : activeApp && isDeclarativeWorkspaceApp(activeApp) ? (
+          <DeclarativeAppContent
+            appId={activeApp.plugin_id}
+            viewId={activeViewId}
+          />
         ) : (
           <WorkspaceAppFrame
             borderless
@@ -513,20 +533,54 @@ export function WorkspaceAppsPage() {
           subtitle={t("workspace.apps.desc")}
           className="px-0 pb-5 pt-0 md:px-0"
           actions={
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className={btnSecondary}
-              disabled={appsQuery.isFetching}
-              onClick={() => appsQuery.refetch()}
-              data-testid="workspace-apps-refresh-btn"
-            >
-              <RefreshCw
-                className={`mr-1.5 h-4 w-4 ${appsQuery.isFetching ? "animate-spin" : ""}`}
-              />
-              {t("workspace.apps.refresh")}
-            </Button>
+            <>
+              <Button
+                asChild
+                variant="outline"
+                size="sm"
+                className={btnSecondary}
+                data-testid="workspace-apps-mcp-confirmations-link"
+              >
+                <Link
+                  to="/workspace/mcp-confirmations"
+                  title={
+                    mcpPendingCount > 0
+                      ? t("workspace.mcp_confirmations.link_count", {
+                          count: mcpPendingCount,
+                          defaultValue: "{{count}} pending MCP calls",
+                        })
+                      : undefined
+                  }
+                >
+                  <ShieldAlert className="mr-1.5 h-4 w-4" />
+                  {t("workspace.mcp_confirmations.link", {
+                    defaultValue: "Pending confirmations",
+                  })}
+                  {mcpPendingCount > 0 && (
+                    <span
+                      data-testid="workspace-apps-mcp-pending-count"
+                      className={cn(vellumTagAmber, "ml-1.5 tabular-nums")}
+                    >
+                      {mcpPendingCount}
+                    </span>
+                  )}
+                </Link>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className={btnSecondary}
+                disabled={appsQuery.isFetching}
+                onClick={() => appsQuery.refetch()}
+                data-testid="workspace-apps-refresh-btn"
+              >
+                <RefreshCw
+                  className={`mr-1.5 h-4 w-4 ${appsQuery.isFetching ? "animate-spin" : ""}`}
+                />
+                {t("workspace.apps.refresh")}
+              </Button>
+            </>
           }
         />
 

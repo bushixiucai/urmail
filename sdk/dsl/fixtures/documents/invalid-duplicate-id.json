@@ -1,0 +1,27 @@
+{
+  "description": "节点 id 重复",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "stack",
+      "children": [
+        {
+          "type": "text",
+          "value": "a",
+          "id": "x"
+        },
+        {
+          "type": "text",
+          "value": "b",
+          "id": "x"
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_DUPLICATE_ID",
+      "path": "/root/children/1/id"
+    }
+  ]
+}

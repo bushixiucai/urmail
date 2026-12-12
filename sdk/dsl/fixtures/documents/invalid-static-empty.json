@@ -1,0 +1,21 @@
+{
+  "description": "static 需要 items 或 value",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "s": {
+        "kind": "static"
+      }
+    },
+    "root": {
+      "type": "text",
+      "value": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_MISSING_PROP",
+      "path": "/data/s"
+    }
+  ]
+}

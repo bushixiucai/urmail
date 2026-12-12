@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bushixiucai/urmail/internal/domain/collab"
+	"github.com/bushixiucai/urmail/internal/services/workspace/trash"
 )
 
 // storedContact is one mailbox_contacts row projected for sync.
@@ -79,6 +80,13 @@ func (b *SyncBackend) syncContactsCollection(ctx context.Context, req *SyncReque
 	}
 	if status != syncStatusSuccess {
 		return collectionResult{status: status}
+	}
+	stale, err := syncKeyBelowFloor(ctx, req, "contact", fullSync, state)
+	if err != nil {
+		return collectionResult{status: syncStatusServerError}
+	}
+	if stale {
+		return collectionResult{status: syncStatusInvalidKey}
 	}
 
 	ok, err := collabCollectionExists(ctx, b, req, "mailbox_addressbooks", bookID)
@@ -270,7 +278,17 @@ func maxChangeIDFor(ctx context.Context, b *SyncBackend, req *SyncRequest, resou
 		`SELECT coalesce(max(id), 0) FROM mailbox_changes
 		  WHERE tenant_id = $1 AND mailbox_id = $2 AND resource_type = $3`,
 		req.Session.TenantID, req.Session.MailboxID, resourceType).Scan(&id)
-	return id, err
+	if err != nil {
+		return 0, err
+	}
+	// A purge removes change rows, so the newest remaining row can sit below the mailbox sync floor; a
+	// device holding that cursor would be rejected on its very next sync. No change exists between the
+	// newest row and the floor, so handing out the floor is lossless.
+	floor, err := trash.FloorOf(ctx, trash.Owner{TenantID: req.Session.TenantID, MailboxID: req.Session.MailboxID}, resourceType)
+	if err != nil {
+		return 0, err
+	}
+	return max(id, floor), nil
 }
 
 // persistCollabState stores state and items in one transaction.

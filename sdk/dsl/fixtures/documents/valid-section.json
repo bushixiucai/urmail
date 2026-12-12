@@ -1,0 +1,18 @@
+{
+  "description": "section：可折叠分区",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "section",
+      "title": "概览",
+      "collapsible": true,
+      "children": [
+        {
+          "type": "text",
+          "value": "x"
+        }
+      ]
+    }
+  },
+  "expect": []
+}

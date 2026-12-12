@@ -1,0 +1,26 @@
+{
+  "description": "submit_form 需要 form 或 values",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "button",
+      "label": "x",
+      "on_click": [
+        {
+          "type": "submit_form",
+          "target": {
+            "kind": "collection",
+            "collection": "deals",
+            "mode": "create"
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_MISSING_PROP",
+      "path": "/root/on_click/0"
+    }
+  ]
+}

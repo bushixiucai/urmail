@@ -1,0 +1,29 @@
+{
+  "description": "button：确认框与禁用表达式",
+  "doc": {
+    "dsl": 1,
+    "state": {
+      "flag": true
+    },
+    "root": {
+      "type": "button",
+      "label": "删除",
+      "tone": "danger",
+      "disabled": {
+        "$expr": "not(state.flag)"
+      },
+      "confirm": {
+        "title": "确认",
+        "text": "不可恢复"
+      },
+      "on_click": [
+        {
+          "type": "set_state",
+          "key": "flag",
+          "value": false
+        }
+      ]
+    }
+  },
+  "expect": []
+}

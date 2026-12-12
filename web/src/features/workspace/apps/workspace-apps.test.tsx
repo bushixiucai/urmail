@@ -775,6 +775,71 @@ describe("isSettingsOnlyWorkspaceApp & role separation", () => {
     });
   });
 
+  it("links to the pending MCP confirmations page and badges the number waiting", async () => {
+    const future = new Date(Date.now() + 5 * 60_000).toISOString();
+    const past = new Date(Date.now() - 60_000).toISOString();
+    mocks.mailboxRequest.mockImplementation(async (url: string) => {
+      if (url === "/api/v1/mailbox/workspace/mcp-confirmations") {
+        return {
+          confirmations: [
+            { confirm_id: "mc_1", status: "pending", expires_at: future },
+            { confirm_id: "mc_2", status: "pending", expires_at: future },
+            // Approved already / expired: nothing left to decide.
+            { confirm_id: "mc_3", status: "approved", expires_at: future },
+            { confirm_id: "mc_4", status: "pending", expires_at: past },
+          ],
+        };
+      }
+      return { apps: [] };
+    });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/workspace/apps"]}>
+          <WorkspaceAppsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const link = screen.getByTestId("workspace-apps-mcp-confirmations-link");
+    expect(link.getAttribute("href")).toBe("/workspace/mcp-confirmations");
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("workspace-apps-mcp-pending-count").textContent,
+      ).toBe("2"),
+    );
+  });
+
+  it("hides the pending badge when the confirmations endpoint fails", async () => {
+    mocks.mailboxRequest.mockImplementation(async (url: string) => {
+      if (url === "/api/v1/mailbox/workspace/mcp-confirmations") {
+        throw new Error("boom");
+      }
+      return { apps: [] };
+    });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/workspace/apps"]}>
+          <WorkspaceAppsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(
+      screen.getByTestId("workspace-apps-mcp-confirmations-link"),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(mocks.mailboxRequest).toHaveBeenCalledWith(
+        "/api/v1/mailbox/workspace/mcp-confirmations",
+        expect.anything(),
+      ),
+    );
+    expect(screen.queryByTestId("workspace-apps-mcp-pending-count")).toBeNull();
+  });
+
   it("renders built-in workspace apps section with open and pin actions", async () => {
     mocks.mailboxRequest.mockResolvedValue({ apps: [] });
 

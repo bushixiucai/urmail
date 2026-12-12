@@ -1,0 +1,908 @@
+{
+  "version": 1,
+  "samples": [
+    {
+      "file": "cal-edge-cancelled-override.ics",
+      "kind": "calendar",
+      "vendor": "edge",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "recurring",
+        "override",
+        "cancelled"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-edge-crlf-injection-text.ics",
+      "kind": "calendar",
+      "vendor": "edge",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "injection",
+        "personal"
+      ],
+      "note": "转义的换行属于正文，不能被补丁器还原成新的属性行"
+    },
+    {
+      "file": "cal-edge-inline-attach.ics",
+      "kind": "calendar",
+      "vendor": "edge",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "attachment",
+        "inline",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-edge-long-folded.ics",
+      "kind": "calendar",
+      "vendor": "edge",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "fold",
+        "cjk",
+        "long-line",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-edge-malformed-no-end.ics",
+      "kind": "calendar",
+      "vendor": "edge",
+      "parseable": false,
+      "unpatchable": true,
+      "tags": [
+        "malformed"
+      ],
+      "note": "缺 END:VEVENT / END:VCALENDAR"
+    },
+    {
+      "file": "cal-edge-many-attendees.ics",
+      "kind": "calendar",
+      "vendor": "edge",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "organizer",
+        "too-many-attendees"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-edge-no-dtstart.ics",
+      "kind": "calendar",
+      "vendor": "edge",
+      "parseable": false,
+      "unpatchable": true,
+      "tags": [
+        "malformed"
+      ],
+      "note": "缺 DTSTART"
+    },
+    {
+      "file": "cal-edge-rdate.ics",
+      "kind": "calendar",
+      "vendor": "edge",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "recurring",
+        "rdate"
+      ],
+      "note": "RDATE 无法无损映射到本地模型，T3a 应判不可补丁或只读"
+    },
+    {
+      "file": "cal-edge-two-uids.ics",
+      "kind": "calendar",
+      "vendor": "edge",
+      "parseable": true,
+      "unpatchable": true,
+      "tags": [
+        "multi-uid"
+      ],
+      "note": "一个资源含两个不同 UID：CalDAV 不允许，补丁器应拒绝（不可补丁）"
+    },
+    {
+      "file": "cal-edge-x-wr-timezone.ics",
+      "kind": "calendar",
+      "vendor": "edge",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "tz",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-google-allday.ics",
+      "kind": "calendar",
+      "vendor": "google",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "personal",
+        "all-day"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-google-attachment.ics",
+      "kind": "calendar",
+      "vendor": "google",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "attachment",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-google-attendee-only.ics",
+      "kind": "calendar",
+      "vendor": "google",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "attendee"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-google-cancelled.ics",
+      "kind": "calendar",
+      "vendor": "google",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "cancelled",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-google-cjk.ics",
+      "kind": "calendar",
+      "vendor": "google",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "cjk",
+        "fold",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-google-foreign.ics",
+      "kind": "calendar",
+      "vendor": "google",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "foreign"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-google-meet.ics",
+      "kind": "calendar",
+      "vendor": "google",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "meeting-link",
+        "x-prop",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-google-organizer-attendees.ics",
+      "kind": "calendar",
+      "vendor": "google",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "organizer",
+        "attendees"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-google-recurring-exdate.ics",
+      "kind": "calendar",
+      "vendor": "google",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "recurring",
+        "exdate",
+        "tz"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-google-recurring-override.ics",
+      "kind": "calendar",
+      "vendor": "google",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "recurring",
+        "override"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-google-reminders.ics",
+      "kind": "calendar",
+      "vendor": "google",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "reminders",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-google-simple.ics",
+      "kind": "calendar",
+      "vendor": "google",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-icloud-alarms.ics",
+      "kind": "calendar",
+      "vendor": "icloud",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "reminders",
+        "audio-alarm",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-icloud-allday-multi.ics",
+      "kind": "calendar",
+      "vendor": "icloud",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "all-day",
+        "multi-day",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-icloud-ny-dst-monthly.ics",
+      "kind": "calendar",
+      "vendor": "icloud",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "recurring",
+        "dst",
+        "tz",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-icloud-sentby.ics",
+      "kind": "calendar",
+      "vendor": "icloud",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "sent-by",
+        "delegated",
+        "organizer"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-icloud-timed-tz.ics",
+      "kind": "calendar",
+      "vendor": "icloud",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "tz",
+        "x-prop",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-icloud-travel.ics",
+      "kind": "calendar",
+      "vendor": "icloud",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "x-prop",
+        "travel",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-icloud-url-notes.ics",
+      "kind": "calendar",
+      "vendor": "icloud",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "escape",
+        "url",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-nextcloud-class-categories.ics",
+      "kind": "calendar",
+      "vendor": "nextcloud",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "class",
+        "categories",
+        "geo",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-nextcloud-delegated.ics",
+      "kind": "calendar",
+      "vendor": "nextcloud",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "delegated",
+        "attendee"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-nextcloud-group-attendee.ics",
+      "kind": "calendar",
+      "vendor": "nextcloud",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "group",
+        "organizer"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-nextcloud-room.ics",
+      "kind": "calendar",
+      "vendor": "nextcloud",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "room",
+        "resource",
+        "organizer"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-nextcloud-schedule-agent-client.ics",
+      "kind": "calendar",
+      "vendor": "nextcloud",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "organizer",
+        "schedule-agent"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-nextcloud-schedule-status.ics",
+      "kind": "calendar",
+      "vendor": "nextcloud",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "organizer",
+        "schedule-status"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-nextcloud-simple.ics",
+      "kind": "calendar",
+      "vendor": "nextcloud",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "tz",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-outlook-optional-attendees.ics",
+      "kind": "calendar",
+      "vendor": "outlook",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "organizer",
+        "optional-attendee"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-outlook-simple.ics",
+      "kind": "calendar",
+      "vendor": "outlook",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "x-prop",
+        "reminders",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-outlook-teams.ics",
+      "kind": "calendar",
+      "vendor": "outlook",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "meeting-link",
+        "long-line",
+        "fold",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-outlook-windows-tz.ics",
+      "kind": "calendar",
+      "vendor": "outlook",
+      "parseable": true,
+      "unpatchable": true,
+      "tags": [
+        "windows-tz",
+        "unknown-tz"
+      ],
+      "note": "TZID=China Standard Time（Windows 时区名）：解析器宽松接受并按 UTC 处理，补丁器不应据此改写时间"
+    },
+    {
+      "file": "cal-outlook-yearly.ics",
+      "kind": "calendar",
+      "vendor": "outlook",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "recurring",
+        "all-day",
+        "x-prop",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-radicale-allday-nodtend.ics",
+      "kind": "calendar",
+      "vendor": "radicale",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "all-day",
+        "no-dtend",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-radicale-duration.ics",
+      "kind": "calendar",
+      "vendor": "radicale",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "duration",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-radicale-floating.ics",
+      "kind": "calendar",
+      "vendor": "radicale",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "floating",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-radicale-minimal.ics",
+      "kind": "calendar",
+      "vendor": "radicale",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "minimal",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-radicale-xprops.ics",
+      "kind": "calendar",
+      "vendor": "radicale",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "x-prop",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-thunderbird-email-alarm.ics",
+      "kind": "calendar",
+      "vendor": "thunderbird",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "reminders",
+        "email-alarm",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-thunderbird-simple.ics",
+      "kind": "calendar",
+      "vendor": "thunderbird",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "tz",
+        "x-prop",
+        "personal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "cal-thunderbird-todo.ics",
+      "kind": "calendar",
+      "vendor": "thunderbird",
+      "parseable": false,
+      "unpatchable": true,
+      "tags": [
+        "vtodo"
+      ],
+      "note": "仅含 VTODO：不是日程，视为不可补丁样本"
+    },
+    {
+      "file": "card-edge-crlf-in-value.vcf",
+      "kind": "contacts",
+      "vendor": "edge",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "injection"
+      ],
+      "note": "转义换行必须保持为文本"
+    },
+    {
+      "file": "card-edge-multi-adr-folded-note.vcf",
+      "kind": "contacts",
+      "vendor": "edge",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "multi-value",
+        "fold",
+        "note"
+      ],
+      "note": ""
+    },
+    {
+      "file": "card-edge-no-end.vcf",
+      "kind": "contacts",
+      "vendor": "edge",
+      "parseable": false,
+      "unpatchable": true,
+      "tags": [
+        "malformed"
+      ],
+      "note": "缺 END:VCARD"
+    },
+    {
+      "file": "card-edge-no-fn.vcf",
+      "kind": "contacts",
+      "vendor": "edge",
+      "parseable": true,
+      "unpatchable": true,
+      "tags": [
+        "malformed",
+        "no-fn"
+      ],
+      "note": "无 FN / 空 N：解析器宽松接受，补丁器应拒绝改写"
+    },
+    {
+      "file": "card-edge-no-version.vcf",
+      "kind": "contacts",
+      "vendor": "edge",
+      "parseable": true,
+      "unpatchable": true,
+      "tags": [
+        "malformed"
+      ],
+      "note": "缺 VERSION：解析器宽松接受，补丁器应拒绝改写"
+    },
+    {
+      "file": "card-edge-photo-uri.vcf",
+      "kind": "contacts",
+      "vendor": "edge",
+      "parseable": false,
+      "unpatchable": true,
+      "tags": [
+        "photo",
+        "uri"
+      ],
+      "note": "PHOTO 为远程 URI：ParseVCard 拒绝（永不抓取），视为不可补丁"
+    },
+    {
+      "file": "card-edge-quoted-printable.vcf",
+      "kind": "contacts",
+      "vendor": "edge",
+      "parseable": false,
+      "unpatchable": true,
+      "tags": [
+        "quoted-printable",
+        "vcard21"
+      ],
+      "note": "vCard 2.1 + QUOTED-PRINTABLE：ParseVCard 拒绝，视为不可补丁"
+    },
+    {
+      "file": "card-edge-unknown-x-props.vcf",
+      "kind": "contacts",
+      "vendor": "edge",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "x-prop"
+      ],
+      "note": ""
+    },
+    {
+      "file": "card-google-cjk.vcf",
+      "kind": "contacts",
+      "vendor": "google",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "cjk",
+        "fold"
+      ],
+      "note": ""
+    },
+    {
+      "file": "card-google-multi.vcf",
+      "kind": "contacts",
+      "vendor": "google",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "multi-value",
+        "org",
+        "birthday",
+        "note"
+      ],
+      "note": ""
+    },
+    {
+      "file": "card-google-org-only.vcf",
+      "kind": "contacts",
+      "vendor": "google",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "org-only"
+      ],
+      "note": ""
+    },
+    {
+      "file": "card-google-photo.vcf",
+      "kind": "contacts",
+      "vendor": "google",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "photo"
+      ],
+      "note": ""
+    },
+    {
+      "file": "card-google-simple.vcf",
+      "kind": "contacts",
+      "vendor": "google",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "simple"
+      ],
+      "note": ""
+    },
+    {
+      "file": "card-icloud-grouped.vcf",
+      "kind": "contacts",
+      "vendor": "icloud",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "grouped",
+        "x-prop",
+        "birthday"
+      ],
+      "note": ""
+    },
+    {
+      "file": "card-icloud-nickname-note.vcf",
+      "kind": "contacts",
+      "vendor": "icloud",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "note",
+        "categories"
+      ],
+      "note": ""
+    },
+    {
+      "file": "card-icloud-social.vcf",
+      "kind": "contacts",
+      "vendor": "icloud",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "x-prop",
+        "social"
+      ],
+      "note": ""
+    },
+    {
+      "file": "card-nextcloud-group.vcf",
+      "kind": "contacts",
+      "vendor": "nextcloud",
+      "parseable": true,
+      "unpatchable": true,
+      "tags": [
+        "group",
+        "readonly-item"
+      ],
+      "note": "联系人分组（KIND:group）：不导入为联系人，对应 readonly_item"
+    },
+    {
+      "file": "card-nextcloud-kind-group4.vcf",
+      "kind": "contacts",
+      "vendor": "nextcloud",
+      "parseable": false,
+      "unpatchable": true,
+      "tags": [
+        "group",
+        "vcard4",
+        "readonly-item"
+      ],
+      "note": "vCard 4.0 分组：ParseVCard 仅接受 3.0，且分组不导入"
+    },
+    {
+      "file": "card-nextcloud-social.vcf",
+      "kind": "contacts",
+      "vendor": "nextcloud",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "x-prop",
+        "url"
+      ],
+      "note": ""
+    },
+    {
+      "file": "card-nextcloud-v4.vcf",
+      "kind": "contacts",
+      "vendor": "nextcloud",
+      "parseable": false,
+      "unpatchable": true,
+      "tags": [
+        "vcard4"
+      ],
+      "note": "vCard 4.0：ParseVCard 仅接受 3.0，T7 需自备 4.0 适配"
+    },
+    {
+      "file": "card-outlook-v21.vcf",
+      "kind": "contacts",
+      "vendor": "outlook",
+      "parseable": false,
+      "unpatchable": true,
+      "tags": [
+        "vcard21",
+        "bare-types"
+      ],
+      "note": "vCard 2.1：ParseVCard 拒绝"
+    },
+    {
+      "file": "card-outlook-v30-adr.vcf",
+      "kind": "contacts",
+      "vendor": "outlook",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "x-prop",
+        "adr",
+        "label"
+      ],
+      "note": ""
+    },
+    {
+      "file": "card-radicale-fn-only.vcf",
+      "kind": "contacts",
+      "vendor": "radicale",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "no-n"
+      ],
+      "note": ""
+    },
+    {
+      "file": "card-radicale-minimal.vcf",
+      "kind": "contacts",
+      "vendor": "radicale",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "minimal"
+      ],
+      "note": ""
+    },
+    {
+      "file": "card-thunderbird-simple.vcf",
+      "kind": "contacts",
+      "vendor": "thunderbird",
+      "parseable": true,
+      "unpatchable": false,
+      "tags": [
+        "x-prop",
+        "categories"
+      ],
+      "note": ""
+    }
+  ]
+}

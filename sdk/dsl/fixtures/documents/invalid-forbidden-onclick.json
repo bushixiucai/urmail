@@ -1,0 +1,23 @@
+{
+  "description": "按钮携带 onclick",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "button",
+      "label": "x",
+      "onclick": "alert(1)",
+      "on_click": [
+        {
+          "type": "notify",
+          "message": "x"
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_FORBIDDEN_PROP",
+      "path": "/root/onclick"
+    }
+  ]
+}

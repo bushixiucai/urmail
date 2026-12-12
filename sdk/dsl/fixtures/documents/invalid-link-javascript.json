@@ -1,0 +1,18 @@
+{
+  "description": "link 不允许 javascript:",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "link",
+      "label": "x",
+      "url": "javascript:alert(1)",
+      "external": true
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNSAFE_URL",
+      "path": "/root/url"
+    }
+  ]
+}

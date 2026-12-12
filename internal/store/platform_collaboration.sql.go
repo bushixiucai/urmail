@@ -51,7 +51,7 @@ WITH next AS (
  UPDATE mailbox_contacts AS c
  SET deleted_at=now(), version=c.version+1, updated_at=now()
  WHERE c.tenant_id=$1 AND c.mailbox_id=$2 AND c.id=$3 AND c.version=$4 AND c.deleted_at IS NULL
- RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department
+ RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department, trashed_by, purge_after
 ), logged AS (
  INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
  SELECT next.tenant_id, next.mailbox_id, 'contact', next.id, next.version, true FROM next
@@ -59,7 +59,7 @@ WITH next AS (
  DELETE FROM mailbox_contact_group_members m USING next
  WHERE m.tenant_id=next.tenant_id AND m.mailbox_id=next.mailbox_id AND m.contact_id=next.id
 )
-SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM next
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department, trashed_by, purge_after FROM next
 `
 
 type PlatformDeleteContactParams struct {
@@ -91,6 +91,8 @@ type PlatformDeleteContactRow struct {
 	Photo         string `json:"photo"`
 	VcardExtra    []byte `json:"vcard_extra"`
 	Department    string `json:"department"`
+	TrashedBy     string `json:"trashed_by"`
+	PurgeAfter    int64  `json:"purge_after"`
 }
 
 func (q *Queries) PlatformDeleteContact(ctx context.Context, arg PlatformDeleteContactParams) (PlatformDeleteContactRow, error) {
@@ -123,6 +125,8 @@ func (q *Queries) PlatformDeleteContact(ctx context.Context, arg PlatformDeleteC
 		&i.Photo,
 		&i.VcardExtra,
 		&i.Department,
+		&i.TrashedBy,
+		&i.PurgeAfter,
 	)
 	return i, err
 }
@@ -149,12 +153,12 @@ WITH next AS (
  UPDATE mailbox_events AS e
  SET deleted_at=now(), status='cancelled', version=e.version+1, sequence=e.sequence+1, updated_at=now()
  WHERE e.tenant_id=$1 AND e.mailbox_id=$2 AND e.id=$3 AND e.version=$4 AND e.deleted_at IS NULL
- RETURNING id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at
+ RETURNING id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at, trashed_by, trash_prev_status, purge_after
 ), logged AS (
  INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
  SELECT next.tenant_id, next.mailbox_id, 'event', next.id, next.version, true FROM next
 )
-SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at FROM next
+SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at, trashed_by, trash_prev_status, purge_after FROM next
 `
 
 type PlatformDeleteEventParams struct {
@@ -193,6 +197,9 @@ type PlatformDeleteEventRow struct {
 	InvitationResponse  string `json:"invitation_response"`
 	Reminders           []byte `json:"reminders"`
 	ReminderScannedAt   int64  `json:"reminder_scanned_at"`
+	TrashedBy           string `json:"trashed_by"`
+	TrashPrevStatus     string `json:"trash_prev_status"`
+	PurgeAfter          int64  `json:"purge_after"`
 }
 
 func (q *Queries) PlatformDeleteEvent(ctx context.Context, arg PlatformDeleteEventParams) (PlatformDeleteEventRow, error) {
@@ -232,6 +239,9 @@ func (q *Queries) PlatformDeleteEvent(ctx context.Context, arg PlatformDeleteEve
 		&i.InvitationResponse,
 		&i.Reminders,
 		&i.ReminderScannedAt,
+		&i.TrashedBy,
+		&i.TrashPrevStatus,
+		&i.PurgeAfter,
 	)
 	return i, err
 }
@@ -362,7 +372,7 @@ func (q *Queries) PlatformGetCalendarByName(ctx context.Context, arg PlatformGet
 }
 
 const platformGetContact = `-- name: PlatformGetContact :one
-SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM mailbox_contacts
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department, trashed_by, purge_after FROM mailbox_contacts
 WHERE tenant_id=$1 AND mailbox_id=$2 AND id=$3 AND deleted_at IS NULL
 `
 
@@ -397,12 +407,14 @@ func (q *Queries) PlatformGetContact(ctx context.Context, arg PlatformGetContact
 		&i.Photo,
 		&i.VcardExtra,
 		&i.Department,
+		&i.TrashedBy,
+		&i.PurgeAfter,
 	)
 	return i, err
 }
 
 const platformGetEvent = `-- name: PlatformGetEvent :one
-SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at FROM mailbox_events
+SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at, trashed_by, trash_prev_status, purge_after FROM mailbox_events
 WHERE tenant_id=$1 AND mailbox_id=$2 AND id=$3 AND deleted_at IS NULL
 `
 
@@ -444,12 +456,15 @@ func (q *Queries) PlatformGetEvent(ctx context.Context, arg PlatformGetEventPara
 		&i.InvitationResponse,
 		&i.Reminders,
 		&i.ReminderScannedAt,
+		&i.TrashedBy,
+		&i.TrashPrevStatus,
+		&i.PurgeAfter,
 	)
 	return i, err
 }
 
 const platformGetEventAny = `-- name: PlatformGetEventAny :one
-SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at FROM mailbox_events
+SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at, trashed_by, trash_prev_status, purge_after FROM mailbox_events
 WHERE tenant_id=$1 AND mailbox_id=$2 AND id=$3
 `
 
@@ -491,12 +506,15 @@ func (q *Queries) PlatformGetEventAny(ctx context.Context, arg PlatformGetEventA
 		&i.InvitationResponse,
 		&i.Reminders,
 		&i.ReminderScannedAt,
+		&i.TrashedBy,
+		&i.TrashPrevStatus,
+		&i.PurgeAfter,
 	)
 	return i, err
 }
 
 const platformGetEventByUID = `-- name: PlatformGetEventByUID :one
-SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at FROM mailbox_events
+SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at, trashed_by, trash_prev_status, purge_after FROM mailbox_events
 WHERE tenant_id=$1 AND mailbox_id=$2 AND uid=$3 AND deleted_at IS NULL
 `
 
@@ -538,6 +556,9 @@ func (q *Queries) PlatformGetEventByUID(ctx context.Context, arg PlatformGetEven
 		&i.InvitationResponse,
 		&i.Reminders,
 		&i.ReminderScannedAt,
+		&i.TrashedBy,
+		&i.TrashPrevStatus,
+		&i.PurgeAfter,
 	)
 	return i, err
 }
@@ -549,12 +570,12 @@ WITH next AS (
  ) VALUES(
   $1, $2, $3, $4,
   $5, $6, $7, $8, $9
- ) RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department
+ ) RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department, trashed_by, purge_after
 ), logged AS (
  INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
  SELECT next.tenant_id, next.mailbox_id, 'contact', next.id, next.version, false FROM next
 )
-SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM next
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department, trashed_by, purge_after FROM next
 `
 
 type PlatformInsertContactParams struct {
@@ -591,6 +612,8 @@ type PlatformInsertContactRow struct {
 	Photo         string `json:"photo"`
 	VcardExtra    []byte `json:"vcard_extra"`
 	Department    string `json:"department"`
+	TrashedBy     string `json:"trashed_by"`
+	PurgeAfter    int64  `json:"purge_after"`
 }
 
 func (q *Queries) PlatformInsertContact(ctx context.Context, arg PlatformInsertContactParams) (PlatformInsertContactRow, error) {
@@ -628,6 +651,8 @@ func (q *Queries) PlatformInsertContact(ctx context.Context, arg PlatformInsertC
 		&i.Photo,
 		&i.VcardExtra,
 		&i.Department,
+		&i.TrashedBy,
+		&i.PurgeAfter,
 	)
 	return i, err
 }
@@ -708,12 +733,12 @@ WITH next AS (
   $5, $6, $7,
   $8, $9, $10, $11,
   $12, $13, $14, COALESCE($15::jsonb,'[]'::jsonb),COALESCE($16::jsonb,'[]'::jsonb)
- ) RETURNING id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at
+ ) RETURNING id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at, trashed_by, trash_prev_status, purge_after
 ), logged AS (
  INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
  SELECT next.tenant_id, next.mailbox_id, 'event', next.id, next.version, false FROM next
 )
-SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at FROM next
+SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at, trashed_by, trash_prev_status, purge_after FROM next
 `
 
 type PlatformInsertEventParams struct {
@@ -764,6 +789,9 @@ type PlatformInsertEventRow struct {
 	InvitationResponse  string `json:"invitation_response"`
 	Reminders           []byte `json:"reminders"`
 	ReminderScannedAt   int64  `json:"reminder_scanned_at"`
+	TrashedBy           string `json:"trashed_by"`
+	TrashPrevStatus     string `json:"trash_prev_status"`
+	PurgeAfter          int64  `json:"purge_after"`
 }
 
 func (q *Queries) PlatformInsertEvent(ctx context.Context, arg PlatformInsertEventParams) (PlatformInsertEventRow, error) {
@@ -815,12 +843,15 @@ func (q *Queries) PlatformInsertEvent(ctx context.Context, arg PlatformInsertEve
 		&i.InvitationResponse,
 		&i.Reminders,
 		&i.ReminderScannedAt,
+		&i.TrashedBy,
+		&i.TrashPrevStatus,
+		&i.PurgeAfter,
 	)
 	return i, err
 }
 
 const platformListCalendarSyncEvents = `-- name: PlatformListCalendarSyncEvents :many
-SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at FROM mailbox_events
+SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at, trashed_by, trash_prev_status, purge_after FROM mailbox_events
 WHERE tenant_id=$1 AND mailbox_id=$2 AND calendar_id=$3 AND deleted_at IS NULL
 ORDER BY id LIMIT $4
 `
@@ -875,6 +906,9 @@ func (q *Queries) PlatformListCalendarSyncEvents(ctx context.Context, arg Platfo
 			&i.InvitationResponse,
 			&i.Reminders,
 			&i.ReminderScannedAt,
+			&i.TrashedBy,
+			&i.TrashPrevStatus,
+			&i.PurgeAfter,
 		); err != nil {
 			return nil, err
 		}
@@ -974,7 +1008,7 @@ func (q *Queries) PlatformListContactGroups(ctx context.Context, arg PlatformLis
 }
 
 const platformListContacts = `-- name: PlatformListContacts :many
-SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM mailbox_contacts
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department, trashed_by, purge_after FROM mailbox_contacts
 WHERE tenant_id=$1 AND mailbox_id=$2 AND deleted_at IS NULL
 ORDER BY lower(display_name), id
 LIMIT $3
@@ -1017,6 +1051,8 @@ func (q *Queries) PlatformListContacts(ctx context.Context, arg PlatformListCont
 			&i.Photo,
 			&i.VcardExtra,
 			&i.Department,
+			&i.TrashedBy,
+			&i.PurgeAfter,
 		); err != nil {
 			return nil, err
 		}
@@ -1029,7 +1065,7 @@ func (q *Queries) PlatformListContacts(ctx context.Context, arg PlatformListCont
 }
 
 const platformListEvents = `-- name: PlatformListEvents :many
-SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at FROM mailbox_events
+SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at, trashed_by, trash_prev_status, purge_after FROM mailbox_events
 WHERE tenant_id=$1 AND mailbox_id=$2 AND deleted_at IS NULL
  AND (rrule<>'' OR (starts_at<$3 AND ends_at>$4))
 ORDER BY starts_at, id
@@ -1088,6 +1124,9 @@ func (q *Queries) PlatformListEvents(ctx context.Context, arg PlatformListEvents
 			&i.InvitationResponse,
 			&i.Reminders,
 			&i.ReminderScannedAt,
+			&i.TrashedBy,
+			&i.TrashPrevStatus,
+			&i.PurgeAfter,
 		); err != nil {
 			return nil, err
 		}
@@ -1100,7 +1139,7 @@ func (q *Queries) PlatformListEvents(ctx context.Context, arg PlatformListEvents
 }
 
 const platformSearchContacts = `-- name: PlatformSearchContacts :many
-SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM mailbox_contacts
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department, trashed_by, purge_after FROM mailbox_contacts
 WHERE tenant_id=$1 AND mailbox_id=$2 AND deleted_at IS NULL
  AND length($3::text) BETWEEN 1 AND 100
  AND (
@@ -1148,6 +1187,8 @@ func (q *Queries) PlatformSearchContacts(ctx context.Context, arg PlatformSearch
 			&i.Photo,
 			&i.VcardExtra,
 			&i.Department,
+			&i.TrashedBy,
+			&i.PurgeAfter,
 		); err != nil {
 			return nil, err
 		}
@@ -1167,12 +1208,12 @@ WITH next AS (
   version=c.version+1, updated_at=now()
  WHERE c.tenant_id=$7 AND c.mailbox_id=$8 AND c.id=$9
   AND c.version=$10 AND c.deleted_at IS NULL
- RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department
+ RETURNING id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department, trashed_by, purge_after
 ), logged AS (
  INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
  SELECT next.tenant_id, next.mailbox_id, 'contact', next.id, next.version, false FROM next
 )
-SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM next
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department, trashed_by, purge_after FROM next
 `
 
 type PlatformUpdateContactParams struct {
@@ -1210,6 +1251,8 @@ type PlatformUpdateContactRow struct {
 	Photo         string `json:"photo"`
 	VcardExtra    []byte `json:"vcard_extra"`
 	Department    string `json:"department"`
+	TrashedBy     string `json:"trashed_by"`
+	PurgeAfter    int64  `json:"purge_after"`
 }
 
 func (q *Queries) PlatformUpdateContact(ctx context.Context, arg PlatformUpdateContactParams) (PlatformUpdateContactRow, error) {
@@ -1248,6 +1291,8 @@ func (q *Queries) PlatformUpdateContact(ctx context.Context, arg PlatformUpdateC
 		&i.Photo,
 		&i.VcardExtra,
 		&i.Department,
+		&i.TrashedBy,
+		&i.PurgeAfter,
 	)
 	return i, err
 }
@@ -1263,12 +1308,12 @@ WITH next AS (
   sequence=e.sequence+1, version=e.version+1, updated_at=now()
  WHERE e.tenant_id=$13 AND e.mailbox_id=$14 AND e.id=$15
   AND e.version=$16 AND e.deleted_at IS NULL
- RETURNING id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at
+ RETURNING id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at, trashed_by, trash_prev_status, purge_after
 ), logged AS (
  INSERT INTO mailbox_changes(tenant_id, mailbox_id, resource_type, resource_id, version, deleted)
  SELECT next.tenant_id, next.mailbox_id, 'event', next.id, next.version, false FROM next
 )
-SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at FROM next
+SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at, trashed_by, trash_prev_status, purge_after FROM next
 `
 
 type PlatformUpdateEventParams struct {
@@ -1319,6 +1364,9 @@ type PlatformUpdateEventRow struct {
 	InvitationResponse  string `json:"invitation_response"`
 	Reminders           []byte `json:"reminders"`
 	ReminderScannedAt   int64  `json:"reminder_scanned_at"`
+	TrashedBy           string `json:"trashed_by"`
+	TrashPrevStatus     string `json:"trash_prev_status"`
+	PurgeAfter          int64  `json:"purge_after"`
 }
 
 func (q *Queries) PlatformUpdateEvent(ctx context.Context, arg PlatformUpdateEventParams) (PlatformUpdateEventRow, error) {
@@ -1370,6 +1418,9 @@ func (q *Queries) PlatformUpdateEvent(ctx context.Context, arg PlatformUpdateEve
 		&i.InvitationResponse,
 		&i.Reminders,
 		&i.ReminderScannedAt,
+		&i.TrashedBy,
+		&i.TrashPrevStatus,
+		&i.PurgeAfter,
 	)
 	return i, err
 }

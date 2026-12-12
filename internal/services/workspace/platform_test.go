@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
@@ -297,6 +298,23 @@ func exerciseCoreNotificationEvents(t *testing.T, s Notifications) {
 		if err != nil || link != want {
 			t.Fatalf("mailbox %d invitation target: %q, %v", mailbox, link, err)
 		}
+	}
+	// M5 T2b：调度闸告警事件 → 成员通知；去重键为事件 id，重放不重复，载荷不含地址。
+	locked := outbox.Event{ID: 69, TenantID: 1, EventType: "workspace.notification.sync.scheduling_locked", Payload: json.RawMessage(`{"tenant_id":1,"mailbox_id":2,"source_id":9,"reason":"BREAKER"}`)}
+	// 本测试只迁移到 221；类型登记由迁移 0269 提供，这里补登记同一行。
+	if _, err = s.Pool.Exec(ctx, `INSERT INTO workspace.notification_types (source_app, type_id) VALUES ('core:calendar','sync.scheduling_locked') ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.ConsumeEvent(ctx, locked); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var titleKey, params string
+	var n int
+	err = s.Pool.QueryRow(ctx, `SELECT count(*), max(title_key), max(params::text) FROM workspace.notifications WHERE mailbox_id=2 AND source_app='core:calendar' AND type_id='sync.scheduling_locked'`).Scan(&n, &titleKey, &params)
+	if err != nil || n != 1 || titleKey != "workspace.notification.sync.scheduling_locked" || !strings.Contains(params, `"BREAKER"`) {
+		t.Fatalf("sync scheduling notification: n=%d key=%q params=%s err=%v", n, titleKey, params, err)
 	}
 }
 

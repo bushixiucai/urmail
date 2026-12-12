@@ -1,0 +1,9 @@
+BEGIN:VCARD
+VERSION:3.0
+PRODID:-//Google Inc.//Google Contacts//EN
+N:Example;Alice;;;
+FN:Alice Example
+EMAIL;TYPE=INTERNET;TYPE=HOME:alice@example.org
+TEL;TYPE=CELL:+86 138 0013 8000
+UID:g-contact-1
+END:VCARD

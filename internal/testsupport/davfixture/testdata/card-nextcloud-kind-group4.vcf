@@ -1,0 +1,8 @@
+BEGIN:VCARD
+VERSION:4.0
+PRODID:-//Sabre//Sabre VObject 4.5.4//EN
+UID:nc-group-0004
+FN:Project Alpha
+KIND:group
+MEMBER:urn:uuid:nc-contact-0001
+END:VCARD

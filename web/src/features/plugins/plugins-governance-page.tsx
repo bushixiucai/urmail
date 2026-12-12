@@ -28,6 +28,8 @@ import type {
   UpgradePreflightReport,
 } from "./types";
 import { PluginsGovernanceTabs } from "./plugins-governance-tabs";
+import { SyncPolicyPanel } from "@/features/system/sync-policy-panel";
+import { TrashBackfillPanel } from "@/features/system/trash-backfill-panel";
 
 export function PluginsGovernancePage() {
   const { t } = useTranslation();
@@ -342,6 +344,10 @@ export function PluginsGovernancePage() {
           </div>
         )}
       </section>
+
+      {/* M5：可写来源同步策略 / 存量墓碑清理（仅超级管理员可见） */}
+      <SyncPolicyPanel />
+      <TrashBackfillPanel />
     </div>
   );
 }

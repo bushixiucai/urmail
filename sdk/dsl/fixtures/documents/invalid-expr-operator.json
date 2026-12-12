@@ -1,0 +1,18 @@
+{
+  "description": "不支持运算符",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "text",
+      "value": {
+        "$expr": "1 + 2"
+      }
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_INVALID_EXPR",
+      "path": "/root/value/$expr"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "description": "divider",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "stack",
+      "children": [
+        {
+          "type": "text",
+          "value": "a"
+        },
+        {
+          "type": "divider"
+        },
+        {
+          "type": "text",
+          "value": "b"
+        }
+      ]
+    }
+  },
+  "expect": []
+}

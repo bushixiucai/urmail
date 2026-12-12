@@ -1,9 +1,11 @@
 package contracts
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"slices"
-	"time"
+	"sort"
 
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 )
@@ -12,39 +14,6 @@ const (
 	// AppPlatformManifestVersion identifies packages using Provider contracts.
 	AppPlatformManifestVersion = 5
 )
-
-// ProviderExport returns the WASM entry point for a callable contract.
-// Declarative contracts and event delivery do not use the Provider RPC.
-func ProviderExport(contract string) string {
-	switch contract {
-	case plugingo.ProviderWidget:
-		return "on_widget"
-	case plugingo.ProviderSearch:
-		return "on_search"
-	case plugingo.ProviderNotificationChannel:
-		return "on_notify"
-	case plugingo.ProviderMailSource, plugingo.ProviderCalendarSource, plugingo.ProviderContactsSource:
-		return "on_source"
-	case plugingo.ProviderUIAction:
-		return "on_ui_action"
-	case plugingo.ProviderAITask:
-		return "on_ai_task"
-	default:
-		return ""
-	}
-}
-
-// ProviderTimeout is the maximum time allotted to a provider invocation.
-func ProviderTimeout(contract string) time.Duration {
-	switch contract {
-	case plugingo.ProviderSearch:
-		return 800 * time.Millisecond
-	case plugingo.ProviderAITask:
-		return 60 * time.Second
-	default:
-		return 5 * time.Second
-	}
-}
 
 // NavigationProvider declares a workspace navigation item.
 type NavigationProvider struct {
@@ -173,6 +142,40 @@ func (p *Providers) AccessEntries(events []string) []string {
 			entries = append(entries, plugingo.ProviderAITask+":"+task.TaskType+":"+locality)
 		}
 	}
+	entries = append(entries, p.extAccessEntries()...)
+	return entries
+}
+
+// extAccessEntries 把 ext 声明纳入权限差异：新增或变更任何 ext 声明都需要重新批准。
+// 声明对象缺少 id（不应出现，清单校验会拒绝）时用内容摘要作键，保证不被静默忽略。
+func (p *Providers) extAccessEntries() []string {
+	if p == nil || len(p.Ext) == 0 {
+		return nil
+	}
+	contractIDs := make([]string, 0, len(p.Ext))
+	for id := range p.Ext {
+		contractIDs = append(contractIDs, id)
+	}
+	sort.Strings(contractIDs)
+	var entries []string
+	for _, contract := range contractIDs {
+		for _, raw := range p.Ext[contract] {
+			if sync, ok := syncAccessEntries(contract, raw); ok {
+				entries = append(entries, sync...)
+				continue
+			}
+			if entry, ok := m3AccessEntry(contract, raw); ok {
+				entries = append(entries, entry)
+				continue
+			}
+			if id, ok := ExtDeclarationID(raw); ok {
+				entries = append(entries, "ext:"+contract+":"+id)
+				continue
+			}
+			sum := sha256.Sum256(raw)
+			entries = append(entries, "ext:"+contract+":#"+hex.EncodeToString(sum[:6]))
+		}
+	}
 	return entries
 }
 
@@ -189,10 +192,21 @@ type Providers struct {
 	UIActions            []UIActionProvider            `json:"ui_actions,omitempty"`
 	Capabilities         []CapabilityProvider          `json:"capabilities,omitempty"`
 	AITasks              []AITaskProvider              `json:"ai_tasks,omitempty"`
+	// Ext 是开放映射：契约 ID（name@N）→ 该契约的声明数组（EX-03、§5.1.1，M0 起可选）。
+	// 键必须在核心的契约描述符集合中登记且不是内建契约（内建契约使用上面的专用字段），
+	// 数组元素是带 "id" 字段的对象，并按描述符的 declaration_schema 校验。
+	// 旧清单不含该字段，解析与行为零影响；含该字段的清单须声明 compatibility.urmail_version 下限。
+	Ext map[string][]json.RawMessage `json:"ext,omitempty"`
 }
 
 // Declares reports whether the package registers the requested callable provider.
+// 先查契约描述符（含 ext 契约），内建契约回退到类型化字段的匹配规则，行为与 M0 之前一致。
 func (p Providers) Declares(contract, id string) bool {
+	return builtinDescriptors.Declares(p, contract, id)
+}
+
+// declaresBuiltin 是 M0 之前的内建 Declares 实现。
+func (p Providers) declaresBuiltin(contract, id string) bool {
 	switch contract {
 	case plugingo.ProviderWidget:
 		return slices.ContainsFunc(p.Widgets, func(v WidgetProvider) bool { return v.ID == id })
@@ -212,7 +226,13 @@ func (p Providers) Declares(contract, id string) bool {
 }
 
 // CallableContracts returns the contracts that require a host export.
+// 内建契约顺序与 M0 之前一致，ext 契约（描述符为 callable）按 ID 排序追加。
 func (p Providers) CallableContracts() []string {
+	return p.wasmCallable(builtinDescriptors.CallableContracts(p))
+}
+
+// callableBuiltin 是 M0 之前的内建 CallableContracts 实现。
+func (p Providers) callableBuiltin() []string {
 	var ids []string
 	if len(p.Widgets) > 0 {
 		ids = append(ids, plugingo.ProviderWidget)

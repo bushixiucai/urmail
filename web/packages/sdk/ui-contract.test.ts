@@ -26,6 +26,7 @@ interface ContractJSON {
   }[];
   tokenNamePattern: string;
   uiActions: string[];
+  uiSlots?: { name: string; since?: number; context?: string[] }[];
 }
 
 const contract = JSON.parse(
@@ -279,5 +280,97 @@ describe("sdk/ui-contract.json matches the code", () => {
     const listed = new Set(contract.cssVariables.map((v) => v.name));
     const unclassified = [...varsDefinedInCss].filter((v) => !listed.has(v));
     expect(unclassified).toEqual([]);
+  });
+});
+
+describe("UI extension points (uiActions / uiSlots / plugin-ui SDK)", () => {
+  const registrySource = readFileSync(
+    resolve(repoRoot, "internal/platform/contracts/registry.go"),
+    "utf8",
+  );
+  const pluginUISource = readFileSync(
+    resolve(repoRoot, "sdk/plugin-ui/index.ts"),
+    "utf8",
+  );
+
+  /** String literals inside the first bracket/paren block after `anchor`. */
+  function literalsAfter(source: string, anchor: string, close: string) {
+    const start = source.indexOf(anchor);
+    expect(start, `${anchor} not found`).toBeGreaterThan(-1);
+    const end = source.indexOf(close, start);
+    return [...source.slice(start, end).matchAll(/"([a-z][a-z0-9_.]*)"/g)]
+      .map((m) => m[1] ?? "")
+      .filter((name) => name !== "ui_action");
+  }
+
+  it("uiActions equals the core registry's ui_action contract points", () => {
+    const registry = literalsAfter(
+      registrySource,
+      'UIActions: contractMap("ui_action"',
+      "),",
+    );
+    expect([...contract.uiActions].sort()).toEqual(registry.sort());
+  });
+
+  it("uiSlots only describes listed points and uses add-only optional fields", () => {
+    const names = (contract.uiSlots ?? []).map((slot) => slot.name);
+    expect(names.sort()).toEqual([...contract.uiActions].sort());
+    for (const slot of contract.uiSlots ?? []) {
+      if (slot.since !== undefined) {
+        expect(Number.isInteger(slot.since), slot.name).toBe(true);
+        expect(slot.since, slot.name).toBeLessThanOrEqual(CurrentUIContract);
+      }
+      expect(Array.isArray(slot.context ?? []), slot.name).toBe(true);
+    }
+  });
+
+  it("sdk/plugin-ui UI_EXTENSION_POINTS equals ui-contract.json uiActions", () => {
+    const sdkPoints = literalsAfter(
+      pluginUISource,
+      "export const UI_EXTENSION_POINTS",
+      "] as const",
+    );
+    expect([...sdkPoints].sort()).toEqual([...contract.uiActions].sort());
+    // The retired workspace.* / console.* slot ids must not come back.
+    expect(pluginUISource).not.toMatch(
+      /"(?:workspace|console|webmail)\.[a-z.]+@1"/,
+    );
+  });
+
+  it("every point is mounted by core web source and documented", () => {
+    const sources: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = resolve(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (
+          /\.tsx?$/.test(entry.name) &&
+          !/\.test\.tsx?$/.test(entry.name)
+        ) {
+          sources.push(readFileSync(full, "utf8"));
+        }
+      }
+    };
+    walk(resolve(repoRoot, "web/src"));
+    const corpus = sources.join("\n");
+    const doc = readFileSync(resolve(repoRoot, "sdk/UI_CONTRACT.md"), "utf8");
+    for (const point of contract.uiActions) {
+      expect(
+        corpus.includes(`point="${point}"`) || corpus.includes(`"${point}"`),
+        `${point} is not mounted anywhere in web/src`,
+      ).toBe(true);
+      expect(doc.includes(point), `${point} missing from UI_CONTRACT.md`).toBe(
+        true,
+      );
+    }
+  });
+
+  it("each slot declares a surface and the plugin-ui context map covers it", () => {
+    for (const slot of contract.uiSlots ?? []) {
+      expect(["button", "panel", "badge"], slot.name).toContain(
+        (slot as { surface?: string }).surface,
+      );
+      expect(pluginUISource, slot.name).toContain(`"${slot.name}":`);
+    }
   });
 });

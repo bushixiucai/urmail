@@ -883,7 +883,8 @@ func (s *pgAdminStore) CreateAdmin(ctx context.Context, in AdminCreateInput) (Ad
 					`SELECT id FROM public.mailboxes WHERE lower(address) = lower($1) AND status <> 'deleted' LIMIT 1`,
 					in.Email,
 				).Scan(&existingMailboxID)
-				if errors.Is(mbErr, pgx.ErrNoRows) {
+				switch {
+				case errors.Is(mbErr, pgx.ErrNoRows):
 					mboxHash := in.MailboxPasswordHash
 					if mboxHash == "" {
 						mboxHash = in.PasswordHash
@@ -896,9 +897,9 @@ func (s *pgAdminStore) CreateAdmin(ctx context.Context, in AdminCreateInput) (Ad
 					).Scan(&existingMailboxID); insErr != nil {
 						return AdminRecord{}, insErr
 					}
-				} else if mbErr != nil {
+				case mbErr != nil:
 					return AdminRecord{}, mbErr
-				} else {
+				default:
 					// The mailbox already exists: it is the account. Bind it, and let the
 					// supplied password become the mailbox password (single credential).
 					if _, linkErr := tx.Exec(ctx,

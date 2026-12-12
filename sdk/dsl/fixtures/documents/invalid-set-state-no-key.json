@@ -1,0 +1,22 @@
+{
+  "description": "set_state 缺少 key",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "button",
+      "label": "x",
+      "on_click": [
+        {
+          "type": "set_state",
+          "value": 1
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_MISSING_PROP",
+      "path": "/root/on_click/0/key"
+    }
+  ]
+}

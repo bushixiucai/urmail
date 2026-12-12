@@ -50,6 +50,11 @@ var (
 type PluginIdentity struct {
 	PluginID       string
 	ApprovedScopes []string
+	// ApprovedHostCapabilities 是管理员批准的宿主能力（host_call 网关分发器据此复核，M1-F）。
+	ApprovedHostCapabilities []string
+	// Remote 非空表示该身份来自远程服务回调令牌（urp_rmt.，M3）：只允许访问 POST /call，
+	// 且调用上下文由令牌而非 X-Urmail-Call-Context 头提供。
+	Remote *PluginRemoteIdentity
 }
 
 // PluginSelfConfig is returned by GET /self/config with decrypted secrets for the calling plugin.
@@ -394,6 +399,15 @@ type PluginHostDeps struct {
 	SiteBaseURL             string
 	PrimaryDomain           string
 	MyHostname              string
+
+	// Calls 保存 core:*@N 宿主能力的网关侧处理器（POST /api/plugin/v1/call，M1-F）；nil 时
+	// 所有已批准能力返回 CAPABILITY_UNAVAILABLE。
+	Calls *PluginCallRegistry
+	// CallAccess 提供应用启用范围与成员委托 scope 复核；nil 时回退到 Notifications.Access，
+	// 两者都缺失则所有带邮箱的调用 fail-closed。
+	CallAccess PluginCallAccess
+	// RemoteTokens 用于 POST /api/plugin/v1/remote/token（回调凭据换短期令牌）；nil 时该路由返回 404。
+	RemoteTokens PluginRemoteTokenExchanger
 }
 
 // RegisterPluginHostRoutes mounts all /api/plugin/v1 endpoints onto rg.
@@ -402,11 +416,15 @@ func RegisterPluginHostRoutes(rg *gin.RouterGroup, deps PluginHostDeps) {
 		return
 	}
 	h := &pluginHostHandler{deps: deps}
+	// 凭据换令牌是认证入口本身：必须在 authMiddleware 之前注册（gin 的 Use 只作用于其后注册的路由）。
+	rg.POST("/remote/token", h.exchangeRemoteToken)
 	rg.Use(h.authMiddleware())
 
 	rg.GET("/self/config", h.getSelfConfig)
 	rg.GET("/self/site", h.getSelfSite)
 	rg.Any("/capabilities/:capability/*path", h.callCapability)
+	rg.POST("/call", h.dispatchPluginCall)
+	rg.POST("/workspace/:op", h.workspaceREST) // core:workspace@1 的 REST 等价入口（M1-B）
 
 	rg.POST("/bind-tokens", h.createBindToken)
 	rg.POST("/bind-tokens/preview", h.previewBindToken)
@@ -485,6 +503,12 @@ func (h *pluginHostHandler) authMiddleware() gin.HandlerFunc {
 		ident, err := h.deps.Authenticator.Authenticate(c.Request.Context(), token)
 		if err != nil || strings.TrimSpace(ident.PluginID) == "" {
 			problem.Write(c, problem.Unauthorized("INVALID_PLUGIN_TOKEN", "Unauthorized", "invalid or expired plugin token"))
+			c.Abort()
+			return
+		}
+		if ident.Remote != nil && (c.Request.Method != http.MethodPost || !strings.HasSuffix(c.FullPath(), "/v1/call")) {
+			// 远程服务令牌只能调用 /call，不得触达 self/config、邮件代理、KV 等其它插件宿主接口。
+			problem.Write(c, problem.Forbidden("REMOTE_TOKEN_SCOPE", "Forbidden", "remote service tokens may only call /call"))
 			c.Abort()
 			return
 		}
@@ -868,6 +892,7 @@ func (h *pluginHostHandler) deleteLink(c *gin.Context) {
 
 // authorizeMailboxOperation enforces the governance & scope intersection:
 // visibility + (approved_scopes ∩ mailbox_plugin_grants.granted_scopes [∩ plugin_account_links.delegated_scopes] ∩ content_policy).
+// 实际校验见 authorizeMailboxScope（plugin_call_authz.go，与网关调用分发器共用）。
 func (h *pluginHostHandler) authorizeMailboxOperation(
 	c *gin.Context,
 	ident PluginIdentity,
@@ -875,103 +900,11 @@ func (h *pluginHostHandler) authorizeMailboxOperation(
 	requiredScope string,
 	minPolicy string,
 ) bool {
-	if h.deps.Store == nil {
-		problem.Write(c, problem.New(http.StatusServiceUnavailable, "STORE_UNAVAILABLE", "Service Unavailable", "plugin store unavailable"))
+	if p := h.authorizeMailboxScope(c.Request.Context(), ident, mailboxID, requiredScope, minPolicy); p != nil {
+		problem.Write(c, *p)
 		return false
 	}
-
-	// 1. Check approved_scopes on the plugin's OAuth token.
-	if !slices.Contains(ident.ApprovedScopes, requiredScope) {
-		problem.Write(c, problem.Forbidden("SCOPE_DENIED", "Forbidden", "plugin lacks approved scope: "+requiredScope))
-		return false
-	}
-
-	ctx := c.Request.Context()
-	gov := h.governance()
-	if gov == nil {
-		// Fail-closed: without a governance store the visibility, domain_scope and
-		// consent checks cannot run, so no mailbox data may be served.
-		problem.Write(c, problem.New(http.StatusServiceUnavailable, "GOVERNANCE_UNAVAILABLE", "Service Unavailable", "plugin governance is not configured"))
-		return false
-	}
-
-	allowedDomain, err := gov.IsPluginAllowedForMailbox(ctx, ident.PluginID, mailboxID)
-	if err != nil {
-		writePluginStoreError(c, err)
-		return false
-	}
-	if !allowedDomain {
-		problem.Write(c, problem.Forbidden("PLUGIN_DOMAIN_NOT_ALLOWED", "Forbidden", "plugin is not allowed for the mailbox domain"))
-		return false
-	}
-
-	visible, err := gov.IsPluginVisibleToMailbox(ctx, ident.PluginID, mailboxID)
-	if err != nil {
-		writePluginStoreError(c, err)
-		return false
-	}
-	if !visible {
-		problem.Write(c, problem.Forbidden("PLUGIN_NOT_VISIBLE", "Forbidden", "plugin is not visible to mailbox"))
-		return false
-	}
-
-	accountLinking, delegatedScopes, err := gov.GetPluginAccountLinkingPolicy(ctx, ident.PluginID)
-	if err != nil {
-		writePluginStoreError(c, err)
-		return false
-	}
-
-	grant, hasGrant, err := gov.GetMailboxPluginGrant(ctx, ident.PluginID, mailboxID)
-	if err != nil {
-		writePluginStoreError(c, err)
-		return false
-	}
-	if hasGrant && grant.RevokedAt != nil {
-		problem.Write(c, problem.Forbidden("PLUGIN_CONSENT_REVOKED", "Forbidden", "mailbox plugin consent has been revoked"))
-		return false
-	}
-
-	if accountLinking {
-		link, linkErr := h.deps.Store.GetActiveMailboxLink(ctx, ident.PluginID, mailboxID)
-		if linkErr != nil {
-			if errors.Is(linkErr, ErrPluginDelegationMissing) || errors.Is(linkErr, ErrPluginNotFound) {
-				problem.Write(c, problem.Forbidden("DELEGATION_REQUIRED", "Forbidden", "no active mailbox delegation for plugin"))
-				return false
-			}
-			writePluginStoreError(c, linkErr)
-			return false
-		}
-		if link.RevokedAt != nil {
-			problem.Write(c, problem.Forbidden("DELEGATION_REVOKED", "Forbidden", "mailbox delegation has been revoked"))
-			return false
-		}
-		if !slices.Contains(link.DelegatedScopes, requiredScope) {
-			problem.Write(c, problem.Forbidden("DELEGATED_SCOPE_DENIED", "Forbidden", "user did not delegate scope: "+requiredScope))
-			return false
-		}
-		if !hasGrant || !grant.AddedToWorkspace {
-			problem.Write(c, problem.Forbidden("PLUGIN_CONSENT_REQUIRED", "Forbidden", "mailbox plugin consent required"))
-			return false
-		}
-		if !slices.Contains(grant.GrantedScopes, requiredScope) {
-			problem.Write(c, problem.Forbidden("DELEGATED_SCOPE_DENIED", "Forbidden", "user did not grant scope: "+requiredScope))
-			return false
-		}
-		return h.checkContentPolicy(c, ident.PluginID, link.ContentPolicy, minPolicy)
-	}
-
-	// account_linking: false
-	if len(delegatedScopes) > 0 {
-		if !hasGrant || !grant.AddedToWorkspace {
-			problem.Write(c, problem.Forbidden("PLUGIN_CONSENT_REQUIRED", "Forbidden", "mailbox plugin consent required"))
-			return false
-		}
-		if !slices.Contains(grant.GrantedScopes, requiredScope) {
-			problem.Write(c, problem.Forbidden("DELEGATED_SCOPE_DENIED", "Forbidden", "user did not grant scope: "+requiredScope))
-			return false
-		}
-	}
-	return h.checkContentPolicy(c, ident.PluginID, "", minPolicy)
+	return true
 }
 
 // governance returns the configured governance store, falling back to a Store that
@@ -984,22 +917,6 @@ func (h *pluginHostHandler) governance() PluginWorkspaceGovernanceStore {
 		return g
 	}
 	return nil
-}
-
-func (h *pluginHostHandler) checkContentPolicy(c *gin.Context, pluginID, linkPolicy, minPolicy string) bool {
-	effectivePolicy := linkPolicy
-	if cfg, cfgErr := h.deps.Store.GetPluginConfig(c.Request.Context(), pluginID); cfgErr == nil {
-		effectivePolicy = stricterContentPolicy(cfg.ContentPolicy, linkPolicy)
-	}
-	if effectivePolicy == "" {
-		effectivePolicy = ContentPolicyNotifyOnly
-	}
-	if contentPolicyRank(effectivePolicy) < contentPolicyRank(minPolicy) {
-		problem.Write(c, problem.Forbidden("CONTENT_POLICY_DENIED", "Forbidden",
-			"content_policy "+effectivePolicy+" does not permit "+minPolicy+" operation"))
-		return false
-	}
-	return true
 }
 
 func contentPolicyRank(policy string) int {
@@ -1546,22 +1463,7 @@ func (h *pluginHostHandler) ackEvent(c *gin.Context) {
 }
 
 func writePluginStoreError(c *gin.Context, err error) {
-	switch {
-	case errors.Is(err, ErrPluginUnauthorized):
-		problem.Write(c, problem.Unauthorized("UNAUTHORIZED", "Unauthorized", err.Error()))
-	case errors.Is(err, ErrPluginDelegationMissing), errors.Is(err, ErrPluginChallengeOwner):
-		problem.Write(c, problem.Forbidden("FORBIDDEN", "Forbidden", err.Error()))
-	case errors.Is(err, ErrPluginNotFound):
-		problem.Write(c, problem.NotFound("NOT_FOUND", "Not Found", err.Error()))
-	case errors.Is(err, ErrPluginInvalidToken), errors.Is(err, ErrPluginChallengeExpired):
-		problem.Write(c, problem.BadRequest("INVALID_TOKEN", "Bad Request", err.Error()))
-	case errors.Is(err, ErrPluginConflict):
-		problem.Write(c, problem.Conflict("CONFLICT", "Conflict", err.Error()))
-	case errors.Is(err, plugin.ErrKVQuotaExceeded):
-		problem.Write(c, problem.New(http.StatusRequestEntityTooLarge, "KV_QUOTA_EXCEEDED", "Payload Too Large", err.Error()))
-	default:
-		problem.Write(c, problem.New(http.StatusInternalServerError, "INTERNAL_ERROR", "Internal Server Error", err.Error()))
-	}
+	problem.Write(c, pluginStoreErrorProblem(err))
 }
 
 func parsePositiveInt64(raw string) (int64, error) {

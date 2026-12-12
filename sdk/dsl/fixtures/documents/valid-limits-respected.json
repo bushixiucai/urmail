@@ -1,0 +1,8 @@
+{
+  "description": "接近上限但合法：深度 16、节点 480",
+  "gen": {
+    "kind": "many_nodes",
+    "count": 440
+  },
+  "expect": []
+}

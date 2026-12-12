@@ -25,7 +25,8 @@ func TestDAVMirrorLifecyclePG(t *testing.T) {
 	ctx := t.Context()
 	dsn := testdb.New(t)
 	testdb.MigrateTo(t, dsn, 215)
-	testdb.MigrateTo(t, dsn, 216)
+	// 生成的 sqlc 查询包含 0264 的回收站列：测试在 M5 最新 Schema（0268）上运行，回退段仍回落到 215。
+	testdb.MigrateTo(t, dsn, 270)
 	pool, err := db.OpenPlatform(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +130,7 @@ func TestDAVMirrorLifecyclePG(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO mailbox_addressbooks(tenant_id,mailbox_id,name) VALUES (1,1,$1)", contacts.Name); err != nil {
 		t.Fatal(err)
 	}
-	testdb.MigrateTo(t, dsn, 216)
+	testdb.MigrateTo(t, dsn, 270)
 	restored, err := svc.List(ctx, owner)
 	if err != nil || len(restored) != 1 || restored[0].ID != contacts.ID || restored[0].CollectionID == contacts.CollectionID ||
 		restored[0].Name == contacts.Name || restored[0].LastSyncedAt != nil {

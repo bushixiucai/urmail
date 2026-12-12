@@ -1,0 +1,16 @@
+{
+  "description": "表达式数超过 1000",
+  "gen": {
+    "kind": "many_nodes",
+    "count": 1100,
+    "expr": true
+  },
+  "options": {
+    "max_nodes": 1500
+  },
+  "expect": [
+    {
+      "code": "DSL_TOO_MANY_EXPRS"
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import { useBuiltinAccess } from "../builtin-access";
+import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
 import {
   useMemo,
   useRef,
@@ -1369,6 +1370,14 @@ function WorkspaceHomePageDefault() {
           )}
           mailboxScope={mailboxScope}
         />
+      </div>
+
+      {/* App-provided `home.widgets` panels (sandboxed iframes). */}
+      <div
+        data-testid="home-plugin-widgets"
+        className="empty:hidden motion-safe:animate-in motion-safe:fade-in-0 duration-200"
+      >
+        <WorkspaceUIActions point="home.widgets" display="panel" context={{}} />
       </div>
     </div>
   );

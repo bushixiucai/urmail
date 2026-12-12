@@ -77,6 +77,10 @@ func (s Notifications) sourceTypeAllowed(ctx context.Context, tenantID, mailboxI
 	if err != nil {
 		return false, err
 	}
+	if rec.ApprovedByOperator && rec.Manifest.IsDeclarative() {
+		_, declared := rec.Manifest.DeclarativeNotificationSourceFor(typeID)
+		return declared, nil
+	}
 	if !rec.ApprovedByOperator || rec.Manifest.Providers == nil {
 		return false, nil
 	}

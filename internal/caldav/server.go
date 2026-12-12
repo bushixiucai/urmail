@@ -306,6 +306,9 @@ func (s *Server) putResource(w http.ResponseWriter, r *http.Request, p appcollab
 			http.Error(w, "external calendar is read-only", http.StatusForbidden)
 			return
 		}
+		if writeSchedGuard(w, err) {
+			return
+		}
 		if errors.Is(err, appcollab.ErrConflict) || errors.Is(err, appcollab.ErrNotFound) {
 			preconditionFailed(w)
 			return
@@ -323,6 +326,9 @@ func (s *Server) putResource(w http.ResponseWriter, r *http.Request, p appcollab
 		return
 	}
 	created, err := s.Store.CreateEvent(r.Context(), p, cal.ID, uid, event)
+	if writeSchedGuard(w, err) {
+		return
+	}
 	if errors.Is(err, collab.ErrInvalidEvent) {
 		http.Error(w, "invalid event", http.StatusBadRequest)
 		return
@@ -347,6 +353,9 @@ func (s *Server) deleteResource(w http.ResponseWriter, r *http.Request, p appcol
 			http.Error(w, "external calendar is read-only", http.StatusForbidden)
 			return
 		}
+		if writeSchedGuard(w, err) {
+			return
+		}
 		if errors.Is(err, appcollab.ErrConflict) || errors.Is(err, appcollab.ErrNotFound) {
 			preconditionFailed(w)
 			return
@@ -355,6 +364,26 @@ func (s *Server) deleteResource(w http.ResponseWriter, r *http.Request, p appcol
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// writeSchedGuard 把调度守卫（M5 T2b）的拒绝表达成 CalDAV 的 403 + 前置条件元素。
+// DAV 客户端无法取得确认令牌（令牌绑定邮箱会话），所以触达他人的日程变更只能在 urMail 网页端确认后落地。
+func writeSchedGuard(w http.ResponseWriter, err error) bool {
+	var element string
+	switch {
+	case appcollab.IsSyncConfirmRequired(err):
+		element = "sync-confirm-required"
+	case appcollab.IsSyncItemLocked(err):
+		element = "sync-item-locked"
+	case appcollab.IsSyncSchedulingLocked(err):
+		element = "sync-scheduling-locked"
+	default:
+		return false
+	}
+	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+	w.WriteHeader(http.StatusForbidden)
+	_, _ = w.Write([]byte(xmlHeader + `<D:error xmlns:D="DAV:" xmlns:urmail="urn:urmail:sync"><urmail:` + element + `/></D:error>` + "\n"))
+	return true
 }
 
 func preconditionFailed(w http.ResponseWriter) {

@@ -852,6 +852,13 @@ export function WebmailReadingPane({
   const sender = message.from?.[0];
   const senderEmail = sender?.email || "";
   const senderName = sender?.name || senderEmail;
+  // Context for declarative (DSL) app views only: lets a CRM card match the
+  // sender and prefill a deal from the subject. Iframe apps never receive it.
+  const slotViewContext = {
+    from_email: senderEmail,
+    from_name: sender?.name,
+    subject: message.subject,
+  };
   const isStarred = Boolean(
     Array.isArray(message.flags) && message.flags.includes("\\Flagged"),
   );
@@ -1007,6 +1014,7 @@ export function WebmailReadingPane({
         uid: message.uid,
         uid_validity: message.uid_validity,
       }}
+      viewContext={slotViewContext}
     />
   ) : null;
 
@@ -1031,6 +1039,16 @@ export function WebmailReadingPane({
       </details>
 
       {messageBannerSlot}
+      <WorkspaceUIActions
+        point="mail.message.banner"
+        display="panel"
+        context={{
+          folder: folderEnc,
+          uid: message.uid,
+          uid_validity: message.uid_validity,
+        }}
+        viewContext={slotViewContext}
+      />
       {hasBlockedImages && (
         <div
           data-testid="remote-images-banner"
@@ -1318,6 +1336,7 @@ export function WebmailReadingPane({
                     uid: message.uid,
                     uid_validity: message.uid_validity,
                   }}
+                  viewContext={slotViewContext}
                 />
                 {messageToolbarSlot}
               </div>

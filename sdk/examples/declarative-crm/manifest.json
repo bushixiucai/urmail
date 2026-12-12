@@ -1,0 +1,2315 @@
+{
+  "schema_version": 5,
+  "kind": "plugin",
+  "runtime": "declarative",
+  "id": "local.crm",
+  "name": "轻量 CRM / Lightweight CRM",
+  "version": "1.0.0",
+  "publisher": "local",
+  "description": "客户、联系人与商机；邮件侧栏按发件人匹配客户，邮件工具栏一键建商机。Customers, contacts and deals, matched to the mail you read.",
+  "compatibility": {
+    "urmail_version": ">=2.7.0",
+    "dsl": ">=1.0.0"
+  },
+  "collections": [
+    {
+      "name": "customers",
+      "schema_version": 1,
+      "schema": {
+        "type": "object",
+        "required": [
+          "name",
+          "status"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "searchable": true
+          },
+          "domain": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "industry": {
+            "type": "string",
+            "enum": [
+              "software",
+              "finance",
+              "retail",
+              "manufacturing",
+              "education",
+              "other"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "prospect",
+              "active",
+              "churned"
+            ]
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        }
+      },
+      "indexes": [
+        {
+          "name": "by_name",
+          "fields": [
+            "name"
+          ]
+        },
+        {
+          "name": "by_status",
+          "fields": [
+            "status"
+          ]
+        },
+        {
+          "name": "by_domain",
+          "fields": [
+            "domain"
+          ]
+        }
+      ],
+      "visibility": [
+        "app"
+      ],
+      "retention": {
+        "soft_delete_days": 90
+      },
+      "quota": {
+        "max_records": 20000
+      }
+    },
+    {
+      "name": "contacts",
+      "schema_version": 1,
+      "schema": {
+        "type": "object",
+        "required": [
+          "name",
+          "email"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "searchable": true
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 254
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "customer_id": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "customer_name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        }
+      },
+      "indexes": [
+        {
+          "name": "by_email",
+          "fields": [
+            "email"
+          ]
+        },
+        {
+          "name": "by_customer",
+          "fields": [
+            "customer_name"
+          ]
+        }
+      ],
+      "visibility": [
+        "app"
+      ],
+      "retention": {
+        "soft_delete_days": 90
+      },
+      "quota": {
+        "max_records": 50000
+      }
+    },
+    {
+      "name": "deals",
+      "schema_version": 1,
+      "schema": {
+        "type": "object",
+        "required": [
+          "title",
+          "stage"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "searchable": true
+          },
+          "customer_id": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "customer_name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "contact_email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 254
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "CNY",
+              "USD",
+              "EUR"
+            ]
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "lead",
+              "qualified",
+              "proposal",
+              "negotiation",
+              "won",
+              "lost"
+            ]
+          },
+          "next_followup": {
+            "type": "string",
+            "format": "date"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "source_folder": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "source_uid": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "source_uid_validity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          }
+        }
+      },
+      "indexes": [
+        {
+          "name": "by_stage",
+          "fields": [
+            "stage"
+          ]
+        },
+        {
+          "name": "by_amount",
+          "fields": [
+            "amount"
+          ]
+        },
+        {
+          "name": "by_followup",
+          "fields": [
+            "next_followup"
+          ]
+        },
+        {
+          "name": "by_customer",
+          "fields": [
+            "customer_name"
+          ]
+        },
+        {
+          "name": "by_contact",
+          "fields": [
+            "contact_email"
+          ]
+        }
+      ],
+      "visibility": [
+        "app"
+      ],
+      "retention": {
+        "soft_delete_days": 180
+      },
+      "quota": {
+        "max_records": 50000
+      }
+    }
+  ],
+  "views": [
+    {
+      "id": "pipeline",
+      "title": "销售看板 / Pipeline",
+      "dsl": {
+        "dsl": 1,
+        "title": "Pipeline",
+        "data": {
+          "deals": {
+            "kind": "collection",
+            "collection": "deals",
+            "sort": [
+              {
+                "field": "next_followup",
+                "dir": "asc"
+              }
+            ],
+            "limit": 200
+          },
+          "totals": {
+            "kind": "collection",
+            "collection": "deals",
+            "aggregate": {
+              "aggregates": [
+                {
+                  "fn": "count",
+                  "as": "n"
+                },
+                {
+                  "fn": "sum",
+                  "field": "amount",
+                  "as": "total"
+                }
+              ]
+            }
+          }
+        },
+        "root": {
+          "type": "stack",
+          "gap": "md",
+          "children": [
+            {
+              "type": "grid",
+              "columns": 2,
+              "gap": "md",
+              "children": [
+                {
+                  "type": "stat",
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '商机数', 'Deals')"
+                  },
+                  "value": {
+                    "$expr": "coalesce(data.totals.items[0].n, 0)"
+                  }
+                },
+                {
+                  "type": "stat",
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '商机金额合计', 'Pipeline value')"
+                  },
+                  "value": {
+                    "$expr": "coalesce(data.totals.items[0].total, 0)"
+                  },
+                  "format": "number"
+                }
+              ]
+            },
+            {
+              "type": "button",
+              "label": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '新建商机', 'New deal')"
+              },
+              "tone": "primary",
+              "on_click": [
+                {
+                  "type": "open_dialog",
+                  "title": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '新建商机', 'New deal')"
+                  },
+                  "size": "md",
+                  "content": {
+                    "type": "form",
+                    "id": "new_deal",
+                    "fields": [
+                      {
+                        "name": "title",
+                        "type": "text",
+                        "label": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '商机名称', 'Deal title')"
+                        },
+                        "required": true
+                      },
+                      {
+                        "name": "customer_name",
+                        "type": "text",
+                        "label": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '客户', 'Customer')"
+                        }
+                      },
+                      {
+                        "name": "contact_email",
+                        "type": "contact",
+                        "label": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '联系人邮箱', 'Contact email')"
+                        }
+                      },
+                      {
+                        "name": "amount",
+                        "type": "number",
+                        "label": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '金额', 'Amount')"
+                        },
+                        "min": 0,
+                        "max": 1000000000
+                      },
+                      {
+                        "name": "next_followup",
+                        "type": "date",
+                        "label": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '下次跟进', 'Next follow-up')"
+                        }
+                      },
+                      {
+                        "name": "stage",
+                        "type": "select",
+                        "label": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '阶段', 'Stage')"
+                        },
+                        "required": true,
+                        "options": [
+                          {
+                            "value": "lead",
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '线索', 'Lead')"
+                            }
+                          },
+                          {
+                            "value": "qualified",
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '已确认', 'Qualified')"
+                            }
+                          },
+                          {
+                            "value": "proposal",
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '方案中', 'Proposal')"
+                            }
+                          },
+                          {
+                            "value": "negotiation",
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '谈判中', 'Negotiation')"
+                            }
+                          },
+                          {
+                            "value": "won",
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '已赢单', 'Won')"
+                            }
+                          },
+                          {
+                            "value": "lost",
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '已丢失', 'Lost')"
+                            }
+                          }
+                        ],
+                        "default": "lead"
+                      },
+                      {
+                        "name": "note",
+                        "type": "textarea",
+                        "label": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '备注', 'Note')"
+                        }
+                      }
+                    ],
+                    "submit_label": {
+                      "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '创建商机', 'Create deal')"
+                    },
+                    "on_submit": [
+                      {
+                        "type": "submit_form",
+                        "form": "new_deal",
+                        "target": {
+                          "kind": "collection",
+                          "collection": "deals",
+                          "mode": "create"
+                        },
+                        "then": [
+                          {
+                            "type": "notify",
+                            "message": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '商机已创建', 'Deal created')"
+                            },
+                            "tone": "success"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "type": "board",
+              "source": "deals",
+              "group_by": "stage",
+              "columns": [
+                {
+                  "value": "lead",
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '线索', 'Lead')"
+                  }
+                },
+                {
+                  "value": "qualified",
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '已确认', 'Qualified')"
+                  }
+                },
+                {
+                  "value": "proposal",
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '方案中', 'Proposal')"
+                  }
+                },
+                {
+                  "value": "negotiation",
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '谈判中', 'Negotiation')"
+                  }
+                },
+                {
+                  "value": "won",
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '已赢单', 'Won')"
+                  }
+                },
+                {
+                  "value": "lost",
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '已丢失', 'Lost')"
+                  }
+                }
+              ],
+              "card": {
+                "title": {
+                  "$expr": "row.title"
+                },
+                "subtitle": {
+                  "$expr": "concat(coalesce(row.customer_name, ''), if(is_empty(row.amount), '', concat(' · ', format_number(row.amount, 0))))"
+                },
+                "badge": {
+                  "text": {
+                    "$expr": "coalesce(row.next_followup, '')"
+                  },
+                  "tone": "info"
+                }
+              },
+              "on_move": [
+                {
+                  "type": "submit_form",
+                  "values": {
+                    "stage": {
+                      "$expr": "input.to"
+                    }
+                  },
+                  "target": {
+                    "kind": "collection",
+                    "collection": "deals",
+                    "mode": "update",
+                    "id": {
+                      "$expr": "input.id"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "deals",
+      "title": "商机列表 / Deals",
+      "dsl": {
+        "dsl": 1,
+        "title": "Deals",
+        "data": {
+          "deals": {
+            "kind": "collection",
+            "collection": "deals",
+            "sort": [
+              {
+                "field": "next_followup",
+                "dir": "asc"
+              }
+            ],
+            "limit": 200
+          }
+        },
+        "root": {
+          "type": "table",
+          "source": "deals",
+          "page_size": 20,
+          "columns": [
+            {
+              "label": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '商机', 'Deal')"
+              },
+              "value": {
+                "$expr": "row.title"
+              }
+            },
+            {
+              "label": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '客户', 'Customer')"
+              },
+              "value": {
+                "$expr": "row.customer_name"
+              }
+            },
+            {
+              "label": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '金额', 'Amount')"
+              },
+              "value": {
+                "$expr": "row.amount"
+              },
+              "format": "number",
+              "align": "end"
+            },
+            {
+              "label": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '阶段', 'Stage')"
+              },
+              "value": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), if(eq(row.stage, 'lead'), '线索', if(eq(row.stage, 'qualified'), '已确认', if(eq(row.stage, 'proposal'), '方案中', if(eq(row.stage, 'negotiation'), '谈判中', if(eq(row.stage, 'won'), '已赢单', '已丢失'))))), coalesce(row.stage, ''))"
+              },
+              "format": "badge"
+            },
+            {
+              "label": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '下次跟进', 'Next follow-up')"
+              },
+              "value": {
+                "$expr": "row.next_followup"
+              },
+              "format": "date"
+            }
+          ],
+          "on_row_click": [
+            {
+              "type": "open_dialog",
+              "title": {
+                "$expr": "row.title"
+              },
+              "size": "md",
+              "content": {
+                "type": "stack",
+                "gap": "md",
+                "children": [
+                  {
+                    "type": "text",
+                    "variant": "muted",
+                    "value": {
+                      "$expr": "concat(coalesce(row.customer_name, ''), ' · ', coalesce(row.contact_email, ''))"
+                    }
+                  },
+                  {
+                    "type": "stack",
+                    "direction": "horizontal",
+                    "gap": "sm",
+                    "children": [
+                      {
+                        "type": "button",
+                        "label": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '打开来源邮件', 'Open source mail')"
+                        },
+                        "visible": {
+                          "$expr": "and(not(is_empty(row.source_folder)), not(is_empty(row.source_uid)))"
+                        },
+                        "on_click": [
+                          {
+                            "type": "navigate",
+                            "to": {
+                              "$expr": "concat('/workspace/mail/read?folder=', row.source_folder, '&uid=', row.source_uid)"
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "type": "button",
+                        "label": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '写跟进邮件', 'Write follow-up')"
+                        },
+                        "visible": {
+                          "$expr": "not(is_empty(row.contact_email))"
+                        },
+                        "on_click": [
+                          {
+                            "type": "open_composer",
+                            "to": {
+                              "$expr": "row.contact_email"
+                            },
+                            "subject": {
+                              "$expr": "concat('Re: ', row.title)"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "form",
+                    "id": "edit_deal",
+                    "fields": [
+                      {
+                        "name": "stage",
+                        "type": "select",
+                        "label": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '阶段', 'Stage')"
+                        },
+                        "required": true,
+                        "options": [
+                          {
+                            "value": "lead",
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '线索', 'Lead')"
+                            }
+                          },
+                          {
+                            "value": "qualified",
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '已确认', 'Qualified')"
+                            }
+                          },
+                          {
+                            "value": "proposal",
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '方案中', 'Proposal')"
+                            }
+                          },
+                          {
+                            "value": "negotiation",
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '谈判中', 'Negotiation')"
+                            }
+                          },
+                          {
+                            "value": "won",
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '已赢单', 'Won')"
+                            }
+                          },
+                          {
+                            "value": "lost",
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '已丢失', 'Lost')"
+                            }
+                          }
+                        ],
+                        "default": {
+                          "$expr": "row.stage"
+                        }
+                      },
+                      {
+                        "name": "amount",
+                        "type": "number",
+                        "label": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '金额', 'Amount')"
+                        },
+                        "min": 0,
+                        "max": 1000000000,
+                        "default": {
+                          "$expr": "row.amount"
+                        }
+                      },
+                      {
+                        "name": "next_followup",
+                        "type": "date",
+                        "label": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '下次跟进', 'Next follow-up')"
+                        },
+                        "default": {
+                          "$expr": "row.next_followup"
+                        }
+                      },
+                      {
+                        "name": "note",
+                        "type": "textarea",
+                        "label": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '备注', 'Note')"
+                        },
+                        "default": {
+                          "$expr": "row.note"
+                        }
+                      }
+                    ],
+                    "submit_label": {
+                      "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '保存', 'Save')"
+                    },
+                    "on_submit": [
+                      {
+                        "type": "submit_form",
+                        "form": "edit_deal",
+                        "target": {
+                          "kind": "collection",
+                          "collection": "deals",
+                          "mode": "update",
+                          "id": {
+                            "$expr": "row.id"
+                          }
+                        },
+                        "then": [
+                          {
+                            "type": "notify",
+                            "message": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '已保存', 'Saved')"
+                            },
+                            "tone": "success"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "button",
+                    "label": {
+                      "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '删除商机', 'Delete deal')"
+                    },
+                    "tone": "danger",
+                    "confirm": {
+                      "title": {
+                        "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '删除商机？', 'Delete this deal?')"
+                      },
+                      "text": {
+                        "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '删除后无法恢复。', 'This cannot be undone.')"
+                      }
+                    },
+                    "on_click": [
+                      {
+                        "type": "submit_form",
+                        "target": {
+                          "kind": "collection",
+                          "collection": "deals",
+                          "mode": "delete",
+                          "id": {
+                            "$expr": "row.id"
+                          }
+                        },
+                        "then": [
+                          {
+                            "type": "notify",
+                            "message": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '商机已删除', 'Deal deleted')"
+                            },
+                            "tone": "info"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "empty": {
+            "type": "empty",
+            "title": {
+              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '还没有商机', 'No deals yet')"
+            },
+            "description": {
+              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '在销售看板新建，或在邮件工具栏点「从邮件创建商机」。', 'Create one on the pipeline board, or use the mail toolbar action.')"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "customers",
+      "title": "客户 / Customers",
+      "dsl": {
+        "dsl": 1,
+        "title": "Customers",
+        "state": {
+          "sel": ""
+        },
+        "data": {
+          "customers": {
+            "kind": "collection",
+            "collection": "customers",
+            "sort": [
+              {
+                "field": "name",
+                "dir": "asc"
+              }
+            ],
+            "limit": 200
+          },
+          "picked": {
+            "kind": "collection",
+            "collection": "customers",
+            "filter": [
+              {
+                "field": "name",
+                "op": "eq",
+                "value": {
+                  "$expr": "state.sel"
+                }
+              }
+            ],
+            "limit": 1
+          },
+          "sel_contacts": {
+            "kind": "collection",
+            "collection": "contacts",
+            "filter": [
+              {
+                "field": "customer_name",
+                "op": "eq",
+                "value": {
+                  "$expr": "state.sel"
+                }
+              }
+            ],
+            "limit": 50
+          },
+          "sel_deals": {
+            "kind": "collection",
+            "collection": "deals",
+            "filter": [
+              {
+                "field": "customer_name",
+                "op": "eq",
+                "value": {
+                  "$expr": "state.sel"
+                }
+              }
+            ],
+            "limit": 50
+          }
+        },
+        "root": {
+          "type": "stack",
+          "gap": "md",
+          "children": [
+            {
+              "type": "button",
+              "label": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '新建客户', 'New customer')"
+              },
+              "tone": "primary",
+              "on_click": [
+                {
+                  "type": "open_dialog",
+                  "title": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '新建客户', 'New customer')"
+                  },
+                  "size": "md",
+                  "content": {
+                    "type": "form",
+                    "id": "new_customer",
+                    "fields": [
+                      {
+                        "name": "name",
+                        "type": "text",
+                        "label": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '客户名称', 'Customer name')"
+                        },
+                        "required": true
+                      },
+                      {
+                        "name": "domain",
+                        "type": "text",
+                        "label": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '邮箱域名', 'Email domain')"
+                        },
+                        "placeholder": "example.com"
+                      },
+                      {
+                        "name": "industry",
+                        "type": "select",
+                        "label": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '行业', 'Industry')"
+                        },
+                        "options": [
+                          {
+                            "value": "software",
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '软件', 'Software')"
+                            }
+                          },
+                          {
+                            "value": "finance",
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '金融', 'Finance')"
+                            }
+                          },
+                          {
+                            "value": "retail",
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '零售', 'Retail')"
+                            }
+                          },
+                          {
+                            "value": "manufacturing",
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '制造', 'Manufacturing')"
+                            }
+                          },
+                          {
+                            "value": "education",
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '教育', 'Education')"
+                            }
+                          },
+                          {
+                            "value": "other",
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '其它', 'Other')"
+                            }
+                          }
+                        ],
+                        "default": "other"
+                      },
+                      {
+                        "name": "size",
+                        "type": "number",
+                        "label": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '人数规模', 'Headcount')"
+                        },
+                        "min": 0,
+                        "max": 10000000
+                      },
+                      {
+                        "name": "note",
+                        "type": "textarea",
+                        "label": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '备注', 'Note')"
+                        }
+                      }
+                    ],
+                    "submit_label": {
+                      "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '创建客户', 'Create customer')"
+                    },
+                    "on_submit": [
+                      {
+                        "type": "submit_form",
+                        "form": "new_customer",
+                        "values": {
+                          "status": "prospect"
+                        },
+                        "target": {
+                          "kind": "collection",
+                          "collection": "customers",
+                          "mode": "create"
+                        },
+                        "then": [
+                          {
+                            "type": "notify",
+                            "message": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '客户已创建', 'Customer created')"
+                            },
+                            "tone": "success"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "source": "customers",
+              "page_size": 20,
+              "columns": [
+                {
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '客户', 'Customer')"
+                  },
+                  "value": {
+                    "$expr": "row.name"
+                  }
+                },
+                {
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '域名', 'Domain')"
+                  },
+                  "value": {
+                    "$expr": "row.domain"
+                  }
+                },
+                {
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '行业', 'Industry')"
+                  },
+                  "value": {
+                    "$expr": "row.industry"
+                  }
+                },
+                {
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '状态', 'Status')"
+                  },
+                  "value": {
+                    "$expr": "row.status"
+                  },
+                  "format": "badge"
+                },
+                {
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '规模', 'Headcount')"
+                  },
+                  "value": {
+                    "$expr": "row.size"
+                  },
+                  "format": "number",
+                  "align": "end"
+                }
+              ],
+              "on_row_click": [
+                {
+                  "type": "set_state",
+                  "key": "sel",
+                  "value": {
+                    "$expr": "row.name"
+                  }
+                },
+                {
+                  "type": "open_dialog",
+                  "title": {
+                    "$expr": "row.name"
+                  },
+                  "size": "lg",
+                  "content": {
+                    "type": "stack",
+                    "gap": "md",
+                    "children": [
+                      {
+                        "type": "detail",
+                        "source": "picked",
+                        "title": {
+                          "$expr": "row.name"
+                        },
+                        "fields": [
+                          {
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '域名', 'Domain')"
+                            },
+                            "value": {
+                              "$expr": "row.domain"
+                            }
+                          },
+                          {
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '状态', 'Status')"
+                            },
+                            "value": {
+                              "$expr": "row.status"
+                            },
+                            "format": "badge"
+                          },
+                          {
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '备注', 'Note')"
+                            },
+                            "value": {
+                              "$expr": "row.note"
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "type": "section",
+                        "title": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '联系人', 'Contacts')"
+                        },
+                        "children": [
+                          {
+                            "type": "list",
+                            "source": "sel_contacts",
+                            "item": {
+                              "title": {
+                                "$expr": "row.name"
+                              },
+                              "subtitle": {
+                                "$expr": "row.email"
+                              },
+                              "meta": {
+                                "$expr": "row.title"
+                              },
+                              "on_click": [
+                                {
+                                  "type": "open_composer",
+                                  "to": {
+                                    "$expr": "row.email"
+                                  }
+                                }
+                              ]
+                            },
+                            "empty": {
+                              "type": "empty",
+                              "title": {
+                                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '还没有联系人', 'No contacts yet')"
+                              }
+                            }
+                          },
+                          {
+                            "type": "form",
+                            "id": "add_contact",
+                            "fields": [
+                              {
+                                "name": "name",
+                                "type": "text",
+                                "label": {
+                                  "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '姓名', 'Name')"
+                                },
+                                "required": true
+                              },
+                              {
+                                "name": "email",
+                                "type": "contact",
+                                "label": {
+                                  "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '邮箱', 'Email')"
+                                },
+                                "required": true
+                              },
+                              {
+                                "name": "title",
+                                "type": "text",
+                                "label": {
+                                  "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '职位', 'Job title')"
+                                }
+                              },
+                              {
+                                "name": "phone",
+                                "type": "text",
+                                "label": {
+                                  "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '电话', 'Phone')"
+                                }
+                              }
+                            ],
+                            "submit_label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '添加联系人', 'Add contact')"
+                            },
+                            "on_submit": [
+                              {
+                                "type": "submit_form",
+                                "form": "add_contact",
+                                "values": {
+                                  "customer_id": {
+                                    "$expr": "row.id"
+                                  },
+                                  "customer_name": {
+                                    "$expr": "row.name"
+                                  }
+                                },
+                                "target": {
+                                  "kind": "collection",
+                                  "collection": "contacts",
+                                  "mode": "create"
+                                },
+                                "then": [
+                                  {
+                                    "type": "notify",
+                                    "message": {
+                                      "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '联系人已添加', 'Contact added')"
+                                    },
+                                    "tone": "success"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "type": "section",
+                        "title": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '相关商机', 'Deals')"
+                        },
+                        "children": [
+                          {
+                            "type": "list",
+                            "source": "sel_deals",
+                            "item": {
+                              "title": {
+                                "$expr": "row.title"
+                              },
+                              "subtitle": {
+                                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), if(eq(row.stage, 'lead'), '线索', if(eq(row.stage, 'qualified'), '已确认', if(eq(row.stage, 'proposal'), '方案中', if(eq(row.stage, 'negotiation'), '谈判中', if(eq(row.stage, 'won'), '已赢单', '已丢失'))))), coalesce(row.stage, ''))"
+                              },
+                              "meta": {
+                                "$expr": "row.amount"
+                              }
+                            },
+                            "empty": {
+                              "type": "empty",
+                              "title": {
+                                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '还没有商机', 'No deals yet')"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "type": "form",
+                        "id": "set_status",
+                        "fields": [
+                          {
+                            "name": "status",
+                            "type": "select",
+                            "label": {
+                              "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '客户状态', 'Customer status')"
+                            },
+                            "required": true,
+                            "options": [
+                              {
+                                "value": "prospect",
+                                "label": {
+                                  "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '潜在', 'Prospect')"
+                                }
+                              },
+                              {
+                                "value": "active",
+                                "label": {
+                                  "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '合作中', 'Active')"
+                                }
+                              },
+                              {
+                                "value": "churned",
+                                "label": {
+                                  "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '已流失', 'Churned')"
+                                }
+                              }
+                            ],
+                            "default": {
+                              "$expr": "row.status"
+                            }
+                          }
+                        ],
+                        "submit_label": {
+                          "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '更新状态', 'Update status')"
+                        },
+                        "on_submit": [
+                          {
+                            "type": "submit_form",
+                            "form": "set_status",
+                            "target": {
+                              "kind": "collection",
+                              "collection": "customers",
+                              "mode": "update",
+                              "id": {
+                                "$expr": "row.id"
+                              }
+                            },
+                            "then": [
+                              {
+                                "type": "notify",
+                                "message": {
+                                  "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '状态已更新', 'Status updated')"
+                                },
+                                "tone": "success"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ],
+              "empty": {
+                "type": "empty",
+                "title": {
+                  "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '还没有客户', 'No customers yet')"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "overview",
+      "title": "数据概览 / Overview",
+      "dsl": {
+        "dsl": 1,
+        "title": "Overview",
+        "data": {
+          "by_stage": {
+            "kind": "collection",
+            "collection": "deals",
+            "aggregate": {
+              "group_by": [
+                "stage"
+              ],
+              "aggregates": [
+                {
+                  "fn": "count",
+                  "as": "n"
+                },
+                {
+                  "fn": "sum",
+                  "field": "amount",
+                  "as": "total"
+                }
+              ]
+            }
+          },
+          "by_status": {
+            "kind": "collection",
+            "collection": "customers",
+            "aggregate": {
+              "group_by": [
+                "status"
+              ],
+              "aggregates": [
+                {
+                  "fn": "count",
+                  "as": "n"
+                }
+              ]
+            }
+          },
+          "cust_total": {
+            "kind": "collection",
+            "collection": "customers",
+            "aggregate": {
+              "aggregates": [
+                {
+                  "fn": "count",
+                  "as": "n"
+                }
+              ]
+            }
+          },
+          "overdue": {
+            "kind": "collection",
+            "collection": "deals",
+            "filter": [
+              {
+                "field": "next_followup",
+                "op": "range",
+                "lte": {
+                  "$expr": "format_date(now(), 'date')"
+                }
+              },
+              {
+                "field": "stage",
+                "op": "in",
+                "values": [
+                  "lead",
+                  "qualified",
+                  "proposal",
+                  "negotiation"
+                ]
+              }
+            ],
+            "aggregate": {
+              "aggregates": [
+                {
+                  "fn": "count",
+                  "as": "n"
+                }
+              ]
+            }
+          }
+        },
+        "root": {
+          "type": "stack",
+          "gap": "md",
+          "children": [
+            {
+              "type": "grid",
+              "columns": 2,
+              "gap": "md",
+              "children": [
+                {
+                  "type": "stat",
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '逾期未跟进', 'Overdue follow-ups')"
+                  },
+                  "value": {
+                    "$expr": "coalesce(data.overdue.items[0].n, 0)"
+                  },
+                  "tone": "danger"
+                },
+                {
+                  "type": "stat",
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '客户数', 'Customers')"
+                  },
+                  "value": {
+                    "$expr": "coalesce(data.cust_total.items[0].n, 0)"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "section",
+              "title": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '各阶段商机数', 'Deals by stage')"
+              },
+              "children": [
+                {
+                  "type": "chart",
+                  "variant": "bar",
+                  "source": "by_stage",
+                  "category": {
+                    "$expr": "row.stage"
+                  },
+                  "series": [
+                    {
+                      "label": {
+                        "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '商机数', 'Deals')"
+                      },
+                      "value": {
+                        "$expr": "row.n"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "section",
+              "title": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '各阶段金额', 'Value by stage')"
+              },
+              "children": [
+                {
+                  "type": "chart",
+                  "variant": "line",
+                  "source": "by_stage",
+                  "category": {
+                    "$expr": "row.stage"
+                  },
+                  "series": [
+                    {
+                      "label": {
+                        "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '金额', 'Amount')"
+                      },
+                      "value": {
+                        "$expr": "coalesce(row.total, 0)"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "section",
+              "title": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '客户状态分布', 'Customers by status')"
+              },
+              "children": [
+                {
+                  "type": "chart",
+                  "variant": "pie",
+                  "source": "by_status",
+                  "category": {
+                    "$expr": "row.status"
+                  },
+                  "series": [
+                    {
+                      "label": {
+                        "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '客户数', 'Customers')"
+                      },
+                      "value": {
+                        "$expr": "row.n"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "widget",
+      "title": "CRM 概览 / CRM glance",
+      "dsl": {
+        "dsl": 1,
+        "title": "CRM",
+        "data": {
+          "totals": {
+            "kind": "collection",
+            "collection": "deals",
+            "aggregate": {
+              "aggregates": [
+                {
+                  "fn": "count",
+                  "as": "n"
+                },
+                {
+                  "fn": "sum",
+                  "field": "amount",
+                  "as": "total"
+                }
+              ]
+            }
+          },
+          "overdue": {
+            "kind": "collection",
+            "collection": "deals",
+            "filter": [
+              {
+                "field": "next_followup",
+                "op": "range",
+                "lte": {
+                  "$expr": "format_date(now(), 'date')"
+                }
+              },
+              {
+                "field": "stage",
+                "op": "in",
+                "values": [
+                  "lead",
+                  "qualified",
+                  "proposal",
+                  "negotiation"
+                ]
+              }
+            ],
+            "aggregate": {
+              "aggregates": [
+                {
+                  "fn": "count",
+                  "as": "n"
+                }
+              ]
+            }
+          }
+        },
+        "root": {
+          "type": "grid",
+          "columns": 3,
+          "gap": "sm",
+          "children": [
+            {
+              "type": "stat",
+              "label": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '商机', 'Deals')"
+              },
+              "value": {
+                "$expr": "coalesce(data.totals.items[0].n, 0)"
+              }
+            },
+            {
+              "type": "stat",
+              "label": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '金额', 'Value')"
+              },
+              "value": {
+                "$expr": "coalesce(data.totals.items[0].total, 0)"
+              },
+              "format": "number"
+            },
+            {
+              "type": "stat",
+              "label": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '逾期', 'Overdue')"
+              },
+              "value": {
+                "$expr": "coalesce(data.overdue.items[0].n, 0)"
+              },
+              "tone": "danger"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "contact_card",
+      "title": "CRM 联系人卡 / CRM contact",
+      "dsl": {
+        "dsl": 1,
+        "title": "CRM",
+        "slot": "contacts.card",
+        "data": {
+          "person": {
+            "kind": "collection",
+            "collection": "contacts",
+            "filter": [
+              {
+                "field": "email",
+                "op": "eq",
+                "value": {
+                  "$expr": "coalesce(ctx.email, '')"
+                }
+              }
+            ],
+            "limit": 1
+          },
+          "deals": {
+            "kind": "collection",
+            "collection": "deals",
+            "filter": [
+              {
+                "field": "contact_email",
+                "op": "eq",
+                "value": {
+                  "$expr": "coalesce(ctx.email, '')"
+                }
+              }
+            ],
+            "sort": [
+              {
+                "field": "next_followup",
+                "dir": "asc"
+              }
+            ],
+            "limit": 5
+          }
+        },
+        "root": {
+          "type": "stack",
+          "gap": "sm",
+          "children": [
+            {
+              "type": "list",
+              "source": "person",
+              "item": {
+                "title": {
+                  "$expr": "row.name"
+                },
+                "subtitle": {
+                  "$expr": "coalesce(row.customer_name, '')"
+                },
+                "meta": {
+                  "$expr": "coalesce(row.title, '')"
+                }
+              },
+              "empty": {
+                "type": "empty",
+                "title": {
+                  "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '不在 CRM 中', 'Not in CRM')"
+                }
+              }
+            },
+            {
+              "type": "section",
+              "title": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '商机', 'Deals')"
+              },
+              "children": [
+                {
+                  "type": "list",
+                  "source": "deals",
+                  "item": {
+                    "title": {
+                      "$expr": "row.title"
+                    },
+                    "subtitle": {
+                      "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), if(eq(row.stage, 'lead'), '线索', if(eq(row.stage, 'qualified'), '已确认', if(eq(row.stage, 'proposal'), '方案中', if(eq(row.stage, 'negotiation'), '谈判中', if(eq(row.stage, 'won'), '已赢单', '已丢失'))))), coalesce(row.stage, ''))"
+                    },
+                    "meta": {
+                      "$expr": "row.amount"
+                    }
+                  },
+                  "empty": {
+                    "type": "empty",
+                    "title": {
+                      "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '暂无商机', 'No deals')"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "mail_card",
+      "title": "CRM 客户卡 / CRM card",
+      "dsl": {
+        "dsl": 1,
+        "title": "CRM",
+        "slot": "mail.reading.sidebar",
+        "data": {
+          "sender": {
+            "kind": "collection",
+            "collection": "contacts",
+            "filter": [
+              {
+                "field": "email",
+                "op": "eq",
+                "value": {
+                  "$expr": "coalesce(ctx.from_email, '')"
+                }
+              }
+            ],
+            "limit": 1
+          },
+          "deals": {
+            "kind": "collection",
+            "collection": "deals",
+            "filter": [
+              {
+                "field": "contact_email",
+                "op": "eq",
+                "value": {
+                  "$expr": "coalesce(ctx.from_email, '')"
+                }
+              }
+            ],
+            "sort": [
+              {
+                "field": "next_followup",
+                "dir": "asc"
+              }
+            ],
+            "limit": 5
+          }
+        },
+        "root": {
+          "type": "stack",
+          "gap": "sm",
+          "children": [
+            {
+              "type": "list",
+              "source": "sender",
+              "item": {
+                "title": {
+                  "$expr": "row.name"
+                },
+                "subtitle": {
+                  "$expr": "coalesce(row.customer_name, '')"
+                },
+                "meta": {
+                  "$expr": "coalesce(row.title, '')"
+                }
+              },
+              "empty": {
+                "type": "empty",
+                "title": {
+                  "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '发件人不在 CRM 中', 'Sender is not in CRM')"
+                },
+                "description": {
+                  "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '可用邮件工具栏「从邮件创建商机」建立记录。', 'Use the toolbar action to create a deal from this mail.')"
+                }
+              }
+            },
+            {
+              "type": "section",
+              "title": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '该联系人的商机', 'Deals for this contact')"
+              },
+              "children": [
+                {
+                  "type": "list",
+                  "source": "deals",
+                  "item": {
+                    "title": {
+                      "$expr": "row.title"
+                    },
+                    "subtitle": {
+                      "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), if(eq(row.stage, 'lead'), '线索', if(eq(row.stage, 'qualified'), '已确认', if(eq(row.stage, 'proposal'), '方案中', if(eq(row.stage, 'negotiation'), '谈判中', if(eq(row.stage, 'won'), '已赢单', '已丢失'))))), coalesce(row.stage, ''))"
+                    },
+                    "meta": {
+                      "$expr": "coalesce(row.next_followup, '')"
+                    }
+                  },
+                  "empty": {
+                    "type": "empty",
+                    "title": {
+                      "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '暂无商机', 'No deals')"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "deal_from_mail",
+      "title": "从邮件创建商机 / Deal from mail",
+      "dsl": {
+        "dsl": 1,
+        "title": "Deal from mail",
+        "slot": "mail.message.toolbar",
+        "root": {
+          "type": "form",
+          "id": "mail_deal",
+          "fields": [
+            {
+              "name": "title",
+              "type": "text",
+              "label": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '商机名称', 'Deal title')"
+              },
+              "required": true,
+              "default": {
+                "$expr": "ctx.subject"
+              }
+            },
+            {
+              "name": "customer_name",
+              "type": "text",
+              "label": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '客户', 'Customer')"
+              },
+              "default": {
+                "$expr": "ctx.from_name"
+              }
+            },
+            {
+              "name": "amount",
+              "type": "number",
+              "label": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '金额', 'Amount')"
+              },
+              "min": 0,
+              "max": 1000000000
+            },
+            {
+              "name": "next_followup",
+              "type": "date",
+              "label": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '下次跟进', 'Next follow-up')"
+              }
+            }
+          ],
+          "submit_label": {
+            "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '创建商机', 'Create deal')"
+          },
+          "on_submit": [
+            {
+              "type": "submit_form",
+              "form": "mail_deal",
+              "values": {
+                "stage": "lead",
+                "contact_email": {
+                  "$expr": "ctx.from_email"
+                },
+                "source_folder": {
+                  "$expr": "ctx.folder"
+                },
+                "source_uid": {
+                  "$expr": "ctx.uid"
+                },
+                "source_uid_validity": {
+                  "$expr": "ctx.uid_validity"
+                }
+              },
+              "target": {
+                "kind": "collection",
+                "collection": "deals",
+                "mode": "create"
+              },
+              "then": [
+                {
+                  "type": "notify",
+                  "message": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '商机已创建，来源邮件已关联', 'Deal created and linked to this mail')"
+                  },
+                  "tone": "success"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "customer_from_mail",
+      "title": "从邮件创建客户 / Customer from mail",
+      "dsl": {
+        "dsl": 1,
+        "title": "Customer from mail",
+        "slot": "mail.message.toolbar",
+        "root": {
+          "type": "form",
+          "id": "mail_customer",
+          "fields": [
+            {
+              "name": "name",
+              "type": "text",
+              "label": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '客户名称', 'Customer name')"
+              },
+              "required": true
+            },
+            {
+              "name": "domain",
+              "type": "text",
+              "label": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '邮箱域名', 'Email domain')"
+              },
+              "placeholder": "example.com"
+            },
+            {
+              "name": "industry",
+              "type": "select",
+              "label": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '行业', 'Industry')"
+              },
+              "options": [
+                {
+                  "value": "software",
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '软件', 'Software')"
+                  }
+                },
+                {
+                  "value": "finance",
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '金融', 'Finance')"
+                  }
+                },
+                {
+                  "value": "retail",
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '零售', 'Retail')"
+                  }
+                },
+                {
+                  "value": "manufacturing",
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '制造', 'Manufacturing')"
+                  }
+                },
+                {
+                  "value": "education",
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '教育', 'Education')"
+                  }
+                },
+                {
+                  "value": "other",
+                  "label": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '其它', 'Other')"
+                  }
+                }
+              ],
+              "default": "other"
+            },
+            {
+              "name": "size",
+              "type": "number",
+              "label": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '人数规模', 'Headcount')"
+              },
+              "min": 0,
+              "max": 10000000
+            },
+            {
+              "name": "note",
+              "type": "textarea",
+              "label": {
+                "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '备注', 'Note')"
+              }
+            }
+          ],
+          "submit_label": {
+            "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '创建客户', 'Create customer')"
+          },
+          "on_submit": [
+            {
+              "type": "submit_form",
+              "form": "mail_customer",
+              "values": {
+                "status": "prospect"
+              },
+              "target": {
+                "kind": "collection",
+                "collection": "customers",
+                "mode": "create"
+              },
+              "then": [
+                {
+                  "type": "notify",
+                  "message": {
+                    "$expr": "if(starts_with(coalesce(ctx.locale, ''), 'zh'), '客户已创建', 'Customer created')"
+                  },
+                  "tone": "success"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "operations": [
+    {
+      "id": "add_customer",
+      "kind": "collection.insert",
+      "collection": "customers",
+      "fields": [
+        "name",
+        "domain",
+        "industry",
+        "size",
+        "note"
+      ],
+      "fixed": {
+        "status": "prospect"
+      },
+      "visibility": "app"
+    },
+    {
+      "id": "add_contact",
+      "kind": "collection.insert",
+      "collection": "contacts",
+      "fields": [
+        "name",
+        "email",
+        "phone",
+        "title",
+        "customer_id",
+        "customer_name",
+        "note"
+      ],
+      "visibility": "app"
+    },
+    {
+      "id": "add_deal",
+      "kind": "collection.insert",
+      "collection": "deals",
+      "fields": [
+        "title",
+        "customer_id",
+        "customer_name",
+        "contact_email",
+        "amount",
+        "currency",
+        "next_followup",
+        "note"
+      ],
+      "fixed": {
+        "stage": "lead"
+      },
+      "visibility": "app"
+    },
+    {
+      "id": "add_deal_from_mail",
+      "kind": "collection.insert",
+      "collection": "deals",
+      "fields": [
+        "title",
+        "customer_name",
+        "contact_email",
+        "amount",
+        "next_followup",
+        "source_folder",
+        "source_uid",
+        "source_uid_validity"
+      ],
+      "fixed": {
+        "stage": "lead"
+      },
+      "visibility": "app"
+    },
+    {
+      "id": "move_deal_stage",
+      "kind": "collection.update",
+      "collection": "deals",
+      "fields": [
+        "stage"
+      ]
+    },
+    {
+      "id": "reschedule_followup",
+      "kind": "collection.update",
+      "collection": "deals",
+      "fields": [
+        "next_followup"
+      ]
+    },
+    {
+      "id": "delete_deal",
+      "kind": "collection.delete",
+      "collection": "deals"
+    },
+    {
+      "id": "create_followup_task",
+      "kind": "workspace.task.create",
+      "fields": [
+        "title",
+        "due_at",
+        "description"
+      ]
+    },
+    {
+      "id": "compose_followup",
+      "kind": "open_composer",
+      "fields": [
+        "to",
+        "subject",
+        "body"
+      ]
+    },
+    {
+      "id": "open_pipeline",
+      "kind": "navigate",
+      "target": "pipeline"
+    }
+  ],
+  "forms": [
+    {
+      "id": "new_customer",
+      "title": "新建客户 / New customer",
+      "operation": "add_customer",
+      "fields": [
+        {
+          "name": "name",
+          "label": "客户名称 / Customer name",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "domain",
+          "label": "邮箱域名 / Email domain",
+          "type": "text"
+        },
+        {
+          "name": "industry",
+          "label": "行业 / Industry",
+          "type": "select"
+        },
+        {
+          "name": "size",
+          "label": "人数规模 / Headcount",
+          "type": "number"
+        },
+        {
+          "name": "note",
+          "label": "备注 / Note",
+          "type": "textarea"
+        }
+      ]
+    },
+    {
+      "id": "new_deal_from_mail",
+      "title": "从邮件创建商机 / Deal from mail",
+      "operation": "add_deal_from_mail",
+      "fields": [
+        {
+          "name": "title",
+          "label": "商机名称 / Deal title",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "customer_name",
+          "label": "客户 / Customer",
+          "type": "text"
+        },
+        {
+          "name": "amount",
+          "label": "金额 / Amount",
+          "type": "number"
+        },
+        {
+          "name": "next_followup",
+          "label": "下次跟进 / Next follow-up",
+          "type": "date"
+        }
+      ]
+    }
+  ],
+  "nav": [
+    {
+      "id": "pipeline",
+      "label": "销售看板 / Pipeline",
+      "view": "pipeline",
+      "order": 1,
+      "icon": "kanban"
+    },
+    {
+      "id": "deals",
+      "label": "商机 / Deals",
+      "view": "deals",
+      "order": 2,
+      "icon": "list"
+    },
+    {
+      "id": "customers",
+      "label": "客户 / Customers",
+      "view": "customers",
+      "order": 3,
+      "icon": "building"
+    },
+    {
+      "id": "overview",
+      "label": "概览 / Overview",
+      "view": "overview",
+      "order": 4,
+      "icon": "chart-bar"
+    }
+  ],
+  "dashboard_widgets": [
+    {
+      "id": "crm_glance",
+      "title": "CRM 概览 / CRM glance",
+      "view": "widget",
+      "size": "2x1"
+    }
+  ],
+  "search": {
+    "collections": [
+      "customers",
+      "contacts",
+      "deals"
+    ]
+  },
+  "notification_sources": [
+    {
+      "type": "deal.followup_due",
+      "label": "商机跟进到期 / Deal follow-up due",
+      "default_channels": [
+        "inapp"
+      ]
+    }
+  ],
+  "reminders": [
+    {
+      "id": "deal_followup",
+      "collection": "deals",
+      "date_field": "next_followup",
+      "lead": "1d",
+      "title_template": "商机跟进到期 Deal follow-up due: {title}",
+      "notify": "owner",
+      "notification_type": "deal.followup_due"
+    }
+  ]
+}

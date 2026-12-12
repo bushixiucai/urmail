@@ -1,0 +1,29 @@
+{
+  "description": "过滤字段不存在",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "d": {
+        "kind": "collection",
+        "collection": "deals",
+        "filter": [
+          {
+            "field": "ghost",
+            "op": "eq",
+            "value": 1
+          }
+        ]
+      }
+    },
+    "root": {
+      "type": "text",
+      "value": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNKNOWN_FIELD",
+      "path": "/data/d/filter/0/field"
+    }
+  ]
+}

@@ -72,6 +72,17 @@ export function usePluginSuperAdmin(): boolean {
 }
 
 /**
+ * Whether the current admin may list, start and download archive exports.
+ * The console permission is `archive:content` on purpose: exports hand member
+ * mail bodies to the application, so `system:manage` alone is not enough and
+ * the backend rejects it.
+ */
+export function useArchiveContentAccess(): boolean {
+  const auth = useOptionalAuth();
+  return auth ? auth.hasPermission("archive:content") : true;
+}
+
+/**
  * Wraps a (disabled) control with the "super admin required" hint. Disabled
  * buttons swallow pointer events, so the tooltip lives on the wrapper.
  */

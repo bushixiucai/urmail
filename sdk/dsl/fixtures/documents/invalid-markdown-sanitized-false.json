@@ -1,0 +1,17 @@
+{
+  "description": "markdown.sanitized 不能为 false",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "markdown",
+      "value": "x",
+      "sanitized": false
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_MARKDOWN_UNSANITIZED",
+      "path": "/root/sanitized"
+    }
+  ]
+}

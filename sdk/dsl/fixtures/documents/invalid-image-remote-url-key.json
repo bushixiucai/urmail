@@ -1,0 +1,21 @@
+{
+  "description": "image.src 对象不能携带 url",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "image",
+      "alt": "x",
+      "src": {
+        "kind": "resource",
+        "id": "icons.crm",
+        "url": "https://tracker.example/p.gif"
+      }
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_REMOTE_IMAGE",
+      "path": "/root/src/url"
+    }
+  ]
+}

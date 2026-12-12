@@ -1,0 +1,28 @@
+{
+  "description": "submit_form 删除记录只靠 target.id 定位，可以既没有 form 也没有 values",
+  "doc": {
+    "dsl": 1,
+    "state": {
+      "sel": ""
+    },
+    "root": {
+      "type": "button",
+      "label": "删除",
+      "tone": "danger",
+      "on_click": [
+        {
+          "type": "submit_form",
+          "target": {
+            "kind": "collection",
+            "collection": "deals",
+            "mode": "delete",
+            "id": {
+              "$expr": "state.sel"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "expect": []
+}

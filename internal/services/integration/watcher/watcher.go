@@ -16,6 +16,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/services/integration/outbox"
+	"github.com/bushixiucai/urmail/internal/services/integration/pipeline"
 	"github.com/bushixiucai/urmail/internal/services/workspace/aitask"
 	"github.com/bushixiucai/urmail/internal/webmail"
 )
@@ -29,6 +30,12 @@ const (
 // DialMailboxFunc opens an IMAP session for the given mailbox.
 type DialMailboxFunc func(ctx context.Context, tenantID, mailboxID int64, email string) (webmail.Client, error)
 
+// ArrivalSink 在水位线推进的事务里接收新到达的邮件。实现只能入队，不得调用外部系统；
+// 它的失败由保存点隔离，既不会回滚邮件到达事件，也不会卡住水位线。
+type ArrivalSink interface {
+	EnqueueArrival(ctx context.Context, tx pgx.Tx, a pipeline.Arrival) error
+}
+
 // Watcher receives mailbox arrivals for member notifications and subscribed extensions.
 type Watcher struct {
 	AppPool      *db.Pool
@@ -38,8 +45,10 @@ type Watcher struct {
 	MasterUser   string
 	MasterSecret string
 	DialMailbox  DialMailboxFunc
-	Interval     time.Duration
-	Logger       *zap.Logger
+	// Pipeline 接收每封新到达的邮件，在水位线事务内为 M4 邮件管线入队（可为空）。
+	Pipeline ArrivalSink
+	Interval time.Duration
+	Logger   *zap.Logger
 }
 
 type watchedMailbox struct {
@@ -129,6 +138,12 @@ func (w *Watcher) listWatchedMailboxes(ctx context.Context) ([]watchedMailbox, e
 		out = append(out, mb)
 	}
 	return out, rows.Err()
+}
+
+// DialMailboxClient 以 master 身份打开邮箱的 IMAP 会话，供 M4 邮件管线读取 / 整理单封邮件。
+// 邮箱密码不落地：与到达监视共用同一套 master 登录。
+func (w *Watcher) DialMailboxClient(ctx context.Context, tenantID, mailboxID int64, email string) (webmail.Client, error) {
+	return w.dial(ctx, watchedMailbox{TenantID: tenantID, MailboxID: mailboxID, Email: email})
 }
 
 func (w *Watcher) dial(ctx context.Context, mb watchedMailbox) (webmail.Client, error) {
@@ -262,6 +277,7 @@ func (w *Watcher) collectArrivals(ctx context.Context, mb watchedMailbox, client
 		if _, err = outbox.NewPublisher().PublishTx(ctx, tx, mb.TenantID, kind, json.RawMessage(payload)); err != nil {
 			return err
 		}
+		w.enqueuePipeline(ctx, tx, mb, m, after.validity)
 	}
 	return tx.Commit(ctx)
 }
@@ -303,4 +319,29 @@ func arrivalPayload(mb watchedMailbox, m webmail.MessageSummary, validity uint32
 		"subject":         m.Subject,
 		"received_at":     recAt.Format(time.RFC3339),
 	})
+}
+
+// enqueuePipeline 在保存点里为邮件管线入队：入队失败只记录日志，邮件到达与通知照常提交（M4：不阻塞投递）。
+func (w *Watcher) enqueuePipeline(ctx context.Context, tx pgx.Tx, mb watchedMailbox, m webmail.MessageSummary, validity uint32) {
+	if w.Pipeline == nil {
+		return
+	}
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		if w.Logger != nil {
+			w.Logger.Warn("inbound watcher: pipeline savepoint failed", zap.Int64("mailbox_id", mb.MailboxID), zap.Error(err))
+		}
+		return
+	}
+	arrival := pipeline.Arrival{TenantID: mb.TenantID, MailboxID: mb.MailboxID, Email: mb.Email, Folder: defaultFolder, UIDValidity: validity, Message: m}
+	if err := w.Pipeline.EnqueueArrival(ctx, sp, arrival); err != nil {
+		_ = sp.Rollback(ctx)
+		if w.Logger != nil {
+			w.Logger.Warn("inbound watcher: pipeline enqueue failed", zap.Int64("mailbox_id", mb.MailboxID), zap.Error(err))
+		}
+		return
+	}
+	if err := sp.Commit(ctx); err != nil && w.Logger != nil {
+		w.Logger.Warn("inbound watcher: pipeline savepoint release failed", zap.Int64("mailbox_id", mb.MailboxID), zap.Error(err))
+	}
 }

@@ -24,6 +24,7 @@ import {
 } from "@/features/workspace/components/vellum";
 import { WorkspacePageHeader } from "@/features/workspace/components/workspace-page-header";
 import { mailboxRequest } from "@/features/webmail/mailbox-api";
+import { WorkspaceUIActions } from "@/features/workspace/ui-actions";
 import { cn } from "@/lib/utils";
 
 export interface DirectoryDepartmentNode {
@@ -448,6 +449,22 @@ export function OrgDirectoryView({
                   defaultValue: "全部同事",
                 })}
               </Button>
+            </div>
+          )}
+          {focusedMember && (
+            <div className="mb-4 empty:hidden">
+              <WorkspaceUIActions
+                point="directory.person.card"
+                display="panel"
+                context={{
+                  email: (
+                    focusedMember.email ||
+                    focusedMember.address ||
+                    ""
+                  ).trim(),
+                  display_name: focusedMember.display_name ?? "",
+                }}
+              />
             </div>
           )}
           {membersError ? (

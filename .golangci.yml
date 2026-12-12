@@ -34,6 +34,11 @@ linters:
         - G306
     misspell:
       locale: US
+      # RFC 5545 (iCalendar) STATUS:CANCELLED and PostgreSQL enum values
+      # (mailbox_events.status, sync_notify_ledger.status) use British spelling.
+      ignore-rules:
+        - cancelled
+        - CANCELLED
 
   exclusions:
     generated: lax

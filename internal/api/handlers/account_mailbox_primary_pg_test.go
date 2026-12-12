@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -332,7 +333,7 @@ func TestSetupBootstrapCreatesOneLinkedMailboxAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := SetupBootstrapInput{Domain: "primary.example.test", Email: "admin@elsewhere.example.test", MailboxHash: mailboxHash, PanelHash: panelHash, BrandName: "Fixture"}
-	if _, err = store.Bootstrap(ctx, in); err == nil || err != ErrSetupEmailDomainMismatch {
+	if _, err = store.Bootstrap(ctx, in); err == nil || !errors.Is(err, ErrSetupEmailDomainMismatch) {
 		t.Fatalf("an administrator address outside the primary domain must be refused, got %v", err)
 	}
 	in.Email = "admin@primary.example.test"

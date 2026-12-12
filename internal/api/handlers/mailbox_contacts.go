@@ -20,6 +20,9 @@ import (
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/domain/collab"
+	"github.com/bushixiucai/urmail/internal/services/workspace/sync/batchgate"
+	"github.com/bushixiucai/urmail/internal/services/workspace/sync/sched"
+	"github.com/bushixiucai/urmail/internal/services/workspace/sync/synctypes"
 	"github.com/bushixiucai/urmail/internal/store"
 	"github.com/bushixiucai/urmail/internal/timeutil"
 )
@@ -134,6 +137,7 @@ type contactDeps struct {
 	svc    appcollab.Service
 	gs     appcollab.GroupMemberStore
 	groups contactGroupStore
+	tx     pgx.Tx
 }
 
 type contactHTTPError struct {
@@ -158,11 +162,33 @@ func (h MailboxContactsHandler) withTx(ctx context.Context, p appcollab.Principa
 	}
 	defer func() { _ = tx.Rollback(pctx) }()
 	q := db.Queries(tx)
-	deps := contactDeps{svc: appcollab.Service{Q: q}, gs: q, groups: q}
+	deps := contactDeps{svc: appcollab.Service{Q: q}, gs: q, groups: q, tx: tx}
 	if err := fn(pctx, deps); err != nil {
 		return err
 	}
 	return tx.Commit(pctx)
+}
+
+// batchConfirmed 报告请求是否已带批量闸确认（UI 对话框确认后附上）。
+func batchConfirmed(c *gin.Context) bool {
+	v := strings.TrimSpace(c.GetHeader("X-UrMail-Batch-Confirm"))
+	return v == "1" || strings.EqualFold(v, "true") || strings.EqualFold(v, "yes")
+}
+
+func writeBatchGateError(c *gin.Context, err error, linkName string) {
+	code := batchgate.APICode(err)
+	switch code {
+	case synctypes.CodeSyncConfirmRequired:
+		errBody := gin.H{"code": code, "message": "error." + code}
+		if linkName != "" {
+			errBody["params"] = gin.H{"source": linkName}
+		}
+		c.JSON(http.StatusPreconditionRequired, gin.H{"error": errBody})
+	case synctypes.CodeSyncBatchTooLarge:
+		authError(c, http.StatusUnprocessableEntity, code)
+	default:
+		authError(c, http.StatusBadGateway, "CONTACTS_UNAVAILABLE")
+	}
 }
 
 func handleContactTxError(c *gin.Context, err error) {
@@ -700,7 +726,15 @@ func (h MailboxContactsHandler) DeleteContact(c *gin.Context) {
 		return
 	}
 	deps.cleanupDeletedContactMemberships(c.Request.Context(), p, id)
-	c.JSON(http.StatusOK, gin.H{"deleted": true})
+	out := gin.H{"deleted": true}
+	// 被可写链路覆盖的联系人：返回撤销入口（outbox_id / undo_until，与日程删除同形）。
+	if u, uerr := sched.LookupDeleteUndo(c.Request.Context(), h.Pool, "contacts", p.TenantID, p.MailboxID, id); uerr == nil && u != nil {
+		out["outbox_id"] = u.OutboxID
+		if u.UndoUntil != nil {
+			out["undo_until"] = u.UndoUntil
+		}
+	}
+	c.JSON(http.StatusOK, out)
 }
 
 // ExportContact returns one contact as vCard.
@@ -863,17 +897,44 @@ func (h MailboxContactsHandler) ImportContactsCSV(c *gin.Context) {
 		authError(c, http.StatusBadGateway, "CONTACTS_UNAVAILABLE")
 		return
 	}
-	for _, contact := range contacts {
-		if _, err = h.Service.CreateContact(c.Request.Context(), p, book.ID, contact); err != nil {
-			if appcollab.IsReadOnlySource(err) {
-				authError(c, http.StatusForbidden, "READ_ONLY_SOURCE")
-				return
-			}
-			authError(c, http.StatusBadGateway, "CONTACTS_UNAVAILABLE")
-			return
-		}
+	// 批量闸（§9.2 / §16）：目标集合被可写链路覆盖时，导入前一次确认；放大超过阈值则同事务转 USER_REVIEW。
+	dec, gerr := batchgate.Evaluate(c.Request.Context(), h.Pool, p.TenantID, p.MailboxID, book.ID, len(contacts), batchConfirmed(c))
+	if gerr != nil {
+		writeBatchGateError(c, gerr, dec.LinkName)
+		return
 	}
-	c.JSON(http.StatusCreated, gin.H{"imported": len(contacts)})
+	started := time.Now().UTC()
+	held := false
+	err = h.withTx(c.Request.Context(), p, func(ctx context.Context, deps contactDeps) error {
+		var created []int64
+		for _, contact := range contacts {
+			row, cerr := deps.svc.CreateContact(ctx, p, book.ID, contact)
+			if cerr != nil {
+				if appcollab.IsReadOnlySource(cerr) {
+					return &contactHTTPError{status: http.StatusForbidden, code: "READ_ONLY_SOURCE"}
+				}
+				return &contactHTTPError{status: http.StatusBadGateway, code: "CONTACTS_UNAVAILABLE"}
+			}
+			created = append(created, row.ID)
+		}
+		if dec.HoldAfter && dec.LinkID > 0 && deps.tx != nil {
+			n1, herr := batchgate.HoldUpsertsTx(ctx, deps.tx, dec.LinkID, created)
+			if herr != nil {
+				return &contactHTTPError{status: http.StatusBadGateway, code: "CONTACTS_UNAVAILABLE"}
+			}
+			n2, herr := batchgate.HoldAllPendingTx(ctx, deps.tx, dec.LinkID, started.Add(-time.Second))
+			if herr != nil {
+				return &contactHTTPError{status: http.StatusBadGateway, code: "CONTACTS_UNAVAILABLE"}
+			}
+			held = n1 > 0 || n2 > 0
+		}
+		return nil
+	})
+	if err != nil {
+		handleContactTxError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"imported": len(contacts), "held_for_review": held || dec.HoldAfter})
 }
 
 type groupMemberRequest struct {
@@ -1094,13 +1155,49 @@ func (h MailboxContactsHandler) BulkContacts(c *gin.Context) {
 		return
 	}
 
+	// 批量删除在可写集合上受批量闸约束（§9.2）：按所有受影响来源判定（覆盖跨地址簿混选）；
+	// 未确认 ⇒ 428；放大 ⇒ 同事务转 USER_REVIEW。
+	bookDecisions := map[int64]batchgate.Decision{}
+	contactBooks := map[int64]int64{}
+	if req.Action == "delete" {
+		if len(ids) > batchgate.HardCap {
+			writeBatchGateError(c, batchgate.ErrTooLarge, "")
+			return
+		}
+		bookCounts := map[int64]int{}
+		for _, cid := range ids {
+			if row, gerr := h.Service.Q.PlatformGetContact(c.Request.Context(), store.PlatformGetContactParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: cid}); gerr == nil {
+				contactBooks[cid] = row.AddressbookID
+				bookCounts[row.AddressbookID]++
+			}
+		}
+		bookIDs := make([]int64, 0, len(bookCounts))
+		for bid := range bookCounts {
+			bookIDs = append(bookIDs, bid)
+		}
+		sort.Slice(bookIDs, func(i, j int) bool { return bookIDs[i] < bookIDs[j] })
+		confirmed := batchConfirmed(c)
+		for _, bid := range bookIDs {
+			dec, gerr := batchgate.Evaluate(c.Request.Context(), h.Pool, p.TenantID, p.MailboxID, bid, bookCounts[bid], confirmed)
+			if gerr != nil {
+				writeBatchGateError(c, gerr, dec.LinkName)
+				return
+			}
+			if dec.Covered {
+				bookDecisions[bid] = dec
+			}
+		}
+	}
 	affected := 0
 	skipped := 0
+	held := false
 	err := h.withTx(c.Request.Context(), p, func(ctx context.Context, deps contactDeps) error {
 		switch req.Action {
 		case "delete":
+			deletedByBook := map[int64][]int64{}
 			for _, cid := range ids {
 				var ver int64
+				bookID := contactBooks[cid]
 				explicitVersion := false
 				if req.Versions != nil {
 					if v, exists := req.Versions[strconv.FormatInt(cid, 10)]; exists && v > 0 {
@@ -1108,7 +1205,7 @@ func (h MailboxContactsHandler) BulkContacts(c *gin.Context) {
 						explicitVersion = true
 					}
 				}
-				if !explicitVersion {
+				if !explicitVersion || bookID == 0 {
 					existing, err := deps.svc.Q.PlatformGetContact(ctx, store.PlatformGetContactParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: cid})
 					if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
 						skipped++
@@ -1117,7 +1214,10 @@ func (h MailboxContactsHandler) BulkContacts(c *gin.Context) {
 					if err != nil {
 						return &contactHTTPError{status: http.StatusBadGateway, code: "CONTACTS_UNAVAILABLE"}
 					}
-					ver = existing.Version
+					if !explicitVersion {
+						ver = existing.Version
+					}
+					bookID = existing.AddressbookID
 				}
 				if _, err := deps.svc.Q.PlatformDeleteContact(ctx, store.PlatformDeleteContactParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: cid, Version: ver}); err != nil {
 					if appcollab.IsReadOnlySource(err) {
@@ -1129,7 +1229,21 @@ func (h MailboxContactsHandler) BulkContacts(c *gin.Context) {
 					return &contactHTTPError{status: http.StatusBadGateway, code: "CONTACTS_UNAVAILABLE"}
 				}
 				deps.cleanupDeletedContactMemberships(ctx, p, cid)
+				deletedByBook[bookID] = append(deletedByBook[bookID], cid)
 				affected++
+			}
+			if deps.tx != nil {
+				for bid, dec := range bookDecisions {
+					if dec.HoldAfter && dec.LinkID > 0 && len(deletedByBook[bid]) > 0 {
+						n, herr := batchgate.HoldDeletesTx(ctx, deps.tx, dec.LinkID, deletedByBook[bid])
+						if herr != nil {
+							return &contactHTTPError{status: http.StatusBadGateway, code: "CONTACTS_UNAVAILABLE"}
+						}
+						if n > 0 {
+							held = true
+						}
+					}
+				}
 			}
 			return nil
 
@@ -1201,7 +1315,7 @@ func (h MailboxContactsHandler) BulkContacts(c *gin.Context) {
 		handleContactTxError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"ok": true, "affected": affected, "skipped": skipped})
+	c.JSON(http.StatusOK, gin.H{"ok": true, "affected": affected, "skipped": skipped, "held_for_review": held})
 }
 
 // ListRecentRecipients lists auto-collected recipients for the authenticated mailbox.
@@ -1378,6 +1492,7 @@ func (h MailboxContactsHandler) MergeContacts(c *gin.Context) {
 
 	var view mailboxContactView
 	mergedCount := 0
+	held := false
 	err := h.withTx(c.Request.Context(), p, func(ctx context.Context, deps contactDeps) error {
 		primaryRow, err := deps.svc.Q.PlatformGetContact(ctx, store.PlatformGetContactParams{TenantID: p.TenantID, MailboxID: p.MailboxID, ID: req.PrimaryID})
 		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
@@ -1447,6 +1562,7 @@ func (h MailboxContactsHandler) MergeContacts(c *gin.Context) {
 			}
 		}
 
+		secByBook := map[int64][]int64{}
 		for _, sec := range secondaryRows {
 			if _, err := deps.svc.Q.PlatformDeleteContact(ctx, store.PlatformDeleteContactParams{
 				TenantID:  p.TenantID,
@@ -1463,7 +1579,27 @@ func (h MailboxContactsHandler) MergeContacts(c *gin.Context) {
 				return &contactHTTPError{status: http.StatusBadGateway, code: "CONTACTS_UNAVAILABLE"}
 			}
 			deps.cleanupDeletedContactMemberships(ctx, p, sec.ID)
+			secByBook[sec.AddressbookID] = append(secByBook[sec.AddressbookID], sec.ID)
 			mergedCount++
+		}
+
+		// 合并产生的删除永不自动传播（§16）：同事务将所有受影响可写集合上的出站删除转 USER_REVIEW。
+		if deps.tx != nil {
+			for bid, secIDs := range secByBook {
+				cov, ok, cerr := batchgate.CoveringTx(ctx, deps.tx, p.TenantID, p.MailboxID, bid)
+				if cerr != nil {
+					return &contactHTTPError{status: http.StatusBadGateway, code: "CONTACTS_UNAVAILABLE"}
+				}
+				if ok {
+					n, herr := batchgate.HoldDeletesTx(ctx, deps.tx, cov.LinkID, secIDs)
+					if herr != nil {
+						return &contactHTTPError{status: http.StatusBadGateway, code: "CONTACTS_UNAVAILABLE"}
+					}
+					if n > 0 {
+						held = true
+					}
+				}
+			}
 		}
 
 		finalGroupIDs := make([]int64, 0, len(primaryGroupSet))
@@ -1479,7 +1615,8 @@ func (h MailboxContactsHandler) MergeContacts(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"contact":      view,
-		"merged_count": mergedCount,
+		"contact":         view,
+		"merged_count":    mergedCount,
+		"held_for_review": held,
 	})
 }

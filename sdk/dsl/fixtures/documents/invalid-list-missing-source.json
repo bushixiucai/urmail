@@ -1,0 +1,18 @@
+{
+  "description": "list 缺少 source",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "list",
+      "item": {
+        "title": "x"
+      }
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_MISSING_PROP",
+      "path": "/root/source"
+    }
+  ]
+}

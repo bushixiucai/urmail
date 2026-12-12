@@ -23,6 +23,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/db/isolation"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/services/identity/org"
+	collectionsvc "github.com/bushixiucai/urmail/internal/services/integration/collections"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
 	"github.com/bushixiucai/urmail/internal/services/workspace"
 	"github.com/bushixiucai/urmail/internal/store"
@@ -37,11 +38,18 @@ type WorkspaceProviderCaller interface {
 // WorkspacePlatformHandler serves workspace notifications, search and application capabilities.
 type WorkspacePlatformHandler struct {
 	recovery     recoveryHolder
+	badges       badgeGuard
 	PlatformPool *db.Pool
 	Native       *MailboxNativeHandler
 	Directory    *org.Service
 	Provider     WorkspaceProviderCaller
 	Access       workspace.MemberAppAccess
+	// Collections 为声明式集合（core:collections@1）的统一搜索来源；为空时按 PlatformPool 惰性构造。
+	Collections *collectionsvc.Service
+	// InstalledApps 覆盖已安装应用的读取（测试与无库环境使用）；为空时读取平台库。
+	InstalledApps func(context.Context) ([]plugin.PluginRecord, error)
+	// Sync 为可写来源链路 API（M5 T2）；非空时 GET /workspace/dav-sources 的每个来源追加 sync 块。
+	Sync *WorkspaceSyncHandler
 }
 
 // RegisterMemberRoutes registers the member-facing platform routes.
@@ -50,6 +58,7 @@ func (h *WorkspacePlatformHandler) RegisterMemberRoutes(r gin.IRouter) {
 	r.GET("/workspace/widgets/:plugin_id/:widget", h.readWidget)
 	r.GET("/workspace/ui-actions", h.listUIActions)
 	r.POST("/workspace/ui-actions/:plugin_id/:action", h.invokeUIAction)
+	r.POST("/workspace/ui-actions/:plugin_id/:action/badges", h.listUIBadges)
 	r.POST("/workspace/search", h.Search)
 	r.GET("/capabilities", h.Capabilities)
 	r.GET("/workspace/notifications", h.ListNotifications)
@@ -225,6 +234,9 @@ func (h *WorkspacePlatformHandler) SetNotificationPolicy(c *gin.Context) {
 }
 
 func (h *WorkspacePlatformHandler) installed(ctx context.Context) ([]plugin.PluginRecord, error) {
+	if h.InstalledApps != nil {
+		return h.InstalledApps(ctx)
+	}
 	if h.PlatformPool == nil || h.PlatformPool.Pool == nil {
 		return nil, db.ErrNilPool
 	}
@@ -384,6 +396,9 @@ func (h *WorkspacePlatformHandler) Search(c *gin.Context) {
 
 func (h *WorkspacePlatformHandler) pluginSearchSources(ctx context.Context, sess webmail.Session, access workspace.MemberAppAccess) []workspace.SearchSource {
 	var sources []workspace.SearchSource
+	if src, ok := h.collectionsSearchSource(sess, access); ok {
+		sources = append(sources, src)
+	}
 	records, err := h.installed(ctx)
 	if err == nil {
 		for _, rec := range records {
@@ -501,4 +516,46 @@ func (h *WorkspacePlatformHandler) searchMail(ctx context.Context, sess webmail.
 		results = append(results, workspace.SearchItem{ID: id, Type: "message", Title: m.Subject, Link: link})
 	}
 	return results, nil
+}
+
+// collectionsSearchSource 把声明式集合的 searchable 字段接入统一搜索（EX-12）。
+//
+// 可见性由数据库 RLS 决定（owner / app / scoped 与应用启用范围），allowApp 额外要求成员对该应用
+// 授予了 collections:read 委托 scope；搜索词只进入绑定参数，不会发给任何插件进程，也不写日志。
+func (h *WorkspacePlatformHandler) collectionsSearchSource(sess webmail.Session, access workspace.MemberAppAccess) (workspace.SearchSource, bool) {
+	svc := h.Collections
+	if svc == nil {
+		if h.PlatformPool == nil || h.PlatformPool.Pool == nil {
+			return workspace.SearchSource{}, false
+		}
+		svc = collectionsvc.NewService(h.PlatformPool.Pool)
+	}
+	return workspace.SearchSource{
+		ID:        "collections",
+		Authorize: func(context.Context) (bool, error) { return true, nil },
+		Run: func(ctx context.Context, q workspace.SearchQuery) ([]workspace.SearchItem, error) {
+			allow := func(ctx context.Context, appID string) bool {
+				on, err := access.IsEnabled(ctx, plugin.AppPlugin, appID, sess.TenantID, sess.MailboxID)
+				if err != nil || !on {
+					return false
+				}
+				granted, err := access.HasDelegatedScopes(ctx, sess.TenantID, sess.MailboxID, appID, []string{"collections:read"})
+				return err == nil && granted
+			}
+			hits, err := svc.SearchAll(ctx, sess.TenantID, sess.MailboxID, q.Query, int(q.Limit), allow)
+			if err != nil {
+				return nil, errors.New("collections search unavailable")
+			}
+			items := make([]workspace.SearchItem, 0, len(hits))
+			for _, hit := range hits {
+				items = append(items, workspace.SearchItem{
+					ID:    hit.AppID + "/" + hit.Collection + "/" + hit.ID,
+					Type:  "record",
+					Title: hit.Title,
+					Link:  "/workspace/apps/" + url.PathEscape(hit.AppID) + "?collection=" + url.QueryEscape(hit.Collection) + "&record=" + url.QueryEscape(hit.ID),
+				})
+			}
+			return items, nil
+		},
+	}, true
 }

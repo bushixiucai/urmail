@@ -1,0 +1,1981 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.urmail.cn/dsl/v1/dsl.schema.json",
+    "title": "urMail 视图 DSL v1",
+    "description": "平台中立的 JSON 视图描述：不含 HTML/JS/任意表达式。本 Schema 只描述结构；引用检查（集合/字段/索引/provider/插槽）、预算限制与内容安全由 Go 与 TS 校验器共同执行（见 fixtures/）。未知可选属性被忽略；未知节点类型 DSL_UNKNOWN_NODE，渲染器降级。",
+    "type": "object",
+    "required": ["dsl", "root"],
+    "properties": {
+        "dsl": {
+            "const": 1
+        },
+        "title": {
+            "type": "string",
+            "maxLength": 200
+        },
+        "slot": {
+            "$ref": "#/$defs/dotted"
+        },
+        "state": {
+            "type": "object",
+            "maxProperties": 32
+        },
+        "data": {
+            "type": "object",
+            "maxProperties": 16,
+            "additionalProperties": {
+                "$ref": "#/$defs/source"
+            }
+        },
+        "root": {
+            "$ref": "#/$defs/node"
+        }
+    },
+    "$defs": {
+        "expr": {
+            "type": "object",
+            "properties": {
+                "$expr": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2048
+                }
+            },
+            "required": ["$expr"],
+            "additionalProperties": false,
+            "description": "受限表达式；语法与函数表见 README，权威实现是 Go/TS 的 ExprParser。"
+        },
+        "ident": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+        },
+        "dotted": {
+            "type": "string",
+            "pattern": "^[a-z0-9_:@-]+(\\.[a-z0-9_:@-]+)*$",
+            "maxLength": 128
+        },
+        "fieldName": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+        },
+        "dynString": {
+            "oneOf": [
+                {
+                    "type": "string",
+                    "maxLength": 20000
+                },
+                {
+                    "$ref": "#/$defs/expr"
+                }
+            ]
+        },
+        "dynBool": {
+            "oneOf": [
+                {
+                    "type": "boolean"
+                },
+                {
+                    "$ref": "#/$defs/expr"
+                }
+            ]
+        },
+        "dynNumber": {
+            "oneOf": [
+                {
+                    "type": "number"
+                },
+                {
+                    "$ref": "#/$defs/expr"
+                }
+            ]
+        },
+        "scalar": {
+            "type": ["string", "number", "boolean", "null"]
+        },
+        "dynScalar": {
+            "oneOf": [
+                {
+                    "$ref": "#/$defs/scalar"
+                },
+                {
+                    "$ref": "#/$defs/expr"
+                }
+            ]
+        },
+        "paramMap": {
+            "type": "object",
+            "maxProperties": 16,
+            "additionalProperties": {
+                "$ref": "#/$defs/dynScalar"
+            }
+        },
+        "tone": {
+            "enum": ["neutral", "info", "success", "warning", "danger"]
+        },
+        "gap": {
+            "enum": ["none", "sm", "md", "lg"]
+        },
+        "valueFormat": {
+            "enum": ["text", "number", "date", "datetime", "badge", "boolean"]
+        },
+        "alignEnum": {
+            "enum": ["start", "center", "end"]
+        },
+        "badgeSpec": {
+            "type": "object",
+            "properties": {
+                "text": {
+                    "$ref": "#/$defs/dynString"
+                },
+                "tone": {
+                    "$ref": "#/$defs/tone"
+                }
+            },
+            "required": ["text"]
+        },
+        "forbiddenProps": {
+            "not": {
+                "anyOf": [
+                    {
+                        "required": ["html"]
+                    },
+                    {
+                        "required": ["innerHTML"]
+                    },
+                    {
+                        "required": ["outerHTML"]
+                    },
+                    {
+                        "required": ["dangerouslySetInnerHTML"]
+                    },
+                    {
+                        "required": ["script"]
+                    },
+                    {
+                        "required": ["js"]
+                    },
+                    {
+                        "required": ["javascript"]
+                    },
+                    {
+                        "required": ["eval"]
+                    },
+                    {
+                        "required": ["function"]
+                    },
+                    {
+                        "required": ["code"]
+                    },
+                    {
+                        "required": ["onclick"]
+                    },
+                    {
+                        "required": ["onload"]
+                    },
+                    {
+                        "required": ["onerror"]
+                    },
+                    {
+                        "required": ["onchange"]
+                    },
+                    {
+                        "required": ["onsubmit"]
+                    },
+                    {
+                        "required": ["style"]
+                    },
+                    {
+                        "required": ["css"]
+                    },
+                    {
+                        "required": ["class"]
+                    },
+                    {
+                        "required": ["className"]
+                    },
+                    {
+                        "required": ["srcdoc"]
+                    },
+                    {
+                        "required": ["iframe"]
+                    }
+                ]
+            },
+            "description": "渲染器永不接受的属性（精确小写匹配；校验器还会做 ASCII 不区分大小写匹配）。"
+        },
+        "actionList": {
+            "type": "array",
+            "items": {
+                "$ref": "#/$defs/action"
+            },
+            "maxItems": 8
+        },
+        "optionList": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "value": {
+                        "$ref": "#/$defs/scalar"
+                    },
+                    "label": {
+                        "$ref": "#/$defs/dynString"
+                    }
+                },
+                "required": ["value", "label"]
+            },
+            "maxItems": 100
+        },
+        "staticRow": {
+            "type": "object"
+        },
+        "source_collection": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "const": "collection"
+                },
+                "collection": {
+                    "$ref": "#/$defs/ident"
+                },
+                "filter": {
+                    "type": "array",
+                    "items": {
+                        "allOf": [
+                            {
+                                "type": "object",
+                                "properties": {
+                                    "field": {
+                                        "$ref": "#/$defs/fieldName"
+                                    },
+                                    "op": {
+                                        "enum": [
+                                            "eq",
+                                            "in",
+                                            "range",
+                                            "prefix",
+                                            "contains"
+                                        ]
+                                    },
+                                    "value": {
+                                        "$ref": "#/$defs/dynScalar"
+                                    },
+                                    "values": {
+                                        "type": "array",
+                                        "items": {
+                                            "$ref": "#/$defs/dynScalar"
+                                        },
+                                        "maxItems": 50
+                                    },
+                                    "gt": {
+                                        "$ref": "#/$defs/dynScalar"
+                                    },
+                                    "gte": {
+                                        "$ref": "#/$defs/dynScalar"
+                                    },
+                                    "lt": {
+                                        "$ref": "#/$defs/dynScalar"
+                                    },
+                                    "lte": {
+                                        "$ref": "#/$defs/dynScalar"
+                                    }
+                                },
+                                "required": ["field", "op"]
+                            },
+                            {
+                                "if": {
+                                    "properties": {
+                                        "op": {
+                                            "const": "range"
+                                        }
+                                    },
+                                    "required": ["op"]
+                                },
+                                "then": {
+                                    "anyOf": [
+                                        {
+                                            "required": ["gt"]
+                                        },
+                                        {
+                                            "required": ["gte"]
+                                        },
+                                        {
+                                            "required": ["lt"]
+                                        },
+                                        {
+                                            "required": ["lte"]
+                                        }
+                                    ]
+                                }
+                            },
+                            {
+                                "if": {
+                                    "properties": {
+                                        "op": {
+                                            "const": "in"
+                                        }
+                                    },
+                                    "required": ["op"]
+                                },
+                                "then": {
+                                    "required": ["values"]
+                                }
+                            },
+                            {
+                                "if": {
+                                    "properties": {
+                                        "op": {
+                                            "enum": ["eq", "prefix", "contains"]
+                                        }
+                                    },
+                                    "required": ["op"]
+                                },
+                                "then": {
+                                    "required": ["value"]
+                                }
+                            }
+                        ]
+                    },
+                    "maxItems": 8
+                },
+                "sort": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "field": {
+                                "$ref": "#/$defs/fieldName"
+                            },
+                            "dir": {
+                                "enum": ["asc", "desc"]
+                            }
+                        },
+                        "required": ["field"]
+                    },
+                    "maxItems": 2
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000
+                },
+                "aggregate": {
+                    "type": "object",
+                    "properties": {
+                        "group_by": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/$defs/fieldName"
+                            },
+                            "maxItems": 2
+                        },
+                        "aggregates": {
+                            "type": "array",
+                            "items": {
+                                "allOf": [
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "fn": {
+                                                "enum": [
+                                                    "count",
+                                                    "sum",
+                                                    "min",
+                                                    "max",
+                                                    "avg"
+                                                ]
+                                            },
+                                            "field": {
+                                                "$ref": "#/$defs/fieldName"
+                                            },
+                                            "as": {
+                                                "$ref": "#/$defs/fieldName"
+                                            }
+                                        },
+                                        "required": ["fn"]
+                                    },
+                                    {
+                                        "if": {
+                                            "properties": {
+                                                "fn": {
+                                                    "enum": [
+                                                        "sum",
+                                                        "min",
+                                                        "max",
+                                                        "avg"
+                                                    ]
+                                                }
+                                            },
+                                            "required": ["fn"]
+                                        },
+                                        "then": {
+                                            "required": ["field"]
+                                        }
+                                    }
+                                ]
+                            },
+                            "maxItems": 8,
+                            "minItems": 1
+                        }
+                    },
+                    "required": ["aggregates"]
+                }
+            },
+            "required": ["kind", "collection"]
+        },
+        "source_provider": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "const": "provider"
+                },
+                "contract": {
+                    "$ref": "#/$defs/dotted"
+                },
+                "op": {
+                    "$ref": "#/$defs/ident"
+                },
+                "params": {
+                    "$ref": "#/$defs/paramMap"
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000
+                }
+            },
+            "required": ["kind", "contract", "op"]
+        },
+        "source_workspace": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "const": "workspace"
+                },
+                "resource": {
+                    "enum": [
+                        "tasks",
+                        "notes",
+                        "calendar",
+                        "contacts",
+                        "directory"
+                    ]
+                },
+                "query": {
+                    "$ref": "#/$defs/paramMap"
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000
+                }
+            },
+            "required": ["kind", "resource"]
+        },
+        "source_static": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "kind": {
+                            "const": "static"
+                        },
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/$defs/staticRow"
+                            },
+                            "maxItems": 1000
+                        },
+                        "value": {}
+                    },
+                    "required": ["kind"]
+                },
+                {
+                    "anyOf": [
+                        {
+                            "required": ["items"]
+                        },
+                        {
+                            "required": ["value"]
+                        }
+                    ]
+                }
+            ]
+        },
+        "source": {
+            "oneOf": [
+                {
+                    "$ref": "#/$defs/source_collection"
+                },
+                {
+                    "$ref": "#/$defs/source_provider"
+                },
+                {
+                    "$ref": "#/$defs/source_workspace"
+                },
+                {
+                    "$ref": "#/$defs/source_static"
+                }
+            ]
+        },
+        "action_navigate": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "navigate"
+                        },
+                        "to": {
+                            "$ref": "#/$defs/dynString"
+                        }
+                    },
+                    "required": ["type", "to"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "action_open_dialog": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "open_dialog"
+                        },
+                        "title": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "size": {
+                            "enum": ["sm", "md", "lg"]
+                        },
+                        "content": {
+                            "$ref": "#/$defs/node"
+                        }
+                    },
+                    "required": ["type", "content"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "action_submit_form": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "submit_form"
+                        },
+                        "form": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "values": {
+                            "$ref": "#/$defs/paramMap"
+                        },
+                        "target": {
+                            "oneOf": [
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "kind": {
+                                            "const": "collection"
+                                        },
+                                        "collection": {
+                                            "$ref": "#/$defs/ident"
+                                        },
+                                        "mode": {
+                                            "enum": [
+                                                "create",
+                                                "update",
+                                                "delete"
+                                            ]
+                                        },
+                                        "id": {
+                                            "$ref": "#/$defs/dynString"
+                                        }
+                                    },
+                                    "required": ["kind", "collection", "mode"]
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "kind": {
+                                            "const": "provider"
+                                        },
+                                        "contract": {
+                                            "$ref": "#/$defs/dotted"
+                                        },
+                                        "op": {
+                                            "$ref": "#/$defs/ident"
+                                        }
+                                    },
+                                    "required": ["kind", "contract", "op"]
+                                }
+                            ]
+                        },
+                        "then": {
+                            "$ref": "#/$defs/actionList"
+                        }
+                    },
+                    "required": ["type", "target"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                },
+                {
+                    "anyOf": [
+                        {
+                            "required": ["form"]
+                        },
+                        {
+                            "required": ["values"]
+                        },
+                        {
+                            "properties": {
+                                "target": {
+                                    "properties": {
+                                        "kind": {
+                                            "const": "collection"
+                                        },
+                                        "mode": {
+                                            "const": "delete"
+                                        }
+                                    },
+                                    "required": ["kind", "mode"]
+                                }
+                            },
+                            "required": ["target"]
+                        }
+                    ]
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "target": {
+                                "properties": {
+                                    "kind": {
+                                        "const": "collection"
+                                    },
+                                    "mode": {
+                                        "enum": ["update", "delete"]
+                                    }
+                                },
+                                "required": ["kind", "mode"]
+                            }
+                        },
+                        "required": ["target"]
+                    },
+                    "then": {
+                        "properties": {
+                            "target": {
+                                "required": ["id"]
+                            }
+                        }
+                    }
+                }
+            ]
+        },
+        "action_invoke": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "invoke"
+                        },
+                        "target": {
+                            "enum": ["export", "ui_action"]
+                        },
+                        "name": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "params": {
+                            "$ref": "#/$defs/paramMap"
+                        },
+                        "then": {
+                            "$ref": "#/$defs/actionList"
+                        }
+                    },
+                    "required": ["type", "target", "name"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "action_notify": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "notify"
+                        },
+                        "message": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "tone": {
+                            "$ref": "#/$defs/tone"
+                        }
+                    },
+                    "required": ["type", "message"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "action_set_state": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "set_state"
+                        },
+                        "key": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "value": {
+                            "$ref": "#/$defs/dynScalar"
+                        }
+                    },
+                    "required": ["type", "key", "value"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "action_open_composer": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "open_composer"
+                        },
+                        "to": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "cc": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "bcc": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "subject": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "body": {
+                            "$ref": "#/$defs/dynString"
+                        }
+                    },
+                    "required": ["type"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                },
+                {
+                    "not": {
+                        "anyOf": [
+                            {
+                                "required": ["send"]
+                            },
+                            {
+                                "required": ["auto_send"]
+                            },
+                            {
+                                "required": ["send_now"]
+                            },
+                            {
+                                "required": ["autosend"]
+                            }
+                        ]
+                    },
+                    "description": "open_composer 只预填草稿，永不自动发送。"
+                }
+            ]
+        },
+        "action": {
+            "oneOf": [
+                {
+                    "$ref": "#/$defs/action_navigate"
+                },
+                {
+                    "$ref": "#/$defs/action_open_dialog"
+                },
+                {
+                    "$ref": "#/$defs/action_submit_form"
+                },
+                {
+                    "$ref": "#/$defs/action_invoke"
+                },
+                {
+                    "$ref": "#/$defs/action_notify"
+                },
+                {
+                    "$ref": "#/$defs/action_set_state"
+                },
+                {
+                    "$ref": "#/$defs/action_open_composer"
+                }
+            ]
+        },
+        "node_stack": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "stack"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "direction": {
+                            "enum": ["vertical", "horizontal"]
+                        },
+                        "gap": {
+                            "$ref": "#/$defs/gap"
+                        },
+                        "align": {
+                            "enum": ["start", "center", "end", "stretch"]
+                        },
+                        "children": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/$defs/node"
+                            },
+                            "maxItems": 50
+                        }
+                    },
+                    "required": ["type", "children"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_grid": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "grid"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "columns": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 6
+                        },
+                        "gap": {
+                            "$ref": "#/$defs/gap"
+                        },
+                        "children": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/$defs/node"
+                            },
+                            "maxItems": 50
+                        }
+                    },
+                    "required": ["type", "children"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_tabs": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "tabs"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "state_key": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": {
+                                        "$ref": "#/$defs/ident"
+                                    },
+                                    "label": {
+                                        "$ref": "#/$defs/dynString"
+                                    },
+                                    "content": {
+                                        "$ref": "#/$defs/node"
+                                    }
+                                },
+                                "required": ["id", "label", "content"]
+                            },
+                            "maxItems": 12,
+                            "minItems": 1
+                        }
+                    },
+                    "required": ["type", "items"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_split": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "split"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "ratio": {
+                            "enum": ["1:1", "1:2", "2:1", "1:3", "3:1"]
+                        },
+                        "start": {
+                            "$ref": "#/$defs/node"
+                        },
+                        "end": {
+                            "$ref": "#/$defs/node"
+                        }
+                    },
+                    "required": ["type", "start", "end"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_card": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "card"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "title": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "subtitle": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "children": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/$defs/node"
+                            },
+                            "maxItems": 50
+                        },
+                        "actions": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/$defs/buttonOrMenu"
+                            },
+                            "maxItems": 4
+                        }
+                    },
+                    "required": ["type", "children"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_section": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "section"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "title": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "collapsible": {
+                            "type": "boolean"
+                        },
+                        "children": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/$defs/node"
+                            },
+                            "maxItems": 50
+                        }
+                    },
+                    "required": ["type", "title", "children"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_list": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "list"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "source": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "page_size": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 200
+                        },
+                        "item": {
+                            "type": "object",
+                            "properties": {
+                                "title": {
+                                    "$ref": "#/$defs/dynString"
+                                },
+                                "subtitle": {
+                                    "$ref": "#/$defs/dynString"
+                                },
+                                "meta": {
+                                    "$ref": "#/$defs/dynScalar"
+                                },
+                                "badge": {
+                                    "$ref": "#/$defs/badgeSpec"
+                                },
+                                "on_click": {
+                                    "$ref": "#/$defs/actionList"
+                                }
+                            },
+                            "required": ["title"]
+                        },
+                        "empty": {
+                            "$ref": "#/$defs/node"
+                        }
+                    },
+                    "required": ["type", "source", "item"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_table": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "table"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "source": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "page_size": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 200
+                        },
+                        "columns": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "label": {
+                                        "$ref": "#/$defs/dynString"
+                                    },
+                                    "value": {
+                                        "$ref": "#/$defs/dynScalar"
+                                    },
+                                    "format": {
+                                        "$ref": "#/$defs/valueFormat"
+                                    },
+                                    "align": {
+                                        "$ref": "#/$defs/alignEnum"
+                                    }
+                                },
+                                "required": ["label", "value"]
+                            },
+                            "maxItems": 20,
+                            "minItems": 1
+                        },
+                        "on_row_click": {
+                            "$ref": "#/$defs/actionList"
+                        },
+                        "empty": {
+                            "$ref": "#/$defs/node"
+                        }
+                    },
+                    "required": ["type", "source", "columns"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_detail": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "detail"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "source": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "title": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "fields": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "label": {
+                                        "$ref": "#/$defs/dynString"
+                                    },
+                                    "value": {
+                                        "$ref": "#/$defs/dynScalar"
+                                    },
+                                    "format": {
+                                        "$ref": "#/$defs/valueFormat"
+                                    }
+                                },
+                                "required": ["label", "value"]
+                            },
+                            "maxItems": 50,
+                            "minItems": 1
+                        },
+                        "actions": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/$defs/buttonOrMenu"
+                            },
+                            "maxItems": 4
+                        }
+                    },
+                    "required": ["type", "source", "fields"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_stat": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "stat"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "label": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "value": {
+                            "$ref": "#/$defs/dynScalar"
+                        },
+                        "format": {
+                            "$ref": "#/$defs/valueFormat"
+                        },
+                        "delta": {
+                            "$ref": "#/$defs/dynScalar"
+                        },
+                        "tone": {
+                            "$ref": "#/$defs/tone"
+                        }
+                    },
+                    "required": ["type", "label", "value"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_chart": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "chart"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "variant": {
+                            "enum": ["bar", "line", "pie"]
+                        },
+                        "source": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "category": {
+                            "$ref": "#/$defs/dynScalar"
+                        },
+                        "series": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "label": {
+                                        "$ref": "#/$defs/dynString"
+                                    },
+                                    "value": {
+                                        "$ref": "#/$defs/dynNumber"
+                                    }
+                                },
+                                "required": ["label", "value"]
+                            },
+                            "maxItems": 6,
+                            "minItems": 1
+                        }
+                    },
+                    "required": [
+                        "type",
+                        "variant",
+                        "source",
+                        "category",
+                        "series"
+                    ]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_board": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "board"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "source": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "group_by": {
+                            "$ref": "#/$defs/fieldName"
+                        },
+                        "columns": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "value": {
+                                        "$ref": "#/$defs/scalar"
+                                    },
+                                    "label": {
+                                        "$ref": "#/$defs/dynString"
+                                    }
+                                },
+                                "required": ["value", "label"]
+                            },
+                            "maxItems": 12,
+                            "minItems": 1
+                        },
+                        "card": {
+                            "type": "object",
+                            "properties": {
+                                "title": {
+                                    "$ref": "#/$defs/dynString"
+                                },
+                                "subtitle": {
+                                    "$ref": "#/$defs/dynString"
+                                },
+                                "badge": {
+                                    "$ref": "#/$defs/badgeSpec"
+                                }
+                            },
+                            "required": ["title"]
+                        },
+                        "on_move": {
+                            "$ref": "#/$defs/actionList"
+                        }
+                    },
+                    "required": [
+                        "type",
+                        "source",
+                        "group_by",
+                        "columns",
+                        "card"
+                    ]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_timeline": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "timeline"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "source": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "item": {
+                            "type": "object",
+                            "properties": {
+                                "time": {
+                                    "$ref": "#/$defs/dynScalar"
+                                },
+                                "title": {
+                                    "$ref": "#/$defs/dynString"
+                                },
+                                "body": {
+                                    "$ref": "#/$defs/dynString"
+                                },
+                                "badge": {
+                                    "$ref": "#/$defs/badgeSpec"
+                                }
+                            },
+                            "required": ["time", "title"]
+                        },
+                        "empty": {
+                            "$ref": "#/$defs/node"
+                        }
+                    },
+                    "required": ["type", "source", "item"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_form": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "form"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "fields": {
+                            "type": "array",
+                            "items": {
+                                "allOf": [
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "name": {
+                                                "$ref": "#/$defs/fieldName"
+                                            },
+                                            "type": {
+                                                "enum": [
+                                                    "text",
+                                                    "textarea",
+                                                    "number",
+                                                    "select",
+                                                    "multiselect",
+                                                    "date",
+                                                    "datetime",
+                                                    "checkbox",
+                                                    "member",
+                                                    "contact",
+                                                    "mail_ref",
+                                                    "markdown"
+                                                ]
+                                            },
+                                            "label": {
+                                                "$ref": "#/$defs/dynString"
+                                            },
+                                            "required": {
+                                                "type": "boolean"
+                                            },
+                                            "readonly": {
+                                                "type": "boolean"
+                                            },
+                                            "placeholder": {
+                                                "$ref": "#/$defs/dynString"
+                                            },
+                                            "default": {
+                                                "$ref": "#/$defs/dynScalar"
+                                            },
+                                            "min": {
+                                                "type": "number"
+                                            },
+                                            "max": {
+                                                "type": "number"
+                                            },
+                                            "options": {
+                                                "$ref": "#/$defs/optionList"
+                                            }
+                                        },
+                                        "required": ["name", "type", "label"]
+                                    },
+                                    {
+                                        "if": {
+                                            "properties": {
+                                                "type": {
+                                                    "enum": [
+                                                        "select",
+                                                        "multiselect"
+                                                    ]
+                                                }
+                                            },
+                                            "required": ["type"]
+                                        },
+                                        "then": {
+                                            "required": ["options"]
+                                        }
+                                    }
+                                ]
+                            },
+                            "maxItems": 50,
+                            "minItems": 1
+                        },
+                        "submit_label": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "on_submit": {
+                            "$ref": "#/$defs/actionList"
+                        }
+                    },
+                    "required": ["type", "id", "fields"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_text": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "text"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "value": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "variant": {
+                            "enum": ["body", "muted", "title", "caption"]
+                        }
+                    },
+                    "required": ["type", "value"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_markdown": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "markdown"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "value": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "sanitized": {
+                            "const": true
+                        }
+                    },
+                    "required": ["type", "value", "sanitized"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_badge": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "badge"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "text": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "tone": {
+                            "$ref": "#/$defs/tone"
+                        }
+                    },
+                    "required": ["type", "text"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_link": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "link"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "label": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "url": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "external": {
+                            "type": "boolean"
+                        }
+                    },
+                    "required": ["type", "label", "url"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_divider": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "divider"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        }
+                    },
+                    "required": ["type"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_empty": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "empty"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "title": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "description": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "action": {
+                            "$ref": "#/$defs/buttonOrMenu"
+                        }
+                    },
+                    "required": ["type"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_alert": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "alert"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "tone": {
+                            "$ref": "#/$defs/tone"
+                        },
+                        "title": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "text": {
+                            "$ref": "#/$defs/dynString"
+                        }
+                    },
+                    "required": ["type", "text"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_image": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "image"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "alt": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "fit": {
+                            "enum": ["contain", "cover"]
+                        },
+                        "src": {
+                            "oneOf": [
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "kind": {
+                                            "const": "attachment"
+                                        },
+                                        "collection": {
+                                            "$ref": "#/$defs/ident"
+                                        },
+                                        "field": {
+                                            "$ref": "#/$defs/fieldName"
+                                        },
+                                        "record": {
+                                            "$ref": "#/$defs/dynString"
+                                        }
+                                    },
+                                    "required": [
+                                        "kind",
+                                        "collection",
+                                        "field",
+                                        "record"
+                                    ]
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "kind": {
+                                            "const": "resource"
+                                        },
+                                        "id": {
+                                            "$ref": "#/$defs/dotted"
+                                        }
+                                    },
+                                    "required": ["kind", "id"]
+                                }
+                            ]
+                        }
+                    },
+                    "required": ["type", "alt", "src"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_button": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "button"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "label": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "tone": {
+                            "enum": ["default", "primary", "danger"]
+                        },
+                        "disabled": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "confirm": {
+                            "type": "object",
+                            "properties": {
+                                "title": {
+                                    "$ref": "#/$defs/dynString"
+                                },
+                                "text": {
+                                    "$ref": "#/$defs/dynString"
+                                }
+                            },
+                            "required": ["text"]
+                        },
+                        "on_click": {
+                            "$ref": "#/$defs/actionList"
+                        }
+                    },
+                    "required": ["type", "label", "on_click"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "node_menu": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "const": "menu"
+                        },
+                        "id": {
+                            "$ref": "#/$defs/ident"
+                        },
+                        "visible": {
+                            "$ref": "#/$defs/dynBool"
+                        },
+                        "label": {
+                            "$ref": "#/$defs/dynString"
+                        },
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "label": {
+                                        "$ref": "#/$defs/dynString"
+                                    },
+                                    "danger": {
+                                        "type": "boolean"
+                                    },
+                                    "disabled": {
+                                        "$ref": "#/$defs/dynBool"
+                                    },
+                                    "on_click": {
+                                        "$ref": "#/$defs/actionList"
+                                    }
+                                },
+                                "required": ["label", "on_click"]
+                            },
+                            "maxItems": 20,
+                            "minItems": 1
+                        }
+                    },
+                    "required": ["type", "label", "items"]
+                },
+                {
+                    "$ref": "#/$defs/forbiddenProps"
+                }
+            ]
+        },
+        "buttonOrMenu": {
+            "oneOf": [
+                {
+                    "$ref": "#/$defs/node_button"
+                },
+                {
+                    "$ref": "#/$defs/node_menu"
+                }
+            ]
+        },
+        "node": {
+            "oneOf": [
+                {
+                    "$ref": "#/$defs/node_stack"
+                },
+                {
+                    "$ref": "#/$defs/node_grid"
+                },
+                {
+                    "$ref": "#/$defs/node_tabs"
+                },
+                {
+                    "$ref": "#/$defs/node_split"
+                },
+                {
+                    "$ref": "#/$defs/node_card"
+                },
+                {
+                    "$ref": "#/$defs/node_section"
+                },
+                {
+                    "$ref": "#/$defs/node_list"
+                },
+                {
+                    "$ref": "#/$defs/node_table"
+                },
+                {
+                    "$ref": "#/$defs/node_detail"
+                },
+                {
+                    "$ref": "#/$defs/node_stat"
+                },
+                {
+                    "$ref": "#/$defs/node_chart"
+                },
+                {
+                    "$ref": "#/$defs/node_board"
+                },
+                {
+                    "$ref": "#/$defs/node_timeline"
+                },
+                {
+                    "$ref": "#/$defs/node_form"
+                },
+                {
+                    "$ref": "#/$defs/node_text"
+                },
+                {
+                    "$ref": "#/$defs/node_markdown"
+                },
+                {
+                    "$ref": "#/$defs/node_badge"
+                },
+                {
+                    "$ref": "#/$defs/node_link"
+                },
+                {
+                    "$ref": "#/$defs/node_divider"
+                },
+                {
+                    "$ref": "#/$defs/node_empty"
+                },
+                {
+                    "$ref": "#/$defs/node_alert"
+                },
+                {
+                    "$ref": "#/$defs/node_image"
+                },
+                {
+                    "$ref": "#/$defs/node_button"
+                },
+                {
+                    "$ref": "#/$defs/node_menu"
+                }
+            ]
+        }
+    }
+}

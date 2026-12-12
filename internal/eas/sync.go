@@ -23,6 +23,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/db/isolation"
+	"github.com/bushixiucai/urmail/internal/services/workspace/trash"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -408,6 +409,17 @@ func (b *SyncBackend) keyCheck(ctx context.Context, req *SyncRequest, folderID, 
 		items = map[string]itemRow{}
 	}
 	return state, items, fullSync, syncStatusSuccess, nil
+}
+
+// syncKeyBelowFloor reports whether the stored cursor of an incremental sync predates the mailbox sync
+// floor raised by the trash purge (M5 §14.3): the purged tombstones' change rows are gone, so the device
+// can no longer be told what was deleted. The caller answers Status 9 and the device restarts from
+// SyncKey 0. A full sync and cursor 0 (a truncated full sync still being paged) are always valid.
+func syncKeyBelowFloor(ctx context.Context, req *SyncRequest, resourceType string, fullSync bool, state collectionState) (bool, error) {
+	if fullSync || state.ChangeSeq <= 0 {
+		return false, nil
+	}
+	return trash.CursorBelowFloor(ctx, trash.Owner{TenantID: req.Session.TenantID, MailboxID: req.Session.MailboxID}, resourceType, state.ChangeSeq)
 }
 
 // replaceItemsAll rewrites the whole item set for a collection.

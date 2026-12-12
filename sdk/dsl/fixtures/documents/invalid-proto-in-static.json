@@ -1,0 +1,14 @@
+{
+  "description": "静态数据行含 constructor / prototype 键",
+  "raw": "{\"dsl\":1,\"data\":{\"s\":{\"kind\":\"static\",\"items\":[{\"constructor\":{\"x\":1},\"prototype\":2,\"name\":\"a\"}]}},\"root\":{\"type\":\"text\",\"value\":\"x\"}}",
+  "expect": [
+    {
+      "code": "DSL_FORBIDDEN_KEY",
+      "path": "/data/s/items/0/constructor"
+    },
+    {
+      "code": "DSL_FORBIDDEN_KEY",
+      "path": "/data/s/items/0/prototype"
+    }
+  ]
+}

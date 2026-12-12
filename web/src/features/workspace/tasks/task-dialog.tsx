@@ -341,6 +341,16 @@ export function TaskDialog({
             </div>
           </div>
 
+          {isEdit && editingTask && (
+            <div className="px-6 pb-3 empty:hidden">
+              <WorkspaceUIActions
+                point="tasks.item.detail"
+                display="panel"
+                context={{ task_id: editingTask.id }}
+              />
+            </div>
+          )}
+
           <DialogFooter className="flex flex-row flex-wrap items-center justify-between gap-2 border-t border-[var(--um-border)] bg-[var(--um-surface-subtle)] px-6 py-3.5 sm:space-x-0">
             {isEdit && editingTask ? (
               <WorkspaceUIActions

@@ -220,3 +220,30 @@ func TestIsReleaseCompatibleRequiresCoreSDKUIContractAndKnownBackendHooks(t *tes
 		t.Fatalf("release permission snapshot must carry backend hooks, got %+v", snap.BackendHooks)
 	}
 }
+
+// compatibility.dsl 由目录传给兼容性评估：核心没有 DSL 渲染器时，声明了 dsl 的版本不兼容；未声明则不受影响。
+func TestIsReleaseCompatibleHonorsDSL(t *testing.T) {
+	core := contracts.CurrentCoreContracts("1.2.0")
+	base := func(dsl string) ReleaseEntry {
+		return ReleaseEntry{
+			Version: "3.0.0",
+			Compatibility: &CatalogCompatibility{
+				HostABI: "^2.0.0", HostAPI: "^1.0.0", CoreSDK: "^2.0.0", UrmailVersion: ">=1.0.0 <2.0.0", DSL: dsl,
+			},
+		}
+	}
+	if !IsReleaseCompatible(KindPlugin, base(""), core) {
+		t.Fatal("a release without a dsl requirement must stay compatible")
+	}
+	core.DSL = ""
+	if IsReleaseCompatible(KindPlugin, base("^1.0.0"), core) {
+		t.Fatal("a release requiring a dsl the core cannot render must be rejected")
+	}
+	core.DSL = "1.0.0"
+	if !IsReleaseCompatible(KindPlugin, base("^1.0.0"), core) {
+		t.Fatal("a satisfied dsl range must be compatible")
+	}
+	if IsReleaseCompatible(KindPlugin, base("^2.0.0"), core) {
+		t.Fatal("an unsatisfied dsl range must be rejected")
+	}
+}

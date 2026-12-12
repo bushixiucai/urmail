@@ -46,7 +46,7 @@ func validApp(kind, id string) bool {
 	case AppBuiltin:
 		return builtinTier(id) != ""
 	case AppPlugin:
-		return pluginIDPattern.MatchString(id)
+		return IsValidAppID(id)
 	case AppAITask:
 		return strings.TrimSpace(id) != ""
 	}

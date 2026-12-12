@@ -1,0 +1,16 @@
+{
+  "description": "image 缺少 src",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "image",
+      "alt": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_MISSING_PROP",
+      "path": "/root/src"
+    }
+  ]
+}

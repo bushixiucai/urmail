@@ -94,6 +94,66 @@ UI 契约是核心向官方应用 iframe 页面与内置主题提供的**稳定 
 
 应用在 manifest 的 `providers.ui_actions` 中声明操作 ID、扩展点、翻译键与可选 iframe 页面。`sdk/ui-contract.json` 的 `uiActions` 列出可用扩展点。核心按成员的启用范围和授权列出操作。打开面板时通过隔离 iframe 传递上下文，调用操作时重新验证权限。
 
+`uiActions` 是扩展点名称列表（与核心契约注册表 `internal/platform/contracts` 的 `ui_action` 契约、`sdk/plugin-ui` 的 `UI_EXTENSION_POINTS` 严格一致，由 `ui-contract.test.ts` 校验）。清单另有可选的 `uiSlots` 数组，为每个扩展点补充元数据（只增不删，不升 `CurrentUIContract`）：
+
+| 字段          | 类型     | 含义                                                                                                                                |
+| ------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `name`        | string   | 必填，必须在 `uiActions` 中                                                                                                         |
+| `since`       | number   | 可选，引入该扩展点的 UI 契约版本（当前 19 个均为 `2`：契约 2 内增量新增，不升 `CurrentUIContract`）                                 |
+| `surface`     | string   | 宿主呈现形态：`button`（按钮；带 `page` 的操作在对话框里打开）、`panel`（带 `page` 的操作内联渲染为隔离 iframe）、`badge`（行徽标） |
+| `context`     | string[] | 可选，该扩展点向应用传递的上下文字段名（iframe 内经 `getContext().action_context` 读取）                                            |
+| `description` | string   | 可选，说明                                                                                                                          |
+
+| 扩展点                   | since | surface  | context                                         | 挂载位置                           |
+| ------------------------ | ----- | -------- | ----------------------------------------------- | ---------------------------------- |
+| `command.actions`        | 2     | `button` | （无）                                          | 命令面板「快捷操作」               |
+| `mail.message.toolbar`   | 2     | `button` | `folder` `uid` `uid_validity`                   | 阅读窗格工具栏                     |
+| `mail.compose.toolbar`   | 2     | `button` | （无）                                          | 写信窗口工具栏                     |
+| `mail.reading.sidebar`   | 2     | `button` | `folder` `uid` `uid_validity`                   | 阅读窗格侧栏                       |
+| `notes.editor.toolbar`   | 2     | `button` | `note_id`                                       | 笔记编辑器工具栏                   |
+| `tasks.item.actions`     | 2     | `button` | `task_id`                                       | 任务对话框页脚                     |
+| `settings.tabs`          | 2     | `button` | （无）                                          | 设置页                             |
+| `mail.message.row.badge` | 2     | `badge`  | `folder` `uid` `uid_validity`（批量，见下）     | 邮件列表行（仅徽标）               |
+| `mail.message.banner`    | 2     | `panel`  | `folder` `uid` `uid_validity`                   | 阅读窗格正文上方横幅               |
+| `mail.folder.actions`    | 2     | `button` | `folder`                                        | 邮件列表标题栏                     |
+| `contacts.card`          | 2     | `panel`  | `contact_id`（字符串）`email` `display_name`    | 联系人详情卡片                     |
+| `contacts.actions`       | 2     | `button` | `contact_id`（字符串）`email` `display_name`    | 联系人详情操作栏                   |
+| `calendar.event.detail`  | 2     | `panel`  | `event_uid` `calendar_id` `starts_at` `ends_at` | 日程详情对话框                     |
+| `calendar.event.actions` | 2     | `button` | `event_uid` `calendar_id` `starts_at` `ends_at` | 日程详情对话框页脚                 |
+| `tasks.item.detail`      | 2     | `panel`  | `task_id`                                       | 任务对话框正文                     |
+| `notes.note.sidebar`     | 2     | `panel`  | `note_id` `space_id`                            | 笔记编辑区下方                     |
+| `directory.person.card`  | 2     | `panel`  | `email` `display_name`                          | 组织通讯录中选中的成员（单张卡片） |
+| `search.result.actions`  | 2     | `button` | `result_type` `result_id`                       | 命令面板当前高亮的搜索结果         |
+| `home.widgets`           | 2     | `panel`  | （无）                                          | 工作台首页小组件区下方             |
+
+`context` 记录的是宿主当前实际传递的字段（对应无 `page` 的直接操作，其请求体由后端 `invokeUIAction` 的白名单类型接收，字符串字段 ≤ 256 字符，未知字段被丢弃；邮箱身份永远来自成员会话，请求体中的邮箱字段不被信任）。新增 `uiSlots` 项或字段必须可选，且不得移除既有字段。`sdk/plugin-ui` 的 `WorkspaceSlotID` 现为 `UIExtensionPoint` 的别名，旧的 `workspace.*@1` / `console.*@1` 槽位名已全部移除。
+
+### 行徽标 `mail.message.row.badge`
+
+行徽标**禁止逐行调用应用**。宿主对当前已加载页（取前 100 封）每个启用的徽标操作只发一次批量请求 `POST /api/v1/workspace/ui-actions/<plugin>/<action>/badges`，请求体 `{folder, uid_validity, uids[≤100]}`，核心用 `operation: "badges"` 调用 Provider 的 `on_ui_action`，应用返回：
+
+```json
+{ "badges": { "<uid>": { "label_key": "badge.vip", "tone": "danger" } } }
+```
+
+- 只接受本次请求出现过的 UID；`label_key` 取自应用自己的文案域（`plugin:<id>`），`tone` ∈ `neutral|info|success|warning|danger`（其他值按 `neutral`）。应用不能返回 HTML、颜色或图标。
+- 结果缓存 60 秒；每个（邮箱、应用、操作）每分钟最多 20 次真实 Provider 调用，超出返回 `429 BADGE_BUDGET_EXCEEDED`；单次调用超时 1.5 秒。宿主忽略错误与 429（不显示徽标，也不影响列表）。
+- 徽标操作必须是无 `page` 的直接操作；每行最多显示 2 个徽标。
+
+### 面板形态与 Host Bridge
+
+`panel` 槽位中带 `page` 的操作内联渲染为 `<iframe sandbox="allow-scripts allow-forms">`（不透明源，CSP 与对话框形态相同）。iframe 通过 `postMessage` 与宿主桥通信（频道 `urmail:plugin-ui-bridge`，宿主校验来源窗口与 `origin === "null"`）。除 `getContext` / `getThemeTokens` / `getTranslations` / `resize` / `notify` / `emitAction` / `rpc` 外，契约 2 增量提供：
+
+| 方法           | 说明                                                                                                                                          |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `data.query`   | 以**成员委托身份**读取工作台数据 API（`target:"workspace"`）或应用集合（`target:"collections"`），经服务端 `…/plugins/<id>/bridge/data.query` |
+| `data.write`   | 写入；须由用户手势触发、带 `request_id`（幂等），删除 / 批量等高风险写入由宿主弹出确认框，服务端 `…/bridge/data.write`                        |
+| `openMessage`  | 打开邮件 `{folder, uid}`                                                                                                                      |
+| `openComposer` | 预填写信窗口 `{to, cc, bcc, subject, body}`（不自动发送，字段有长度上限）                                                                     |
+| `navigate`     | 站内跳转，仅允许 `/workspace…`                                                                                                                |
+
+`data.*` 的有效范围 = 超管批准 ∩ 清单声明（`delegated_scopes`）∩ 成员授予，并在每次调用时重新校验应用启用状态；不向 iframe 暴露任何令牌；`mailbox` / `tenant_id` / `on_behalf_of` 等主体字段一律拒绝，`mailbox_id` 与会话不符返回 `403 CROSS_MAILBOX_DENIED`。限速：每个（邮箱、应用）每分钟 120 次读、30 次写；请求体 ≤ 256 KiB。
+
 ## 校验
 
 ```bash

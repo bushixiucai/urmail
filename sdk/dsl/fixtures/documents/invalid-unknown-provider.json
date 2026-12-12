@@ -1,0 +1,23 @@
+{
+  "description": "未声明的 Provider 契约",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "p": {
+        "kind": "provider",
+        "contract": "cap:evil.steal@1",
+        "op": "x"
+      }
+    },
+    "root": {
+      "type": "text",
+      "value": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNKNOWN_PROVIDER",
+      "path": "/data/p/contract"
+    }
+  ]
+}

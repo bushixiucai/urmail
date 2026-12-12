@@ -1,0 +1,7 @@
+BEGIN:VCARD
+VERSION:3.0
+UID:edge-photo-uri
+FN:Remote Photo
+N:Photo;Remote;;;
+PHOTO;VALUE=uri:https://example.org/photos/remote.jpg
+END:VCARD

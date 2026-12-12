@@ -1,0 +1,33 @@
+{
+  "description": "聚合别名重复",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "d": {
+        "kind": "collection",
+        "collection": "deals",
+        "aggregate": {
+          "group_by": [
+            "stage"
+          ],
+          "aggregates": [
+            {
+              "fn": "count",
+              "as": "stage"
+            }
+          ]
+        }
+      }
+    },
+    "root": {
+      "type": "text",
+      "value": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_DUPLICATE_ID",
+      "path": "/data/d/aggregate/aggregates/0/as"
+    }
+  ]
+}

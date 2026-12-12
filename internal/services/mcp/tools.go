@@ -345,12 +345,19 @@ func (s *Server) toolCatalog() []registeredTool {
 	}
 }
 
-func (s *Server) listToolsForPrincipal(p principal.Principal) []ToolDefinition {
+func (s *Server) listToolsForPrincipal(ctx context.Context, p principal.Principal) []ToolDefinition {
 	catalog := s.toolCatalog()
 	out := make([]ToolDefinition, 0, len(catalog))
 	for _, entry := range catalog {
 		if entry.allowed(p) {
 			out = append(out, entry.def)
+		}
+	}
+	if s.pluginTools != nil {
+		for _, def := range s.pluginTools.ListTools(ctx, p) {
+			if strings.Contains(def.Name, ".") { // 应用工具必带命名空间，防止遮蔽内置工具
+				out = append(out, def)
+			}
 		}
 	}
 	return out
@@ -374,6 +381,11 @@ func (s *Server) callTool(ctx context.Context, p principal.Principal, params Cal
 			}
 		}
 		return entry.invoke(ctx, p, params.Arguments)
+	}
+	if s.pluginTools != nil && strings.Contains(params.Name, ".") {
+		if res, rpcErr, handled := s.pluginTools.CallTool(ctx, p, params.Name, params.Arguments); handled {
+			return res, rpcErr
+		}
 	}
 	return CallToolResult{}, &RPCError{
 		Code:    CodeMethodNotFound,

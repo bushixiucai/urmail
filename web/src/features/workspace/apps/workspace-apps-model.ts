@@ -18,7 +18,13 @@ export interface WorkspaceAppItem {
   needs_consent?: boolean;
   /** Iframe entry (relative to the plugin UI root); absent for ESM plugins. */
   entry?: string;
+  /**
+   * `iframe` / `esm` for signed apps; `declarative` for self-built code-less
+   * apps rendered through the DSL renderer (the API has no `runtime` field).
+   */
   render_mode?: string;
+  /** True for self-built (unsigned, `local.*`) apps. */
+  unsigned?: boolean;
   settings_tab?: string;
   user_settings_schema?: Record<string, unknown>;
 }
@@ -45,6 +51,13 @@ export function hasUserSettingsSchema(
     typeof app.user_settings_schema === "object" &&
     Object.keys(app.user_settings_schema).length > 0,
   );
+}
+
+/** True for code-less apps whose views are rendered by the DSL renderer. */
+export function isDeclarativeWorkspaceApp(
+  app: Pick<WorkspaceAppItem, "render_mode">,
+): boolean {
+  return app.render_mode === "declarative";
 }
 
 export function hasPluginSettingsTab(app: NormalizedWorkspaceAppItem): boolean {

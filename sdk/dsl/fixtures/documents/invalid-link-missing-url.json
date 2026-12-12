@@ -1,0 +1,16 @@
+{
+  "description": "link 缺少 url",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "link",
+      "label": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_MISSING_PROP",
+      "path": "/root/url"
+    }
+  ]
+}

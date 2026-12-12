@@ -1,0 +1,15 @@
+{
+  "description": "缺少 dsl",
+  "doc": {
+    "root": {
+      "type": "text",
+      "value": "a"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_INVALID_VERSION",
+      "path": "/dsl"
+    }
+  ]
+}

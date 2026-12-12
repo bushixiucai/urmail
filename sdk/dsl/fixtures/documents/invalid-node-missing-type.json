@@ -1,0 +1,15 @@
+{
+  "description": "节点缺少 type",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "children": []
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_MISSING_PROP",
+      "path": "/root/type"
+    }
+  ]
+}

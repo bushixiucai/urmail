@@ -1,0 +1,12 @@
+{
+  "description": "缺少 root",
+  "doc": {
+    "dsl": 1
+  },
+  "expect": [
+    {
+      "code": "DSL_MISSING_PROP",
+      "path": "/root"
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+{
+  "schema_version": 5,
+  "kind": "plugin",
+  "id": "example-source-sync",
+  "name": "Writable source example / 可写来源示例",
+  "version": "1.0.0",
+  "publisher": "local",
+  "description": "In-memory reference provider for source.calendar.sync@1 and source.contacts.sync@1. 内存版可写来源参考提供方，用于一致性校验与集成测试。",
+  "compatibility": {
+    "urmail_version": ">=2.7.0 <3.0.0",
+    "core_sdk": "^3.0.0"
+  },
+  "wasm": {
+    "memory_max_mb": 64,
+    "call_timeout_ms": 20000,
+    "max_instances": 1
+  },
+  "scopes": [
+    "source.calendar:read",
+    "source.calendar:write",
+    "source.contacts:read",
+    "source.contacts:write"
+  ],
+  "delegated_scopes": [
+    "source.calendar:read",
+    "source.calendar:write",
+    "source.contacts:read",
+    "source.contacts:write"
+  ],
+  "providers": {
+    "sources": [
+      {
+        "id": "agenda",
+        "kind": "calendar"
+      },
+      {
+        "id": "people",
+        "kind": "contacts"
+      }
+    ],
+    "ext": {
+      "source.calendar.sync@1": [
+        {
+          "id": "agenda_sync",
+          "source_id": "agenda",
+          "features": [
+            "changes",
+            "etag",
+            "delete",
+            "multiget"
+          ],
+          "max_batch": 50,
+          "max_ops_per_minute": 120,
+          "item_max_bytes": 262144
+        }
+      ],
+      "source.contacts.sync@1": [
+        {
+          "id": "people_sync",
+          "source_id": "people",
+          "features": [
+            "changes",
+            "etag",
+            "delete",
+            "multiget"
+          ],
+          "max_batch": 50,
+          "max_ops_per_minute": 120,
+          "item_max_bytes": 262144
+        }
+      ]
+    }
+  }
+}

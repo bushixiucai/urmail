@@ -10,6 +10,7 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/domain/collab"
 	restorestate "github.com/bushixiucai/urmail/internal/domain/restore"
+	"github.com/bushixiucai/urmail/internal/services/workspace/trash"
 	"github.com/bushixiucai/urmail/internal/store"
 )
 
@@ -234,8 +235,33 @@ func (h *Handler) reportSync(w http.ResponseWriter, raw []byte, r *http.Request,
 			return
 		}
 	}
+	// Trash purge (M5 §14.3): a cursor older than the mailbox sync floor can no longer prove that no purged
+	// delete was missed; answer it like a restore-epoch mismatch so the client resyncs from scratch.
+	// Cursor 0 (a fresh sync) is always valid.
+	owner := trash.Owner{TenantID: p.TenantID, MailboxID: p.MailboxID}
+	pageLimit := int32(1000)
+	if cursor > 0 {
+		stale, ferr := trash.CursorStale(r.Context(), owner, cursor, trash.ResourceContact, trash.ResourceAddressbook)
+		if ferr != nil {
+			http.Error(w, "unavailable", http.StatusBadGateway)
+			return
+		}
+		if stale {
+			w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`<D:error xmlns:D="DAV:"><D:valid-sync-token/></D:error>`))
+			return
+		}
+	} else if floor, ferr := trash.FloorOf(r.Context(), owner, trash.ResourceContact); ferr != nil {
+		http.Error(w, "unavailable", http.StatusBadGateway)
+		return
+	} else if floor > 0 {
+		// A fresh sync must be able to finish below the floor in one report, otherwise its continuation
+		// token would already be stale.
+		pageLimit = trash.ExtendedFreshBatch
+	}
 	changes, err := h.Service.Q.PlatformListChanges(r.Context(), store.PlatformListChangesParams{
-		TenantID: p.TenantID, MailboxID: p.MailboxID, ID: cursor, PageLimit: 1000,
+		TenantID: p.TenantID, MailboxID: p.MailboxID, ID: cursor, PageLimit: pageLimit,
 	})
 	if err != nil {
 		http.Error(w, "unavailable", http.StatusBadGateway)
@@ -288,7 +314,14 @@ func (h *Handler) reportSync(w http.ResponseWriter, raw []byte, r *http.Request,
 		}
 		h.addCardResponse(m, row, card, nil)
 	}
-	m.setToken(restorestate.SyncToken("urn:urmail:carddav:", epoch, newCursor))
+	// When the cursor would land below the floor in the purged hole, hand out the floor instead; lossless
+	// because no contact change rows exist inside the hole.
+	minted, ferr := trash.MintToken(r.Context(), owner, newCursor, trash.ResourceContact, trash.ResourceAddressbook)
+	if ferr != nil {
+		http.Error(w, "unavailable", http.StatusBadGateway)
+		return
+	}
+	m.setToken(restorestate.SyncToken("urn:urmail:carddav:", epoch, minted))
 	writeMultistatus(w, m)
 }
 

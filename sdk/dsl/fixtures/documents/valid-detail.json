@@ -1,0 +1,56 @@
+{
+  "description": "detail：静态数据源详情与操作",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "one": {
+        "kind": "static",
+        "items": [
+          {
+            "name": "Alice",
+            "email": "alice@example.com",
+            "created": "2026-01-02T03:04:05Z"
+          }
+        ]
+      }
+    },
+    "root": {
+      "type": "detail",
+      "source": "one",
+      "title": {
+        "$expr": "row.name"
+      },
+      "fields": [
+        {
+          "label": "邮箱",
+          "value": {
+            "$expr": "row.email"
+          }
+        },
+        {
+          "label": "创建",
+          "value": {
+            "$expr": "row.created"
+          },
+          "format": "datetime"
+        }
+      ],
+      "actions": [
+        {
+          "type": "button",
+          "label": "写邮件",
+          "on_click": [
+            {
+              "type": "open_composer",
+              "to": {
+                "$expr": "row.email"
+              },
+              "subject": "你好"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expect": []
+}

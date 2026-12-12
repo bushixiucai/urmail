@@ -21,7 +21,10 @@ import (
 
 	"github.com/bushixiucai/urmail/internal/pluginhost"
 	"github.com/bushixiucai/urmail/internal/services/identity/sso"
+	_ "github.com/bushixiucai/urmail/internal/services/integration/appext/hostops"        // 登记 core:jobs@1 / core:broker@1 转发 op（M1-C）
+	_ "github.com/bushixiucai/urmail/internal/services/integration/collections/pluginops" // 登记 core:collections@1 转发 op（M1-A）
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
+	_ "github.com/bushixiucai/urmail/internal/services/workspace/pluginops" // 登记 core:workspace@1 转发 op（M1-B）
 )
 
 var version = "1.0.0"
@@ -128,6 +131,8 @@ func run() int {
 	}
 
 	manager := pluginhost.NewHostManager(logger, statusCB)
+	// host_call 转发网关时签名调用上下文，网关用同一个 control 密钥验签（EX-31，不引入新密钥）。
+	manager.SetCallContextSecret([]byte(controlSecret))
 	defer manager.Close(context.Background())
 	if safeModeChecker != nil {
 		manager.SetSafeModeChecker(safeModeChecker)

@@ -1,0 +1,22 @@
+{
+  "description": "card.actions 只允许 button / menu",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "card",
+      "children": [],
+      "actions": [
+        {
+          "type": "text",
+          "value": "x"
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_INVALID_PROP",
+      "path": "/root/actions/0/type"
+    }
+  ]
+}

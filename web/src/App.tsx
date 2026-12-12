@@ -152,6 +152,11 @@ const PluginsSourcesPage = lazyWithRetry(() =>
     default: m.PluginsSourcesPage,
   })),
 );
+const DeclarativeAppsPage = lazyWithRetry(() =>
+  import("@/features/declarative-apps/declarative-apps-page").then((m) => ({
+    default: m.DeclarativeAppsPage,
+  })),
+);
 const PluginsGovernancePage = lazyWithRetry(() =>
   import("@/features/plugins/plugins-governance-page").then((m) => ({
     default: m.PluginsGovernancePage,
@@ -252,9 +257,24 @@ const WorkspaceAppsPage = lazyWithRetry(() =>
     default: m.WorkspaceAppsPage,
   })),
 );
+const McpConfirmationsPage = lazyWithRetry(() =>
+  import("@/features/workspace/apps/mcp-confirmations-page").then((m) => ({
+    default: m.McpConfirmationsPage,
+  })),
+);
+const WorkspaceTrashPage = lazyWithRetry(() =>
+  import("@/features/workspace/trash/trash-page").then((m) => ({
+    default: m.TrashPage,
+  })),
+);
 const WebmailNextEntry = lazyWithRetry(() =>
   workspaceRouteLoaders.mail().then((m) => ({
     default: m.WebmailNextEntry,
+  })),
+);
+const SyncConfirmHostMount = lazyWithRetry(() =>
+  import("@/features/workspace/sync/sync-confirm-provider").then((m) => ({
+    default: m.SyncConfirmHostMount,
   })),
 );
 const CalendarEntry = lazyWithRetry(() =>
@@ -535,6 +555,23 @@ function PeopleRedirect() {
   return <Navigate to={target} replace />;
 }
 
+/**
+ * M5 全局确认宿主：成员面（工作区 / 网页邮箱）里任何入口的写入遇到服务端 428 都能弹出二次确认，
+ * 并在删除后显示撤销条；不依赖具体页面是否自带 Provider。
+ */
+function SyncConfirmHostGate() {
+  const inWorkspace = useMatch("/workspace/*");
+  const inWebmail = useMatch("/webmail/*");
+  const inMail = useMatch("/mail");
+  const onMemberSurface = Boolean(inWorkspace || inWebmail || inMail);
+  if (!onMemberSurface) return null;
+  return (
+    <Suspense fallback={null}>
+      <SyncConfirmHostMount />
+    </Suspense>
+  );
+}
+
 function RouteSession({ children }: { children: React.ReactNode }) {
   const isDashboard = Boolean(useMatch("/dashboard/*"));
   return isDashboard ? children : <AuthProvider>{children}</AuthProvider>;
@@ -548,6 +585,7 @@ export function App() {
           <BrowserRouter>
             <RouteProgressBar />
             <RouteSession>
+              <SyncConfirmHostGate />
               <Routes>
                 <Route
                   path="/dashboard/*"
@@ -786,7 +824,31 @@ export function App() {
                     }
                   />
                   <Route
+                    path="mcp-confirmations"
+                    element={
+                      <LazyPage>
+                        <McpConfirmationsPage />
+                      </LazyPage>
+                    }
+                  />
+                  <Route
+                    path="trash"
+                    element={
+                      <LazyPage>
+                        <WorkspaceTrashPage />
+                      </LazyPage>
+                    }
+                  />
+                  <Route
                     path="apps/:pluginId"
+                    element={
+                      <LazyPage>
+                        <WorkspaceAppsPage />
+                      </LazyPage>
+                    }
+                  />
+                  <Route
+                    path="apps/:pluginId/:view"
                     element={
                       <LazyPage>
                         <WorkspaceAppsPage />
@@ -1001,6 +1063,16 @@ export function App() {
                       <PermissionGate anyOf={["plugins:read", "plugins:write"]}>
                         <LazyPage>
                           <PluginsSourcesPage />
+                        </LazyPage>
+                      </PermissionGate>
+                    }
+                  />
+                  <Route
+                    path="plugins/declarative"
+                    element={
+                      <PermissionGate anyOf={["plugins:read", "plugins:write"]}>
+                        <LazyPage>
+                          <DeclarativeAppsPage />
                         </LazyPage>
                       </PermissionGate>
                     }

@@ -1,0 +1,86 @@
+{
+  "description": "数据源超过 16 个",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "s0": {
+        "kind": "static",
+        "items": []
+      },
+      "s1": {
+        "kind": "static",
+        "items": []
+      },
+      "s2": {
+        "kind": "static",
+        "items": []
+      },
+      "s3": {
+        "kind": "static",
+        "items": []
+      },
+      "s4": {
+        "kind": "static",
+        "items": []
+      },
+      "s5": {
+        "kind": "static",
+        "items": []
+      },
+      "s6": {
+        "kind": "static",
+        "items": []
+      },
+      "s7": {
+        "kind": "static",
+        "items": []
+      },
+      "s8": {
+        "kind": "static",
+        "items": []
+      },
+      "s9": {
+        "kind": "static",
+        "items": []
+      },
+      "s10": {
+        "kind": "static",
+        "items": []
+      },
+      "s11": {
+        "kind": "static",
+        "items": []
+      },
+      "s12": {
+        "kind": "static",
+        "items": []
+      },
+      "s13": {
+        "kind": "static",
+        "items": []
+      },
+      "s14": {
+        "kind": "static",
+        "items": []
+      },
+      "s15": {
+        "kind": "static",
+        "items": []
+      },
+      "s16": {
+        "kind": "static",
+        "items": []
+      }
+    },
+    "root": {
+      "type": "text",
+      "value": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_TOO_MANY",
+      "path": "/data"
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "description": "饼图只能有一个系列",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "s": {
+        "kind": "static",
+        "items": []
+      }
+    },
+    "root": {
+      "type": "chart",
+      "variant": "pie",
+      "source": "s",
+      "category": {
+        "$expr": "row.a"
+      },
+      "series": [
+        {
+          "label": "a",
+          "value": {
+            "$expr": "row.b"
+          }
+        },
+        {
+          "label": "b",
+          "value": {
+            "$expr": "row.c"
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_TOO_MANY",
+      "path": "/root/series"
+    }
+  ]
+}

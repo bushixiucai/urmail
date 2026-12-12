@@ -1,0 +1,25 @@
+{
+  "description": "未知节点类型 → DSL_UNKNOWN_NODE（渲染器降级）",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "stack",
+      "children": [
+        {
+          "type": "text",
+          "value": "a"
+        },
+        {
+          "type": "hologram",
+          "x": 1
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNKNOWN_NODE",
+      "path": "/root/children/1/type"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+ALTER TABLE integration.plugin_trusted_publishers DROP CONSTRAINT IF EXISTS plugin_trusted_publishers_not_local_chk;
+ALTER TABLE integration.plugin_packages DROP CONSTRAINT IF EXISTS plugin_packages_local_unsigned_chk;
+ALTER TABLE integration.plugin_packages DROP CONSTRAINT IF EXISTS plugin_packages_local_namespace_chk;
+ALTER TABLE integration.plugins DROP CONSTRAINT IF EXISTS plugins_local_namespace_chk;

@@ -1,0 +1,15 @@
+{
+  "description": "text 缺少 value",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "text"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_MISSING_PROP",
+      "path": "/root/value"
+    }
+  ]
+}

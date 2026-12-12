@@ -1,0 +1,15 @@
+{
+  "description": "dsl 版本高于渲染器",
+  "doc": {
+    "dsl": 2,
+    "root": {
+      "type": "hologram"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNSUPPORTED_VERSION",
+      "path": "/dsl"
+    }
+  ]
+}

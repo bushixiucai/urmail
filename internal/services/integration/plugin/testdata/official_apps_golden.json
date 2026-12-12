@@ -1,0 +1,294 @@
+{
+  "external-mail": {
+    "id": "external-mail",
+    "version": "4.0.4",
+    "schema_version": 5,
+    "publisher": "urmail-official",
+    "compatibility": {
+      "host_abi": "^3.0.0",
+      "host_api": "^1.0.0",
+      "core_sdk": "^3.0.0",
+      "urmail_version": ">=2.0.0 <3.0.0",
+      "tested_up_to": "2.4.0",
+      "ui_contract": 2
+    },
+    "compat_report": {
+      "compatible": true,
+      "warning_untested": true,
+      "failed_contracts": []
+    },
+    "host_capabilities": [
+      "core:api@1",
+      "core:kv@1",
+      "net:http@1",
+      "net:imap_smtp@1"
+    ],
+    "provides": [],
+    "scopes": [
+      "source.mail:read",
+      "source.mail:write",
+      "source.mail:send"
+    ],
+    "delegated_scopes": [
+      "source.mail:read",
+      "source.mail:write",
+      "source.mail:send"
+    ],
+    "events": [],
+    "allowed_hosts": [
+      "*"
+    ],
+    "routes": [],
+    "ticks": [
+      "sync_external_mail@5m"
+    ],
+    "actions": [
+      "sync_now"
+    ],
+    "hooks": [],
+    "backend_hooks": [],
+    "providers": {
+      "nav": [
+        {
+          "id": "accounts",
+          "label_key": "plugin.external_mail.ui.manage_accounts",
+          "icon": "mail",
+          "page": "ui/accounts.html"
+        }
+      ],
+      "sources": [
+        {
+          "id": "external-mail",
+          "kind": "mail"
+        }
+      ],
+      "ui_actions": [
+        {
+          "id": "accounts-settings",
+          "point": "settings.tabs",
+          "label_key": "plugin.external_mail.ui.manage_accounts",
+          "page": "ui/accounts.html"
+        }
+      ]
+    },
+    "callable_contracts": [
+      "source.mail@1"
+    ],
+    "provider_access": [
+      "source.mail@1:external-mail",
+      "ui.action@1:settings.tabs:accounts-settings"
+    ]
+  },
+  "telegram-bot": {
+    "id": "telegram-bot",
+    "version": "4.1.0",
+    "schema_version": 5,
+    "publisher": "urmail-official",
+    "compatibility": {
+      "host_abi": "^3.0.0",
+      "host_api": "^1.0.0",
+      "core_sdk": "^3.0.0",
+      "urmail_version": ">=2.0.0 <3.0.0",
+      "tested_up_to": "2.4.0",
+      "ui_contract": 2
+    },
+    "compat_report": {
+      "compatible": true,
+      "warning_untested": true,
+      "failed_contracts": []
+    },
+    "host_capabilities": [
+      "core:api@1",
+      "core:kv@1",
+      "net:http@1"
+    ],
+    "provides": [
+      "approval.channel@1"
+    ],
+    "scopes": [
+      "ops:read"
+    ],
+    "delegated_scopes": [
+      "mail:read",
+      "mail:send",
+      "auth:challenge:respond"
+    ],
+    "events": [
+      "auth.login_failed_anomaly.v1",
+      "auth.login_challenge.v1",
+      "domain.dns_error.v1",
+      "quota.warning.v1",
+      "bounce_rate.high.v1",
+      "backup.failed.v1"
+    ],
+    "allowed_hosts": [
+      "api.telegram.org"
+    ],
+    "routes": [
+      "/webhook",
+      "/app",
+      "/app bridge /app/api",
+      "/app/api"
+    ],
+    "ticks": [
+      "poll_updates@5s"
+    ],
+    "actions": [
+      "test"
+    ],
+    "hooks": [],
+    "backend_hooks": [],
+    "providers": {
+      "notification_channels": [
+        {
+          "id": "telegram",
+          "label_key": "plugin.telegram-bot.user_section.notifications",
+          "binding_schema": {
+            "type": "object"
+          }
+        }
+      ],
+      "event_subscriptions": [
+        {
+          "event": "auth.login_failed_anomaly.v1"
+        },
+        {
+          "event": "auth.login_challenge.v1"
+        },
+        {
+          "event": "domain.dns_error.v1"
+        },
+        {
+          "event": "quota.warning.v1"
+        },
+        {
+          "event": "bounce_rate.high.v1"
+        },
+        {
+          "event": "backup.failed.v1"
+        }
+      ]
+    },
+    "callable_contracts": [
+      "notification.channel@1"
+    ],
+    "provider_access": [
+      "event.subscribe@1:auth.login_failed_anomaly.v1",
+      "event.subscribe@1:auth.login_challenge.v1",
+      "event.subscribe@1:domain.dns_error.v1",
+      "event.subscribe@1:quota.warning.v1",
+      "event.subscribe@1:bounce_rate.high.v1",
+      "event.subscribe@1:backup.failed.v1",
+      "notification.channel@1:telegram"
+    ]
+  },
+  "urmail-ai": {
+    "id": "urmail-ai",
+    "version": "4.0.3",
+    "schema_version": 5,
+    "publisher": "urmail-official",
+    "compatibility": {
+      "host_abi": "^3.0.0",
+      "host_api": "^1.0.0",
+      "core_sdk": "^3.0.0",
+      "urmail_version": ">=2.0.0 <3.0.0",
+      "tested_up_to": "2.4.0",
+      "ui_contract": 2
+    },
+    "compat_report": {
+      "compatible": true,
+      "warning_untested": true,
+      "failed_contracts": []
+    },
+    "host_capabilities": [
+      "core:api@1",
+      "core:kv@1",
+      "net:http@1"
+    ],
+    "provides": [],
+    "scopes": [],
+    "delegated_scopes": [
+      "mail:read"
+    ],
+    "events": [],
+    "allowed_hosts": [
+      "*"
+    ],
+    "routes": [],
+    "ticks": [],
+    "actions": [
+      "test"
+    ],
+    "hooks": [],
+    "backend_hooks": [],
+    "providers": {
+      "ai_tasks": [
+        {
+          "task_type": "summary@1",
+          "supported_localities": [
+            "local",
+            "cloud"
+          ],
+          "cost_unit": "token"
+        },
+        {
+          "task_type": "translate@1",
+          "supported_localities": [
+            "local",
+            "cloud"
+          ],
+          "cost_unit": "token"
+        },
+        {
+          "task_type": "improve@1",
+          "supported_localities": [
+            "local",
+            "cloud"
+          ],
+          "cost_unit": "token"
+        },
+        {
+          "task_type": "draft@1",
+          "supported_localities": [
+            "local",
+            "cloud"
+          ],
+          "cost_unit": "token"
+        },
+        {
+          "task_type": "classify@1",
+          "supported_localities": [
+            "local",
+            "cloud"
+          ],
+          "cost_unit": "token"
+        },
+        {
+          "task_type": "risk@1",
+          "supported_localities": [
+            "local",
+            "cloud"
+          ],
+          "cost_unit": "token"
+        }
+      ]
+    },
+    "callable_contracts": [
+      "ai.task@1"
+    ],
+    "provider_access": [
+      "ai.task@1:summary@1:local",
+      "ai.task@1:summary@1:cloud",
+      "ai.task@1:translate@1:local",
+      "ai.task@1:translate@1:cloud",
+      "ai.task@1:improve@1:local",
+      "ai.task@1:improve@1:cloud",
+      "ai.task@1:draft@1:local",
+      "ai.task@1:draft@1:cloud",
+      "ai.task@1:classify@1:local",
+      "ai.task@1:classify@1:cloud",
+      "ai.task@1:risk@1:local",
+      "ai.task@1:risk@1:cloud"
+    ]
+  }
+}

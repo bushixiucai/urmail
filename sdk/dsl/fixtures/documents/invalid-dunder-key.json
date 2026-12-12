@@ -1,0 +1,17 @@
+{
+  "description": "双下划线前缀键一律禁用",
+  "doc": {
+    "dsl": 1,
+    "__defineGetter__": 1,
+    "root": {
+      "type": "text",
+      "value": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_FORBIDDEN_KEY",
+      "path": "/__defineGetter__"
+    }
+  ]
+}

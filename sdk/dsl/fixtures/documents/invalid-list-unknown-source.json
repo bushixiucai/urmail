@@ -1,0 +1,19 @@
+{
+  "description": "list 引用未声明的数据源",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "list",
+      "source": "ghost",
+      "item": {
+        "title": "x"
+      }
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNKNOWN_SOURCE",
+      "path": "/root/source"
+    }
+  ]
+}

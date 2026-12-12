@@ -1,0 +1,26 @@
+{
+  "description": "tabs.state_key 未声明",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "tabs",
+      "state_key": "nope",
+      "items": [
+        {
+          "id": "a",
+          "label": "A",
+          "content": {
+            "type": "text",
+            "value": "1"
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNKNOWN_STATE",
+      "path": "/root/state_key"
+    }
+  ]
+}

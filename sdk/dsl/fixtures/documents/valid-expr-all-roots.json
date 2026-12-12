@@ -1,0 +1,45 @@
+{
+  "description": "表达式可用全部作用域根",
+  "doc": {
+    "dsl": 1,
+    "state": {
+      "stage": "lead",
+      "tab": "list",
+      "q": ""
+    },
+    "data": {
+      "t": {
+        "kind": "static",
+        "items": [
+          {
+            "name": "n"
+          }
+        ]
+      }
+    },
+    "root": {
+      "type": "stack",
+      "children": [
+        {
+          "type": "text",
+          "value": {
+            "$expr": "concat(state.q, input.x, user.mailbox, ctx.uid)"
+          }
+        },
+        {
+          "type": "text",
+          "value": {
+            "$expr": "$.state.q"
+          }
+        },
+        {
+          "type": "text",
+          "value": {
+            "$expr": "data.t.items[0].name"
+          }
+        }
+      ]
+    }
+  },
+  "expect": []
+}

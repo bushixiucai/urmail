@@ -1,0 +1,15 @@
+{
+  "description": "调用方可调低上限：max_nodes=3",
+  "gen": {
+    "kind": "many_nodes",
+    "count": 10
+  },
+  "options": {
+    "max_nodes": 3
+  },
+  "expect": [
+    {
+      "code": "DSL_TOO_MANY_NODES"
+    }
+  ]
+}

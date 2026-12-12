@@ -1,0 +1,43 @@
+{
+  "description": "urmail-remote-v1 signing test vectors. The private key is derived from seed_hex and is for tests only.",
+  "seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "public_key_base64": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+  "vectors": [
+    {
+      "name": "basic-post",
+      "method": "POST",
+      "target": "/urmail/v1/provider",
+      "app_id": "com.example.crm",
+      "key_id": "k1",
+      "timestamp": 1767225600,
+      "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+      "body": "{\"v\":1,\"op\":\"list\"}",
+      "canonical": "urmail-remote-v1\nPOST\n/urmail/v1/provider\ncom.example.crm\nk1\n1767225600\nAAAAAAAAAAAAAAAAAAAAAA\n422d198742ce6193dd323af9e730dbfb337dc1624821333c5fb9812ffdd96af6",
+      "signature": "E5eui0agk_QS6JLXOEDkG6NkPYD6091-AvondbW3Io7vn6K7yryow_2GHWw3nBPRkHsj2GCqAr7hgAjRzYtnBQ"
+    },
+    {
+      "name": "empty-body-get",
+      "method": "GET",
+      "target": "/urmail/v1/ping",
+      "app_id": "com.example.crm",
+      "key_id": "k1",
+      "timestamp": 1767225601,
+      "nonce": "bm9uY2UtMDEyMzQ1Njc4OQ",
+      "body": "",
+      "canonical": "urmail-remote-v1\nGET\n/urmail/v1/ping\ncom.example.crm\nk1\n1767225601\nbm9uY2UtMDEyMzQ1Njc4OQ\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "xeWbXCpFururyql-MiSvz98gZ-TTRC4FPyQxFEnk_FcRCNQbj61Ll8Ea61byT94qzGC2eAXugBxHfieGGta5Bg"
+    },
+    {
+      "name": "query-and-unicode-body",
+      "method": "post",
+      "target": "/hook/a%20b?x=1\u0026y=2",
+      "app_id": "app.two",
+      "key_id": "2026-01",
+      "timestamp": 1767225602,
+      "nonce": "abcdefghijklmnopqrstuvwx-_",
+      "body": "{\"text\":\"你好, urMail\"}",
+      "canonical": "urmail-remote-v1\nPOST\n/hook/a%20b?x=1\u0026y=2\napp.two\n2026-01\n1767225602\nabcdefghijklmnopqrstuvwx-_\n1895be04c582b3a70d48fa3972bc524ba3e470676253606f82301fa87238c30a",
+      "signature": "9TuGdH7U6_2UcYu88DMsipMpWoh9kRwzCc-9O-xttEWSol6k1CS-4FFS2ccV2ZV_iVXbVZXRVyoa0Vn6nCGpAg"
+    }
+  ]
+}

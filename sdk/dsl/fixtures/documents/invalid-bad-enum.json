@@ -1,0 +1,17 @@
+{
+  "description": "枚举值非法",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "stack",
+      "children": [],
+      "direction": "diagonal"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_INVALID_PROP",
+      "path": "/root/direction"
+    }
+  ]
+}

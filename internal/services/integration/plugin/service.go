@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bushixiucai/urmail/internal/platform/contracts"
@@ -29,13 +30,15 @@ const (
 
 // Plugin service sentinel errors.
 var (
-	ErrNilStore                  = errors.New("plugin: nil store")
-	ErrNilClientBinder           = errors.New("plugin: nil client binder")
-	ErrInvalidTenantID           = errors.New("plugin: invalid tenant id")
-	ErrInvalidDigest             = errors.New("plugin: invalid image digest")
-	ErrInvalidConfig             = errors.New("plugin: config must be a JSON object")
-	ErrPluginNotFound            = errors.New("plugin: plugin not found")
-	ErrPluginNotApproved         = errors.New("plugin: plugin is not approved by operator")
+	ErrNilStore          = errors.New("plugin: nil store")
+	ErrNilClientBinder   = errors.New("plugin: nil client binder")
+	ErrInvalidTenantID   = errors.New("plugin: invalid tenant id")
+	ErrInvalidDigest     = errors.New("plugin: invalid image digest")
+	ErrInvalidConfig     = errors.New("plugin: config must be a JSON object")
+	ErrPluginNotFound    = errors.New("plugin: plugin not found")
+	ErrPluginNotApproved = errors.New("plugin: plugin is not approved by operator")
+	// ErrDeclarativeManaged 表示 local.* 声明式应用只能走独立安装轨道的专用接口（批准需摘要核对）。
+	ErrDeclarativeManaged        = errors.New("plugin: declarative apps are managed through the declarative install track")
 	ErrPluginNotEnabled          = errors.New("plugin: plugin is not enabled by operator")
 	ErrTenantNotEnabled          = errors.New("plugin: plugin is not enabled for tenant")
 	ErrPackageNotFound           = errors.New("plugin: package version not found")
@@ -67,7 +70,12 @@ func (e *CompatibilityError) Error() string {
 	if e == nil {
 		return ErrPluginIncompatible.Error()
 	}
-	return fmt.Sprintf("%s: plugin %q incompatible with core %s", ErrPluginIncompatible, e.PluginID, e.Report.CheckedCoreVer)
+	msg := fmt.Sprintf("%s: plugin %q incompatible with core %s", ErrPluginIncompatible, e.PluginID, e.Report.CheckedCoreVer)
+	if e.Report.LowerBound {
+		// EX-29：仅内建契约的评估是下限，不含已安装应用声明的自定义事件/能力。
+		msg += " (下限评估: 仅内建契约)"
+	}
+	return msg
 }
 
 func (e *CompatibilityError) Unwrap() error {
@@ -162,7 +170,9 @@ type UpgradePreflightItem struct {
 
 // UpgradePreflightReport summarizes plugin and theme compatibility for a planned core upgrade.
 type UpgradePreflightReport struct {
-	TargetVersion         string                 `json:"target_version"`
+	TargetVersion string `json:"target_version"`
+	// EvaluationBasis 标注评估口径（EvaluationBasisBuiltinLowerBound / EvaluationBasisWithSnapshot）。
+	EvaluationBasis       string                 `json:"evaluation_basis,omitempty"`
 	Compatible            []UpgradePreflightItem `json:"compatible,omitempty"`
 	WillDisable           []UpgradePreflightItem `json:"will_disable,omitempty"`
 	AvailableUpdates      []UpgradePreflightItem `json:"available_updates,omitempty"`
@@ -177,6 +187,9 @@ type InstallPackageOptions struct {
 	ForceInstallDisabled bool
 	InstallSource        string
 	RejectDowngrade      bool
+	// ForceReapproval 让运行中应用的任何新摘要都暂存等待批准（不论权限是否扩大）。
+	// 仅声明式应用的独立安装轨道使用。
+	ForceReapproval bool
 }
 
 // CompatStateUpdate holds v3 compatibility state fields persisted on integration.plugins.
@@ -458,6 +471,31 @@ type Service struct {
 	coreVersion   string
 	configPepper  string
 	lifecycleHook LifecycleHook
+	// collectionReconciler 把清单 collections[] 与存储对账（M1-A）；nil 表示不对账。
+	collectionReconciler CollectionReconciler
+	// appIDConflictChecker 报告声明式应用 ID 是否被 Catalog 占用（EX-30）；nil 表示不检查。
+	appIDConflictChecker AppIDConflictChecker
+
+	pluginMu    sync.Mutex
+	pluginLocks map[string]*sync.Mutex
+}
+
+// lockPlugin serializes install/enable/rollback/reconcile mutations for the same
+// plugin ID so concurrent activations cannot interleave collection reconciliation
+// with package persistence.
+func (s *Service) lockPlugin(id string) func() {
+	s.pluginMu.Lock()
+	if s.pluginLocks == nil {
+		s.pluginLocks = make(map[string]*sync.Mutex)
+	}
+	m, ok := s.pluginLocks[id]
+	if !ok {
+		m = &sync.Mutex{}
+		s.pluginLocks[id] = m
+	}
+	s.pluginMu.Unlock()
+	m.Lock()
+	return m.Unlock
 }
 
 // NewService constructs a plugin Service.
@@ -499,7 +537,11 @@ func (s *Service) SetLifecycleHook(hook LifecycleHook) {
 	s.lifecycleHook = hook
 }
 
-// CoreContracts returns the core contract registry for the configured core version (defaulting to "1.0.0").
+// CoreContracts returns the built-in core contract registry for the configured core
+// version (defaulting to "1.0.0"). It carries no registry snapshot, so evaluations
+// against it are lower bounds (CompatibilityReport.LowerBound); install, enable,
+// rollback and restore paths use CoreContractsCtx, which overlays the snapshot of
+// installed applications (EX-29).
 func (s *Service) CoreContracts() contracts.CoreContracts {
 	ver := ""
 	if s != nil {
@@ -556,7 +598,10 @@ func (s *Service) InstallPlugin(ctx context.Context, manifest Manifest, imageDig
 
 // ApprovePlugin records operator approval of a plugin's manifest and optionally enables it.
 func (s *Service) ApprovePlugin(ctx context.Context, pluginID string, enable bool) (PluginRecord, error) {
-	if !pluginIDPattern.MatchString(pluginID) {
+	if IsLocalAppID(pluginID) {
+		return PluginRecord{}, ErrDeclarativeManaged
+	}
+	if !IsValidAppID(pluginID) {
 		return PluginRecord{}, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
 	}
 	return s.store.ApprovePlugin(ctx, pluginID, true, enable)
@@ -569,8 +614,13 @@ func (s *Service) UninstallPlugin(ctx context.Context, pluginID string) error {
 
 // UninstallPluginWithOptions removes a plugin, optionally purging its KV data and preserved config.
 func (s *Service) UninstallPluginWithOptions(ctx context.Context, pluginID string, opts UninstallOptions) error {
-	if !pluginIDPattern.MatchString(pluginID) {
+	if !IsValidAppID(pluginID) {
 		return fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
+	}
+	if IsLocalAppID(pluginID) {
+		// 自建应用卸载恒保留集合数据：物理清除只走 collections.Service.PurgeApp（超管 + Step-Up），
+		// 通用入口的 purge_data 不得越过这道门。
+		opts.PurgeData = false
 	}
 	// Remember the OAuth client before the row disappears so it can be revoked.
 	clientID := ""
@@ -715,7 +765,7 @@ func (s *Service) GetPlatformConfig(ctx context.Context, pluginID string) (strin
 	if s == nil || s.store == nil {
 		return "", ErrNilStore
 	}
-	if !pluginIDPattern.MatchString(pluginID) {
+	if !IsValidAppID(pluginID) {
 		return "", fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
 	}
 	ps, ok := s.store.(PlatformConfigStore)
@@ -730,7 +780,7 @@ func (s *Service) SavePlatformConfig(ctx context.Context, pluginID, encrypted st
 	if s == nil || s.store == nil {
 		return ErrNilStore
 	}
-	if !pluginIDPattern.MatchString(pluginID) {
+	if !IsValidAppID(pluginID) {
 		return fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
 	}
 	ps, ok := s.store.(PlatformConfigStore)
@@ -770,7 +820,7 @@ func (s *Service) InspectPackage(ctx context.Context, archiveBytes []byte) (Insp
 	if err != nil {
 		return InspectResult{}, err
 	}
-	report := evaluateManifestCompat(s.CoreContracts(), pkg.Manifest)
+	report := evaluateManifestCompat(s.CoreContractsCtx(ctx), pkg.Manifest)
 	highRisk := pkg.Manifest.HighRiskScopes()
 	if highRisk == nil {
 		highRisk = []string{}
@@ -820,7 +870,7 @@ func (s *Service) InspectPackage(ctx context.Context, archiveBytes []byte) (Insp
 // InstallPackageWithOptions unpacks a .urplug archive, verifies its signature,
 // evaluates Check 1 compatibility against CoreContracts, and persists the package.
 func (s *Service) InstallPackageWithOptions(ctx context.Context, archiveBytes []byte, opts InstallPackageOptions) (PackageRecord, error) {
-	return s.installPackageWithCore(ctx, archiveBytes, opts, s.CoreContracts())
+	return s.installPackageWithCore(ctx, archiveBytes, opts, s.CoreContractsCtx(ctx))
 }
 
 func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byte, opts InstallPackageOptions, core contracts.CoreContracts) (PackageRecord, error) {
@@ -850,6 +900,35 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 		}
 	}
 
+	return s.persistVerifiedPackage(ctx, vs, core, verifiedPackage{
+		Manifest:  pkg.Manifest,
+		Digest:    pkg.Digest,
+		Signature: pkg.Signature,
+		Publisher: publisher,
+		Archive:   archiveBytes,
+	}, opts)
+}
+
+// verifiedPackage 是已通过来源校验的待落库包：.urplug 包经签名校验，声明式清单经严格解析与
+// 独立安装轨道的命名空间校验。persistVerifiedPackage 只关心「落库 + 兼容 / 再批准状态机」，
+// 不再关心来源，因此两条轨道共用同一套升级、暂存与回滚语义。
+type verifiedPackage struct {
+	Manifest  Manifest
+	Digest    string
+	Signature string
+	Publisher string
+	Archive   []byte
+}
+
+func (s *Service) persistVerifiedPackage(ctx context.Context, vs V2Store, core contracts.CoreContracts, pkg verifiedPackage, opts InstallPackageOptions) (PackageRecord, error) {
+	unlock := s.lockPlugin(pkg.Manifest.ID)
+	defer unlock()
+	publisher := pkg.Publisher
+	// 远程 Provider 会把成员数据送出核心：只有经官方密钥验签通过的清单才能声明远程服务（M3）。
+	if pkg.Manifest.UsesRemoteServices() && (opts.AllowUnsigned || publisher != OfficialPublisher) {
+		return PackageRecord{}, ErrRemoteOfficialOnly
+	}
+	archiveBytes := pkg.Archive
 	report := evaluateManifestCompat(core, pkg.Manifest)
 	if !report.Compatible && !opts.ForceInstallDisabled {
 		return PackageRecord{}, &CompatibilityError{
@@ -891,6 +970,22 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 	if report.Compatible && hasPrev && (prev.Enabled || prev.WasEnabledBeforeIncompat) {
 		liveUpgradeDiff = contracts.ComputePermissionDiff(prev.Manifest.PermissionSnapshot(), pkg.Manifest.PermissionSnapshot())
 		liveUpgradeNeedsReapproval = liveUpgradeDiff.HasExpansion() || backendHooksExpanded(prev.Manifest.BackendHooks, pkg.Manifest.BackendHooks)
+		// 声明式应用（独立安装轨道）：同 ID 不同摘要即新版本，无论权限是否扩大都必须重新批准。
+		if opts.ForceReapproval && prev.ImageDigest != pkg.Digest {
+			liveUpgradeNeedsReapproval = true
+		}
+	}
+
+	// 原地升级一个运行中的应用：支持 dry-run 的对账器先做只读校验（不落库），SavePackage
+	// 成功后再提交对账，避免同版本摘要冲突、激活竞争或其他失败污染旧应用的集合定义与可写状态。
+	needsLiveCollectionReconcile := report.Compatible && hasPrev && prev.Enabled && !liveUpgradeNeedsReapproval
+	var collectionsReconciled bool
+	if needsLiveCollectionReconcile {
+		done, cerr := s.validateOrReconcileCollections(ctx, pkg.Manifest)
+		if cerr != nil {
+			return PackageRecord{}, cerr
+		}
+		collectionsReconciled = done
 	}
 
 	savedPkg, err := vs.SavePackage(ctx, PackageRecord{
@@ -909,6 +1004,11 @@ func (s *Service) installPackageWithCore(ctx context.Context, archiveBytes []byt
 	})
 	if err != nil {
 		return PackageRecord{}, err
+	}
+	if needsLiveCollectionReconcile && !collectionsReconciled {
+		if err := s.reconcileCollections(ctx, pkg.Manifest); err != nil {
+			return savedPkg, err
+		}
 	}
 
 	cs, compatErr := s.compat()
@@ -1052,11 +1152,18 @@ func (s *Service) GetPackage(ctx context.Context, pluginID, version string) (Pac
 
 // RollbackPlugin switches a plugin's active version back to a previously stored package.
 func (s *Service) RollbackPlugin(ctx context.Context, pluginID, targetVersion string) (PluginRecord, error) {
+	if IsLocalAppID(pluginID) {
+		return PluginRecord{}, ErrDeclarativeManaged
+	}
+	return s.rollbackPlugin(ctx, pluginID, targetVersion)
+}
+
+func (s *Service) rollbackPlugin(ctx context.Context, pluginID, targetVersion string) (PluginRecord, error) {
 	vs, err := s.v2()
 	if err != nil {
 		return PluginRecord{}, err
 	}
-	if !pluginIDPattern.MatchString(pluginID) {
+	if !IsValidAppID(pluginID) {
 		return PluginRecord{}, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
 	}
 	if !versionPattern.MatchString(targetVersion) {
@@ -1078,14 +1185,32 @@ func (s *Service) RollbackPlugin(ctx context.Context, pluginID, targetVersion st
 		return PluginRecord{}, fmt.Errorf("%w: %q is owned by publisher %q, package %s is from %q",
 			ErrPublisherMismatch, pluginID, cur.Publisher, targetVersion, pkg.Publisher)
 	}
-	report := evaluateManifestCompat(s.CoreContracts(), pkg.Manifest)
+	report := evaluateManifestCompat(s.CoreContractsCtx(ctx), pkg.Manifest)
 	if !report.Compatible {
 		return PluginRecord{}, &CompatibilityError{
 			PluginID: pluginID,
 			Report:   report,
 		}
 	}
-	return vs.RollbackPlugin(ctx, pluginID, targetVersion)
+	unlock := s.lockPlugin(pluginID)
+	defer unlock()
+	// 回滚到旧版本：支持 dry-run 的对账器先只读校验、回滚落库后再提交对账（降级保护）；
+	// 否则保持先对账再回滚，对账失败即拒绝。
+	reconciled, err := s.validateOrReconcileCollections(ctx, pkg.Manifest)
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	var rec PluginRecord
+	rec, err = vs.RollbackPlugin(ctx, pluginID, targetVersion)
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	if !reconciled {
+		if err := s.reconcileCollections(ctx, pkg.Manifest); err != nil {
+			return rec, err
+		}
+	}
+	return rec, nil
 }
 
 // EnablePlugin approves and enables a plugin with the given approved scopes and
@@ -1100,13 +1225,18 @@ func (s *Service) EnablePlugin(ctx context.Context, pluginID string, approvedSco
 // EnablePluginWithOptions approves and enables a plugin with explicit scope, host,
 // host capability, and hook approvals after verifying Check 1 compatibility.
 func (s *Service) EnablePluginWithOptions(ctx context.Context, pluginID string, opts EnablePluginOptions) (PluginRecord, error) {
+	if IsLocalAppID(pluginID) {
+		return PluginRecord{}, ErrDeclarativeManaged
+	}
 	vs, err := s.v2()
 	if err != nil {
 		return PluginRecord{}, err
 	}
-	if !pluginIDPattern.MatchString(pluginID) {
+	if !IsValidAppID(pluginID) {
 		return PluginRecord{}, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
 	}
+	unlock := s.lockPlugin(pluginID)
+	defer unlock()
 	p, err := vs.GetPluginV2(ctx, pluginID)
 	if err != nil {
 		return PluginRecord{}, err
@@ -1116,12 +1246,19 @@ func (s *Service) EnablePluginWithOptions(ctx context.Context, pluginID string, 
 		return PluginRecord{}, err
 	}
 
-	report := evaluateManifestCompat(s.CoreContracts(), p.Manifest)
+	report := evaluateManifestCompat(s.CoreContractsCtx(ctx), p.Manifest)
 	if !report.Compatible {
 		return PluginRecord{}, &CompatibilityError{
 			PluginID: pluginID,
 			Report:   report,
 		}
+	}
+
+	// 集合声明：支持 dry-run 的对账器先只读校验，启用落库后再提交对账；
+	// 否则先对账，对账失败即拒绝启用。
+	reconciled, err := s.validateOrReconcileCollections(ctx, p.Manifest)
+	if err != nil {
+		return PluginRecord{}, err
 	}
 
 	allDeclaredScopes := make([]string, 0, len(p.Manifest.Scopes)+len(p.Manifest.DelegatedScopes))
@@ -1167,10 +1304,21 @@ func (s *Service) EnablePluginWithOptions(ctx context.Context, pluginID string, 
 		return PluginRecord{}, err
 	}
 
+	var enabledRec PluginRecord
 	if aw, ok := vs.(ApprovalAwareEnableStore); ok {
-		return aw.SetPluginEnabledWithApprovals(ctx, pluginID, true, scopes, hosts, effHostCaps, effHooks, effBackendHooks, clientID)
+		enabledRec, err = aw.SetPluginEnabledWithApprovals(ctx, pluginID, true, scopes, hosts, effHostCaps, effHooks, effBackendHooks, clientID)
+	} else {
+		enabledRec, err = vs.SetPluginEnabledV2(ctx, pluginID, true, scopes, hosts, clientID)
 	}
-	return vs.SetPluginEnabledV2(ctx, pluginID, true, scopes, hosts, clientID)
+	if err != nil {
+		return PluginRecord{}, err
+	}
+	if !reconciled {
+		if err := s.reconcileCollections(ctx, enabledRec.Manifest); err != nil {
+			return enabledRec, err
+		}
+	}
+	return enabledRec, nil
 }
 
 func (s *Service) ensureOAuthCredentials(ctx context.Context, p PluginRecord, scopes []string) (string, bool, error) {
@@ -1210,7 +1358,7 @@ func (s *Service) DisablePlugin(ctx context.Context, pluginID string) (PluginRec
 	if err != nil {
 		return PluginRecord{}, err
 	}
-	if !pluginIDPattern.MatchString(pluginID) {
+	if !IsValidAppID(pluginID) {
 		return PluginRecord{}, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
 	}
 	prev, getErr := vs.GetPluginV2(ctx, pluginID)
@@ -1232,6 +1380,9 @@ func (s *Service) DisablePlugin(ctx context.Context, pluginID string) (PluginRec
 // secrets (preserving masked/omitted password fields), encrypts and stores the
 // result, and returns the masked config + configured-field map for UI display.
 func (s *Service) UpdatePluginConfig(ctx context.Context, pluginID, pepper string, incomingJSON json.RawMessage) (json.RawMessage, map[string]bool, error) {
+	if IsLocalAppID(pluginID) {
+		return nil, nil, ErrDeclarativeManaged // 声明式应用没有插件配置（清单禁止 config_schema）
+	}
 	vs, err := s.v2()
 	if err != nil {
 		return nil, nil, err
@@ -1278,11 +1429,14 @@ func (s *Service) GetPluginConfigDecrypted(ctx context.Context, pluginID, pepper
 
 // SetPluginAutoUpdate updates a plugin's per-extension auto_update preference.
 func (s *Service) SetPluginAutoUpdate(ctx context.Context, pluginID string, autoUpdate bool) (PluginRecord, error) {
+	if IsLocalAppID(pluginID) {
+		return PluginRecord{}, ErrDeclarativeManaged // 自建应用没有目录来源，不存在自动更新
+	}
 	cs, err := s.compat()
 	if err != nil {
 		return PluginRecord{}, err
 	}
-	if !pluginIDPattern.MatchString(pluginID) {
+	if !IsValidAppID(pluginID) {
 		return PluginRecord{}, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
 	}
 	return cs.SetPluginAutoUpdate(ctx, pluginID, autoUpdate)
@@ -1294,7 +1448,7 @@ func (s *Service) SetPluginDomainScope(ctx context.Context, pluginID, scope stri
 	if err != nil {
 		return PluginRecord{}, err
 	}
-	if !pluginIDPattern.MatchString(pluginID) {
+	if !IsValidAppID(pluginID) {
 		return PluginRecord{}, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
 	}
 	if scope != "all" && scope != "selected" {
@@ -1309,7 +1463,7 @@ func (s *Service) GetPluginDomainScope(ctx context.Context, pluginID string) (st
 	if err != nil {
 		return "", nil, err
 	}
-	if !pluginIDPattern.MatchString(pluginID) {
+	if !IsValidAppID(pluginID) {
 		return "", nil, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
 	}
 	return cs.GetPluginDomainScope(ctx, pluginID)
@@ -1321,7 +1475,7 @@ func (s *Service) IsPluginAllowedForDomain(ctx context.Context, pluginID string,
 	if err != nil {
 		return false, err
 	}
-	if !pluginIDPattern.MatchString(pluginID) {
+	if !IsValidAppID(pluginID) {
 		return false, fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
 	}
 	return cs.IsPluginAllowedForDomain(ctx, pluginID, domainID)
@@ -1346,7 +1500,7 @@ func (s *Service) SetDefaultCapabilityProvider(ctx context.Context, capability, 
 	if capability == "" {
 		return fmt.Errorf("%w: capability is required", ErrInvalidManifest)
 	}
-	if !pluginIDPattern.MatchString(pluginID) {
+	if !IsValidAppID(pluginID) {
 		return fmt.Errorf("%w: invalid plugin id %q", ErrInvalidManifest, pluginID)
 	}
 	return cs.SetDefaultCapabilityProvider(ctx, capability, pluginID)

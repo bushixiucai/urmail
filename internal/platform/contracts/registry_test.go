@@ -3,9 +3,9 @@ package contracts
 import "testing"
 
 func TestCurrentCoreContracts(t *testing.T) {
-	c := CurrentCoreContracts("2.0.0")
-	if c.UrmailVersion != "2.0.0" {
-		t.Fatalf("UrmailVersion = %q, want 2.0.0", c.UrmailVersion)
+	c := CurrentCoreContracts("2.7.0")
+	if c.UrmailVersion != "2.7.0" {
+		t.Fatalf("UrmailVersion = %q, want 2.7.0", c.UrmailVersion)
 	}
 	if c.PluginHostABI != CurrentPluginHostABI ||
 		c.PluginHostAPI != CurrentPluginHostAPI ||
@@ -24,8 +24,9 @@ func TestCurrentCoreContracts(t *testing.T) {
 	if historical := CurrentCoreContracts("1.3.0").Hooks["mail.message.render_meta@1"]; historical.Mode != HookModeFilter || historical.State != StateDeprecated || historical.ReplacedBy != "ui.action@1" {
 		t.Fatalf("historical render hook: %+v", historical)
 	}
-	if len(c.Hooks) != 5 {
-		t.Fatalf("len(Hooks) = %d, want 5", len(c.Hooks))
+	// 5 个既有阶段 + M4 的 attachment.scan@1。
+	if len(c.Hooks) != 6 {
+		t.Fatalf("len(Hooks) = %d, want 6", len(c.Hooks))
 	}
 	if len(c.Capabilities) != 3 {
 		t.Fatalf("len(Capabilities) = %d, want 3", len(c.Capabilities))
@@ -45,8 +46,18 @@ func TestCurrentCoreContracts(t *testing.T) {
 	if len(c.Events) != 16 {
 		t.Fatalf("len(Events) = %d, want 16", len(c.Events))
 	}
-	if len(c.HostCapabilities) != 4 {
-		t.Fatalf("len(HostCapabilities) = %d, want 4", len(c.HostCapabilities))
+	// 4 个既有宿主能力 + 4 个 M0 占位能力（core:workspace / collections / jobs / broker）。
+	if len(c.HostCapabilities) != 8 {
+		t.Fatalf("len(HostCapabilities) = %d, want 8", len(c.HostCapabilities))
+	}
+	for _, id := range PlaceholderHostCapabilities() {
+		got, ok := c.HostCapabilities[id]
+		if !ok || !got.Placeholder || got.State != StateActive {
+			t.Fatalf("placeholder host capability %s: %+v", id, got)
+		}
+	}
+	if legacy := CurrentCoreContracts("1.2.0"); len(legacy.HostCapabilities) != 4 {
+		t.Fatalf("historical core must not advertise the M0 placeholders: %d", len(legacy.HostCapabilities))
 	}
 	for _, id := range []string{
 		"calendar.event.created.v1",

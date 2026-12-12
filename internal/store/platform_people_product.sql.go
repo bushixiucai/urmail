@@ -216,7 +216,7 @@ func (q *Queries) PlatformInsertDataImportReceipt(ctx context.Context, arg Platf
 }
 
 const platformListCalendarEventsPage = `-- name: PlatformListCalendarEventsPage :many
-SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at FROM mailbox_events
+SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at, trashed_by, trash_prev_status, purge_after FROM mailbox_events
 WHERE tenant_id=$1 AND mailbox_id=$2 AND deleted_at IS NULL AND id>$3
 AND (rrule<>'' OR (starts_at<$4 AND ends_at>$5))
 ORDER BY id LIMIT $6
@@ -276,6 +276,9 @@ func (q *Queries) PlatformListCalendarEventsPage(ctx context.Context, arg Platfo
 			&i.InvitationResponse,
 			&i.Reminders,
 			&i.ReminderScannedAt,
+			&i.TrashedBy,
+			&i.TrashPrevStatus,
+			&i.PurgeAfter,
 		); err != nil {
 			return nil, err
 		}
@@ -288,7 +291,7 @@ func (q *Queries) PlatformListCalendarEventsPage(ctx context.Context, arg Platfo
 }
 
 const platformListContactGroupMembers = `-- name: PlatformListContactGroupMembers :many
-SELECT c.id, c.tenant_id, c.mailbox_id, c.addressbook_id, c.version, c.display_name, c.given_name, c.family_name, c.emails, c.phones, c.note, c.created_at, c.updated_at, c.deleted_at, c.organization, c.job_title, c.addresses, c.birthday, c.photo, c.vcard_extra, c.department FROM mailbox_contacts c JOIN mailbox_contact_group_members m ON m.tenant_id=c.tenant_id AND m.mailbox_id=c.mailbox_id AND m.contact_id=c.id
+SELECT c.id, c.tenant_id, c.mailbox_id, c.addressbook_id, c.version, c.display_name, c.given_name, c.family_name, c.emails, c.phones, c.note, c.created_at, c.updated_at, c.deleted_at, c.organization, c.job_title, c.addresses, c.birthday, c.photo, c.vcard_extra, c.department, c.trashed_by, c.purge_after FROM mailbox_contacts c JOIN mailbox_contact_group_members m ON m.tenant_id=c.tenant_id AND m.mailbox_id=c.mailbox_id AND m.contact_id=c.id
 JOIN mailbox_contact_groups g ON g.tenant_id=m.tenant_id AND g.mailbox_id=m.mailbox_id AND g.id=m.group_id
 WHERE c.tenant_id=$1 AND c.mailbox_id=$2 AND g.id=$3 AND c.deleted_at IS NULL AND g.deleted_at IS NULL ORDER BY c.id
 `
@@ -330,6 +333,8 @@ func (q *Queries) PlatformListContactGroupMembers(ctx context.Context, arg Platf
 			&i.Photo,
 			&i.VcardExtra,
 			&i.Department,
+			&i.TrashedBy,
+			&i.PurgeAfter,
 		); err != nil {
 			return nil, err
 		}
@@ -342,7 +347,7 @@ func (q *Queries) PlatformListContactGroupMembers(ctx context.Context, arg Platf
 }
 
 const platformListContactsPage = `-- name: PlatformListContactsPage :many
-SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department FROM mailbox_contacts WHERE tenant_id=$1 AND mailbox_id=$2 AND deleted_at IS NULL AND id>$3 ORDER BY id LIMIT $4
+SELECT id, tenant_id, mailbox_id, addressbook_id, version, display_name, given_name, family_name, emails, phones, note, created_at, updated_at, deleted_at, organization, job_title, addresses, birthday, photo, vcard_extra, department, trashed_by, purge_after FROM mailbox_contacts WHERE tenant_id=$1 AND mailbox_id=$2 AND deleted_at IS NULL AND id>$3 ORDER BY id LIMIT $4
 `
 
 type PlatformListContactsPageParams struct {
@@ -388,6 +393,8 @@ func (q *Queries) PlatformListContactsPage(ctx context.Context, arg PlatformList
 			&i.Photo,
 			&i.VcardExtra,
 			&i.Department,
+			&i.TrashedBy,
+			&i.PurgeAfter,
 		); err != nil {
 			return nil, err
 		}
@@ -445,7 +452,7 @@ func (q *Queries) PlatformListDataImportReceipts(ctx context.Context, arg Platfo
 }
 
 const platformLockCalendarInvitationEvent = `-- name: PlatformLockCalendarInvitationEvent :one
-SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at FROM mailbox_events WHERE tenant_id=$1 AND mailbox_id=$2 AND id=$3 AND deleted_at IS NULL FOR UPDATE
+SELECT id, tenant_id, mailbox_id, calendar_id, uid, version, sequence, summary, description, location, starts_at, ends_at, all_day, timezone, rrule, status, created_at, updated_at, deleted_at, attendees, recurrence_overrides, organizer, invitation_sequence, invitation_stamp, invitation_digest, invitation_response, reminders, reminder_scanned_at, trashed_by, trash_prev_status, purge_after FROM mailbox_events WHERE tenant_id=$1 AND mailbox_id=$2 AND id=$3 AND deleted_at IS NULL FOR UPDATE
 `
 
 type PlatformLockCalendarInvitationEventParams struct {
@@ -486,6 +493,9 @@ func (q *Queries) PlatformLockCalendarInvitationEvent(ctx context.Context, arg P
 		&i.InvitationResponse,
 		&i.Reminders,
 		&i.ReminderScannedAt,
+		&i.TrashedBy,
+		&i.TrashPrevStatus,
+		&i.PurgeAfter,
 	)
 	return i, err
 }

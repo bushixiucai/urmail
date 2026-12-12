@@ -1,0 +1,12 @@
+{
+  "description": "markdown：声明经核心净化",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "markdown",
+      "value": "# 标题\n\n![x](https://example.com/a.png)",
+      "sanitized": true
+    }
+  },
+  "expect": []
+}

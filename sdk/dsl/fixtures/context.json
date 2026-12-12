@@ -1,0 +1,94 @@
+{
+  "collections": {
+    "deals": {
+      "fields": {
+        "title": {
+          "type": "string",
+          "indexed": false
+        },
+        "stage": {
+          "type": "string",
+          "indexed": true
+        },
+        "amount": {
+          "type": "integer",
+          "indexed": true
+        },
+        "due": {
+          "type": "string",
+          "indexed": true
+        },
+        "done": {
+          "type": "boolean",
+          "indexed": false
+        },
+        "note": {
+          "type": "string",
+          "indexed": false
+        },
+        "tags": {
+          "type": "array",
+          "indexed": false
+        },
+        "at": {
+          "type": "string",
+          "indexed": false
+        },
+        "owner": {
+          "type": "string",
+          "indexed": false
+        },
+        "contact": {
+          "type": "string",
+          "indexed": false
+        },
+        "mail": {
+          "type": "string",
+          "indexed": false
+        },
+        "body": {
+          "type": "string",
+          "indexed": false
+        }
+      }
+    },
+    "customers": {
+      "fields": {
+        "name": {
+          "type": "string",
+          "indexed": true
+        },
+        "logo": {
+          "type": "string",
+          "indexed": false
+        },
+        "size": {
+          "type": "integer",
+          "indexed": false
+        }
+      }
+    }
+  },
+  "providers": {
+    "cap:crm.lookup@1": {
+      "ops": [
+        "lookup",
+        "search"
+      ]
+    }
+  },
+  "slots": [
+    "mail.reading.sidebar",
+    "home.widgets",
+    "app.nav"
+  ],
+  "exports": [
+    "recalc"
+  ],
+  "ui_actions": [
+    "sync_now"
+  ],
+  "resources": [
+    "icons.crm"
+  ]
+}

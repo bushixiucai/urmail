@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/collab"
 	"github.com/bushixiucai/urmail/internal/db"
 	"github.com/bushixiucai/urmail/internal/services/workspace/davsource"
+	"github.com/bushixiucai/urmail/internal/services/workspace/sync/synctypes"
 )
 
 // ReconcileDAVGrants applies pending source revocations before serving local mirrors.
@@ -59,6 +61,10 @@ func (h *WorkspacePlatformHandler) RegisterDAVSourceRoutes(r gin.IRouter, svc da
 		items, err := svc.List(platformRequestContext(c), collab.Principal{TenantID: sess.TenantID, MailboxID: sess.MailboxID})
 		if err != nil {
 			writeDAVSourceError(c, err)
+			return
+		}
+		if blocks := h.syncBlocks(c, sess.TenantID, sess.MailboxID, items); blocks != nil {
+			c.JSON(http.StatusOK, gin.H{"sources": blocks})
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"sources": items})
@@ -151,6 +157,37 @@ func (h *WorkspacePlatformHandler) RegisterDAVSourceRoutes(r gin.IRouter, svc da
 		}
 		c.Status(http.StatusNoContent)
 	})
+}
+
+// syncBlocks 给每个来源追加 sync 块（C.0.4·A）；引擎不可用或读取失败时返回 nil（保持既有响应不变）。
+func (h *WorkspacePlatformHandler) syncBlocks(c *gin.Context, tenantID, mailboxID int64, items []davsource.Source) []map[string]any {
+	if h.Sync == nil || len(items) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(items))
+	for _, it := range items {
+		ids = append(ids, it.ID)
+	}
+	views := h.Sync.SyncBlocks(platformRequestContext(c), synctypes.Owner{TenantID: tenantID, MailboxID: mailboxID}, ids)
+	if views == nil {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(items))
+	for _, it := range items {
+		raw, err := json.Marshal(it)
+		if err != nil {
+			return nil
+		}
+		m := map[string]any{}
+		if json.Unmarshal(raw, &m) != nil {
+			return nil
+		}
+		if v, ok := views[it.ID]; ok {
+			m["sync"] = v
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 func writeDAVSourceError(c *gin.Context, err error) {

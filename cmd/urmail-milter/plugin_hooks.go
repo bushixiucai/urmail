@@ -364,8 +364,17 @@ func (h *inboundHandler) Decide(ctx context.Context, req mailspam.VerdictRequest
 	var tags []string
 	var quarantined bool
 
-	for _, stage := range []string{"smtp.inbound@1", "message.before_store@1"} {
-		hookResp, err := h.hooks.InvokeHook(ctx, stage, buildHookRequest(stage, domain, workingReq))
+	for _, stage := range []string{"smtp.inbound@1", "message.before_store@1", attachmentScanStage} {
+		hookReq := buildHookRequest(stage, domain, workingReq)
+		if stage == attachmentScanStage {
+			// M4 inline 附件扫描：只有带附件的邮件才多一次宿主往返；扫描器看不到正文样本。
+			hookReq.Attachments = extractHookAttachments(workingReq.Headers, workingReq.FullBody)
+			if len(hookReq.Attachments) == 0 {
+				continue
+			}
+			hookReq.BodySample = ""
+		}
+		hookResp, err := h.hooks.InvokeHook(ctx, stage, hookReq)
 		if err != nil {
 			// Decision D6: SMTP/storage stages fail closed (451 defer, the sender
 			// retries and no mail is lost) when the plugin host last reported an

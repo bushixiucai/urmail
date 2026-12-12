@@ -32,7 +32,18 @@ const (
 	officialPluginPubKeyB64 = plugin.OfficialPublicKeyB64
 )
 
-var pluginIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,48}$`)
+// pluginIDPattern 接受标准应用 ID，以及纯声明式应用的 local.<slug>（与 plugin.IsValidLocalAppID 同形）。
+// local.* 只允许 disable / remove 这类「止血」操作；启用、回滚必须走控制台 / Open API 的声明式安装轨
+// （摘要核对 + 超管批准 + Step-Up），CLI 不得绕过，见 rejectLocalAppForCLI。
+var pluginIDPattern = regexp.MustCompile(`^(?:local\.[a-z0-9][a-z0-9-]{0,40}|[a-z0-9][a-z0-9-]{1,48})$`)
+
+// rejectLocalAppForCLI 拒绝 CLI 对自建（local.*）应用的启用 / 回滚：它们没有签名，只能经声明式安装轨批准。
+func rejectLocalAppForCLI(id, action string) error {
+	if plugin.IsLocalAppID(id) {
+		return fmt.Errorf("%s is not available for declarative app %q: approve, enable and roll back declarative apps in the console (Apps > Custom apps) or via /api/open/v1/declarative-apps; `plugin disable` and `plugin remove` are allowed", action, id)
+	}
+	return nil
+}
 
 type urplugPackage struct {
 	Manifest     plugin.Manifest
@@ -304,6 +315,7 @@ func runPluginInstallCmd(ctx context.Context, args []string, out io.Writer, stor
 		return nil
 	}
 	_, _ = fmt.Fprintf(out, "installed plugin %s@%s (%s)\n", pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest)
+	_, _ = fmt.Fprintln(out, "compatibility: 下限评估(仅内建契约;未含已安装应用声明的自定义事件/能力,服务端启动/启用时会以注册表快照复核)")
 	return nil
 }
 
@@ -411,6 +423,11 @@ func runPluginToggleCmd(ctx context.Context, args []string, out io.Writer, store
 	if !pluginIDPattern.MatchString(id) {
 		return fmt.Errorf("invalid plugin id %q", id)
 	}
+	if enabled {
+		if err := rejectLocalAppForCLI(id, "enable"); err != nil {
+			return err
+		}
+	}
 	if err := store.SetPluginEnabled(ctx, id, enabled); err != nil {
 		return err
 	}
@@ -435,6 +452,9 @@ func runPluginRollbackCmd(ctx context.Context, args []string, out io.Writer, sto
 	id := strings.TrimSpace(fsFlags.Arg(0))
 	if !pluginIDPattern.MatchString(id) {
 		return fmt.Errorf("invalid plugin id %q", id)
+	}
+	if err := rejectLocalAppForCLI(id, "rollback"); err != nil {
+		return err
 	}
 	if err := store.RollbackPlugin(ctx, id, strings.TrimSpace(*version)); err != nil {
 		return err
@@ -633,6 +653,8 @@ func verifyUrplugSignature(ctx context.Context, store pluginCLIStore, pkg *urplu
 	return nil
 }
 
+// 调用点分类（EX-29）：urmailctl 是离线 CLI，没有注册表快照，
+// 所有兼容性评估只使用内建契约，结果为「下限评估」（CompatibilityReport.LowerBound=true）。
 func evaluateUrplugCompatibility(pkg *urplugPackage) (contracts.CompatibilityReport, error) {
 	fullManifest, err := plugin.ParseManifest(pkg.ManifestRaw)
 	if err != nil {

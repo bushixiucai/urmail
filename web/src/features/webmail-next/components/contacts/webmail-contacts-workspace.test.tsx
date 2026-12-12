@@ -11,9 +11,15 @@ import { WebmailContactsWorkspace } from "./webmail-contacts-workspace";
 import { WebmailRecipientChips } from "../webmail-recipient-chips";
 import * as mailboxApi from "@/features/webmail/mailbox-api";
 import * as peopleApi from "@/features/webmail/mailbox-people-api";
+import { ApiRequestError } from "@/lib/api/client";
 
+const i18n = vi.hoisted(() => ({ t: vi.fn() }));
+
+// Keys are returned verbatim. The spy lets a test check the values a message
+// was given without depending on the catalogue wording.
+i18n.t.mockImplementation((k: string) => k);
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (k: string) => k }),
+  useTranslation: () => ({ t: i18n.t }),
 }));
 
 vi.mock("@/features/webmail/mailbox-api", async (importOriginal) => {
@@ -289,6 +295,61 @@ describe("WebmailContactsWorkspace", () => {
         contact_ids: [1],
         versions: { "1": 2 },
       });
+    });
+  });
+
+  it("asks the member to confirm a bulk delete that syncs to an external address book", async () => {
+    vi.mocked(peopleApi.bulkPeopleContacts)
+      .mockRejectedValueOnce(
+        new ApiRequestError(428, {
+          error: {
+            code: "SYNC_CONFIRM_REQUIRED",
+            message: "error.SYNC_CONFIRM_REQUIRED",
+            params: { source: "Work CardDAV" },
+          },
+        }),
+      )
+      .mockResolvedValueOnce({ ok: true, affected: 1, held_for_review: true });
+
+    renderWorkspace();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("contact-checkbox-1")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("contact-checkbox-1"));
+    fireEvent.click(screen.getByTestId("btn-bulk-delete"));
+    fireEvent.click(screen.getByTestId("btn-confirm-bulk-delete"));
+
+    // First attempt carries no batch confirmation.
+    await waitFor(() => {
+      expect(peopleApi.bulkPeopleContacts).toHaveBeenCalledWith({
+        action: "delete",
+        contact_ids: [1],
+        versions: { "1": 2 },
+      });
+    });
+
+    // The gate's answer becomes a confirmation dialog that names the source.
+    await waitFor(() => {
+      expect(screen.getByText("people.batch_confirm_title")).toBeTruthy();
+    });
+    expect(i18n.t).toHaveBeenCalledWith(
+      "people.batch_confirm_desc",
+      expect.objectContaining({ source: "Work CardDAV" }),
+    );
+
+    fireEvent.click(screen.getByText("people.batch_confirm_action"));
+
+    // The retry carries the member's confirmation, and a held batch is announced.
+    await waitFor(() => {
+      expect(peopleApi.bulkPeopleContacts).toHaveBeenLastCalledWith(
+        { action: "delete", contact_ids: [1], versions: { "1": 2 } },
+        { batchConfirmed: true },
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByText("people.batch_held_for_review")).toBeTruthy();
     });
   });
 

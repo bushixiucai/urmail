@@ -1,0 +1,28 @@
+{
+  "description": "range 过滤至少需要一个边界",
+  "doc": {
+    "dsl": 1,
+    "data": {
+      "d": {
+        "kind": "collection",
+        "collection": "deals",
+        "filter": [
+          {
+            "field": "amount",
+            "op": "range"
+          }
+        ]
+      }
+    },
+    "root": {
+      "type": "text",
+      "value": "x"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_MISSING_PROP",
+      "path": "/data/d/filter/0"
+    }
+  ]
+}

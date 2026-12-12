@@ -1,0 +1,27 @@
+{
+  "description": "submit_form 引用不存在的表单",
+  "doc": {
+    "dsl": 1,
+    "root": {
+      "type": "button",
+      "label": "x",
+      "on_click": [
+        {
+          "type": "submit_form",
+          "form": "ghost",
+          "target": {
+            "kind": "collection",
+            "collection": "deals",
+            "mode": "create"
+          }
+        }
+      ]
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_UNKNOWN_FORM",
+      "path": "/root/on_click/0/form"
+    }
+  ]
+}

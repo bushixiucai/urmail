@@ -1,0 +1,16 @@
+{
+  "description": "dsl 不是整数",
+  "doc": {
+    "dsl": 1.5,
+    "root": {
+      "type": "text",
+      "value": "a"
+    }
+  },
+  "expect": [
+    {
+      "code": "DSL_INVALID_VERSION",
+      "path": "/dsl"
+    }
+  ]
+}
