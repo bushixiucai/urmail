@@ -2,6 +2,12 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号语义化。完整对比见 [Releases](https://github.com/urApps-app/urmail/releases)。
 
+## [2.7.2] - 2026-12-12
+
+### 优化与修复
+- **控制台 UI/UX 与 Vellum 令牌精修**：统一控制台表格与页面骨架原语（`DashboardPage`、`SystemPage`、`SiteDetailPage`、`AdminsPage`、`Domains`、`Mailboxes`、`Organization`、`Plugins`、`DeclarativeApps`、`AppearanceCustomizer`），优化命令面板与四域信息架构细节。
+- **修复进入邮件页暗色主题回退**：保持 `WorkspaceThemeContext.userPreferences` 与 `theme_mode`/外观偏好同步，在 `WorkspaceRuntimeProvider` 中从 bootstrap 回填 `theme_mode` 时不再覆盖用户修改，并在 `useWebmailPreferences` 中改用 `PATCH` 保留工作台偏好设置。
+
 ## [2.7.0] - 2026-12-12
 
 > 本版本一次性交付应用扩展性 M0–M5（开放注册表 → 工作台集合 → 声明式 DSL/CRM → 远程 Provider/MCP → 邮件管线 → 可写来源双向同步）。契约下限与发版号统一为 **2.7.0**（`NewFieldsMinCoreVersion` / `DeclarativeMinCoreVersion` / `RemoteMinCoreVersion` / `PipelineMinCoreVersion` / `SyncMinCoreVersion` 均为 `2.7.0`）。纯增量；既有应用与只读来源零改动。可写同步相关实例开关默认关。
