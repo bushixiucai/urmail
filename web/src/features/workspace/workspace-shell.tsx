@@ -855,9 +855,15 @@ function WorkspaceShellDefault() {
     (nextMode: ThemeMode) => {
       if (colorModeLocked || !setThemeMode) return;
       setThemeMode(nextMode);
+      patchUserPreferences({ theme_mode: nextMode });
       patchAppearancePreference({ theme_mode: nextMode });
     },
-    [colorModeLocked, setThemeMode, patchAppearancePreference],
+    [
+      colorModeLocked,
+      setThemeMode,
+      patchUserPreferences,
+      patchAppearancePreference,
+    ],
   );
 
   const handleToggleSidebarMode = useCallback(() => {

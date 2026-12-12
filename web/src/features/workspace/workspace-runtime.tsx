@@ -207,7 +207,10 @@ export function WorkspaceRuntimeProvider({
   );
 
   const userEditedHiddenCoreRef = useRef(false);
+  const userEditedThemeModeRef = useRef(false);
   const hiddenCoreAppsRef = useRef(hiddenCoreApps);
+  const themeCtxRef = useRef(themeCtx);
+  themeCtxRef.current = themeCtx;
   const canPersistRef = useRef(false);
   canPersistRef.current = hasMailboxSession() || Boolean(auth?.isAuthenticated);
 
@@ -217,6 +220,13 @@ export function WorkspaceRuntimeProvider({
 
   const patchUserPreferences = useCallback(
     (patch: Partial<UserAppearanceSyncPayload>) => {
+      if (
+        patch.theme_mode === "light" ||
+        patch.theme_mode === "dark" ||
+        patch.theme_mode === "system"
+      ) {
+        userEditedThemeModeRef.current = true;
+      }
       setUserPreferences((prev) => (prev ? { ...prev, ...patch } : patch));
     },
     [],
@@ -310,11 +320,29 @@ export function WorkspaceRuntimeProvider({
             ? data.user_choice
             : undefined,
         );
-        setUserPreferences(
+        const serverPrefs =
           data.user_preferences && typeof data.user_preferences === "object"
             ? data.user_preferences
-            : undefined,
-        );
+            : undefined;
+        setUserPreferences((prev) => {
+          if (!serverPrefs) return undefined;
+          if (userEditedThemeModeRef.current && prev?.theme_mode) {
+            return { ...serverPrefs, theme_mode: prev.theme_mode };
+          }
+          return serverPrefs;
+        });
+        const serverThemeMode = serverPrefs?.theme_mode;
+        if (
+          !userEditedThemeModeRef.current &&
+          !nextOptions?.color_mode_locked &&
+          (serverThemeMode === "light" ||
+            serverThemeMode === "dark" ||
+            serverThemeMode === "system") &&
+          themeCtxRef.current &&
+          themeCtxRef.current.mode !== serverThemeMode
+        ) {
+          themeCtxRef.current.setMode(serverThemeMode);
+        }
         if (
           !userEditedHiddenCoreRef.current &&
           Array.isArray(data.user_preferences?.hidden_core_apps)

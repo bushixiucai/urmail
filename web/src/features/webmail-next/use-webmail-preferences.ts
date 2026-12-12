@@ -1,6 +1,7 @@
 // web/src/features/webmail-next/use-webmail-preferences.ts
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useThemeMode, type ThemeMode } from "@/app/theme-provider";
+import { useWorkspaceTheme } from "@/features/workspace/workspace-theme-context";
 import {
   getMailboxAddress,
   getMailboxToken,
@@ -97,13 +98,13 @@ function buildAuthHeaders(jsonBody = false): Record<string, string> {
   return headers;
 }
 
-async function sendAppearancePut(
+async function sendAppearancePatch(
   payload: UserAppearanceSyncPayload,
 ): Promise<void> {
   if (typeof fetch !== "function") return;
   try {
     await fetch(APPEARANCE_ENDPOINT, {
-      method: "PUT",
+      method: "PATCH",
       credentials: "include",
       headers: buildAuthHeaders(true),
       body: JSON.stringify(payload),
@@ -114,6 +115,8 @@ async function sendAppearancePut(
 }
 
 export function useWebmailPreferences(options?: UseWebmailPreferencesOptions) {
+  const workspaceTheme = useWorkspaceTheme();
+  const patchUserPreferences = workspaceTheme?.patchUserPreferences;
   const colorModeLocked = Boolean(options?.colorModeLocked);
   const colorModeDefault = options?.colorModeDefault;
   const isAuthenticated =
@@ -198,8 +201,10 @@ export function useWebmailPreferences(options?: UseWebmailPreferencesOptions) {
       }
 
       if (!colorModeLocked && isThemeMode(prefs.theme_mode)) {
-        setRawThemeMode(prefs.theme_mode);
-        latestRef.current.themeMode = prefs.theme_mode;
+        if (latestRef.current.themeMode !== prefs.theme_mode) {
+          setRawThemeMode(prefs.theme_mode);
+          latestRef.current.themeMode = prefs.theme_mode;
+        }
       }
 
       if (isDensityMode(prefs.density)) {
@@ -284,7 +289,7 @@ export function useWebmailPreferences(options?: UseWebmailPreferencesOptions) {
     debounceTimerRef.current = setTimeout(() => {
       debounceTimerRef.current = null;
       const cur = latestRef.current;
-      void sendAppearancePut({
+      void sendAppearancePatch({
         supplement_theme_ids: cur.highContrast
           ? [HIGH_CONTRAST_SUPPLEMENT_ID]
           : [],
@@ -307,53 +312,68 @@ export function useWebmailPreferences(options?: UseWebmailPreferencesOptions) {
       if (colorModeLocked) return;
       setRawThemeMode(mode);
       latestRef.current.themeMode = mode;
+      patchUserPreferences?.({ theme_mode: mode });
       setDirtyVersion((v) => v + 1);
     },
-    [colorModeLocked, setRawThemeMode],
+    [colorModeLocked, setRawThemeMode, patchUserPreferences],
   );
 
-  const setDensity = useCallback((mode: DensityMode) => {
-    setDensityState(mode);
-    setHasExplicitDensity(true);
-    latestRef.current.density = mode;
-    writeStorage(DENSITY_KEY, mode);
-    setDirtyVersion((v) => v + 1);
-  }, []);
+  const setDensity = useCallback(
+    (mode: DensityMode) => {
+      setDensityState(mode);
+      setHasExplicitDensity(true);
+      latestRef.current.density = mode;
+      writeStorage(DENSITY_KEY, mode);
+      patchUserPreferences?.({ density: mode });
+      setDirtyVersion((v) => v + 1);
+    },
+    [patchUserPreferences],
+  );
 
-  const setSplitMode = useCallback((mode: SplitViewMode) => {
-    setSplitModeState(mode);
-    latestRef.current.splitMode = mode;
-    writeStorage(SPLIT_MODE_KEY, mode);
-    setDirtyVersion((v) => v + 1);
-  }, []);
+  const setSplitMode = useCallback(
+    (mode: SplitViewMode) => {
+      setSplitModeState(mode);
+      latestRef.current.splitMode = mode;
+      writeStorage(SPLIT_MODE_KEY, mode);
+      patchUserPreferences?.({ split_mode: mode });
+      setDirtyVersion((v) => v + 1);
+    },
+    [patchUserPreferences],
+  );
 
-  const setMailPaperLight = useCallback((value: boolean) => {
-    setMailPaperLightState(value);
-    latestRef.current.mailPaperLight = value;
-    writeStorage(PAPER_LIGHT_KEY, value ? "1" : "0");
-    setDirtyVersion((v) => v + 1);
-  }, []);
+  const setMailPaperLight = useCallback(
+    (value: boolean) => {
+      setMailPaperLightState(value);
+      latestRef.current.mailPaperLight = value;
+      writeStorage(PAPER_LIGHT_KEY, value ? "1" : "0");
+      patchUserPreferences?.({ mail_paper_light: value });
+      setDirtyVersion((v) => v + 1);
+    },
+    [patchUserPreferences],
+  );
 
   const setHighContrast = useCallback(
     async (enabled: boolean): Promise<void> => {
       setHighContrastState(enabled);
       latestRef.current.highContrast = enabled;
       writeStorage(HIGH_CONTRAST_KEY, enabled ? "1" : "0");
+      const nextSupplements = enabled ? [HIGH_CONTRAST_SUPPLEMENT_ID] : [];
+      patchUserPreferences?.({ supplement_theme_ids: nextSupplements });
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
       }
       if (!isAuthenticated) return;
       const cur = latestRef.current;
-      await sendAppearancePut({
-        supplement_theme_ids: enabled ? [HIGH_CONTRAST_SUPPLEMENT_ID] : [],
+      await sendAppearancePatch({
+        supplement_theme_ids: nextSupplements,
         theme_mode: cur.themeMode,
         density: cur.density,
         split_mode: cur.splitMode,
         mail_paper_light: cur.mailPaperLight,
       });
     },
-    [isAuthenticated],
+    [isAuthenticated, patchUserPreferences],
   );
 
   const setDesktopLayout = useCallback((mode: DesktopLayoutMode) => {

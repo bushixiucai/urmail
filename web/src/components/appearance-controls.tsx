@@ -2,6 +2,7 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { useI18nLocale } from "@/app/providers";
 import { useThemeMode, type ThemeMode } from "@/app/theme-provider";
+import { useWorkspaceTheme } from "@/features/workspace/workspace-theme-context";
 import {
   getMailboxToken,
   hasMailboxSession,
@@ -52,6 +53,7 @@ export function AppearanceControls({
   const { t } = useTranslation();
   const { locale, setLocale } = useI18nLocale();
   const { mode, setMode } = useThemeMode();
+  const workspaceTheme = useWorkspaceTheme();
   const effectiveMode =
     colorModeLocked && colorModeDefault ? colorModeDefault : mode;
   const id = useId();
@@ -92,6 +94,7 @@ export function AppearanceControls({
             if (!colorModeLocked) {
               const nextMode = event.target.value as ThemeMode;
               setMode(nextMode);
+              workspaceTheme?.patchUserPreferences?.({ theme_mode: nextMode });
               onModeChange?.(nextMode);
               if (onSaveAppearance) {
                 onSaveAppearance(nextMode);

@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@/app/theme-provider";
+import { WorkspaceThemeContext } from "@/features/workspace/workspace-theme-context";
 import { AppearanceControls } from "./appearance-controls";
 const state = vi.hoisted(() => ({
   setLocale: vi.fn(),
@@ -67,4 +68,27 @@ it("syncs mailbox theme mode for cookie-only sessions without Authorization head
   expect(
     (patchInit.headers as Record<string, string>).Authorization,
   ).toBeUndefined();
+});
+
+it("updates WorkspaceThemeContext.userPreferences when theme mode changes", () => {
+  const patchUserPreferences = vi.fn();
+  const view = render(
+    <ThemeProvider>
+      <WorkspaceThemeContext.Provider
+        value={{
+          userPreferences: { theme_mode: "light" },
+          reloadThemeBootstrap: vi.fn(),
+          patchUserPreferences,
+        }}
+      >
+        <AppearanceControls />
+      </WorkspaceThemeContext.Provider>
+    </ThemeProvider>,
+  );
+
+  fireEvent.change(view.getByRole("combobox", { name: "appearance.theme" }), {
+    target: { value: "dark" },
+  });
+
+  expect(patchUserPreferences).toHaveBeenCalledWith({ theme_mode: "dark" });
 });

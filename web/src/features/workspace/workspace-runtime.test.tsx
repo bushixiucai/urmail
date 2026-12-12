@@ -1,11 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import * as mailboxApi from "@/features/webmail/mailbox-api";
 import * as tasksApi from "@/features/workspace/tasks/api";
-import { WorkspaceShell } from "./workspace-shell";
+import { WorkspaceShell, useWorkspaceTheme } from "./workspace-shell";
 
 const authState = {
   isAuthenticated: true,
@@ -56,6 +62,7 @@ vi.mock("react-i18next", () => ({
 interface FetchOptions {
   safeMode?: boolean;
   stylesheets?: string[];
+  userPreferences?: Record<string, unknown>;
 }
 
 function installFetch(options: FetchOptions = {}) {
@@ -65,6 +72,7 @@ function installFetch(options: FetchOptions = {}) {
     if (url.includes("/theme/bootstrap")) {
       body = {
         safe_mode: options.safeMode,
+        user_preferences: options.userPreferences,
         theme: {
           tokens: { light: { "--um-surface": "#fafafa" } },
           stylesheets: options.stylesheets ?? [],
@@ -202,6 +210,58 @@ describe("WorkspaceRuntimeProvider (permanent shell)", () => {
       expect(
         screen.getByText("workspace.safe_mode.banner_server"),
       ).toBeTruthy();
+    });
+  });
+
+  it("keeps dark theme in userPreferences when switching theme then navigating to mail", async () => {
+    themeState.mode = "light";
+    themeState.resolvedTheme = "light";
+    themeState.setMode.mockReset();
+    themeState.setMode.mockImplementation(
+      (next: "light" | "dark" | "system") => {
+        themeState.mode = next;
+        themeState.resolvedTheme = next === "dark" ? "dark" : "light";
+      },
+    );
+    installFetch({ userPreferences: { theme_mode: "light" } });
+
+    function MailThemeProbe() {
+      const ws = useWorkspaceTheme();
+      return (
+        <div data-testid="mail-theme-mode">
+          {ws?.userPreferences?.theme_mode ?? "unset"}
+        </div>
+      );
+    }
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/workspace"]}>
+          <Routes>
+            <Route path="/workspace" element={<WorkspaceShell />}>
+              <Route index element={<div>Home View</div>} />
+              <Route path="mail" element={<MailThemeProbe />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("workspace-theme-toggle")).toBeTruthy();
+    });
+
+    // Cycle theme from light -> dark via the workspace quick theme button.
+    fireEvent.click(screen.getByTestId("workspace-theme-toggle"));
+    expect(themeState.setMode).toHaveBeenCalledWith("dark");
+
+    // Navigate to Mail and verify WorkspaceThemeContext carries "dark", not stale "light".
+    fireEvent.click(screen.getByTestId("workspace-nav-mail"));
+    await waitFor(() => {
+      expect(screen.getByTestId("mail-theme-mode").textContent).toBe("dark");
     });
   });
 });

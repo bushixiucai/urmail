@@ -2,6 +2,7 @@ import { createElement, type ReactNode } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@/app/theme-provider";
+import { WorkspaceThemeContext } from "@/features/workspace/workspace-theme-context";
 import * as mailboxApi from "@/features/webmail/mailbox-api";
 import {
   HIGH_CONTRAST_SUPPLEMENT_ID,
@@ -69,7 +70,7 @@ describe("useWebmailPreferences", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("debounces PUT /api/v1/mailbox/preferences/appearance (~300ms) on user preference changes", async () => {
+  it("debounces PATCH /api/v1/mailbox/preferences/appearance (~300ms) on user preference changes", async () => {
     vi.useFakeTimers();
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal("fetch", fetchMock);
@@ -94,7 +95,7 @@ describe("useWebmailPreferences", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("/api/v1/mailbox/preferences/appearance");
-    expect(init.method).toBe("PUT");
+    expect(init.method).toBe("PATCH");
     expect(init.credentials).toBe("include");
     expect((init.headers as Record<string, string>).Authorization).toBe(
       "Bearer tok-xyz",
@@ -189,5 +190,46 @@ describe("useWebmailPreferences", () => {
     expect(result.current.density).toBe("comfortable");
     expect(result.current.splitMode).toBe("horizontal");
     expect(result.current.mailPaperLight).toBe(false);
+  });
+
+  it("propagates theme_mode and preference edits to WorkspaceThemeContext.patchUserPreferences", () => {
+    const patchUserPreferences = vi.fn();
+    const ctxWrapper = ({ children }: { children: ReactNode }) =>
+      createElement(
+        ThemeProvider,
+        null,
+        createElement(
+          WorkspaceThemeContext.Provider,
+          {
+            value: {
+              userPreferences: { theme_mode: "light" },
+              reloadThemeBootstrap: vi.fn(),
+              patchUserPreferences,
+            },
+          },
+          children,
+        ),
+      );
+
+    const { result } = renderHook(
+      () =>
+        useWebmailPreferences({
+          serverPreferences: { theme_mode: "light" },
+        }),
+      { wrapper: ctxWrapper },
+    );
+
+    expect(result.current.themeMode).toBe("light");
+
+    act(() => {
+      result.current.setThemeMode("dark");
+      result.current.setDensity("comfortable");
+    });
+
+    expect(result.current.themeMode).toBe("dark");
+    expect(patchUserPreferences).toHaveBeenCalledWith({ theme_mode: "dark" });
+    expect(patchUserPreferences).toHaveBeenCalledWith({
+      density: "comfortable",
+    });
   });
 });
