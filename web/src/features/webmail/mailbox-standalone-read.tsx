@@ -1,5 +1,5 @@
 import { formatH23DateTime } from "@/lib/format-h23";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -17,7 +17,7 @@ import {
   Image as ImageIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { MailboxInvitationPanel } from "./mailbox-invitation-panel";
+import { useOptionalAuth } from "@/app/auth-context";
 import {
   getMessage,
   downloadAttachment,
@@ -28,12 +28,20 @@ import {
   getMailboxExpiresAt,
   type MessageDetail,
 } from "./mailbox-api";
-import {
-  MailboxComposeDialog,
-  draftFromMessage,
-  type ComposeDraft,
-} from "./mailbox-compose-dialog";
+import type { ComposeDraft } from "./mailbox-compose-dialog";
 import { sanitizeHtmlMail } from "./sanitize-html-mail";
+
+const LazyMailboxComposeDialog = lazy(() =>
+  import("./mailbox-compose-dialog").then((m) => ({
+    default: m.MailboxComposeDialog,
+  })),
+);
+
+const LazyMailboxInvitationPanel = lazy(() =>
+  import("./mailbox-invitation-panel").then((m) => ({
+    default: m.MailboxInvitationPanel,
+  })),
+);
 
 const SESSION_CHANNEL = "urmail.mailbox-session-sync";
 
@@ -42,11 +50,15 @@ const SESSION_CHANNEL = "urmail.mailbox-session-sync";
  * Listens on BroadcastChannel and postMessage from window.opener.
  */
 export function useStandaloneSessionHandover() {
-  const [sessionReady, setSessionReady] = useState(hasMailboxSession());
+  const auth = useOptionalAuth();
+  const hasWorkspaceMailbox = Boolean(auth?.mailbox);
+  const [sessionReady, setSessionReady] = useState(
+    () => hasWorkspaceMailbox || hasMailboxSession(),
+  );
   const [handoverTimedOut, setHandoverTimedOut] = useState(false);
 
   useEffect(() => {
-    if (hasMailboxSession()) {
+    if (hasWorkspaceMailbox || hasMailboxSession()) {
       setSessionReady(true);
       return;
     }
@@ -98,7 +110,7 @@ export function useStandaloneSessionHandover() {
       channel?.close();
       window.removeEventListener("message", handleMessage);
     };
-  }, []);
+  }, [hasWorkspaceMailbox]);
 
   return { sessionReady, handoverTimedOut };
 }
@@ -128,6 +140,8 @@ export function openStandaloneRead(folderEnc: string, uid: number) {
 
 export function MailboxStandaloneRead() {
   const { t } = useTranslation();
+  const tRef = useRef(t);
+  tRef.current = t;
   const closingRef = useRef(false);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -136,7 +150,7 @@ export function MailboxStandaloneRead() {
   const [message, setMessage] = useState<MessageDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [loadImages, setLoadImages] = useState(false);
+  const [manualLoadImages, setManualLoadImages] = useState(false);
 
   const [composeOpen, setComposeOpen] = useState(false);
   const [composeDraft, setComposeDraft] = useState<ComposeDraft | null>(null);
@@ -156,20 +170,32 @@ export function MailboxStandaloneRead() {
     ) || undefined;
 
   useEffect(() => {
+    setManualLoadImages(false);
+  }, [folderEnc, uid]);
+
+  useEffect(() => {
     if (!sessionReady) return;
     if (!uid) {
       setError(
-        t("page.webmail.invalid_message_params", "Invalid message parameters"),
+        tRef.current(
+          "page.webmail.invalid_message_params",
+          "Invalid message parameters",
+        ),
       );
       setLoading(false);
       return;
     }
 
     let active = true;
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
 
-    getMessage(folderEnc, uid, { loadImages, uidValidity })
+    getMessage(folderEnc, uid, {
+      loadImages: manualLoadImages ? true : "auto",
+      uidValidity,
+      signal: controller.signal,
+    })
       .then((msg) => {
         if (!active) return;
         setMessage(msg);
@@ -177,25 +203,41 @@ export function MailboxStandaloneRead() {
       })
       .catch((err) => {
         if (!active) return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
         setError(
           err instanceof Error
             ? err.message
-            : t("page.webmail.message_load_failed", "Failed to load message"),
+            : tRef.current(
+                "page.webmail.message_load_failed",
+                "Failed to load message",
+              ),
         );
         setLoading(false);
       });
 
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [sessionReady, folderEnc, uid, uidValidity, loadImages, t]);
+  }, [sessionReady, folderEnc, uid, uidValidity, manualLoadImages]);
+
+  const sanitizedHtml = useMemo(
+    () =>
+      message?.html
+        ? sanitizeHtmlMail(message.html, {
+            allowRemoteImages: manualLoadImages,
+          })
+        : "",
+    [message?.html, manualLoadImages],
+  );
 
   const handlePrint = () => {
     window.print();
   };
 
-  const handleReply = (mode: "reply" | "reply-all" | "forward") => {
+  const handleReply = async (mode: "reply" | "reply-all" | "forward") => {
     if (!message) return;
+    const { draftFromMessage } = await import("./mailbox-compose-dialog");
     const draft = draftFromMessage(mode, message);
     setComposeDraft(draft);
     setComposeOpen(true);
@@ -285,9 +327,16 @@ export function MailboxStandaloneRead() {
     );
   }
 
-  const sanitizedHtml = message.html
-    ? sanitizeHtmlMail(message.html, { allowRemoteImages: loadImages })
-    : "";
+  const hasBlockedNote =
+    Array.isArray(message.notes) &&
+    message.notes.includes("remote_images_blocked");
+  const containsRemoteImages = Boolean(
+    message.html &&
+      (/<img\b[^>]*\bsrc\s*=\s*["']?https?:\/\//i.test(message.html) ||
+        message.html.includes("data-blocked-src")),
+  );
+  const hasBlockedImages =
+    !manualLoadImages && (hasBlockedNote || containsRemoteImages);
 
   const hasCalendarAttachment = Boolean(
     message.attachments?.some(
@@ -455,8 +504,11 @@ export function MailboxStandaloneRead() {
         </div>
 
         {/* Remote image banner */}
-        {!loadImages && (
-          <div className="flex items-center justify-between bg-muted/40 p-2 rounded-md border text-xs">
+        {hasBlockedImages && (
+          <div
+            data-testid="remote-images-banner"
+            className="flex items-center justify-between bg-muted/40 p-2 rounded-md border text-xs"
+          >
             <div className="flex items-center gap-2">
               <ImageIcon className="h-4 w-4 text-muted-foreground" />
               <span>
@@ -470,7 +522,7 @@ export function MailboxStandaloneRead() {
               size="sm"
               variant="outline"
               className="h-7 text-xs cursor-pointer"
-              onClick={() => setLoadImages(true)}
+              onClick={() => setManualLoadImages(true)}
             >
               {t("page.webmail.load_images", "Load Images")}
             </Button>
@@ -510,11 +562,13 @@ export function MailboxStandaloneRead() {
       {/* Message Body Content */}
       <main className="flex-1 p-6 overflow-y-auto max-w-4xl w-full mx-auto space-y-4">
         {hasCalendarAttachment && message.uid_validity ? (
-          <MailboxInvitationPanel
-            folderEnc={folderEnc}
-            uid={message.uid}
-            uidValidity={message.uid_validity}
-          />
+          <Suspense fallback={null}>
+            <LazyMailboxInvitationPanel
+              folderEnc={folderEnc}
+              uid={message.uid}
+              uidValidity={message.uid_validity}
+            />
+          </Suspense>
         ) : null}
         {sanitizedHtml ? (
           <iframe
@@ -533,14 +587,16 @@ export function MailboxStandaloneRead() {
 
       {/* Integrated Compose Dialog for Reply/Forward */}
       {composeDraft && (
-        <MailboxComposeDialog
-          open={composeOpen}
-          onOpenChange={setComposeOpen}
-          draft={composeDraft}
-          onSent={() => {
-            setComposeOpen(false);
-          }}
-        />
+        <Suspense fallback={null}>
+          <LazyMailboxComposeDialog
+            open={composeOpen}
+            onOpenChange={setComposeOpen}
+            draft={composeDraft}
+            onSent={() => {
+              setComposeOpen(false);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

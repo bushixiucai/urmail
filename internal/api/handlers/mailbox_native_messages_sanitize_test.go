@@ -152,6 +152,113 @@ func TestGetMessageProxiesRemoteImagesWhenAllowed(t *testing.T) {
 	}
 }
 
+func TestGetMessageLoadImagesAuto(t *testing.T) {
+	makeMsg := func(fromEmail string) *webmail.Message {
+		return &webmail.Message{
+			MessageSummary: webmail.MessageSummary{
+				UID:     7,
+				Subject: "Hi",
+				From:    []webmail.Address{{Email: fromEmail}},
+			},
+			UIDValidity: 42,
+			HTML:        "<p>hi</p><img src=\"https://track.example/pixel.gif\" alt=\"pixel\">",
+		}
+	}
+
+	handler, imap, auth := newSanitizeTestHandler(t, makeMsg("newsletter@sender.test"))
+	handler.RenderKey = []byte("render-key")
+	settingsStore := &fakeSelfSettings{
+		settings: MailboxSettings{
+			Version:     1,
+			Preferences: json.RawMessage(`{"allow_all_remote_images":true}`),
+		},
+	}
+	handler.SelfSettings = settingsStore
+	folder := webmail.EncodeFolderName("INBOX")
+
+	// 1. load_images=auto honors allow_all_remote_images=true.
+	w := auth(http.MethodGet, "/api/v1/mailbox/folders/"+folder+"/messages/7?load_images=auto")
+	if w.Code != http.StatusOK {
+		t.Fatalf("auto get %d %s", w.Code, w.Body.String())
+	}
+	var got struct {
+		HTML  string   `json:"html"`
+		Notes []string `json:"notes"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !strings.Contains(got.HTML, "/api/v1/mailbox/images/proxy?u=") {
+		t.Fatalf("expected proxied remote image with allow_all_remote_images=true, got %s", got.HTML)
+	}
+	for _, n := range got.Notes {
+		if n == webmail.NoteRemoteImagesBlocked {
+			t.Fatalf("unexpected remote_images_blocked note: %v", got.Notes)
+		}
+	}
+
+	// 2. Default request (no load_images) still blocks even when allow_all_remote_images=true.
+	imap.message = makeMsg("newsletter@sender.test")
+	w = auth(http.MethodGet, "/api/v1/mailbox/folders/"+folder+"/messages/7")
+	if w.Code != http.StatusOK {
+		t.Fatalf("default get %d %s", w.Code, w.Body.String())
+	}
+	got = struct {
+		HTML  string   `json:"html"`
+		Notes []string `json:"notes"`
+	}{}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if strings.Contains(got.HTML, "/api/v1/mailbox/images/proxy") {
+		t.Fatalf("default request must not proxy remote images: %s", got.HTML)
+	}
+
+	// 3. load_images=auto with allow_all_remote_images=false honors trusted_image_senders.
+	settingsStore.settings.Preferences = json.RawMessage(`{"allow_all_remote_images":false,"trusted_image_senders":"trusted@sender.test"}`)
+	imap.message = makeMsg("trusted@sender.test")
+	w = auth(http.MethodGet, "/api/v1/mailbox/folders/"+folder+"/messages/7?load_images=auto")
+	if w.Code != http.StatusOK {
+		t.Fatalf("trusted auto get %d %s", w.Code, w.Body.String())
+	}
+	got = struct {
+		HTML  string   `json:"html"`
+		Notes []string `json:"notes"`
+	}{}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !strings.Contains(got.HTML, "/api/v1/mailbox/images/proxy?u=") {
+		t.Fatalf("expected proxied remote image for trusted sender, got %s", got.HTML)
+	}
+
+	// 4. load_images=auto with allow_all_remote_images=false blocks untrusted senders.
+	imap.message = makeMsg("untrusted@sender.test")
+	w = auth(http.MethodGet, "/api/v1/mailbox/folders/"+folder+"/messages/7?load_images=auto")
+	if w.Code != http.StatusOK {
+		t.Fatalf("untrusted auto get %d %s", w.Code, w.Body.String())
+	}
+	got = struct {
+		HTML  string   `json:"html"`
+		Notes []string `json:"notes"`
+	}{}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if strings.Contains(got.HTML, "/api/v1/mailbox/images/proxy") {
+		t.Fatalf("untrusted sender must stay blocked: %s", got.HTML)
+	}
+	blocked := false
+	for _, n := range got.Notes {
+		if n == webmail.NoteRemoteImagesBlocked {
+			blocked = true
+		}
+	}
+	if !blocked {
+		t.Fatalf("want remote_images_blocked note for untrusted sender, got %v", got.Notes)
+	}
+}
+
 func TestAttachmentContentDispositionSanitized(t *testing.T) {
 	cases := []struct{ name, in, wantSub, banned string }{
 		{"traversal", "../../etc/passwd", "passwd", "../"},

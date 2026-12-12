@@ -444,12 +444,19 @@ export function applyMailboxSelection(
 export function getMessage(
   nameEnc: string,
   uid: number,
-  opts?: { loadImages?: boolean; signal?: AbortSignal; uidValidity?: number },
+  opts?: {
+    loadImages?: boolean | "auto";
+    signal?: AbortSignal;
+    uidValidity?: number;
+  },
 ) {
   const params = new URLSearchParams();
   // Per-message "load images" privacy opt-in (WEBMAIL-007): default request
-  // keeps remote images blocked server-side.
-  if (opts?.loadImages) params.set("load_images", "1");
+  // keeps remote images blocked server-side. "auto" resolves the mailbox's
+  // stored allow_all_remote_images / trusted_image_senders preference on the
+  // server without an extra settings round-trip.
+  if (opts?.loadImages === "auto") params.set("load_images", "auto");
+  else if (opts?.loadImages) params.set("load_images", "1");
   if (opts?.uidValidity) params.set("uid_validity", String(opts.uidValidity));
   const qs = params.toString();
   return mailboxRequest<MessageDetail>(

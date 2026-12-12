@@ -258,7 +258,21 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 		authError(c, http.StatusBadRequest, "INVALID_PARAMS")
 		return
 	}
-	loadImages := isTruthyParam(c.Query("load_images"))
+	loadImagesRaw := strings.ToLower(strings.TrimSpace(c.Query("load_images")))
+	loadImages := isTruthyParam(loadImagesRaw)
+	var trustedImageSenders []string
+	if loadImagesRaw == "auto" && h.SelfSettings != nil {
+		if sessionPeek, ok := middleware.GetMailboxSession(c); ok {
+			if settings, sErr := h.SelfSettings.Settings(c.Request.Context(), sessionPeek.TenantID, sessionPeek.MailboxID); sErr == nil {
+				allowAllRemote, trusted := extractPluginImagePrefsFromJSON(settings.Preferences)
+				if allowAllRemote {
+					loadImages = true
+				} else {
+					trustedImageSenders = trusted
+				}
+			}
+		}
+	}
 	colorScheme := webmail.ParseColorScheme(c.GetHeader("X-Color-Scheme"))
 	textScale := webmail.ParseTextScale(c.GetHeader("X-Text-Scale"))
 	var expectedValidity uint32
@@ -278,7 +292,7 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 	// bounds how long one could go unnoticed server-side (DEF-3: the
 	// previous hard requirement made every request without uid_validity
 	// pay the full IMAP FETCH + sanitize again).
-	if h.RenderCache != nil {
+	if h.RenderCache != nil && len(trustedImageSenders) == 0 {
 		if sessionPeek, ok := middleware.GetMailboxSession(c); ok {
 			cacheKey := rendercache.Key{
 				MailboxID:      sessionPeek.MailboxID,
@@ -331,6 +345,9 @@ func (h *MailboxNativeHandler) GetMessage(c *gin.Context) {
 	if expectedValidity != 0 && expectedValidity != msg.UIDValidity {
 		authError(c, 409, "AI_SOURCE_CHANGED")
 		return
+	}
+	if !loadImages && len(trustedImageSenders) > 0 && pluginSenderMatchesTrusted(msg.From, trustedImageSenders) {
+		loadImages = true
 	}
 	if h.Pool != nil && h.Pool.Pool != nil {
 		finding, e := aitask.New(h.Pool, nil, nil).RiskFinding(c.Request.Context(), aitask.Owner{TenantID: session.TenantID, MailboxID: session.MailboxID}, folder, uint32(uid), msg.UIDValidity)
