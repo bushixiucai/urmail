@@ -2412,6 +2412,8 @@
   "page.plugins.uninstalled_success": "插件已删除",
   "page.plugins.untested": "未充分测试",
   "page.plugins.untested_warning_desc": "该插件尚未针对当前核心版本完成兼容性验证。",
+  "page.plugins.compat_downgrade_available_inline": "兼容版本 {{version}} 可用（将从当前版本降级以恢复兼容）。",
+  "page.plugins.compat_downgrade_now": "降级恢复",
   "page.plugins.update_available_inline": "新版本 {{version}} 可用。",
   "page.plugins.update_now": "立即更新",
   "page.plugins.updating": "更新中…",

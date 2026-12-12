@@ -509,7 +509,7 @@ func NewService(store Store, binder ClientBinder) (*Service, error) {
 	return &Service{
 		store:       store,
 		binder:      binder,
-		coreVersion: "1.0.0",
+		coreVersion: contracts.CoreVersion(),
 	}, nil
 }
 

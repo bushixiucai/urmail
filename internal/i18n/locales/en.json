@@ -2412,6 +2412,8 @@
   "page.plugins.uninstalled_success": "Plugin deleted",
   "page.plugins.untested": "Untested",
   "page.plugins.untested_warning_desc": "This plugin has not been verified against the latest core version.",
+  "page.plugins.compat_downgrade_available_inline": "Compatible version {{version}} is available (downgrade to restore compatibility).",
+  "page.plugins.compat_downgrade_now": "Downgrade to restore",
   "page.plugins.update_available_inline": "Version {{version}} is available.",
   "page.plugins.update_now": "Update now",
   "page.plugins.updating": "Updating…",

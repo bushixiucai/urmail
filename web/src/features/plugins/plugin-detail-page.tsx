@@ -1195,11 +1195,23 @@ export function PluginDetailPage() {
           <div className="space-y-6">
             {catalogUpdate && (
               <InlineAlert
-                variant="info"
-                title={t("page.plugins.update_available_inline", {
-                  defaultValue: "Version {{version}} is available.",
-                  version: catalogUpdate.release.version,
-                })}
+                variant={
+                  catalogUpdate.action === "compat_downgrade"
+                    ? "warning"
+                    : "info"
+                }
+                title={
+                  catalogUpdate.action === "compat_downgrade"
+                    ? t("page.plugins.compat_downgrade_available_inline", {
+                        defaultValue:
+                          "Compatible version {{version}} is available (downgrade to restore compatibility).",
+                        version: catalogUpdate.release.version,
+                      })
+                    : t("page.plugins.update_available_inline", {
+                        defaultValue: "Version {{version}} is available.",
+                        version: catalogUpdate.release.version,
+                      })
+                }
                 message={`${t("page.plugins.source", { defaultValue: "Source" })}: ${catalogUpdate.source_name}`}
                 action={
                   canWritePlugins ? (
@@ -1213,9 +1225,13 @@ export function PluginDetailPage() {
                         ? t("page.plugins.updating", {
                             defaultValue: "Updating…",
                           })
-                        : t("page.plugins.upgrade", {
-                            defaultValue: "Upgrade",
-                          })}
+                        : catalogUpdate.action === "compat_downgrade"
+                          ? t("page.plugins.compat_downgrade_now", {
+                              defaultValue: "Downgrade to restore",
+                            })
+                          : t("page.plugins.upgrade", {
+                              defaultValue: "Upgrade",
+                            })}
                     </Button>
                   ) : undefined
                 }

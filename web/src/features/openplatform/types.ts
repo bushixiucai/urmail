@@ -195,6 +195,7 @@ export interface CatalogUpdateRecord {
   id: string;
   kind: string;
   current_version: string;
+  action?: "upgrade" | "compat_downgrade" | string;
   source_name: string;
   release: {
     version: string;

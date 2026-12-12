@@ -2232,7 +2232,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 				writeDomainError(c, err)
 				return
 			}
-			core := deps.Plugins.ContractsFor(c.Request.Context(), normalizeCoreVersion(s.coreVersion)) // 含注册表快照（EX-29）；Plugins 为 nil 时降级为仅内建
+			core := deps.Plugins.ContractsFor(c.Request.Context(), contracts.NormalizeCoreVersion(s.coreVersion)) // 含注册表快照（EX-29）；Plugins 为 nil 时降级为仅内建
 			entries := make([]catalogEntryItem, 0)
 			for _, src := range sources {
 				if !src.Enabled {
@@ -2526,7 +2526,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			if bundledDir == "" {
 				bundledDir = catalog.DefaultBundledDir
 			}
-			core := deps.Plugins.ContractsFor(c.Request.Context(), normalizeCoreVersion(s.coreVersion)) // 含注册表快照（EX-29）；Plugins 为 nil 时降级为仅内建
+			core := deps.Plugins.ContractsFor(c.Request.Context(), contracts.NormalizeCoreVersion(s.coreVersion)) // 含注册表快照（EX-29）；Plugins 为 nil 时降级为仅内建
 			updates, err := deps.Catalog.AvailableUpdates(c.Request.Context(), installed, core, bundledDir)
 			if err != nil {
 				writeDomainError(c, err)
@@ -2594,7 +2594,7 @@ func (s *Service) registerOpenAPI(openV1 *gin.RouterGroup, deps *OpenAPIDeps) {
 			if bundledDir == "" {
 				bundledDir = catalog.DefaultBundledDir
 			}
-			core := deps.Plugins.ContractsFor(c.Request.Context(), normalizeCoreVersion(s.coreVersion)) // 含注册表快照（EX-29）；Plugins 为 nil 时降级为仅内建
+			core := deps.Plugins.ContractsFor(c.Request.Context(), contracts.NormalizeCoreVersion(s.coreVersion)) // 含注册表快照（EX-29）；Plugins 为 nil 时降级为仅内建
 			updates, err := deps.Catalog.AvailableUpdates(c.Request.Context(), []catalog.InstalledSummary{{
 				ID:           pl.ID,
 				Kind:         catalog.KindPlugin,

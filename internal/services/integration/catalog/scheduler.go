@@ -281,14 +281,7 @@ func isSafeAutoUpdateVersion(currentVer, candidateVer string) bool {
 }
 
 func (s *Scheduler) normalizedCoreVersion() string {
-	v := strings.TrimSpace(strings.TrimPrefix(s.CoreVersion, "v"))
-	if v == "" || v == "dev" {
-		return "1.0.0"
-	}
-	if _, err := contracts.ParseSemVer(v); err != nil {
-		return "1.0.0"
-	}
-	return v
+	return contracts.NormalizeCoreVersion(s.CoreVersion)
 }
 
 func (s *Scheduler) logger() *zap.Logger {

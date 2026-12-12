@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	urmail "github.com/bushixiucai/urmail"
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 )
 
@@ -61,9 +62,29 @@ func IsPlaceholderHostCapability(id string) bool {
 	return slices.Contains(PlaceholderHostCapabilities(), id)
 }
 
-// buildVersion is stamped from the source VERSION file. The deployment's
-// build identifier can be a Git SHA and is still retained for health checks.
-var buildVersion = "1.0.0"
+// coreVersion is embedded at compile time from the repository root VERSION file.
+// It is validated during init so a broken build can never silently fall back to "1.0.0".
+var coreVersion = urmail.CoreVersion()
+
+func init() {
+	parsed, err := ParseSemVer(coreVersion)
+	if err != nil {
+		panic(fmt.Sprintf("contracts: invalid embedded VERSION %q: %v", coreVersion, err))
+	}
+	floor, err := ParseSemVer(NewFieldsMinCoreVersion)
+	if err != nil {
+		panic(fmt.Sprintf("contracts: invalid NewFieldsMinCoreVersion %q: %v", NewFieldsMinCoreVersion, err))
+	}
+	if CompareSemVer(parsed, floor) < 0 {
+		panic(fmt.Sprintf("contracts: embedded VERSION %q is below NewFieldsMinCoreVersion %q", coreVersion, NewFieldsMinCoreVersion))
+	}
+}
+
+// CoreVersion returns the compile-time embedded urMail semantic version (from VERSION).
+// It never depends on environment variables, ldflags, or git commit SHAs.
+func CoreVersion() string {
+	return coreVersion
+}
 
 // Hook modes describe how a registered hook is dispatched.
 const (
@@ -147,20 +168,67 @@ func (c CoreContracts) Descriptors() DescriptorSet {
 	return BuiltinDescriptors()
 }
 
-// NormalizeCoreVersion normalizes a core build version string into a valid SemVer string.
-// Empty and non-SemVer build identifiers fall back to the source version.
+// NormalizeCoreVersion normalizes a core version string into a valid SemVer string.
+// Empty and non-SemVer build identifiers (such as git SHAs, "dev", or "snapshot")
+// fall back to the compile-time embedded CoreVersion() from VERSION — never "1.0.0".
 func NormalizeCoreVersion(v string) string {
 	trimmed := strings.TrimSpace(v)
 	if trimmed == "" || strings.EqualFold(trimmed, "dev") || strings.EqualFold(trimmed, "snapshot") {
-		return buildVersion
+		return CoreVersion()
 	}
 	if !strings.Contains(trimmed, ".") {
-		return buildVersion
+		return CoreVersion()
 	}
 	if _, err := ParseSemVer(trimmed); err != nil {
-		return buildVersion
+		return CoreVersion()
 	}
 	return strings.TrimPrefix(trimmed, "v")
+}
+
+// RunningCoreContracts returns the built-in contract registry for the currently
+// running binary, always anchored to the compile-time embedded CoreVersion().
+// Runtime compatibility checks MUST use this (or overlay a snapshot on top of it)
+// rather than passing external version strings or build SHAs.
+func RunningCoreContracts() CoreContracts {
+	return CurrentCoreContracts(CoreVersion())
+}
+
+// ContractsForVersion returns the built-in contract registry for an explicit target
+// or historical SemVer string (for upgrade preflight, rollback evaluation, and tests).
+// Unlike NormalizeCoreVersion, invalid or non-SemVer inputs return an error instead
+// of silently falling back.
+func ContractsForVersion(urmailVersion string) (CoreContracts, error) {
+	trimmed := strings.TrimSpace(urmailVersion)
+	if trimmed == "" || !strings.Contains(trimmed, ".") {
+		return CoreContracts{}, fmt.Errorf("contracts: invalid core version %q: must be SemVer", urmailVersion)
+	}
+	if _, err := ParseSemVer(trimmed); err != nil {
+		return CoreContracts{}, fmt.Errorf("contracts: invalid core version %q: %w", urmailVersion, err)
+	}
+	return CurrentCoreContracts(strings.TrimPrefix(trimmed, "v")), nil
+}
+
+// ValidateRunningContracts verifies that a CoreContracts value used for live boot
+// reconciliation is self-consistent with this compiled binary's embedded version
+// and contract baseline. Any mismatch indicates a broken version wiring and must
+// abort boot reconciliation rather than disabling installed plugins.
+func ValidateRunningContracts(core CoreContracts) error {
+	parsed, err := ParseSemVer(core.UrmailVersion)
+	if err != nil {
+		return fmt.Errorf("contracts: invalid running core version %q: %w", core.UrmailVersion, err)
+	}
+	floor, err := ParseSemVer(NewFieldsMinCoreVersion)
+	if err != nil {
+		return fmt.Errorf("contracts: invalid floor %q: %w", NewFieldsMinCoreVersion, err)
+	}
+	if CompareSemVer(parsed, floor) < 0 {
+		return fmt.Errorf("contracts: running core version %q is below compiled baseline %q", core.UrmailVersion, NewFieldsMinCoreVersion)
+	}
+	if core.PluginHostABI != CurrentPluginHostABI || core.CoreSDK != CurrentCoreSDK {
+		return fmt.Errorf("contracts: running contracts (host_abi=%q, core_sdk=%q) do not match compiled binary (host_abi=%q, core_sdk=%q)",
+			core.PluginHostABI, core.CoreSDK, CurrentPluginHostABI, CurrentCoreSDK)
+	}
+	return nil
 }
 
 // CurrentCoreContracts returns the built-in contract registry for the given urmailVersion.

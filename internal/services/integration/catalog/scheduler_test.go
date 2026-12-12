@@ -430,6 +430,7 @@ func TestSchedulerSyncAndAutoUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("plugin.NewService: %v", err)
 	}
+	plugSvc.SetCoreVersion("1.0.0")
 
 	auditor := &memAuditor{}
 	sched := NewScheduler(SchedulerConfig{

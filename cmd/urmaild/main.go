@@ -42,6 +42,7 @@ import (
 	"github.com/bushixiucai/urmail/internal/mailboxschedule"
 	"github.com/bushixiucai/urmail/internal/mailspam"
 	"github.com/bushixiucai/urmail/internal/notify"
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/pluginsecret"
 	"github.com/bushixiucai/urmail/internal/reconcile"
 	"github.com/bushixiucai/urmail/internal/secrets"
@@ -605,7 +606,7 @@ func prepareDaemon(ctx context.Context, cfg *config.Config, logger *zap.Logger) 
 		Logger:              logger.Named("gateway"),
 		UrmaildBaseURL:      localLoopbackBaseURL(cfg.ListenAddr),
 		MCPResourceBaseURL:  baseURL,
-		CoreVersion:         version,
+		CoreVersion:         contracts.CoreVersion(),
 		PipelineMail:        pipelineMail,
 		Remote:              m3.Remote,
 		MCPPluginTools:      m3.MCPTools,

@@ -664,8 +664,7 @@ func evaluateUrplugCompatibility(pkg *urplugPackage) (contracts.CompatibilityRep
 	if strings.TrimSpace(compatIn.UrmailVersion) == "" {
 		compatIn.UrmailVersion = "*"
 	}
-	coreVer := contracts.NormalizeCoreVersion(os.Getenv("URMAIL_CORE_VERSION"))
-	return contracts.EvaluatePlugin(contracts.CurrentCoreContracts(coreVer), compatIn), nil
+	return contracts.EvaluatePlugin(contracts.RunningCoreContracts(), compatIn), nil
 }
 
 func resolvePluginCLIStore(ctx context.Context, override pluginCLIStore) (pluginCLIStore, func(), error) {
@@ -723,7 +722,7 @@ func newPGPluginCLIStore(pool *pgxpool.Pool) *pgPluginCLIStore {
 	if pepper := resolvePluginCLIPepper(); pepper != "" {
 		if oauthSvc, err := oauth.NewService(oauth.NewPGStore(pool), pepper); err == nil {
 			if s, err := plugin.NewService(pgStore, &cliPluginClientBinder{oauth: oauthSvc}); err == nil {
-				s.SetCoreVersion(contracts.NormalizeCoreVersion(os.Getenv("URMAIL_CORE_VERSION")))
+				s.SetCoreVersion(contracts.CoreVersion())
 				s.SetConfigPepper(pepper)
 				svc = s
 			}
@@ -982,8 +981,7 @@ func (s *pgPluginCLIStore) SetPluginEnabled(ctx context.Context, pluginID string
 	if err != nil {
 		return err
 	}
-	coreVer := contracts.NormalizeCoreVersion(os.Getenv("URMAIL_CORE_VERSION"))
-	report := contracts.EvaluatePlugin(contracts.CurrentCoreContracts(coreVer), p.Manifest.EffectiveCompatibility())
+	report := contracts.EvaluatePlugin(contracts.RunningCoreContracts(), p.Manifest.EffectiveCompatibility())
 	if !report.Compatible {
 		return &plugin.CompatibilityError{
 			PluginID: pluginID,
@@ -1047,8 +1045,7 @@ func (s *pgPluginCLIStore) RollbackPlugin(ctx context.Context, pluginID, version
 		}
 		return err
 	}
-	coreVer := contracts.NormalizeCoreVersion(os.Getenv("URMAIL_CORE_VERSION"))
-	report := contracts.EvaluatePlugin(contracts.CurrentCoreContracts(coreVer), pkg.Manifest.EffectiveCompatibility())
+	report := contracts.EvaluatePlugin(contracts.RunningCoreContracts(), pkg.Manifest.EffectiveCompatibility())
 	if !report.Compatible {
 		return &plugin.CompatibilityError{
 			PluginID: pluginID,

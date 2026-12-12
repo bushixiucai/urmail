@@ -19,6 +19,7 @@ import (
 
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/services/integration/catalog"
 	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
@@ -364,25 +365,6 @@ func buildCompatTestArchive(t *testing.T, manifest plugin.Manifest, wasmBytes []
 	return b
 }
 
-func TestNormalizeCoreVersion(t *testing.T) {
-	cases := []struct {
-		in   string
-		want string
-	}{
-		{"", "1.0.0"},
-		{"dev", "1.0.0"},
-		{"DEV", "1.0.0"},
-		{"not-semver", "1.0.0"},
-		{"1.2.3", "1.2.3"},
-		{"v2.1.0", "2.1.0"},
-	}
-	for _, tc := range cases {
-		if got := normalizeCoreVersion(tc.in); got != tc.want {
-			t.Errorf("normalizeCoreVersion(%q) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-}
-
 func TestRunBootCompatibilityCheck_NilSafe(t *testing.T) {
 	svc, err := New(Options{CoreVersion: "dev"})
 	if err != nil {
@@ -390,6 +372,58 @@ func TestRunBootCompatibilityCheck_NilSafe(t *testing.T) {
 	}
 	if err := svc.RunBootCompatibilityCheck(context.Background(), nil); err != nil {
 		t.Fatalf("expected nil error when plugins service is nil, got %v", err)
+	}
+	if svc.PluginSubsystemDegraded() {
+		t.Fatal("expected healthy plugin subsystem when CoreVersion falls back to embedded VERSION")
+	}
+}
+
+func TestRunBootCompatibilityCheck_AbortsOnMismatchedCoreVersion(t *testing.T) {
+	store := &compatMemPluginStore{
+		memPluginStore: &memPluginStore{
+			tenants: make(map[string]plugin.TenantPluginRecord),
+			plugins: map[string]plugin.PluginRecord{
+				"v4-app": {
+					ID:            "v4-app",
+					Version:       "4.0.0",
+					ActiveVersion: "4.0.0",
+					Enabled:       true,
+					Status:        plugin.StatusRunning,
+					Manifest: plugin.Manifest{
+						SchemaVersion: contracts.AppPlatformManifestVersion,
+						ID:            "v4-app",
+						Version:       "4.0.0",
+						Compatibility: &plugin.CompatibilityManifest{
+							CoreSDK:       "^3.0.0",
+							HostABI:       "^3.0.0",
+							HostAPI:       "^1.0.0",
+							UrmailVersion: ">=2.0.0 <3.0.0",
+						},
+					},
+				},
+			},
+		},
+	}
+	pSvc, err := plugin.NewService(store, memPluginBinder{})
+	if err != nil {
+		t.Fatalf("plugin.NewService: %v", err)
+	}
+	svc, err := New(Options{
+		CoreVersion: "1.0.0",
+		OpenAPI:     &OpenAPIDeps{Plugins: pSvc},
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+	if err := svc.RunBootCompatibilityCheck(context.Background(), nil); err != nil {
+		t.Fatalf("RunBootCompatibilityCheck: %v", err)
+	}
+	if !svc.PluginSubsystemDegraded() {
+		t.Fatal("expected plugin subsystem to be marked degraded when core version fails self-check")
+	}
+	got := store.plugins["v4-app"]
+	if !got.Enabled || got.Status != plugin.StatusRunning {
+		t.Fatalf("plugin must NOT be disabled when core self-check fails, got enabled=%v status=%q", got.Enabled, got.Status)
 	}
 }
 

@@ -191,15 +191,14 @@ func writeTestPluginDir(t *testing.T, dir, version string) {
 		t.Fatal(err)
 	}
 	manifest := fmt.Sprintf(`{
-  "schema_version": 4,
+  "schema_version": 5,
   "kind": "plugin",
   "id": "sample-bot",
   "name": "Sample Bot",
   "version": %q,
   "publisher": "acme-plugins",
-  "compatibility": {"core_sdk": "^2.0.0"},
+  "compatibility": {"core_sdk": "^3.0.0", "host_abi": "^3.0.0", "host_api": "^1.0.0", "urmail_version": ">=2.0.0 <3.0.0"},
   "scopes": [],
-  "events": [],
   "config_schema": {}
 }`, version)
 	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0o644); err != nil {
@@ -392,7 +391,6 @@ func TestPluginCLI_InstallCompatibilityCheck(t *testing.T) {
   "version": "1.0.0",
   "publisher": "acme-plugins",
   "scopes": [],
-  "events": [],
   "config_schema": {},
   "compatibility": {
     "host_abi": ">=99.0.0",
@@ -616,7 +614,6 @@ func TestPluginCLI_TrustRevokeAndSeedCompat(t *testing.T) {
   "version": "1.0.0",
   "publisher": "acme-plugins",
   "scopes": [],
-  "events": [],
   "config_schema": {},
   "compatibility": {
     "host_abi": ">=99.0.0",

@@ -204,6 +204,11 @@ export function PluginsInstalledPage() {
     return map;
   }, [catalogUpdates]);
 
+  const upgradeableUpdates = useMemo(
+    () => catalogUpdates.filter((u) => u.action !== "compat_downgrade"),
+    [catalogUpdates],
+  );
+
   const counts = useMemo(() => {
     let running = 0;
     let disabled = 0;
@@ -213,7 +218,8 @@ export function PluginsInstalledPage() {
       const pid = getPluginId(p);
       if (p.enabled && p.status === "running") running += 1;
       if (!p.enabled) disabled += 1;
-      if (updateMap.has(pid)) updateAvailable += 1;
+      const upd = updateMap.get(pid);
+      if (upd && upd.action !== "compat_downgrade") updateAvailable += 1;
       if (isPluginNeedsAttention(p)) attention += 1;
     }
     return {
@@ -714,10 +720,16 @@ export function PluginsInstalledPage() {
               <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs">
                 <ArrowUpCircle className="h-3.5 w-3.5 text-primary shrink-0" />
                 <span>
-                  {t("page.plugins.update_available_inline", {
-                    defaultValue: "Version {{version}} is available.",
-                    version: updateInfo.release.version,
-                  })}
+                  {updateInfo.action === "compat_downgrade"
+                    ? t("page.plugins.compat_downgrade_available_inline", {
+                        defaultValue:
+                          "Compatible version {{version}} is available (downgrade to restore compatibility).",
+                        version: updateInfo.release.version,
+                      })
+                    : t("page.plugins.update_available_inline", {
+                        defaultValue: "Version {{version}} is available.",
+                        version: updateInfo.release.version,
+                      })}
                 </span>
                 {canWritePlugins && (
                   <button
@@ -730,9 +742,13 @@ export function PluginsInstalledPage() {
                       ? t("page.plugins.updating", {
                           defaultValue: "Updating…",
                         })
-                      : t("page.plugins.update_now", {
-                          defaultValue: "Update now",
-                        })}
+                      : updateInfo.action === "compat_downgrade"
+                        ? t("page.plugins.compat_downgrade_now", {
+                            defaultValue: "Downgrade to restore",
+                          })
+                        : t("page.plugins.update_now", {
+                            defaultValue: "Update now",
+                          })}
                   </button>
                 )}
               </div>
@@ -954,7 +970,7 @@ export function PluginsInstalledPage() {
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            {canWritePlugins && catalogUpdates.length > 0 && (
+            {canWritePlugins && upgradeableUpdates.length > 0 && (
               <Button
                 variant="outline"
                 size="sm"
@@ -962,14 +978,14 @@ export function PluginsInstalledPage() {
                 onClick={() =>
                   setStepUpAction({
                     kind: "upgrade_all",
-                    updates: catalogUpdates,
+                    updates: upgradeableUpdates,
                   })
                 }
               >
                 <ArrowUpCircle className="h-4 w-4 mr-1.5" />
                 {t("page.plugins.upgrade_all", {
                   defaultValue: "Upgrade All ({{count}})",
-                  count: catalogUpdates.length,
+                  count: upgradeableUpdates.length,
                 })}
               </Button>
             )}

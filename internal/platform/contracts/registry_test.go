@@ -198,13 +198,18 @@ func TestValidateLifecycleTransition(t *testing.T) {
 }
 
 func TestNormalizeCoreVersion(t *testing.T) {
+	embedded := CoreVersion()
+	if embedded == "" || embedded == "1.0.0" {
+		t.Fatalf("CoreVersion() = %q, expected embedded SemVer from VERSION", embedded)
+	}
 	cases := map[string]string{
-		"":           "1.0.0",
-		"  ":         "1.0.0",
-		"dev":        "1.0.0",
-		"snapshot":   "1.0.0",
-		"abc1234":    "1.0.0",
-		"45861939":   "1.0.0",
+		"":           embedded,
+		"  ":         embedded,
+		"dev":        embedded,
+		"snapshot":   embedded,
+		"abc1234":    embedded,
+		"0c036979":   embedded,
+		"45861939":   embedded,
 		"v1.2.3":     "1.2.3",
 		"2.0.0":      "2.0.0",
 		" 1.5.0-rc1": "1.5.0-rc1",
@@ -213,5 +218,28 @@ func TestNormalizeCoreVersion(t *testing.T) {
 		if got := NormalizeCoreVersion(in); got != want {
 			t.Fatalf("NormalizeCoreVersion(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestRunningCoreContractsAndValidation(t *testing.T) {
+	running := RunningCoreContracts()
+	if running.UrmailVersion != CoreVersion() {
+		t.Fatalf("RunningCoreContracts().UrmailVersion = %q, want %q", running.UrmailVersion, CoreVersion())
+	}
+	if err := ValidateRunningContracts(running); err != nil {
+		t.Fatalf("ValidateRunningContracts(RunningCoreContracts()) failed: %v", err)
+	}
+	if err := ValidateRunningContracts(CurrentCoreContracts("1.0.0")); err == nil {
+		t.Fatal("ValidateRunningContracts(1.0.0) should reject mismatched/below-floor contracts")
+	}
+	if _, err := ContractsForVersion("0c036979"); err == nil {
+		t.Fatal("ContractsForVersion(git sha) should return error")
+	}
+	if _, err := ContractsForVersion(""); err == nil {
+		t.Fatal("ContractsForVersion(empty) should return error")
+	}
+	got, err := ContractsForVersion("v2.7.0")
+	if err != nil || got.UrmailVersion != "2.7.0" {
+		t.Fatalf("ContractsForVersion(v2.7.0) = (%q, %v), want (2.7.0, nil)", got.UrmailVersion, err)
 	}
 }

@@ -19,6 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/pluginhost"
 	"github.com/bushixiucai/urmail/internal/services/identity/sso"
 	_ "github.com/bushixiucai/urmail/internal/services/integration/appext/hostops"        // 登记 core:jobs@1 / core:broker@1 转发 op（M1-C）
@@ -27,7 +28,7 @@ import (
 	_ "github.com/bushixiucai/urmail/internal/services/workspace/pluginops" // 登记 core:workspace@1 转发 op（M1-B）
 )
 
-var version = "1.0.0"
+var version = "dev"
 
 func main() {
 	os.Exit(run())
@@ -77,7 +78,7 @@ func run() int {
 			GatewayURL:      gw,
 			InternalSecret:  controlSecret,
 			ProxyURL:        *proxyURL,
-			CoreVersion:     version,
+			CoreVersion:     contracts.CoreVersion(),
 			DefaultEventSec: []byte(*internalSecret),
 			Logger:          logger,
 		}
@@ -110,7 +111,7 @@ func run() int {
 			ProxyURL:        *proxyURL,
 			Decryptor:       decryptor,
 			DefaultEventSec: []byte(*internalSecret),
-			CoreVersion:     version,
+			CoreVersion:     contracts.CoreVersion(),
 			Logger:          logger,
 		}
 		source = pgSource

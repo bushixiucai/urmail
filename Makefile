@@ -18,7 +18,7 @@ EMBED_DIR   := internal/web/dist
 # Mail-in-a-Box tags cannot leak into the package metadata.
 CORE_VERSION := $(shell cat VERSION 2>/dev/null || echo 0.0.0-dev)
 VERSION     ?= $(CORE_VERSION)
-LDFLAGS     := -X main.version=$(VERSION) -X github.com/bushixiucai/urmail/internal/platform/contracts.buildVersion=$(CORE_VERSION)
+LDFLAGS     := -X main.version=$(VERSION)
 PKG_VERSION := $(VERSION)
 
 # 国内网络下可直接使用；海外环境可覆盖为 proxy.golang.org

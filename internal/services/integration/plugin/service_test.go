@@ -805,7 +805,7 @@ func TestV2PackageInstallRollbackEnableDisable(t *testing.T) {
 	}
 
 	buildPkg := func(version string, sign bool) []byte {
-		mRaw := []byte(fmt.Sprintf(`{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, 
+		mRaw := []byte(fmt.Sprintf(`{"schema_version": 5, "compatibility": {"core_sdk": "^3.0.0"}, 
 			"id": "demo-wasm",
 			"name": "Demo",
 			"version": %q,
@@ -813,7 +813,6 @@ func TestV2PackageInstallRollbackEnableDisable(t *testing.T) {
 			"scopes": ["ops:read", "alerts:read"],
 			"delegated_scopes": ["mail:read"],
 			"allowed_hosts": ["api.example.com"],
-			"events": ["message.received.v1"],
 			"config_schema": {
 				"type": "object",
 				"properties": {
@@ -901,11 +900,10 @@ func TestV2ConfigMaskingAndEncryption(t *testing.T) {
 		t.Fatalf("NewService: %v", err)
 	}
 
-	mRaw := []byte(`{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, 
+	mRaw := []byte(`{"schema_version": 5, "compatibility": {"core_sdk": "^3.0.0"}, 
 		"id": "cfg-plugin",
 		"version": "1.0.0",
 		"scopes": [],
-		"events": [],
 		"config_schema": {
 			"type": "object",
 			"properties": {
@@ -960,11 +958,10 @@ func TestUpdatePluginConfigLegacyCiphertextFallback(t *testing.T) {
 		t.Fatalf("NewService: %v", err)
 	}
 
-	mRaw := []byte(`{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, 
+	mRaw := []byte(`{"schema_version": 5, "compatibility": {"core_sdk": "^3.0.0"}, 
 		"id": "legacy-cfg-plugin",
 		"version": "1.0.0",
 		"scopes": [],
-		"events": [],
 		"config_schema": {
 			"type": "object",
 			"properties": {
@@ -1152,8 +1149,8 @@ func TestEnablePluginPreservesDelegatedScopesAndExistingApprovals(t *testing.T) 
 		t.Fatalf("NewService: %v", err)
 	}
 	_, err = svc.InstallPlugin(ctx, Manifest{
-		SchemaVersion:   SupportedSchemaVersion,
-		Compatibility:   &CompatibilityManifest{CoreSDK: "^2.0.0"},
+		SchemaVersion:   5,
+		Compatibility:   &CompatibilityManifest{CoreSDK: "^3.0.0"},
 		ID:              "telegram-bot",
 		Name:            "Telegram Bot",
 		Version:         "2.1.0",
@@ -1673,12 +1670,11 @@ func TestTrustedPublisherRevocationAndDevMode(t *testing.T) {
 	}
 
 	buildSignedPkg := func(version string) []byte {
-		mRaw := []byte(fmt.Sprintf(`{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, 
+		mRaw := []byte(fmt.Sprintf(`{"schema_version": 5, "compatibility": {"core_sdk": "^3.0.0"}, 
 			"id": "revokable-plugin",
 			"version": %q,
 			"publisher": "partner-pub",
 			"scopes": ["ops:read"],
-			"events": [],
 			"config_schema": {"type": "object"}
 		}`, version))
 		b, _, _, err := PackArchive(PackageArchive{
@@ -1737,12 +1733,11 @@ func TestPluginAutoUpdateDefaultsAndToggle(t *testing.T) {
 	}
 
 	buildArchive := func(id, version, publisher string) []byte {
-		mRaw := []byte(fmt.Sprintf(`{"schema_version": 4, "compatibility": {"core_sdk": "^2.0.0"}, 
+		mRaw := []byte(fmt.Sprintf(`{"schema_version": 5, "compatibility": {"core_sdk": "^3.0.0"}, 
 			"id": %q,
 			"version": %q,
 			"publisher": %q,
 			"scopes": [],
-			"events": [],
 			"config_schema": {"type": "object"}
 		}`, id, version, publisher))
 		b, _, _, err := PackArchive(PackageArchive{
@@ -1807,16 +1802,15 @@ func TestPluginDomainScopeAndAllowance(t *testing.T) {
 		t.Fatalf("NewService: %v", err)
 	}
 
-	mRaw := []byte(`{"schema_version": 4, 
+	mRaw := []byte(`{"schema_version": 5, 
 		"id": "scoped-plugin",
 		"version": "1.0.0",
-		"compatibility": {"core_sdk": "^2.0.0", 
-			"host_abi": "^2.0.0",
+		"compatibility": {"core_sdk": "^3.0.0", 
+			"host_abi": "^3.0.0",
 			"host_api": "^1.0.0",
-			"urmail_version": ">=1.0.0"
+			"urmail_version": ">=2.0.0"
 		},
 		"scopes": ["ops:read"],
-		"events": [],
 		"config_schema": {"type": "object"}
 	}`)
 	archive, _, _, err := PackArchive(PackageArchive{
@@ -1897,6 +1891,7 @@ func TestCapabilityProvidersAndDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
+	svc.SetCoreVersion("1.2.0")
 
 	install := func(id, provides string, enable bool) {
 		mRaw := []byte(fmt.Sprintf(`{"schema_version": 4, 
@@ -2301,8 +2296,8 @@ func TestUninstallPluginWithOptionsPreservedAndPurge(t *testing.T) {
 
 	archive, _, _, err := PackArchive(PackageArchive{
 		Manifest: Manifest{
-			SchemaVersion: SupportedSchemaVersion,
-			Compatibility: &CompatibilityManifest{CoreSDK: "^2.0.0"},
+			SchemaVersion: 5,
+			Compatibility: &CompatibilityManifest{CoreSDK: "^3.0.0"},
 			ID:            "preserve-plug",
 			Version:       "1.0.0",
 			Name:          "Preserve Plug",
@@ -2391,8 +2386,8 @@ func TestUninstallPluginCallsLifecycleHookBestEffort(t *testing.T) {
 	}
 	archive, _, _, err := PackArchive(PackageArchive{
 		Manifest: Manifest{
-			SchemaVersion: SupportedSchemaVersion,
-			Compatibility: &CompatibilityManifest{CoreSDK: "^2.0.0"},
+			SchemaVersion: 5,
+			Compatibility: &CompatibilityManifest{CoreSDK: "^3.0.0"},
 			ID:            "hook-plug",
 			Version:       "1.0.0",
 			Name:          "Hook Plug",

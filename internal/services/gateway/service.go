@@ -23,6 +23,7 @@ import (
 	"go.uber.org/zap"
 
 	openapiv1 "github.com/bushixiucai/urmail/api/open/v1"
+	"github.com/bushixiucai/urmail/internal/platform/contracts"
 	"github.com/bushixiucai/urmail/internal/platform/principal"
 	"github.com/bushixiucai/urmail/internal/platform/problem"
 	"github.com/bushixiucai/urmail/internal/platform/resourcetoken"
@@ -109,7 +110,7 @@ func New(opts Options) (*Service, error) {
 		}
 	}
 
-	coreVer := normalizeCoreVersion(opts.CoreVersion)
+	coreVer := contracts.NormalizeCoreVersion(opts.CoreVersion)
 	opts.CoreVersion = coreVer
 
 	openAPI := opts.OpenAPI

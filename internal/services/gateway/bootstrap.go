@@ -188,7 +188,7 @@ func bootstrapFromDatabase(ctx context.Context, opts Options, signer principal.S
 		return nil, nil, nil, nil, err
 	}
 	pluginSvc.SetConfigPepper(pepper)
-	coreVer := normalizeCoreVersion(opts.CoreVersion)
+	coreVer := contracts.NormalizeCoreVersion(opts.CoreVersion)
 	pluginSvc.SetCoreVersion(coreVer)
 	// 声明式集合（M1-A，EX-12）：启用 / 升级 / 回滚时对账清单 collections[]；启动时补做一次（幂等）
 	// 并续跑未完成的回填。对账失败只记日志，不阻断网关启动。
@@ -1555,17 +1555,6 @@ func (a *pgPluginAuditor) LogPluginAction(ctx context.Context, actorUserID, tena
 	)
 }
 
-func normalizeCoreVersion(v string) string {
-	trimmed := strings.TrimSpace(v)
-	if trimmed == "" || strings.EqualFold(trimmed, "dev") {
-		return "1.0.0"
-	}
-	if _, err := contracts.ParseSemVer(trimmed); err != nil {
-		return "1.0.0"
-	}
-	return strings.TrimPrefix(trimmed, "v")
-}
-
 const (
 	// bootAutoUpgradePerPluginTimeout bounds one catalog fetch + install during the
 	// background auto-upgrade pass.
@@ -1608,12 +1597,16 @@ func (s *Service) RunBootCompatibilityCheck(ctx context.Context, onChanged func(
 			s.markPluginSubsystemDegraded("panic in boot compatibility check", fmt.Errorf("%v", r))
 		}
 	}()
-	coreVer := normalizeCoreVersion(s.coreVersion)
+	coreVer := contracts.NormalizeCoreVersion(s.coreVersion)
 	// EX-29：启动对账属于服务端评估，叠加已安装应用声明的快照；
 	// 取不到快照（含 Plugins 未配置）时降级为仅内建契约，不会比含快照更严格。
 	core := contracts.CurrentCoreContracts(coreVer)
 	if s.openAPI != nil && s.openAPI.Plugins != nil {
 		core = s.openAPI.Plugins.ContractsFor(ctx, coreVer)
+	}
+	if err := contracts.ValidateRunningContracts(core); err != nil {
+		s.markPluginSubsystemDegraded("boot compatibility check aborted: running contracts self-check failed", err)
+		return nil
 	}
 
 	s.runPluginBootCheck(ctx, core, coreVer, onChanged)

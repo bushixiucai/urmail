@@ -62,11 +62,17 @@ type InstalledSummary struct {
 	Permissions  *contracts.PermissionSnapshot `json:"permissions,omitempty"`
 }
 
+const (
+	UpdateActionUpgrade         = "upgrade"
+	UpdateActionCompatDowngrade = "compat_downgrade"
+)
+
 // AvailableUpdate describes a compatible update found in a catalog source or bundled dir.
 type AvailableUpdate struct {
 	ID             string                    `json:"id"`
 	Kind           string                    `json:"kind"`
 	CurrentVersion string                    `json:"current_version"`
+	Action         string                    `json:"action,omitempty"`
 	Release        ReleaseEntry              `json:"release"`
 	SourceName     string                    `json:"source_name"`
 	PermissionDiff *contracts.PermissionDiff `json:"permission_diff,omitempty"`
@@ -315,10 +321,17 @@ func (s *Service) AvailableUpdates(
 			d := contracts.ComputePermissionDiff(*inst.Permissions, best.PermissionSnapshot())
 			permDiff = &d
 		}
+		action := UpdateActionUpgrade
+		if curVer, curErr := contracts.ParseSemVer(inst.Version); curErr == nil {
+			if relVer, relErr := contracts.ParseSemVer(best.Version); relErr == nil && contracts.CompareSemVer(relVer, curVer) < 0 {
+				action = UpdateActionCompatDowngrade
+			}
+		}
 		updates = append(updates, AvailableUpdate{
 			ID:             inst.ID,
 			Kind:           kind,
 			CurrentVersion: inst.Version,
+			Action:         action,
 			Release:        *best,
 			SourceName:     srcName,
 			PermissionDiff: permDiff,
